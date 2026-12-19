@@ -95,6 +95,10 @@ const LANE_RUNTIME = {
   review_ask_fact_check: { side_effect_class: 'customer_visible', ledger: 'call', fallback_class: 'interactive', eval_family: 'compliance_check', maturity: 'M3' },
   // Its verdict holds or stops a customer send (tech-voice review asks).
   review_ask_repeat_check: { side_effect_class: 'customer_visible', ledger: 'call', fallback_class: 'interactive', eval_family: 'compliance_check', maturity: 'M3' },
+  // Wrap-up 5-option AI middle-line rewriter (GATE_VISIT_FOLLOWUP_AI_REWRITE): drafts suggestions for staff; never sends directly.
+  review_wrapup_ai: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'interactive', eval_family: 'routine_copy', maturity: 'M2' },
+  // Inbound praise classifier (GATE_REVIEW_PRAISE_CARD): surfaces a 1-tap approval card for staff; never sends automatically.
+  review_praise_classifier: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'interactive', eval_family: 'classification', maturity: 'M2' },
   sms_service_identity: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'classification' },
   // offline: one bounded Anthropic call; a miss returns null so the durable
   // queue retries later — no cross-provider chain, no deterministic answer.
@@ -239,6 +243,9 @@ const LANE_RUNTIME = {
   // Payday truck photo check (tech-truck-photo-check.js, Scorecard PR 4, dark: GATE_TECH_TRUCK_PHOTO_CHECK): saves a
   // pass/fail verdict that feeds the monthly scorecard; the owner can override it on appeal, so internal_write.
   truck_photo_check: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'vision_id' },
+  // Estimate walkthrough photo AI caption drafts (estimate-walkthrough-ai.js, dark: GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI):
+  // writes unreviewed AI drafts (reviewed_at = null) that cannot publish until admin edits or marks reviewed.
+  estimate_walkthrough_photos: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'interactive', eval_family: 'vision_id', maturity: 'M2' },
   // offline + M3 (Codex r22): sweepUnscoredOutcomes is a scheduled batch that retries a pair up to 3 attempts, then applies the verdict,
   // score, attempt count and terminal stamp to treatment_outcomes with no human step.
   vision_delta: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id', maturity: 'M3' },

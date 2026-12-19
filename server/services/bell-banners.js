@@ -48,6 +48,9 @@ const BELL_BANNER_KINDS = Object.freeze({
   // Live office-hours transfer where the handoff packet failed to save (relay-transfer.js):
   // the staff member is answering the call right now, so push immediately with the call sound.
   sandy_transfer_no_context: Object.freeze({ nightQuiet: false }),
+  // Happy customer SMS ready for 1-tap review ask approval (review-praise-card.js, GATE_REVIEW_PRAISE_CARD,
+  // owner 2026-12-18 "do all"): office hours only (7 AM–9 PM ET), gated by reviewPraiseCardLive.
+  review_praise_card: Object.freeze({ nightQuiet: true, gate: 'reviewPraiseCardLive' }),
 });
 
 const QUIET_FROM_HOUR = 21;

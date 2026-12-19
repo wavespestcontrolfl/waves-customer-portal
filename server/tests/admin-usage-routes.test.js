@@ -646,3 +646,35 @@ describe('admin usage: SQL compiles', () => {
     realKnex.destroy();
   });
 });
+
+describe('admin usage: GET /timings', () => {
+  test('requires admin role (401 unauthenticated, 403 technician, 200 admin with no-store)', async () => {
+    const { server, baseUrl } = appServer();
+    try {
+      const r401 = await fetch(`${baseUrl}/admin/usage/timings`);
+      expect(r401.status).toBe(401);
+
+      const r403 = await fetch(`${baseUrl}/admin/usage/timings`, {
+        headers: { Authorization: 'Bearer tech' },
+      });
+      expect(r403.status).toBe(403);
+
+      const r200 = await fetch(`${baseUrl}/admin/usage/timings?sort=p95&limit=20`, {
+        headers: { Authorization: 'Bearer admin' },
+      });
+      expect(r200.status).toBe(200);
+      expect(r200.headers.get('cache-control')).toBe('private, no-store');
+      const body = await r200.json();
+      expect(body).toMatchObject({
+        sort: 'p95',
+        sampleCount: expect.any(Number),
+        maxSamples: expect.any(Number),
+        slowThresholdMs: expect.any(Number),
+        slowQueryThreshold: expect.any(Number),
+        routes: expect.any(Array),
+      });
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+  });
+});

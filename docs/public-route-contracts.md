@@ -7094,7 +7094,7 @@ WDO estimate line (construction, foundation, an unconfirmed home size) are never
 The `tree_shrub_care` row contracted with the Light tier's retirement
 (2026-09-24): the sweep is now `standard`/`enhanced` only (`light` dropped
 from the tier sweep the same way the lawn row above dropped its retired
-6x column), and `notes` reads "6 or 9 applications per year by tier"
+6x column), and `notes` reads "6 or 9 applications per year depending on the schedule you choose"
 instead of the old 4/6/9 wording; since the 2026-09-27 typical-job
 narrowing above, the published low is Standard's list-price floor on a
 typical lot, not a bundle-discounted value.
@@ -7102,7 +7102,7 @@ Tree & shrub per application (2026-10-30, owner approved): the
 `tree_shrub_care` row is `unit: "per application"` (it was `"per month"`),
 `low`/`high` are the min/max `perApp` of the same standard/enhanced sweep
 (about $64-$140 on live config), and `notes` starts "Billed after each
-application; 6 or 9 applications per year by tier" followed by the monthly
+application; 6 or 9 applications per year depending on the schedule you choose" followed by the monthly
 figure only as an average, "($35-$93 a month, averaged over the year)",
 computed from the same sweep's `monthly` with the same outward rounding. New
 residential plans bill after each application (owner ruling 2026-07-09) and
@@ -7875,6 +7875,22 @@ satellite photo, which is then not shown, and counts a sketch that fails to load
 page (`EstimateViewPage`, Waves AI card) shows the same card in the place of the satellite photo, with an
 animated blue mist canvas over the picture drawn from `geometry` (paused offscreen and while the tab is hidden, still
 with `prefers-reduced-motion`), and puts the satellite photo back when the picture fails to load.
+`/data` (the normal page load and the `?mode=pdf` document render pass alike) may carry an optional top-level
+`walkthroughPhotos` block (owner 2026-12-18; dark-gated on `GATE_ESTIMATE_PHOTO_WALKTHROUGH`): `{ items: [{ id, serviceKey,
+sortOrder, title, finding, protocolNote, imageUrl }], preview? }`. Only reviewed (`reviewed_at IS NOT NULL`), visible
+(`visible_to_customer = true`), owner-matched (`customer_id` / `lead_changes` first-customer conversion), address-matched
+(`sameHome`), copy-sanitized items (shared `customerCopyViolations` + `containsReportAccessCode` across both individual and
+combined caption fields, no dollar/USD amounts, no yearly/annual wording, no fixed re-entry minutes, no banned
+safety/EPA/license/non-WDO termite claims, and authoritative estimate guarantee scope enforcement) are frozen into
+`estimate_walkthrough_snapshots` at real provider handoff or locked monotonic explicit publish (`publishWalkthroughPhotos`, no
+SMS/email; clearing persists an empty `[]` snapshot watermark to preserve monotonic `delivered_at`). Public reads and ordinary
+customer PDF downloads NEVER fall back to draft rows, omit `walkthroughPhotos` completely on regulated certificate surfaces
+(`isRegulatedCertificateSurface`), verify holder isolation and `sameHome`, intersect frozen items against live owner-matched
+visible `estimate_walkthrough_photos` rows so hiding or deleting a photo pulls it immediately with zero broken images, and mint
+24-hour presigned URLs from random UUID S3 keys. Only verified delivery PDF renders (`isPdfRenderPass &&
+docRenderPin.deliveryRender === true && status === 'sending'`) resolve pending eligible rows ahead of a prior snapshot so resend
+PDFs match the newly published link. Absent when gate is off, on regulated surfaces, or empty so all other `/data` responses stay
+byte-identical.
 `/data` (the normal page load and the `?mode=pdf` document render pass alike) may carry an optional top-level
 `exclusionStudio` block (owner 2026-12-15; no gate, zero migrations): `{ version: 1, address, imageUrl|null, imageYear|null,
 imageLabel|null, frame?, runs: [{ id, kind, points, feet, source }], pins: [{ n, x, y, category, label, photoUrl? }],
@@ -11503,7 +11519,19 @@ Complete Service "Send an estimate" bar & internal yard-finding photo handoff PR
 - `POST /api/admin/dispatch/:serviceId/field-finding-photo` (staff `requireTechOrAdmin`, `assertRecapOwnership` BEFORE `multer` parses 10 MB upload, 60/15m limiter, gated on `GATE_FAST_COMPLETE_PHASE1`, 409 on closed visits): re-encodes EXIF-stripped JPEG (max 1600px) to `service-photos/field-findings/<serviceId>/<photoId>.jpg` (never touches `service_photos`) and returns `{ photoId, photoUrl }`.
 - `GET /api/admin/estimates/:id/edit-source` and `GET /api/admin/leads/:id` (staff-authenticated): add optional `fieldFinding` internal preview object (signed short-lived `photoUrl`, never leaks raw S3 key). Zero public routes or customer-visible estimate payloads modified.
 
-Closeout unsigned-agreement signing-link fallback (`GATE_CLOSEOUT_UNSIGNED_AGREEMENT_EMAIL`, owner 2026-12-18 `"both"`, `server/config/feature-gates.js`, `server/services/closeout-pending-agreement.js`, `server/routes/reports-public.js`, `server/services/service-report/email-delivery.js`, `server/services/invoice-email.js`, `server/services/invoice-followups.js`, `client/src/components/report/panels/PendingAgreementBanner.jsx`, `client/src/pages/ReportViewPage.jsx`):
+Complete Service yard-finding customer photo publication, 9 AM ET follow-up & send guards PR 2A (`GATE_FIELD_FINDING_ESTIMATE_PHOTOS`, owner 2026-12-18 `"ok go"` -> `"build web+pdf, 9am pilot"`, dark by default, `server/services/field-finding-publication.js`, `server/routes/admin-estimates.js`, `server/routes/estimate-public.js`, `server/services/estimate-email-pdf.js`, `server/services/estimate-no-visit-line.js`, `server/services/estimate-second-look.js`, `server/services/lead-followup-queue.js`, `server/services/scheduler.js`):
+- `GET /api/estimates/:token/data` (public token route): adds optional `fieldFindingPhoto` block ONLY when `GATE_FIELD_FINDING_ESTIMATE_PHOTOS` is `'pilot'` or `'true'`, office explicitly approved `showPhotoToCustomer === true`, photo was frozen at send (or verified staff preview / delivery PDF pass), not removed post-send, and estimate is not expired/declined/voided/archived. Mints a 20-minute presigned S3 URL at read time and never exposes raw S3 keys or internal technician notes; PDF render pass fails closed (`photoSignFailures: 1`) on S3 signing error. When `GATE_FIELD_FINDING_ESTIMATE_PHOTOS` is `'off'` (default), the key is omitted everywhere including already-sent estimates.
+- `POST /api/admin/estimates/:id/field-finding-photo` (admin-only `requireAdmin`): toggles `showPhotoToCustomer` (`403 GATE_DARK` while off), validates neutral observation presets (FL WDO guard — no termite diagnosis), checks optional `expectedEditVersion` (`409 ESTIMATE_REVIEW_STALE`) and returns updated `editVersion`, and supports instant post-send `removePhoto: true` takedown that clears `fieldFindingPhotoFrozen` and invalidates cached PDFs (`documentInputProjection`).
+- `GET /api/admin/estimates/:id/send-preview` & `POST /api/admin/estimates/:id/send` / scheduled estimate cron: returns `fieldFinding` preview metadata (next eligible 9:00 AM ET slot skipping Big-6 holidays, rental/different-payer privacy warning, marketing SMS eligibility), activates with-photo copy (`CUSTOMER_PHOTO_RENDERER_READY = true`) alongside Web + PDF `FieldFindingPhotoCard` renderers (`EstimateViewPage.jsx` + `EstimateProposalDocument.jsx`, failing PDF closed on image load error via `window.__WAVES_PDF_IMAGE_FAILURES`), stamps `originalScheduledAt` at schedule time, and revalidates completed-visit/active-customer/ownership at SMS and email provider boundaries.
+
+Admin API live timing & SQL query-count baseline (`server/middleware/admin-timing.js`, `server/routes/admin-usage.js`, `server/index.js`):
+- `adminTimingMiddleware` (mounted in `server/index.js` on `/api/admin` ahead of admin routers, registered as a read-only passthrough in `server/config/route-auth-guards.json` and trusted app middleware in `scripts/build-ib-admin-read-catalog.js`): attaches `Server-Timing` (`total;dur=..., db;dur=...;desc="queries=..."`) and records normalized Express route templates (`baseUrl + route.path`, zero query strings/IDs/PII) in a bounded in-memory ring buffer ONLY for authenticated matched staff routes (`req.technicianId` + `req.route`), excluding `/api/admin/auth/*` and all unauthenticated/404 requests.
+- `GET /api/admin/usage/timings` (admin-only `requireAdmin`, `Cache-Control: private, no-store`): read-only p50/p95 latency and SQL query-count summary. Zero public routes added or modified.
+
+Dynamic Sales Commission Ladder & 4-Layer Cancellation Ledger (`GATE_DYNAMIC_SALES_LADDER`, owner 2026-12-18 `"ok do your picks"`, migration `20261218213000_dynamic_sales_ladder_and_cancel_events.js`, `server/config/feature-gates.js`, `server/services/dynamic-sales-ladder.js`, `server/services/cancellation-resolution/index.js`):
+- `GATE_DYNAMIC_SALES_LADDER` (`dynamicSalesLadderLive()` in `server/config/feature-gates.js`, strict `'true'`, ships DARK by default, `$0/mo` vendor spend): enforces dark-mode no-op on internal rolling 90-day recurring origination commission tiering, Visit #2 early-cancel guards, annual-prepay 50/50 release and refund offsets, and zero-pay-impact route-cancel audit logging (`route_cancel_audit_log`, wired fail-soft inside `openCancellationCase` only when the gate is `'true'`). Payroll pay-line cutover remains flat `10%` until a separate pilot activation PR. No public routes added or modified.
+
+Closeout unsigned-agreement signing-link fallback (`GATE_CLOSEOUT_UNSIGNED_AGREEMENT_EMAIL`, owner 2026-12-18 `"both"`, `server/config/feature-gates.js`, `server/services/closeout-pending-agreement.js`, `server/routes/reports-public.js`, `server/services/service-report/email-delivery.js`, `server/services/invoice-email.js`, `client/src/components/report/panels/PendingAgreementBanner.jsx`, `client/src/pages/ReportViewPage.jsx`):
 - `GATE_CLOSEOUT_UNSIGNED_AGREEMENT_EMAIL` (`closeoutUnsignedAgreementEmailLive()` in `server/config/feature-gates.js`, strict `'true'`, ships DARK by default, `$0/mo`, owner-flip only):
   - When off, `GET /api/reports/:token/data`, `service.report_ready`, and `invoice.sent` stay byte-identical and `POST /api/reports/:token/agreement-sign-link` fails closed in `reportsAskPrivacyHeaders` with `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, and uniform `404 { error: 'Report not found' }` before limiters, parsing, or DB queries.
   - When `'true'`, live non-commercial (`isCommercialServiceReport` checked independently of `GATE_COMMERCIAL_REPORT_MODE`), non-preview `GET /api/reports/:token/data` attaches optional `pendingAgreements: [{ id, title, status, isExpired, recipientEmailHint }]` for matching live non-expired issued `customer_contracts` (`status IN ('sent', 'viewed')`, not expired/superseded/replaced, with an explicit valid `recipient_email` on the contract, never `'draft'`, never customer-email fallback, never raw signing tokens, never PDF/static/sms_preview renders or PDF cache keys).

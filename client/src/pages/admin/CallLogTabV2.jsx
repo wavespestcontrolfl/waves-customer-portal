@@ -43,6 +43,7 @@ import {
   cn,
 } from "../../components/ui";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
+import { CallLogFilterBars, PhoneSectionDisclosure } from "./calls/CallLogPhoneControls";
 import CallTranscriptSync, {
   parseTranscriptSegments,
   segmentsMatchTranscript,
@@ -476,32 +477,6 @@ export function SpokenNotesCard({ metadata }) {
         </div>
       )}
     </div>
-  );
-}
-
-function StatButton({ label, value, filter, active, onClick, alert }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "flex-1 min-w-[110px] bg-white border-hairline rounded-md p-3 text-center transition-colors hover:bg-zinc-50",
-        active ? "border-zinc-900" : "border-zinc-200",
-      )}
-    >
-      {" "}
-      <div className="text-11 uppercase tracking-label text-ink-tertiary mb-1">
-        {label}
-      </div>{" "}
-      <div
-        className={cn(
-          "text-22 font-mono u-nums",
-          alert && Number(value) > 0 ? "text-alert-fg" : "text-ink-primary",
-        )}
-      >
-        {value}
-      </div>{" "}
-    </button>
   );
 }
 
@@ -1073,45 +1048,15 @@ export default function CallLogTabV2() {
           <Button size="sm" variant="ghost" onClick={() => setPinnedRetry((n) => n + 1)}>Retry</Button>
         </div>
       )}
-      {/* Stats filter bar — desktop only */}
-      <div className="hidden md:flex gap-2 flex-wrap">
-        {" "}
-        <StatButton
-          label="Recent calls"
-          value={callsError && calls.length === 0 ? "—" : calls.length}
-          filter="all"
-          active={callFilter === "all"}
-          onClick={() => setCallFilter("all")}
-        />{" "}
-        <StatButton
-          label="Answered"
-          value={callsError && calls.length === 0 ? "—" : answered}
-          filter="answered"
-          active={callFilter === "answered"}
-          onClick={() =>
-            setCallFilter((p) => (p === "answered" ? "all" : "answered"))
-          }
-        />{" "}
-        <StatButton
-          label="Voicemail"
-          value={callsError && calls.length === 0 ? "—" : voicemail}
-          filter="voicemail"
-          active={callFilter === "voicemail"}
-          onClick={() =>
-            setCallFilter((p) => (p === "voicemail" ? "all" : "voicemail"))
-          }
-        />{" "}
-        <StatButton
-          label="Missed"
-          value={callsError && calls.length === 0 ? "—" : missed}
-          filter="missed"
-          active={callFilter === "missed"}
-          alert
-          onClick={() =>
-            setCallFilter((p) => (p === "missed" ? "all" : "missed"))
-          }
-        />{" "}
-      </div>
+      <CallLogFilterBars
+        callFilter={callFilter}
+        setCallFilter={setCallFilter}
+        total={calls.length}
+        answered={answered}
+        voicemail={voicemail}
+        missed={missed}
+        callsError={callsError}
+      />
       {/* Voicemail queue */}
       {(recentVoicemails.length > 0 || deadAirVoicemails.length > 0) && (
         <Card>
@@ -1123,7 +1068,7 @@ export default function CallLogTabV2() {
                   <div className="text-14 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-tertiary">
                     Voicemail
                   </div>
-                  <div className="text-12 text-ink-tertiary">
+                  <div className="text-14 md:text-12 text-ink-tertiary">
                     {voicemail} total
                     {voicemailWithoutTranscript > 0
                       ? ` · ${voicemailWithoutTranscript} awaiting transcript`
@@ -1183,15 +1128,13 @@ export default function CallLogTabV2() {
                             <Badge tone="neutral">Dead air</Badge>
                           )}
                         </div>
-                        <div className="text-12 text-ink-tertiary">
+                        <div className="text-14 md:text-12 text-ink-tertiary">
                           {getCallPartyLine(c)} · {timeAgo(c.created_at)}
                         </div>
                       </div>
                       {target && (
                         <div className="flex flex-wrap justify-end gap-2">
-                          <Button
-                            variant="primary"
-                            size="sm"
+                          <Button variant="primary" size="sm" className="min-h-[44px] md:min-h-0"
                             onClick={() => handleCallBack(c)}
                             disabled={!!callbackCallingId}
                             title="Call via Waves — rings your phone first, press 1 to connect"
@@ -1199,9 +1142,7 @@ export default function CallLogTabV2() {
                             <PhoneCall size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
                             {callbackCallingId === c.id ? "Calling…" : "Call back"}
                           </Button>
-                          <Button
-                            variant="secondary"
-                            size="sm"
+                          <Button variant="secondary" size="sm" className="min-h-[44px] md:min-h-0"
                             onClick={() => handleTextBack(c)}
                             title="Open SMS composer for this caller"
                           >
@@ -1273,6 +1214,7 @@ export default function CallLogTabV2() {
           </CardBody>
         </Card>
       )}
+      <PhoneSectionDisclosure title="Call analytics & pipeline" currentMonth={currentMonth}>
       <Card>
         <CardBody>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -1381,6 +1323,8 @@ export default function CallLogTabV2() {
           </CardBody>
         </Card>
       )}
+      </PhoneSectionDisclosure>
+      <PhoneSectionDisclosure title="Make a Call" meta="Dial">
       {/* Make a Call */}
       <Card>
         {" "}
@@ -1524,6 +1468,7 @@ export default function CallLogTabV2() {
           )}
         </CardBody>{" "}
       </Card>
+      </PhoneSectionDisclosure>
       {/* Call history */}
       <Card className="min-w-0 overflow-hidden">
         {" "}

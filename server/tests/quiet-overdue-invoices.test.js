@@ -72,6 +72,9 @@ describe('which states are quiet', () => {
     [{ seq_status: 'stopped' }, 'stopped'],
     [{ seq_status: 'completed' }, 'finished'],
     [{ seq_status: 'autopay_hold' }, 'autopay_hold'],
+    [{ seq_status: 'active', next_touch_at: new Date('2026-10-28T14:00:00Z'), customer_schedule_autopay_hold: true }, 'customer_autopay_hold'],
+    [{ seq_status: 'stopped', customer_schedule_autopay_hold: true }, 'stopped'],
+    [{ seq_status: 'paused', paused_until: new Date('2026-11-01T00:00:00Z'), customer_schedule_autopay_hold: true }, null],
     [{ seq_status: 'something_new' }, 'unknown'],
   ])('%o -> %s', (over, expected) => {
     expect(quietReason(row(over), NOW)).toBe(expected);
@@ -80,6 +83,8 @@ describe('which states are quiet', () => {
   test('an Auto Pay hold is listed from 7 days on hold; every other quiet state from 14 days late', () => {
     expect(listedReason(row({ seq_status: 'autopay_hold', hold_days: 6, days_late: 20 }), NOW)).toBeNull();
     expect(listedReason(row({ seq_status: 'autopay_hold', hold_days: 7, days_late: 7 }), NOW)).toBe('autopay_hold');
+    expect(listedReason(row({ seq_status: 'active', next_touch_at: NOW, customer_schedule_autopay_hold: true, days_late: 6 }), NOW)).toBeNull();
+    expect(listedReason(row({ seq_status: 'active', next_touch_at: NOW, customer_schedule_autopay_hold: true, days_late: 7 }), NOW)).toBe('customer_autopay_hold');
     expect(listedReason(row({ seq_status: 'stopped', days_late: 13 }), NOW)).toBeNull();
     expect(listedReason(row({ seq_status: 'stopped', days_late: 14 }), NOW)).toBe('stopped');
     expect(listedReason(row({ seq_status: null, days_late: 14 }), NOW)).toBe('never_set_up');
@@ -93,11 +98,13 @@ describe('the list', () => {
       row({ id: 'b', invoice_number: 'B', days_late: 90, seq_status: 'stopped', stopped_reason: 'invoice_terminal_status:void' }),
       row({ id: 'c', invoice_number: 'C', days_late: 50, total: '40.00', credit_applied: '40.00' }),
       row({ id: 'd', invoice_number: 'D', days_late: 10, hold_days: 9, seq_status: 'autopay_hold', autopay_failures_observed: 2 }),
+      row({ id: 'e', invoice_number: 'E', days_late: 9, seq_status: 'active', next_touch_at: NOW, customer_schedule_autopay_hold: true, failed_charge_attempts: 1 }),
     ], NOW);
-    expect(items.map((i) => i.invoiceNumber)).toEqual(['B', 'A', 'D']);
+    expect(items.map((i) => i.invoiceNumber)).toEqual(['B', 'A', 'D', 'E']);
     expect(reasonWords(items[0])).toBe('reminders stopped by the system');
     expect(reasonWords(items[1])).toBe('reminders stopped by staff ("Check")');
     expect(reasonWords(items[2])).toBe('on Auto Pay hold, 2 failed charges');
+    expect(reasonWords(items[3])).toBe('customer schedule on Auto Pay hold, 1 failed charge');
   });
 
   test('several invoices: one rule-clean Billing bell that opens the Invoices page, the list in the detail', () => {

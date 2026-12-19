@@ -15,6 +15,8 @@ import { formatETDateTime } from '../lib/timezone';
 import { MISTING_LEGEND_KEYS, mistingLayoutCountsLine } from '../lib/mistingLayoutCounts';
 import { pumpLoad, pumpNotice } from '../lib/mistingLayoutLimits';
 import ExclusionWorkDiagram, { hasExclusionStudio, pdfVisualFailureCount } from '../components/estimate/ExclusionWorkDiagram';
+import WalkthroughPhotosStrip, { documentWalkthroughItems, shouldShowDocIntelligence } from '../components/estimate/WalkthroughPhotosStrip';
+import FieldFindingPhotoCard from '../components/estimate/FieldFindingPhotoCard';
 import { mistingRefillLine } from '../lib/mistingPlanText';
 import { MISTING_SWATCH } from '../components/estimate/MistingLegend';
 import { estimateCard, estimateInnerBox } from '../components/estimate/cardStyles';
@@ -300,15 +302,20 @@ function DocumentVisualSlot({ mistingLayout, misting, exclusionStudio, onExclusi
   return <img src={resolveApiAssetUrl(estimate.satelliteUrl)} alt={`Satellite view of ${estimate.address || 'the property'}`} style={{ marginTop: 8, width: '100%', maxHeight: 260, objectFit: 'cover', borderRadius: 10, border: `1px solid ${LINE}` }} onError={onSatelliteError} />;
 }
 
-function DocumentStandaloneVisual({ intelligence, misting, exclusionStudio, address, onExclusionError }) {
-  if (intelligence) return null;
-  if (misting) return misting;
-  if (!exclusionStudio) return null;
+function DocumentStandaloneVisual({ intelligence, misting, exclusionStudio, data, address, onExclusionError, onFieldFindingError }) {
+  const fieldFindingPhoto = data?.fieldFindingPhoto || null;
+  const findingEl = fieldFindingPhoto ? <FieldFindingPhotoCard photo={fieldFindingPhoto} variant="document" onImageError={onFieldFindingError} /> : null;
+  if (intelligence) return findingEl;
+  if (misting) return <>{findingEl}{misting}</>;
+  if (!exclusionStudio) return findingEl;
   return (
-    <div style={estimateCard({ padding: 16, marginBottom: 0, marginTop: 14 })}>
-      <SectionHeader>Confirmed exclusion work plan</SectionHeader>
-      <div style={{ marginTop: 8 }}><ExclusionWorkDiagram studio={exclusionStudio} address={address} variant="document" onImageError={onExclusionError} /></div>
-    </div>
+    <>
+      {findingEl}
+      <div style={estimateCard({ padding: 16, marginBottom: 0, marginTop: 14 })}>
+        <SectionHeader>Confirmed exclusion work plan</SectionHeader>
+        <div style={{ marginTop: 8 }}><ExclusionWorkDiagram studio={exclusionStudio} address={address} variant="document" onImageError={onExclusionError} /></div>
+      </div>
+    </>
   );
 }
 
@@ -354,10 +361,10 @@ export default function EstimateProposalDocument({ data, token }) {
   const [satelliteFailed, setSatelliteFailed] = useState(false);
   // Saved misting layout sketch (GATE_MISTING_LAYOUT_DESIGNER, /data `mistingLayout`): a remote image counted the
   // same way, in the satellite photo's place. Absent key = the satellite photo and its count, exactly as before.
-  const [mistingFailed, setMistingFailed] = useState(false); const [exclusionFailed, setExclusionFailed] = useState(false);
-  const mistingLayout = data?.mistingLayout?.imageUrl ? data.mistingLayout : null; const exclusionStudio = hasExclusionStudio(data?.exclusionStudio) ? data.exclusionStudio : null;
+  const [mistingFailed, setMistingFailed] = useState(false); const [exclusionFailed, setExclusionFailed] = useState(false); const [fieldFindingFailed, setFieldFindingFailed] = useState(false); const [walkthroughFailed, setWalkthroughFailed] = useState(0);
+  const mistingLayout = data?.mistingLayout?.imageUrl ? data.mistingLayout : null; const exclusionStudio = hasExclusionStudio(data?.exclusionStudio) ? data.exclusionStudio : null; const walkthroughItems = documentWalkthroughItems(data);
   if (typeof window !== 'undefined') {
-    window.__WAVES_PDF_IMAGE_FAILURES = pdfVisualFailureCount({ mistingLayout, mistingFailed, exclusionStudio, exclusionFailed, satelliteFailed });
+    window.__WAVES_PDF_IMAGE_FAILURES = pdfVisualFailureCount({ mistingLayout, mistingFailed, exclusionStudio, exclusionFailed, data, fieldFindingFailed, satelliteFailed }) + walkthroughFailed;
   }
 
   // Distinct service stacks across the proposal lines. Commercial estimates
@@ -904,8 +911,8 @@ export default function EstimateProposalDocument({ data, token }) {
           </div>
         ))}
 
-        {/* How the price was built */}
-        {intelligence ? (
+        <WalkthroughPhotosStrip items={walkthroughItems} variant="document" onImageError={() => setWalkthroughFailed((n) => n + 1)} />
+        {shouldShowDocIntelligence(intelligence, walkthroughItems, mistingLayout, exclusionStudio) ? (
           <div className="doc-keep">
             <SectionHeader>How your price was built</SectionHeader>
             {intelligence.body ? (
@@ -926,7 +933,7 @@ export default function EstimateProposalDocument({ data, token }) {
         ) : null}
 
         {/* No "How your price was built" block to hold it: the layout still prints, here. */}
-        <DocumentStandaloneVisual intelligence={intelligence} misting={misting} exclusionStudio={exclusionStudio} address={estimate.address} onExclusionError={() => setExclusionFailed(true)} />
+        <DocumentStandaloneVisual intelligence={intelligence} misting={misting} exclusionStudio={exclusionStudio} data={data} address={estimate.address} onExclusionError={() => setExclusionFailed(true)} onFieldFindingError={() => setFieldFindingFailed(true)} />
 
         {/* Terms + next steps — avoid outer doc-keep on long commercial terms
             so multi-paragraph terms paginate cleanly instead of clipping. */}

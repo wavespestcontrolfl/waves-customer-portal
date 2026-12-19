@@ -120,6 +120,7 @@ export function LawnWrapUpFooter({ service, phase1, wrapUp, locked }) {
           isAdmin={wrapUp.isAdmin}
           previewStatus={wrapUp.view.previewStatus}
           onRetryPreview={wrapUp.view.onRetryPreview}
+          request={wrapUp.view.request}
         />
       )}
       <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} hideComposer={inlineComposer} />

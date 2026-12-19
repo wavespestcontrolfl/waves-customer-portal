@@ -40,6 +40,8 @@ const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { clearEstimatePricingCache } = require('../services/estimate-pricing-cache');
 const { freezeRoofPointsForEstimate } = require('../services/estimate-roof-points');
 const { freezeExclusionStudioForEstimate } = require('../services/exclusion-studio-snapshot');
+const { freezeWalkthroughPhotosForEstimate, walkthroughFreezeField } = require('../services/estimate-walkthrough-snapshot');
+const fieldFindingPub = require('../services/field-finding-publication');
 const { soldByLive, setEstimateSoldBy, listSellerCandidates, loadSoldByForList, soldByRowFields } = require('../services/estimate-sold-by');
 const {
   buildEstimatePricingAudit,
@@ -95,17 +97,23 @@ const {
   leadEstimateAutoSendConfigFromEnv,
   previewLeadEstimateAutoSendAudit,
 } = require('../services/lead-estimate-auto-send');
-const {
-  PRODUCT_REGISTRY_VERSION,
-  contentLibraryVersion,
-  protocolVersion,
-  TEMPLATE_VERSION,
-} = require('../services/lawn-service-outline');
-const { OUTLINE_PROGRAMS, outlineProgram } = require('../services/service-outline-programs');
 
 // ESTIMATE_LIST_LIMIT (the hard ceiling for limit=all list fetches) and SENT_ONLY_DELIVERY_ATTEMPT_STATUSES live with
 // the list's row selection in services/estimate-call-list.js, which the 9 AM Call today push shares.
-const { ESTIMATE_LIST_LIMIT, SENT_ONLY_DELIVERY_ATTEMPT_STATUSES, estimateListQuery, clickStatsByEstimateId } = require('../services/estimate-call-list');
+const {
+  ESTIMATE_LIST_LIMIT,
+  SENT_ONLY_DELIVERY_ATTEMPT_STATUSES,
+  estimateListQuery,
+  clickStatsByEstimateId,
+  lastCalledAtByEstimateId,
+  lastCallOutcomeByEstimateId,
+  stillDecidingByEstimateId,
+  callTodayFields,
+} = require('../services/estimate-call-list');
+const {
+  loadEstimateOutlineSummaries,
+  loadConfirmedAppointmentsForEstimates,
+} = require('../services/estimates/list-enrichment');
 const SENDABLE_ESTIMATE_STATUSES = new Set(['draft', 'scheduled', 'sending', 'sent', 'viewed', 'send_failed']);
 
 function hasDeclinedDeliveryEvidence(estimate = {}) {
@@ -266,9 +274,12 @@ function currentTierDiscounts() {
   );
 }
 
-function canFallbackFromTemplateEmailError(err) {
+function canFallbackFromTemplateEmailError(err, templateKey = null, estimate = null) {
+  if (templateKey === fieldFindingPub.YARD_FINDING_EMAIL_KEY || fieldFindingPub.isYardFindingEstimate(estimate)) return false;
   return /relation .*email_templates.* does not exist|active template not found|template version not found|template not found/i.test(err?.message || '');
 }
+const canUseSmtpPreview = (delivery) => !delivery.unavailable && smtpFallbackAllowed();
+const smtpFallbackAllowedForTemplate = (templateKey, estimate = null) => templateKey !== fieldFindingPub.YARD_FINDING_EMAIL_KEY && !fieldFindingPub.isYardFindingEstimate(estimate) && smtpFallbackAllowed();
 
 function estimateEmailKeyPart(value) {
   if (!value) return '';
@@ -365,6 +376,7 @@ function estimateEmailPayload({ estimate, firstName, viewUrl, proposalMode = fal
     // estimate.delivery also carries a commercial estimate that has no proposal; for it, and for a proposal, the
     // key is absent and the template's paragraph renders nothing.
     ...(noVisitLine ? { estimate_no_visit_line: noVisitLine } : {}),
+    ...(fieldFindingPub.yardFindingEmailVariables(estimate) || {}),
   };
 }
 
@@ -1420,6 +1432,8 @@ function estimateSmsTemplate(estimate) {
   if (planName && require('../config/feature-gates').movingAutoSendLive?.() === true) {
     return { key: 'estimate_sent_move', vars: { plan_name: planName } };
   }
+  const yfSms = fieldFindingPub.yardFindingSmsSpec(estimate);
+  if (yfSms) return { key: yfSms.key, vars: yfSms.vars };
   return { key: 'estimate_sent', vars: {} };
 }
 
@@ -1438,21 +1452,26 @@ async function updatedWordingFor(estimate, proposalMode) {
 }
 
 // The delivery email template key: the proposal's, the updated one for an update, else estimate.delivery.
-function deliveryTemplateKey(proposalMode, updated) {
+function deliveryTemplateKey(proposalMode, updated, yardFinding = false) {
   if (proposalMode) return 'estimate.proposal_delivery';
+  if (yardFinding === true) return fieldFindingPub.YARD_FINDING_EMAIL_KEY;
   return updated === true ? updatedWording.UPDATED_EMAIL_TEMPLATE_KEY : 'estimate.delivery';
 }
 
-// The delivery email template for a SendGrid send: the updated one when the send is an update and that template can
-// send, else the normal one. `updated` is true only when the updated template is the one returned. No SendGrid = no
-// library (the SMTP copy).
-async function deliveryEmailLibrary(proposalMode, updated) {
-  if (!sendgrid.isConfigured()) return { library: null, updated: false };
+async function deliveryEmailLibrary(proposalMode, updated, yardFinding = false) {
+  if (yardFinding && !proposalMode) {
+    if (!sendgrid.isConfigured()) return { library: null, updated: false, yardFinding: true, unavailable: true };
+    const library = await EmailTemplateLibrary.loadTemplateByKey(fieldFindingPub.YARD_FINDING_EMAIL_KEY);
+    return (library?.template?.status === 'active' && library?.activeVersion)
+      ? { library, updated: false, yardFinding: true }
+      : { library: null, updated: false, yardFinding: true, unavailable: true };
+  }
+  if (!sendgrid.isConfigured()) return { library: null, updated: false, yardFinding: false };
   if (updated && !proposalMode) {
     const library = await EmailTemplateLibrary.loadTemplateByKey(updatedWording.UPDATED_EMAIL_TEMPLATE_KEY);
-    if (updatedWording.updatedEmailTemplateUsable(library)) return { library, updated: true };
+    if (updatedWording.updatedEmailTemplateUsable(library)) return { library, updated: true, yardFinding: false };
   }
-  return { library: await EmailTemplateLibrary.loadTemplateByKey(deliveryTemplateKey(proposalMode, false)), updated: false };
+  return { library: await EmailTemplateLibrary.loadTemplateByKey(deliveryTemplateKey(proposalMode, false, false)), updated: false, yardFinding: false };
 }
 
 // The estimate text for a send: estimate_updated for an update while that template is on, else the estimate's own
@@ -1461,11 +1480,13 @@ async function deliveryEmailLibrary(proposalMode, updated) {
 // a normal review is unchanged): the send then checks that template is still on (its off switch), as it does for
 // the estimate's own text.
 async function deliverySms(updated, own, vars, context = {}, opts = {}) {
-  const updatedBody = updated ? await smsTemplatesRouter.getTemplate(updatedWording.UPDATED_SMS_TEMPLATE_KEY, vars, context, opts) : null;
+  const updatedBody = updated && !fieldFindingPub.YARD_FINDING_SMS_KEY_SET.has(own.key)
+    ? await smsTemplatesRouter.getTemplate(updatedWording.UPDATED_SMS_TEMPLATE_KEY, vars, context, opts)
+    : null;
   if (updatedBody) {
     return { key: updatedWording.UPDATED_SMS_TEMPLATE_KEY, body: updatedBody, marker: { smsTemplate: updatedWording.UPDATED_SMS_TEMPLATE_KEY } };
   }
-  return { key: own.key, body: await smsTemplatesRouter.getTemplate(own.key, { ...vars, ...own.vars }, context, opts), marker: {} };
+  return { key: own.key, body: await smsTemplatesRouter.getTemplate(own.key, { ...vars, ...own.vars }, context, opts), marker: fieldFindingPub.YARD_FINDING_SMS_KEY_SET.has(own.key) ? { smsTemplate: own.key } : {} };
 }
 
 // A review that chose the updated wording needs each updated template it used still on (estimate_updated active;
@@ -1516,6 +1537,7 @@ async function reviewedEmailContentStale(reviewedMessages, estimateRow, { sendMe
   return typeof email.text === 'string' && /\$/.test(email.text);
 }
 
+const previewYardFindingFlag = (flag) => (flag ? { yardFinding: true } : {});
 async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
   const firstName = await estimateGreetingFirstName(db, estimate);
   const viewUrl = `https://portal.wavespestcontrol.com/estimate/${estimate.token}`;
@@ -1527,9 +1549,10 @@ async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
   // when the updated one is off or missing, and the email carries `updated` only when it used the updated
   // template, so the send loads that same template.
   const updated = await updatedWordingFor(estimate, proposalMode);
+  const yardFindingWant = fieldFindingPub.shouldUseYardFindingEmail(estimate, { proposalMode, updated });
   const smsChoice = await deliverySms(updated, estimateSmsTemplate(estimate), { first_name: firstName, estimate_url: viewUrl }, {}, { noVariants: true, audit: false });
   let email = null;
-  const delivery = await deliveryEmailLibrary(proposalMode, updated);
+  const delivery = await deliveryEmailLibrary(proposalMode, updated, yardFindingWant);
   const library = delivery.library;
   // Standard first-send delivery defaults to link-only (attachPdf = false) so
   // customers click through to see pricing. Operators can opt in via attachPdf.
@@ -1547,8 +1570,8 @@ async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
     const rendered = renderWith(noVisitLine);
     const emailParts = ({ subject, previewText, text, html }) => JSON.stringify([subject, previewText, text, html]);
     const reviewedNoVisitLine = noVisitLine && emailParts(rendered) !== emailParts(renderWith('')) ? noVisitLine : '';
-    email = { provider: 'sendgrid', subject: rendered.subject, text: rendered.text, versionId: library.activeVersion.id, contentHash: EmailTemplateLibrary.templateContentHash(library.template, library.activeVersion), ...(pdfCopy ? { pdfCopy: true } : {}), ...(reviewedNoVisitLine ? { noVisitLine: reviewedNoVisitLine } : {}), ...(delivery.updated ? { updated: true } : {}) };
-  } else if (smtpFallbackAllowed()) {
+    email = { provider: 'sendgrid', subject: rendered.subject, text: rendered.text, versionId: library.activeVersion.id, contentHash: EmailTemplateLibrary.templateContentHash(library.template, library.activeVersion), ...(pdfCopy ? { pdfCopy: true } : {}), ...(reviewedNoVisitLine ? { noVisitLine: reviewedNoVisitLine } : {}), ...(delivery.updated ? { updated: true } : {}), ...previewYardFindingFlag(delivery.yardFinding) };
+  } else if (canUseSmtpPreview(delivery)) {
     const rendered = estimateSmtpContent({ firstName, viewUrl, proposalMode, updated });
     email = { provider: 'smtp', subject: rendered.subject, text: rendered.text, contentHash: crypto.createHash('sha256').update(JSON.stringify(rendered)).digest('hex'), ...(pdfCopy ? { pdfCopy: true } : {}), ...(updated ? { updated: true } : {}) };
   }
@@ -1639,10 +1662,10 @@ function normalizeSendCcList(cc, toEmail) {
 
 // Updated-estimate email: send template estimate.updated_delivery, or the SMTP copy that says "updated".
 // The caller sets it only when that template can send, or from the review.
-async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey, attachments = [], pdf, serviceGuideSnapshot = null, proposalMode = false, versionId = null, expectedContentHash = null, reviewedProvider = null, onDispatch = null, estimateIds = null, updated = false, noVisitLine, cc }) {
+async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey, attachments = [], pdf, serviceGuideSnapshot = null, proposalMode = false, versionId = null, expectedContentHash = null, reviewedProvider = null, onDispatch = null, estimateIds = null, updated = false, yardFinding, noVisitLine, cc }) {
   const ccField = ccSpread(normalizeSendCcList(cc, estimate.customer_email));
   const provider = sendgrid.isConfigured() ? 'sendgrid' : 'smtp';
-  const templateKey = deliveryTemplateKey(proposalMode, updated);
+  const templateKey = deliveryTemplateKey(proposalMode, updated, yardFinding);
   const isUpdated = templateKey === updatedWording.UPDATED_EMAIL_TEMPLATE_KEY;
   // The delivery PDF copy's note, fence and veto handling (estimate-email-pdf.js).
   const pdfPieces = emailPdfCopy().deliverySendPieces(pdf);
@@ -1653,12 +1676,12 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
     if (!freshRow || !serviceGuideInputsMatch(freshRow, serviceGuideSnapshot)) throw Object.assign(new Error(REVIEW_STALE_MESSAGE), { providerBoundaryBlocked: true });
   };
   const baseHandoff = pdfPieces.templateOptions.withProviderHandoff;
-  const templateFenceOptions = serviceGuideSnapshot ? {
+  const templateFenceOptions = fieldFindingPub.wrapYardFindingEmailFence(serviceGuideSnapshot ? {
     withProviderHandoff: (dispatch) => {
       const wrapped = (database, baseCheck) => dispatch(database, async () => { if (baseCheck) await baseCheck(); await assertServiceGuideSnapshot(database); });
       return baseHandoff ? baseHandoff(wrapped) : wrapped(db, null);
     },
-  } : pdfPieces.templateOptions;
+  } : pdfPieces.templateOptions, { estimate, yardFinding });
   if (reviewedProvider && reviewedProvider !== provider) return { ok: false, error: 'The reviewed email provider changed. Review the message again before sending.' };
   if (reviewedProvider === 'smtp') {
     const content = estimateSmtpContent({ firstName, viewUrl: `https://portal.wavespestcontrol.com/estimate/${estimate.token}`, proposalMode, updated: isUpdated });
@@ -1690,19 +1713,19 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
       }
       return { ok: !!result.sent, providerAttempted: result.providerAttempted === true, providerAccepted: result.providerAccepted === true, messageId: result.message?.provider_message_id || null, template: templateKey, ...ccField, ...pdfPieces.resultExtras(result) };
     } catch (err) {
-      if (versionId || !canFallbackFromTemplateEmailError(err)) {
+      if (versionId || !canFallbackFromTemplateEmailError(err, templateKey, estimate)) {
         throw err;
       }
       logger.warn(`[admin-estimates] ${templateKey} template unavailable; falling back to SMTP for estimate ${estimate.id}: ${err.message}`);
     }
   }
 
-  if (!smtpFallbackAllowed()) {
+  if (!smtpFallbackAllowedForTemplate(templateKey, estimate)) {
     logger.error(`[admin-estimates] SMTP fallback disabled in production for estimate ${estimate.id} — SendGrid template send required`);
     return {
       ok: false,
       error: 'Email send unavailable: SendGrid template path failed and SMTP fallback is disabled in production',
-      template: 'estimate.delivery',
+      template: templateKey,
     };
   }
 
@@ -2205,9 +2228,28 @@ async function sendPreviewHandler(req, res, next) {
     if (satellitePalmCount != null) preview.satellitePalmCount = satellitePalmCount;
     const onsiteOffer = await require('../services/onsite-assessment-treat-today').buildSendPreviewOffer(db, estimate);
     if (onsiteOffer) preview.onsiteAssessmentOffer = onsiteOffer;
+    const yardFinding = await fieldFindingPub.buildYardFindingSendPreview(db, estimate);
+    if (yardFinding) {
+      preview.fieldFinding = yardFinding;
+      if (yardFinding.marketingSmsBlockReason && !preview.smsBlockReason) preview.smsBlockReason = yardFinding.marketingSmsBlockReason;
+    }
     res.set('Cache-Control', 'private, no-store').json(preview);
   } catch (err) { next(err); }
 }
+
+router.post('/:id/field-finding-photo', async (req, res, next) => {
+  try {
+    const outcome = await fieldFindingPub.updateFieldFindingPhotoSettings(db, req.params.id, {
+      showPhotoToCustomer: req.body?.showPhotoToCustomer,
+      observationKey: req.body?.observationKey,
+      removePhoto: req.body?.removePhoto === true,
+      expectedEditVersion: req.body?.expectedEditVersion || null,
+      actor: req.technicianId || req.user?.id || 'admin',
+    });
+    if (!outcome.ok) return res.status(outcome.status || 400).json({ error: outcome.error, code: outcome.code });
+    res.json(outcome);
+  } catch (err) { next(err); }
+});
 
 router.post('/:id/send', sendEstimateHandler);
 router.post('/:id/onsite-assessment-offer', async (req, res, next) => {
@@ -2425,6 +2467,7 @@ async function sendEstimateHandler(req, res, next) {
             ...ccField,
           },
         } : null;
+        const nextScheduleEstimateData = await fieldFindingPub.prepareYardFindingScheduleData(trx, lockedRow, { lockedData, priorAttempts, receipt, reviewedMessages, ccEmails: ccList, historyMax: DELIVERY_HISTORY_MAX, scheduledAtIso: scheduledTime.toISOString() });
         await require('../services/member-free-wasp-usage').assertMemberFreeWaspRowsInTrx(trx, [lockedRow]);
         const claimed = await trx('estimates')
           .where({ id: estimate.id })
@@ -2462,8 +2505,7 @@ async function sendEstimateHandler(req, res, next) {
             send_method: sendMethod,
             expires_at: estimateExpiresAt(() => scheduledTime, lockedRow),
             scheduled_send_attempts: 0,
-            last_send_error: null,
-            ...(receipt ? { estimate_data: JSON.stringify({ ...lockedData, manualSendAttempts: [...priorAttempts, receipt].slice(-DELIVERY_HISTORY_MAX) }) } : {}),
+            last_send_error: null, ...(nextScheduleEstimateData ? { estimate_data: nextScheduleEstimateData } : {}),
             updated_at: trx.fn.now(),
           });
         return { claimed };
@@ -3386,6 +3428,7 @@ async function sendEstimateNow(estimate, sendMethod, options = {}) {
   // The claim is stamped inside the verdict transaction (see below) and
   // MUST be released on every exit — success, partial failure, or throw —
   // or legitimate linkage corrections stay blocked until the TTL expires.
+  const yardFindingGuard = await fieldFindingPub.assertYardFindingSendGuard(db, estimate, { sendMethod, options });
   const deliveryClaimToken = crypto.randomUUID();
   // Send-time lead service (GATE_ESTIMATE_LEAD_SERVICE_SEND) parks a line
   // BEFORE delivery; the inner send records the parked key HERE (not only in
@@ -3396,7 +3439,7 @@ async function sendEstimateNow(estimate, sendMethod, options = {}) {
   let result;
   let thrown = null;
   try {
-    result = await sendEstimateNowInner(estimate, sendMethod, { ...options, leadShapeRef }, deliveryClaimToken);
+    result = await sendEstimateNowInner(estimate, sendMethod, { ...options, leadShapeRef, yardFindingGuard }, deliveryClaimToken);
   } catch (err) {
     thrown = err;
   } finally {
@@ -3729,7 +3772,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       sendTo: outboundEmail,
       validThrough: preBuildValidThrough,
       reviewedMessages: options.reviewedMessages,
-      proposalMode: false,
+      proposalMode: false, deliveredWalkthroughRef: options.leadShapeRef,
       attachPdf: true,
     });
     if (preBuiltDeliveryPdf.requiredFailed) {
@@ -3987,9 +4030,8 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
 
   // Send SMS
   if (sendMethod === 'sms' || sendMethod === 'both') {
-    if (!estimate.customer_phone) {
-      channels.sms = { ok: false, error: 'No phone on file' };
-    } else {
+    const smsPreBlock = await fieldFindingPub.smsChannelPreBlock(db, estimate, options);
+    if (smsPreBlock) { channels.sms = smsPreBlock; } else {
       // Shared NANP rule (utils/phone): a ten-digit number whose area code or
       // exchange starts with 0/1 can never be texted, so refuse the leg here,
       // before any provider call, rather than at Twilio (21211).
@@ -4052,6 +4094,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
               entryPoint: 'tech_estimate_send',
               ...(estimate.customer_id ? {} : { consentBasis: { status: 'transactional_allowed', source: 'tech_estimate_on_site_request', capturedAt: options.techEstimateSend.consentCapturedAt } }),
             } : {}),
+            ...fieldFindingPub.yardFindingSmsSendOverrides(db, estimate, options.liveYardFindingGuard),
             metadata: {
               original_message_type: smsTemplateKey,
             },
@@ -4093,9 +4136,8 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   // Send email through the template library when SendGrid is configured,
   // with the existing Workspace SMTP path kept only as an environment fallback.
   if (sendMethod === 'email' || sendMethod === 'both') {
-    if (!estimate.customer_email) {
-      channels.email = { ok: false, error: 'No email on file' };
-    } else {
+    const emailPreBlock = fieldFindingPub.emailChannelPreBlock(estimate, options);
+    if (emailPreBlock) { channels.email = emailPreBlock; } else {
       let emailDispatchStarted = false;
       try {
         // Read the row fresh right before sending so the proposal state (and
@@ -4135,7 +4177,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
         const pdfCopy = preBuiltDeliveryPdf || await emailPdfCopy().prepareDeliveryPdfCopy({
           freshEstimate, sendTo: estimate.customer_email, validThrough: nextExpiresAt,
           reviewedMessages: options.reviewedMessages, proposalMode,
-          attachPdf: options.attachPdf === true,
+          attachPdf: options.attachPdf === true, deliveredWalkthroughRef: options.leadShapeRef,
         });
         if (proposalPdfFailed) {
           // The proposal email + template promise an attached PDF, and the
@@ -4171,19 +4213,16 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
             estimate: proposalMode ? freshEstimate : estimate,
             firstName,
             viewUrl: emailViewUrl,
-            // The reviewed line for a reviewed or scheduled send; else the line of the row read just before this send.
             noVisitLine: noVisit.noVisitLineForSend(options.reviewedMessages, noVisitNow),
             idempotencyKey: options.idempotencyKey || options.emailIdempotencyKey || null,
             attachments: [...baseAttachments, ...preBuiltServiceGuide.attachments, ...preBuiltProductDocs.attachments],
-            pdf: pdfCopy,
-            serviceGuideSnapshot: preBuiltServiceGuide.snapshot,
-            proposalMode,
+            pdf: pdfCopy, serviceGuideSnapshot: preBuiltServiceGuide.snapshot, proposalMode,
             versionId: options.reviewedMessages?.email?.versionId || null,
             expectedContentHash: options.reviewedMessages?.email?.contentHash || null,
             reviewedProvider: options.reviewedMessages?.email?.provider || null,
             onDispatch: () => { emailDispatchStarted = true; },
-            estimateIds: deliveryEstimateIds,
-            updated: emailUpdated,
+            estimateIds: deliveryEstimateIds, updated: emailUpdated,
+            yardFinding: fieldFindingPub.shouldUseYardFindingEmail(freshEstimate, { proposalMode, updated: emailUpdated, reviewedMessages: options.reviewedMessages }),
             ...ccSpread(options.ccEmails),
           });
           channels.email = result.ok
@@ -4311,7 +4350,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   // only while the estimate has no later handoff: if this write fails, the older copy is not shown. Each group sibling
   // takes its copy below, once this send has published it. A re-send replaces the copy; no confirmed points now deletes
   // it. Never throws, so it cannot fail the send.
-  if (stampChannels.length > 0) await Promise.all([freezeRoofPointsForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(estimate, { deliveredAt: lastDeliveredAt })]);
+  const walkthroughFreeze = stampChannels.length > 0 ? (await Promise.all([freezeRoofPointsForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt: lastDeliveredAt, capturedRef: options.leadShapeRef }), fieldFindingPub.freezeFieldFindingPhotoForEstimate(estimate, { deliveredAt: lastDeliveredAt })]))[2] : null;
   // Use one handoff-anchored ordinary expiry for the navigation promise and
   // every ordinary sibling publication/reconciliation below. Recomputing
   // seven days later in the publication loop could leave the sibling's offer
@@ -4614,7 +4653,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           published = true;
           // The sibling's link went out with this real handoff: take its roof points copy now, under the same handoff
           // time its delivery state gets below (never throws).
-          if (stampChannels.length > 0) await Promise.all([freezeRoofPointsForEstimate(sibling, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(sibling, { deliveredAt: lastDeliveredAt, claimedEstimateData: sibling.estimate_data })]);
+          if (stampChannels.length > 0) await Promise.all([freezeRoofPointsForEstimate(sibling, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(sibling, { deliveredAt: lastDeliveredAt, claimedEstimateData: sibling.estimate_data }), freezeWalkthroughPhotosForEstimate(sibling, { deliveredAt: lastDeliveredAt })]);
           // A sibling is a delivered row of its own after the confirmed
           // handoff — same telemetry as the anchor (a fallback sibling
           // behind a SERVER anchor was invisible before; GH codex P2 on
@@ -4749,7 +4788,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   // Enrollment is deduped by customer id when present, otherwise by lead
   // email, so re-sends of the same lead estimate won't spam. The estimate id
   // rides along: the runner drops the follow-up once it is accepted.
-  if (estimate.customer_email) {
+  if (fieldFindingPub.shouldEnrollEstimateSentFollowup(estimate)) {
     try {
       const AutomationRunner = require('../services/automation-runner');
       const parts = (estimate.customer_name || '').trim().split(/\s+/).filter(Boolean);
@@ -4778,7 +4817,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     ...(groupPublicationFailures > 0 ? { groupPublicationFailures } : {}),
     channels,
     sentChannels,
-    failedChannels,
+    failedChannels, ...walkthroughFreezeField(walkthroughFreeze),
   };
 }
 
@@ -5090,209 +5129,77 @@ router.get('/', async (req, res, next) => {
       estimates = await query.limit(lim).offset(offset);
     }
 
-    // Short-link click telemetry per estimate (summed counts, newest click), the read the Call today push shares.
     const ids = estimates.map((e) => e.id);
-    const clickStats = await clickStatsByEstimateId(db, ids);
-
-    // The newest outline per estimate and program: each program's packets (service-outline-programs.js: Tree & Shrub,
-    // Pest Control, Mosquito) apart; every other packet is lawn.
-    let outlineByEstimateId = new Map();
-    const programOutlines = new Map(Object.keys(OUTLINE_PROGRAMS).map((line) => [line, new Map()]));
-    const livePrograms = Object.entries(OUTLINE_PROGRAMS).filter(([, program]) => program.live());
-    if (ids.length) {
-      try {
-        const outlineRows = await db('service_outline_packets')
-          .whereIn('estimate_id', ids)
-          .orderBy('created_at', 'desc')
-          .select(
-            'id',
-            'estimate_id',
-            'service_line',
-            'status',
-            'validation_status',
-            'turf_type',
-            'sent_at',
-            'first_viewed_at',
-            'last_viewed_at',
-            'view_count',
-            'revoked_at',
-            'expires_at',
-            'created_at',
-            'summary_json',
-            'content_json',
-            'content_library_version',
-            'protocol_version',
-            'product_registry_version',
-            'template_version',
-          );
-        const outlineIds = outlineRows.map((row) => row.id).filter(Boolean);
-        let outlineEventStats = new Map();
-        if (outlineIds.length) {
-          const eventRows = await db('service_outline_events')
-            .whereIn('packet_id', outlineIds)
-            .whereIn('event_type', ['cta_clicked'])
-            .groupBy('packet_id')
-            .select('packet_id')
-            .count({ cta_click_count: '*' })
-            .max({ last_cta_clicked_at: 'created_at' });
-          outlineEventStats = new Map(eventRows.map((row) => [row.packet_id, row]));
-        }
-        for (const row of outlineRows) {
-          const program = outlineProgram(row.service_line);
-          const byEstimate = program ? programOutlines.get(row.service_line) : outlineByEstimateId;
-          if (!row.estimate_id || byEstimate.has(row.estimate_id)) continue;
-          const stats = outlineEventStats.get(row.id) || {};
-          const currentContentLibraryVersion = program ? program.contentLibraryVersion() : contentLibraryVersion();
-          const currentProtocolVersion = program ? program.protocolVersion() : protocolVersion();
-          const staleReasons = [
-            row.content_library_version !== currentContentLibraryVersion ? 'content library updated' : null,
-            row.protocol_version !== currentProtocolVersion ? 'protocol updated' : null,
-            row.product_registry_version !== PRODUCT_REGISTRY_VERSION ? 'product facts updated' : null,
-            row.template_version !== TEMPLATE_VERSION ? 'template updated' : null,
-          ].filter(Boolean);
-          byEstimate.set(row.estimate_id, {
-            id: row.id,
-            status: row.status,
-            validationStatus: row.validation_status,
-            turfType: row.turf_type,
-            sentAt: row.sent_at,
-            firstViewedAt: row.first_viewed_at,
-            lastViewedAt: row.last_viewed_at,
-            viewCount: row.view_count || 0,
-            revokedAt: row.revoked_at,
-            expiresAt: row.expires_at,
-            createdAt: row.created_at,
-            ctaClickCount: Number(stats.cta_click_count || 0),
-            lastCtaClickedAt: stats.last_cta_clicked_at || null,
-            productCardCount: Number(row.summary_json?.productCardCount || row.content_json?.productCards?.length || 0),
-            contentLibraryVersion: row.content_library_version,
-            protocolVersion: row.protocol_version,
-            productRegistryVersion: row.product_registry_version,
-            templateVersion: row.template_version,
-            currentContentLibraryVersion,
-            currentProtocolVersion,
-            currentProductRegistryVersion: PRODUCT_REGISTRY_VERSION,
-            currentTemplateVersion: TEMPLATE_VERSION,
-            stale: staleReasons.length > 0,
-            staleReasons,
-          });
-        }
-      } catch (err) {
-        logger.warn(`[admin-estimates] service outline summary unavailable: ${err.message}`);
-      }
-    }
-
-    // Cross-reference confirmed appointments so the UI can flag estimates
-    // whose customer is already on the schedule. Two paths in priority order:
-    //   1) Linked: call-recording-processor stitches the scheduled_services.id
-    //      it just created into estimate.estimate_data.scheduled_service_id
-    //      when the same call produced both. That's an exact match.
-    //   2) Fallback: the customer simply has *some* upcoming confirmed
-    //      service. Less precise (e.g. an unrelated quarterly visit), but
-    //      still a useful signal — flagged with linked:false so the UI can
-    //      soften the wording.
-    const customerIdsForAppt = [...new Set(estimates.map((e) => e.customer_id).filter(Boolean))];
-    const linkedSvcIds = new Set();
-    for (const e of estimates) {
-      let data = e.estimate_data;
-      if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
-      if (data?.scheduled_service_id) linkedSvcIds.add(data.scheduled_service_id);
-    }
-    const apptByLinkedId = new Map();
-    const apptBySourceEstimateId = new Map();
-    const nextApptByCustomer = new Map();
-    if (customerIdsForAppt.length || linkedSvcIds.size || ids.length) {
-      // Compare scheduled_date (YYYY-MM-DD in ET) against today in ET so a
-      // late-night UTC server doesn't show today's appointment as past.
-      const todayET = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
-      const apptRows = await db('scheduled_services')
-        .where('status', 'confirmed')
-        .where('scheduled_date', '>=', todayET)
-        .where(function () {
-          if (customerIdsForAppt.length) this.whereIn('customer_id', customerIdsForAppt);
-          if (linkedSvcIds.size) this.orWhereIn('id', [...linkedSvcIds]);
-          if (ids.length) this.orWhereIn('source_estimate_id', ids);
-        })
-        .orderBy('scheduled_date', 'asc')
-        .orderBy('window_start', 'asc')
-        .select('id', 'customer_id', 'source_estimate_id', 'scheduled_date', 'window_start', 'window_display', 'service_type');
-      for (const row of apptRows) {
-        apptByLinkedId.set(row.id, row);
-        if (row.source_estimate_id && !apptBySourceEstimateId.has(row.source_estimate_id)) {
-          apptBySourceEstimateId.set(row.source_estimate_id, row);
-        }
-        if (row.customer_id && !nextApptByCustomer.has(row.customer_id)) {
-          nextApptByCustomer.set(row.customer_id, row);
-        }
-      }
-    }
-
-    // Standing record-based flag for accepted estimates with zero live/completed non-assessment visits (owner 2026-12-07).
-    const unscheduledAcceptedIds = await require('../services/accepted-unscheduled-estimates').safeFindAcceptedUnscheduledIds(db, estimates, logger);
-
-    const pricingRiskById = new Map();
-    if (includePricingRisk && estimates.length) {
-      try {
-        const batch = await buildEstimatePricingRiskBatch(estimates);
-        for (const [id, risk] of batch.entries()) pricingRiskById.set(id, risk);
-      } catch (err) {
-        for (const estimate of estimates) {
-          pricingRiskById.set(estimate.id, {
-            status: 'warning',
-            hasRisk: true,
-            missingCogsCount: 0,
-            lowMarginCount: 0,
-            warningCount: 1,
-            margin: null,
-            estimatedCost: 0,
-            labels: ['Audit Unavailable'],
-            error: err.message,
-          });
-        }
-      }
-    }
-
-    // Parsed once: the per-application lines and the row payload read the same data.
+    // Parsed once: confirmed appointments, per-application lines, and the row payload share this map.
     const parsedDataById = new Map(estimates.map((e) => [e.id, parseEstimateData(e.estimate_data)]));
     // The /data gate, judged per row: its row verdicts (the staff draft preview,
-    // or a row the customer page shows), then the call-side verdict for the
-    // rows it would serve (callSideBlocksForEstimates, one batched read; fails
-    // closed). A blocked row is neither previewable nor acceptable.
+    // or a row the customer page shows), then the call-side verdict (one batched
+    // read; fails closed). A blocked row is neither previewable nor acceptable.
     const servedRows = estimates.filter((e) => adminDraftPreviewEligible(e, '1') || isEstimateCustomerViewable(e));
-    const callBlocks = await callSideBlocksForEstimates(db, servedRows.map((e) => ({ id: e.id, status: e.status, data: parsedDataById.get(e.id) })));
-    const staffPreviewableIds = new Set(servedRows.filter((e) => !callBlocks.has(e.id)).map((e) => e.id));
-    const perApplicationById = await perApplicationByEstimateId(estimates, parsedDataById, callBlocks);
-    const acceptanceRecordIds = await acceptanceRecordIdSet(estimates);
-    // GATE_COMMISSION_SOLD_BY: null (no read, no key) while the gate is off.
-    const soldByById = await loadSoldByForList(db, estimates);
-    // Call list: the newest outbound call to each VIEWED row's phone, one batched read.
-    // A failed read costs only the field (lastCalledAt stays null).
-    const { lastCalledAtByEstimateId, lastCallOutcomeByEstimateId, stillDecidingByEstimateId, callTodayFields } = require('../services/estimate-call-list');
-    let lastCalledById = new Map();
-    try {
-      lastCalledById = await lastCalledAtByEstimateId(db, estimates);
-    } catch (err) {
-      // Never err.message: a Knex error carries the SQL with its bindings, i.e. every customer
-      // phone in the batch's whereIn (AGENTS.md, PII in logs). The driver code is enough.
-      logger.warn(`[estimates] call-list lastCalledAt read failed (${err?.code || 'no code'})`);
-    }
-    // The newest call outcome tapped on each row (POST /:id/call-outcome), one batched read. A failed read marks every
-    // row callOutcomeUnknown, and the shared rule then keeps it off Call today: a row someone logged must not come
-    // back because the read failed (the 9 AM push sends nothing then).
-    let lastCallOutcomeById = null;
-    try {
-      lastCallOutcomeById = await lastCallOutcomeByEstimateId(db, estimates.map((e) => e.id));
-    } catch (err) {
-      logger.warn(`[estimates] call-list call outcome read failed (${err?.code || 'no code'})`);
-    }
-    // What each customer said would help them decide (the estimate page's "Not ready yet?" sheet), one batched read.
-    // A failed read costs only the field: the row then follows the plain 2h rule and shows no reason.
-    let stillDecidingById = new Map();
-    try {
-      stillDecidingById = await stillDecidingByEstimateId(db, estimates.map((e) => e.id));
-    } catch (err) {
-      logger.warn(`[estimates] call-list still-deciding read failed (${err?.code || 'no code'})`);
-    }
+    // Wave 1 (5 concurrent read-only enrichers — pool-friendly cap <= 5).
+    const [
+      clickStats,
+      { outlineByEstimateId, programOutlines, livePrograms },
+      { apptByLinkedId, apptBySourceEstimateId, nextApptByCustomer },
+      unscheduledAcceptedIds,
+      { staffPreviewableIds, perApplicationById },
+    ] = await Promise.all([
+      clickStatsByEstimateId(db, ids),
+      loadEstimateOutlineSummaries(db, ids, logger),
+      loadConfirmedAppointmentsForEstimates(db, estimates, ids, parsedDataById),
+      require('../services/accepted-unscheduled-estimates').safeFindAcceptedUnscheduledIds(db, estimates, logger),
+      (async () => {
+        const callBlocks = await callSideBlocksForEstimates(
+          db,
+          servedRows.map((e) => ({ id: e.id, status: e.status, data: parsedDataById.get(e.id) })),
+        );
+        return {
+          staffPreviewableIds: new Set(servedRows.filter((e) => !callBlocks.has(e.id)).map((e) => e.id)),
+          perApplicationById: await perApplicationByEstimateId(estimates, parsedDataById, callBlocks),
+        };
+      })(),
+    ]);
+
+    // Wave 2 (up to 6 concurrent read-only enrichers; most short-circuit when unused).
+    const pricingRiskById = new Map();
+    const [
+      ,
+      acceptanceRecordIds,
+      soldByById,
+      lastCalledById,
+      lastCallOutcomeById,
+      stillDecidingById,
+    ] = await Promise.all([
+      (async () => {
+        if (!includePricingRisk || !estimates.length) return;
+        try {
+          const batch = await buildEstimatePricingRiskBatch(estimates);
+          for (const [id, risk] of batch.entries()) pricingRiskById.set(id, risk);
+        } catch (err) {
+          for (const estimate of estimates) {
+            pricingRiskById.set(estimate.id, {
+              status: 'warning', hasRisk: true, missingCogsCount: 0, lowMarginCount: 0,
+              warningCount: 1, margin: null, estimatedCost: 0, labels: ['Audit Unavailable'], error: err.message,
+            });
+          }
+        }
+      })(),
+      acceptanceRecordIdSet(estimates),
+      loadSoldByForList(db, estimates),
+      lastCalledAtByEstimateId(db, estimates).catch((err) => {
+        // Never err.message: a Knex error carries the SQL with its bindings (customer phones).
+        logger.warn(`[estimates] call-list lastCalledAt read failed (${err?.code || 'no code'})`);
+        return new Map();
+      }),
+      lastCallOutcomeByEstimateId(db, ids).catch((err) => {
+        logger.warn(`[estimates] call-list call outcome read failed (${err?.code || 'no code'})`);
+        return null;
+      }),
+      stillDecidingByEstimateId(db, ids).catch((err) => {
+        logger.warn(`[estimates] call-list still-deciding read failed (${err?.code || 'no code'})`);
+        return new Map();
+      }),
+    ]);
 
     res.json({
       estimates: estimates.map(e => {

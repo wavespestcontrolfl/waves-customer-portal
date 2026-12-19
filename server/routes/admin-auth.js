@@ -29,6 +29,8 @@ const {
 } = require('../services/staff-reset-token');
 const { employmentPatch } = require('../services/technician-eligibility');
 const { seedNewHireCapabilities } = require('../services/technician-capabilities');
+const { lockPayrollMutations } = require('../services/payroll-lock');
+const { syncEmploymentPeriods } = require('../services/technician-employment-periods');
 const { assertMayChangeFullAccessEmail, ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const staffMfa = require('../services/staff-mfa');
 const { isStaffSessionRevoked, isValidJti, revokeStaffToken } = require('../services/staff-token-revocation');
@@ -1016,6 +1018,8 @@ async function register(req, res, next) {
 
     const hash = await bcrypt.hash(password, 12);
     const outcome = await db.transaction(async (trx) => {
+      // Canonical lock order matching job-offers.js & admin-timetracking.js: payroll BEFORE staff identity.
+      await lockPayrollMutations(trx);
       await lockStaffAccountMutations(trx);
       // One mailbox, one staff row: not another row's email and not another row's linked Google address.
       const existing = await findStaffByLoginEmail(trx, normalizedEmail);
@@ -1043,6 +1047,14 @@ async function register(req, res, next) {
       // Same start as a Team-tab hire: every category pending review until
       // the Capabilities editor marks it Qualified.
       await seedNewHireCapabilities(trx, tech.id);
+      await syncEmploymentPeriods(trx, {
+        technicianId: tech.id,
+        previousStatus: null,
+        nextStatus: 'active',
+        hireDate: null,
+        createdAt: tech.created_at || null,
+        currentEmploymentEndedOn: null,
+      });
       return { tech };
     });
     if (outcome.conflict) return res.status(409).json({ error: 'Email already in use' });

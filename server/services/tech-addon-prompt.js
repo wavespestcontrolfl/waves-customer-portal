@@ -50,6 +50,7 @@ const { seriesCustomerSkipReason, SERIES_CUSTOMER_COLUMNS } = require('./series-
 const { coveredTermsAsOf } = require('./annual-prepay-renewals');
 const { loadComponents } = require('./plan-rate-ledger');
 const { etDateString } = require('../utils/datetime-et');
+const { fastCompletePhase1Live, fieldFindingBarAllowedForRole } = require('../config/feature-gates');
 const linkage = require('./estimate-property-linkage');
 const {
   resolveVisitPropertyScope,
@@ -76,6 +77,12 @@ const PILLAR_PROMPTS = Object.freeze({
     detail: 'Ask if they want a Pest Control quote (WaveGuard bundle savings apply). Tap below to flag for the office.',
   }),
 });
+
+function withSpotFlagBar(prompt, techRole) {
+  if (!prompt || !techRole) return prompt;
+  const barEnabled = fastCompletePhase1Live() === true && fieldFindingBarAllowedForRole(techRole) === true;
+  return barEnabled ? { ...prompt, spotFlagBarEnabled: true } : prompt;
+}
 
 const CUSTOMER_PROMPT_COLUMNS = Object.freeze([
   ...SERIES_CUSTOMER_COLUMNS,
@@ -333,12 +340,15 @@ async function techAddonPromptFacts(svc, dbh, deps = {}) {
     if (activeRates.some((row) => !row.family_key || row.family_key === 'unattributed')) return null;
     if (Number(customer.monthly_rate) > 0 && !activeRates.length) return null;
 
-    return pickTechAddonPrompt([...new Set([...visitKeys, ...addonKeys])], {
-      isCommercial: false,
-      planRateFamilies: activeRates.map((row) => String(row.family_key)),
-      heldFamilies,
-      prepayFamilies,
-    });
+    return withSpotFlagBar(
+      pickTechAddonPrompt([...new Set([...visitKeys, ...addonKeys])], {
+        isCommercial: false,
+        planRateFamilies: activeRates.map((row) => String(row.family_key)),
+        heldFamilies,
+        prepayFamilies,
+      }),
+      deps.techRole,
+    );
   } catch {
     return null;
   }

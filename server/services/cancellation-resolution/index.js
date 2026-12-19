@@ -15,6 +15,7 @@
 
 const db = require('../../models/db');
 const { gateEnvValue } = require('../../config/feature-gates');
+const { recordRouteCancelAuditForCase } = require('../dynamic-sales-ladder');
 const { REASON_CODE_VERSION, isReasonCode, reasonCodeMeta } = require('./reason-codes');
 const { loadCancellationFacts } = require('./facts');
 const { resolveCancellation } = require('./resolve');
@@ -152,10 +153,16 @@ async function releaseUnappliedCase({ caseId, customerId, code }) {
   });
 }
 
+async function openCancellationCaseWithAudit(args, dbh = db) {
+  const inserted = await openCancellationCase(args, dbh);
+  await recordRouteCancelAuditForCase(dbh, inserted, { customerId: args?.customerId, families: args?.families });
+  return inserted;
+}
+
 module.exports = {
   GATE,
   cancelFlowV2Enabled,
   previewCancellationResolution,
-  openCancellationCase,
+  openCancellationCase: openCancellationCaseWithAudit,
   releaseUnappliedCase,
 };

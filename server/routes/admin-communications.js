@@ -26,7 +26,7 @@ const {
   canonicalSmsLegacyLinkSql,
   canonicalSmsAddressProjectionSql,
 } = require('../services/sms-response-policy');
-const { loadPendingSmsConversations, NEEDS_REPLY_SINCE } = require('../services/sms-pending-conversations');
+const { loadPendingSmsConversations, openInboxRows, NEEDS_REPLY_SINCE } = require('../services/sms-pending-conversations');
 const { loadComposerThreadSupplement } = require('../services/communications-thread-context');
 const { logPage } = require('../services/inbox-preview');
 const { resolveVerifiedOutboundAttachments } = require('../services/sms-media');
@@ -2411,6 +2411,22 @@ async function callHandler(req, res, next) {
 }
 router.post('/call', requireAdmin, onSiteCallMiddleware, callHandler);
 
+// The phone Needs reply list must drop Done peers before search or paging.
+async function inboxPendingRows(req, customerId) {
+  const excludeHandled = req.techRole === 'admin' && !customerId && req.query.excludeHandled === 'true';
+  const rows = await loadPendingSmsConversations({
+    excludePhones: ADMIN_PHONES, customerId, since: NEEDS_REPLY_SINCE, includeInboxState: excludeHandled,
+  });
+  return { pending: excludeHandled ? openInboxRows(rows) : rows, excludeHandled };
+}
+
+function replyPaging(enabled, pendingIds, next) {
+  if (!enabled) return {};
+  const ids = [...pendingIds].sort();
+  const replyVersion = require('node:crypto').createHash('sha256').update(ids.join(',')).digest('base64url');
+  return { replyVersion, replyNextId: next?.id ?? null };
+}
+
 // GET /api/admin/communications/log — SMS history (reads unified messages
 // table since PR 2; sms_log still gets dual-written for legacy consumers).
 router.get('/log', async (req, res, next) => {
@@ -2434,6 +2450,7 @@ router.get('/log', async (req, res, next) => {
       messageAlias: 'messages', conversationAlias: 'conversations',
       customerAlias: 'customers', legacyAlias: 'sms_response',
     });
+    let phoneReplies = false;
     let pendingIds = [];
     let pendingPeers = [];
 
@@ -2536,11 +2553,8 @@ router.get('/log', async (req, res, next) => {
     if (direction) query = query.where('messages.direction', direction);
     if (messageType) query = query.where('messages.message_type', messageType);
     if (needsResponse === 'true') {
-      const pending = await loadPendingSmsConversations({
-        excludePhones: ADMIN_PHONES,
-        customerId,
-        since: NEEDS_REPLY_SINCE,
-      });
+      const { pending, excludeHandled } = await inboxPendingRows(req, customerId);
+      phoneReplies = excludeHandled;
       pendingIds = pending.filter((row) => row.source === 'canonical').map((row) => row.id);
       pendingPeers = [...new Set(pending.map((row) => row.peer).filter(Boolean))];
       // Shared-reader peers are derived from immutable event evidence. The
@@ -2668,7 +2682,8 @@ router.get('/log', async (req, res, next) => {
         media: m.media,
       };
     });
-    const payload = await logPage(req, messages, { page: requestedPage, limit: effectiveLimit, hasMore, nextPage: hasMore ? requestedPage + 1 : null });
+    const boundary = replyPaging(phoneReplies, pendingIds, rowsPlusOne[effectiveLimit]);
+    const payload = await logPage(req, messages, { ...boundary, page: requestedPage, limit: effectiveLimit, hasMore, nextPage: hasMore ? requestedPage + 1 : null });
     res.json(await require('../services/sms-household-link-admin').attachThreadHouseholdSuggestion(
       db, payload, { req, contactFilter, anchorSid, messages: payload.messages },
     ));

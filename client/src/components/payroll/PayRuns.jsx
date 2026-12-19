@@ -81,8 +81,11 @@ function excessLineLabel(figures) {
 // How the production share of the pay week was worked out: credited production, the bar, what is above it, the rate(s), the share.
 function StubProductionShare({ figures }) {
   if (!figures) return null;
+  const appliedBarShifts = figures.barShifts ?? figures.shifts;
   const barWords = figures.barType === 'per_shift'
-    ? `Bar (${figures.shifts} ${figures.shifts === 1 ? 'shift' : 'shifts'})`
+    ? (appliedBarShifts < figures.shifts
+      ? `Bar (${appliedBarShifts} ${appliedBarShifts === 1 ? 'shift' : 'shifts'} max; ${figures.shifts} worked)`
+      : `Bar (${appliedBarShifts} ${appliedBarShifts === 1 ? 'shift' : 'shifts'})`)
     : 'Bar (weekly)';
   const hasTiers = figures.tier1CapCents != null;
   const hasExcess = figures.singleStopCapCents != null && Number(figures.singleStopExcessCents) > 0;

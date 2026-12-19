@@ -80,6 +80,46 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
     await app.schema.createTable('collections_flags', (t) => {
       t.increments('id'); t.uuid('customer_id'); t.text('flag'); t.text('reason'); t.timestamp('released_at'); t.text('created_by');
     });
+    // the saved-card attempt table the autopay-hold guard reads (no rows = no terminal decline)
+    await app.schema.createTable('stripe_invoice_charge_attempts', (t) => {
+      t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()'));
+      t.uuid('invoice_id'); t.uuid('payment_method_id'); t.text('stripe_payment_intent_id'); t.text('idempotency_key');
+      t.text('status'); t.text('decline_code'); t.timestamp('submitted_at'); t.timestamp('resolved_at');
+      t.timestamp('created_at').defaultTo(app.fn.now());
+    });
+    await app.schema.createTable('stripe_orphan_charges', (t) => {
+      t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()'));
+      t.uuid('invoice_id'); t.text('stripe_payment_intent_id'); t.boolean('resolved').notNullable().defaultTo(false);
+    });
+    await app.schema.createTable('payment_methods', (t) => {
+      t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()'));
+      t.uuid('customer_id'); t.text('processor'); t.text('method_type'); t.text('stripe_payment_method_id');
+      t.boolean('is_default'); t.boolean('autopay_enabled'); t.text('exp_month'); t.text('exp_year'); t.text('ach_status');
+      t.timestamp('updated_at').defaultTo(app.fn.now());
+    });
+    await app.schema.createTable('payments', (t) => {
+      t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()'));
+      t.uuid('customer_id'); t.uuid('payment_method_id'); t.decimal('amount', 10, 2); t.integer('base_amount_cents');
+      t.text('status'); t.timestamp('next_retry_at'); t.integer('retry_count').defaultTo(0); t.text('failure_reason'); t.text('processor');
+      t.text('stripe_charge_id'); t.text('stripe_payment_intent_id'); t.text('description'); t.jsonb('metadata');
+      t.uuid('superseded_by_payment_id'); t.timestamp('created_at').defaultTo(app.fn.now());
+    });
+    await app.schema.createTable('payment_plans', (t) => {
+      t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()')); t.uuid('invoice_id'); t.text('status');
+    });
+    await app.schema.createTable('scheduled_services', (t) => {
+      t.uuid('id').primary(); t.text('status');
+    });
+    await app.schema.createTable('service_records', (t) => {
+      t.uuid('id').primary(); t.uuid('scheduled_service_id');
+    });
+    await app.schema.createTable('annual_prepay_terms', (t) => {
+      t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()')); t.uuid('prepay_invoice_id');
+    });
+    await app.schema.createTable('audit_log', (t) => {
+      t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()')); t.text('resource_type'); t.uuid('resource_id');
+      t.text('action'); t.jsonb('metadata'); t.timestamp('created_at').defaultTo(app.fn.now());
+    });
     await app.schema.createTable('invoices', (t) => {
       t.uuid('id').primary();
       t.uuid('customer_id');
@@ -92,6 +132,9 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
       t.timestamp('sms_sent_at');
       t.uuid('payer_id');
       t.string('scheduled_send_error');
+      t.string('invoice_number');
+      t.uuid('scheduled_service_id');
+      t.uuid('service_record_id');
     });
     await app.schema.createTable('invoice_followup_sequences', (t) => {
       t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()'));
@@ -102,6 +145,7 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
       t.timestamp('next_touch_at');
       t.timestamp('last_touch_at');
       t.integer('touches_sent').defaultTo(0);
+      t.boolean('is_autopay_held').defaultTo(false);
       t.timestamp('touch_claimed_at');
       t.timestamp('anchor_at');
       t.text('paused_reason');
@@ -869,6 +913,108 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
         // this schedule was among those revisited: re-armed again, for the day after
         expect(new Date((await fresh(s.id)).next_touch_at).getTime()).toBe(Followups.heldTouchFloor(tomorrow).getTime());
       });
+
+      test('reconciles a terminally-declined autopay_hold member sequence under lock so member_autopay_hold does not trap the open customer schedule', async () => {
+        const c = await customer();
+        const pmId = randomUUID();
+        await app('payment_methods').insert({
+          id: pmId, customer_id: c, processor: 'stripe', method_type: 'card',
+          stripe_payment_method_id: 'pm_card_1', is_default: true, autopay_enabled: true, exp_month: '12', exp_year: '2030',
+        });
+        const declinedMember = await member(c, { sentDaysAgo: 30, step: 0, status: 'autopay_hold' });
+        await app('invoices').where({ id: declinedMember.invoiceId }).update({ invoice_number: 'WPC-DECL-1' });
+        const attemptId = randomUUID();
+        await app('stripe_invoice_charge_attempts').insert({
+          id: attemptId, invoice_id: declinedMember.invoiceId, payment_method_id: pmId,
+          status: 'failed', decline_code: 'lost_card', created_at: ago(25),
+        });
+        await app('payments').insert({
+          customer_id: c, status: 'failed', processor: 'stripe',
+          metadata: { invoice_id: declinedMember.invoiceId, saved_card_attempt_id: attemptId, source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'card' },
+          created_at: ago(25),
+        });
+        const untouchedMember = await member(c, { sentDaysAgo: 20, step: 0, status: 'autopay_hold' });
+        const s = await openSchedule(c, { status: 'active', next_touch_at: ago(0.05) });
+
+        // First call returns member_autopay_hold; runner reconciles eligible declined members and re-resolves.
+        const claim = await Schedule.claim(s.id, NOW, { database: app });
+        const released = await Schedule.releaseTerminalDeclineMemberHolds(
+          claim.schedule,
+          { id: c },
+          [declinedMember.invoiceId, untouchedMember.invoiceId],
+          { claimStamp: claim.claimStamp, now: NOW, database: app },
+        );
+        expect(released).toEqual({ releasedSeqIds: [declinedMember.seq.id], reconciledCount: 1, earliestDueAt: expect.any(Date) });
+        const declinedSeq = await seqRow(declinedMember.seq.id);
+        expect(declinedSeq).toMatchObject({ status: 'active', is_autopay_held: false });
+        expect(declinedSeq.touch_claimed_at).not.toBeNull();
+        expect((await seqRow(untouchedMember.seq.id)).status).toBe('autopay_hold');
+        await Schedule.releaseClaim({ ...claim, memberSeqIds: [...claim.memberSeqIds, ...released.releasedSeqIds] }, { database: app });
+        expect((await seqRow(declinedMember.seq.id)).touch_claimed_at).toBeNull();
+
+        // Expired ladder (!adoptionLanding): completes quietly without stamping touch_claimed_at instead of stale-activating.
+        const expiredMember = await member(c, { sentDaysAgo: 120, step: 0, status: 'autopay_hold' });
+        await app('invoices').where({ id: expiredMember.invoiceId }).update({ invoice_number: 'WPC-DECL-EXP' });
+        const expAtt = randomUUID();
+        await app('stripe_invoice_charge_attempts').insert({
+          id: expAtt, invoice_id: expiredMember.invoiceId, payment_method_id: pmId,
+          status: 'failed', decline_code: 'lost_card', created_at: ago(115),
+        });
+        await app('payments').insert({
+          customer_id: c, status: 'failed', processor: 'stripe',
+          metadata: { invoice_id: expiredMember.invoiceId, saved_card_attempt_id: expAtt, source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'card' },
+          created_at: ago(115),
+        });
+        const expClaim = await Schedule.claim(s.id, NOW, { database: app });
+        const expOut = await Schedule.releaseTerminalDeclineMemberHolds(
+          expClaim.schedule, { id: c }, [expiredMember.invoiceId], { claimStamp: expClaim.claimStamp, now: NOW, database: app },
+        );
+        expect(expOut).toEqual({ releasedSeqIds: [], reconciledCount: 1, earliestDueAt: null });
+        expect(await seqRow(expiredMember.seq.id)).toMatchObject({
+          status: 'completed', step_index: Schedule.STEPS.length, is_autopay_held: false, next_touch_at: null, touch_claimed_at: null,
+        });
+        await Schedule.releaseClaim(expClaim, { database: app });
+        // Subsequent revival pass must NOT revive the expired completed member (step_index === STEPS.length).
+        await Followups._test.reviveReopenedLowStepSequences();
+        expect(await seqRow(expiredMember.seq.id)).toMatchObject({ status: 'completed', step_index: Schedule.STEPS.length });
+
+        // Deferring a reconciled schedule preserves 'held' status (so planStage never skips the held step) and activates 'autopay_hold'.
+        await app('customer_dunning_schedules').where({ id: s.id }).update({ status: 'held', held_reason: 'member_autopay_hold', next_touch_at: ago(0.05) });
+        const heldClaim = await Schedule.claim(s.id, NOW, { database: app });
+        const deferTo = new Date(NOW.getTime() + 2 * DAY);
+        expect(await Schedule.deferReconciledSchedule(heldClaim.schedule, deferTo, { claimStamp: heldClaim.claimStamp, database: app })).toBe(true);
+        expect((await fresh(s.id)).status).toBe('held');
+        await Schedule.releaseClaim(heldClaim, { database: app });
+
+        // Also verify Runner.processSchedule drives reconciliation end-to-end when the schedule starts in autopay_hold.
+        const declined2 = await member(c, { sentDaysAgo: 25, step: 0, status: 'autopay_hold' });
+        await app('invoices').where({ id: declined2.invoiceId }).update({ invoice_number: 'WPC-DECL-2' });
+        const attempt2 = randomUUID();
+        await app('stripe_invoice_charge_attempts').insert({
+          id: attempt2, invoice_id: declined2.invoiceId, payment_method_id: pmId,
+          status: 'failed', decline_code: 'lost_card', created_at: ago(20),
+        });
+        await app('payments').insert({
+          customer_id: c, status: 'failed', processor: 'stripe',
+          metadata: { invoice_id: declined2.invoiceId, saved_card_attempt_id: attempt2, source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'card' },
+          created_at: ago(20),
+        });
+        await app('customer_dunning_schedules').where({ id: s.id }).update({ status: 'autopay_hold', next_touch_at: ago(0.05) });
+        autopay().mockResolvedValue(true);
+        mockResolve
+          .mockResolvedValueOnce({
+            kind: 'hold', reason: 'member_autopay_hold',
+            members: [
+              { invoice_id: declinedMember.invoiceId, cents: 10000, seqStatus: 'active', quiet: false },
+              { invoice_id: declined2.invoiceId, cents: 10000, seqStatus: 'autopay_hold', quiet: false },
+            ],
+          })
+          .mockResolvedValueOnce(setFor([declinedMember, declined2]));
+        await Runner.processSchedule(s.id, NOW);
+        expect((await seqRow(declined2.seq.id)).status).toBe('active');
+        expect((await seqRow(declined2.seq.id)).touch_claimed_at).toBeNull();
+        expect(mockResolve).toHaveBeenCalledTimes(2);
+      });
     });
     describe('the Auto Pay hold alert (owner 2026-10-29: the office decides, nothing is sent)', () => {
       const autopay = () => require('../services/autopay-eligibility').customerOnAutopay;
@@ -909,6 +1055,20 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
         expect(await Schedule.markAutopayHold(claim2.schedule, { claimStamp: claim2.claimStamp, now: again, database: app })).toBe(true);
         expect(holdAlerts()).toHaveLength(2);
         expect(new Set(holdAlerts().map((call) => call[3].dedupeKey)).size).toBe(2);
+      });
+
+      test('a mixed balance containing a declined card uses review-only alert wording instead of instructing staff to charge the card', async () => {
+        const { c, row, later } = await promoted();
+        const [firstInv] = await app('invoices').where({ customer_id: c }).select('id');
+        await app('stripe_invoice_charge_attempts').insert({
+          invoice_id: firstInv.id, status: 'failed', decline_code: 'lost_card', created_at: ago(5),
+        });
+        mockNotify.mockClear();
+        autopay().mockResolvedValue(true);
+        expect((await Runner.processSchedule(row.id, later)).outcome).toBe('autopay_hold');
+        expect(holdAlerts()).toHaveLength(1);
+        expect(holdAlerts()[0][1]).toBe('Billing — review the failed payment for Pat S.');
+        expect(holdAlerts()[0][2]).toBe('Pat S. has a failed Auto Pay payment; 2 invoices ($200.00) are on hold.');
       });
 
       test('a customer who is not on Auto Pay raises no hold alert', async () => {

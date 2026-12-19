@@ -1761,7 +1761,9 @@ async function setCheckNumber(checkId, input, actor, conn = db) {
 // The breakdown a stub prints under its production share line: no stop rows, nothing about a customer.
 const stubShare = (figures, shareCents) => ({
   creditedCents: figures.creditedCents, barCents: figures.barCents, aboveBarCents: figures.aboveBarCents,
-  rateBps: figures.rateBps, barType: figures.barType, shifts: figures.shifts, shareCents,
+  rateBps: figures.rateBps, barType: figures.barType, shifts: figures.shifts,
+  ...(figures.barShifts != null ? { barShifts: figures.barShifts } : {}),
+  shareCents,
   ...productionSharePay.waterfallBreakdownOf(figures),
   // Refund take-backs moved this week (the net, negative = credit given back): creditedCents is after them (payroll-production-share.js).
   ...(Number(figures.refundTakeBackCents) ? { refundTakeBackCents: Number(figures.refundTakeBackCents) } : {}),

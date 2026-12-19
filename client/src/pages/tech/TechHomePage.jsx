@@ -236,6 +236,31 @@ function isReserviceFastCompleteEligible(service) {
     && !TERMINAL_SERVICE_STATUSES.has(String(service?.status || ''));
 }
 
+const isAddonSpotFlagBlocked = (service, savedIds) => (
+  !service || TERMINAL_STATUSES_VISIT.has(service.status) || savedIds.has(String(service.id))
+  || isReserviceFastCompleteEligible(service) || service.isReservice === true || service.isCallback === true
+);
+
+// Which Fast Complete sheet (with SendEstimateBar) a Visit Brief add-on prompt tap opens, or null to fall back to FieldLeadModal.
+function resolveAddonSpotFlagKind(service, savedIds, stationOpts) {
+  if (isAddonSpotFlagBlocked(service, savedIds)) return null;
+  if (!usesDispatchCompletion(service) && isPestControlService(service)) {
+    return (isLaneReportEligible(service) || isFastCompleteReportEligible(service)) ? 'pest' : null;
+  }
+  if (closesOutAsVisit(service) || isProjectBackedCompletion(service)) return null;
+  const kind = fastCompleteSheetFor(service, stationOpts);
+  return ['pest', 'tree_shrub', 'lawn'].includes(kind) ? kind : null;
+}
+
+function useAddonSpotFlagOpener({ savedIds, stationMapOff, stationSheetOn, openLawnSheet, setFastCompleteService, setTreeShrubFastService, setLeadServiceType, setLeadTarget }) {
+  return useCallback((service, targetFamily, fallbackLeadType = '') => {
+    const kind = targetFamily ? resolveAddonSpotFlagKind(service, savedIds, { stationMapOff, stationSheetOn }) : null;
+    const openers = { pest: setFastCompleteService, tree_shrub: setTreeShrubFastService, lawn: openLawnSheet };
+    if (kind && openers[kind]) openers[kind]({ ...service, initialSpotFlag: { serviceKey: targetFamily } });
+    else { setLeadServiceType(typeof fallbackLeadType === 'string' ? fallbackLeadType : ''); setLeadTarget(service); }
+  }, [savedIds, stationMapOff, stationSheetOn, openLawnSheet, setFastCompleteService, setTreeShrubFastService, setLeadServiceType, setLeadTarget]);
+}
+
 // Fast Complete report flow (GATE_FAST_COMPLETE_REPORT): isFastCompleteReportEligible
 // lives in lib/pest-fast-complete.js, shared with admin Dispatch (owner 2026-10-05).
 
@@ -1182,7 +1207,7 @@ export default function TechHomePage({ section = 'today' }) {
     if (usesDispatchCompletion(service)) openTypedVisit(service);
     else if (isPestControlService(service)) openPestCompletion(service);
     else openUntypedVisit(service);
-  }, [resolveTap, openLawnSheet, openTypedVisit, openPestCompletion, openUntypedVisit]);
+  }, [resolveTap, openLawnSheet, openTypedVisit, openPestCompletion, openUntypedVisit]); const openAddonSpotFlag = useAddonSpotFlagOpener({ savedIds: saved.serviceIds, stationMapOff, stationSheetOn, openLawnSheet, setFastCompleteService, setTreeShrubFastService, setLeadServiceType, setLeadTarget });
   const drivewayBridge = useDrivewaySheetBridge({
     stops,
     operatorId: staffIdForDevice,
@@ -1281,7 +1306,7 @@ export default function TechHomePage({ section = 'today' }) {
                 onRetry={() => loadStopDetail(selectedVisit)}
                 onPhotos={(service) => setPhotoTarget({ id: service.id, customerName: service.customerName || service.customer_name || 'Customer' })}
                 onProject={openServiceReport} onZone={setZoneTarget}
-                onLead={(service, initialType = '') => { setLeadServiceType(typeof initialType === 'string' ? initialType : ''); setLeadTarget(service); }}
+                onLead={(service, initialType = '') => { setLeadServiceType(typeof initialType === 'string' ? initialType : ''); setLeadTarget(service); }} onSpotFlag={openAddonSpotFlag}
                 onEstimate={estimateSetup ? (service) => setEstimateTarget({ service }) : null}
                 onTakePayment={(service, invoice) => setPaymentTarget({ service, invoiceId: invoice.id, amount: invoice.amountDue })}
                 onOutcome={setOutcomeTarget}
@@ -1447,7 +1472,7 @@ export default function TechHomePage({ section = 'today' }) {
             reserviceAsksEnabled: fastCompleteService.reserviceAsksEnabled === true,
             technicianName: fastCompleteService.technicianName || fastCompleteService.technician_name || null,
             lat: fastCompleteService.lat ?? null,
-            lng: fastCompleteService.lng ?? null,
+            lng: fastCompleteService.lng ?? null, initialSpotFlag: fastCompleteService.initialSpotFlag,
           }}
           request={sheetRequest}
           operatorId={staffIdForDevice}
@@ -1501,7 +1526,7 @@ export default function TechHomePage({ section = 'today' }) {
             routedCustomerId: treeShrubFastService.customerId || treeShrubFastService.customer_id || null,
             routedScheduledDate: treeShrubFastService.scheduledDate || treeShrubFastService.scheduled_date || null,
             routedPropertyId: 'propertyId' in treeShrubFastService ? treeShrubFastService.propertyId : undefined,
-            routedAddress: typeof treeShrubFastService.address === 'string' ? treeShrubFastService.address : null,
+            routedAddress: typeof treeShrubFastService.address === 'string' ? treeShrubFastService.address : null, initialSpotFlag: treeShrubFastService.initialSpotFlag,
           }}
           request={sheetRequest}
           operatorId={staffIdForDevice}
@@ -1575,7 +1600,7 @@ export default function TechHomePage({ section = 'today' }) {
       {lawnFastService && (
         <FastCompleteLawnSheet
           key={lawnFastService.id}
-          service={{ ...lawnSheetService(lawnFastService), ...drivewayBridge.fieldsFor(lawnFastService) }}
+          service={{ ...lawnSheetService(lawnFastService), ...drivewayBridge.fieldsFor(lawnFastService), initialSpotFlag: lawnFastService.initialSpotFlag }}
           request={sheetRequest}
           operatorId={staffIdForDevice}
           catalog={lawnFast.catalog}

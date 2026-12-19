@@ -82,6 +82,8 @@ import { MISTING_FORM_DEFAULTS, NO_MISTING, defaultMistingLabel, mistingOption, 
 import MistingLayoutDesigner from "../../components/admin/MistingLayoutDesigner";
 import RoofReadPanel, { roofSpotFrom, roofAddressDoubtful } from "../../components/admin/RoofReadPanel";
 import ExclusionStudioLauncher, { applyStudioPricingToForm, isStudioSaveCurrent, markStudioDraftsSynced, normalizeStudioState, studioSaveField } from "../../components/admin/exclusion-studio/ExclusionStudioLauncher";
+import EstimateWalkthroughPhotosPanel from "../../components/admin/EstimateWalkthroughPhotosPanel";
+import FieldFindingPreviewCard, { useFieldFindingPreview } from "../../components/admin/FieldFindingPreviewCard";
 
 // The estimate a roof read belongs to: a draft saved this session, or a reopened estimate only while the form
 // still shows that estimate's saved address (an edited address is a different roof). The panel is keyed on the
@@ -3131,7 +3133,7 @@ export default function EstimateToolViewV2({
   // response is compared against the address the form holds NOW before
   // anything (property autofill, customer match) applies.
   const formAddressRef = useRef("");
-  const [savedId, setSavedId] = useState(null); const [exclusionStudio, setExclusionStudio] = useState(null); const exclusionStudioRevRef = useRef(0); const handleExclusionStudioChange = useCallback((s) => { exclusionStudioRevRef.current += 1; setExclusionStudio(s); setSavedId(null); setSavedViewUrl(null); }, []); const applyExclusionStudio = useCallback((p) => { setForm((prev) => applyStudioPricingToForm(prev, p)); setEstimate(null); setSavedId(null); setSavedViewUrl(null); }, []);
+  const [savedId, setSavedId] = useState(null); const [exclusionStudio, setExclusionStudio] = useState(null); const fieldFinding = useFieldFindingPreview(); const exclusionStudioRevRef = useRef(0); const handleExclusionStudioChange = useCallback((s) => { exclusionStudioRevRef.current += 1; setExclusionStudio(s); setSavedId(null); setSavedViewUrl(null); }, []); const applyExclusionStudio = useCallback((p) => { setForm((prev) => applyStudioPricingToForm(prev, p)); setEstimate(null); setSavedId(null); setSavedViewUrl(null); }, []);
   const [savedViewUrl, setSavedViewUrl] = useState(null);
   useEffect(() => {
     formAddressRef.current = String(form.address || "");
@@ -3395,8 +3397,7 @@ export default function EstimateToolViewV2({
       // re-link the lead), but the extracted address list must survive so a
       // 3+ property call can keep chaining (codex #3244 r3). Only a true
       // context reset (no group in progress) clears it.
-      if (!groupAnchorId) setLeadAdditionalProperties([]);
-      return undefined;
+      if (!groupAnchorId) setLeadAdditionalProperties([]); fieldFinding.clearLead(); return undefined;
     }
     let cancelled = false;
     (async () => {
@@ -3422,7 +3423,7 @@ export default function EstimateToolViewV2({
             (p) => p && String(p.address_line1 || "").trim(),
           )
           : [];
-        if (!cancelled) setLeadAdditionalProperties(list);
+        if (!cancelled) { setLeadAdditionalProperties(list); fieldFinding.setFromLead(d?.fieldFinding); }
       } catch {
         /* informational only — never block the builder */
       }
@@ -3468,7 +3469,7 @@ export default function EstimateToolViewV2({
           return;
         }
         if (!d.editable) {
-          setEditMode(null);
+          setEditMode(null); fieldFinding.clearEdit();
           setAddressUnverified(null);
           setConfirmAddress(false);
           setEditLoadError(
@@ -3490,7 +3491,7 @@ export default function EstimateToolViewV2({
         setEnrichedProfile(scopeUnitParcelProfile(d.engineProfile) || null);
         forgetScopeAnswer();
         setLookupMeta(null);
-        setSatelliteData(null); setExclusionStudio(null);
+        setSatelliteData(null); setExclusionStudio(null); fieldFinding.clearEdit();
         // The stored result does not carry the server's tier-availability flag
         // (it is stamped on fresh calculate responses): restore it from the
         // edit source so the Good / Better / Best checkbox shows on a reopen.
@@ -3508,7 +3509,7 @@ export default function EstimateToolViewV2({
             ...(d.operatorSetupFeeWaiver?.waived === true ? { operatorSetupFeeWaived: true } : {}),
           }
           : null);
-        setSavedId(stale ? null : d.id); setExclusionStudio(normalizeStudioState(d.exclusionStudio));
+        setSavedId(stale ? null : d.id); setExclusionStudio(normalizeStudioState(d.exclusionStudio)); fieldFinding.setFromEdit(d.fieldFinding);
         setReopenNotice(notice);
         setSavedViewUrl(estimatePreviewUrlFromSave(d));
         setPriceRecomputeNotice(null);
@@ -3585,7 +3586,7 @@ export default function EstimateToolViewV2({
         setSavedViewUrl(null);
         setEnrichedProfile(null);
         forgetScopeAnswer();
-        setSatelliteData(null); setExclusionStudio(null);
+        setSatelliteData(null); setExclusionStudio(null); fieldFinding.clearEdit();
         setGroupAnchorId(null);
         setMoveSeed({ moveId, status: "ready", data: d, droppedDiscountLabel, error: "", estimateId: null });
       } catch (e) {
@@ -3607,7 +3608,7 @@ export default function EstimateToolViewV2({
   function exitEditMode() {
     if (dirty && !window.confirm("Start a new estimate with unsaved changes?")) return;
     onStartNew?.();
-    setEditMode(null);
+    setEditMode(null); fieldFinding.clearEdit();
     // The county-roll warning is scoped to the draft it was loaded for (codex r21 P2).
     setAddressUnverified(null);
     setConfirmAddress(false);
@@ -4889,7 +4890,7 @@ export default function EstimateToolViewV2({
     lookupAbortRef.current?.abort();
     lookupSeqRef.current += 1;
     onStartNew?.();
-    setEditMode(null);
+    setEditMode(null); fieldFinding.clearEdit();
     // The county-roll warning is scoped to the draft it was loaded for (codex r21 P2).
     setAddressUnverified(null);
     setConfirmAddress(false);
@@ -6382,7 +6383,7 @@ export default function EstimateToolViewV2({
     setLoadedSavedPalmV2(null);
     setLoadedLegacyPalmNutrition(false);
     // The last roof read belongs to the last estimate.
-    setRoofReadEpoch((n) => n + 1); setExclusionStudio(null);
+    setRoofReadEpoch((n) => n + 1); setExclusionStudio(null); fieldFinding.clearEdit();
     setForm((f) => ({
       ...f,
       ...clearedPropertyFields(),
@@ -6520,7 +6521,7 @@ export default function EstimateToolViewV2({
     // Starting the next customer's quote ends any in-place edit — otherwise
     // Save changes would still PUT the new quote over the estimate that was
     // being edited.
-    setEditMode(null);
+    setEditMode(null); fieldFinding.clearEdit();
     // The county-roll warning is scoped to the draft it was loaded for (codex r21 P2).
     setAddressUnverified(null);
     setConfirmAddress(false);
@@ -6575,7 +6576,7 @@ export default function EstimateToolViewV2({
       forgetScopeAnswer();
       setExistingCustomerMatch(source.customer || null);
       if (stale) setSavedId(null);
-      setReopenNotice(notice); setExclusionStudio(normalizeStudioState(source.exclusionStudio));
+      setReopenNotice(notice); setExclusionStudio(normalizeStudioState(source.exclusionStudio)); fieldFinding.setFromEdit(source.fieldFinding);
       setEditMode((current) => ({ ...current, status: source.status, editVersion: source.editVersion }));
       if (!source.editable) setEditLoadError(source.blockReason);
       // Same as the edit loader: the stored result carries no tier-availability
@@ -7288,7 +7289,7 @@ export default function EstimateToolViewV2({
                     // it — a later Unlink still restores what was typed
                     // (codex #3768 r4).
                     setSatelliteStatus({ type: "", msg: "" });
-                    setSatelliteData(null); setExclusionStudio(null);
+                    setSatelliteData(null); setExclusionStudio(null); fieldFinding.clearEdit();
                     setEstimate(null);
                     // A saved row priced on the cleared property is stale too.
                     setSavedId(null);
@@ -7351,6 +7352,7 @@ export default function EstimateToolViewV2({
                   )}
                 </div>
               )}
+              <FieldFindingPreviewCard state={fieldFinding} editMode={editMode} leadId={form.leadId} />
               {existingCustomerMatch && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900 flex items-center gap-2">
                   <span className="flex-1 min-w-0">
@@ -10068,7 +10070,7 @@ export default function EstimateToolViewV2({
                 . The saved/billed price is the server value.
               </div>
             )}
-            </section>
+            <EstimateWalkthroughPhotosPanel savedId={savedId} editMode={editMode} savedViewUrl={savedViewUrl} /></section>
           </div>
           {/* Saved/working price summary and optional internal diagnostics. */}
           <aside className="min-w-0 lg:sticky lg:top-6 self-start">

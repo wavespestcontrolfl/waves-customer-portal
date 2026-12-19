@@ -20,7 +20,8 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
-const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
+const { getTimingSummary } = require('../middleware/admin-timing');
 const { parseETDateTime, etDateString, addETDays } = require('../utils/datetime-et');
 const { servedPortalBuild, BOOT } = require('../middleware/portal-build-header');
 
@@ -325,6 +326,18 @@ router.get('/summary', async (req, res, next) => {
         : undefined,
     });
   } catch (err) { next(err); }
+});
+
+// GET /api/admin/usage/timings — live in-memory p50/p95 latency and SQL query
+// count summary per normalized /api/admin/* route template (admin-only, $0,
+// zero customer data or query strings).
+router.get('/timings', requireAdmin, (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const summary = getTimingSummary({
+    sort: typeof req.query.sort === 'string' ? req.query.sort : 'impact',
+    limit: req.query.limit,
+  });
+  return res.json(summary);
 });
 
 module.exports = router;

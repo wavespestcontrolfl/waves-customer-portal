@@ -868,8 +868,9 @@ describe('source contracts — where the lifecycle is wired', () => {
     expect(bookingSrc).toMatch(/loadExistingQualifyingServiceKeys\(sp, custId, \{ strict: true, planGate: false \}\)/);
     const cardRequest = fs.readFileSync(path.join(__dirname, '..', 'services', 'appointment-card-request.js'), 'utf8');
     expect(cardRequest).toMatch(/let rodentSetupOwedHere = false;[\s\S]*?resolveDirectRodentSetupObligation\(db, \{ id: request\.scheduled_service_id \}\)[\s\S]*?rodentSetupOwedHere = true;[\s\S]*?if \(customerRow && !rodentSetupOwedHere && await customerOnAutopay\(customerRow\)\) \{/);
+    const loadCustomer360 = fs.readFileSync(path.join(__dirname, '..', 'services', 'customers', 'load-customer-360.js'), 'utf8');
+    expect(loadCustomer360).toMatch(/leftJoin\('setup_fee_claims as sfc', 'apt\.prepay_invoice_id', 'sfc\.invoice_id'\)/);
     const adminCustomers = fs.readFileSync(path.join(__dirname, '..', 'routes', 'admin-customers.js'), 'utf8');
-    expect(adminCustomers).toMatch(/leftJoin\('setup_fee_claims as sfc', 'apt\.prepay_invoice_id', 'sfc\.invoice_id'\)/);
     expect(adminCustomers).toMatch(/prepaySetupFeeAmount: term\.prepay_setup_fee_amount != null \? Number\(term\.prepay_setup_fee_amount\) : null,/);
     const c360 = fs.readFileSync(path.join(__dirname, '..', '..', 'client', 'src', 'components', 'admin', 'Customer360ProfileV2.jsx'), 'utf8');
     expect(c360).toMatch(/const setupShare = Number\(term\.prepaySetupFeeAmount\) \|\| 0;\s+const coverage = Math\.round\(\(subtotal - setupShare\) \* 100\) \/ 100;\s+if \(coverage > 0\) return coverage;/);

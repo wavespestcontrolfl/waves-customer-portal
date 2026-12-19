@@ -421,7 +421,14 @@ async function readMonthlyPaidReviewLines(conn, technicianId, payoutRows) {
   return { paidLineAmountByPayoutId, paidCatchupByPayoutId };
 }
 
-async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today) {
+function formatSafetyCapForAudience(safetyCap, includeAdminNotes) {
+  if (!safetyCap) return null;
+  const out = { reason: safetyCap.reason, recordedAt: safetyCap.recordedAt || null };
+  if (includeAdminNotes) out.note = safetyCap.note || null;
+  return out;
+}
+
+async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today, { includeAdminNotes = false } = {}) {
   const currentMonth = today.slice(0, 7);
   const technician = await readTechnician(conn, technicianId);
   const getMonth = await createMonthReader(conn, technicianId, technician.hireDate, currentMonth);
@@ -462,6 +469,7 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today) 
       uncappedScore: monthlyRaw.complete ? monthlyRaw.uncappedScore : null,
       tier: monthlyRaw.complete ? monthlyRaw.tier : 'none',
       safetyCapped: Boolean(monthlyRaw.safetyCapped),
+      safetyCap: formatSafetyCapForAudience(monthlyRaw.safetyCap, includeAdminNotes),
       parts: monthlyRaw.effectiveParts ? formatParts(monthlyRaw) : [],
     },
     streak,
@@ -490,12 +498,12 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today) 
  * Read-only Scoreboard v2 for one technician and calendar month (default: current ET month).
  * Single REPEATABLE READ read-only transaction. No customer PII.
  */
-async function getScoreboardV2(technicianId, { month, now = new Date() } = {}) {
+async function getScoreboardV2(technicianId, { month, now = new Date(), includeAdminNotes = false } = {}) {
   const id = validateTechnicianId(technicianId);
   const today = etDateString(now);
   const targetMonth = resolveTargetMonth(month, today);
   return db.transaction(
-    (trx) => readScoreboardV2Snapshot(trx, id, targetMonth, today),
+    (trx) => readScoreboardV2Snapshot(trx, id, targetMonth, today, { includeAdminNotes }),
     { isolationLevel: 'repeatable read', readOnly: true },
   );
 }

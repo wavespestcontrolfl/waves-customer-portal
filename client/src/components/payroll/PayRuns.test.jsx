@@ -371,6 +371,14 @@ describe('Finalized run', () => {
       expect(breakdown).toHaveTextContent('Above the bar$1,080.00');
       expect(breakdown).toHaveTextContent('Rate15%');
       expect(breakdown).toHaveTextContent('Production share$162.00');
+
+      // 5 worked stop-days with 4-shift bar cap labels both the applied bar count and worked count
+      cleanup();
+      STUB.earnings.productionShare = { ...STUB.earnings.productionShare, shifts: 5, barShifts: 4 };
+      const detail5 = await openFinal();
+      fireEvent.click(within(detail5).getByRole('button', { name: 'Stub for Sample Alpha' }));
+      const stub5 = await within(await screen.findByRole('dialog')).findByLabelText('Pay stub');
+      expect(within(stub5).getByLabelText('Production share breakdown')).toHaveTextContent('Bar (4 shifts max; 5 worked)$2,700.00');
     } finally {
       for (const key of Object.keys(STUB)) delete STUB[key];
       Object.assign(STUB, saved);

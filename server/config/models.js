@@ -190,6 +190,7 @@ const DEFAULTS = Object.freeze({
   LIVE_CALL: 'claude-haiku-5-5',
   // SiteOne deals bell end-date read (owner 2026-11-19 "B"): one small extraction per deal email, Haiku 5.5.
   DEAL_END_DATE: 'claude-haiku-5-5',
+  REVIEW_PRAISE_CLASSIFIER: 'claude-haiku-5-5',
   // Alert clear-up agent (owner 2026-11-26: a larger model on the paid API, this lane only): Sonnet 5.5, the ROUTINE id.
   ALERT_CLEAR: 'claude-sonnet-5-5',
   // Inbound email classification (email/email-classifier.js). Owner
@@ -277,6 +278,9 @@ const DEFAULTS = Object.freeze({
   // emails, portal messages/requests/chat), cross-checked by fastStructured.
   // Dark behind GATE_REVIEW_ASK_DAY0_COMMS; override with MODEL_REVIEW_ASK_COMMS.
   REVIEW_ASK_COMMS: 'claude-sonnet-5-5',
+  // Wrap-up 1-call 5-option review middle-line rewrite (owner 2026-12-18 "do all",
+  // dark behind GATE_VISIT_FOLLOWUP_AI_REWRITE; override with MODEL_VISIT_FOLLOWUP_AI_REWRITE).
+  VISIT_FOLLOWUP_AI_REWRITE: 'claude-haiku-5-5',
   // SMS operational extraction (sms-operational-extractor.js, the text
   // channel only): office asks, promises and profile facts read from a
   // customer's text. Moved off the FLAGSHIP (highStakes) leg after two replay
@@ -309,6 +313,11 @@ const DEFAULTS = Object.freeze({
   // MODEL_GEMINI_VISION so moving truck checks never widens spend on other photo
   // lanes. Dark behind GATE_TECH_TRUCK_PHOTO_CHECK.
   GEMINI_TRUCK_PHOTO_CHECK: 'gemini-4-carbon',
+  // Estimate walkthrough photo AI caption drafts (estimate-walkthrough-ai.js,
+  // dark behind GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI): allowlisted Gemini vision
+  // only (never escalates to Carbon, Claude, or OpenAI). Override with
+  // MODEL_GEMINI_WALKTHROUGH_PHOTOS.
+  GEMINI_WALKTHROUGH_PHOTOS: 'gemini-4-neon',
   // App lawn + tree/shrub/palm Photo ID (owner 2026-10-02, "same as pest"):
   // the model for photoIdPlantV2's one Gemini read; set from the 27-photo eval.
   GEMINI_PHOTO_ID_PLANT: 'gemini-3.6-flash',
@@ -478,6 +487,8 @@ const AUTO_DISPATCH_PROOFREADER = process.env.MODEL_AUTO_DISPATCH_PROOFREADER ||
 // Service report Ask Waves answer writer (owner 2026-10-05) — its own selector.
 const REPORT_ASK           = process.env.MODEL_REPORT_ASK          || DEFAULTS.REPORT_ASK;
 const REVIEW_ASK_COMMS     = process.env.MODEL_REVIEW_ASK_COMMS    || DEFAULTS.REVIEW_ASK_COMMS;
+const VISIT_FOLLOWUP_AI_REWRITE = process.env.MODEL_VISIT_FOLLOWUP_AI_REWRITE || DEFAULTS.VISIT_FOLLOWUP_AI_REWRITE;
+const REVIEW_PRAISE_CLASSIFIER = process.env.MODEL_REVIEW_PRAISE_CLASSIFIER || DEFAULTS.REVIEW_PRAISE_CLASSIFIER;
 const SMS_OPERATIONAL_ACTIONS = process.env.MODEL_SMS_OPERATIONAL_ACTIONS || DEFAULTS.SMS_OPERATIONAL_ACTIONS;
 const GEMINI_VISION_BEST   = process.env.MODEL_GEMINI_VISION        || DEFAULTS.GEMINI_VISION_BEST;
 const GEMINI_PHOTO_ID_PLANT = process.env.MODEL_GEMINI_PHOTO_ID_PLANT || DEFAULTS.GEMINI_PHOTO_ID_PLANT;
@@ -494,6 +505,12 @@ const GEMINI_CALL_SOUND_CHECK = process.env.MODEL_GEMINI_CALL_SOUND_CHECK || DEF
 // Payday truck photo check (services/tech-truck-photo-check.js): its own selector
 // off MODEL_GEMINI_VISION so the truck photo lane runs Gemini 4 Carbon independently.
 const GEMINI_TRUCK_PHOTO_CHECK = process.env.MODEL_GEMINI_TRUCK_PHOTO_CHECK || DEFAULTS.GEMINI_TRUCK_PHOTO_CHECK;
+// Estimate walkthrough photo AI caption drafts (services/estimate-walkthrough-ai.js):
+// allowlisted low-cost Gemini vision models only (never Carbon/Claude/OpenAI).
+const WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS = Object.freeze(['gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.6-flash']);
+const GEMINI_WALKTHROUGH_PHOTOS = WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS.includes(process.env.MODEL_GEMINI_WALKTHROUGH_PHOTOS)
+  ? process.env.MODEL_GEMINI_WALKTHROUGH_PHOTOS
+  : DEFAULTS.GEMINI_WALKTHROUGH_PHOTOS;
 
 // Gemini TEXT drafting — MEASUREMENT-ONLY today: the sealed-eval exam's
 // experimental third leg drafts with it so Gemini can be ranked against the
@@ -694,6 +711,10 @@ const ROUTES = Object.freeze({
   // Payday truck photo check (owner 2026-11-27, tech-truck-photo-check.js):
   // Gemini 4 Carbon primary; Claude VISION backs it up in TEXT_POLICIES.truckPhotoCheck.
   truckPhotoCheck: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_TRUCK_PHOTO_CHECK }),
+  // Estimate walkthrough photo AI caption drafts (estimate-walkthrough-ai.js):
+  // single-leg allowlisted Gemini vision, no cross-provider fallback. Dark
+  // behind GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI.
+  estimateWalkthroughPhotos: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_WALKTHROUGH_PHOTOS }),
 });
 
 // Generated-text policies always cross providers. The shared LLM dispatcher
@@ -766,6 +787,11 @@ const TEXT_POLICIES = Object.freeze({
     primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: REVIEW_ASK_COMMS }),
     fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_BALANCED }),
   }),
+  visitFollowupAiRewrite: Object.freeze({
+    name: 'visitFollowupAiRewrite',
+    primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: VISIT_FOLLOWUP_AI_REWRITE }),
+    fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_FAST_INTERACTIVE }),
+  }),
   adsAdvisor: Object.freeze({
     name: 'adsAdvisor',
     // Daily Google Ads advisor (campaign-advisor.js) — owner ruling
@@ -786,6 +812,11 @@ const TEXT_POLICIES = Object.freeze({
     name: 'fastStructured',
     primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_FAST }),
     fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: FAST }),
+  }),
+  reviewPraiseClassifier: Object.freeze({
+    name: 'reviewPraiseClassifier',
+    primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: REVIEW_PRAISE_CLASSIFIER }),
+    fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_FAST }),
   }),
   // fastStructured for a read a technician waits on (the Fast Complete fact
   // readers), on its own OpenAI model: see DEFAULTS.OPENAI_FAST_INTERACTIVE.
@@ -1043,6 +1074,8 @@ module.exports = {
   AUTO_DISPATCH_PROOFREADER,
   REPORT_ASK,
   REVIEW_ASK_COMMS,
+  VISIT_FOLLOWUP_AI_REWRITE,
+  REVIEW_PRAISE_CLASSIFIER,
   SMS_OPERATIONAL_ACTIONS,
   TYPESAFE_JEV,
   CLOUDFLARE_CLEF,
@@ -1064,6 +1097,8 @@ module.exports = {
   GEMINI_REPORT_PHOTOS,
   GEMINI_CALL_SOUND_CHECK,
   GEMINI_TRUCK_PHOTO_CHECK,
+  GEMINI_WALKTHROUGH_PHOTOS,
+  WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS,
   GEMINI_PHOTO_ID_PLANT,
   GEMINI_TEXT_BEST,
   GEMINI_VISION_FALLBACK,

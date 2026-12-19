@@ -37,7 +37,7 @@ const NO_VISIT_LINE_VARIABLE = 'estimate_no_visit_line';
 //   A single-family home, a townhome, a duplex and a mobile home read as homes under both readings.
 // The line is optional and the estimate email is not: a row that cannot be read gets no line, never a failed send.
 function noVisitLineFor(estimate = {}, { proposalMode = false } = {}) {
-  if (proposalMode) return '';
+  if (proposalMode || require('./field-finding-publication').isYardFindingEstimate(estimate)) return '';
   if (String(estimate?.category || '').trim().toUpperCase() !== 'RESIDENTIAL') return '';
   try {
     const { isCommercialEstimateRow } = require('./plan-start-eligibility');

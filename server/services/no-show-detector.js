@@ -95,6 +95,7 @@ const DELIVERED_SMS_STATUSES = ['sent', 'delivered', 'read'];
 // 20261025040000 puts it back in the supporting index.
 const APPOINTMENT_EMAIL_EVENTS = ['appointment.confirmation', 'appointment.reminder_72h',
   'appointment.reminder_24h', 'appointment.rescheduled'];
+const APPOINTMENT_EMAIL_EVENTS_SQL = APPOINTMENT_EMAIL_EVENTS.map((e) => `'${e}'`).join(', ');
 const instant = (value) => value == null ? NaN : new Date(value).getTime();
 // Stamps that prove the tech reached the stop, in the order job-status.js
 // writes them. Any one of them clears the card.
@@ -457,14 +458,13 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
           OR (ci.metadata->>'email_message_id' IS NULL AND em.provider_message_id = (ci.metadata->>'provider_message_id'))
           OR (ci.metadata->>'email_message_id' IS NULL AND ci.metadata->>'event_type' IS NOT NULL
             AND ci.metadata->>'scheduled_service_id' IS NOT NULL AND ci.metadata->>'rendered_slot_ms' IS NOT NULL
+            AND split_part(em.idempotency_key, ':', 1) IN (${APPOINTMENT_EMAIL_EVENTS_SQL}) AND split_part(em.idempotency_key, ':', 2) = (ci.metadata->>'scheduled_service_id')
             AND em.idempotency_key LIKE (ci.metadata->>'event_type') || ':' || (ci.metadata->>'scheduled_service_id') || ':' || (ci.metadata->>'rendered_slot_ms') || ':%')
           OR (ci.metadata->>'email_message_id' IS NULL AND ci.metadata->>'event_type' IS NOT NULL
-            AND ci.metadata->>'scheduled_service_id' ~ '^[0-9a-f-]{36}$'
-            AND ci.metadata->>'rendered_slot_ms' ~ '^[0-9]+$'
-            AND em.idempotency_key LIKE (ci.metadata->>'event_type') || ':visit:%'
+            AND ci.metadata->>'scheduled_service_id' ~ '^[0-9a-f-]{36}$' AND ci.metadata->>'rendered_slot_ms' ~ '^[0-9]+$'
+            AND split_part(em.idempotency_key, ':', 2) = 'visit' AND em.idempotency_key LIKE (ci.metadata->>'event_type') || ':visit:%'
             AND split_part(em.idempotency_key, ':', 3) = (
-              SELECT sv2.visit_id::text FROM scheduled_services sv2
-              WHERE sv2.id = (ci.metadata->>'scheduled_service_id')::uuid)
+              SELECT sv2.visit_id::text FROM scheduled_services sv2 WHERE sv2.id = (ci.metadata->>'scheduled_service_id')::uuid)
             AND split_part(em.idempotency_key, ':', 5) = to_char(
               to_timestamp((ci.metadata->>'rendered_slot_ms')::bigint / 1000) AT TIME ZONE 'America/New_York', 'YYYY-MM-DD'))`));
       })

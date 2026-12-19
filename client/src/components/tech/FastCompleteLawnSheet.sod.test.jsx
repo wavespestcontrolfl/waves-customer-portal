@@ -136,6 +136,7 @@ class FixtureImage {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   requests = [];
   rootedAnswer = { enabled: true, sodRootedOn: '2026-10-05', changed: true };
   completeError = null;

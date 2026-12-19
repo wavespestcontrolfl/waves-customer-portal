@@ -994,8 +994,10 @@ async function alertHeld(schedule, reason, now, database) {
   return sent;
 }
 
+const holdFloorOrLater = (now, minNextTouchAt) => { const floor = Followups.heldTouchFloor(now); return minNextTouchAt && minNextTouchAt > floor ? minNextTouchAt : floor; };
+
 /** HELD: retry at the next run; never stale-skipped (A-7, A-15). */
-async function markHeld(schedule, reason, { claimStamp, now = new Date(), database = db }) {
+async function markHeld(schedule, reason, { claimStamp, now = new Date(), minNextTouchAt = null, database = db }) {
   const heldReason = String(reason).slice(0, 80);
   // A new hold starts its clock and its alert over: any transition INTO held from another status (whatever
   // a stale stamp says), or a DIFFERENT reason than the stored one, so an office hold (account credit,
@@ -1010,7 +1012,7 @@ async function markHeld(schedule, reason, { claimStamp, now = new Date(), databa
   const changed = await guardedOpen(database, schedule, claimStamp, CLAIMABLE_STATUSES).update({
     status: 'held', held_reason: heldReason, held_since: since,
     ...(newHold ? { hold_alerted_at: null } : {}),
-    next_touch_at: Followups.heldTouchFloor(now), updated_at: database.fn.now(),
+    next_touch_at: holdFloorOrLater(now, minNextTouchAt), updated_at: database.fn.now(),
   });
   if (Number(changed) === 1) {
     await alertHeld(newHold ? { ...schedule, held_since: since, hold_alerted_at: null } : schedule, String(reason), now, database);
@@ -1047,11 +1049,11 @@ async function markPaused(schedule, reason, { claimStamp, now = new Date(), data
  * day (next_touch_at = the held-touch floor), never parked with no date: a balance that clears
  * meanwhile closes it, and a customer who leaves autopay resumes it. Also re-arms an existing hold.
  */
-async function markAutopayHold(schedule, { claimStamp, now = new Date(), database = db }) {
+async function markAutopayHold(schedule, { claimStamp, now = new Date(), minNextTouchAt = null, database = db }) {
   const changed = await database(TABLE)
     .where({ id: schedule.id, step_index: schedule.step_index, touch_claimed_at: claimStamp })
     .whereIn('status', CLAIMABLE_STATUSES)
-    .update({ status: 'autopay_hold', next_touch_at: Followups.heldTouchFloor(now), updated_at: database.fn.now() });
+    .update({ status: 'autopay_hold', next_touch_at: holdFloorOrLater(now, minNextTouchAt), updated_at: database.fn.now() });
   // The daily revisit re-arms a hold that already stands and must stay quiet: only a row that was NOT already
   // parked starts a hold episode, and a schedule that resumes and parks again is a new one.
   if (Number(changed) === 1 && schedule.status !== 'autopay_hold') await alertAutopayHold(schedule, now);
@@ -1071,20 +1073,89 @@ async function alertAutopayHold(schedule, now) {
 async function raiseAutopayHoldAlert(schedule, now) {
   const rows = await db('invoice_followup_sequences as s').join('invoices as i', 'i.id', 's.invoice_id')
     .where('s.customer_id', schedule.customer_id).whereIn('s.status', ['active', 'autopay_hold'])
-    .whereNotIn('i.status', TERMINAL_INVOICE_STATUSES).select('i.total', 'i.credit_applied', 'i.amount_paid');
+    .whereNotIn('i.status', TERMINAL_INVOICE_STATUSES).select('i.id', 'i.total', 'i.credit_applied', 'i.amount_paid');
   const { invoiceAmountDue } = require('../invoice-helpers');
   const total = rows.reduce((sum, r) => sum + Math.round(invoiceAmountDue(r) * 100), 0) / 100;
   const who = (await customerName(schedule.customer_id))?.short || 'The customer';
+  // Check declines across ALL non-terminal open invoices for the customer (including completed
+  // and sequence-less open balance invoices) so staff are never told to charge a declined card.
+  const hasDeclined = Boolean(await db('stripe_invoice_charge_attempts as a')
+    .join('invoices as i', 'i.id', 'a.invoice_id')
+    .where('i.customer_id', schedule.customer_id)
+    .whereNotIn('i.status', TERMINAL_INVOICE_STATUSES)
+    .where('a.status', 'failed')
+    .whereRaw("NULLIF(BTRIM(a.decline_code), '') IS NOT NULL").first('a.id'));
+  const copy = hasDeclined
+    ? {
+      verb: 'review the failed payment',
+      generic: 'review a customer\'s failed payment',
+      why: `${who} has a failed Auto Pay payment; ${rows.length} invoices ($${total.toFixed(2)}) are on hold.`,
+      doneWhen: 'invoice_collected_or_marked_done',
+    }
+    : {
+      verb: 'charge the card on file',
+      generic: 'charge a customer\'s card on file',
+      why: `${who} is on Auto Pay; ${rows.length} invoices ($${total.toFixed(2)}) are not charged, so reminders are on hold.`,
+      doneWhen: 'invoice_charged',
+    };
   await alertStaff({
-    verb: 'charge the card on file',
-    generic: 'charge a customer\'s card on file',
+    ...copy,
     short: true,
-    why: `${who} is on Auto Pay; ${rows.length} invoices ($${total.toFixed(2)}) are not charged, so reminders are on hold.`,
-    doneWhen: 'invoice_charged',
     dedupeKey: `customer-dunning-autopay-hold:${schedule.id}:${schedule.episode}:${now.getTime()}`,
     customerId: schedule.customer_id,
     metadata: { schedule_id: schedule.id, invoice_count: rows.length },
   });
+}
+
+function memberReleasePatch(seq, invoice, now, claimStamp, trx) {
+  const anchor = seq.anchor_at || invoice.sent_at || invoice.sms_sent_at || invoice.created_at;
+  const landing = Followups.adoptionLanding(anchor, now, seq.step_index);
+  if (!landing) return { active: false, patch: { status: 'completed', step_index: STEPS.length, is_autopay_held: false, next_touch_at: null, updated_at: trx.fn.now() } };
+  return {
+    active: true,
+    patch: {
+      status: 'active', is_autopay_held: false, step_index: landing.stepIndex, next_touch_at: landing.nextAt,
+      ...(claimStamp ? { touch_claimed_at: claimStamp } : {}), updated_at: trx.fn.now(),
+    },
+  };
+}
+
+// Reconcile terminally-declined `autopay_hold` members under house lock order
+// (advisory lock -> claimed schedule -> invoices in sorted id order -> sequence rows).
+async function releaseTerminalDeclineMemberHolds(schedule, customer, invoiceIds, { claimStamp, now = new Date(), database = db } = {}) {
+  const sortedIds = [...new Set((invoiceIds || []).map(String))].sort();
+  if (!sortedIds.length) return { releasedSeqIds: [], reconciledCount: 0, earliestDueAt: null };
+  const AutopayInvoiceHold = require('../autopay-invoice-hold');
+  return database.transaction(async (trx) => {
+    await takeLock(trx, schedule.customer_id);
+    const owned = await guardedOpen(trx, schedule, claimStamp, CLAIMABLE_STATUSES).forUpdate().first('id');
+    if (!owned) return { releasedSeqIds: [], reconciledCount: 0, earliestDueAt: null };
+    const invoices = await trx('invoices').whereIn('id', sortedIds).orderBy('id').forUpdate().select('*');
+    const releasedSeqIds = [];
+    let reconciledCount = 0;
+    let earliestDueAt = null;
+    for (const invoice of invoices) {
+      if (Followups.isTerminalInvoice(invoice) || Followups.followupArmBlock(invoice)) continue;
+      const seq = await trx('invoice_followup_sequences')
+        .where({ invoice_id: invoice.id, status: 'autopay_hold' }).forUpdate().first();
+      if (!seq || !await AutopayInvoiceHold.invoiceHasTerminalSavedCardDecline(trx, invoice, { customer, now, failClosed: true })) continue;
+      const { active, patch } = memberReleasePatch(seq, invoice, now, claimStamp, trx);
+      const changed = await trx('invoice_followup_sequences').where({ id: seq.id, status: 'autopay_hold' }).update(patch);
+      if (Number(changed) !== 1) continue;
+      reconciledCount += 1;
+      if (!active) continue;
+      releasedSeqIds.push(seq.id);
+      if (patch.next_touch_at && (!earliestDueAt || patch.next_touch_at < earliestDueAt)) earliestDueAt = patch.next_touch_at;
+    }
+    return { releasedSeqIds, reconciledCount, earliestDueAt };
+  });
+}
+
+async function deferReconciledSchedule(schedule, nextTouchAt, { claimStamp, database = db } = {}) {
+  const status = schedule.status === 'held' ? 'held' : 'active';
+  const changed = await guardedOpen(database, schedule, claimStamp, CLAIMABLE_STATUSES)
+    .update({ status, next_touch_at: nextTouchAt, updated_at: database.fn.now() });
+  return Number(changed) === 1;
 }
 
 /** The revisit found the customer no longer on autopay: back to active so the ordinary send path owns the step. */
@@ -1152,6 +1223,8 @@ module.exports = {
   markHeld,
   markPaused,
   markAutopayHold,
+  releaseTerminalDeclineMemberHolds,
+  deferReconciledSchedule,
   resumeFromAutopay,
   writeStage,
   alertStaff,

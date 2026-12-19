@@ -213,7 +213,7 @@ export default function AdminCommandHeader(rawProps) {
         // stays under the shell chrome (top bar 90 / tab bar 95 / backdrop
         // 99 / sidebar 100) and Dialog overlays.
         sticky && "md:sticky md:top-0",
-        "relative z-20 mb-4 md:mb-5 md:bg-surface-page/95 md:pb-3",
+        "relative z-20 mb-4 md:mb-5 md:bg-surface-page md:pb-3",
         className,
       )}
     >
