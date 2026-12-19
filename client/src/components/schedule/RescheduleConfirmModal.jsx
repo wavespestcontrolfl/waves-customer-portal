@@ -69,6 +69,17 @@ function pickedTarget(hour, durationMinutes) {
   return { date: hour.date, startMin, window: `${hhmm(startMin)}-${hhmm(startMin + duration)}` };
 }
 
+function confirmButtonLabels(conflicts, busy, collective) {
+  const hasBadPair = Array.isArray(conflicts) && conflicts.some((c) => c?.badPair);
+  if (hasBadPair) {
+    return { cancel: 'Choose another time', primary: busy ? 'Saving…' : 'Save anyway' };
+  }
+  return {
+    cancel: 'Return to editing',
+    primary: busy ? 'Saving…' : (collective ? 'Move visit + later visits' : 'Reschedule appointment'),
+  };
+}
+
 export default function RescheduleConfirmModal({
   open,
   customerName,
@@ -328,14 +339,14 @@ export default function RescheduleConfirmModal({
           style={{ borderTop: '1px solid #E4E4E7' }}
         >
           <Button variant="secondary" onClick={onCancel} disabled={busy}>
-            Return to editing
+            {confirmButtonLabels(conflicts, busy, collective).cancel}
           </Button>
           <Button
             variant="primary"
             onClick={() => submit('this_only')}
             disabled={busy || awaitingPreview || land.unmoved}
           >
-            {busy ? 'Saving…' : (collective ? 'Move visit + later visits' : 'Reschedule appointment')}
+            {confirmButtonLabels(conflicts, busy, collective).primary}
           </Button>
           {/* With collective moves on the server decides the scope of a DATE
               move — no this/series chooser there; the explicit series button

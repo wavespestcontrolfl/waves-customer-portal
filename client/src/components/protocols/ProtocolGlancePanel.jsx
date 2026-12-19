@@ -6,6 +6,7 @@ import ProtocolTankSheet from "../../pages/admin/ProtocolTankSheet";
 import { tankCoverageLines } from "../../pages/admin/protocolTankOptions";
 import TreeShrubFieldGuide from "../admin/TreeShrubFieldGuide";
 import ProtocolSopSheet from "./ProtocolSopSheet";
+import "./protocol-glance.css";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -15,7 +16,7 @@ const ST_AUG_FALLBACK_RULES = [
   "Hold PGR/hot herbicide on stressed turf",
   "N blackout Jun 1 to Sep 30",
 ];
-const BTN = (on, bg = "bg-[#F4F4F5]") => `min-h-[48px] shrink-0 rounded-[4px] border-0 px-3 text-[14px] cursor-pointer ${on ? "bg-[#111827] font-bold text-white" : `${bg} font-normal text-[#111827]`}`;
+const BTN = (on, surface = false) => `pg-btn px-3 ${on ? "pg-btn-active" : (surface ? "pg-btn-surface" : "")}`;
 const currentEtMonth = () => Number(new Intl.DateTimeFormat("en-US", { month: "numeric", timeZone: "America/New_York" }).format(new Date()));
 
 function parseMonthNumber(value) {
@@ -60,8 +61,8 @@ function MixAmountDisplay({ row, activeSprayer, selectedGallons, onSwitchSprayer
   if (!hasPerGallon) {
     return row.dose ? (
       <div className="py-1">
-        <div className="text-[20px] font-bold leading-snug" data-testid="glance-direct-dose">{row.dose}</div>
-        <div className="text-[#52525B]">Direct placement, no tank mix</div>
+        <div className="text-[20px] font-bold leading-snug pg-heading" data-testid="glance-direct-dose">{row.dose}</div>
+        <div className="pg-muted">Direct placement, no tank mix</div>
       </div>
     ) : null;
   }
@@ -70,7 +71,7 @@ function MixAmountDisplay({ row, activeSprayer, selectedGallons, onSwitchSprayer
     const amount = formatMixAmount(row.perGallon.amount, row.perGallon.unit, row.perGallon.amountMax, selectedGallons);
     return (
       <div className="py-1">
-        <div className="text-[28px] font-bold leading-tight tabular-nums" data-testid="glance-mix-amount">{amount}</div>
+        <div className="text-[28px] font-bold leading-tight tabular-nums pg-heading" data-testid="glance-mix-amount">{amount}</div>
         <div className="tabular-nums">in {selectedGallons} {selectedGallons === 1 ? "gallon" : "gallons"} of water</div>
       </div>
     );
@@ -78,26 +79,26 @@ function MixAmountDisplay({ row, activeSprayer, selectedGallons, onSwitchSprayer
   const alts = SPRAYERS.filter((s) => rowSprayers.includes(s.key));
   return (
     <div className="space-y-2 py-1">
-      <div className="text-[#52525B]">Not mixed in {activeSprayer?.label || "selected sprayer"}.{alts.length ? ` Uses ${alts.map((s) => s.label).join(", ")}.` : ""}</div>
-      {alts[0] && <button type="button" onClick={() => onSwitchSprayer(alts[0])} className="min-h-[48px] rounded-[4px] border-0 bg-[#F4F4F5] px-3 text-[14px] font-bold text-[#065A8C] cursor-pointer">Switch to {alts[0].label}</button>}
+      <div className="pg-muted">Not mixed in {activeSprayer?.label || "selected sprayer"}.{alts.length ? ` Uses ${alts.map((s) => s.label).join(", ")}.` : ""}</div>
+      {alts[0] && <button type="button" onClick={() => onSwitchSprayer(alts[0])} className="pg-btn-link px-3">Switch to {alts[0].label}</button>}
     </div>
   );
 }
 
 function MixProductCard({ row, activeSprayer, selectedGallons, onSwitchSprayer }) {
   return (
-    <div className="rounded-[4px] bg-white p-3 space-y-1.5 text-[14px] text-[#111827]">
-      <div className="text-[16px] font-bold leading-snug">
+    <div className="pg-card p-3.5 space-y-1.5 text-[14px]">
+      <div className="text-[16px] font-bold leading-snug pg-heading">
         {row.product}
-        {row.generic && <span className="font-normal text-[#52525B]">{formatGenericTag(row.generic)}</span>}
+        {row.generic && <span className="font-normal pg-muted">{formatGenericTag(row.generic)}</span>}
       </div>
-      {row.condition && <div className="text-[#52525B]">{row.condition}</div>}
+      {row.condition && <div className="pg-muted">{row.condition}</div>}
       <MixAmountDisplay row={row} activeSprayer={activeSprayer} selectedGallons={selectedGallons} onSwitchSprayer={onSwitchSprayer} />
       {row.where && <div><strong className="font-bold">Where</strong> {row.where}</div>}
       {row.sprayVolume && <div><strong className="font-bold">Spray volume</strong> {row.sprayVolume}</div>}
       {row.spreader?.text && <div><strong className="font-bold">Spreader</strong> {row.spreader.text}</div>}
-      {row.limit && <div><strong className="font-bold text-[#C8312F]">Most you may apply</strong> {row.limit}</div>}
-      {row.note && <div className="text-[#52525B]">{row.note}</div>}
+      {row.limit && <div><strong className="font-bold pg-danger-text">Most you may apply</strong> {row.limit}</div>}
+      {row.note && <div className="pg-muted">{row.note}</div>}
     </div>
   );
 }
@@ -107,14 +108,14 @@ function LawnConditionalPicker({ items, selectedIds, onToggle }) {
   const options = (items || []).filter((i) => { const id = i?.conditional && i?.product?.id ? String(i.product.id) : ""; return id && !seen.has(id) && seen.add(id); });
   if (!options.length) return null;
   return (
-    <div className="rounded-[4px] bg-white p-3 space-y-2" role="group" aria-label="Optional lawn treatments">
-      <div className="text-[14px] font-bold text-[#111827]">Optional and spot treatments</div>
+    <div className="pg-card p-3.5 space-y-2" role="group" aria-label="Optional lawn treatments">
+      <div className="text-[14px] font-bold pg-heading">Optional and spot treatments</div>
       {options.map((item) => {
         const id = String(item.product.id);
         return (
-          <label key={id} className="flex min-h-[48px] items-start gap-3 py-1 cursor-pointer text-[14px] text-[#111827]">
-            <input type="checkbox" checked={selectedIds.includes(id) || Boolean(item.selected)} onChange={() => onToggle(id)} aria-label={`Select ${item.product.name}`} className="mt-1 h-5 w-5 shrink-0 accent-[#111827]" />
-            <span><strong className="font-bold">{item.product.name}</strong>{item.raw && <span className="block text-[#52525B]">{stripPriceTokens(item.raw)}</span>}</span>
+          <label key={id} className="flex min-h-[48px] items-start gap-3 py-1 cursor-pointer text-[14px]">
+            <input type="checkbox" checked={selectedIds.includes(id) || Boolean(item.selected)} onChange={() => onToggle(id)} aria-label={`Select ${item.product.name}`} className="pg-checkbox mt-1 h-5 w-5 shrink-0" />
+            <span><strong className="font-bold">{item.product.name}</strong>{item.raw && <span className="block pg-muted">{stripPriceTokens(item.raw)}</span>}</span>
           </label>
         );
       })}
@@ -161,14 +162,14 @@ function LawnSection({ selectedKey, selectedMonth, safetyRules, onPlanChange }) 
   const fallback = displayPlan?.equipment?.tankCoverageSqft ? `${Number(displayPlan.equipment.tankCoverageSqft).toLocaleString("en-US")} sq ft` : "Pick equipment";
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 rounded-[4px] bg-white p-3">
-        <label className="block space-y-1"><span className="block text-[14px] font-bold">Equipment</span><select aria-label="Equipment" value={equipmentSystemId} onChange={(e) => setEquipmentSystemId(e.target.value)} className="min-h-[48px] w-full rounded-[4px] border border-solid border-[#D4D4D8] bg-white px-3 text-[16px] text-[#111827]"><option value="">Auto-select sprayer</option>{equipmentOptions.map((r) => <option key={r.id} value={r.equipment_system_id}>{r.system_name} ({r.carrier_gal_per_1000} gal/1K)</option>)}</select></label>
-        <label className="block space-y-1"><span className="block text-[14px] font-bold">Treatment area (sq ft)</span><input type="number" min="0" step="500" aria-label="Treatment area" value={lawnSqft} onChange={(e) => setLawnSqft(e.target.value)} className="min-h-[48px] w-full rounded-[4px] border border-solid border-[#D4D4D8] bg-white px-3 text-[16px] text-[#111827] tabular-nums" /></label>
-        <div className="rounded-[4px] bg-[#F4F4F5] p-3"><div className="text-[14px] font-bold text-[#52525B]">Tank coverage</div><div className="mt-1 text-[14px] tabular-nums">{coverage.length ? coverage.map((l) => <div key={l}>{l}</div>) : fallback}</div></div>
+      <div className="pg-card grid grid-cols-1 gap-3 sm:grid-cols-3 p-3.5">
+        <label className="block space-y-1"><span className="block text-[14px] font-bold pg-heading">Equipment</span><select aria-label="Equipment" value={equipmentSystemId} onChange={(e) => setEquipmentSystemId(e.target.value)} className="pg-input px-3"><option value="">Auto-select sprayer</option>{equipmentOptions.map((r) => <option key={r.id} value={r.equipment_system_id}>{r.system_name} ({r.carrier_gal_per_1000} gal/1K)</option>)}</select></label>
+        <label className="block space-y-1"><span className="block text-[14px] font-bold pg-heading">Treatment area (sq ft)</span><input type="number" min="0" step="500" aria-label="Treatment area" value={lawnSqft} onChange={(e) => setLawnSqft(e.target.value)} className="pg-input px-3 tabular-nums" /></label>
+        <div className="pg-tile p-3"><div className="text-[14px] font-bold pg-muted">Tank coverage</div><div className="mt-1 text-[14px] tabular-nums">{coverage.length ? coverage.map((l) => <div key={l}>{l}</div>) : fallback}</div></div>
       </div>
-      {mixError && <div role="alert" className="rounded-[4px] bg-[#FBEDEC] p-3 font-bold text-[#C8312F]">{mixError}</div>}
+      {mixError && <div role="alert" className="pg-danger p-3 font-bold pg-danger-text">{mixError}</div>}
       {displayPlan && <LawnConditionalPicker items={displayPlan.items} selectedIds={selectedConditionalIds} onToggle={toggleConditional} />}
-      {mixLoading ? <div className="rounded-[4px] bg-white p-4 text-[#52525B]">Loading</div> : (displayPlan && <ProtocolTankSheet plan={displayPlan} safetyRules={safetyRules} />)}
+      {mixLoading ? <div className="pg-card p-4 pg-muted">Loading</div> : (displayPlan && <ProtocolTankSheet plan={displayPlan} safetyRules={safetyRules} />)}
     </div>
   );
 }
@@ -184,26 +185,26 @@ function ServiceGlanceBody({ visit, safetyRules, primaryLines }) {
   return (
     <>
       {safetyRules.length > 0 && (
-        <section aria-label="Safety rules" className="rounded-[4px] bg-[#FBEDEC] p-3 space-y-1.5">
-          <div className="text-[14px] font-bold text-[#C8312F]">Safety</div>
+        <section aria-label="Safety rules" className="pg-danger p-3.5 space-y-1.5">
+          <div className="text-[14px] font-bold pg-danger-text">Safety</div>
           <ul className="m-0 list-disc pl-5 space-y-1">{safetyRules.map((r, i) => <li key={i}>{r}</li>)}</ul>
         </section>
       )}
       {cardSprayers.length > 0 && (
-        <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${Math.min(cardSprayers.length, 3)}, minmax(0, 1fr))` }} role="group" aria-label="Sprayer">
-          {cardSprayers.map((s) => <button key={s.key} type="button" aria-pressed={activeSprayer?.key === s.key} onClick={() => pickSprayer(s)} className={BTN(activeSprayer?.key === s.key, "bg-white")}>{s.label}</button>)}
+        <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${Math.min(cardSprayers.length, 3)}, minmax(0, 1fr))` }} role="group" aria-label="Sprayer">
+          {cardSprayers.map((s) => <button key={s.key} type="button" aria-pressed={activeSprayer?.key === s.key} onClick={() => pickSprayer(s)} className={BTN(activeSprayer?.key === s.key, true)}>{s.label}</button>)}
         </div>
       )}
       {gallonOptions.length > 0 && (
-        <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${Math.min(gallonOptions.length, 4)}, minmax(0, 1fr))` }} role="group" aria-label="Tank gallons">
-          {gallonOptions.map((gal) => <button key={gal} type="button" aria-pressed={selectedGallons === gal} onClick={() => pickGallons(gal)} className={`${BTN(selectedGallons === gal, "bg-white")} tabular-nums`}>{gal} gal</button>)}
+        <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${Math.min(gallonOptions.length, 4)}, minmax(0, 1fr))` }} role="group" aria-label="Tank gallons">
+          {gallonOptions.map((gal) => <button key={gal} type="button" aria-pressed={selectedGallons === gal} onClick={() => pickGallons(gal)} className={`${BTN(selectedGallons === gal, true)} tabular-nums`}>{gal} gal</button>)}
         </div>
       )}
       {visit.mixRates?.length > 0 && (
         <div className="space-y-2">{visit.mixRates.map((row, i) => <MixProductCard key={`${row.product}-${i}`} row={row} activeSprayer={activeSprayer} selectedGallons={selectedGallons} onSwitchSprayer={pickSprayer} />)}</div>
       )}
       {primaryLines.length > 0 && (
-        <section aria-label="First steps" className="rounded-[4px] bg-white p-3">
+        <section aria-label="First steps" className="pg-card p-3.5">
           <ol className="m-0 list-decimal pl-5 space-y-1">{primaryLines.map((step, i) => <li key={i}>{step}</li>)}</ol>
         </section>
       )}
@@ -236,13 +237,13 @@ function SearchBox({ query, onChange, hits, dismissed, showResults = true, onPic
   return (
     <div>
       <label htmlFor="protocol-glance-search" className="sr-only">Search protocols</label>
-      <input id="protocol-glance-search" type="search" aria-label="Search protocols" value={query} onChange={(e) => onChange(e.target.value)} placeholder="Search services, visits, or products..." className="min-h-[48px] w-full rounded-[4px] border border-solid border-[#D4D4D8] bg-white px-3 text-[16px] text-[#111827] box-border" />
+      <input id="protocol-glance-search" type="search" aria-label="Search protocols" value={query} onChange={(e) => onChange(e.target.value)} placeholder="Search services, visits, or products..." className="pg-input px-3" />
       {showResults && query.trim() && !dismissed && (
-        <div className="mt-2 space-y-1" role="region" aria-label="Protocol search results">
-          {!hits.length ? <div className="rounded-[4px] bg-[#F4F4F5] p-3 text-[#52525B]">No matching protocol cards.</div> : hits.map((hit, i) => (
-            <button key={`${hit.key}-${hit.visitIdx}-${i}`} type="button" onClick={() => onPick(hit)} className="flex min-h-[48px] w-full flex-col items-start justify-center rounded-[4px] border-0 bg-[#F4F4F5] px-3 py-2 text-left text-[#111827] cursor-pointer">
+        <div className="mt-2 space-y-1.5" role="region" aria-label="Protocol search results">
+          {!hits.length ? <div className="pg-tile p-3 pg-muted">No matching protocol cards.</div> : hits.map((hit, i) => (
+            <button key={`${hit.key}-${hit.visitIdx}-${i}`} type="button" onClick={() => onPick(hit)} className="pg-btn flex w-full flex-col items-start justify-center px-3 py-2 text-left">
               <span className="font-bold">{hit.title}</span>
-              <span className="text-[#52525B]">{hit.serviceLabel}{hit.hint ? `: ${hit.hint}` : ""}</span>
+              <span className="pg-muted font-normal">{hit.serviceLabel}{hit.hint ? `: ${hit.hint}` : ""}</span>
             </button>
           ))}
         </div>
@@ -374,9 +375,9 @@ function useProtocolCatalog({ initialProgram, initialVisit, initialMonth, query 
 function CardContent({ selectedKey, trackData, isLawnTrack, selectedMonth, currentVisit, safetyRules, primaryLines, cardId, onPlanChange }) {
   if (isLawnTrack) return <LawnSection selectedKey={selectedKey} selectedMonth={selectedMonth} safetyRules={safetyRules} onPlanChange={onPlanChange} />;
   if (trackData.fieldGuideEnabled) {
-    return <div className="rounded-[4px] bg-white p-3 sm:p-4">{currentVisit?.fieldGuide ? <TreeShrubFieldGuide key={currentVisit.month} guide={currentVisit.fieldGuide} safetyRules={safetyRules} /> : <div className="text-[#52525B]">No visit mapped to {MONTH_NAMES[selectedMonth - 1]}.</div>}</div>;
+    return <div className="pg-card p-3.5 sm:p-4">{currentVisit?.fieldGuide ? <TreeShrubFieldGuide key={currentVisit.month} guide={currentVisit.fieldGuide} safetyRules={safetyRules} /> : <div className="pg-muted">No visit mapped to {MONTH_NAMES[selectedMonth - 1]}.</div>}</div>;
   }
-  if (!currentVisit) return <div className="rounded-[4px] bg-white p-4 text-[#52525B]">No visit available for this protocol.</div>;
+  if (!currentVisit) return <div className="pg-card p-4 pg-muted">No visit available for this protocol.</div>;
   return <ServiceGlanceBody key={cardId} visit={currentVisit} safetyRules={safetyRules} primaryLines={primaryLines} />;
 }
 
@@ -385,6 +386,7 @@ const safetyRulesFor = (trackData, isLawnTrack, selectedKey) => (trackData.safet
 function GlanceCardFrame({ selectedKey, trackData, isLawnTrack, selectedMonth, selectedVisitIdx, onSelectMonth, onSelectVisit }) {
   const [mixPlan, setMixPlan] = useState(null);
   const [sopOpen, setSopOpen] = useState(false);
+  const [sopInField, setSopInField] = useState(false);
   const isMonthly = isLawnTrack || Boolean(trackData.fieldGuideEnabled);
   const visits = useMemo(() => (Array.isArray(trackData.visits) ? trackData.visits : []), [trackData]);
   const currentVisit = isMonthly ? visits.find((v) => v.month === MONTH_NAMES[selectedMonth - 1]) || null : visits[selectedVisitIdx] || visits[0] || null;
@@ -398,15 +400,15 @@ function GlanceCardFrame({ selectedKey, trackData, isLawnTrack, selectedMonth, s
   return (
     <>
       <VisitPickers isMonthly={isMonthly} visits={visits} selectedMonth={selectedMonth} selectedVisitIdx={selectedVisitIdx} onSelectMonth={onSelectMonth} onSelectVisit={onSelectVisit} />
-      <article aria-label={`${visitTitle} protocol card`} className="rounded-[4px] bg-[#F4F4F5] p-3 sm:p-4 space-y-3">
+      <article aria-label={`${visitTitle} protocol card`} className="pg-frame p-3.5 sm:p-4 space-y-3">
         <header>
-          <h2 style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.3, margin: 0, color: "#111827" }}>{visitTitle}</h2>
-          <div className="text-[14px] text-[#52525B]">{serviceName}</div>
+          <h2 className="m-0 text-[20px] font-bold leading-snug pg-heading">{visitTitle}</h2>
+          <div className="text-[14px] pg-muted">{serviceName}</div>
         </header>
         <CardContent selectedKey={selectedKey} trackData={trackData} isLawnTrack={isLawnTrack} selectedMonth={selectedMonth} currentVisit={currentVisit} safetyRules={safetyRules} primaryLines={primaryLines} cardId={cardId} onPlanChange={setMixPlan} />
-        <button type="button" onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); setSopOpen(true); }} className="min-h-[48px] w-full rounded-[4px] border-0 bg-[#065A8C] px-4 text-[16px] font-bold text-white cursor-pointer">Full SOP</button>
+        <button type="button" onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); setSopInField(Boolean(e.currentTarget.closest(".tech-field"))); setSopOpen(true); }} className="pg-btn-primary w-full px-4">Full SOP</button>
       </article>
-      <ProtocolSopSheet open={sopOpen} onClose={() => setSopOpen(false)} serviceName={serviceName} visitTitle={visitTitle} safetyRules={safetyRules} primaryLines={primaryLines} secondaryLines={secondaryLines} mainGoal={stripPriceTokens(currentVisit?.main_goal)} visitNotes={stripLegacyNotes(currentVisit?.notes)} programNotes={(trackData.notes || []).map(stripPriceTokens).filter(Boolean)} labelProducts={labelProducts} />
+      <ProtocolSopSheet open={sopOpen} onClose={() => setSopOpen(false)} inField={sopInField} serviceName={serviceName} visitTitle={visitTitle} safetyRules={safetyRules} primaryLines={primaryLines} secondaryLines={secondaryLines} mainGoal={stripPriceTokens(currentVisit?.main_goal)} visitNotes={stripLegacyNotes(currentVisit?.notes)} programNotes={(trackData.notes || []).map(stripPriceTokens).filter(Boolean)} labelProducts={labelProducts} />
     </>
   );
 }
@@ -422,11 +424,11 @@ function resolveDeepLink({ searchParams, initialProgram, initialVisit, initialMo
 }
 
 function CatalogBody({ state, trackData }) {
-  if (state.loadingCatalog) return <div className="p-6 text-[14px] text-[#52525B]">Loading</div>;
+  if (state.loadingCatalog) return <div className="p-6 text-[14px] pg-muted">Loading</div>;
   if (state.catalogError) {
     return (
-      <div role="alert" className="rounded-[4px] bg-[#FBEDEC] p-4 space-y-3 text-[14px]">
-        <div className="font-bold text-[#C8312F]">Could not load protocols: {state.catalogError}</div>
+      <div role="alert" className="pg-danger p-4 space-y-3 text-[14px]">
+        <div className="font-bold pg-danger-text">Could not load protocols: {state.catalogError}</div>
         <button type="button" onClick={state.retryCatalog} className={BTN(true)}>Try again</button>
       </div>
     );
@@ -436,8 +438,8 @@ function CatalogBody({ state, trackData }) {
       <div className="flex flex-nowrap gap-1.5 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible" role="group" aria-label="Services">
         {state.catalogItems.map((item) => <button key={item.key} type="button" aria-pressed={item.key === state.selectedKey} onClick={() => state.loadProgramKey(item.key, { isLawn: item.isLawn })} className={`${BTN(item.key === state.selectedKey)} whitespace-nowrap`}>{programDisplayName(item.name, item.key)}</button>)}
       </div>
-      {state.programError && <div role="alert" className="rounded-[4px] bg-[#FBEDEC] p-3 font-bold text-[#C8312F]">Could not load protocol: {state.programError}</div>}
-      {state.loadingProgram && <div className="rounded-[4px] bg-[#F4F4F5] p-4 text-[#52525B]">Loading</div>}
+      {state.programError && <div role="alert" className="pg-danger p-3 font-bold pg-danger-text">Could not load protocol: {state.programError}</div>}
+      {state.loadingProgram && <div className="pg-tile p-4 pg-muted">Loading</div>}
       {!state.loadingProgram && trackData && <GlanceCardFrame selectedKey={state.selectedKey} trackData={trackData} isLawnTrack={state.lawnKeySet.has(state.selectedKey)} selectedMonth={state.selectedMonth} selectedVisitIdx={state.selectedVisitIdx} onSelectMonth={state.setSelectedMonth} onSelectVisit={state.setSelectedVisitIdx} />}
     </>
   );
@@ -453,7 +455,7 @@ export default function ProtocolGlancePanel({ searchParams = null, initialProgra
   const trackData = state.selectedKey ? state.programCache.get(state.selectedKey) : null;
   const searchHits = useMemo(() => (query.trim() && !searchDismissed ? searchEntryMatches(state.programCache, state.catalogItems, query.trim().toLowerCase()) : []), [query, searchDismissed, state.programCache, state.catalogItems]);
   return (
-    <div className="space-y-4 font-sans text-[14px] text-[#111827]">
+    <div className="protocol-glance-root space-y-4 font-sans text-[14px]">
       <SearchBox query={query} onChange={updateQuery} hits={searchHits} dismissed={searchDismissed} showResults={!state.loadingCatalog && !state.catalogError} onPick={(hit) => { setSearchDismissed(true); state.loadProgramKey(hit.key, { isLawn: state.lawnKeySet.has(hit.key), targetVisitIdx: hit.monthNum ? null : hit.visitIdx, targetMonth: hit.monthNum }); }} />
       <CatalogBody state={state} trackData={trackData} />
     </div>

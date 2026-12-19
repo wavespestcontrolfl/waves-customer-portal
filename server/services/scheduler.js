@@ -937,6 +937,7 @@ async function runDayReplanNightlyWithAudit(runReplan) {
 }
 
 async function runMorningEstimateSweeps() {
+  void runMorningOpsAuditTick();
   logger.info('Running: converted-customer estimate archive sweep');
   try {
     const { archiveConvertedOpenEstimates } = require('./estimate-conversion-guard');
@@ -5298,6 +5299,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`[event-expiry] failed: ${err.message}`);
     }
+    void runMorningOpsAuditTick();
   }, { timezone: 'America/New_York' });
 
   // Retired 2026-12-15 (owner Core Trim Pack): event-dedup cron removed.
@@ -11354,6 +11356,22 @@ function initScheduledJobs() {
   cron.schedule('15 18 * * *', runTechHandoffCheckinTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('tech-handoff-checkin', runTechHandoffCheckinTick);
 
+  scheduleMorningOpsAndInventory();
+
+  logger.info('Scheduled jobs initialized');
+}
+
+// DAILY 5:30 AM ET (6:00 AM ET catch-up) — Morning Ops & Money Audit email
+// to contact@wavespestcontrol.com ($0 spend, idempotent per ET day; owner 2026-12-19).
+// Piggybacks on existing 5:30 AM event-expiry and 6:00 AM estimate-sweep crons (0 new cron slots).
+function runMorningOpsAuditTick() {
+  return runExclusive('morning-ops-audit-email', async () => {
+    const res = await require('./morning-ops-audit-email').runMorningOpsAuditEmail({ nowDate: new Date() });
+    if (res && res.error === true) throw new Error('morning-ops audit email delivery failed');
+  }).catch((err) => logger.error(`[morning-ops-audit] cron failed: ${err.message}`));
+}
+
+function scheduleMorningOpsAndInventory() {
   // FRIDAYS 5:00 AM ET — Zero-tech-work full-auto inventory estimator (runs
   // 10 min before the 5:10 AM ET Mac SiteOne runner and 30 min before the
   // 5:30 AM ET Morning Ops audit email; owner 2026-12-19).
@@ -11362,8 +11380,7 @@ function initScheduledJobs() {
   )).catch((err) => logger.error(`[auto-inventory-shadow] failed: ${err.message}`));
   cron.schedule('0 5 * * 5', runAutoInventoryShadowTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('auto-inventory-shadow', runAutoInventoryShadowTick);
-
-  logger.info('Scheduled jobs initialized');
+  registerDeployKillRetry('morning-ops-audit-email', runMorningOpsAuditTick);
 }
 
 // Banking sync is a passive Stripe→DB mirror with no customer-facing side
