@@ -157,12 +157,16 @@ const isKeptActiveOverlap = (row, meta) => row.category === 'schedule_conflict'
 const KEEP_OPEN_CRITICAL_OPS_SQL = "COALESCE(COALESCE(category, '') = 'missed_call'"
   + " OR (COALESCE(category, '') = 'email_alert' AND (COALESCE(metadata->>'triggerKey', '') = 'regulatory_email_alert' OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'email-regulatory:')))"
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'api-alert-email-')"
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'content-approval-unauth')"
+  + " OR COALESCE(metadata->>'doneWhen', '') = 'security_alert_reviewed'"
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'accepted-schedule:'), FALSE)";
 const isKeptCriticalOps = (row, meta) => {
   const dedupeKey = String(meta?.dedupeKey || '');
   return row.category === 'missed_call'
     || (row.category === 'email_alert' && (meta?.triggerKey === 'regulatory_email_alert' || dedupeKey.startsWith('email-regulatory:')))
     || dedupeKey.startsWith('api-alert-email-')
+    || dedupeKey.startsWith('content-approval-unauth')
+    || meta?.doneWhen === 'security_alert_reviewed'
     || dedupeKey.startsWith('accepted-schedule:');
 };
 // Who closes, and in what words, by rule: expireBatch is the one writer for both policies.

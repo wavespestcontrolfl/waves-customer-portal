@@ -646,7 +646,8 @@ async function ringShadowAlert({ notify, runDate, recommendations, clampedCount,
     : recommendations.reduce((s, r) => s + r.estimatedSpendCents, 0);
   const totalDollars = (totalCents / 100).toFixed(2);
   const { unfilledTotal, skippedCount, action, why } = buildShadowAlertCopy({ clampedCount, liveMode, queuedOrders, skippedOrders, orderCount, totalDollars, scorecard });
-  return raiserFor(notify)('system', { area: 'Inventory', action, why, severity: clampedCount > 0 ? 'needs-you' : 'fyi', link: '/admin/inventory?tab=restock', subject: { type: 'check', id: `auto-inv-shadow:${runDate}` }, doneWhen: 'reviewed', who: 'person' }, { bell: clampedCount > 0, fyiRow: true, dedupeKey: `auto-inv-shadow:${runDate}`, metadata: { runDate, orderCount, clampedCount, scorecard, liveMode, queuedCount: queuedOrders.length, skippedCount, skippedOrders, unfilledTotal } });
+  const needsAttention = clampedCount > 0 || (liveMode && skippedCount > 0);
+  return raiserFor(notify)('system', { area: 'Inventory', action, why, severity: needsAttention ? 'needs-you' : 'fyi', link: '/admin/inventory?tab=restock', subject: { type: 'check', id: `auto-inv-shadow:${runDate}` }, doneWhen: 'reviewed', who: 'person' }, { bell: needsAttention, fyiRow: true, dedupeKey: `auto-inv-shadow:${runDate}`, metadata: { runDate, orderCount, clampedCount, scorecard, liveMode, queuedCount: queuedOrders.length, skippedCount, skippedOrders, unfilledTotal } });
 }
 function branch238OrderEligible(evaluated) {
   return evaluated.decision.recommendedContainers >= 1
