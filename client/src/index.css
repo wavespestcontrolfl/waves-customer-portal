@@ -117,6 +117,39 @@ input[type="week"] {
   border-style: solid;
 }
 
+/* Directional hairline dividers: border-hairline sets 0.5px on all four sides,
+   so pairing it with border-t/b/l/r/x/y drew a 4-sided box instead of a single
+   divider. Zero only the non-requested sides so utilities like last:border-b-0
+   still take effect. */
+.border-t.border-hairline:not(.border-b):not(.border-l):not(.border-r) {
+  border-right-width: 0;
+  border-bottom-width: 0;
+  border-left-width: 0;
+}
+.border-b.border-hairline:not(.border-t):not(.border-l):not(.border-r) {
+  border-top-width: 0;
+  border-right-width: 0;
+  border-left-width: 0;
+}
+.border-l.border-hairline:not(.border-t):not(.border-b):not(.border-r) {
+  border-top-width: 0;
+  border-right-width: 0;
+  border-bottom-width: 0;
+}
+.border-r.border-hairline:not(.border-t):not(.border-b):not(.border-l) {
+  border-top-width: 0;
+  border-bottom-width: 0;
+  border-left-width: 0;
+}
+.border-y.border-hairline:not(.border-l):not(.border-r) {
+  border-right-width: 0;
+  border-left-width: 0;
+}
+.border-x.border-hairline:not(.border-t):not(.border-b) {
+  border-top-width: 0;
+  border-bottom-width: 0;
+}
+
 /* Hide scrollbar on HorizontalScroll component */
 .horizontal-scroll::-webkit-scrollbar {
   display: none;

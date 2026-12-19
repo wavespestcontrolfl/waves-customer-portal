@@ -49,8 +49,8 @@ function ScopeToggle({ scope, onChange }) {
           aria-pressed={scope === key}
           onClick={() => onChange(key)}
           className={cn(
-            "px-2.5 py-1 rounded-sm text-ui-caption font-medium transition-colors",
-            scope === key ? "bg-zinc-900 text-white" : "text-ink-secondary hover:text-ink-primary",
+            "border-0 appearance-none px-2.5 py-1 rounded-sm text-ui-caption font-medium transition-colors",
+            scope === key ? "bg-zinc-900 text-white" : "bg-transparent text-ink-secondary hover:text-ink-primary",
           )}
         >
           {label}
