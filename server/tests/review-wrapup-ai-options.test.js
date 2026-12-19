@@ -1,7 +1,7 @@
 // Guard tests for PR 2 (GATE_VISIT_FOLLOWUP_AI_REWRITE, owner 2026-12-18):
 // 1. 1-call 5-option AI middle-line rewrite returns up to 5 verified 1-segment options.
 // 2. Deterministic negative-cue guard skips without calling the LLM ($0).
-// 3. Lock-screen sensitive-pest blocklist + BANNED_RULES filter out unsafe model outputs.
+// 3. All pest names (including roaches, rodents, fleas, bed bugs) are allowed per owner 2026-12-19, while BANNED_RULES still block coaching/claims.
 // 4. Hard 50/day cap rejects 51st call with 429 daily_cap_reached.
 // 5. Channel (sms|email, never both) and total follow-up count (0|1|2, no stacking) overrides.
 
@@ -66,9 +66,11 @@ describe('Wrap-up 5-option AI review rewrite (GATE_VISIT_FOLLOWUP_AI_REWRITE)', 
     expect(res.skipReason).toMatch(/skip the review ask/i);
   });
 
-  test('filters out sensitive lock-screen pests, Google review coaching, and banned claims from AI output', () => {
+  test('allows all pest names while still filtering Google review coaching and banned claims', () => {
     const valid = WrapupAi.filterVerifiedOptions([
-      'Glad we treated those German roaches in your kitchen.',
+      'Glad we treated those roaches around your home.',
+      'Glad we handled those palmetto bugs for you.',
+      'Glad we took care of the rodent spots for you.',
       'Please leave us a 5-star Google review if you are happy!',
       'Glad we cleared the bed bugs safely with EPA product.',
       'Glad we handled those mud daubers for you.',
@@ -78,7 +80,12 @@ describe('Wrap-up 5-option AI review rewrite (GATE_VISIT_FOLLOWUP_AI_REWRITE)', 
       closing: 'Share how it went:',
       delayDays: 0,
     });
-    expect(valid).toEqual(['Glad we handled those mud daubers for you.']);
+    expect(valid).toEqual([
+      'Glad we treated those roaches around your home.',
+      'Glad we handled those palmetto bugs for you.',
+      'Glad we took care of the rodent spots for you.',
+      'Glad we handled those mud daubers for you.',
+    ]);
   });
 
   test('enforces 50 calls/day hard cap', async () => {
