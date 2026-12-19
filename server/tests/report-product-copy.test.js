@@ -48,11 +48,12 @@ const APPROVED_CATALOG_PRODUCTS = [
   { name: 'Tekko Pro IGR', epaReg: '53883-335' },
   { name: 'Delta Dust', epaReg: '432-772' },
   { name: 'LESCO 90/10 Nonionic Surfactant', epaReg: null }, // adjuvant, not a pesticide
+  { name: 'Bora-Care', epaReg: '64405-1' }, // wood borate treatment (owner ruling 2026-12-19)
 ];
 
 describe('REPORT_PRODUCT_COPY config', () => {
-  it('carries exactly the 12 owner-approved products plus Crosscheck (2026-11-18), no more, no fewer', () => {
-    expect(REPORT_PRODUCT_COPY).toHaveLength(13);
+  it('carries exactly the 14 owner-approved products (original 12 + Crosscheck + Bora-Care), no more, no fewer', () => {
+    expect(REPORT_PRODUCT_COPY).toHaveLength(14);
   });
 
   it('every entry\'s wording clears the shared banned-copy guard (premium-experience.js validateCustomerCopy)', () => {

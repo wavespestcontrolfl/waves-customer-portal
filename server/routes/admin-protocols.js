@@ -64,6 +64,7 @@ const bermudaRemoval = require('../services/lawn-bermuda-removal');
 const roundsCatchUp = require('../services/lawn-rounds-catchup');
 const { tankReferenceAcrossTanks, tanksDiffer, sprayerTestWarning } = require('../services/lawn-tank-reference');
 const { spreaderForLine } = require('../services/spreader-settings');
+const { buildTruckCardsPayload } = require('../services/truck-cards-data');
 
 // Only a spreader card (not a hand-shaker bait, a sprayed product or a SKIP line) gets a spreader number.
 const spreaderForTankLine = (product, line, amounts) => (amounts?.application === 'spreader' && amounts.applicator === 'spreader'
@@ -2282,6 +2283,54 @@ router.get('/job-card/:serviceId', async (req, res, next) => {
   }
 });
 
+// GET /api/admin/protocols/truck-cards — Live printable truck cards from catalog + spreader + protocols (zero pricing)
+router.get('/truck-cards', async (req, res, next) => {
+  try {
+    const payload = await buildTruckCardsPayload();
+    res.json(payload);
+  } catch (err) { next(err); }
+});
+
+function catalogLinksForRow(row) {
+  const labelUrl = row?.label_url || null;
+  const sdsUrl = row?.sds_url || null;
+  return labelUrl || sdsUrl ? { labelUrl, sdsUrl } : null;
+}
+
+function indexCatalogLinks(rows) {
+  const byName = new Map();
+  const byEpa = new Map();
+  for (const row of rows) {
+    const links = catalogLinksForRow(row);
+    if (!links) continue;
+    const nameKey = String(row.name || '').trim().toLowerCase();
+    const epaKey = String(row.epa_reg_number || '').trim();
+    if (nameKey && !byName.has(nameKey)) byName.set(nameKey, links);
+    if (epaKey && !byEpa.has(epaKey)) byEpa.set(epaKey, links);
+  }
+  return { byName, byEpa };
+}
+
+function mergeMixLinks(mix, { byName, byEpa }) {
+  const match = byName.get(String(mix?.product || '').trim().toLowerCase()) || byEpa.get(String(mix?.epa || '').trim());
+  if (!match) return mix;
+  return { ...mix, labelUrl: mix.labelUrl || match.labelUrl || undefined, sdsUrl: mix.sdsUrl || match.sdsUrl || undefined };
+}
+
+async function attachMixRateLabelLinks(programData) {
+  if (!Array.isArray(programData?.visits) || !programData.visits.some((v) => v?.mixRates?.length)) return programData;
+  let rows;
+  try {
+    rows = await db('products_catalog').where({ active: true }).select('name', 'epa_reg_number', 'label_url', 'sds_url');
+  } catch { return programData; }
+  if (!Array.isArray(rows) || !rows.length) return programData;
+  const index = indexCatalogLinks(rows);
+  return {
+    ...programData,
+    visits: programData.visits.map((v) => (v?.mixRates?.length ? { ...v, mixRates: v.mixRates.map((m) => mergeMixLinks(m, index)) } : v)),
+  };
+}
+
 // GET /api/admin/protocols/programs — WaveGuard lawn + service-line protocols
 router.get('/programs', async (req, res, next) => {
   try {
@@ -2289,7 +2338,7 @@ router.get('/programs', async (req, res, next) => {
     const { track, program } = req.query;
 
     if (program && PROGRAM_KEYS.includes(program) && protocols[program]) {
-      const data = protocols[program];
+      const data = await attachMixRateLabelLinks(protocols[program]);
       return res.json(protocolCatalogForViewer(req, { program: program === 'tree_shrub' ? {
         ...data, fieldGuideEnabled: true,
         visits: data.visits.map(visit => ({ ...visit, fieldGuide: treeShrubFieldGuide(visit) })),

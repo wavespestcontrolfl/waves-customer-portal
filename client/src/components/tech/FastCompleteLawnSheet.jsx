@@ -142,6 +142,7 @@ import { KnownTroubleAreas, PlaceAddButtons, PlaceControl } from './LawnSpotPlac
 import { HeldLines, SodBanner } from './LawnSodParts';
 import { newSodOf, sodAddLook, sodLineOf, sodRowNote, sodWords, splitHeldPlanned } from '../../lib/lawn-sod-sheet';
 import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
+import { surfactantSpotPlan, tankWarningsForRow } from '../../lib/lawn-tank-warnings';
 import SpotTargetControl from './LawnSpotTarget';
 import { spotTargetsOf, targetBodyFields } from '../../lib/lawn-spot-target';
 import { knownPlacesOfType, troubleAreasOf, troubleTypeOfRow, withClearedTakeAll, withPlace } from '../../lib/lawn-trouble-places';
@@ -873,6 +874,7 @@ function productRow(product, { planned = null, added = false, weedGroup = false,
     // The plan item's rate as the server sent it, for a spot row's figuring (figuringRate).
     plannedRatePer1000: planned && Number(planned.ratePer1000) > 0 ? Number(planned.ratePer1000) : null,
     plannedRateUnit: planned?.rateUnit || null,
+    ...plannedSurfactantFields(planned),
     rateChanged: false,
     // The plan's method and the square feet it gives at that method, if any:
     // the plan's area stands only while the row is on the plan's method.
@@ -1010,12 +1012,34 @@ const figuringArea = (row, lawnSqft) => {
   return requirementOf(row)?.unit === 'sqft' ? areaOf(row, lawnSqft) : (onPlannedMethod(row) ? row.plannedSqft : null);
 };
 
+function derivedSurfactantAmount(row, area) {
+  const plan = surfactantSpotPlan(row);
+  if (!plan || row.dimension !== 'liquid') return null;
+  const gallons = (area / 1000) * plan.carrier;
+  const inFlOz = plan.flOzPerGal * gallons;
+  const shown = row.unitPicked
+    ? { amount: convertAmount(inFlOz, 'fl_oz', row.amountUnit, row.dimension), unit: row.amountUnit }
+    : seededAmount(inFlOz, 'fl_oz');
+  if (shown.amount == null) return null;
+  const places = shown.unit === 'fl_oz' || shown.unit === 'gal' ? 1000 : 100;
+  const amount = Math.round(shown.amount * places) / places;
+  if (!(amount > 0)) return null;
+  return {
+    amount,
+    unit: shown.unit,
+    rate: { rate: plan.flOzPerGal, unit: 'fl_oz/gal' },
+    note: `${plan.flOzPerGal} fl oz/gal (${plan.label}) · ${Math.round(gallons * 100) / 100} gal for ${area.toLocaleString('en-US')} sq ft`,
+  };
+}
+
 function derivedAmount(row, lawnSqft) {
-  // spotExempt: a rate that is not per area (the surfactant's percent of the tank) figures nothing.
-  if (row.amountPicked || row.fromPlan || row.spotExempt) return null;
+  if (row.amountPicked || row.fromPlan) return null;
   const area = figuringArea(row, lawnSqft);
-  const figured = figuringRate(row);
-  if (!(area > 0) || !figured) return null;
+  if (!(area > 0)) return null;
+  const surfactant = derivedSurfactantAmount(row, area);
+  if (surfactant) return surfactant;
+  const figured = row.spotExempt ? null : figuringRate(row);
+  if (!figured) return null;
   const { rate, base } = figured;
   const unit = measureUnit(base, row.dimension);
   if (!unit) return null;
@@ -1032,7 +1056,7 @@ function derivedAmount(row, lawnSqft) {
     ? { amount: convertAmount(inBase, unit, row.amountUnit, row.dimension), unit: row.amountUnit }
     : seededAmount(inBase, unit);
   if (shown.amount == null) return null;
-  const places = shown.unit === 'fl_oz' || shown.unit === 'gal' || (row.spotRule && shown.unit !== 'tsp' && shown.unit !== 'tbsp') ? 1000 : 100;
+  const places = THREE_DECIMAL_UNITS.has(shown.unit) || (row.spotRule && !SPOON_UNITS.has(shown.unit)) ? 1000 : 100;
   const amount = Math.round(shown.amount * places) / places;
   if (!(amount > 0)) return null;
   return {
@@ -1046,8 +1070,14 @@ function derivedAmount(row, lawnSqft) {
 
 const SPOT_AREA_LABEL = 'Area sprayed (sq ft), if you know it';
 
+const THREE_DECIMAL_UNITS = new Set(['fl_oz', 'gal']);
+const SPOON_UNITS = new Set(['tsp', 'tbsp']);
 const sameId = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
 const positiveNumber = (value) => (Number(value) > 0 ? Number(value) : null);
+const plannedSurfactantFields = (planned) => ({
+  plannedConcentrationPct: positiveNumber(planned?.concentrationPct),
+  plannedCarrierGalPer1000: positiveNumber(planned?.carrierGalPer1000),
+});
 
 // The spot rules for one row (the context's `spotRules`, owner 2026-10-08): a row whose
 // method is spot treatment carries the area the tech set for it (a weed-mix row, the one
@@ -2319,6 +2349,7 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
           row.sodSwap?.reason,
           sodRowNote(newSod, row.productId),
           ...grassWarningsForProduct(ctx.grassProductWarnings, row.name),
+          ...tankWarningsForRow(row, rows),
           row.placeRule && row.place ? '' : limitRowNote(gov, row.productId),
           heldRowNote(gov, row),
         ].filter(Boolean).join(' ') || null}

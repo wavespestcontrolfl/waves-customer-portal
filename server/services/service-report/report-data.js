@@ -14,6 +14,7 @@ const { buildPhotoFindings, photoFindingsSignatureState } = require('./lawn-phot
 const { METHOD_LABELS, renderTreatmentMap } = require('./treatment-map');
 const { detectServiceLine, getServiceLineConfig, getAdvisoryDefaults, isSprayApplicationMethod, isNonBaitPesticideProduct, isProductApplicationRow, isTermiteNoReentryServiceType } = require('./service-line-configs');
 const { isTermiteBaitServiceName, termiteBaitSnapshotOf, recordStage, isMonitoringServiceKey, TERMITE_BAIT_TYPED_TYPE } = require('./termite-report-v2');
+const { buildBoraCareSummary } = require('./boracare-report');
 const { cockroachSnapshotOf, resolveCockroachProgram, cockroachProgramSignature } = require('./cockroach-report-v2');
 const { customerVisiblePressureIndex } = require('../pest-pressure/display');
 const { loadActiveConfig, loadScoreForServiceRecord, loadHistoryForCustomer } = require('../pest-pressure/store');
@@ -59,7 +60,7 @@ const { buildWateringInstruction, lateCloseInstruction, composeBannerLines, norm
 const { lawnVisitClosedLate } = require('./lawn-watering-late-close');
 const lawnWaterInRain = require('./lawn-water-in-rain');
 const { frozenForecastLine, attachLiveCloseOut } = require('./lawn-watering-forecast');
-const { reportProductCopyGateOn, reportProductCopyForApplicationProduct } = require('./report-product-copy');
+const { reportProductCopyGateOn, allowsReportProductCopy, reportProductCopyForApplicationProduct } = require('./report-product-copy');
 const { validatePhotoChainRows } = require('./photo-chain');
 const { buildSatelliteTreatmentMapContext } = require('./satellite-treatment-map');
 const { computeLinearFt, computeOnSiteMin } = require('./metrics-band');
@@ -4881,6 +4882,11 @@ function shouldRunLiveNarrative(opts) {
   return opts?.mode === 'live' && opts?.skipNarrativeGeneration !== true;
 }
 
+function attachBoraCareSummary(service, payload) {
+  const boraCareSummary = buildBoraCareSummary({ service, data: payload });
+  return boraCareSummary ? { ...payload, boraCareSummary } : payload;
+}
+
 async function buildReportV1Data(joinedService, token, knex = db, options = {}) {
   // Identity facts frozen at completion (report-identity-snapshot.js)
   // overlay the live customer/schedule/technician join; pre-snapshot
@@ -5680,7 +5686,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
         // service type never surfaces as "termite" and never spuriously gets
         // copy it can't confirm is termite-safe either; it comes down to
         // "not termite" only through that same existing default.
-        ...(reportProductCopyGateOn() && serviceLine !== 'termite'
+        ...(reportProductCopyGateOn() && allowsReportProductCopy(serviceLine, product)
           ? (() => {
             // service.city is the visit's own city (COALESCE stamped
             // service_address_city, customers.city — the exact precedence
@@ -7227,7 +7233,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     }
   }
 
-  return {
+  return attachBoraCareSummary(service, {
     reportVersion: 'service_report_v1',
     reportV2,
     token,
@@ -7651,7 +7657,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
         moisture: service.soil_moisture,
       },
     },
-  };
+  });
 }
 
 // Pure — the termite bait-station pin-animation payload flag (owner ask

@@ -11,7 +11,7 @@
 // against America/New_York — the business is in SW Florida. No UTC.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ClipboardCheck, MapPin, MoreHorizontal } from 'lucide-react';
+import { CalendarClock, ClipboardCheck, MapPin, MessageCircle, MoreHorizontal, Navigation } from 'lucide-react';
 import { usePhoneListPosition, PhoneListPreview } from '../../hooks/usePhoneListReturn';
 import { canMarkEnRoute, canRescheduleVisit, compactDayStop } from './visitActions';
 import { Badge } from '../ui';
@@ -22,9 +22,8 @@ import DispatchReadinessStrip from './DispatchReadinessStrip';
 import { ScheduleAccessLine } from './ScheduleAccess';
 import { openHoursForTech, hourToHHMM, useHourClock, NOT_OCCUPYING } from './openHours';
 import { formatTimeWindow } from './timeWindow';
-import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
 import { paidReportNotSent } from './visitInvoice';
-import { directionsHref } from '../../lib/directionsHref';
+import { stopDirectionsHref } from '../../lib/directionsHref';
 import { interleaveMobileRows } from './inlineReminders';
 import { RouteReminderRow } from './InlineReminderCard';
 import { customerMessageHref } from './customerMessageHref';
@@ -63,20 +62,9 @@ function parseHHMM(s) {
   return hh * 60 + mm;
 }
 
-// Planned arrival + 2-hour customer window ("~9:50 AM · 9:00–11:00 AM") when
-// the route model stamped `plannedArrivalMin` (shared arrival windows parity),
-// else "7:00–8:00 AM" / "8:00–8:30 AM" (timeWindow.js); '—' with no start time.
+// "7:00–10:00 AM", "8:00–8:30 AM", "11:00 AM–12:00 PM" (timeWindow.js);
+// '—' with no start time.
 export function formatWindow(svc) {
-  const rawPlanned = svc?.plannedArrivalMin;
-  if (rawPlanned != null && rawPlanned !== '' && typeof rawPlanned !== 'boolean' && Number.isFinite(Number(rawPlanned))) {
-    const withPlanned = formatWindowWithPlanned({
-      windowStart: svc.windowStart,
-      windowEnd: svc.windowEnd,
-      plannedArrivalMin: Number(rawPlanned),
-      compact: true,
-    });
-    if (withPlanned) return withPlanned;
-  }
   return formatTimeWindow(svc?.windowStart, svc?.windowEnd) || '—';
 }
 
@@ -231,7 +219,7 @@ function ButtonLabel({ children }) {
   return <span className="block max-w-full text-center leading-tight" style={{ fontSize: 14 }}>{children}</span>;
 }
 
-function MessageStopButton({ service, onMessage, requireCustomerId, className, style }) {
+function MessageStopButton({ compact, service, onMessage, requireCustomerId, className, style }) {
   if (!onMessage || !customerMessageHref(service, { requireCustomerId })) return null;
   const label = String(service?.customerName || '').trim();
   return (
@@ -246,6 +234,7 @@ function MessageStopButton({ service, onMessage, requireCustomerId, className, s
       title="Message customer"
       aria-label={label ? `Message ${label}` : 'Message customer'}
     >
+      {compact && <MessageCircle size={16} aria-hidden />}
       <ButtonLabel>Message</ButtonLabel>
     </button>
   );
@@ -259,7 +248,7 @@ function MapAndMoreButtons({ compact, service, onOpenStopMenu, mapClassName, mor
     <span className="flex items-stretch gap-2" style={{ flex: service.address ? '1 1 124px' : '0 0 44px' }}>
       {service.address && (
         <a
-          href={directionsHref(service.address, service.gateWaypoint)}
+          href={stopDirectionsHref(service)}
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
@@ -291,11 +280,12 @@ function MapAndMoreButtons({ compact, service, onOpenStopMenu, mapClassName, mor
   );
 }
 
-function MoveStopButton({ service, canAssign, onReschedule, className, style }) {
+function MoveStopButton({ compact, service, canAssign, onReschedule, className, style }) {
   if (!canAssign || !onReschedule || !canRescheduleVisit(service)) return null;
   return (
     <button type="button" className={className} style={style}
       aria-label={`Reschedule ${service.customerName || 'visit'}`} onClick={() => onReschedule(service)}>
+      {compact && <CalendarClock size={16} aria-hidden />}
       <ButtonLabel>Move</ButtonLabel>
     </button>
   );
@@ -395,6 +385,7 @@ function VisitTravel({ service, inlineVisit, compact, showEnRoute, onEnRoute, on
       title="Tech En Route"
       aria-label="Tech En Route"
     >
+      {compact && <Navigation size={16} aria-hidden />}
       <ButtonLabel>En route</ButtonLabel>
     </button>
   );
@@ -585,10 +576,10 @@ function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, o
             <VisitTravel service={service} compact={compact} inlineVisit={inlineVisit} showEnRoute={showEnRoute}
               onEnRoute={onEnRoute} onEdit={onEdit} className={actionBtnClass} btnStyle={btnStyle} />
             <MessageStopButton
-              service={service} onMessage={onMessage} requireCustomerId={!canAssign}
+              compact={compact} service={service} onMessage={onMessage} requireCustomerId={!canAssign}
               className={messageBtnClass} style={btnStyle}
             />
-            <MoveStopButton service={service} canAssign={canAssign} onReschedule={onReschedule}
+            <MoveStopButton compact={compact} service={service} canAssign={canAssign} onReschedule={onReschedule}
               className={messageBtnClass} style={btnStyle} />
             <MapAndMoreButtons
               compact={compact} service={service}
@@ -707,8 +698,8 @@ function DayTotals({ inlineVisit, doneCount, leftCount, openHours, driveLabel })
   const travel = driveLabel && `${driveLabel} driving`;
   if (inlineVisit) return (
     <>
-      <span><strong>{doneCount} of {doneCount + leftCount} done</strong> · {leftCount} left</span>
-      <span>{[openLabel, travel].filter(Boolean).join(' · ')}</span>
+      <span className="font-medium text-zinc-900">{doneCount} of {doneCount + leftCount} done · {leftCount} left</span>
+      <span className="font-medium text-ink-secondary">{[openLabel, travel].filter(Boolean).join(' · ')}</span>
     </>
   );
   return (

@@ -56,7 +56,7 @@ describe('technician estimate tool in the field workspace', () => {
   ])('shows no entry and requests nothing more while the server answers %s', async (_label, answer) => {
     setupAnswer = answer;
     mount();
-    expect(await screen.findByRole('button', { name: /Protocols & SOPs/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /ID guide and scripts/ })).toBeInTheDocument();
     await waitFor(() => expect(toolCalls).toHaveLength(1));
     expect(screen.queryByRole('button', { name: /Estimates/ })).not.toBeInTheDocument();
     expect(toolCalls).toEqual(['/api/tech/estimates/setup']);
@@ -65,7 +65,7 @@ describe('technician estimate tool in the field workspace', () => {
   it('shows no entry when setup lists no service he may quote', async () => {
     setupAnswer = { status: 200, body: { enabled: true, services: [] } };
     mount();
-    await screen.findByRole('button', { name: /Protocols & SOPs/ });
+    await screen.findByRole('button', { name: /ID guide and scripts/ });
     await waitFor(() => expect(toolCalls).toHaveLength(1));
     expect(screen.queryByRole('button', { name: /Estimates/ })).not.toBeInTheDocument();
   });

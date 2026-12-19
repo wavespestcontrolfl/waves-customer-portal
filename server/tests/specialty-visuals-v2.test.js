@@ -720,23 +720,30 @@ describe('Phase 4A Specialty Living Visuals', () => {
     });
     expect(palmInspection.inspectionOnly).toBe(true);
 
-    // 5. termite_liquid_foam (emits on standalone Bora-Care / liquid / foam, blocked when termiteReportV2 primary exists)
-    const boraCare = buildSpecialtyVisualV2({
+    // 5. termite_liquid_foam (emits on liquid / foam / trenching; Bora-Care uses dedicated boraCareSummary; blocked when termiteReportV2 primary exists)
+    const termiteFoam = buildSpecialtyVisualV2({
       mode: 'live',
-      service: { service_type: 'Bora-Care Wood Treatment' },
+      service: { service_type: 'Termite Foam Injection' },
       data: {
         serviceLine: 'termite',
         typedReport: {
           type: 'termite_treatment',
           findings: [
-            { fieldKey: 'target_termite', customerValueParts: ['Subterranean termites'] },
-            { fieldKey: 'treatment_method', customerValueParts: ['Wood treatment'] },
-            { fieldKey: 'areas_treated', customerValueParts: ['Exposed wood framing'] },
+            { fieldKey: 'target_termite', customerValueParts: ['Drywood termites'] },
+            { fieldKey: 'treatment_method', customerValueParts: ['Foam void injection'] },
+            { fieldKey: 'areas_treated', customerValueParts: ['Window frame void'] },
           ],
         },
       },
     });
-    expect(boraCare).toMatchObject({ family: 'termite_liquid_foam', subtype: 'foam_borate', inspectionOnly: false });
+    expect(termiteFoam).toMatchObject({ family: 'termite_liquid_foam', subtype: 'foam_borate', inspectionOnly: false });
+
+    const boraCareSuppressed = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Bora-Care Wood Treatment' },
+      data: { serviceLine: 'termite', treatmentPerformed: true },
+    });
+    expect(boraCareSuppressed).toBeNull();
 
     const termiteBlockedByV2 = buildSpecialtyVisualV2({
       mode: 'live',
@@ -803,7 +810,7 @@ describe('Phase 4A Specialty Living Visuals', () => {
     expect(blockedByLawnV2).toBeNull();
 
     // Verify all Phase 4B outputs pass customerCopyViolations cleanly
-    for (const sample of [tickCommercial, honeyBeeReferral, waspControl, fireAnts, palmActive, boraCare, rodentInsp, mosqEvent, aerationAddon]) {
+    for (const sample of [tickCommercial, honeyBeeReferral, waspControl, fireAnts, palmActive, termiteFoam, rodentInsp, mosqEvent, aerationAddon]) {
       const texts = [
         sample.eyebrow, sample.title, sample.subtitle, sample.scopeNote, sample.followupWindow,
         ...(sample.checklist || []), ...(sample.defaultGuidance || []),

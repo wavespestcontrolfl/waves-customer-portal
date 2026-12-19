@@ -709,8 +709,16 @@ describe('MobileDispatchList gate codes', () => {
   });
 });
 
-describe('MobileDispatchList planned arrival display (shared arrival windows parity)', () => {
-  it('shows planned arrival alongside the 2-hour window when plannedArrivalMin is present, and keeps stored window otherwise', () => {
+describe('MobileDispatchList booked window display (no guessed planned arrival times)', () => {
+  it('shows only the booked window even when plannedArrivalMin is present', () => {
+    const earlyBoraCare = {
+      ...SERVICE,
+      id: 'svc-early-1',
+      customerName: 'Early Stop',
+      windowStart: '07:00',
+      windowEnd: '10:00',
+      plannedArrivalMin: 7 * 60 + 54,
+    };
     const sharedSecond = {
       ...SERVICE,
       id: 'svc-shared-2',
@@ -732,12 +740,15 @@ describe('MobileDispatchList planned arrival display (shared arrival windows par
       <MobileDispatchList
         mode="day"
         date="2026-07-15"
-        services={[plainDone, sharedSecond]}
+        services={[earlyBoraCare, plainDone, sharedSecond]}
         technicians={[]}
       />,
     );
-    expect(screen.getByText('~9:50 AM · 9:00–11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('7:00–10:00 AM')).toBeInTheDocument();
     expect(screen.getByText('8:00–9:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('9:00–10:00 AM')).toBeInTheDocument();
+    expect(screen.queryByText(/~7:54 AM/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/~9:50 AM/)).not.toBeInTheDocument();
   });
 });
 
@@ -886,4 +897,45 @@ it.each([
   fireEvent.click(button);
   expect(move).toHaveBeenCalledExactlyOnceWith(SERVICE);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it('renders consistent icons across compact Next Visit buttons and uniform weight in route totals', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-07-15T14:00:00Z'));
+  try {
+    const svc = {
+      ...SERVICE,
+      scheduledDate: '2026-07-15',
+      technicianId: 'tech-1',
+      technicianName: 'Alex',
+      customerId: 'cust-1',
+      customerPhone: '941-555-0101',
+      status: 'confirmed',
+    };
+    const { container } = render(
+      <MobileDispatchList
+        mode="day"
+        date="2026-07-15"
+        compactDay
+        inlineVisit={{ stop: svc, notes: [] }}
+        services={[svc]}
+        canAssign
+        onEdit={vi.fn()}
+        onReschedule={vi.fn()}
+        onEnRoute={vi.fn()}
+        onMessage={vi.fn()}
+        onOpenStopMenu={vi.fn()}
+      />,
+    );
+    const header = container.querySelector('header[data-route-totals="true"]');
+    expect(header).not.toBeNull();
+    expect(header.querySelector('strong')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' }).querySelector('svg')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Message Pat Sample' }).querySelector('svg')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Reschedule Pat Sample' }).querySelector('svg')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Review visit' }).querySelector('svg')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Tech En Route' }).querySelector('svg')).not.toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });

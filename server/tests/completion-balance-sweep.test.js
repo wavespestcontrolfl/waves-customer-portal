@@ -43,18 +43,32 @@ const stoppedResults = { rows: [] };
 // estimates rows; `estimatesError` makes the estimates read reject.
 const mockVisitState = {
   unperformed: new Set(), visitQueries: [], dbError: null, invoiceDocs: {}, recordVisits: {},
-  visitSources: {}, estimates: [], estimatesError: null,
+  visitSources: {}, estimates: [], estimatesError: null, skippedRecords: [],
 };
 jest.mock('../models/db', () => {
   const mkChain = (table) => {
     const q = {};
     let ids = [];
+    let rawFilter = null;
     q.whereIn = (_column, values) => {
-      ids = values;
+      ids = [...ids, ...values];
       if (table === 'scheduled_services') mockVisitState.visitQueries.push(values);
       return q;
     };
-    for (const m of ['where', 'select']) q[m] = () => q;
+    q.orWhereIn = (_column, values) => {
+      ids = [...ids, ...values];
+      return q;
+    };
+    q.where = (arg) => {
+      if (typeof arg === 'function') arg.call(q, q);
+      return q;
+    };
+    q.whereRaw = (sql) => {
+      rawFilter = sql;
+      return q;
+    };
+    q.orderBy = () => q;
+    q.select = () => q;
     q.then = (onOk, onErr) => {
       let rows;
       if (table === 'invoices') {
@@ -65,11 +79,22 @@ jest.mock('../models/db', () => {
           ...(mockVisitState.invoiceDocs[String(id)] || {}),
         }));
       } else if (table === 'service_records') {
-        rows = ids.map((id) => ({ id, scheduled_service_id: mockVisitState.recordVisits[String(id)] || null }));
+        if (rawFilter && rawFilter.includes('cardChargeSkippedAtCloseout')) {
+          const idSet = new Set(ids.map(String));
+          rows = mockVisitState.skippedRecords.filter(
+            (r) => (r.id && idSet.has(String(r.id))) || (r.scheduled_service_id && idSet.has(String(r.scheduled_service_id))),
+          );
+        } else {
+          rows = ids.map((id) => ({ id, scheduled_service_id: mockVisitState.recordVisits[String(id)] || null }));
+        }
       } else if (table === 'scheduled_services') {
         if (mockVisitState.dbError) return Promise.reject(mockVisitState.dbError).then(onOk, onErr);
         rows = ids.filter((id) => !mockVisitState.unperformed.has(String(id)))
           .map((id) => ({ id, source_estimate_id: mockVisitState.visitSources[String(id)] || null }));
+      } else if (table === 'visit_completion_packet_items') {
+        rows = (mockVisitState.packetItems || []).filter((item) => ids.map(String).includes(String(item.invoice_id)) || ids.map(String).includes(String(item.packet_id)));
+      } else if (table === 'audit_log') {
+        rows = (mockVisitState.auditRows || []).filter((row) => ids.map(String).includes(String(row.resource_id)));
       } else if (table === 'estimates') {
         if (mockVisitState.estimatesError) return Promise.reject(mockVisitState.estimatesError).then(onOk, onErr);
         rows = mockVisitState.estimates.filter((row) => ids.map(String).includes(String(row.id)));
@@ -117,6 +142,7 @@ describe('completion balance sweep', () => {
     mockVisitState.visitSources = {};
     mockVisitState.estimates = [];
     mockVisitState.estimatesError = null;
+    mockVisitState.skippedRecords = [];
     mockCharge.mockImplementation(async () => ({ status: 'paid' }));
   });
 
@@ -406,5 +432,32 @@ describe('completion balance sweep', () => {
     const result = await runCompletionBalanceSweep({ ...baseArgs, paymentMethodId: null });
     expect(result).toEqual({ charged: 0, pending: 0, failed: 0, skipped: 0, considered: 0 });
     expect(mockCharge).not.toHaveBeenCalled();
+  });
+
+  test('closeout card-charge skip preflight excludes that invoice and still sweeps siblings', async () => {
+    openBalanceResults.rows = [
+      { id: 'skip-1', invoice_number: 'INV-SKIP', subtotal: '100.00', total: '100.00', scheduled_service_id: 'svc-skip', service_date: null },
+      { id: 'ok-1', invoice_number: 'INV-OK', subtotal: '80.00', total: '80.00', scheduled_service_id: 'svc-ok', service_date: null },
+    ];
+    mockVisitState.skippedRecords = [
+      { id: 'rec-skip', scheduled_service_id: 'svc-skip', structured_notes: { cardChargeSkippedAtCloseout: { reason: 'zelle' } } },
+    ];
+    const result = await runCompletionBalanceSweep(baseArgs);
+    expect(mockCharge).toHaveBeenCalledTimes(1);
+    expect(mockCharge.mock.calls[0][0]).toBe('ok-1');
+    expect(result).toMatchObject({ charged: 1, skipped: 1, failed: 0 });
+  });
+
+  test('CARD_CHARGE_SKIPPED_AT_CLOSEOUT race during sweep skips that invoice and continues to the next', async () => {
+    openBalanceResults.rows = [
+      { id: 'race-skip', invoice_number: 'INV-RACE', subtotal: '100.00', total: '100.00', scheduled_service_id: 'svc-race', service_date: null },
+      { id: 'ok-2', invoice_number: 'INV-OK2', subtotal: '75.00', total: '75.00', scheduled_service_id: 'svc-ok2', service_date: null },
+    ];
+    mockCharge
+      .mockRejectedValueOnce(Object.assign(new Error('skipped at closeout'), { code: 'CARD_CHARGE_SKIPPED_AT_CLOSEOUT' }))
+      .mockResolvedValueOnce({ status: 'paid' });
+    const result = await runCompletionBalanceSweep(baseArgs);
+    expect(mockCharge).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({ charged: 1, skipped: 1, failed: 0 });
   });
 });

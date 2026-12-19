@@ -144,30 +144,90 @@ async function samePlaceIdsAt(db, place, rows) {
   return idsAtPlace(own, ids, new Map(places.map((p) => [String(p.id), p])));
 }
 
-async function filterSharedArrivalConflicts(db, service, conflictRows, dateStr) {
-  if (!conflictRows.length) return [];
-  const { sharedArrivalWindowsLive, isHardConflictRow, verifyTechDaySharedHours } = require('../scheduling/shared-arrival-windows');
-  if (!sharedArrivalWindowsLive() || !service.technician_id || service.visit_id != null) {
-    return conflictRows.map((r) => String(r.id));
-  }
-  const hard = conflictRows.filter((r) => isHardConflictRow(r, service.technician_id));
-  if (hard.length === conflictRows.length) return conflictRows.map((r) => String(r.id));
-  const verdict = await verifyTechDaySharedHours(db, {
-    dateStr,
-    techId: service.technician_id,
-    enforceReturnBySix: false,
-    allowEqualHourPermutations: false,
-  });
-  if (verdict.fits) return hard.map((r) => String(r.id));
-  return conflictRows.map((r) => String(r.id));
+const AUTO_PLACED_INITIATORS = new Set(['auto_dispatch', 'day_replan']);
+// First-night report-only window (owner 2026-12-19): existing pairs over the
+// 4.0-mile cap report in the audit email / alerts without triggering auto-moves
+// on the first night after rollout.
+const DISTANCE_CAP_REPORT_ONLY_UNTIL = '2026-12-20';
+
+function rescheduleRowMatchesSlot(latest, service) {
+  const curDate = toDateStr(service.scheduled_date);
+  const curStart = service.window_start ? String(service.window_start).slice(0, 5) : null;
+  const logStart = latest.new_window ? String(latest.new_window).slice(0, 5) : null;
+  return Boolean(curDate && curStart && toDateStr(latest.new_date) === curDate && logStart === curStart);
 }
 
-async function overlappingStopIds(service, ctx, excludeIds, dateStr) {
+async function wasAutoPlacementReassigned(db, service, latest) {
+  if (latest.created_at) {
+    const manualAssign = await db('audit_log')
+      .where({
+        resource_type: 'scheduled_service',
+        resource_id: String(service.id),
+        action: 'dispatch.technician_assigned',
+      })
+      .where('created_at', '>', latest.created_at)
+      .first('id');
+    if (manualAssign) return true;
+  }
+  if (String(latest.initiated_by) === 'auto_dispatch' && service.technician_id) {
+    const audit = await db('auto_dispatch_audit_logs')
+      .where({ scheduled_service_id: service.id, action: 'changed' })
+      .orderBy('created_at', 'desc')
+      .first('new_technician_id');
+    if (audit?.new_technician_id && String(audit.new_technician_id) !== String(service.technician_id)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function isDistanceCapAlertOnly(db, service, nowDate = new Date()) {
+  try {
+    const { etDateString } = require('../../utils/datetime-et');
+    if (etDateString(nowDate) <= DISTANCE_CAP_REPORT_ONLY_UNTIL || !db || !service?.id) return true;
+    const latest = await db('reschedule_log')
+      .where({ scheduled_service_id: service.id })
+      .whereNotNull('new_date')
+      .orderBy('created_at', 'desc')
+      .first('initiated_by', 'new_date', 'new_window', 'created_at');
+    if (!latest?.initiated_by || !AUTO_PLACED_INITIATORS.has(String(latest.initiated_by))) return true;
+    if (!rescheduleRowMatchesSlot(latest, service)) return true;
+    return await wasAutoPlacementReassigned(db, service, latest);
+  } catch {
+    return true;
+  }
+}
+
+async function filterSharedArrivalConflicts(db, service, conflictRows, dateStr, nowDate = new Date()) {
+  if (!conflictRows.length) return { ids: [], alertOnly: false };
+  const { sharedArrivalWindowsLive, isHardConflictRow, canShareHour, verifyTechDaySharedHour } = require('../scheduling/shared-arrival-windows');
+  const allIds = conflictRows.map((r) => String(r.id));
+  const startMin = hhmmToMin(service.window_start);
+  if (!sharedArrivalWindowsLive() || !service.technician_id || service.visit_id != null || startMin == null || startMin % 60 !== 0 || !canShareHour(service)) {
+    return { ids: allIds, alertOnly: false };
+  }
+  const sameHourRows = conflictRows.filter((r) => !isHardConflictRow(r, service.technician_id) && hhmmToMin(r.window_start) === startMin);
+  if (!sameHourRows.length) return { ids: allIds, alertOnly: false };
+  const otherRows = conflictRows.filter((r) => !sameHourRows.includes(r));
+  const verdict = await verifyTechDaySharedHour(db, {
+    dateStr,
+    techId: service.technician_id,
+    hour: Math.floor(startMin / 60),
+  });
+  if (verdict.ok) return { ids: otherRows.map((r) => String(r.id)), alertOnly: false };
+  if (otherRows.length === 0 && verdict.reason === 'shared_pair_too_far') {
+    const alertOnly = await isDistanceCapAlertOnly(db, service, nowDate);
+    return { ids: allIds, alertOnly };
+  }
+  return { ids: allIds, alertOnly: false };
+}
+
+async function overlappingStopCheck(service, ctx, excludeIds, dateStr) {
   // Required lazily, like candidate-slots.js (the writer modules load on use).
   const { probeMoveConflicts, occupancyProbeEnd } = require('../rebooker');
   const start = hhmmToMin(service.window_start);
   const end = hhmmToMin(occupancyProbeEnd(service.window_start, service.window_end, service.estimated_duration_minutes));
-  if (start == null || end == null) return [];
+  if (start == null || end == null) return { ids: [], alertOnly: false };
   // The probe excludes nothing: the visit's own unit comes back too, so its
   // span is expanded by the same occupiedRows as every other stop. A
   // combined allocation of two 60-minute services at 10:00 holds the
@@ -194,7 +254,11 @@ async function overlappingStopIds(service, ctx, excludeIds, dateStr) {
   const overlapping = others.filter((r) => windowsOverlap(unitStart, unitEnd, r.startMin, r.endMin));
   const samePlace = await samePlaceIds(ctx.db, service, overlapping);
   const conflictRows = overlapping.filter((r) => !samePlace.has(String(r.id)));
-  return filterSharedArrivalConflicts(ctx.db, service, conflictRows, dateStr);
+  return filterSharedArrivalConflicts(ctx.db, service, conflictRows, dateStr, ctx.nowDate || new Date());
+}
+
+async function overlappingStopIds(service, ctx, excludeIds, dateStr) {
+  return (await overlappingStopCheck(service, ctx, excludeIds, dateStr)).ids;
 }
 
 async function readVisitConflictPrefs(conn, service, cols) {
@@ -272,11 +336,18 @@ async function currentConflict(service, ctx, excludeIds) {
   const blackout = await customerBlackoutConflict(service, ctx.db, dateStr);
   if (blackout) return blackout;
   const unitIds = excludeIds || new Set([String(service.id)]);
-  const ids = await overlappingStopIds(service, ctx, unitIds, dateStr);
-  if (ids.length) return { kind: 'overlap', date: dateStr, with: ids };
-  return (await mowingDayConflict(service, ctx.db, unitIds, dateStr)) || preferredDayConflict(service, ctx.db, dateStr);
+  const overlap = await overlappingStopCheck(service, ctx, unitIds, dateStr);
+  if (overlap.ids.length && !overlap.alertOnly) {
+    return { kind: 'overlap', date: dateStr, with: overlap.ids };
+  }
+  const actionable = (await mowingDayConflict(service, ctx.db, unitIds, dateStr)) || (await preferredDayConflict(service, ctx.db, dateStr));
+  if (actionable) return actionable;
+  if (overlap.ids.length) {
+    return { kind: 'overlap', date: dateStr, with: overlap.ids, alertOnly: true };
+  }
+  return null;
 }
 
 // isOtherStop and samePlaceIdsAt are also the plan writers' taken-hour rule
 // (scheduling/plan-taken-hour.js).
-module.exports = { currentConflict, isOtherStop, samePlace, samePlaceIdsAt, _internals: { isOtherStop, samePlace, samePlaceIds, overlappingStopIds, mowingDayConflict, preferredDayConflict, customerBlackoutConflict } };
+module.exports = { currentConflict, isOtherStop, samePlace, samePlaceIdsAt, _internals: { isOtherStop, samePlace, samePlaceIds, overlappingStopCheck, overlappingStopIds, isDistanceCapAlertOnly, mowingDayConflict, preferredDayConflict, customerBlackoutConflict } };

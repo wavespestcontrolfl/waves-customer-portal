@@ -1084,6 +1084,51 @@ async function runMondayLeadAndRiskyClaimTick() {
   }
 }
 
+let catcherRetiredOnProcess = false;
+async function runOutboundCommsCatcherCron() {
+  const catcher = require('./outbound-comms-catcher');
+  if (!catcher.trialActive()) {
+    if (!catcherRetiredOnProcess) {
+      try {
+        await catcher.retireCatcherIfInactive();
+        catcherRetiredOnProcess = true;
+      } catch (err) {
+        logger.warn(`Outbound comms catcher retire cleanup failed: ${err.message}`);
+      }
+    }
+    return;
+  }
+  catcherRetiredOnProcess = false;
+  const etHour = Number(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', hour: '2-digit', hour12: false,
+  }).format(new Date()));
+  if (etHour < 8 || etHour >= 20) return;
+  try {
+    await runExclusive('outbound-comms-catcher', async () => {
+      const result = await catcher.runOutboundCommsCatcher();
+      if (result && !result.skipped && result.issues > 0) {
+        logger.info(`Outbound comms catcher: ${result.issues} issue(s) across ${result.checked} auto message(s)`);
+      }
+    });
+  } catch (err) {
+    logger.error(`Outbound comms catcher failed: ${err.message}`);
+  }
+}
+
+async function runAppointmentRemindersAndCatcherTick() {
+  try {
+    await runExclusive('appointment-reminders', async () => {
+      const reminders = require('./appointment-reminders');
+      const scan = await reminders.checkAndSendReminders();
+      await reminders.sweepStaleCancellationClaims();
+      if (scan?.scanFailed) throw new Error('appointment-reminders: reminder scan failed');
+    });
+  } catch (err) {
+    logger.error(`Reminder check failed: ${err.message}`);
+  }
+  await runOutboundCommsCatcherCron();
+}
+
 async function runThreeMinuteInboxAndRescueTick() {
   try {
     await runExclusive('messenger-inbox', async () => {
@@ -1115,6 +1160,28 @@ async function runDaytimeHourlyAlertsTick() {
   const gates = require('../config/feature-gates');
   if (gates.techRewardsScoreboardLive()) {
     try { await runExclusive('scoreboard-v3-weekly-recap', () => require('./tech-scoreboard-v3-notifications').dispatchWeeklyRecapsIfDue()); } catch (err) { logger.error(`[scoreboard-v3-push] weekly recap failed: ${err.message}`); }
+  }
+}
+
+async function runTwoMinuteLiveAndWideNetTick() {
+  try {
+    await runExclusive('visit-live-activity', async () => {
+      const result = await require('./visit-live-activity').sweep();
+      if (result.started || result.updated || result.ended || result.failed || result.channelsRemoved) {
+        logger.info(`[visit-live-activity] sweep: cards=${result.cards} started=${result.started} updated=${result.updated} ended=${result.ended} failed=${result.failed} channels_removed=${result.channelsRemoved}`);
+      }
+    });
+  } catch (err) {
+    logger.error(`[visit-live-activity] sweep failed: ${err.message}`);
+  }
+  // Phase 2a gated wide-net call SMS offers (DARK by default; exits with 0 DB queries when all 4 gates are off).
+  try {
+    const result = await require('./call-wide-net-sms').runCallWideNetSmsSweep();
+    if (result && !result.skipped && result.sent > 0) {
+      logger.info(`[call-wide-net-sms] sent=${result.sent}`);
+    }
+  } catch (err) {
+    logger.error(`[call-wide-net-sms] sweep failed (${err?.code || err?.name || 'error'})`);
   }
 }
 
@@ -1632,18 +1699,7 @@ function initScheduledJobs() {
   // step past its time limit ends the card), a visit that just went live with no card gets one, and the
   // Apple channels of long-ended cards are removed. Gate off = live cards are ended and nothing starts;
   // with no card and the gate off it is two empty reads.
-  cron.schedule('*/2 * * * *', async () => {
-    try {
-      await runExclusive('visit-live-activity', async () => {
-        const result = await require('./visit-live-activity').sweep();
-        if (result.started || result.updated || result.ended || result.failed || result.channelsRemoved) {
-          logger.info(`[visit-live-activity] sweep: cards=${result.cards} started=${result.started} updated=${result.updated} ended=${result.ended} failed=${result.failed} channels_removed=${result.channelsRemoved}`);
-        }
-      });
-    } catch (err) {
-      logger.error(`[visit-live-activity] sweep failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('*/2 * * * *', runTwoMinuteLiveAndWideNetTick, { timezone: 'America/New_York' });
 
   // EVERY 5 MIN — reconcile missed Realtime V2 staff callback cards/commitments (call-commitments-watchdog owns the 30-biz-min overdue bell).
   cron.schedule('*/5 * * * *', async () => {
@@ -5356,23 +5412,7 @@ function initScheduledJobs() {
   // =========================================================================
   // EVERY 15 MIN — Appointment reminders (72h, 24h) from appointment_reminders table
   // =========================================================================
-  cron.schedule('*/15 * * * *', async () => {
-    try {
-      await runExclusive('appointment-reminders', async () => {
-        const reminders = require('./appointment-reminders');
-        const scan = await reminders.checkAndSendReminders();
-        // Settle stale cancellation-notice leases (GATE_CANCEL_NOTICE_HOOK;
-        // no-op while the gate is off) — the durable half of the
-        // shared-writer cancellation-notice hook in job-status.js.
-        await reminders.sweepStaleCancellationClaims();
-        // After the later step ran: a failed main scan (not one customer's
-        // send) must reach job_health, which records only a throwing body.
-        if (scan?.scanFailed) throw new Error('appointment-reminders: reminder scan failed');
-      });
-    } catch (err) {
-      logger.error(`Reminder check failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('*/15 * * * *', runAppointmentRemindersAndCatcherTick, { timezone: 'America/New_York' });
 
   // =========================================================================
   // EVERY 5 MIN — Intelligence Bar cancel recovery (GATE_IB_CANCEL_WITH_EFFECTS follow-up). The bar's approved cancel
@@ -8171,12 +8211,14 @@ function initScheduledJobs() {
           logger.warn(`[email-digest] action section collection failed: ${e.message}`);
         }
 
+        const commsCatcherWeeklyLine = await require('./outbound-comms-catcher').collectMondayWeeklyLine();
+
         // Through NotificationService (not a raw insert) so the admin bell
         // policy chokepoint covers the digest; notifyAdmin never throws.
         await require('./notification-service').notifyAdmin(
           'email_digest',
           'Morning Email Digest',
-          `${emails.length} emails overnight. ${parts.join(', ')}.${actionSections.text} Check /admin/email for details.`,
+          `${emails.length} emails overnight. ${parts.join(', ')}.${actionSections.text}${commsCatcherWeeklyLine} Check /admin/email for details.`,
           {
             icon: '\uD83D\uDCE7',
             link: '/admin/email',
@@ -11312,13 +11354,13 @@ function initScheduledJobs() {
   cron.schedule('15 18 * * *', runTechHandoffCheckinTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('tech-handoff-checkin', runTechHandoffCheckinTick);
 
-  // FRIDAYS 6:15 AM ET — Zero-tech-work full-auto inventory estimator (runs
-  // 15 min before the 6:30 AM ET Mac SiteOne runner; shadow-only when
-  // GATE_FULL_AUTO_INVENTORY is off, live Taurus SC + Crosscheck Plus when on).
+  // FRIDAYS 5:00 AM ET — Zero-tech-work full-auto inventory estimator (runs
+  // 10 min before the 5:10 AM ET Mac SiteOne runner and 30 min before the
+  // 5:30 AM ET Morning Ops audit email; owner 2026-12-19).
   const runAutoInventoryShadowTick = () => runExclusive('auto-inventory-shadow', () => (
     require('./procurement/auto-inventory-shadow').runAutoInventoryShadowSweep()
   )).catch((err) => logger.error(`[auto-inventory-shadow] failed: ${err.message}`));
-  cron.schedule('15 6 * * 5', runAutoInventoryShadowTick, { timezone: 'America/New_York' });
+  cron.schedule('0 5 * * 5', runAutoInventoryShadowTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('auto-inventory-shadow', runAutoInventoryShadowTick);
 
   logger.info('Scheduled jobs initialized');

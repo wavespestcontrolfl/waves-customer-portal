@@ -253,6 +253,8 @@ import {
 import { shouldResetCompletionIdempotencyKey } from "../../lib/completion-idempotency";
 import { completionInvoiceFields } from "../../lib/completion-invoice-fields";
 import { NEXT_VISIT_NOTE_MAX, nextVisitNoteFields } from "../../lib/completion-next-visit-note";
+import { derivePanelSkipCardState, normalizeSkipCardCharge } from "../../lib/fast-complete-wrap-up";
+import { SkipCardChargeSlot } from "../../components/tech/FastCompleteWrapUp";
 import { rankTechTips, techTipSubtext, techTipSentLabel, pickableTipIds, rotatedTipGroups, techTipYardLine, techTipSourceLabels } from "../../lib/tech-tips";
 import { LAWN_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS, productControlsTargets, productTargetsNutrition } from "../../lib/lawn-targets";
 import { directionsHref } from "../../lib/directionsHref";
@@ -1202,6 +1204,7 @@ export function pestRatingScaleCaptionText(labels) {
 export function completionPreferencesNeedDraft({
   sendSms = true,
   includePayLink = true,
+  skipCardCharge = null,
   requestReview = true,
   clientPestRating = null,
   // First visits start the picker at 5 (owner ruling 2026-09-24): the
@@ -1215,29 +1218,19 @@ export function completionPreferencesNeedDraft({
   reentryExteriorDirty = false,
   reentryInteriorDirty = false,
 } = {}) {
-  return sendSms !== true
-    || includePayLink !== true
-    || requestReview !== true
-    || (clientPestRating ?? null) !== (clientPestRatingDefault ?? null)
-    // The inspection-credit opt-out is default-ON: a cleared box that does
-    // not survive the billing/draft detour silently records a credit
-    // promise the tech explicitly declined (Codex #3178 r25 P2).
-    || offerInspectionCredit !== true
-    // The backdated-closeout choices are quiet/loud state: losing a checked
-    // box across a reload turns the SAME submit into a LOUD completion
-    // (sends + collection rails), and the ≥7-days default is CHECKED, so it
-    // is drift from the panel default — either direction — that needs a
-    // draft. Typed minutes ride along like any other text field.
-    || backfillCloseout !== backfillCloseoutDefault
-    || String(backfillTimeOnSite || "").trim() !== ""
-    // The live admin override rides along the same way: losing typed
-    // minutes across a reload silently records the inflated timer instead.
-    || String(adjustedTimeOnSite || "").trim() !== ""
-    // A moved re-entry stepper is operator input on the customer's
-    // countdown: losing it across a reload silently restores the default
-    // window the tech explicitly changed.
-    || reentryExteriorDirty
-    || reentryInteriorDirty;
+  return [
+    sendSms !== true,
+    includePayLink !== true,
+    Boolean(skipCardCharge),
+    requestReview !== true,
+    (clientPestRating ?? null) !== (clientPestRatingDefault ?? null),
+    offerInspectionCredit !== true,
+    backfillCloseout !== backfillCloseoutDefault,
+    String(backfillTimeOnSite || "").trim() !== "",
+    String(adjustedTimeOnSite || "").trim() !== "",
+    reentryExteriorDirty,
+    reentryInteriorDirty,
+  ].some(Boolean);
 }
 
 // Restore leg of the draft snapshot for the backdated-closeout choices. A
@@ -12685,6 +12678,7 @@ export function CompletionPanel({
   const [productSearch, setProductSearch] = useState("");
   const [sendSms, setSendSms] = useState(true);
   const [includePayLink, setIncludePayLink] = useState(true);
+  const [skipCardCharge, setSkipCardCharge] = useState(null);
   // Re-entry countdown steppers (owner rule 2026-08-11): tech-adjustable at
   // completion. Seeds come from the tech-accessible /reentry-defaults
   // endpoint (what a hands-off completion would persist for this service
@@ -14545,7 +14539,8 @@ export function CompletionPanel({
   // toggle is hidden and the preview drops the marker. Keyed on the
   // CONFIRMED-active payer (payerBanner), matching server resolution — an
   // inactive/stale link resolves self-pay and keeps the normal pay-link UI.
-  const willSendPayLink = willInvoice && includePayLink && !payerBanner;
+  const skipCard = derivePanelSkipCardState({ service, skipCardCharge, setSkipCardCharge, isAdmin: panelIsAdmin, payerBanner, backfillQuietCloseout, oneTimeRecapOnly, visitOutcome, includePayLink });
+  const willSendPayLink = willInvoice && skipCard.effectiveIncludePayLink && !payerBanner;
   const completionSmsTemplateName = willSendPayLink
     ? "Service Complete + Invoice"
     : "Service Complete";
@@ -15695,9 +15690,7 @@ export function CompletionPanel({
           entry?.score != null,
       ) ||
       completionPreferencesNeedDraft({
-        sendSms,
-        includePayLink,
-        requestReview,
+        sendSms, includePayLink, skipCardCharge, requestReview,
         clientPestRating,
         clientPestRatingDefault,
         backfillCloseout,
@@ -15759,9 +15752,7 @@ export function CompletionPanel({
         lawnRemovedDefaultNames: lawnDefaultsEnabled || lawnRemovedDefaultIds.length > 0 ? lawnRemovedDefaultNamesRef.current : undefined,
         protocolCompletionDefaultsRemovedIds: protocolCompletionDefaultsRemovedIds.length > 0 ? protocolCompletionDefaultsRemovedIds : undefined,
         lawnDefaultsSeedSuppressed,
-        sendSms,
-        includePayLink,
-        requestReview,
+        sendSms, includePayLink, skipCardCharge, requestReview,
         // The confirmed "Complaint on site" reason: without it a restored
         // draft's box re-arms on.
         reviewOptOutReason,
@@ -15910,10 +15901,7 @@ export function CompletionPanel({
     success,
     servicePhotos,
     notes,
-    selectedProducts,
-    sendSms,
-    includePayLink,
-    requestReview,
+    selectedProducts, sendSms, includePayLink, skipCardCharge, requestReview,
     reviewOptOutReason,
     clientPestRating,
     clientPestRatingDefault,
@@ -16082,7 +16070,7 @@ export function CompletionPanel({
         : [],
     ));
     setSendSms(savedDraft.sendSms !== false);
-    setIncludePayLink(savedDraft.includePayLink !== false);
+    setIncludePayLink(savedDraft.includePayLink !== false); setSkipCardCharge(normalizeSkipCardCharge(savedDraft.skipCardCharge, { isAdmin: panelIsAdmin }));
     setRequestReview(savedDraft.requestReview !== false);
     setReviewOptOutReason(FIRST_ASK_OPT_OUT_REASONS.includes(savedDraft.reviewOptOutReason) ? savedDraft.reviewOptOutReason : null);
     // An untouched picker (legacy drafts stored null for it) keeps whatever
@@ -18969,7 +18957,7 @@ export function CompletionPanel({
         // Only meaningful when an invoice/pay link would be texted; mirror the
         // sub-toggle's visibility (invoice + SMS being sent) so a stale false
         // never posts when the completion SMS is off. false = report-only SMS.
-        includePayLink: willInvoice && effectiveSendSms ? includePayLink : true,
+        ...skipCard.submitFields(willInvoice, effectiveSendSms),
         // Only meaningful on an inspection closeout; mirror the toggle's
         // visibility so a stale cleared box can't suppress the credit on a
         // non-inspection visit (where the server ignores it anyway).
@@ -22422,7 +22410,8 @@ export function CompletionPanel({
                       : "Send completion SMS to customer"}
                 </span>{" "}
               </label>{" "}
-              {willInvoice && effectiveSendSms && !oneTimeRecapOnly && !payerBanner && (
+              <SkipCardChargeSlot {...skipCard.slotProps} noticeStyle={{ fontFamily: font, fontSize: 14, color: M.ink3, margin: "0 0 8px 4px" }} blockStyle={{ margin: "0 0 8px" }} />
+              {skipCard.showPayLinkToggle(willInvoice, effectiveSendSms) && (
                 <label
                   style={{
                     display: "flex",
@@ -24757,7 +24746,8 @@ export function CompletionPanel({
                   : "Send completion SMS to customer"}
             </span>{" "}
           </label>{" "}
-          {willInvoice && effectiveSendSms && !oneTimeRecapOnly && !payerBanner && (
+          <SkipCardChargeSlot {...skipCard.slotProps} noticeStyle={{ fontSize: 14, color: D.muted, margin: "4px 0 8px" }} blockStyle={{ margin: "8px 0" }} />
+          {skipCard.showPayLinkToggle(willInvoice, effectiveSendSms) && (
             <label style={{ ...checkboxRow, marginLeft: 24 }}>
               {" "}
               <input

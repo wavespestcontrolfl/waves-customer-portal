@@ -2490,6 +2490,32 @@ describe('weed spots and the spot area', () => {
     expect(within(editorFor('Cert Herbicide')).getByLabelText('Cert Herbicide').value).toBe('3');
   });
 
+  test('a surfactant add-on with concentrationPct auto-calculates fl oz and sends 0.32 fl_oz/gal from the spot area', async () => {
+    await open(weedContext(MIX(), {
+      plannedProducts: {
+        source: 'plan',
+        items: [PLANNED[0]],
+        month: 10,
+        weedMix: MIX(),
+        addOns: ADD_ONS.map((a) => (a.productId === P_SURF ? { ...a, concentrationPct: 0.25, carrierGalPer1000: 2 } : a)),
+      },
+    }));
+    addWeedSpots();
+    fireEvent.change(within(weedArea()).getByLabelText(AREA_LABEL), { target: { value: '500' } });
+    // 500 sq ft @ 2 gal/1k = 1 gal × 0.32 fl oz/gal = 0.32 fl oz (1.92 tsp in spoons)
+    expect(within(editorFor('Tank Surfactant')).getByLabelText('Tank Surfactant').value).toBe('1.92');
+    await analyze();
+    await submit();
+    expect(sentProduct(P_SURF)).toMatchObject({
+      totalAmount: 0.32,
+      amountUnit: 'fl_oz',
+      rate: 0.32,
+      rateUnit: 'fl_oz/gal',
+      areaValue: 500,
+      areaUnit: 'sqft',
+    });
+  });
+
   describe('the amount is figured from the program\'s rate, not the catalog default', () => {
     const withLeadRate = (rate) => weedContext(MIX(), {
       plannedProducts: {

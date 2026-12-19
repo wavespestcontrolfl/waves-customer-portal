@@ -35,10 +35,12 @@ router.get('/', async (req, res, next) => {
       ? req.query.productIds.join(',')
       : String(req.query.productIds || '');
     const productIds = rawIds.split(',').map((v) => v.trim()).filter(Boolean);
+    const rigId = typeof req.query.rigId === 'string' ? req.query.rigId.trim() || null : null;
     const data = await mixPlan.buildRouteMixPlan(db, {
       technicianId: req.technicianId,
       date: req.query.date || null,
       productIds,
+      rigId,
     });
     return res.json(data);
   } catch (err) {
@@ -64,6 +66,7 @@ router.post('/calculate', (req, res) => {
     palm_canopy: mixPlan.calculatePalmCanopy,
     bed_granular: mixPlan.calculateBedGranular,
     soil_drench: mixPlan.calculateSoilDrench,
+    sprayer_check: (p) => mixPlan.checkSprayerCompatibility(p.rigId, p.products),
   };
   const key = typeof kind === 'string' ? kind.trim() : '';
   const fn = Object.hasOwn(handlers, key) ? handlers[key] : null;

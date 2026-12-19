@@ -148,7 +148,7 @@ describe('MobilePaymentSheet Invoice tender request contract (fourth round-1 P2 
     );
     fireEvent.click(screen.getByText('Invoice'));
     await waitFor(() => expect(onInvoiceSent).toHaveBeenCalled());
-    expect(capturedBody).toEqual({ firstDelivery: true });
+    expect(capturedBody).toEqual({ firstDelivery: true, checkoutSendInvoice: true });
   });
 
   it('a no-op already_delivered outcome (ok:true) proceeds exactly like a normal send', async () => {
