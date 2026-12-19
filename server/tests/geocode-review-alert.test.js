@@ -9,8 +9,6 @@ jest.mock('../models/db', () => {
   return qb;
 });
 jest.mock('../services/ops-digest-fall-off', () => ({ retireIfClean: jest.fn(async () => {}) }));
-// Mirrors deliverOpsDigest's two email paths: the in-app bell dark, and a
-// bell write that fails while the bell is live (its DB-failure fallback).
 const bell = { live: true, writeFails: false };
 jest.mock('../services/ops-digest', () => ({
   deliverOpsDigest: jest.fn(async ({ sendEmail }) => {
@@ -27,10 +25,17 @@ const sendgrid = require('../services/sendgrid-mail');
 const { retireIfClean } = require('../services/ops-digest-fall-off');
 const {
   runGeocodeReviewAlert,
+  loadUnpinnedUpcomingBookedVisits,
   _private: { composeGeocodeReviewAlert },
 } = require('../services/geocode-review-alert');
 
-const row = (customerId, status, name = 'Test Customer') => ({ customerId, status, name });
+const visit = (visitId, scheduledDate = '2026-12-20', name = 'Alex R.', customerId = 'c1') => ({
+  visitId,
+  customerId,
+  scheduledDate,
+  name,
+  serviceType: 'Quarterly Pest Control',
+});
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -44,81 +49,134 @@ beforeEach(() => {
 
 afterAll(() => { delete process.env.GATE_GEOCODE_REVIEW; });
 
-describe('composeGeocodeReviewAlert', () => {
-  test('an empty queue composes nothing', () => {
+describe('composeGeocodeReviewAlert (72h booked visits missing map pin)', () => {
+  test('an empty list composes nothing', () => {
     expect(composeGeocodeReviewAlert([])).toBeNull();
   });
 
-  test('two short lines: a count headline and a per-problem summary', () => {
+  test('composes plural headline, concise summary, and schedule link', () => {
     const out = composeGeocodeReviewAlert([
-      row('c1', 'needs_pin'), row('c2', 'needs_pin'), row('c3', 'needs_details'),
+      visit('v1', '2026-12-20', 'Alex R.', 'c1'),
+      visit('v2', '2026-12-21', 'Pat S.', 'c2'),
+      visit('v3', '2026-12-22', 'Sam T.', 'c3'),
     ]);
-    expect(out.headline).toBe("Address review: 3 customers can't book online");
-    expect(out.summary).toBe('2 need a pin · 1 address incomplete');
+    expect(out.headline).toBe('Booked visits missing a map pin: 3 stops in next 72h');
+    expect(out.summary).toBe('2026-12-20 Alex R. · 2026-12-21 Pat S. +1 more');
     expect(out.count).toBe(3);
+    expect(out.text).toContain('/admin/dispatch?tab=schedule');
   });
 
-  test('a single customer reads in the singular', () => {
-    expect(composeGeocodeReviewAlert([row('c1', 'outside_area')]).headline)
-      .toBe("Address review: 1 customer can't book online");
+  test('a single unpinned visit reads in the singular', () => {
+    const out = composeGeocodeReviewAlert([visit('v1', '2026-12-20', 'Alex R.')]);
+    expect(out.headline).toBe('Booked visits missing a map pin: 1 stop in next 72h');
+    expect(out.summary).toBe('2026-12-20 · Alex R.');
   });
 
-  // A customer moving to a different problem is new work for staff, so the
-  // item key carries the status and the ring-on-change test sees a new key.
-  test('item keys carry the blocking status, so a status change is a new item', () => {
-    const before = composeGeocodeReviewAlert([row('c1', 'needs_pin')]);
-    const after = composeGeocodeReviewAlert([row('c1', 'outside_area')]);
-    expect(before.itemKeys).toEqual(['c1:needs_pin']);
-    expect(after.itemKeys).toEqual(['c1:outside_area']);
+  test('item keys carry visitId and scheduledDate so reschedules or new stops ring cleanly', () => {
+    const before = composeGeocodeReviewAlert([visit('v1', '2026-12-20')]);
+    const after = composeGeocodeReviewAlert([visit('v1', '2026-12-21')]);
+    expect(before.itemKeys).toEqual(['v1:2026-12-20']);
+    expect(after.itemKeys).toEqual(['v1:2026-12-21']);
+  });
+});
+
+describe('loadUnpinnedUpcomingBookedVisits', () => {
+  test('returns empty without touching DB when GATE_GEOCODE_REVIEW is off', async () => {
+    delete process.env.GATE_GEOCODE_REVIEW;
+    const raw = jest.fn();
+    const out = await loadUnpinnedUpcomingBookedVisits({ raw }, new Date('2026-12-19T14:00:00Z'));
+    expect(out).toEqual([]);
+    expect(raw).not.toHaveBeenCalled();
+  });
+
+  test('keeps only unpinned booked visits and ignores pinned visits, pinned properties, and non-divergent primary pins', async () => {
+    const conn = {
+      raw: jest.fn(async (sql, bindings) => {
+        expect(sql).toMatch(/ss\.status IN \('pending', 'confirmed'\)/);
+        expect(sql).toMatch(/LEFT JOIN LATERAL/);
+        expect(bindings).toEqual(['2026-12-19', '2026-12-22']);
+        return {
+          rows: [
+            // 1. Pinned directly on visit -> excluded
+            { visit_id: 'v-pin', customer_id: 'c1', scheduled_date: '2026-12-20', visit_lat: 27.4, visit_lng: -82.4, first_name: 'Pinned', last_name: 'Visit' },
+            // 2. Linked property pinned -> excluded
+            { visit_id: 'v-prop', customer_id: 'c2', scheduled_date: '2026-12-20', property_id: 'p1', prop_lat: 27.42, prop_lng: -82.43, first_name: 'Pinned', last_name: 'Prop' },
+            // 3. No property_id, non-divergent address, customer coords valid -> excluded
+            {
+              visit_id: 'v-cust', customer_id: 'c3', scheduled_date: '2026-12-20',
+              service_address_line1: '100 Main St', customer_address_line1: '100 Main Street',
+              customer_lat: 27.33, customer_lng: -82.53, first_name: 'Primary', last_name: 'Pinned',
+            },
+            // 4. Divergent stamped second property with no property_id or visit pin -> INCLUDED (must not borrow primary pin!)
+            {
+              visit_id: 'v-div', customer_id: 'c4', scheduled_date: '2026-12-20',
+              service_address_line1: '999 Rental Way', customer_address_line1: '100 Main St',
+              customer_lat: 27.33, customer_lng: -82.53, primary_prop_lat: 27.33, primary_prop_lng: -82.53,
+              first_name: 'Second', last_name: 'Home', service_type: 'Rodent Control',
+            },
+            // 5. Completely unpinned booked visit -> INCLUDED
+            {
+              visit_id: 'v-miss', customer_id: 'c5', scheduled_date: '2026-12-21',
+              first_name: 'Missing', last_name: 'Pin', service_type: 'Termite Inspection',
+            },
+          ],
+        };
+      }),
+    };
+
+    const out = await loadUnpinnedUpcomingBookedVisits(conn, new Date('2026-12-19T14:00:00Z'));
+    expect(out.map((r) => r.visitId)).toEqual(['v-div', 'v-miss']);
+    expect(out[0]).toMatchObject({ visitId: 'v-div', name: 'Second H.', scheduledDate: '2026-12-20', serviceType: 'Rodent Control' });
+    expect(out[1]).toMatchObject({ visitId: 'v-miss', name: 'Missing P.', scheduledDate: '2026-12-21', serviceType: 'Termite Inspection' });
   });
 });
 
 describe('runGeocodeReviewAlert', () => {
   test('gate off: nothing is read or posted', async () => {
     delete process.env.GATE_GEOCODE_REVIEW;
-    const loadBlockedReviews = jest.fn(async () => [row('c1', 'needs_pin')]);
-    const result = await runGeocodeReviewAlert({ loadBlockedReviews });
+    const loadUnpinnedBookedVisits = jest.fn(async () => [visit('v1')]);
+    const result = await runGeocodeReviewAlert({ loadUnpinnedBookedVisits });
     expect(result).toEqual({ skipped: 'gated_off' });
-    expect(loadBlockedReviews).not.toHaveBeenCalled();
+    expect(loadUnpinnedBookedVisits).not.toHaveBeenCalled();
     expect(deliverOpsDigest).not.toHaveBeenCalled();
   });
 
-  test('an empty queue retires the standing bell', async () => {
-    const result = await runGeocodeReviewAlert({ loadBlockedReviews: async () => [] });
+  test('an empty list retires the standing bell', async () => {
+    const result = await runGeocodeReviewAlert({ loadUnpinnedBookedVisits: async () => [] });
     expect(result).toEqual({ skipped: 'nothing_found' });
     expect(retireIfClean).toHaveBeenCalledWith('geocode-review', { lockKey: 'ops-digest:geocode-review' });
     expect(deliverOpsDigest).not.toHaveBeenCalled();
   });
 
-  test('a blocked customer posts one rolling bell linking to the queue, keyed per customer', async () => {
+  test('an unpinned booked visit posts one rolling bell linking to schedule', async () => {
     const result = await runGeocodeReviewAlert({
-      loadBlockedReviews: async () => [row('c1', 'needs_pin'), row('c2', 'outside_area')],
+      loadUnpinnedBookedVisits: async () => [visit('v1', '2026-12-20', 'Alex R.', 'c1'), visit('v2', '2026-12-21', 'Pat S.', 'c2')],
     });
     expect(result.sent).toBe(true);
     expect(deliverOpsDigest).toHaveBeenCalledTimes(1);
     const call = deliverOpsDigest.mock.calls[0][0];
     expect(call).toMatchObject({
       key: 'geocode-review',
-      link: '/admin/customers',
+      link: '/admin/dispatch?tab=schedule',
       dedupeKey: 'ops-digest:geocode-review',
       refreshOnDedupe: true,
       fallOff: true,
       count: 2,
-      itemKeys: ['c1:needs_pin', 'c2:outside_area'],
-      headline: "Address review: 2 customers can't book online",
+      itemKeys: ['v1:2026-12-20', 'v2:2026-12-21'],
+      headline: 'Booked visits missing a map pin: 2 stops in next 72h',
     });
   });
 
   test('the kill switch stops the post but still reports what it would have sent', async () => {
     process.env.GEOCODE_REVIEW_ALERT_DISABLED = '1';
-    const result = await runGeocodeReviewAlert({ loadBlockedReviews: async () => [row('c1', 'needs_pin')] });
+    const result = await runGeocodeReviewAlert({ loadUnpinnedBookedVisits: async () => [visit('v1')] });
     expect(result.skipped).toBe('disabled');
     expect(result.count).toBe(1);
     expect(deliverOpsDigest).not.toHaveBeenCalled();
   });
 
-  test('a failed queue read is reported, never posted as an empty queue', async () => {
-    const result = await runGeocodeReviewAlert({ loadBlockedReviews: async () => { throw new Error('boom'); } });
+  test('a failed read is reported, never posted as clean', async () => {
+    const result = await runGeocodeReviewAlert({ loadUnpinnedBookedVisits: async () => { throw new Error('boom'); } });
     expect(result).toEqual({ skipped: 'query_failed' });
     expect(retireIfClean).not.toHaveBeenCalled();
     expect(deliverOpsDigest).not.toHaveBeenCalled();
@@ -127,7 +185,7 @@ describe('runGeocodeReviewAlert', () => {
   test('with the in-app bell dark, the email fallback is throttled to one per window', async () => {
     bell.live = false;
     const result = await runGeocodeReviewAlert({
-      loadBlockedReviews: async () => [row('c1', 'needs_pin')],
+      loadUnpinnedBookedVisits: async () => [visit('v1')],
       emailFallbackRecently: async () => true,
     });
     expect(result.skipped).toBe('recent_send');
@@ -138,7 +196,7 @@ describe('runGeocodeReviewAlert', () => {
     bell.live = false;
     const stampEmailFallback = jest.fn(async () => {});
     const result = await runGeocodeReviewAlert({
-      loadBlockedReviews: async () => [row('c1', 'needs_pin')],
+      loadUnpinnedBookedVisits: async () => [visit('v1')],
       emailFallbackRecently: async () => false,
       stampEmailFallback,
     });
@@ -151,20 +209,18 @@ describe('runGeocodeReviewAlert', () => {
     bell.live = false;
     process.env.GEOCODE_REVIEW_ALERT_EMAIL = 'someone@example.com';
     const result = await runGeocodeReviewAlert({
-      loadBlockedReviews: async () => [row('c1', 'needs_pin')],
+      loadUnpinnedBookedVisits: async () => [visit('v1')],
       emailFallbackRecently: async () => false,
     });
     expect(result.skipped).toBe('recipient');
     expect(sendgrid.sendOne).not.toHaveBeenCalled();
   });
 
-  // Codex r1 P1/P2: deliverOpsDigest also emails when the bell write fails
-  // with the bell live; the recipient guard and the throttle must hold there.
   test('a failed bell write falls back to email with the recipient guard still enforced', async () => {
     bell.writeFails = true;
     process.env.GEOCODE_REVIEW_ALERT_EMAIL = 'someone@example.com';
     const result = await runGeocodeReviewAlert({
-      loadBlockedReviews: async () => [row('c1', 'needs_pin')],
+      loadUnpinnedBookedVisits: async () => [visit('v1')],
       emailFallbackRecently: async () => false,
     });
     expect(result.skipped).toBe('recipient');
@@ -175,14 +231,14 @@ describe('runGeocodeReviewAlert', () => {
     bell.writeFails = true;
     const stampEmailFallback = jest.fn(async () => {});
     const first = await runGeocodeReviewAlert({
-      loadBlockedReviews: async () => [row('c1', 'needs_pin')],
+      loadUnpinnedBookedVisits: async () => [visit('v1')],
       emailFallbackRecently: async () => false,
       stampEmailFallback,
     });
     expect(first.sent).toBe(true);
     expect(stampEmailFallback).toHaveBeenCalledTimes(1);
     const again = await runGeocodeReviewAlert({
-      loadBlockedReviews: async () => [row('c1', 'needs_pin')],
+      loadUnpinnedBookedVisits: async () => [visit('v1')],
       emailFallbackRecently: async () => true,
       stampEmailFallback,
     });
@@ -190,11 +246,10 @@ describe('runGeocodeReviewAlert', () => {
     expect(sendgrid.sendOne).toHaveBeenCalledTimes(1);
   });
 
-  // Email-only problems must never stop the in-app bell.
   test('with the bell live, an unconfigured mailer or outside recipient still posts the bell', async () => {
     sendgrid.isConfigured.mockReturnValue(false);
     process.env.GEOCODE_REVIEW_ALERT_EMAIL = 'someone@example.com';
-    const result = await runGeocodeReviewAlert({ loadBlockedReviews: async () => [row('c1', 'needs_pin')] });
+    const result = await runGeocodeReviewAlert({ loadUnpinnedBookedVisits: async () => [visit('v1')] });
     expect(result.sent).toBe(true);
     expect(result.channel).toBe('in_app');
   });

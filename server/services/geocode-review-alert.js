@@ -1,29 +1,20 @@
 'use strict';
 
-// Rolling admin bell: customers whose address can't be geocoded properly and
-// who therefore sit in the staff address-review queue, blocked from booking
-// online (owner request 2026-09-29: "when an account or customer is not
-// geocoded properly, I want to get an admin notification alert").
+// Rolling admin bell: booked upcoming visits (next 72 hours) that still lack
+// usable map coordinates across the visit, its linked property, and the
+// customer record (owner 2026-12-19 "ok do your pickds": retire the cold-lead
+// address review queue bell and alert ONLY when a real booked visit inside 72h
+// has no map pin; keep GATE_GEOCODE_REVIEW=true so automatic Google + county
+// parcel pinning stays live).
 //
-// Reuses the ops-digest rolling-count mechanism (admin-alerts-brevity /
-// admin-alerts-ring, PRs #5236/#5269/#5282 — see promised-estimate-watcher.js
-// and unworked-comms-watcher.js for the same shape): one standing bell row,
-// refreshed in place. `itemKeys` carries the customer ids currently in the
-// queue, so the bell rings again only when a NEW customer joins — a customer
-// resolving just updates the count quietly, and an empty queue retires the
-// row (ops-digest-fall-off.js).
+// Reuses the ops-digest rolling-count mechanism: one standing bell row,
+// refreshed in place. `itemKeys` carries `visitId:scheduledDate`, so the bell
+// rings only when a NEW unpinned booked stop enters the 72h window, and retires
+// cleanly via retireIfClean once every upcoming stop has a map pin.
 //
-// "In the queue" matches customer-geocode-review.js's listReviewQueue exactly
-// (same query, same exclusions — a staff-confirmed outside_area with an
-// unchanged address has already dropped out there); this sender additionally
-// narrows to the three BLOCKING statuses a customer can be stuck in
-// (needs_details, needs_pin, outside_area) — `pending`/`geocoded` rows the
-// queue also lists are not yet a problem for staff to act on.
-//
-// Internal only: no customer communication of any kind. Runs every 15
-// minutes (scheduler.js) and reads GATE_GEOCODE_REVIEW at call time — off,
-// this is a no-op (no query, no bell, no email). Kill switch for the alert
-// itself, independent of that gate: GEOCODE_REVIEW_ALERT_DISABLED=1.
+// Internal only: no customer communication of any kind. Runs every 15 minutes
+// (scheduler.js) and reads GATE_GEOCODE_REVIEW at call time. Kill switch:
+// GEOCODE_REVIEW_ALERT_DISABLED=1.
 
 const sendgrid = require('./sendgrid-mail');
 const logger = require('./logger');
@@ -31,6 +22,9 @@ const db = require('../models/db');
 const { deliverOpsDigest } = require('./ops-digest');
 const { retireIfClean } = require('./ops-digest-fall-off');
 const { isInternalEmailRecipient } = require('../utils/internal-email-recipients');
+const { etDateString, addETDays } = require('../utils/datetime-et');
+const { isInternalTestCustomerId } = require('./internal-test-customers');
+const { stampedAddressDiverges } = require('./stamped-address');
 
 const watcherDisabled = () => ['1', 'true', 'on']
   .includes(String(process.env.GEOCODE_REVIEW_ALERT_DISABLED || '').toLowerCase());
@@ -41,99 +35,152 @@ const adminPortalUrl = () => (process.env.ADMIN_PORTAL_URL || 'https://portal.wa
 
 const KEY = 'geocode-review';
 const DEDUPE_KEY = 'ops-digest:geocode-review';
-const PAGE_SIZE = 200;
-
-// The three statuses that actually stop a customer from booking online
-// (docs/CLAUDE.md, customer-geocode-review.js's blocksAutomaticGeocode /
-// reviewedCustomerLocation): a queue row sitting at `pending` (never
-// attempted yet) or `geocoded` (an unverified automatic pin — usable, just
-// not staff-confirmed) is not this bell's business.
+const BOOKED_LOOKAHEAD_DAYS = 3; // 72 hours
 const BLOCKING_STATUSES = ['needs_pin', 'needs_details', 'outside_area'];
-const KIND_LABEL = { needs_pin: 'need a pin', needs_details: 'address incomplete', outside_area: 'outside service area' };
-const STATUS_TEXT = { needs_pin: 'needs a pin', needs_details: 'address incomplete', outside_area: 'possibly outside the service area' };
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-// Every customer currently blocking on their address, paged through
-// listReviewQueue exactly as the Customer 360 / directory queue reads it
-// (same WHERE, same exclusions) — never re-derived here, so this bell can
-// never disagree with what staff see in the queue.
-async function loadBlockedReviews() {
-  const reviewStore = require('./customer-geocode-review');
-  if (!reviewStore.reviewEnabled()) return [];
-  const blocked = [];
-  for (let offset = 0; ; offset += PAGE_SIZE) {
-    const { records } = await reviewStore.listReviewQueue({ limit: PAGE_SIZE, offset });
-    for (const rec of records || []) {
-      const status = rec?.review?.status;
-      if (BLOCKING_STATUSES.includes(status)) {
-        blocked.push({
-          customerId: rec.customer.id,
-          name: [rec.customer.first_name, rec.customer.last_name].filter(Boolean).join(' ') || null,
-          status,
-        });
-      }
-    }
-    if (!records || records.length < PAGE_SIZE) break;
-  }
-  return blocked;
+function shortName(first, last) {
+  const f = String(first || '').trim();
+  const l = String(last || '').trim();
+  if (!f && !l) return 'Unknown customer';
+  return l ? `${f} ${l[0].toUpperCase()}.` : f;
 }
 
-// Pure composition: null = the queue holds no blocking rows (the common,
-// quiet case).
-function composeGeocodeReviewAlert(blocked) {
-  const rows = (blocked || []).filter(Boolean);
+function formatDateOnly(val) {
+  if (!val) return '';
+  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}/.test(val)) return val.slice(0, 10);
+  try {
+    return new Date(val).toISOString().slice(0, 10);
+  } catch {
+    return String(val).slice(0, 10);
+  }
+}
+
+function hasValidCoordPair(lat, lng) {
+  if (lat == null || lng == null) return false;
+  const nLat = Number(lat);
+  const nLng = Number(lng);
+  return Number.isFinite(nLat) && Number.isFinite(nLng) && nLat !== 0 && nLng !== 0;
+}
+
+function visitHasUsablePin(r) {
+  if (hasValidCoordPair(r.visit_lat, r.visit_lng)) return true;
+  if (r.property_id) {
+    if (hasValidCoordPair(r.prop_lat, r.prop_lng)) return true;
+    return r.prop_is_primary === true
+      && !stampedAddressDiverges(r)
+      && hasValidCoordPair(r.customer_lat, r.customer_lng);
+  }
+  if (stampedAddressDiverges(r)) return false;
+  return hasValidCoordPair(r.primary_prop_lat, r.primary_prop_lng)
+    || hasValidCoordPair(r.customer_lat, r.customer_lng);
+}
+
+// Booked visits (pending/confirmed) inside the next 72 hours whose service
+// location has no valid coordinates on the visit, its linked property, or a
+// non-divergent primary property / customer row. Cold leads with 0 booked
+// visits never appear here.
+async function loadUnpinnedUpcomingBookedVisits(conn = db, nowDate = new Date()) {
+  const reviewStore = require('./customer-geocode-review');
+  if (!reviewStore.reviewEnabled()) return [];
+  const todayEt = etDateString(nowDate);
+  const endEt = etDateString(addETDays(nowDate, BOOKED_LOOKAHEAD_DAYS));
+
+  const res = await conn.raw(`
+    SELECT ss.id AS visit_id,
+           ss.customer_id,
+           ss.scheduled_date,
+           ss.service_type,
+           ss.property_id,
+           ss.lat AS visit_lat,
+           ss.lng AS visit_lng,
+           ss.service_address_line1,
+           ss.service_address_city,
+           ss.service_address_zip,
+           ss.created_at,
+           c.first_name,
+           c.last_name,
+           c.address_line1 AS customer_address_line1,
+           c.city AS customer_city,
+           c.zip AS customer_zip,
+           c.latitude AS customer_lat,
+           c.longitude AS customer_lng,
+           cp.latitude AS prop_lat,
+           cp.longitude AS prop_lng,
+           cp.is_primary AS prop_is_primary,
+           pcp.latitude AS primary_prop_lat,
+           pcp.longitude AS primary_prop_lng
+    FROM scheduled_services ss
+    JOIN customers c ON c.id = ss.customer_id
+    LEFT JOIN customer_properties cp
+      ON cp.id = ss.property_id AND cp.active = true
+    LEFT JOIN LATERAL (
+      SELECT latitude, longitude
+      FROM customer_properties
+      WHERE customer_id = c.id AND active = true AND is_primary = true
+      ORDER BY updated_at DESC NULLS LAST, id DESC
+      LIMIT 1
+    ) pcp ON true
+    WHERE c.deleted_at IS NULL
+      AND ss.status IN ('pending', 'confirmed')
+      AND ss.scheduled_date >= ?::date
+      AND ss.scheduled_date <= ?::date
+    ORDER BY ss.scheduled_date ASC, ss.created_at ASC
+    LIMIT 200
+  `, [todayEt, endEt]);
+
+  const unpinned = [];
+  for (const r of res?.rows || []) {
+    if (isInternalTestCustomerId(r.customer_id) || visitHasUsablePin(r)) continue;
+    unpinned.push({
+      visitId: String(r.visit_id),
+      customerId: String(r.customer_id),
+      name: shortName(r.first_name, r.last_name),
+      scheduledDate: formatDateOnly(r.scheduled_date),
+      serviceType: r.service_type || 'Scheduled service',
+      createdAt: r.created_at || null,
+    });
+  }
+  return unpinned;
+}
+
+// Pure composition: null = every booked visit in the next 72 hours has a pin.
+function composeGeocodeReviewAlert(unpinnedVisits) {
+  const rows = (unpinnedVisits || []).filter(Boolean);
   if (!rows.length) return null;
   const total = rows.length;
 
-  const counts = { needs_pin: 0, needs_details: 0, outside_area: 0 };
-  for (const r of rows) counts[r.status] = (counts[r.status] || 0) + 1;
+  const subject = `ACT: ${total} booked visit${total === 1 ? '' : 's'} in next 72h missing a map pin`;
+  const headline = `Booked visits missing a map pin: ${total} stop${total === 1 ? '' : 's'} in next 72h`;
+  const first = rows[0];
+  const summary = total === 1
+    ? `${first.scheduledDate || 'Upcoming'} · ${first.name || 'Unknown customer'}`
+    : `${rows.slice(0, 2).map((r) => `${r.scheduledDate || 'Upcoming'} ${r.name || 'Unknown'}`).join(' · ')}${total > 2 ? ` +${total - 2} more` : ''}`;
 
-  const subject = `ACT: ${total} customer${total === 1 ? '' : 's'} can't book online — address review needed`;
-  // Admin-alerts-brevity scope (owner ruling 2026-09-28): short bell copy —
-  // headline + one-line summary — the full list moves to `detail`.
-  const headline = `Address review: ${total} customer${total === 1 ? '' : 's'} can't book online`;
-  const summary = BLOCKING_STATUSES.filter((k) => counts[k] > 0)
-    .map((k) => `${counts[k]} ${KIND_LABEL[k]}`)
-    .join(' · ');
-
-  const lines = rows.map((r) => `- ${r.name || 'Unknown customer'} — ${STATUS_TEXT[r.status] || r.status}`);
+  const lines = rows.map((r) => `- ${r.scheduledDate || 'Upcoming'} — ${r.name || 'Unknown customer'} (${r.serviceType || 'Service'})`);
+  const scheduleUrl = `${adminPortalUrl()}/admin/dispatch?tab=schedule`;
   const text = [
-    `${total} customer${total === 1 ? '' : 's'} can't book online until staff resolve their address in the review queue.`,
+    `${total} booked visit${total === 1 ? '' : 's'} in the next 72 hours ${total === 1 ? 'has' : 'have'} no map pin for routing.`,
     '',
     ...lines,
     '',
-    `Address review queue: ${adminPortalUrl()}/admin/customers`,
+    `Open Schedule: ${scheduleUrl}`,
   ].join('\n');
   const html = [
-    `<p>${total} customer${total === 1 ? '' : 's'} can't book online until staff resolve their address in the review queue.</p>`,
+    `<p>${total} booked visit${total === 1 ? '' : 's'} in the next 72 hours ${total === 1 ? 'has' : 'have'} no map pin for routing.</p>`,
     `<ul style="margin:0 0 12px 18px;padding:0;">${rows.map((r) =>
-      `<li style="margin:0 0 6px 0;">${esc(r.name || 'Unknown customer')} — ${esc(STATUS_TEXT[r.status] || r.status)}</li>`,
+      `<li style="margin:0 0 6px 0;">${esc(r.scheduledDate || 'Upcoming')} — ${esc(r.name || 'Unknown customer')} (${esc(r.serviceType || 'Service')})</li>`,
     ).join('')}</ul>`,
-    `<p><a href="${esc(adminPortalUrl())}/admin/customers">Open the address review queue</a></p>`,
+    `<p><a href="${esc(scheduleUrl)}">Open Schedule</a></p>`,
   ].join('\n');
 
-  // Item identity (admin-alerts-ring-v2): customer id + blocking status, so
-  // the bell rings only when a key absent from the prior list appears — a
-  // new customer landing in the queue, or one moving to a different problem
-  // (needs a pin -> possibly outside the area), the same way
-  // unworked-comms-watcher.js keys a task on its status. A customer
-  // resolving (dropping the count) or a stable backlog never re-rings.
-  // loadBlockedReviews already pages the WHOLE queue, so this is the full
-  // set — no separate all_ids/total_count bookkeeping needed.
-  const itemKeys = rows.map((r) => `${r.customerId}:${r.status}`);
-
+  const itemKeys = rows.map((r) => `${r.visitId || r.customerId}:${r.scheduledDate || r.status || 'unpinned'}`);
   return { subject, text, html, count: total, headline, summary, itemKeys };
 }
 
-// Email-fallback throttle: deliverOpsDigest emails unconditionally whenever
-// GATE_OPS_DIGESTS_IN_APP is off (its documented behavior — the bell path is
-// the normal one, email is the fallback). This sender ticks every 15
-// minutes; without a throttle, a standing backlog would re-email contact@
-// every tick while the in-app gate is dark. The bell path itself is NEVER
-// throttled — ring-only-on-change is ops-digest.js's own job.
 const EMAIL_FALLBACK_KEY = 'geocode-review-alert-email-fallback';
 const EMAIL_FALLBACK_WINDOW_MS = 20 * 60 * 60 * 1000;
 
@@ -159,72 +206,65 @@ async function stampEmailFallback() {
   }
 }
 
-async function runGeocodeReviewAlert(opts = {}) {
-  const reviewStore = require('./customer-geocode-review');
-  if (!reviewStore.reviewEnabled()) return { skipped: 'gated_off' };
+async function sendEmailFallback(composed, opts, emailState) {
+  if (await (opts.emailFallbackRecently || emailFallbackRecently)()) {
+    emailState.outcome = 'recent_send';
+    return { ok: true, skipped: 'recent_send' };
+  }
+  const mailer = opts.sendgrid || sendgrid;
+  const to = watcherEmail();
+  if (typeof mailer.isConfigured === 'function' && !mailer.isConfigured()) {
+    logger.warn('[geocode-review-alert] mailer not configured — email not sent');
+    emailState.outcome = 'unconfigured';
+    return { ok: false, error: 'unconfigured' };
+  }
+  if (!isInternalEmailRecipient(to)) {
+    logger.warn('[geocode-review-alert] recipient is not an internal address — email not sent; set a valid GEOCODE_REVIEW_ALERT_EMAIL');
+    emailState.outcome = 'recipient';
+    return { ok: false, error: 'recipient' };
+  }
+  const sent = await mailer.sendOne({
+    to,
+    fromEmail: fromEmail(),
+    fromName: FROM_NAME,
+    subject: composed.subject,
+    html: composed.html,
+    text: composed.text,
+    categories: ['ops', 'geocode-review'],
+    suppressErrorLog: true,
+  });
+  await (opts.stampEmailFallback || stampEmailFallback)();
+  emailState.outcome = 'sent';
+  return sent;
+}
 
-  let blocked;
+async function runGeocodeReviewAlert(opts = {}) {
+  if (!require('./customer-geocode-review').reviewEnabled()) return { skipped: 'gated_off' };
+
+  const loader = opts.loadUnpinnedBookedVisits || loadUnpinnedUpcomingBookedVisits;
+  let unpinned;
   try {
-    blocked = await (opts.loadBlockedReviews || loadBlockedReviews)();
+    unpinned = await loader();
   } catch (err) {
     logger.error(`[geocode-review-alert] query failed: ${err.message}`);
     return { skipped: 'query_failed' };
   }
 
-  const composed = composeGeocodeReviewAlert(blocked);
+  const composed = composeGeocodeReviewAlert(unpinned);
   if (!composed) {
-    await retireIfClean(KEY, { lockKey: DEDUPE_KEY }); // fall-off: nothing left blocking booking
+    await retireIfClean(KEY, { lockKey: DEDUPE_KEY });
     return { skipped: 'nothing_found' };
   }
-
   if (watcherDisabled()) {
-    logger.info(`[geocode-review-alert] disabled — would post ${composed.count} customer(s)`);
+    logger.info(`[geocode-review-alert] disabled — would post ${composed.count} unpinned booked visit(s)`);
     return { skipped: 'disabled', ...composed };
   }
 
-  // Every email-only guard lives INSIDE sendEmail, because deliverOpsDigest
-  // emails on two paths: the in-app bell dark, AND a bell write that failed
-  // while the bell is live (its DB-failure fallback). The bell itself is
-  // never held back by a mail problem. The throttle is judged on an actual
-  // email send, whichever path asked for it.
-  const mailer = opts.sendgrid || sendgrid;
-  const to = watcherEmail();
   const email = { outcome: null };
-  const sendEmail = async () => {
-    if (await (opts.emailFallbackRecently || emailFallbackRecently)()) {
-      email.outcome = 'recent_send';
-      return { ok: true, skipped: 'recent_send' };
-    }
-    if (typeof mailer.isConfigured === 'function' && !mailer.isConfigured()) {
-      logger.warn('[geocode-review-alert] mailer not configured — email not sent');
-      email.outcome = 'unconfigured';
-      return { ok: false, error: 'unconfigured' };
-    }
-    // FAIL CLOSED: owner/internal inboxes only (the email lists customer names).
-    if (!isInternalEmailRecipient(to)) {
-      logger.warn('[geocode-review-alert] recipient is not an internal address — email not sent; set a valid GEOCODE_REVIEW_ALERT_EMAIL');
-      email.outcome = 'recipient';
-      return { ok: false, error: 'recipient' };
-    }
-    const sent = await mailer.sendOne({
-      to,
-      fromEmail: fromEmail(),
-      fromName: FROM_NAME,
-      subject: composed.subject,
-      html: composed.html,
-      text: composed.text,
-      categories: ['ops', 'geocode-review'],
-      suppressErrorLog: true,
-    });
-    await (opts.stampEmailFallback || stampEmailFallback)();
-    email.outcome = 'sent';
-    return sent;
-  };
-
   let result;
   try {
     result = await deliverOpsDigest({
-      fallOff: true, // retired by retireIfClean once the queue is clean
+      fallOff: true,
       key: KEY,
       subject: composed.subject,
       html: composed.html,
@@ -233,27 +273,24 @@ async function runGeocodeReviewAlert(opts = {}) {
       summary: composed.summary,
       count: composed.count,
       itemKeys: composed.itemKeys,
-      link: '/admin/customers',
-      // One standing row, refreshed in place (never a fresh row per tick):
-      // the count/summary/itemKeys update quietly, and ops-digest.js's own
-      // ring-only-on-change test decides whether this refresh re-bells.
+      link: '/admin/dispatch?tab=schedule',
       dedupeKey: DEDUPE_KEY,
       refreshOnDedupe: true,
-      sendEmail,
+      sendEmail: () => sendEmailFallback(composed, opts, email),
     });
   } catch (err) {
     logger.error(`[geocode-review-alert] send failed (status ${Number.isInteger(err?.status) ? err.status : 'network'})`);
     return { sent: false, error: true, ...composed };
   }
-  // The email path could not deliver (or was throttled): report it, so the
-  // scheduler records an undeliverable tick as a failure.
   if (email.outcome && email.outcome !== 'sent') return { skipped: email.outcome, ...composed };
-  logger.info(`[geocode-review-alert] posted: ${composed.count} customer(s) blocked on address review`);
+  logger.info(`[geocode-review-alert] posted: ${composed.count} booked visit(s) in next 72h missing a map pin`);
   return { sent: true, channel: result?.channel || null, ...composed };
 }
 
 module.exports = {
   runGeocodeReviewAlert,
+  loadUnpinnedUpcomingBookedVisits,
+  BOOKED_LOOKAHEAD_DAYS,
   BLOCKING_STATUSES,
-  _private: { composeGeocodeReviewAlert, loadBlockedReviews },
+  _private: { composeGeocodeReviewAlert, loadUnpinnedUpcomingBookedVisits, hasValidCoordPair },
 };
