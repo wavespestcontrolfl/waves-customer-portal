@@ -223,6 +223,7 @@ struct PortalView: UIViewRepresentable {
         webView.isInspectable = true
         #endif
         coordinator.webView = webView
+        coordinator.attachPortalPage(webView)
         app.portal = coordinator
         webView.load(URLRequest(url: Portal.startURL))
         // A tapped alert opens its page; one that launched the app was held
@@ -265,6 +266,10 @@ final class PortalCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
             .sink { [weak self] flow in self?.showPayment(for: flow) }
     }
 
+    func attachPortalPage(_ webView: WKWebView) {
+        bridge.attachPortalPage(webView)
+    }
+
     // MARK: - Tap to Pay bridge
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -282,7 +287,9 @@ final class PortalCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
         case "registerPush": registerPush(from: sender)
         case "googleSignIn": startGoogleSignIn(body, from: sender)
         case "badge": StaffAlerts.shared.setBadge((body["count"] as? Int) ?? 0)
-        case "signOut": StaffAlerts.shared.signOut()
+        case "signOut":
+            StaffAlerts.shared.signOut()
+            bridge.signOut()
         case let type? where NativeBridge.messageTypes.contains(type): bridge.handle(body, from: sender)
         default: break
         }
