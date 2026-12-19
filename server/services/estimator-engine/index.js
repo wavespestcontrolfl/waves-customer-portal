@@ -2529,6 +2529,16 @@ async function maybeDraftEstimateForCall({
  * Non-throwing: same red-lane degradation contract as the entries above it.
  */
 const { retirePendingStreetClarifyAfterDraft, parkEstimatorRedClarifyAsk, parkContextErrorFallback, notifyAndFallbackOnCallError, parkStreetClarifyFallbackOnEstimatorFailure } = require('../call-contact-clarify-guards');
+function shouldParkBedroomClarifyAsk(dryRun, unitBandPricing, context) {
+  return Boolean(
+    !dryRun
+    && unitBandPricing?.missing?.includes('bedroom_count')
+    && context?.phone
+    && !context.aiCallerRelay?.detected
+    && !context.callerPhoneTollFree,
+  );
+}
+
 async function runDraftPipeline({ context, origin, result, dryRun = false, refreshLookup = false, quotePromised = true, deferredStreetClarifyPhone = null, ownerProcGeneration = null }) {
   const S = origin.strings;
   const threadKey = origin.threadKey || null;
@@ -3511,7 +3521,7 @@ async function runDraftPipeline({ context, origin, result, dryRun = false, refre
     // with the gap named; the clarify service parks the SMS for owner
     // approval and never sends. Same phone/linkage rules as the red-path
     // ask; dedupe is the clarify service's own.
-    if (!dryRun && unitBandPricing?.missing?.includes('bedroom_count') && context.phone) {
+    if (shouldParkBedroomClarifyAsk(dryRun, unitBandPricing, context)) {
       try {
         // The reply re-prices through the path that can re-draft THIS
         // draft: a voice-origin draft re-runs its call (this engine — on,

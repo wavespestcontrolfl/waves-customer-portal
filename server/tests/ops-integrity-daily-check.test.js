@@ -6,10 +6,15 @@ const {
   _private: { filterSingleVisitProjectBacked, composeDigest },
 } = require('../services/ops-integrity-daily-check');
 
-function makeKnex({ prepayRows = [], projectPages = [[]] } = {}) {
+function makeKnex({ prepayRows = [], projectPages = [[]], tfCustomers = [], tfEstimates = [], relayCustomerRows = [] } = {}) {
   let currentOffset = 0;
   return jest.fn((table) => {
-    const isServices = String(table).startsWith('scheduled_services');
+    const t = String(table);
+    const isServices = t.startsWith('scheduled_services');
+    const isProjects = t.startsWith('projects');
+    const isCustomers = t.startsWith('customers');
+    const isEstimates = t.startsWith('estimates');
+    const isCallLog = t.startsWith('call_log');
     const chain = {
       join: jest.fn(() => chain),
       where: jest.fn(() => chain),
@@ -18,6 +23,7 @@ function makeKnex({ prepayRows = [], projectPages = [[]] } = {}) {
       whereIn: jest.fn(() => chain),
       whereNotIn: jest.fn(() => chain),
       whereRaw: jest.fn(() => chain),
+      orWhere: jest.fn(() => chain),
       orderBy: jest.fn(() => chain),
       limit: jest.fn(() => chain),
       offset: jest.fn((n) => {
@@ -26,8 +32,14 @@ function makeKnex({ prepayRows = [], projectPages = [[]] } = {}) {
       }),
       select: jest.fn(async () => {
         if (isServices) return prepayRows;
-        const pageIndex = Math.floor(currentOffset / CANDIDATE_PAGE_SIZE);
-        return projectPages[pageIndex] || [];
+        if (isCustomers) return tfCustomers;
+        if (isEstimates) return tfEstimates;
+        if (isCallLog) return relayCustomerRows;
+        if (isProjects) {
+          const pageIndex = Math.floor(currentOffset / CANDIDATE_PAGE_SIZE);
+          return projectPages[pageIndex] || [];
+        }
+        return [];
       }),
     };
     return chain;
@@ -47,7 +59,7 @@ describe('ops-integrity-daily-check (read-only)', () => {
       retire,
       resolveProfile: jest.fn(async () => ({ projectBacked: true, followupPolicy: 'none' })),
     });
-    expect(res).toEqual({ retired: false, prepayFindings: [], unclosedProjects: [] });
+    expect(res).toEqual({ retired: false, prepayFindings: [], unclosedProjects: [], aiCallerFindings: [] });
     expect(retire).toHaveBeenCalledWith(OPS_KEY);
     expect(deliver).not.toHaveBeenCalled();
   });
@@ -64,7 +76,7 @@ describe('ops-integrity-daily-check (read-only)', () => {
       retire,
     });
     expect(RETIRES_AFTER_ET).toBe('2027-03-31');
-    expect(res).toEqual({ retired: true, prepayFindings: [], unclosedProjects: [] });
+    expect(res).toEqual({ retired: true, prepayFindings: [], unclosedProjects: [], aiCallerFindings: [] });
     expect(knex).not.toHaveBeenCalled();
     expect(retire).toHaveBeenCalledWith(OPS_KEY);
     expect(deliver).not.toHaveBeenCalled();
