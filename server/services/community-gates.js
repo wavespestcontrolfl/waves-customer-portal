@@ -1,6 +1,7 @@
 'use strict';
 // Community entry/exit gate guidance (owner ruling 2026-12-19). Only status='verified'
 // non-resident-only gates route traffic; keypad codes stay in neighborhood_access.
+const { dateOnlyWeekday } = require('../utils/date-only');
 const { addressKey } = require('./customer-property-address-keys');
 const linkage = require('./estimate-property-linkage');
 const { inheritReferenceUnit, premiseStampConflicts } = require('./stamped-address');
@@ -63,9 +64,8 @@ function parseWindowMinutes(raw) {
   return h >= 0 && h <= 23 && min >= 0 && min <= 59 ? h * 60 + min : null;
 }
 function etClockFromVisit(visit) {
-  const rawDate = visit?.scheduled_date instanceof Date ? visit.scheduled_date.toISOString().slice(0, 10) : String(visit?.scheduled_date || '').slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return null;
-  return { weekday: new Date(`${rawDate}T12:00:00Z`).getUTCDay(), mins: parseWindowMinutes(visit?.window_start) };
+  const weekday = dateOnlyWeekday(visit?.scheduled_date);
+  return weekday === null ? null : { weekday, mins: parseWindowMinutes(visit?.window_start) };
 }
 
 function isGateOpenAt(hoursRule, nowOrClock = new Date()) {
