@@ -85,4 +85,146 @@ postgres('hot sms_log and customers LOWER(email) indexes (PostgreSQL)', () => {
       throw new Error('ROLLBACK_EXPLAIN');
     }).catch((err) => { if (err.message !== 'ROLLBACK_EXPLAIN') throw err; });
   });
+
+  test('20261219050000 sweep & unlinked-email indexes match migration regex, survive down/up, hit EXPLAIN, and handle noise vs overflow', async () => {
+    const { randomUUID } = require('node:crypto');
+    const migration = require('../models/migrations/20261219050000_hot_sweep_and_unlinked_email_indexes');
+    const { loadCustomerEmails, UNLINKED_FROM_BARE_EMAIL_REGEX } = require('../services/sms-commitment-fulfillment');
+    const { personSentFilter } = require('../services/email/email-customer-link');
+    const { TERMINAL_CALL_STATUSES } = require('../utils/call-timeline');
+    const { QUARANTINE_WHERE_SQL } = require('../services/live-call-transcription');
+
+    // Exact regex parity between migration index B and query fallback.
+    expect(UNLINKED_FROM_BARE_EMAIL_REGEX).toBe(migration.UNLINKED_FROM_BARE_EMAIL_REGEX);
+
+    const expected = [
+      'estimates_wedged_pending_invalidation_idx',
+      'call_log_spoken_notes_pending_idx',
+      'emails_unlinked_lower_from_received_idx',
+      'emails_unlinked_nonbare_from_received_idx',
+    ];
+    const checkValid = async () => {
+      const { rows } = await database.raw(`
+        SELECT c.relname AS name, i.indisvalid AS valid
+        FROM pg_class c
+        JOIN pg_index i ON i.indexrelid = c.oid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = current_schema()
+          AND c.relname = ANY(?)
+        ORDER BY c.relname
+      `, [expected]);
+      return rows;
+    };
+
+    // Exercise reversible CONCURRENTLY lifecycle: down -> up -> idempotent up.
+    await migration.down(database);
+    expect(await checkValid()).toEqual([]);
+    await migration.up(database);
+    expect(await checkValid()).toEqual(expected.slice().sort().map((name) => ({ name, valid: true })));
+    await migration.up(database);
+    expect(await checkValid()).toEqual(expected.slice().sort().map((name) => ({ name, valid: true })));
+
+    await database.transaction(async (trx) => {
+      await trx.raw('SET LOCAL enable_seqscan = off');
+      const now = new Date();
+      const after = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      const settled = new Date(now.getTime() - 60 * 1000);
+      const endedStatuses = [...TERMINAL_CALL_STATUSES];
+      const bareReSql = UNLINKED_FROM_BARE_EMAIL_REGEX.replace(/'/g, "''");
+
+      // 1. estimates wedged pending invalidation sweep (admin-estimate-persistence.js:413).
+      const estQ = trx('estimates')
+        .where(function wedged() {
+          this.whereRaw("COALESCE(estimate_data->'estimatorEngine'->>'invalidation_pending_at', '') <> ''")
+            .orWhereRaw("COALESCE(estimate_data->'estimatorEngine'->>'delivering_at', '') <> ''");
+        })
+        .whereRaw("COALESCE(estimate_data->'estimatorEngine'->>'linkage_invalidated_at', '') = ''")
+        .orderBy('updated_at', 'asc')
+        .limit(100)
+        .select('id');
+      const estSql = estQ.toSQL();
+      const estPlan = (await trx.raw(`EXPLAIN ${estSql.sql}`, estSql.bindings)).rows.map((r) => r['QUERY PLAN']).join('\n');
+      expect(estPlan).toContain('estimates_wedged_pending_invalidation_idx');
+
+      // 2. call_log spoken-notes pending sweep (live-call-spoken-notes.js:224).
+      const callQ = trx('call_log')
+        .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`)
+        .whereRaw(
+          `((metadata -> 'live_transcription' ->> 'stopped_at') IS NOT NULL`
+          + ` OR ((metadata -> 'live_transcription' ->> 'live_at') IS NOT NULL`
+          + ` AND (metadata ->> 'ended_at') IS NOT NULL`
+          + ` AND status IN (${endedStatuses.map(() => '?').join(', ')})))`,
+          endedStatuses,
+        )
+        .where('created_at', '>', new Date(after.getTime() - 24 * 60 * 60 * 1000))
+        .whereRaw("COALESCE((metadata -> 'live_transcription' ->> 'stopped_at')::timestamptz, (metadata ->> 'ended_at')::timestamptz) > ?", [after.toISOString()])
+        .whereRaw("COALESCE((metadata -> 'live_transcription' ->> 'stopped_at')::timestamptz, (metadata ->> 'ended_at')::timestamptz) <= ?", [settled.toISOString()])
+        .whereRaw("(metadata -> 'live_transcription' -> 'spoken_notes' ->> 'checked_at') IS NULL")
+        .orderBy('created_at', 'asc')
+        .limit(10)
+        .select('id', 'twilio_call_sid');
+      const callSql = callQ.toSQL();
+      const callPlan = (await trx.raw(`EXPLAIN ${callSql.sql}`, callSql.bindings)).rows.map((r) => r['QUERY PLAN']).join('\n');
+      expect(callPlan).toContain('call_log_spoken_notes_pending_idx');
+
+      // 3. Seed realistic unlinked emails + ANALYZE so Postgres chooses BitmapOr
+      // across both new partial indexes (even with enable_seqscan = on) instead of
+      // scanning emails_received_at_index.
+      await trx.raw('SET LOCAL enable_seqscan = on');
+      const custId = randomUUID();
+      const targetEmail = `u-${custId.slice(0, 8)}@example.invalid`;
+      await trx('customers').insert({
+        id: custId, first_name: 'Synth', last_name: 'Email', phone: '+19415550177', email: targetEmail,
+      });
+      const mkEmail = (fromAddr, offsetMs) => ({
+        id: randomUUID(),
+        gmail_id: `gm-${randomUUID()}`,
+        gmail_thread_id: `thr-${randomUUID()}`,
+        from_address: fromAddr,
+        subject: 'Synth',
+        body_text: 'Body',
+        received_at: new Date(after.getTime() + offsetMs),
+        label_ids: JSON.stringify(['INBOX']),
+        customer_id: null,
+      });
+      const fillerUnlinked = Array.from({ length: 300 }, (_, i) => mkEmail(`other-${i}@example.invalid`, 500 + i * 20));
+      const bareRow = mkEmail(targetEmail.toUpperCase(), 1000);
+      const bracketRow = mkEmail(`Avery Sample <${targetEmail}>`, 2000);
+      const commentRow = mkEmail(`${targetEmail} (Avery)`, 3000);
+      // 52 bare substring-noise rows must neither match nor trigger false truncation.
+      const noiseRows = Array.from({ length: 52 }, (_, i) => mkEmail(`noise+${targetEmail}`, 4000 + i * 10));
+      await trx('emails').insert([...fillerUnlinked, bareRow, bracketRow, commentRow, ...noiseRows]);
+      await trx.raw('ANALYZE emails');
+
+      const unlinkedQ = trx('emails')
+        .whereNull('customer_id')
+        .whereRaw(`NOT (${personSentFilter('emails')})`)
+        .where('received_at', '>', after)
+        .where('received_at', '<=', now)
+        .whereRaw(
+          `(LOWER(from_address) = ? OR (from_address !~ '${bareReSql}' AND strpos(LOWER(COALESCE(from_address, '')), ?) > 0))`,
+          ['fixture-unlinked@example.invalid', 'fixture-unlinked@example.invalid'],
+        )
+        .orderBy('received_at', 'desc')
+        .limit(51)
+        .select('id', 'label_ids', 'body_text', 'subject', 'has_attachments', 'received_at', 'from_address');
+      const unlinkedSql = unlinkedQ.toSQL();
+      const unlinkedPlan = (await trx.raw(`EXPLAIN ${unlinkedSql.sql}`, unlinkedSql.bindings)).rows.map((r) => r['QUERY PLAN']).join('\n');
+      expect(unlinkedPlan).toContain('emails_unlinked_lower_from_received_idx');
+      expect(unlinkedPlan).toContain('emails_unlinked_nonbare_from_received_idx');
+
+      // 4. Functional parity: bare, display-name <addr>, comment addr (Name), noise never truncates, exact overflow truncates.
+      const found = await loadCustomerEmails(trx, custId, after, now);
+      expect(found.map((r) => r.id).sort()).toEqual([bareRow.id, bracketRow.id, commentRow.id].sort());
+      expect(found.truncated).toBe(false);
+
+      // Exact overflow (> 50 matching bare rows) still sets truncated = true.
+      const overflowRows = Array.from({ length: 49 }, (_, i) => mkEmail(targetEmail, 10000 + i * 10));
+      await trx('emails').insert(overflowRows);
+      const overflowed = await loadCustomerEmails(trx, custId, after, now);
+      expect(overflowed.truncated).toBe(true);
+
+      throw new Error('ROLLBACK_EXPLAIN');
+    }).catch((err) => { if (err.message !== 'ROLLBACK_EXPLAIN') throw err; });
+  });
 });

@@ -386,6 +386,13 @@ function cleanCallEvidenceRow(raw, callIn) {
     ...(direction === 'inbound' ? { direction, answered_by: answeredBy } : {}), ...(card ? { card_attempt: true } : {}) };
 }
 
+// Bare-address regex matched against emails_unlinked_nonbare_from_received_idx
+// so Postgres uses BitmapOr over (LOWER(from_address), received_at DESC) for
+// bare senders and falls back to the tiny non-bare partial index for display
+// names, comments, or quoted addresses.
+const UNLINKED_FROM_BARE_EMAIL_REGEX = "^[^[:space:]<>(),;:\"']+@[^[:space:]<>(),;:\"']+$";
+const UNLINKED_FROM_BARE_EMAIL_REGEX_SQL = UNLINKED_FROM_BARE_EMAIL_REGEX.replace(/'/g, "''");
+
 // Inbound customer emails (context only), including rows synced with
 // customer_id NULL before a customer's email typo was fixed — matched by
 // from_address only when no other active customer owns that mailbox in any
@@ -408,7 +415,10 @@ async function loadCustomerEmails(conn, customerId, after, now) {
   const unlinkedRaw = await conn('emails').whereNull('customer_id')
     .whereRaw(`NOT (${personSentFilter('emails')})`)
     .where('received_at', '>', after).where('received_at', '<=', now)
-    .whereRaw("strpos(LOWER(COALESCE(from_address, '')), ?) > 0", [customerEmail])
+    .whereRaw(
+      `(LOWER(from_address) = ? OR (from_address !~ '${UNLINKED_FROM_BARE_EMAIL_REGEX_SQL}' AND strpos(LOWER(COALESCE(from_address, '')), ?) > 0))`,
+      [customerEmail, customerEmail],
+    )
     .orderBy('received_at', 'desc').limit(LIMIT + 1)
     .select('id', 'label_ids', 'body_text', 'subject', 'has_attachments', 'received_at', 'from_address');
   const unlinked = unlinkedRaw
@@ -1527,4 +1537,4 @@ async function checkSmsFulfillment(commitment, evidence, { eventOnly = false, re
   return groundFulfillment(result.json, evidence, commitment, { eventOnly });
 }
 
-module.exports = { loadSmsFulfillmentEvidence, admissibleWitness, withExtendedEvidence, extendedEvidence, FULFILLMENT_POLICY_PROMISE_RECORDS, replyFulfillment, groundFulfillment, verifySmsFulfillment, revalidateSmsFulfillment, fulfillmentFingerprint, FULFILLMENT_POLICY, SYSTEM_EVENT_TYPES, PROVIDER_RETRY_MS, WITNESS_TRANSITION_STATUSES, LOGGED_MOVE_SQL, PAYMENT_WITNESS_KINDS, paymentEvidenceRow };
+module.exports = { loadSmsFulfillmentEvidence, loadCustomerEmails, UNLINKED_FROM_BARE_EMAIL_REGEX, admissibleWitness, withExtendedEvidence, extendedEvidence, FULFILLMENT_POLICY_PROMISE_RECORDS, replyFulfillment, groundFulfillment, verifySmsFulfillment, revalidateSmsFulfillment, fulfillmentFingerprint, FULFILLMENT_POLICY, SYSTEM_EVENT_TYPES, PROVIDER_RETRY_MS, WITNESS_TRANSITION_STATUSES, LOGGED_MOVE_SQL, PAYMENT_WITNESS_KINDS, paymentEvidenceRow };

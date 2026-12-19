@@ -231,6 +231,7 @@ async function extractPending(now) {
       + ` AND status IN (${endedStatuses.map(() => '?').join(', ')})))`,
       endedStatuses,
     )
+    .where('created_at', '>', new Date(since.getTime() - 24 * 60 * 60 * 1000))
     .whereRaw(`${ENDED_AT_SQL} > ?`, [since.toISOString()])
     .whereRaw(`${ENDED_AT_SQL} <= ?`, [settled.toISOString()])
     .whereRaw(`${CHECKED_AT_SQL} IS NULL`)
