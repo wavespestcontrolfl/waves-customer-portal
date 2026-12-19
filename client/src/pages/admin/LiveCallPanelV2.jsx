@@ -319,7 +319,7 @@ function LiveCallBookingSummary({ call }) {
       )}
       {isCommercial && (
         <div className="text-14 font-medium text-zinc-800" data-testid="live-call-commercial-note">
-          Commercial call — confirm quote & book in Dispatch (auto-booking stays held).
+          Commercial call — inline booking is disabled; verify Dispatch before booking.
         </div>
       )}
     </div>

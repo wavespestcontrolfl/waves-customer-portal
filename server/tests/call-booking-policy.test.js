@@ -143,4 +143,40 @@ describe('Phase 1: call-booking-policy 4-path classifier', () => {
     expect(classifyCallBookingPolicy({ extraction: baseExtraction(), addressValidation: { inServiceArea: false } }).tier).toBe(TIERS.NO_ACTION);
     expect(classifyCallBookingPolicy({ extraction: baseExtraction(), hasScheduledVisit: true }).reasonCode).toBe('already_booked');
   });
+
+  test('enforces ringing exclusion, SMS suppression, voicemail staff-hold priority, standalone routing reason, and on-the-hour guard', () => {
+    // Live ringing call must NOT classify as missed
+    expect(classifyCallBookingPolicy({ call: { direction: 'inbound', status: 'ringing', duration_seconds: 0 }, extraction: null }).tier).toBe(TIERS.NO_ACTION);
+
+    // Explicit SMS decline or untextable caller suppresses wide-net SMS & demotes address clarify to staff
+    expect(classifyCallBookingPolicy({
+      extraction: baseExtraction({ scheduling: { status: 'requested', confirmed_start_at: null }, consent: { sms_declined: true } }),
+    })).toMatchObject({ tier: TIERS.NO_ACTION, reasonCode: 'sms_suppressed' });
+    expect(classifyCallBookingPolicy({
+      extraction: baseExtraction({ triage_flags: ['address_unverifiable', 'caller_id_disclaimed'] }),
+      routingResult: { allowed: false, appointmentBlockingFlags: ['address_unverifiable'] },
+    }).tier).toBe(TIERS.RESCUE_STAFF);
+
+    // Commercial lead voicemail stays rescue_staff (never automated missed-call SMS)
+    expect(classifyCallBookingPolicy({
+      extraction: baseExtraction({
+        meta: { is_voicemail: true },
+        property: { property_type: 'commercial' },
+        scheduling: { status: 'requested', confirmed_start_at: null },
+      }),
+    })).toMatchObject({ tier: TIERS.RESCUE_STAFF, reasonCode: 'commercial_confirm_required' });
+
+    // Standalone routingResult.reason ('address_not_validated') maps to hold_and_clarify
+    expect(classifyCallBookingPolicy({
+      extraction: baseExtraction(),
+      routingResult: { allowed: false, reason: 'address_not_validated' },
+      addressValidation: { status: 'missing_component', inServiceArea: true },
+    })).toMatchObject({ tier: TIERS.HOLD_AND_CLARIFY, nextAction: NEXT_ACTIONS.CLARIFY_ADDRESS });
+
+    // Off-hour confirmed start routes to rescue_staff even if only address blockers were listed
+    expect(classifyCallBookingPolicy({
+      extraction: baseExtraction({ scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-20T15:30:00-05:00' } }),
+      routingResult: { allowed: false, appointmentBlockingFlags: ['missing_service_address'] },
+    })).toMatchObject({ tier: TIERS.RESCUE_STAFF, missingFact: 'time' });
+  });
 });
