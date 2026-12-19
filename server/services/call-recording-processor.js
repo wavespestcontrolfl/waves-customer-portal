@@ -29,7 +29,7 @@ const { sendConfirmationEmail } = require('./newsletter-confirm');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const staffSenderPhones = require('./staff-sender-phones');
 const { isLikelyE164, isImpossibleNanpPhone } = require('../utils/phone');
-const { prepareCallAiCallerState, projectAiCallerLeadContact, buildFinalCallMetadataExpr } = require('./call-ai-caller');
+const { prepareCallAiCallerState, projectAiCallerLeadContact, buildFinalCallMetadataExpr, detectAiCallerRelay } = require('./call-ai-caller');
 const { rejectImpossibleSpokenPhones } = require('./call-spoken-phone-guard');
 const { runCallCrmAddressLink, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState, verifiedCustomerIdForCall } = require('./call-crm-address-link');
 const {
@@ -15280,6 +15280,7 @@ const CallRecordingProcessor = {
           const callbackSpam = callbackVerdictSpam(call);
           const unneededCards = new Set(dropUnneededCallCards(finalFlags, v2Extraction, {
             canonicalStreet: extracted?.address_line1,
+            aiCallerRelay: detectAiCallerRelay({ call, transcript: transcription, v2Extraction }).detected,
             preConstructionPretreat: finalFlags.includes('missing_unit_number')
               && callIsPreConstructionPretreat({
                 extracted, preAdoptionExtracted, v2Extraction, transcription, v2Valid,
@@ -16284,12 +16285,18 @@ const CallRecordingProcessor = {
     // Step 3: Create or update customer
     let customerId = call.customer_id;
     const phone = resolveCallContactPhone(call, extracted.phone);
-    const { aiCallerRelay, skipCustomerForAiOrTollFree, aiCallerRelayStamp } = await prepareCallAiCallerState(db, {
-      call, procToken, phone, transcription, extracted, v2CanonicalExtraction, callSecondaryContacts, callSid, maskSid, logger,
+    const { aiCallerRelay, skipCustomerForAiOrTollFree, aiCallerRelayStamp, botRelayAni } = await prepareCallAiCallerState(db, {
+      call, procToken, phone, transcription, extracted, v2CanonicalExtraction, callSecondaryContacts, withoutAnsweringStaffName, callSid, maskSid, logger,
     });
     if (aiCallerRelay.detected && !customerLinkOverride) {
       customerId = null;
       call.customer_id = null;
+    }
+    if (botRelayAni) {
+      noTextHoldArming = true;
+      if (!(await armCallbackNumberHoldAtDecision({ cardExtraction: v2CanonicalExtraction || { caller: {} } }))) {
+        return abandonToPeer('the AI-relay disclaimed-number hold write');
+      }
     }
     let newsletterResult = null;
     let newsletterCandidate = null;
@@ -18564,10 +18571,10 @@ const CallRecordingProcessor = {
       && !outboundReturnMessagesEligible;
     const workableUnnamedLead = !customerId && !nonLeadCall && !explicitUnlink
       && !outboundColdCallBlocksLead
-      && (
-        hasWorkableLeadSignal({ extracted: customerExtracted, phone: customerPhone, voicemail: extracted.is_voicemail === true })
-        || (aiCallerRelay.detected && Boolean(concreteServiceText(extracted.matched_service) || concreteServiceText(extracted.requested_service)))
-      );
+      && (aiCallerRelay.detected
+        ? (hasWorkableLeadSignal({ extracted: customerExtracted, phone: customerPhone, voicemail: extracted.is_voicemail === true })
+          || Boolean(concreteServiceText(extracted.matched_service) || concreteServiceText(extracted.requested_service)))
+        : hasWorkableLeadSignal({ extracted, phone, voicemail: extracted.is_voicemail === true }));
     // Set when a same-call row is dropped because it is no longer ours (see
     // the ownership re-read in Step 4b). workableUnnamedLead is false
     // whenever customerId exists, so the customer-attached rejection needs
@@ -26546,7 +26553,7 @@ const CallRecordingProcessor = {
       // finalizer only ever OPENS review state — or the visit books while
       // the office still sees a "confirm the account holder" task. Same
       // transaction and fence as the repairs above.
-      if (written > 0 && finalStatus === 'processed' && (wdoArrangerAuthorizedThisPass || familyMemberAuthorizedThisPass)) {
+      if (written > 0 && finalStatus === 'processed' && !aiCallerRelay.detected && (wdoArrangerAuthorizedThisPass || familyMemberAuthorizedThisPass)) {
         const retirementNote = familyMemberAuthorizedThisPass
           ? 'Superseded — a family member booking service at their relative’s home with a confirmed time is an authorized caller (owner ruling 2026-09-28).'
           : 'Superseded — a lender, realtor or home buyer ordering a confirmed WDO inspection is an authorized caller (owner ruling 2026-09-26).';

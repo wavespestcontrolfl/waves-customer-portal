@@ -25,6 +25,7 @@ const GENERIC_AUTOMATED_CALLER_RE = /\b(?:i'?m|i\s+am|this\s+is)\s+an?\s+(?:ai|a
 const MUSE_NOTES_DISCLOSURE_RE = /\bi(?:'m|\s+am)\s+recording\s+this\s+call\s+for\s+my\s+notes\b/i;
 const RELAY_THIRD_PARTY_CUE_RE = /\b(?:calling\s+(?:for|on\s+behalf\s+of)|for\s+a\s+(?:client|customer|homeowner)|virtual\s+assistant|ai\s+assistant|he'?s\s+a\s+homeowner|she'?s\s+a\s+homeowner|can\s+text\s+(?:any\s+details|him|her|them)|text\s+(?:any\s+details|it|the\s+quote|the\s+estimate)\s+to\s+(?:his|her|their)|prefers?\s+not\s+to\s+give\s+an?\s+email|it'?s\s+just\s+me\s+who\s+can'?t)\b/i;
 const BOT_FIRST_NAMES = new Set(['gemini', 'google', 'muse', 'assistant', 'automated']);
+const NON_HOMEOWNER_ROLES = new Set(['real_estate_agent', 'realtor', 'lender', 'listing_agent', 'property_manager', 'staff', 'employee']);
 const NO_RELAY = Object.freeze({ detected: false, version: AI_CALLER_DETECTOR_VERSION, assistant: null, reason: null, homeowner: null, ambiguousHomeowner: false });
 
 const trimOrNull = (v) => String(v == null ? '' : v).trim() || null;
@@ -90,30 +91,35 @@ function splitNameParts(firstRaw, lastRaw, fullRaw) {
 
 function normalizeCandidate(c) {
   if (!c || typeof c !== 'object') return null;
+  if (NON_HOMEOWNER_ROLES.has(String(c.role || '').trim().toLowerCase())) return null;
   const { first, last } = splitNameParts(c.first_name, c.last_name, c.name_full || c.name);
   if (first && !last && BOT_FIRST_NAMES.has(first.toLowerCase())) return null;
-  const phone = cleanRelayedPhone(c.phone_e164 || c.phone || c.phone_raw_spoken);
-  const email = cleanRelayedEmail(c.email);
-  return (first || last || phone || email) ? { first_name: first, last_name: last, phone, email } : null;
+  const out = { first_name: first, last_name: last, phone: cleanRelayedPhone(c.phone_e164 || c.phone || c.phone_raw_spoken), email: cleanRelayedEmail(c.email) };
+  return Object.values(out).some(Boolean) ? out : null;
 }
 
+// V2 schema requires secondary_contact to mirror secondary_contacts[0]. Prefer
+// secondary_contacts alone when non-empty so a contact never duplicates its own mirror.
 function listSecondaryEntries(obj) {
   if (!obj || typeof obj !== 'object') return [];
-  const arr = Array.isArray(obj.secondary_contacts) ? obj.secondary_contacts : [];
-  return obj.secondary_contact ? [...arr, obj.secondary_contact] : arr;
+  if (Array.isArray(obj.secondary_contacts) && obj.secondary_contacts.length) return obj.secondary_contacts;
+  return obj.secondary_contact ? [obj.secondary_contact] : [];
 }
 
 // Inspect unmerged raw extraction entries first (V2 when present, else V1, else
 // caller-supplied secondaryContacts) so a pre-merged V1+V2 composite can never
 // bypass sharesIdentityAnchor.
 function collectSecondaryCandidates(opts = {}) {
+  const filterStaff = typeof opts.withoutAnsweringStaffName === 'function'
+    ? (list) => opts.withoutAnsweringStaffName(list, opts.call || {})
+    : (list) => list;
   const sources = [
     listSecondaryEntries(opts.v2Extraction),
     listSecondaryEntries(opts.extracted),
     Array.isArray(opts.secondaryContacts) ? opts.secondaryContacts : [],
   ];
   for (const list of sources) {
-    const mapped = list.map(normalizeCandidate).filter(Boolean);
+    const mapped = filterStaff(list.map(normalizeCandidate).filter(Boolean));
     if (mapped.length) return mapped;
   }
   return [];
@@ -302,21 +308,21 @@ function aiCallerOrThirdPartyAutoSendBlock(callRow, v1, v2, isExplicitlyNonOwner
   return null;
 }
 
-function isAutomatedCustomerSms(input) {
-  if (!input || input.channel !== 'sms' || ['internal', 'admin', 'tech'].includes(input.audience)) return false;
-  const m = input.metadata || {};
-  return !(m.humanAuthored === true || m.human_authored === true || input.operatorInitiated === true);
-}
-
 // Pure, 0-DB validator for sendCustomerMessageCore: blocks every customer/lead SMS
-// to NANP toll-free numbers and any automated SMS explicitly tagged ai_caller_relay.
-// Non-toll-free bot ANIs are additionally held via disclaimed_number_holds (step 6.45
-// and twilio.js provider handoff, indexed + fail-closed after check_send_window).
+// to NANP toll-free numbers. Non-toll-free bot relay ANIs are held via the existing
+// token-fenced armCallbackNumberHoldAtDecision (disclaimed_number_holds + release card).
 function checkTollFreeSms(input) {
   if (!input || input.channel !== 'sms' || ['internal', 'admin', 'tech'].includes(input.audience)) return { ok: true };
-  if (isNanpTollFreeNumber(input.to)) return TOLL_FREE_SMS_BLOCK;
-  if (isAutomatedCustomerSms(input) && input.metadata?.ai_caller_relay === true) return AI_CALLER_RELAY_SMS_BLOCK;
-  return { ok: true };
+  return isNanpTollFreeNumber(input.to) ? TOLL_FREE_SMS_BLOCK : { ok: true };
+}
+
+function botRelayAniForHold(call, aiCallerRelay) {
+  if (!aiCallerRelay?.detected || isOutboundDirection(call)) return null;
+  const ani = trimOrNull(call?.from_phone);
+  if (!ani || isNanpTollFreeNumber(ani)) return null;
+  const aniKey = phoneIdentityKey(ani);
+  const hwKey = phoneIdentityKey(aiCallerRelay.homeowner?.phone);
+  return aniKey && aniKey !== hwKey ? ani : null;
 }
 
 async function persistAiCallerRelayStamp(db, { call, procToken, stamp, callSid, maskSid, logger }) {
@@ -344,17 +350,17 @@ function buildFinalCallMetadataExpr(db, timings, aiCallerRelayStamp) {
   );
 }
 
-async function prepareCallAiCallerState(db, { call, procToken, phone, transcription, extracted, v2CanonicalExtraction, callSecondaryContacts, callSid, maskSid, logger }) {
-  const aiCallerRelay = detectAiCallerRelay({ call, transcript: transcription, extracted, v2Extraction: v2CanonicalExtraction, secondaryContacts: callSecondaryContacts });
+async function prepareCallAiCallerState(db, { call, procToken, phone, transcription, extracted, v2CanonicalExtraction, callSecondaryContacts, withoutAnsweringStaffName, callSid, maskSid, logger }) {
+  const aiCallerRelay = detectAiCallerRelay({ call, transcript: transcription, extracted, v2Extraction: v2CanonicalExtraction, secondaryContacts: callSecondaryContacts, withoutAnsweringStaffName });
   const skipCustomerForAiOrTollFree = aiCallerRelay.detected || isNanpTollFreeNumber(phone) || isCallCallerPhoneTollFree(call);
   const aiCallerRelayStamp = buildAiCallerRelayMetadataStamp(aiCallerRelay);
   await persistAiCallerRelayStamp(db, { call, procToken, stamp: aiCallerRelayStamp, callSid, maskSid, logger });
-  return { aiCallerRelay, skipCustomerForAiOrTollFree, aiCallerRelayStamp };
+  return { aiCallerRelay, skipCustomerForAiOrTollFree, aiCallerRelayStamp, botRelayAni: botRelayAniForHold(call, aiCallerRelay) };
 }
 
 module.exports = {
   AI_CALLER_DETECTOR_VERSION, AI_CALLER_REVIEW_WARNING, AI_CALLER_RELAY_SMS_BLOCK, TOLL_FREE_SMS_BLOCK,
-  isOutboundDirection, cleanRelayedPhone, checkTollFreeSms,
+  isOutboundDirection, cleanRelayedPhone, checkTollFreeSms, botRelayAniForHold,
   persistAiCallerRelayStamp, prepareCallAiCallerState, buildFinalCallMetadataExpr,
   aiCallerOrThirdPartyAutoSendBlock, detectAiCallerRelay, extractRelayedHomeowner,
   projectAiCallerLeadContact, hasDistinctSecondaryContactPhone,

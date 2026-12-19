@@ -8,6 +8,7 @@ const {
   projectAiCallerLeadContact,
   buildAiCallerRelayMetadataStamp,
   checkTollFreeSms,
+  botRelayAniForHold,
   persistAiCallerRelayStamp,
   hasDistinctSecondaryContactPhone,
 } = require('../services/call-ai-caller');
@@ -15,6 +16,7 @@ const {
   computeDeterministicTriageFlags,
   suppressUnsupportedModelFlags,
   deriveCallReviewBridge,
+  dropUnneededCallCards,
 } = require('../services/call-triage-flags');
 const { callAutoSendShadowVerdict } = require('../services/estimator-engine/call-auto-send-shadow');
 const {
@@ -196,6 +198,30 @@ describe('detectAiCallerRelay', () => {
       secondaryContacts: [{ first_name: 'Taylor', last_name: 'Lee', phone: '+18555550163', email: 'taylor@example.com' }],
     });
     expect(tollFreeContact.homeowner.phone).toBeNull();
+
+    // V2 secondary_contact mirrors secondary_contacts[0]; first-name-only must not self-conflict.
+    const mirroredFirstOnly = extractRelayedHomeowner({
+      v2Extraction: {
+        secondary_contact: { first_name: 'Morgan', last_name: null },
+        secondary_contacts: [{ first_name: 'Morgan', last_name: null }],
+      },
+    });
+    expect(mirroredFirstOnly).toEqual({
+      homeowner: { first_name: 'Morgan', last_name: null, full_name: 'Morgan', phone: null, email: null },
+      ambiguous: false,
+    });
+
+    // Exclude non-homeowner roles (realtor/lender/staff) and preserve answering-staff filter.
+    const realtorOnly = extractRelayedHomeowner({
+      v2Extraction: { secondary_contacts: [{ first_name: 'Pat', last_name: 'Agent', role: 'real_estate_agent', phone_e164: '+19415550164' }] },
+    });
+    expect(realtorOnly).toEqual({ homeowner: null, ambiguous: false });
+
+    const staffFiltered = extractRelayedHomeowner({
+      v2Extraction: { secondary_contacts: [{ first_name: 'Sam', last_name: 'Staff', phone_e164: '+19415550165' }] },
+      withoutAnsweringStaffName: (list) => list.filter((c) => c.first_name !== 'Sam'),
+    });
+    expect(staffFiltered).toEqual({ homeowner: null, ambiguous: false });
   });
 
   test('projectAiCallerLeadContact keeps unknown names null so incomplete leads cannot qualify', () => {
@@ -221,13 +247,14 @@ describe('detectAiCallerRelay', () => {
 });
 
 describe('Outbound SMS & auto-text safety guards', () => {
-  test('checkTollFreeSms blocks toll-free and automated relay-tagged SMS; allows internal and regular mobile', () => {
+  test('checkTollFreeSms blocks toll-free customer/lead SMS and allows internal and regular mobile', () => {
     expect(checkTollFreeSms({ channel: 'sms', audience: 'lead', to: '+18555550181' }).code).toBe('TOLL_FREE_SMS_BLOCKED');
     expect(checkTollFreeSms({ channel: 'sms', audience: 'customer', to: '833-555-0182' }).ok).toBe(false);
-    expect(checkTollFreeSms({ channel: 'sms', audience: 'lead', to: '+19415550183', metadata: { ai_caller_relay: true } }).code).toBe('AI_CALLER_RELAY_BLOCKED');
-    expect(checkTollFreeSms({ channel: 'sms', audience: 'lead', to: '+19415550183', operatorInitiated: true, metadata: { ai_caller_relay: true } }).ok).toBe(true);
     expect(checkTollFreeSms({ channel: 'sms', audience: 'internal', to: '+18555550181' }).ok).toBe(true);
     expect(checkTollFreeSms({ channel: 'sms', audience: 'lead', to: '+19415550183' }).ok).toBe(true);
+    expect(botRelayAniForHold({ direction: 'inbound', from_phone: '+13195550185' }, { detected: true, homeowner: { phone: '+19415550186' } })).toBe('+13195550185');
+    expect(botRelayAniForHold({ direction: 'inbound', from_phone: '+12605550184' }, { detected: true, homeowner: { phone: '+12605550184' } })).toBeNull();
+    expect(botRelayAniForHold({ direction: 'inbound', from_phone: '+18555550181' }, { detected: true, homeowner: { phone: '+19415550186' } })).toBeNull();
   });
 
   test('prefers raw unmerged v2Extraction over pre-merged secondaryContacts and logs only error code on stamp failure', async () => {
@@ -301,6 +328,9 @@ describe('Triage flags and estimate auto-send guards', () => {
     });
     expect(bridge.needsConfirmation).toContain('caller_not_authorized');
     expect(bridge.needsConfirmation).not.toContain('missing_last_name');
+
+    const kept = dropUnneededCallCards(['caller_not_authorized'], { scheduling: { status: 'none' }, caller: { relationship_to_property: 'other' } }, { aiCallerRelay: true });
+    expect(kept.flags).toContain('caller_not_authorized');
   });
 
   test('callAutoSendShadowVerdict and callExtractionBlocksSend hold AI-relay, toll-free, unauthorized, and secondary-phone calls', () => {

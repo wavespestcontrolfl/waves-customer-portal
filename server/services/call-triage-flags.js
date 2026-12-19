@@ -1115,7 +1115,8 @@ function survivingVisibleSiblings({ list, dropped, extraction, canonicalStreet, 
   return list.filter((f) => f !== 'caller_not_authorized' && !dropped.has(f) && !laterDropped.has(f) && !SMS_ONLY_FLAGS.has(f));
 }
 
-function shouldDropRedundantAuthCard({ status, relationship, extraction, list, dropped, canonicalStreet, callbackSpam }) {
+function shouldDropRedundantAuthCard({ status, relationship, extraction, list, dropped, canonicalStreet, callbackSpam, aiCallerRelay }) {
+  if (aiCallerRelay) return false;
   if (isDefaultNoAskAuthDrop(status, relationship, extraction)) return true;
   if (!NON_BOOKING_REDUNDANT_AUTH_RELATIONSHIPS.has(relationship)) return false;
   const otherVisible = survivingVisibleSiblings({ list, dropped, extraction, canonicalStreet, callbackSpam });
@@ -1175,7 +1176,7 @@ function dropNoStreetAddressCards(has, status, extraction, statedStreet, dropped
 }
 
 function dropUnneededCallCards(flags, extraction, options) {
-  const { canonicalStreet, preConstructionPretreat, lastNameOnFile, callbackSpam } = options || {};
+  const { canonicalStreet, preConstructionPretreat, lastNameOnFile, callbackSpam, aiCallerRelay } = options || {};
   const list = Array.isArray(flags) ? flags : [];
   const dropped = new Set(noTextDroppedCards(extraction));
   const has = (f) => list.includes(f);
@@ -1187,7 +1188,7 @@ function dropUnneededCallCards(flags, extraction, options) {
   pretreatDroppedCards(preConstructionPretreat).forEach((f) => dropped.add(f));
   lastNameOnFileDroppedCards(lastNameOnFile).forEach((f) => dropped.add(f));
   const relationship = String(extraction?.caller?.relationship_to_property || '').trim().toLowerCase();
-  if (shouldDropRedundantAuthCard({ status, relationship, extraction, list, dropped, canonicalStreet, callbackSpam })) {
+  if (shouldDropRedundantAuthCard({ status, relationship, extraction, list, dropped, canonicalStreet, callbackSpam, aiCallerRelay })) {
     dropped.add('caller_not_authorized');
   }
   const kept = list.filter((f) => !dropped.has(f));
