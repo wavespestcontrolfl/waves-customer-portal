@@ -212,27 +212,31 @@ function normalizeForRouteSim(splitBase, ordered) {
   };
 }
 const blockedIntervalHitsHour = (blockedIntervals, hour) => (blockedIntervals || []).some((b) => b && Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.startMin < (hour + 2) * 60 && b.endMin > hour * 60);
-function hourFitsBlockedIntervals(splitBase, hour, { origin = null, blockedIntervals = [] } = {}) {
+function hourFitsBlockedIntervals(splitBase, hour, { blockedIntervals = [] } = {}) {
   if (!blockedIntervalHitsHour(blockedIntervals, hour)) return true;
   const hourRows = splitBase.filter((ps) => ps.hours.includes(hour)).flatMap((ps) => ps.rows);
   if (!hourRows.length) return true;
-  return sharedWindows.routeFitsSharedHour({
+  const origins = hourRows
+    .filter((r) => r?.lat != null && r?.lng != null)
+    .map((r) => ({ lat: Number(r.lat), lng: Number(r.lng) }));
+  const starts = origins.length ? origins : [undefined];
+  return starts.some((origin) => sharedWindows.routeFitsSharedHour({
     stops: hourRows,
-    origin: origin || undefined,
+    origin,
     departureMin: hour * 60,
     blockedIntervals,
     allowEqualHourPermutations: true,
-  }).fits === true;
+  }).fits === true);
 }
-function verifyCorrectedDaySharedHours(ordered, { origin = null, blockedIntervals = [] } = {}, candidateHours) {
+function verifyCorrectedDaySharedHours(ordered, { blockedIntervals = [] } = {}, candidateHours) {
   if (!candidateHours?.size || !ordered.length) return new Set();
   if (ordered.some((s) => s && (rawRowDurationUs(s) > US_PER_DAY || Number(s.slotWidthMin) > 1440))) return new Set();
   const splitBase = splitConflictingPhysicalStops(collapsePhysicalStopsBounded(ordered));
   const { visitSplitStops } = normalizeForRouteSim(splitBase, ordered);
   const [visitOcc, splitOcc, mergedBlocked] = [checkSharedHourOccupancy(toPrecisePhysicalStops(collapsePhysicalStopsBounded(visitSplitStops))), checkSharedHourOccupancy(toPrecisePhysicalStops(splitBase)), mergedBlockedHours(mergeSamePremiseOccupancyStops(splitBase))];
-  return new Set([...candidateHours].filter((h) => visitOcc.sharedHours.includes(h) && splitOcc.sharedHours.includes(h) && !visitOcc.invalidHours.has(h) && !splitOcc.invalidHours.has(h) && !mergedBlocked.has(h) && hourFitsBlockedIntervals(splitBase, h, { origin, blockedIntervals })));
+  return new Set([...candidateHours].filter((h) => visitOcc.sharedHours.includes(h) && splitOcc.sharedHours.includes(h) && !visitOcc.invalidHours.has(h) && !splitOcc.invalidHours.has(h) && !mergedBlocked.has(h) && hourFitsBlockedIntervals(splitBase, h, { blockedIntervals })));
 }
-const verifiedSharedHoursInMemory = (ordered, dayMeta = null, candidateHours = null) => verifyCorrectedDaySharedHours(ordered, { origin: dayMeta?.origin || null, blockedIntervals: dayMeta?.blockedIntervals || [] }, candidateHours);
+const verifiedSharedHoursInMemory = (ordered, dayMeta = null, candidateHours = null) => verifyCorrectedDaySharedHours(ordered, { blockedIntervals: dayMeta?.blockedIntervals || [] }, candidateHours);
 function sideFields(r, locked, stopKey, s) { const out = { [`date_${s}`]: fmtDate(r.scheduled_date), [`tech_id_${s}`]: r.technician_id ?? null, [`alloc_${s}`]: allocationKey(r), [`locked_${s}`]: locked, [`stop_key_${s}`]: stopKey || null }; for (const [k, col] of SIDE_FIELDS) out[`${k}_${s}`] = r[col]; return out; }
 function pairTechMeta(a, b) {
   const hasUnassigned = a.technician_id == null || b.technician_id == null;

@@ -1293,17 +1293,30 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       expect(flaggedIds.has('b3')).toBe(true);
     });
 
-    it('rejects a 10:00 shared pair whose work runs into an 11:00–12:00 schedule block', () => {
+    it('rejects a 10:00 shared pair whose work runs into an 11:00–12:00 schedule block while allowing a quick pair far from HQ that finishes before the block', () => {
       process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
       const { findScheduledOverlaps } = require('../services/auto-dispatch/nightly-audit-overlaps');
       const { isApprovedSharedOverlap } = require('../services/auto-dispatch/nightly-audit-email');
-      const stops = [
+      const dayMetaByKey = new Map([['2026-12-20|tech-1', { origin: HQ, blockedIntervals: [{ startMin: 11 * 60, endMin: 12 * 60 }] }]]);
+      const longPair = [
         makeStop('p1', '10:00', { lat: 27.4989, lng: -82.5748, est: 60, routeOrder: 1 }),
         makeStop('p2', '10:00', { lat: 27.5000, lng: -82.5740, est: 60, routeOrder: 2 }),
       ].map((s) => ({ ...s, scheduled_date: '2026-12-20', customer_name: `Cust ${s.id}`, city: 'Bradenton' }));
-      const dayMetaByKey = new Map([['2026-12-20|tech-1', { origin: HQ, blockedIntervals: [{ startMin: 11 * 60, endMin: 12 * 60 }] }]]);
-      const flagged = findScheduledOverlaps(stops, { dayMetaByKey }).filter((r) => !isApprovedSharedOverlap(r));
-      expect(flagged).toHaveLength(1);
+      expect(findScheduledOverlaps(longPair, { dayMetaByKey }).filter((r) => !isApprovedSharedOverlap(r))).toHaveLength(1);
+
+      // Two nearby 25m stops 25 miles away from HQ at 10:00 finish before 11:00 without charging a second home-to-route drive
+      const prevCap = process.env.GATE_SCHEDULING_CAPACITY;
+      process.env.GATE_SCHEDULING_CAPACITY = 'plan';
+      try {
+        const quickFarPair = [
+          makeStop('q1', '10:00', { lat: 27.1500, lng: -82.4500, est: 25, routeOrder: 1 }),
+          makeStop('q2', '10:00', { lat: 27.1520, lng: -82.4510, est: 25, routeOrder: 2 }),
+        ].map((s) => ({ ...s, scheduled_date: '2026-12-20', customer_name: `Cust ${s.id}`, city: 'Venice' }));
+        expect(findScheduledOverlaps(quickFarPair, { dayMetaByKey }).filter((r) => !isApprovedSharedOverlap(r))).toHaveLength(0);
+      } finally {
+        if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
+        else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
+      }
     });
 
     it('renders Projected Late Days as an informational line in nightly-audit-email without inflating highCount', () => {
