@@ -15,7 +15,7 @@ const {
 const { PAYROLL_SCALE, payrollUnits } = require('../utils/payroll-units');
 const { lockPayrollMutationsShared } = require('./payroll-lock');
 const { paidLineCoveringWeeks, finalRunClosesWeeks } = require('./payroll-paid-line-weeks');
-const { shiftCloseReviewLive, truckClockOutMode } = require('../config/feature-gates');
+const { shiftCloseReviewLive, truckClockInMode, truckClockOutMode } = require('../config/feature-gates');
 const { recordAuditEvent } = require('./audit-log');
 const { formatETTime } = require('../utils/datetime-et');
 
@@ -565,6 +565,7 @@ async function getStatus(technicianId) {
       jobMinutes: Math.round(todayJobMin * 100) / 100,
       jobCount: todayJobCount,
     },
+    truckClockInActive: truckClockInMode() === 'start',
     truckClockOutActive: truckClockOutMode() === 'live',
   };
 }

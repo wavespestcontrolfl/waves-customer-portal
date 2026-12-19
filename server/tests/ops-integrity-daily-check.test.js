@@ -6,18 +6,26 @@ const {
   _private: { filterSingleVisitProjectBacked, composeDigest },
 } = require('../services/ops-integrity-daily-check');
 
-function makeKnex({ prepayRows = [], projectPages = [[]] } = {}) {
+function makeKnex({ prepayRows = [], projectPages = [[]], tfCustomers = [], tfEstimates = [], relayBotAniEstimates = [], relayCustomerRows = [] } = {}) {
   let currentOffset = 0;
   return jest.fn((table) => {
-    const isServices = String(table).startsWith('scheduled_services');
+    const t = String(table);
+    const isServices = t.startsWith('scheduled_services');
+    const isProjects = t.startsWith('projects');
+    const isCustomers = t.startsWith('customers');
+    const isEstimates = t.startsWith('estimates');
+    const isCallLog = t.startsWith('call_log');
+    let joined = false;
     const chain = {
-      join: jest.fn(() => chain),
+      join: jest.fn(() => { joined = true; return chain; }),
       where: jest.fn(() => chain),
       whereNull: jest.fn(() => chain),
       whereNotNull: jest.fn(() => chain),
       whereIn: jest.fn(() => chain),
       whereNotIn: jest.fn(() => chain),
       whereRaw: jest.fn(() => chain),
+      orWhere: jest.fn(() => chain),
+      modify: jest.fn((fn) => { fn(chain); return chain; }),
       orderBy: jest.fn(() => chain),
       limit: jest.fn(() => chain),
       offset: jest.fn((n) => {
@@ -26,8 +34,14 @@ function makeKnex({ prepayRows = [], projectPages = [[]] } = {}) {
       }),
       select: jest.fn(async () => {
         if (isServices) return prepayRows;
-        const pageIndex = Math.floor(currentOffset / CANDIDATE_PAGE_SIZE);
-        return projectPages[pageIndex] || [];
+        if (isCustomers) return tfCustomers;
+        if (isEstimates) return joined ? relayBotAniEstimates : tfEstimates;
+        if (isCallLog) return relayCustomerRows;
+        if (isProjects) {
+          const pageIndex = Math.floor(currentOffset / CANDIDATE_PAGE_SIZE);
+          return projectPages[pageIndex] || [];
+        }
+        return [];
       }),
     };
     return chain;
@@ -47,7 +61,7 @@ describe('ops-integrity-daily-check (read-only)', () => {
       retire,
       resolveProfile: jest.fn(async () => ({ projectBacked: true, followupPolicy: 'none' })),
     });
-    expect(res).toEqual({ retired: false, prepayFindings: [], unclosedProjects: [] });
+    expect(res).toEqual({ retired: false, prepayFindings: [], unclosedProjects: [], aiCallerFindings: [] });
     expect(retire).toHaveBeenCalledWith(OPS_KEY);
     expect(deliver).not.toHaveBeenCalled();
   });
@@ -64,7 +78,7 @@ describe('ops-integrity-daily-check (read-only)', () => {
       retire,
     });
     expect(RETIRES_AFTER_ET).toBe('2027-03-31');
-    expect(res).toEqual({ retired: true, prepayFindings: [], unclosedProjects: [] });
+    expect(res).toEqual({ retired: true, prepayFindings: [], unclosedProjects: [], aiCallerFindings: [] });
     expect(knex).not.toHaveBeenCalled();
     expect(retire).toHaveBeenCalledWith(OPS_KEY);
     expect(deliver).not.toHaveBeenCalled();
@@ -175,5 +189,33 @@ describe('ops-integrity-daily-check (read-only)', () => {
     expect(digest.text).toContain('Synthetic CustomerA');
     expect(digest.text).toContain('Synthetic CustomerB');
     expect(digest.text).toContain(RETIRES_AFTER_ET);
+  });
+
+  test('Check 3 alerts on local-ANI bot relay drafts, toll-free records, and AI-relay linked customers', async () => {
+    const knex = makeKnex({
+      tfCustomers: [{ id: 'cust-tf-1', first_name: 'Bot', last_name: null, phone: '+18555550192' }],
+      tfEstimates: [{ id: 'est-tf-1', customer_name: 'Bot', customer_phone: '+18555550192', status: 'draft' }],
+      relayBotAniEstimates: [{ id: 'est-local-bot-1', customer_name: 'Homeowner', customer_phone: '+13195550194', status: 'draft', call_id: 'call-local-1' }],
+      relayCustomerRows: [{ call_id: 'call-rel-1', customer_id: 'cust-rel-1', first_name: 'Bot', last_name: null, phone: '+13195550194' }],
+    });
+    knex.raw = (sql) => sql;
+    const deliver = jest.fn(async (opts) => ({ ok: true, key: opts.key }));
+    const res = await runOpsIntegrityDailyCheck({
+      knex,
+      now: new Date('2026-12-19T04:34:00.000Z'),
+      deliver,
+      retire: jest.fn(),
+      resolveProfile: jest.fn(async () => ({ projectBacked: false, followupPolicy: 'none' })),
+    });
+    expect(res.aiCallerFindings.map((f) => f.key)).toEqual([
+      'tf_cust:cust-tf-1',
+      'tf_est:est-tf-1',
+      'ai_relay_est:est-local-bot-1',
+      'ai_relay_cust:call-rel-1',
+    ]);
+    expect(deliver).toHaveBeenCalledWith(expect.objectContaining({
+      count: 4,
+      itemKeys: ['tf_cust:cust-tf-1', 'tf_est:est-tf-1', 'ai_relay_est:est-local-bot-1', 'ai_relay_cust:call-rel-1'],
+    }));
   });
 });

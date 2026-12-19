@@ -218,7 +218,7 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.admin-shell-v2 .office-menu :is(.office-menu-shortcuts, .office-menu-system) .admin-nav-item {
+.admin-shell-v2 .office-menu .office-menu-system .admin-nav-item {
   justify-content: center;
   text-align: center;
   padding: 8px;
@@ -227,13 +227,6 @@
   color: var(--text-primary);
   background: var(--surface-primary);
 }
-.admin-shell-v2 .office-menu .office-menu-shortcuts .admin-nav-item {
-  min-height: 56px;
-  color: var(--waves-ocean);
-  background: var(--waves-ice);
-  font-weight: 700;
-}
-.admin-shell-v2 .office-menu-shortcuts > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 .admin-shell-v2 .office-menu-system .admin-nav-item span { flex: initial; }
 .admin-shell-v2 .office-menu .admin-workspace-group { scroll-margin-bottom: var(--admin-float-bottom); }
 .admin-shell-v2 .office-menu button[aria-expanded] {
@@ -245,7 +238,7 @@
   line-height: 1.25;
 }
 .admin-shell-v2 .office-menu .admin-nav-group-header .admin-nav-item > svg:first-child,
-.admin-shell-v2 .office-menu :is(.office-menu-shortcuts, .office-menu-system) .admin-nav-item > svg:first-child { color: var(--waves-ocean); }
+.admin-shell-v2 .office-menu .office-menu-system .admin-nav-item > svg:first-child { color: var(--waves-ocean); }
 .admin-shell-v2 .office-menu .admin-nav-children {
   --nav-tree-x: 20px;
   --nav-tree-elbow-w: 14px;
@@ -364,13 +357,17 @@
     border: 1px solid var(--waves-ice-border);
     color: var(--waves-ocean);
   }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
+  /* Outrank the generic dark zinc utilities even on a hovered disabled button. */
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
     background-color: var(--waves-gold);
     border-color: var(--waves-gold-border);
     color: var(--waves-gold-ink);
   }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
     background-color: var(--waves-gold-hover);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]):active:not(:disabled) {
+    background-color: var(--waves-gold-active);
   }
 }
 
@@ -743,5 +740,90 @@
     --tech-wrapup-chip-border: #3d4450;
     --tech-wrapup-chip-bg: #181b1f;
     --tech-wrapup-preview-bg: #14171a;
+  }
+
+  /* Full CompletionPanel (desktop & mobile) and VisitCloseoutSheet opened inside Waves Admin V2. */
+  .admin-shell-v2.waves-complete-panel {
+    --cp-page: var(--surface-page);
+    --cp-card: var(--surface-primary);
+    --cp-input-bg: var(--surface-primary);
+    --cp-subtle: var(--surface-hover);
+    --cp-border: var(--border-default);
+    --cp-border-subtle: var(--border-subtle);
+    --cp-border-strong: var(--border-strong);
+    --cp-text: var(--waves-navy);
+    --cp-title: var(--waves-navy);
+    --cp-text-secondary: var(--text-secondary);
+    --cp-muted: var(--text-secondary);
+    --cp-faint: var(--text-secondary);
+    --cp-accent: var(--waves-ocean);
+    --cp-accent-bg: var(--waves-ice);
+    --cp-accent-border: var(--waves-ice-border);
+    --cp-selected-bg: var(--waves-ocean);
+    --cp-selected-border: var(--waves-ocean);
+    --cp-selected-fg: var(--surface-primary);
+    --cp-cta-bg: var(--waves-gold);
+    --cp-cta-bg-hover: var(--waves-gold-hover);
+    --cp-cta-border: var(--waves-gold-border);
+    --cp-cta-fg: var(--waves-gold-ink);
+    --cp-secondary-bg: var(--surface-primary);
+    --cp-secondary-border: var(--border-strong);
+    --cp-success: #15803d;
+    --cp-warn: #713f12;
+    --cp-warn-bg: #fef9c3;
+    --cp-error: #b91c1c;
+    --cp-error-bg: #fef2f2;
+    --cp-overlay-bg: rgba(243, 247, 250, 0.96);
+    --cp-card-radius: 14px;
+    --cp-control-radius: 10px;
+    --cp-chip-radius: 10px;
+    --cp-btn-radius: 10px;
+    --cp-btn-weight: 600;
+    --cp-btn-transform: none;
+    --cp-btn-tracking: 0;
+  }
+  .admin-shell-v2.waves-visit-closeout-sheet {
+    background: var(--surface-page);
+    border-color: var(--border-default);
+    color: var(--waves-navy);
+  }
+  .admin-shell-v2.waves-visit-closeout-sheet :is(h2, h3) { color: var(--waves-navy); }
+  .admin-shell-v2.waves-visit-closeout-sheet > :first-child, .admin-shell-v2.waves-visit-closeout-sheet > :last-child {
+    background: var(--surface-primary);
+    border-color: var(--border-default);
+  }
+  .admin-shell-v2.waves-visit-closeout-sheet section {
+    border-radius: 14px;
+    border-color: var(--border-default);
+    background: var(--surface-primary);
+    box-shadow: var(--waves-shadow-panel);
+  }
+  .admin-shell-v2.waves-visit-closeout-sheet .ui-btn-primary:disabled {
+    background-color: #e6eff6;
+    border-color: #d7e4ef;
+    color: #64748b;
+    opacity: 1;
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2.waves-complete-panel {
+    color-scheme: dark;
+    --cp-input-bg: #14171a;
+    --cp-text: var(--text-primary);
+    --cp-title: var(--waves-navy);
+    --cp-selected-fg: #111315;
+    --cp-warn: #fcd34d;
+    --cp-warn-bg: rgba(217, 119, 6, 0.2);
+    --cp-error: #f87171;
+    --cp-error-bg: rgba(239, 68, 68, 0.16);
+    --cp-overlay-bg: rgba(17, 19, 21, 0.96);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2.waves-visit-closeout-sheet {
+    color-scheme: dark;
+    color: var(--text-primary);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2.waves-visit-closeout-sheet .ui-btn-primary:disabled {
+    background-color: #22262c;
+    border-color: #3d4450;
+    color: #9aa2af;
+    opacity: 1;
   }
 }

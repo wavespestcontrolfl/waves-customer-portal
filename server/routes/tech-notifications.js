@@ -10,6 +10,65 @@ const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-a
 const { VISIT_CARD_TYPES, hiddenVisitCardSql, staleVisitCardSql, rankedVisitCards, refreshVisitCards } = require('../services/tech-visit-notifications');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
+const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
+const UUID_RE = new RegExp(UUID_PATTERN, 'i');
+
+// Day-scoped field route notices (owner 2026-12-19): hidden at read time once
+// their linked visit's ET calendar day has passed (zero database writes, never
+// marks rows read, never hides standing property notes, 11 PM auto clock-out
+// disputes, or tomorrow's stops).
+const DAY_SCOPED_NOTICE_TYPES_SQL = [
+  'customer_visit_photos',
+  'tech_open_visit_nudge',
+  'tech_clock_out_reminder',
+  'schedule_block_reminder',
+].map((type) => `'${type}'`).join(', ');
+
+// Written at visit completion: a visit scheduled yesterday but worked today
+// must stay visible for the rest of the completion day in ET, then hide.
+const CREATED_DAY_NOTICE_TYPES_SQL = [
+  'lawn_watering_tech_note',
+].map((type) => `'${type}'`).join(', ');
+
+const ISO_TS_PATTERN = '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}(:?[0-9]{2})?)$';
+
+function pastDayRouteNoticeSql(alias, today) {
+  // Prefer scheduled_service_id (grouped customer_visit_photos puts the group
+  // id in visit_id and the scheduled_services row id in scheduled_service_id)
+  // before falling back to visit_id.
+  const visitId = `CASE`
+    + ` WHEN ${alias}.payload->>'scheduled_service_id' ~* '${UUID_PATTERN}' THEN (${alias}.payload->>'scheduled_service_id')::uuid`
+    + ` WHEN ${alias}.payload->>'visit_id' ~* '${UUID_PATTERN}' THEN (${alias}.payload->>'visit_id')::uuid`
+    + ' END';
+  const createdDayEt = `to_char(${alias}.created_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD')`;
+  const fallbackDay = `CASE`
+    + ` WHEN ${alias}.payload->>'scheduled_date' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN LEFT(${alias}.payload->>'scheduled_date', 10)`
+    + ` WHEN ${alias}.payload->>'date' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN LEFT(${alias}.payload->>'date', 10)`
+    + ` ELSE ${createdDayEt}`
+    + ' END';
+  // Arrival-check notices belong to one specific promised arrival window; that
+  // promise is authoritative when present (even across uncommunicated date
+  // moves). Consult scheduled_date only when no valid promised window exists.
+  const trackingPastDay = `CASE`
+    + ` WHEN ${alias}.payload->'promised_window'->>'start_at' ~ ?`
+    + ` THEN to_char((${alias}.payload->'promised_window'->>'start_at')::timestamptz AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') < ?`
+    + ` WHEN EXISTS (SELECT 1 FROM scheduled_services hv_t WHERE hv_t.id = ${visitId})`
+    + ` THEN EXISTS (SELECT 1 FROM scheduled_services hv_t WHERE hv_t.id = ${visitId}`
+    + ` AND hv_t.scheduled_date < ?::date AND NOT (hv_t.customer_pick_by IS NOT NULL AND hv_t.window_start IS NULL))`
+    + ` ELSE ${createdDayEt} < ?`
+    + ' END';
+  return {
+    sql: `((${alias}.type = 'follow_through_tracking' AND (${trackingPastDay}))`
+      + ` OR (${alias}.type IN (${CREATED_DAY_NOTICE_TYPES_SQL}) AND ${createdDayEt} < ?)`
+      + ` OR (${alias}.type IN (${DAY_SCOPED_NOTICE_TYPES_SQL}) AND (`
+      + ` EXISTS (SELECT 1 FROM scheduled_services hv WHERE hv.id = ${visitId}`
+      + ` AND hv.scheduled_date < ?::date AND NOT (hv.customer_pick_by IS NOT NULL AND hv.window_start IS NULL))`
+      + ` OR (NOT EXISTS (SELECT 1 FROM scheduled_services hv_any WHERE hv_any.id = ${visitId}) AND (${fallbackDay}) < ?)`
+      + ')))',
+    bindings: [ISO_TS_PATTERN, today, today, today, today, today, today],
+  };
+}
+
 router.use(adminAuthenticate, requireTechOrAdmin);
 
 // GET /api/tech/notifications?unreadOnly=true
@@ -60,8 +119,11 @@ router.get('/', async (req, res, next) => {
     // A schedule-change card shows only while it says something true about
     // its visit, by the same rules as the Today page's own read (below), so
     // the "notices on Today" count and the floating fallback agree with it.
-    const hidden = hiddenVisitCardSql('tech_notifications', etDateString(new Date()));
+    const todayET = etDateString(new Date());
+    const hidden = hiddenVisitCardSql('tech_notifications', todayET);
     q = q.whereRaw(`NOT ${hidden.sql}`, hidden.bindings);
+    const pastDay = pastDayRouteNoticeSql('tech_notifications', todayET);
+    q = q.whereRaw(`NOT ${pastDay.sql}`, pastDay.bindings);
     if (unreadOnly) q = q.where({ read: false });
     // FRESH non-storm rows outrank everything else inside the 20-row window,
     // so a storm burst never crowds them out. The priority is
@@ -117,8 +179,6 @@ const SCHEDULE_CHANGE_TYPES = VISIT_CARD_TYPES;
 // Rows per list (soon cards, folded rows); the summary's count and "clear
 // all" cover the whole open set, past this cap (Codex #5783 P2).
 const SCHEDULE_CHANGE_LIMIT = 300;
-const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
-const UUID_RE = new RegExp(UUID_PATTERN, 'i');
 
 // The open schedule-change cards for one tech that still say something true
 // about their visit: one card per visit (rankedVisitCards), none for a past
