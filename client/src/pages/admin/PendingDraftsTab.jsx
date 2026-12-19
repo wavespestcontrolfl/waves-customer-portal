@@ -222,8 +222,7 @@ function DraftCard({ draft, busy, onApprove, onRevise, onReject, onRevisionState
             rows={4}
             style={{
               width: "100%",
-              boxSizing: "border-box",
-              background: D.card,
+              boxSizing: "border-box", background: D.card,
               border: `1px solid ${D.border}`,
               borderRadius: 8,
               padding: "8px 10px",
