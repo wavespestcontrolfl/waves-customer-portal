@@ -8,6 +8,7 @@ import { usageLeafFor } from "./CommunicationsPageV2";
 describe("usageLeafFor", () => {
   it("passes plain tab keys through", () => {
     expect(usageLeafFor("sms", "sms")).toBe("sms");
+    expect(usageLeafFor("emergency", "sms")).toBe("emergency");
     expect(usageLeafFor("events", "sms")).toBe("events");
     expect(usageLeafFor("triage", "email")).toBe("triage");
   });

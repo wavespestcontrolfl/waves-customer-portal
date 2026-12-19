@@ -82,6 +82,17 @@ it('opens the Emergency SOS drawer with two-vehicle eye flush wording, 1-tap cal
   expect(screen.getByText(/No SDS link — use truck binder/i)).toBeInTheDocument();
 });
 
+it('renders verified 24/7 hospitals and core emergency contacts in Today SOS when offline', () => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+  renderFieldShell();
+  fireEvent.click(screen.getByRole('button', { name: 'SOS' }));
+  expect(screen.getByRole('dialog', { name: 'Emergency SOS' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Call 911' })).toHaveAttribute('href', 'tel:911');
+  expect(screen.getByText('Lakewood Ranch Medical Center')).toBeInTheDocument();
+  expect(screen.getByText('Sarasota Memorial Hospital – Sarasota')).toBeInTheDocument();
+  expect(screen.getByText('AdventHealth Port Charlotte')).toBeInTheDocument();
+});
+
 it('opens the Mix drawer with morning route loads and offline top-off/spreader tabs', async () => {
   renderFieldShell();
   fireEvent.click(screen.getByRole('button', { name: 'Mix' }));
