@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
 import { BarChart3, Truck, Wrench, Droplets, Cog, RotateCw, Syringe, Leaf, ShieldCheck } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
 const API = import.meta.env.VITE_API_URL || "/api";
 // Alert severity → shared Badge tone. Critical and high are genuine alerts
@@ -101,42 +102,6 @@ function ConditionBar({
         {r}/10
       </span>{" "}
     </div>;
-}
-function StatCard({
-  label,
-  value,
-  color,
-  sub
-}) {
-  return <Card style={{
-    flex: "1 1 160px",
-    minWidth: 140,
-    textAlign: "center",
-    padding: 16
-  }} className="p-4 mb-3">
-      {" "}
-      <div style={{
-      fontSize: 14,
-      color: "#71717A",
-      marginBottom: 4
-    }}>
-        {label}
-      </div>{" "}
-      <div style={{
-      fontSize: 22,
-      fontWeight: 500,
-      color: color || "#09090B"
-    }}>
-        {value}
-      </div>
-      {sub && <div style={{
-      fontSize: 14,
-      color: "#71717A",
-      marginTop: 2
-    }}>
-          {sub}
-        </div>}
-    </Card>;
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -466,20 +431,18 @@ function FleetTab({
         </Card>}
 
       {/* Stats */}
-      {overview && <div style={{
-      display: "flex",
-      flexWrap: "wrap",
-      gap: 10,
-      marginBottom: 16
-    }}>
-          {" "}
-          <StatCard label="Total Assets" value={overview.total_assets} />{" "}
-          <StatCard label="Overdue Maintenance" value={overview.overdue_maintenance} color={overview.overdue_maintenance > 0 ? "#C8312F" : "#18181B"} />{" "}
-          {!readOnly && <StatCard label="YTD Maintenance" value={fmt(overview.ytd_maintenance_spend)} />}{" "}
-          <StatCard label="YTD Mileage" value={fmtN(Math.round(overview.ytd_total_miles))} sub="miles" />{" "}
-          {!readOnly && <StatCard label="YTD Fuel" value={fmt(overview.ytd_fuel_cost)} />}{" "}
-          {!readOnly && <StatCard label="YTD IRS Deduction" value={fmt(overview.ytd_irs_deduction)} color={"#18181B"} />}{" "}
-        </div>}
+      {overview && <div className="mb-4">
+        <CompactStatSummary items={[
+          { label: "Total Assets", value: overview.total_assets },
+          { label: "Overdue Maintenance", value: overview.overdue_maintenance, alert: overview.overdue_maintenance > 0 },
+        ]} />
+        <CompactStatDisclosure label="Year-to-date totals" items={[
+          !readOnly && { label: "YTD Maintenance", value: fmt(overview.ytd_maintenance_spend) },
+          { label: "YTD Mileage", value: fmtN(Math.round(overview.ytd_total_miles)), sub: "miles" },
+          !readOnly && { label: "YTD Fuel", value: fmt(overview.ytd_fuel_cost) },
+          !readOnly && { label: "YTD IRS Deduction", value: fmt(overview.ytd_irs_deduction) },
+        ]} />
+      </div>}
 
       {/* Filters */}
       <div style={{
