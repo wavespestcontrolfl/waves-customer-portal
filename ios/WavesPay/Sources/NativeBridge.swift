@@ -52,6 +52,7 @@ final class NativeBridge {
 
     func attachPortalPage(_ page: WKWebView) {
         portalPage = page
+        glasses.resumePassiveListenersIfConnected()
     }
 
     func signOut() {
@@ -63,7 +64,10 @@ final class NativeBridge {
         switch body["type"] as? String {
         case "capabilities":
             var offered = HandoffLock.ownerCheckAvailable() ? Self.capabilities : []
-            if glasses.isSDKConfigured { offered.append("glasses") }
+            if glasses.isSDKConfigured {
+                glasses.resumePassiveListenersIfConnected()
+                offered.append("glasses")
+            }
             Self.dispatch(Self.capabilitiesEvent, ["capabilities": offered], requestId: requestId, to: page)
         case "handoffOpen":
             openHandoff(body, requestId: requestId, from: page)
@@ -84,6 +88,7 @@ final class NativeBridge {
         guard !lock.isActive else {
             return reply(["status": "failed", "action": type, "message": "Glasses are paused during customer hand-off."])
         }
+        glasses.resumePassiveListenersIfConnected()
         switch type {
         case "glassesStatus":
             var d = glasses.statusPayload(); d["status"] = "ok"; d["action"] = type; reply(d)
@@ -130,20 +135,22 @@ final class NativeBridge {
                 } catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
             }
         case "glassesStartVoice":
-            do {
-                try glasses.startSoloVoice { [weak page] res in
-                    switch res {
-                    case .success(let v):
-                        Self.dispatch(Self.glassesEvent, [
-                            "event": "voiceFinished", "status": "ok", "contentType": "audio/mp4",
-                            "durationSeconds": v.durationSeconds, "dataBase64": v.data.base64EncodedString(),
-                        ], requestId: nil, to: page)
-                    case .failure(let err):
-                        Self.dispatch(Self.glassesEvent, ["event": "voiceFinished", "status": "failed", "message": err.localizedDescription], requestId: nil, to: page)
+            Task {
+                do {
+                    try await glasses.startSoloVoice { [weak page] res in
+                        switch res {
+                        case .success(let v):
+                            Self.dispatch(Self.glassesEvent, [
+                                "event": "voiceFinished", "status": "ok", "contentType": "audio/mp4",
+                                "durationSeconds": v.durationSeconds, "dataBase64": v.data.base64EncodedString(),
+                            ], requestId: nil, to: page)
+                        case .failure(let err):
+                            Self.dispatch(Self.glassesEvent, ["event": "voiceFinished", "status": "failed", "message": err.localizedDescription], requestId: nil, to: page)
+                        }
                     }
-                }
-                reply(["status": "ok", "action": type])
-            } catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
+                    reply(["status": "ok", "action": type])
+                } catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
+            }
         case "glassesStopVoice":
             do {
                 let v = try glasses.stopSoloVoice()
@@ -185,6 +192,7 @@ final class NativeBridge {
             runSaveCard: { [weak self] token, onOutcome in self?.runSaveCard(token: token, onOutcome: onOutcome) },
             onEnded: { [weak self, weak page] detail in
                 self?.customerHandoff = nil
+                self?.glasses.resumePassiveListenersIfConnected()
                 Self.dispatch(Self.handoffEvent, detail, requestId: requestId, to: page)
             }
         )

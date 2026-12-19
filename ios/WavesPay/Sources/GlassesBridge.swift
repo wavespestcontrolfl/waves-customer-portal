@@ -130,6 +130,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         return items.contains { $0.name.lowercased().hasPrefix("metawearables") }
     }
 
+    private enum CapturePhase { case idle, preparingPhoto, capturingPhoto, preparingClip, recordingClip }
+    private var capturePhase: CapturePhase = .idle
+
     private(set) var isSDKConfigured = false
     private(set) var isConnected = false
     private(set) var deviceName = "No glasses paired"
@@ -138,8 +141,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private(set) var thermalStatus = "normal"
     private(set) var speedMps: Double = 0
     private(set) var isCameraActive = false
-    private(set) var isRecordingClip = false
+    var isRecordingClip: Bool { capturePhase == .recordingClip }
     private(set) var isRecordingVoice = false
+    private var isPreparingVoice = false
     private(set) var isTrackingSpeed = false
     private(set) var cameraStopCount = 0
     private(set) var lastSpokenText = ""
@@ -307,6 +311,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     func pauseForHandoff() {
+        generation += 1
         speaker.stopSpeaking(at: .immediate)
         voiceTimer?.invalidate(); voiceTimer = nil
         clipTimer?.invalidate(); clipTimer = nil
@@ -315,30 +320,52 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             rec.stop()
             try? FileManager.default.removeItem(at: url)
         }
-        recorder = nil; isRecordingVoice = false; voiceStartAt = nil
-        isRecordingClip = false; pendingClipCompletion = nil; _ = clipWriterBox.take()
+        recorder = nil; isRecordingVoice = false; isPreparingVoice = false; voiceStartAt = nil
+        capturePhase = .idle; pendingClipCompletion = nil; _ = clipWriterBox.take()
         stopCameraSession()
         stopSpeedTracking()
     }
 
-    func capturePhoto() async throws -> Data {
+    func resumePassiveListenersIfConnected() {
+        guard !HandoffLock.shared.isActive else { return }
+        if isSDKConfigured && devicesTask == nil { observeDevices() }
+        guard isConnected, let id = selectedDeviceId ?? Wearables.shared.devices.first else { return }
+        startSpeedTracking()
+        attachPassiveTriggers(deviceId: id)
+    }
+
+    private func validateCaptureAllowed(gen: Int, label: String) throws {
+        guard gen == generation else {
+            throw NSError(domain: "WavesAdminGlasses", code: 15, userInfo: [NSLocalizedDescriptionKey: "\(label) cancelled."])
+        }
         guard !HandoffLock.shared.isActive else {
             throw NSError(domain: "WavesAdminGlasses", code: 11, userInfo: [NSLocalizedDescriptionKey: "Glasses are paused during customer hand-off."])
         }
         guard !isVisualLocked else {
-            throw NSError(domain: "WavesAdminGlasses", code: 12, userInfo: [NSLocalizedDescriptionKey: "Photo capture is locked while driving."])
+            throw NSError(domain: "WavesAdminGlasses", code: 12, userInfo: [NSLocalizedDescriptionKey: "\(label) is locked while driving."])
         }
-        guard !isRecordingClip, pendingPhotoContinuation == nil else {
+    }
+
+    func capturePhoto() async throws -> Data {
+        guard capturePhase == .idle else {
             throw NSError(domain: "WavesAdminGlasses", code: 13, userInfo: [NSLocalizedDescriptionKey: "Another capture is already running."])
         }
         let gen = generation
+        try validateCaptureAllowed(gen: gen, label: "Photo capture")
+        capturePhase = .preparingPhoto
+        defer {
+            if capturePhase == .preparingPhoto || capturePhase == .capturingPhoto { capturePhase = .idle }
+            stopCameraSession()
+        }
         startSpeedTracking()
         try await ensureCameraPermission()
+        try validateCaptureAllowed(gen: gen, label: "Photo capture")
         try await attachCameraSession()
-        defer { stopCameraSession() }
+        try validateCaptureAllowed(gen: gen, label: "Photo capture")
         guard let camera = activeCamera else {
             throw NSError(domain: "WavesAdminGlasses", code: 14, userInfo: [NSLocalizedDescriptionKey: "Glasses camera is unavailable."])
         }
+        capturePhase = .capturingPhoto
         let data = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
             pendingPhotoContinuation = cont
             photoTimeoutTask = Task { @MainActor [weak self] in
@@ -354,31 +381,29 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     func startSilentClip(maxSeconds: TimeInterval? = nil, onAutoFinish: ((Result<(data: Data, durationMs: Int), Error>) -> Void)? = nil) async throws {
-        guard !HandoffLock.shared.isActive else {
-            throw NSError(domain: "WavesAdminGlasses", code: 11, userInfo: [NSLocalizedDescriptionKey: "Glasses are paused during customer hand-off."])
-        }
-        guard !isVisualLocked else {
-            throw NSError(domain: "WavesAdminGlasses", code: 12, userInfo: [NSLocalizedDescriptionKey: "Video capture is locked while driving."])
-        }
-        guard !isRecordingClip, pendingPhotoContinuation == nil else {
+        guard capturePhase == .idle else {
             throw NSError(domain: "WavesAdminGlasses", code: 13, userInfo: [NSLocalizedDescriptionKey: "Another capture is already running."])
         }
         let gen = generation
+        try validateCaptureAllowed(gen: gen, label: "Video capture")
         let limit = GlassesGuardrails.clampedClipSeconds(maxSeconds)
+        capturePhase = .preparingClip
+        var started = false
+        defer {
+            if !started {
+                if capturePhase == .preparingClip { capturePhase = .idle }
+                stopCameraSession()
+            }
+        }
         startSpeedTracking()
         try await ensureCameraPermission()
-        guard gen == generation, !HandoffLock.shared.isActive, !isVisualLocked else {
-            throw NSError(domain: "WavesAdminGlasses", code: 15, userInfo: [NSLocalizedDescriptionKey: "Capture cancelled before camera start."])
-        }
+        try validateCaptureAllowed(gen: gen, label: "Video capture")
         try await attachCameraSession()
+        try validateCaptureAllowed(gen: gen, label: "Video capture")
         let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("waves-clip-\(UUID().uuidString).mp4")
-        do {
-            clipWriterBox.set(try SilentVideoClipWriter(outputURL: outURL, maxSeconds: limit))
-        } catch {
-            stopCameraSession()
-            throw error
-        }
-        isRecordingClip = true
+        clipWriterBox.set(try SilentVideoClipWriter(outputURL: outURL, maxSeconds: limit))
+        capturePhase = .recordingClip
+        started = true
         pendingClipCompletion = onAutoFinish
         clipTimer?.invalidate()
         clipTimer = Timer.scheduledTimer(withTimeInterval: limit, repeats: false) { [weak self] _ in
@@ -395,7 +420,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     func stopSilentClip() async throws -> (data: Data, durationMs: Int) {
         let gen = generation
         clipTimer?.invalidate(); clipTimer = nil
-        isRecordingClip = false
+        if capturePhase == .recordingClip { capturePhase = .idle }
         pendingClipCompletion = nil
         let writer = clipWriterBox.take()
         // Stop the glasses camera stream immediately before file finalization to protect battery.
@@ -414,14 +439,34 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     func beginSilentClipForTesting(writer: SilentVideoClipWriter) {
         clipWriterBox.set(writer)
         isCameraActive = true
-        isRecordingClip = true
+        capturePhase = .recordingClip
     }
 
-    func startSoloVoice(onAutoStop: ((Result<(data: Data, durationSeconds: Int), Error>) -> Void)? = nil) throws {
+    private func ensureMicrophonePermission() async -> Bool {
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted: return true
+        case .denied: return false
+        case .undetermined: return await AVAudioApplication.requestRecordPermission()
+        @unknown default: return false
+        }
+    }
+
+    func startSoloVoice(onAutoStop: ((Result<(data: Data, durationSeconds: Int), Error>) -> Void)? = nil) async throws {
         guard !HandoffLock.shared.isActive else {
             throw NSError(domain: "WavesAdminGlasses", code: 11, userInfo: [NSLocalizedDescriptionKey: "Glasses are paused during customer hand-off."])
         }
-        guard !isRecordingVoice else { return }
+        guard !isRecordingVoice, !isPreparingVoice else {
+            throw NSError(domain: "WavesAdminGlasses", code: 13, userInfo: [NSLocalizedDescriptionKey: "Voice recording is already active."])
+        }
+        let gen = generation
+        isPreparingVoice = true
+        defer { isPreparingVoice = false }
+        guard await ensureMicrophonePermission() else {
+            throw NSError(domain: "WavesAdminGlasses", code: 22, userInfo: [NSLocalizedDescriptionKey: "Microphone access is required for glasses voice notes. Enable it in iPhone Settings."])
+        }
+        guard gen == generation, !HandoffLock.shared.isActive else {
+            throw NSError(domain: "WavesAdminGlasses", code: 15, userInfo: [NSLocalizedDescriptionKey: "Voice recording cancelled."])
+        }
         let av = AVAudioSession.sharedInstance()
         try av.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
         try av.setActive(true)
@@ -429,7 +474,10 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         let rec = try AVAudioRecorder(url: url, settings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1,
         ])
-        rec.record()
+        guard rec.record() else {
+            try? FileManager.default.removeItem(at: url)
+            throw NSError(domain: "WavesAdminGlasses", code: 23, userInfo: [NSLocalizedDescriptionKey: "Could not start microphone recording."])
+        }
         recorder = rec; voiceStartAt = Date(); isRecordingVoice = true
         voiceTimer?.invalidate()
         voiceTimer = Timer.scheduledTimer(withTimeInterval: GlassesGuardrails.maxVoiceDurationSeconds, repeats: false) { [weak self] _ in
