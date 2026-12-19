@@ -10,7 +10,7 @@ import {
 } from '../components/report/markedPhotoCopy';
 import PoisonControlCopy, { applicatorIdLine } from '../components/report/PoisonControlCopy';
 import ReportText, { reportSectionsForText } from '../components/report/ReportSections';
-import { isTroubleSpotPhoto, rateWithBasis, sameSentence, techTextBeyondSummary } from './serviceReportCleanup';
+import { fmtAmount, fmtUnit, formatApplicationRate, isTroubleSpotPhoto, sameSentence, techTextBeyondSummary } from './serviceReportCleanup';
 import { FieldDocument, FieldMasthead, FieldTitle } from '../components/FieldDocument';
 import {
   RodentInspectionEvidencePhotos,
@@ -135,19 +135,9 @@ function fmtTime(value) {
   return date.toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
 }
 
-// "10.000" -> "10", "0.49" -> "0.49"; units come through as snake_case
-// ("fl_oz") from the application record.
-function fmtAmount(value) {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return String(value || '').trim();
-  return String(parseFloat(num.toFixed(3)));
-}
-
 // The rate cell: it says what the rate is per when the record says.
 function rateLabel(app) {
-  if (!(app.rate && app.rateUnit)) return '—';
-  const amount = fmtAmount(app.rate);
-  return rateWithBasis(app, amount) || `${amount} ${fmtUnit(app.rateUnit)}`;
+  return formatApplicationRate(app) || '—';
 }
 
 // A photo card as tall as its photo. The old card was a fixed 190px box,
@@ -158,10 +148,6 @@ const PHOTO_FIT_STYLE = {
   display: 'block', width: '100%', height: 'auto', maxHeight: 190, objectFit: 'contain',
   background: '#F7F8F9', borderRadius: 10, border: `1px solid ${HAIR}`,
 };
-
-function fmtUnit(unit) {
-  return String(unit || '').replace(/_/g, ' ').trim();
-}
 
 // Mirrors the web report's coverageReasonText so a skipped area reads the
 // same way in the printed record as it does online.

@@ -1255,9 +1255,10 @@ function resolveRodentUsageServiceType({
   return null;
 }
 
-function normalizeDefaultUsageUnit(usageUnit, inventoryUnit) {
+function normalizeDefaultUsageUnit(usageUnit, inventoryUnit, unitWeightOz) {
   const base = baseQuantityUnit(usageUnit);
-  if (String(inventoryUnit || '').trim().toLowerCase() === 'each' && COUNT_UNIT_RE.test(String(base || '').trim())) {
+  const hasWeight = unitWeightOz != null && Number(unitWeightOz) > 0;
+  if ((String(inventoryUnit || '').trim().toLowerCase() === 'each' || hasWeight) && COUNT_UNIT_RE.test(String(base || '').trim())) {
     return 'each';
   }
   return base;
@@ -1270,15 +1271,16 @@ async function calcDefaultRodentUsageCost(db, options = {}) {
     const rows = await db('service_product_usage as spu')
       .join('products_catalog as pc', 'pc.id', 'spu.product_id')
       .where('spu.service_type', usageServiceType)
-      .select('spu.product_id', 'spu.usage_amount', 'spu.usage_unit', 'pc.name', 'pc.inventory_unit', 'pc.unit_size_oz', 'pc.cost_unit', 'pc.cost_per_unit', 'pc.best_price');
+      .select('spu.product_id', 'spu.usage_amount', 'spu.usage_unit', 'pc.name', 'pc.inventory_unit', 'pc.unit_size_oz', 'pc.unit_weight_oz', 'pc.cost_unit', 'pc.cost_per_unit', 'pc.best_price');
     let total = 0;
     const breakdown = [];
     for (const row of Array.isArray(rows) ? rows : []) {
       const amount = Number(row.usage_amount) || 0;
       if (!(amount > 0) || !row.product_id) continue;
       const inventoryUnit = row.inventory_unit || row.usage_unit;
-      const amountUnit = normalizeDefaultUsageUnit(row.usage_unit, inventoryUnit);
-      const deductedAmount = convertInventoryQuantity(amount, amountUnit, inventoryUnit);
+      const amountUnit = normalizeDefaultUsageUnit(row.usage_unit, inventoryUnit, row.unit_weight_oz);
+      const unitWeightOpt = row.unit_weight_oz != null ? { unitWeightOz: row.unit_weight_oz } : undefined;
+      const deductedAmount = convertInventoryQuantity(amount, amountUnit, inventoryUnit, unitWeightOpt);
       const { unitCost, costUsed } = calculateInventoryCost({
         product: row,
         deductedAmount,
@@ -1477,9 +1479,10 @@ async function calcLedgerFallbackCost(db, serviceRecordId, structuredNotes, cost
       // 2026-09-30 ruling), so vendor_pricing is not read again here. A product
       // with no catalog price, or an amount no rule can convert, stays uncosted
       // rather than fabricated.
+      const unitWeightOpt = prod?.unit_weight_oz != null ? { unitWeightOz: prod.unit_weight_oz } : undefined;
       const { unitCost, costUsed } = calculateInventoryCost({
         product: prod,
-        deductedAmount: convertInventoryQuantity(qty, amountUnit, inventoryUnit),
+        deductedAmount: convertInventoryQuantity(qty, amountUnit, inventoryUnit, unitWeightOpt),
         inventoryUnit,
         amount: qty,
         amountUnit,
@@ -2058,5 +2061,6 @@ module.exports = {
   _internals: {
     loadLinkedInvoiceTotal,
     loadVisitProductsCost,
+    calcDefaultRodentUsageCost,
   },
 };
