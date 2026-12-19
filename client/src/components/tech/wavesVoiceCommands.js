@@ -50,9 +50,12 @@ export function matchSpokenVoiceCommand(transcript) {
   return null;
 }
 
+let pendingCloseStop = false;
+
 export function dispatchVoiceCommand(rawCommand, source = 'ui') {
   const command = normalizeVoiceCommand(rawCommand);
   if (!command || typeof window === 'undefined') return null;
+  if (command === 'close_stop') pendingCloseStop = true;
   window.dispatchEvent(new CustomEvent(WAVES_VOICE_EVENT, { detail: { command, source } }));
   return command;
 }
@@ -72,7 +75,10 @@ export function useGlassesVoiceCommands(onCommand) {
 
 export function useCloseStopVoiceCommand(onCloseStop) {
   useEffect(() => {
-    const onVoice = (ev) => { if (ev?.detail?.command === 'close_stop') onCloseStop(); };
+    if (pendingCloseStop) { pendingCloseStop = false; onCloseStop(); }
+    const onVoice = (ev) => {
+      if (ev?.detail?.command === 'close_stop') { pendingCloseStop = false; onCloseStop(); }
+    };
     window.addEventListener(WAVES_VOICE_EVENT, onVoice);
     return () => window.removeEventListener(WAVES_VOICE_EVENT, onVoice);
   }, [onCloseStop]);

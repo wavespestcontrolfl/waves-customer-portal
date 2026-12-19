@@ -111,7 +111,7 @@ function InstantAnswerChips({ kinds, busy, onOpen, onVoiceCommand }) {
 
 function estimateSpeechMs(text) {
   const words = String(text || '').trim().split(/\s+/).filter(Boolean).length;
-  return Math.min(30000, Math.max(2500, words * 450 + 800));
+  return Math.min(180000, Math.max(15000, words * 900 + 10000));
 }
 
 function speakNativeAnswer({ text, token, speechTokenRef, speakingRef, nativeCleanupRef, setSpeaking, setCard }) {
