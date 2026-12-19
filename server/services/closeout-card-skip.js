@@ -860,7 +860,6 @@ module.exports = {
   getPersistedCheckoutSendStateForVisit,
   hasPersistedCheckoutSendSkipForVisit,
   refuseCloseoutSkipBeforeClaim,
-  refuseIfActiveCardHoldForSkip: refuseCloseoutSkipBeforeClaim,
   validateCloseoutSkipInput,
   closeoutSkipNoteFragment,
   logCloseoutCardChargeSkipped,
