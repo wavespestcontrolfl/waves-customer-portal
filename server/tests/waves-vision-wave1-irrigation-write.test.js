@@ -436,4 +436,52 @@ describe('update_customer_irrigation (Waves Vision Wave 1)', () => {
     expect(noPin.failed).toBe(true);
     expect(noPin.code).toBe('preview_required');
   });
+
+  test('round-trips comma and period labels cleanly on partial edits, rejects paren labels, and reconciles saved zone entries on replace_zones zone-count updates', async () => {
+    // Reject parentheses in zone labels so serialization grammar stays unambiguous.
+    const badParen = await executeLawnIrrigationWriteTool('update_customer_irrigation', {
+      customer_id: CUST_ID,
+      zone_minutes: [{ zone: 1, minutes: 15, label: 'Front (oak)' }],
+    }, { isAdmin: true });
+    expect(badParen.code).toBe('invalid_irrigation_input');
+    expect(badParen.error).toMatch(/parentheses/i);
+
+    // Save labels containing commas and ". ", then perform a partial Zone 2 edit -> Zone 1 label must survive!
+    mockState.property_preferences.push({
+      customer_id: CUST_ID,
+      irrigation_system: true,
+      irrigation_zones: 2,
+      irrigation_schedule_notes: 'Zone 1 (Front, side. West): 15 min, Zone 2 (Back, pool): 10 min. Skip when windy',
+    });
+    const partial = await executeLawnIrrigationWriteTool('update_customer_irrigation', {
+      customer_id: CUST_ID,
+      zone_minutes: [{ zone: 2, minutes: 12 }],
+    }, { isAdmin: true });
+    expect(partial.preview).toBe(true);
+    expect(partial.would_update.irrigation_schedule_notes).toBe(
+      'Zone 1 (Front, side. West): 15 min, Zone 2 (Back, pool): 12 min. Skip when windy',
+    );
+
+    // Reducing zones with replace_zones: true and NO replacement schedule must refuse instead of leaving orphan Zone 2.
+    const orphan = await executeLawnIrrigationWriteTool('update_customer_irrigation', {
+      customer_id: CUST_ID,
+      zones: 1,
+      replace_zones: true,
+    }, { isAdmin: true });
+    expect(orphan.code).toBe('invalid_irrigation_input');
+    expect(orphan.error).toMatch(/reconciled/i);
+
+    // Passing zones: 1 + run_minutes: 15 + replace_zones: true even when all saved zones were 15 min clears old per-zone notes while keeping remainder.
+    mockState.property_preferences[0].irrigation_schedule_notes = 'Zone 1: 15 min, Zone 2: 15 min. Skip when windy';
+    const uniformReplace = await executeLawnIrrigationWriteTool('update_customer_irrigation', {
+      customer_id: CUST_ID,
+      zones: 1,
+      run_minutes: 15,
+      replace_zones: true,
+    }, { isAdmin: true });
+    expect(uniformReplace.preview).toBe(true);
+    expect(uniformReplace.would_update.irrigation_zones).toBe(1);
+    expect(uniformReplace.would_update.irrigation_run_minutes).toBe(15);
+    expect(uniformReplace.would_update.irrigation_schedule_notes).toBe('Skip when windy');
+  });
 });

@@ -14,7 +14,9 @@ const DAY_TO_CANONICAL = Object.freeze({
   thu: 'Thu', thursday: 'Thu', fri: 'Fri', friday: 'Fri', sat: 'Sat', saturday: 'Sat', sun: 'Sun', sunday: 'Sun',
 });
 const SYSTEM_TYPES = new Set(['spray', 'drip', 'rotor']);
-const CANONICAL_ZONE_RE = /^Zone\s+(\d{1,2})(?:\s*\(([^)]{1,60})\))?\s*:\s*(\d{1,3})\s*min$/i;
+const ZONE_TOKEN_Y = /Zone\s+(\d{1,2})(?:\s*\(([^()]{1,60})\))?\s*:\s*(\d{1,3})\s*min/yi;
+const ZONE_SEP_Y = /,\s*/y;
+const ZONE_TAIL_Y = /\.\s+/y;
 const FREE_TEXT_ZONE_RE = /\bzones?\s*\d/i;
 
 const LAWN_IRRIGATION_WRITE_TOOLS = [{
@@ -70,17 +72,24 @@ function parseJsonArray(val) {
 function parseExistingZoneNotes(notes) {
   const text = String(notes || '').trim();
   if (!text) return { map: new Map(), remainder: '', ambiguous: false };
-  const dotIdx = text.indexOf('. ');
-  const head = dotIdx >= 0 ? text.slice(0, dotIdx).trim() : text;
-  const tail = dotIdx >= 0 ? text.slice(dotIdx + 2).trim() : '';
   const map = new Map();
-  let canonical = true;
-  for (const seg of head.split(/\s*,\s*/)) {
-    const m = CANONICAL_ZONE_RE.exec(seg);
-    if (!m || map.has(Number(m[1]))) { canonical = false; break; }
+  let pos = 0;
+  while (pos < text.length) {
+    ZONE_TOKEN_Y.lastIndex = pos;
+    const m = ZONE_TOKEN_Y.exec(text);
+    if (!m || map.has(Number(m[1]))) return { map: new Map(), remainder: text, ambiguous: FREE_TEXT_ZONE_RE.test(text) };
     map.set(Number(m[1]), { zone: Number(m[1]), minutes: Number(m[3]), label: cleanStr(m[2], 60) });
+    pos = ZONE_TOKEN_Y.lastIndex;
+    if (pos === text.length) return { map, remainder: '', ambiguous: false };
+    ZONE_SEP_Y.lastIndex = pos;
+    if (ZONE_SEP_Y.exec(text)) { pos = ZONE_SEP_Y.lastIndex; continue; }
+    ZONE_TAIL_Y.lastIndex = pos;
+    if (ZONE_TAIL_Y.exec(text)) {
+      const tail = text.slice(ZONE_TAIL_Y.lastIndex).trim();
+      return { map, remainder: tail, ambiguous: FREE_TEXT_ZONE_RE.test(tail) };
+    }
+    return { map: new Map(), remainder: text, ambiguous: FREE_TEXT_ZONE_RE.test(text) };
   }
-  if (canonical && map.size > 0) return { map, remainder: tail, ambiguous: FREE_TEXT_ZONE_RE.test(tail) };
   return { map: new Map(), remainder: text, ambiguous: FREE_TEXT_ZONE_RE.test(text) };
 }
 
@@ -102,18 +111,22 @@ function resolveRemainderNotes(input, existing) {
   return { text: existing.ambiguous ? '' : existing.remainder };
 }
 
+const inRangeInt = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+
 function normalizeZoneMinutes(rawZones) {
   if (!Array.isArray(rawZones) || !rawZones.length) return { error: 'zone_minutes must contain at least one zone.' };
   const seen = new Set();
   const entries = [];
   for (const item of rawZones) {
-    const zone = Number(item && item.zone);
-    const minutes = Number(item && item.minutes);
-    if (!Number.isInteger(zone) || zone < 1 || zone > 32) return { error: 'Each zone must be an integer between 1 and 32.' };
-    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 240) return { error: 'Each zone minutes value must be an integer between 1 and 240.' };
+    const rec = item || {};
+    const zone = Number(rec.zone);
+    const minutes = Number(rec.minutes);
+    if (!inRangeInt(zone, 1, 32)) return { error: 'Each zone must be an integer between 1 and 32.' };
+    if (!inRangeInt(minutes, 1, 240)) return { error: 'Each zone minutes value must be an integer between 1 and 240.' };
     if (seen.has(zone)) return { error: `Zone ${zone} is listed more than once.` };
     seen.add(zone);
-    const label = item && Object.prototype.hasOwnProperty.call(item, 'label') ? cleanStr(item.label, 60) : undefined;
+    const label = Object.prototype.hasOwnProperty.call(rec, 'label') ? cleanStr(rec.label, 60) : undefined;
+    if (label && /[()]/.test(label)) return { error: 'Zone labels cannot contain parentheses.' };
     entries.push({ zone, minutes, label });
   }
   return { entries };
@@ -142,9 +155,10 @@ function clearInheritedZoneNotes(input, current, own, updates) {
 
 function resolveUniformConflict(input, existing, existingEntries, updates) {
   if (input.run_minutes == null) return { handled: false };
+  const hasSaved = existing.ambiguous || existingEntries.length > 0;
   const conflicts = existing.ambiguous || existingEntries.some((e) => e.minutes !== Number(input.run_minutes));
-  if (!conflicts) return { handled: false };
-  if (input.replace_zones !== true) {
+  if (!conflicts && !(input.replace_zones === true && hasSaved)) return { handled: false };
+  if (conflicts && input.replace_zones !== true) {
     return { handled: true, error: 'Existing per-zone schedule contradicts uniform run_minutes. Pass replace_zones: true to replace saved zone entries, or update zone_minutes.' };
   }
   const rem = resolveRemainderNotes(input, existing);
@@ -153,7 +167,11 @@ function resolveUniformConflict(input, existing, existingEntries, updates) {
   return { handled: true, error: null };
 }
 
-function checkZoneCountVsSaved(input, existingEntries) {
+function checkZoneCountVsSaved(input, existing, existingEntries) {
+  const hasSaved = existingEntries.length > 0 || existing.ambiguous;
+  if (input.replace_zones === true && input.run_minutes == null && input.schedule_notes === undefined && hasSaved) {
+    return 'Pass zone_minutes, uniform run_minutes, or schedule_notes with replace_zones: true so saved per-zone entries are reconciled.';
+  }
   if (input.zones === undefined || !existingEntries.length) return null;
   const n = Number(input.zones);
   const maxSaved = Math.max(...existingEntries.map((e) => e.zone));
@@ -187,7 +205,7 @@ function applyStandaloneNotes(input, existing, existingEntries, updates, parts) 
 function applyNotesAndUniformCheck(input, current, own, updates, parts) {
   const existing = parseExistingZoneNotes(own ? own.irrigation_schedule_notes : '');
   const existingEntries = [...existing.map.values()];
-  const guardErr = checkMovedHomeSchedule(input, own, existing, existingEntries) || checkZoneCountVsSaved(input, existingEntries);
+  const guardErr = checkMovedHomeSchedule(input, own, existing, existingEntries) || checkZoneCountVsSaved(input, existing, existingEntries);
   if (guardErr) return guardErr;
   const conflict = resolveUniformConflict(input, existing, existingEntries, updates);
   if (conflict.handled) return conflict.error;
