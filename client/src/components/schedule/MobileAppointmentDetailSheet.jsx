@@ -28,6 +28,7 @@ import { confirmCardHoldFeeChoice } from '../../lib/cardHoldCancel';
 import CancelFeeNotice from './CancelFeeNotice';
 import SkipVisitOption from './SkipVisitOption';
 import VisitHoldControls, { OnHoldChip } from './VisitHoldControls';
+import ArrivalAlertHeader, { CustomerCallAction } from './ArrivalAlertHeader';
 import { OnSiteContactSection } from './OnSiteContactRow';
 import MobileCustomerDetailSheet from './MobileCustomerDetailSheet';
 import RainOutSheet from './RainOutSheet';
@@ -223,6 +224,10 @@ export default function MobileAppointmentDetailSheet({
   onHoldChanged,
   // The phone stop menu's Cancel row (owner 2026-12-03): open on this visit's cancel panel; a person still confirms.
   openCancelPanel,
+  // Actionable arrival-alert header + Waves press-1 call bridge + stored-group hold guard (owner 2026-12-19).
+  arrivalAlert = null,
+  callAction = null,
+  isStoredVisitGroup = false,
 }) {
   const [note, setNote] = useState(service?.notes || '');
   const [showOutcome, setShowOutcome] = useState(false);
@@ -693,6 +698,7 @@ export default function MobileAppointmentDetailSheet({
         className="px-4 pt-4 mx-auto"
         style={{ maxWidth: 560, paddingBottom: 'calc(40px + env(safe-area-inset-bottom, 0px))' }}
       >
+        <ArrivalAlertHeader arrivalAlert={arrivalAlert} />
         {canCompleteService && (
           <button
             type="button"
@@ -838,6 +844,7 @@ export default function MobileAppointmentDetailSheet({
                 onMessage?.({ ...service, notes: note });
               })}
             />
+            {!arrivalAlert && <CustomerCallAction callAction={callAction} />}
             {(() => {
               const state = cardLinkNotice || describeCardRequestState(cardRequestInfo);
               const showSend = adminActions && !cardLinkNotice && canSendCardRequest(cardRequestInfo);
@@ -1231,6 +1238,7 @@ export default function MobileAppointmentDetailSheet({
             service={service}
             enabled={visitHold}
             adminActions={adminActions}
+            isStoredVisitGroup={isStoredVisitGroup}
             onChanged={async (svc) => {
               if (noteDirty) await saveNote();
               onHoldChanged?.(svc);

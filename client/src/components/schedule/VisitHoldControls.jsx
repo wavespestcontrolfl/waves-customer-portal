@@ -34,14 +34,14 @@ export function OnHoldChip({ service }) {
   );
 }
 
-export default function VisitHoldControls({ service, enabled = false, adminActions = false, onChanged }) {
+export default function VisitHoldControls({ service, enabled = false, adminActions = false, isStoredVisitGroup = false, onChanged }) {
   const [confirming, setConfirming] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   if (!enabled || !service?.id) return null;
   const held = !!service.heldAt;
-  const holdable = HOLDABLE.includes(String(service.status || '').toLowerCase());
+  const holdable = !isStoredVisitGroup && HOLDABLE.includes(String(service.status || '').toLowerCase());
 
   const run = async (path, body) => {
     setBusy(true);

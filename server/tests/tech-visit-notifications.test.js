@@ -362,7 +362,7 @@ describe('notifyTechVisitChange', () => {
       promisedWindow: { start_at: '2026-09-10T13:00:00.000Z', end_at: '2026-09-10T15:00:00.000Z' },
       pushTitle: 'Arrival window ending soon',
       pushBody: 'Stale Name · Pest Control · Thu Sep 10, 9–11 AM',
-      url: '/admin/today?visit=row%3Avisit-1',
+      url: '/admin/today?alertVisit=visit-1',
       cardId: null,
     };
     await notices.pushTrackingNotice(tracking);
@@ -370,7 +370,7 @@ describe('notifyTechVisitChange', () => {
     expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({
       title: 'Arrival window ending soon',
       body: 'Ana Ruiz · Pest Control · Thu Sep 10, 9–11 AM',
-      url: '/admin/today?visit=row%3Avisit-1',
+      url: '/admin/today?alertVisit=visit-1',
       tag: 'visit-visit-1',
     }));
     // Unverified device (no matching staff app iOS subscription) gets body stripped to ''.
@@ -381,7 +381,7 @@ describe('notifyTechVisitChange', () => {
       expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({
         title: 'Arrival window ending soon',
         body: '',
-        url: '/admin/today?visit=row%3Avisit-1',
+        url: '/admin/today?alertVisit=visit-1',
       }));
     } finally {
       mockStaffAppRows = null;
@@ -632,7 +632,7 @@ describe('notifyTechVisitChange', () => {
   });
 
   test('a tracking push re-runs the detector\'s check at the provider boundary, stands down for a newer card, and fails CLOSED on recheck errors', async () => {
-    const tracking = { technicianId: 'tech-1', visitId: 'visit-1', pushTitle: 'Arrival window ending soon', url: '/admin/today?visit=row%3Avisit-1', cardId: 'card-t' };
+    const tracking = { technicianId: 'tech-1', visitId: 'visit-1', pushTitle: 'Arrival window ending soon', url: '/admin/today?alertVisit=visit-1', cardId: 'card-t' };
     // Current: detector says still overdue, no newer card → sent.
     const checkCurrent = jest.fn(async () => true);
     await notices.pushTrackingNotice(tracking, { checkCurrent });
@@ -1934,9 +1934,9 @@ describe('recordTrackingNotice (dedupe_key revival for an auto-superseded row)',
       },
     };
     const stage2 = await recordTrackingNotice(mocks.trx, fullArgs);
-    expect(stage2.pushTitle).toBe('A visit needs an arrival check');
+    expect(stage2.pushTitle).toBe('Arrival window passed');
     expect(stage2.pushTitle).not.toMatch(/Jordan|Example/);
-    expect(stage2.url).toBe('/admin/today?visit=row%3Avisit-1');
+    expect(stage2.url).toBe('/admin/today?alertVisit=visit-1');
     expect(stage2.url).not.toMatch(/Jordan|Example/);
     expect(stage2.pushBody).toBe('Jordan Example · Quarterly Pest Control · Thu Sep 10, 9–11 AM');
     expect(stage2.stage).toBe(2);

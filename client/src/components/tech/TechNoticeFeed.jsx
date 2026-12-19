@@ -154,7 +154,7 @@ async function apiGet(path) {
   return res.ok ? res.json() : Promise.reject(new Error(`${res.status}`));
 }
 
-export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = null, onReplySending = null, resolveTrackingActions }) {
+export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = null, onReplySending = null, resolveTrackingActions, onTrackingNoticesChange = null }) {
   const elsewhere = placement === 'elsewhere';
   const [active, setActive] = useState([]);
   const seenIds = useRef(new Set());
@@ -349,10 +349,19 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
   // "Got it" on a visit card: optimistic, but a dismiss the network lost
   // must not hide the card for the rest of the session — the server still
   // lists it, so forgetting the id lets the next poll bring it back.
-  function dismissVisitCard(id) {
+  const dismissVisitCard = useCallback((id) => {
     setActive((prev) => prev.filter((n) => n.id !== id));
     apiPost(`/api/tech/notifications/${id}/dismiss`).catch(() => { seenIds.current.delete(id); });
-  }
+  }, []);
+
+  // Share active arrival-tracking notices with Today's pop-over Action Sheet (single poller, no duplicate fetch).
+  useEffect(() => {
+    if (!onTrackingNoticesChange) return;
+    onTrackingNoticesChange({
+      notices: active.filter((n) => TRACKING_TYPES.has(n.type)),
+      dismiss: dismissVisitCard,
+    });
+  }, [active, dismissVisitCard, onTrackingNoticesChange]);
 
   // Only types with a card render (and wait to be seen); the rest ride the timer above.
   const shownCards = cards.filter((n) => TIMED_RENDERED_TYPES.has(n.type) || KEPT_TYPES.has(n.type));

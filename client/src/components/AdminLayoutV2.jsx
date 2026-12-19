@@ -273,6 +273,56 @@ function staffSmsSession(sessionReady, user) {
   return { isAdmin, markReadOnOpen: isAdmin, userId: sessionReady ? (user?.id ?? null) : null };
 }
 
+function isDictationRecordingActive() {
+  return typeof document !== "undefined" && Boolean(document.querySelector('[data-testid="dictation-recording-status"]'));
+}
+
+// Keep any active `?visit=` stop mounted underneath when an arrival alert opens its pop-over sheet on /admin/today.
+function mergeAlertTapPath(currentLoc, tappedPath) {
+  try {
+    const target = new URL(tappedPath, window.location.origin);
+    if (currentLoc.pathname === "/admin/today" && target.pathname === "/admin/today" && target.searchParams.has("alertVisit")) {
+      const merged = new URLSearchParams(currentLoc.search);
+      merged.set("alertVisit", target.searchParams.get("alertVisit"));
+      return `/admin/today?${merged.toString()}`;
+    }
+  } catch {}
+  return tappedPath;
+}
+
+function PendingAlertBanner({ path, onOpen, onDismiss }) {
+  if (!path) return null;
+  const isArrival = String(path).includes("alertVisit=");
+  return (
+    <div
+      role="status"
+      data-testid="pending-arrival-alert-banner"
+      className="mx-3 mt-2 mb-2 rounded-sm border border-hairline border-solid flex items-center justify-between gap-2 flex-wrap"
+      style={{ padding: "8px 12px", background: "#FFFBEB", borderColor: "#FCD34D", fontSize: 14, color: "#92400E" }}
+    >
+      <span className="font-medium">{isArrival ? "Arrival alert waiting — open when ready" : "Notification waiting — open when ready"}</span>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onOpen}
+          className="rounded-sm border-0 bg-[#065A8C] text-white font-bold u-focus-ring"
+          style={{ minHeight: 36, padding: "4px 12px", fontSize: 14 }}
+        >
+          Open
+        </button>
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-medium u-focus-ring"
+          style={{ minHeight: 36, padding: "4px 10px", fontSize: 14 }}
+        >
+          Dismiss
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function AdminLayoutV2() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -348,12 +398,24 @@ export default function AdminLayoutV2() {
     };
   }, [sessionReady, user?.role]);
 
+  const [pendingAlertPath, setPendingAlertPath] = useState(null);
+  useEffect(() => {
+    if (!sessionReady) setPendingAlertPath(null);
+  }, [sessionReady]);
+
   // Waves Admin: a tapped alert opens its page through the router, so the
-  // unsaved-changes prompt and the field visit lock still apply.
+  // unsaved-changes prompt and the field visit lock still apply. If the staff
+  // member is mid-closeout or dictating, hold 1 pending banner instead of
+  // dropping the tap or unmounting active work.
   useEffect(() => onInAppAlertTap((path) => {
-    if (fieldBusy || !confirmLeaveIfGuarded()) return;
-    navigate(path);
-  }), [navigate, fieldBusy]);
+    if (fieldBusy || isDictationRecordingActive()) {
+      setPendingAlertPath(path);
+      return;
+    }
+    if (!confirmLeaveIfGuarded()) return;
+    setPendingAlertPath(null);
+    navigate(mergeAlertTapPath(location, path));
+  }), [navigate, fieldBusy, location]);
 
   // Role scoping on deep links: the sidebar/More page hide adminOnly
   // destinations from non-admin roles, but a typed URL bypasses nav.
@@ -398,6 +460,7 @@ export default function AdminLayoutV2() {
     // own guardLink/guardHistory nor any other page's in-app draft guard.
     // Ask the shared registry (client/src/lib/navigation-guard.js) first.
     if (!confirmLeaveIfGuarded()) return;
+    setPendingAlertPath(null);
     // Server logout (clears HttpOnly MFA device cookie + disconnects live
     // sockets), browser Web Push unsubscribe, and iOS push release all need
     // the bearer token BEFORE localStorage is cleared.
@@ -558,7 +621,19 @@ export default function AdminLayoutV2() {
         ref={mainRef}
       >
         {canRenderRoute ? (
-          <WorkspaceOutlet isMobile={isMobile} user={user} unreadConversations={unreadConversations} needsReplyConversations={needsReply} phoneTitle={phoneTitle} />
+          <>
+            <PendingAlertBanner
+              path={pendingAlertPath}
+              onOpen={() => {
+                if (fieldBusy || isDictationRecordingActive() || !confirmLeaveIfGuarded()) return;
+                const next = mergeAlertTapPath(location, pendingAlertPath);
+                setPendingAlertPath(null);
+                navigate(next);
+              }}
+              onDismiss={() => setPendingAlertPath(null)}
+            />
+            <WorkspaceOutlet isMobile={isMobile} user={user} unreadConversations={unreadConversations} needsReplyConversations={needsReply} phoneTitle={phoneTitle} />
+          </>
         ) : (
           <WorkspaceStatus status={authStatus} transition={transition} />
         )}

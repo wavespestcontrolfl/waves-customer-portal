@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { etDateString } from '../../lib/timezone';
@@ -52,6 +52,8 @@ function todayIsoAt9ET(today) {
 let scheduleServices;
 let notifications;
 let rainOutOptionsResponse;
+let techLineResponse;
+let scheduleVisitHold;
 let fetchMock;
 
 function mount(initialEntry = '/admin/today', techRole = 'technician') {
@@ -117,11 +119,14 @@ beforeEach(() => {
       { kind: 'same_day', date: today, window: { start: '13:00', end: '15:00' }, label: 'Later today', display: 'Today, 1:00 PM-3:00 PM' },
     ],
   };
+  techLineResponse = { line: { number: '+19415550100', formatted: '(941) 555-0100', label: 'Waves Tech Line' }, canCall: true };
+  scheduleVisitHold = true;
   fetchMock = vi.fn(async (url) => {
     const path = String(url);
-    if (path.includes('/admin/schedule?')) return { ok: true, status: 200, json: async () => ({ services: scheduleServices }) };
+    if (path.includes('/admin/schedule?')) return { ok: true, status: 200, json: async () => ({ services: scheduleServices, visitHold: scheduleVisitHold }) };
     if (path.includes('/tech/notifications')) return { ok: true, status: 200, json: async () => ({ notifications }) };
-    if (path.includes('/tech/line')) return { ok: true, status: 200, json: async () => ({ line: null }) };
+    if (path.includes('/tech/line/call')) return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    if (path.includes('/tech/line')) return { ok: true, status: 200, json: async () => techLineResponse };
     if (path.includes('/rain-out-options')) return { ok: true, status: 200, json: async () => rainOutOptionsResponse };
     return { ok: true, status: 200, json: async () => ({}) };
   });
@@ -174,5 +179,83 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     mount('/admin/today?visit=row%3Ano-such-stop', 'technician');
     await waitFor(() => expect(screen.getByText('Visit unavailable')).toBeInTheDocument());
     expect(screen.getByText(/no longer on your assigned route/i)).toBeInTheDocument();
+  });
+
+  it('opens pop-over Actionable Arrival Sheet over an active stop with zero auto-sends, Waves press-1 Call confirm, Hold, and blocks Cancel for technicians', async () => {
+    const today = etDateString();
+    const start9 = todayIsoAt9ET(today);
+    const end11 = new Date(Date.parse(start9) + 120 * 60000).toISOString();
+    scheduleServices = [
+      { id: 'svc-active', technicianId: 'tech-fixture', customerId: 'cust-a', customerName: 'Active Stop', address: '10 Oak St', serviceType: 'Pest Control', scheduledDate: today, status: 'on_site', windowStart: '08:00:00', windowEnd: '10:00:00' },
+      { id: 'svc-1', technicianId: 'tech-fixture', customerId: 'cust-1', customerName: 'Jordan Example', customerFirstName: 'Jordan', customerPhone: '+19415550199', address: '100 Example Lane', serviceType: 'Quarterly Pest Control', scheduledDate: today, status: 'confirmed', windowStart: '09:00:00', windowEnd: '11:00:00' },
+    ];
+    notifications[0].payload = { ...notifications[0].payload, stage: 2, visit_id: 'svc-1', promised_window: { start_at: start9, end_at: end11 } };
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    mount('/admin/today?visit=row%3Asvc-active&alertVisit=svc-1', 'technician');
+    const header = await screen.findByTestId('arrival-alert-sheet-header');
+    expect(header).toHaveTextContent('Arrival window passed');
+    // Underlying active stop stays mounted behind the pop-over sheet.
+    expect(screen.getByText('Property brief for svc-active')).toBeInTheDocument();
+    // Guard: opening the alert sends zero customer texts, calls, moves, or cancels.
+    const mutatingCalls = fetchMock.mock.calls.filter(([u, init]) => init?.method && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(init.method) && !String(u).includes('/notifications/'));
+    expect(mutatingCalls).toHaveLength(0);
+    // Guard: technicians NEVER see Cancel appointment; Hold IS visible on single stops.
+    expect(screen.queryByRole('button', { name: /Cancel appointment/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Customer will call - put on hold/i })).toBeInTheDocument();
+
+    // Call uses Waves press-1 bridge after explicit confirm (never personal tel:).
+    fireEvent.click(screen.getByTestId('arrival-alert-call-btn'));
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('Jordan Example'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/tech/line/call'), expect.objectContaining({ method: 'POST', body: JSON.stringify({ scheduledServiceId: 'svc-1' }) })));
+    expect(await screen.findByText(/Ringing your phone — press 1 to connect/i)).toBeInTheDocument();
+    confirmSpy.mockRestore();
+  });
+
+  it('allows admin Cancel only behind the 2nd-tap Manage section (never top row) and hides Call when no Waves line is assigned', async () => {
+    techLineResponse = { line: null, canCall: false };
+    mount('/admin/today?alertVisit=svc-1', 'admin');
+    const primary = await screen.findByTestId('arrival-alert-primary-actions');
+    // Cancel is NOT in the top primary row (fat-finger protection) and Call is hidden with no Waves line.
+    expect(primary).not.toHaveTextContent(/Cancel/i);
+    expect(screen.queryByTestId('arrival-alert-call-btn')).not.toBeInTheDocument();
+    expect(document.querySelector('a[href^="tel:"]')).toBeNull();
+    // Admin Cancel is available below in the Manage section.
+    expect(screen.getByRole('button', { name: 'Cancel appointment' })).toBeInTheDocument();
+  });
+
+  it('targets the exact service on a stored grouped stop and hides Hold on stored visit groups', async () => {
+    const today = etDateString();
+    const start9 = todayIsoAt9ET(today);
+    const end11 = new Date(Date.parse(start9) + 120 * 60000).toISOString();
+    scheduleServices = [
+      { id: 'grp-a', visit: { id: 'vg-99' }, technicianId: 'tech-fixture', customerId: 'cust-1', customerName: 'Jordan Example', address: '100 Example Lane', serviceType: 'Pest Control', scheduledDate: today, status: 'confirmed', windowStart: '09:00:00', windowEnd: '11:00:00' },
+      { id: 'grp-b', visit: { id: 'vg-99' }, technicianId: 'tech-fixture', customerId: 'cust-1', customerName: 'Jordan Example', address: '100 Example Lane', serviceType: 'Lawn Care', scheduledDate: today, status: 'confirmed', windowStart: '09:00:00', windowEnd: '11:00:00' },
+    ];
+    notifications[0].payload = { stage: 1, visit_id: 'grp-b', customer_name: 'Example', service_type: 'Lawn Care', when: 'Today, 9–11 AM', promised_window: { start_at: start9, end_at: end11 } };
+
+    mount('/admin/today?alertVisit=grp-b', 'technician');
+    const header = await screen.findByTestId('arrival-alert-sheet-header');
+    expect(header).toHaveTextContent('Lawn Care');
+    // Stored visit group cannot be held individually: Hold control stays hidden.
+    expect(screen.queryByRole('button', { name: /Customer will call - put on hold/i })).not.toBeInTheDocument();
+    // Quick Move targets grp-b (Lawn Care), NOT grp-a (Pest Control).
+    fireEvent.click(within(screen.getByTestId('arrival-alert-primary-actions')).getByRole('button', { name: 'Quick Move' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/grp-b/rain-out-options'), expect.anything()));
+  });
+
+  it('shows read-only stale status for completed stops and a clean MissingAlertVisitSheet for off-day stops', async () => {
+    scheduleServices[0].status = 'completed';
+    mount('/admin/today?alertVisit=svc-1', 'technician');
+    const stale = await screen.findByTestId('arrival-alert-stale');
+    expect(stale).toHaveTextContent(/already completed/i);
+    expect(screen.queryByTestId('arrival-alert-primary-actions')).not.toBeInTheDocument();
+
+    cleanup();
+    mount('/admin/today?alertVisit=missing-id', 'admin');
+    const missing = await screen.findByTestId('arrival-alert-missing-sheet');
+    expect(missing).toHaveTextContent(/no longer on today/i);
+    expect(screen.getByRole('button', { name: 'Back to Today' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open Dispatch' })).toBeInTheDocument();
   });
 });

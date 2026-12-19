@@ -314,12 +314,28 @@ function serviceIsHeld(s) {
   return Boolean(s?.heldAt || s?.held_at || s?.streetLevelHold || s?.customerPickBy || s?.customer_pick_by);
 }
 
-function findStopMember(stops, visitId) {
+export function findStopMember(stops, visitId) {
+  const id = String(visitId || '');
+  if (!id || !Array.isArray(stops)) return null;
   for (const stop of stops) {
-    const service = stop.services.find((s) => String(s.id) === visitId);
+    const service = stop.services.find((s) => String(s.id) === id);
     if (service) return { stop, service };
   }
   return null;
+}
+
+export function resolveSelectedService(stop, selectedVisitKey) {
+  if (!stop) return null;
+  if (selectedVisitKey && selectedVisitKey.startsWith('row:')) {
+    const id = selectedVisitKey.slice(4);
+    const exact = stop.services.find((s) => String(s.id) === id);
+    if (exact) return exact;
+  }
+  return stop.primary;
+}
+
+export function isStoredVisitGroupStop(stop) {
+  return Boolean(stop && !stop.isDrivewayGroup && stop.services.length > 1);
 }
 
 function trackingServiceEligible(stop, service, promised) {
@@ -353,4 +369,71 @@ export function resolveTrackingStop(notice, { stops, todayET, routeLive = true, 
   const found = findStopMember(stops, target.visitId);
   if (!found || !trackingServiceEligible(found.stop, found.service, target.promised)) return null;
   return { ...found, canEnRoute: canMarkEnRoute(found.stop, found.service) };
+}
+
+function noticeRank(notice) {
+  return Number(notice?.payload?.stage) === 2 ? 2 : 1;
+}
+
+export function findTrackingNoticeForVisit(notices, visitId) {
+  const id = String(visitId || '');
+  if (!id || !Array.isArray(notices)) return null;
+  const matches = notices.filter((n) => n?.type === 'follow_through_tracking' && String(n?.payload?.visit_id || '') === id);
+  if (!matches.length) return null;
+  return matches.sort((a, b) => (noticeRank(b) - noticeRank(a)) || (new Date(b.created_at || 0) - new Date(a.created_at || 0)))[0];
+}
+
+function staleReasonLabel(stop, service, { routeLive, pending }) {
+  if (!routeLive) return 'Refresh the route to confirm live visit status before acting.';
+  if (pending) return 'An update is already in progress on this route.';
+  if (TERMINAL_STATUSES.has(service.status)) return `This visit is already ${(service.status || '').replace(/_/g, ' ')}.`;
+  if (service.status === 'on_site') return 'You are already on site for this visit.';
+  if (serviceIsHeld(service)) return 'This visit is currently on hold.';
+  if (isStoredVisitGroupStop(stop) && stop.services.some((s) => s.status === 'on_site' || s.status === 'completed')) {
+    return 'This linked stop is already underway or completed.';
+  }
+  return 'This arrival alert no longer matches the current schedule slot.';
+}
+
+export function resolveAlertVisitTarget(visitId, { stops, notices = [], todayET, routeLive = true, pending = false } = {}) {
+  const found = findStopMember(stops, visitId);
+  const notice = findTrackingNoticeForVisit(notices, visitId);
+  if (!found) return { status: 'missing', visitId: String(visitId || ''), notice };
+  const isStoredVisitGroup = isStoredVisitGroupStop(found.stop);
+  const live = notice
+    ? resolveTrackingStop(notice, { stops, todayET, routeLive, pending })
+    : (routeLive && !pending && !TERMINAL_STATUSES.has(found.service.status) && found.service.status !== 'on_site' && !serviceIsHeld(found.service)
+      ? { ...found, canEnRoute: canMarkEnRoute(found.stop, found.service) }
+      : null);
+  if (!live) {
+    return {
+      status: 'stale',
+      stop: found.stop,
+      service: found.service,
+      notice,
+      isStoredVisitGroup,
+      reasonLabel: staleReasonLabel(found.stop, found.service, { routeLive, pending }),
+    };
+  }
+  return {
+    status: 'ready',
+    stop: live.stop,
+    service: live.service,
+    notice,
+    canEnRoute: live.canEnRoute,
+    isStoredVisitGroup,
+  };
+}
+
+// Pre-select Running late only when an active arrival alert exists or the promised window has already passed today.
+export function quickMoveReasonForStop({ service, notice = null, todayET = null, now = new Date() } = {}) {
+  if (notice) return 'running_late';
+  if (!service) return undefined;
+  const svcDay = dayKeyOf(service);
+  if (todayET && svcDay && svcDay !== todayET) return undefined;
+  const startMin = parseClockMinutes(service.windowStart || service.window_start);
+  if (startMin == null) return undefined;
+  const endMin = parseClockMinutes(service.windowEnd || service.window_end) ?? (startMin + 120);
+  const { hour, minute } = etParts(now);
+  return (hour * 60 + minute) >= endMin ? 'running_late' : undefined;
 }
