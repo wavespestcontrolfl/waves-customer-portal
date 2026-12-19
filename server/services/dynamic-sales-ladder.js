@@ -183,7 +183,7 @@ function serviceCapFor(serviceCategory) {
 function resolveCommissionRateBps(opts = {}) {
   const {
     effectivePlans90d = 0,
-    serviceCategory = 'pest',
+    serviceCategory = 'one_time',
     isRecurring = false,
     priorMonthQualityScore = null,
     isNewHireGrace = false,
@@ -238,15 +238,16 @@ function computeAnnualPrepaySchedule(input = {}) {
   const keptCash = totalCash > refunded ? totalCash - refunded : 0n;
   const fullOnKept = roundDiv(keptCash * bps, 10000n);
   const firstHalfOriginal = roundDiv(roundDiv(totalCash * bps, 10000n), 2n);
+  const firstHalfCapped = firstHalfOriginal < fullOnKept ? firstHalfOriginal : fullOnKept;
   const unlocked = unlockedPrepayCommission(fullOnKept, firstHalfOriginal, input);
-  const openForV2 = !input.cancelledBeforeVisit2 && !input.visit2CompletedAndActive && fullOnKept > unlocked;
+  const openForV2 = !input.cancelledBeforeVisit2 && !input.visit2CompletedAndActive && fullOnKept > firstHalfCapped;
 
   return {
     keptCashCents: Number(keptCash),
     fullCommissionOnKeptCents: Number(fullOnKept),
     unlockedCommissionCents: Number(unlocked),
     payableNowCents: Number(unlocked > alreadyPaid ? unlocked - alreadyPaid : 0n),
-    awaitingVisit2Cents: Number(openForV2 ? fullOnKept - unlocked : 0n),
+    awaitingVisit2Cents: Number(openForV2 ? fullOnKept - firstHalfCapped : 0n),
     futureCommissionOffsetCents: Number(alreadyPaid > unlocked ? alreadyPaid - unlocked : 0n),
     wageClawbackCents: 0,
   };
@@ -394,7 +395,6 @@ async function recordRouteCancelAuditForCase(dbh, insertedCase, { customerId, fa
       .leftJoin('services as svc', 'svc.id', 'ss.service_id')
       .where({ 'ss.customer_id': customerId, 'ss.status': 'completed' })
       .orderByRaw("COALESCE((ss.completed_at AT TIME ZONE 'America/New_York')::date, ss.scheduled_date) DESC, ss.completed_at DESC NULLS LAST, ss.id DESC")
-      .limit(25)
       .select('ss.id', 'ss.technician_id', 'ss.service_type', 'ss.service_category_snapshot', 'svc.service_key', 'svc.name as service_name');
     const picked = pickScopedCompletedVisit(visits, families);
     return recordRouteCancelAudit({

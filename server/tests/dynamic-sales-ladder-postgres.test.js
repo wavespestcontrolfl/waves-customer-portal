@@ -133,20 +133,24 @@ postgres('Dynamic Sales Commission Ladder & Cancellation Ledger (PostgreSQL)', (
     const visitId = visitRow.id || visitRow;
     const opened = await openCancellationCase({
       customerId: custId,
-      families: ['pest'],
+      families: ['pest_control'],
       reasonCode: 'price',
       resolutionOutcome: 'declined',
       snapshot: { effectiveOn: '2027-02-18' },
       processed: true,
     }, trx);
-    const auditRow = await trx('route_cancel_audit_log').where({ cancellation_case_id: opened.id }).first();
+    const auditRow = await trx('route_cancel_audit_log')
+      .where({ cancellation_case_id: opened.id })
+      .first('customer_id', 'last_technician_id', 'last_visit_id', 'service_family', 'pay_impact_cents',
+        trx.raw("to_char(cancelled_on, 'YYYY-MM-DD') as cancelled_on_ymd"));
     expect(auditRow).toMatchObject({
       customer_id: custId,
       last_technician_id: techId,
       last_visit_id: visitId,
+      service_family: 'pest_control',
       pay_impact_cents: 0,
+      cancelled_on_ymd: '2027-02-18',
     });
-    expect(String(auditRow.cancelled_on).slice(0, 10)).toBe('2027-02-18');
 
     // DB CHECK constraint physically forbids any non-zero pay deduction on route_cancel_audit_log
     const sp = await trx.transaction();
