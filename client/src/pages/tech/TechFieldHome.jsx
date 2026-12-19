@@ -1,6 +1,7 @@
 import { ArrowRight, BookMarked, BookOpen, Camera, ChevronRight, ClipboardList, CloudRain, FileText, Leaf, MapPin, Navigation, RefreshCw, Truck, Wrench } from 'lucide-react';
 import { onSiteStopsOf, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopPropertyAlerts, stopStatusLabel, stopSummaryLabel, stopWindow, stopHasCustomerSentPhotos } from './routeStops';
-import { directionsHref } from '../../lib/directionsHref';
+import { stopDirectionsHref } from '../../lib/directionsHref';
+import GateNavigationPanel from '../../components/tech/GateNavigationPanel';
 import { formatETTime } from '../../lib/timezone';
 import { interleaveWithReminders, techStopMinutes } from '../../components/schedule/inlineReminders';
 import { TechRouteReminderCard } from '../../components/schedule/InlineReminderCard';
@@ -24,7 +25,21 @@ function stopOpenBalanceAmount(stop) {
   return max;
 }
 
-function StopCard({ stop, onOpen, disabled, featured = false, index, gaps }) {
+function isSameCommunityAsPrevious(stops, stop) {
+  const nbId = stop?.primary?.gateGuidance?.neighborhoodId;
+  if (!nbId || !Array.isArray(stops)) return false;
+  const visited = stops.filter((s) => s.key !== stop.key && s.services.some((r) => r.status === 'completed' || r.status === 'on_site'));
+  const last = visited[visited.length - 1];
+  return Boolean(last && last.primary?.gateGuidance?.neighborhoodId === nbId);
+}
+
+function StopNavigationAction({ service, sameCommunity }) {
+  if (service.gateGuidance) return <GateNavigationPanel key={service.id} service={service} sameCommunity={Boolean(sameCommunity)} />;
+  if (!service.address) return null;
+  return <a className="tf-button" href={stopDirectionsHref(service)} target="_blank" rel="noopener noreferrer"><Navigation aria-hidden="true" />Directions</a>;
+}
+
+function StopCard({ stop, onOpen, disabled, featured = false, index, gaps, sameCommunity }) {
   const service = stop.primary;
   const name = service.customerName || service.customer_name || 'Customer';
   const active = stop.services.some((row) => ['on_site', 'en_route'].includes(row.status));
@@ -65,7 +80,7 @@ function StopCard({ stop, onOpen, disabled, featured = false, index, gaps }) {
             {typeof alert === 'string' ? alert : alert.text}
           </div>
         ))}
-        {service.address && <a className="tf-button" href={directionsHref(service.address, service.gateWaypoint)} target="_blank" rel="noopener noreferrer"><Navigation aria-hidden="true" />Directions</a>}
+        <StopNavigationAction service={service} sameCommunity={sameCommunity} />
         <div className="tf-actions"><button type="button" className="tf-button tf-primary" onClick={() => onOpen(stop)} disabled={disabled}>Open visit <ArrowRight aria-hidden="true" /></button></div>
       </div>
     </article>
@@ -121,7 +136,7 @@ function RouteColumn({ loading, error, stops, inlineReminders = [], onReminderSt
     <div className="tf-col">
       <div className="tf-area-next">
         {loading ? <p role="status">Loading your route…</p> : !error && (nextStop
-          ? <StopCard stop={nextStop} featured onOpen={onOpen} disabled={busy} gaps={toolGaps} />
+          ? <StopCard stop={nextStop} featured onOpen={onOpen} disabled={busy} gaps={toolGaps} sameCommunity={isSameCommunityAsPrevious(stops, nextStop)} />
           : <div className="tf-card tf-card-main"><MapPin aria-hidden="true" /><h2>{emptyTitle}</h2><p className="tf-muted">Refresh to check for schedule updates.</p></div>)}
         <StillOpen stops={stillOpen} onOpen={onOpen} disabled={busy} />
       </div>

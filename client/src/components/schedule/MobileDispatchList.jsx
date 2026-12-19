@@ -24,7 +24,7 @@ import { openHoursForTech, hourToHHMM, useHourClock, NOT_OCCUPYING } from './ope
 import { formatTimeWindow } from './timeWindow';
 import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
 import { paidReportNotSent } from './visitInvoice';
-import { directionsHref } from '../../lib/directionsHref';
+import { stopDirectionsHref } from '../../lib/directionsHref';
 import { interleaveMobileRows } from './inlineReminders';
 import { RouteReminderRow } from './InlineReminderCard';
 import { customerMessageHref } from './customerMessageHref';
@@ -260,7 +260,7 @@ function MapAndMoreButtons({ compact, service, onOpenStopMenu, mapClassName, mor
     <span className="flex items-stretch gap-2" style={{ flex: service.address ? '1 1 124px' : '0 0 44px' }}>
       {service.address && (
         <a
-          href={directionsHref(service.address, service.gateWaypoint)}
+          href={stopDirectionsHref(service)}
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
