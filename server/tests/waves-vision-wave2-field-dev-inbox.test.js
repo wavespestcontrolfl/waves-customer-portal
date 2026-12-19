@@ -30,7 +30,9 @@ const {
   pinnedDisplay,
 } = require('../services/intelligence-bar/field-dev-notes-tools');
 const { FULL_ACCESS_TWO_STEP_TOOL_NAMES, FULL_ACCESS_READ_TOOL_NAMES } = require('../services/intelligence-bar/write-gates');
-const { SCOPE_NONE_PII_TOOL_NAMES } = require('../services/intelligence-bar/pii-tools');
+const { PII_TOOL_NAMES, SCOPE_NONE_PII_TOOL_NAMES } = require('../services/intelligence-bar/pii-tools');
+const { scopeOf } = require('../services/intelligence-bar/scope-policy');
+const TaskContext = require('../services/intelligence-bar/task-context');
 
 const OWNER_CTX = { isAdmin: true, fullAccess: true, adminUserId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' };
 
@@ -49,7 +51,18 @@ describe('Field Dev Inbox (Waves Vision Wave 2C)', () => {
     expect(FULL_ACCESS_TWO_STEP_TOOL_NAMES.has('save_field_dev_note')).toBe(true);
     expect(FULL_ACCESS_READ_TOOL_NAMES.has('list_field_dev_notes')).toBe(true);
     expect(SCOPE_NONE_PII_TOOL_NAMES.has('save_field_dev_note')).toBe(true);
-    expect(SCOPE_NONE_PII_TOOL_NAMES.has('list_field_dev_notes')).toBe(true);
+    expect(PII_TOOL_NAMES.has('list_field_dev_notes')).toBe(true);
+    expect(scopeOf('list_field_dev_notes')).toBe('broad');
+
+    // Proposal & read paths pass { fullAccess: true } without isAdmin; confirm requires isAdmin: true.
+    const previewOwnerOnly = await executeFieldDevNotesTool('save_field_dev_note', { category: 'bug', title: 'Proposal path check' }, { fullAccess: true });
+    expect(previewOwnerOnly.preview).toBe(true);
+    const confirmMissingAdmin = await executeFieldDevNotesTool('save_field_dev_note', {
+      category: 'bug', title: 'Proposal path check', confirmed: true, _verified_field_dev_note_version: previewOwnerOnly._version,
+    }, { fullAccess: true });
+    expect(confirmMissingAdmin.code).toBe('permission_denied');
+    const previewExplicitNonAdmin = await executeFieldDevNotesTool('save_field_dev_note', { category: 'bug', title: 'Blocked' }, { fullAccess: true, isAdmin: false });
+    expect(previewExplicitNonAdmin.code).toBe('permission_denied');
 
     const techDenied = await executeFieldDevNotesTool('save_field_dev_note', { category: 'bug', title: 'Test bug' }, { isAdmin: false, fullAccess: false });
     expect(techDenied.code).toBe('permission_denied');
@@ -138,6 +151,8 @@ describe('Field Dev Inbox (Waves Vision Wave 2C)', () => {
 
     const saved = await executeFieldDevNotesTool('save_field_dev_note', {
       ...validInput,
+      // Simulate PostgreSQL JSONB reordering keys between preview and Confirm.
+      context_ids: { pr_number: 9694, service_id: '11111111-1111-4111-8111-111111111111' },
       confirmed: true,
       _verified_field_dev_note_version: preview._version,
     }, OWNER_CTX);
@@ -158,11 +173,18 @@ describe('Field Dev Inbox (Waves Vision Wave 2C)', () => {
     mockListRows = [
       { id: '1', category: 'idea', target_lane: 'fable', title: 'Add turf moisture badge', notes: null, context_ids: {}, status: 'open', created_at: '2026-12-19T08:00:00Z' },
     ];
-    const out = await executeFieldDevNotesTool('list_field_dev_notes', { status: 'open', target_lane: 'fable', limit: 5 }, OWNER_CTX);
+    const out = await executeFieldDevNotesTool('list_field_dev_notes', { status: 'open', target_lane: 'fable', limit: 5 }, { fullAccess: true });
     expect(out.count).toBe(1);
     expect(out.speak).toContain('Add turf moisture badge');
     expect(mockWhere).toHaveBeenCalledWith('status', 'open');
     expect(mockWhere).toHaveBeenCalledWith('target_lane', 'fable');
     expect(mockLimit).toHaveBeenCalledWith(5);
+
+    // Broad scope refuses inbox reads inside a customer-scoped task when ownerDirect is off.
+    const scopedRefusal = await TaskContext.prepareReadInput({}, {
+      targets: [{ customer_id: '11111111-1111-4111-8111-111111111111' }],
+      ownerDirect: false,
+    }, { toolName: 'list_field_dev_notes', schema: {} });
+    expect(scopedRefusal.code).toBe('customer_scope_required');
   });
 });

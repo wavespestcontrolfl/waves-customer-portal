@@ -78,7 +78,7 @@ function normalizeContextIds(raw) {
     return { error: refusal('context_ids must be an object with valid record IDs.', 'invalid_input') };
   }
   const clean = {};
-  for (const key of Object.keys(raw)) {
+  for (const key of Object.keys(raw).sort()) {
     const val = raw[key];
     if (val == null || val === '') continue;
     if (UUID_CONTEXT_KEYS.includes(key)) {
@@ -230,7 +230,9 @@ async function executeFieldDevNotesTool(toolName, input = {}, actionContext = {}
   if (toolName !== 'save_field_dev_note' && toolName !== 'list_field_dev_notes') {
     return { error: `Unknown tool: ${toolName}` };
   }
-  if (actionContext.isAdmin !== true || actionContext.fullAccess !== true) {
+  const isConfirm = input.confirmed === true;
+  const adminOk = isConfirm ? actionContext.isAdmin === true : actionContext.isAdmin !== false;
+  if (actionContext.fullAccess !== true || !adminOk) {
     return refusal('Field Dev Inbox is restricted to the owner login.', 'permission_denied');
   }
   if (!onPlatformPath()) {
@@ -238,10 +240,10 @@ async function executeFieldDevNotesTool(toolName, input = {}, actionContext = {}
   }
   try {
     if (toolName === 'list_field_dev_notes') return await runListNotes(input);
-    return input.confirmed === true ? await commitSaveNote(input, actionContext) : buildSavePreview(input);
+    return isConfirm ? await commitSaveNote(input, actionContext) : buildSavePreview(input);
   } catch (err) {
     logger.error(`[intelligence-bar:field-dev-inbox] ${toolName} failed (${err && err.code ? err.code : 'error'})`);
-    return input.confirmed === true
+    return isConfirm
       ? { outcome_unknown: true, code: 'execution_interrupted', error: 'Saving the field dev note was interrupted — check Field Dev Inbox before retrying.' }
       : { error: 'Could not access Field Dev Inbox.' };
   }
