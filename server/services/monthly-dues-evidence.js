@@ -69,7 +69,7 @@ function applyStampedDuesInvoiceFilter(query, monthKeys, {
   } else {
     const paid = processingOnly
       ? ['processing']
-      : (settledOnly ? ['paid', 'prepaid'] : PAID_DUES_INVOICE_STATUSES);
+      : (settledOnly ? ['paid', 'prepaid'] : ['paid', 'prepaid', 'processing']);
     query.whereRaw(`status IN (${placeholders(paid)})`, paid);
   }
   // A PAYER-billed invoice is a third party's obligation, never the customer's
