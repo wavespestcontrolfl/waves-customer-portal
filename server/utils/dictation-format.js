@@ -254,18 +254,19 @@ function normalizeSmsPunctuation(text) {
 
 const PROTECTED_UNIT_PAT = `fl\\.?\\s*oz|fluid\\s+ounces?|sq\\.?\\s*ft|square\\s+feet|tablespoons?|tbsp|teaspoons?|tsp|kilograms?|kg|milligrams?|mg|grams?|g|liters?|litres?|quarts?|qt|pints?|pt|ml|am|pm|${UNIT_NOUNS}`;
 const RATE_DENOM_UNIT_PAT = `(?:${PROTECTED_UNIT_PAT}|acres?|1,?000|thousand)`;
-const RATE_DENOM_PAT = `(?:\\s*/\\s*${RATE_DENOM_UNIT_PAT}\\b|\\s+(?:per|for|in|to|an?|each|every)\\s+(?:(?:each|every|one|an?|\\d[\\d,]*)\\s+)?${RATE_DENOM_UNIT_PAT}\\b)`;
+const RATE_PREP_PAT = `(?:per|for\\s+(?:each|every|one|1\\b)|in\\s+(?:each|every)|an?|each|every)`;
+const RATE_DENOM_PAT = `(?:\\s*/\\s*(?:\\d[\\d,]*\\s+)?${RATE_DENOM_UNIT_PAT}(?:\\.|\\b)|\\s+${RATE_PREP_PAT}\\s+(?:(?:each|every|one|an?|\\d[\\d,]*)\\s+)?${RATE_DENOM_UNIT_PAT}(?:\\.|\\b))`;
 const PROTECTED_NUM_ATOM = '(?:\\$\\d[\\d,]*(?:\\.\\d+)?|(?<!\\d)\\.\\d+%?|\\b\\d+(?:[.:/]\\d+)*%?#?\\*?)';
-const PROTECTED_TOKEN_WITH_UNIT = `${PROTECTED_NUM_ATOM}(?:\\s*(?:${PROTECTED_UNIT_PAT})\\b)?`;
+const PROTECTED_TOKEN_WITH_UNIT = `${PROTECTED_NUM_ATOM}(?:\\s*(?:${PROTECTED_UNIT_PAT})(?:\\.|\\b))?`;
 const PROTECTED_NUM_RE = new RegExp(`${PROTECTED_TOKEN_WITH_UNIT}(?:${RATE_DENOM_PAT})?`, 'gi');
-const PROTECTED_NORM_RE = new RegExp(`^(${PROTECTED_NUM_ATOM})(?:\\s*(${PROTECTED_UNIT_PAT}))?(?:\\s*(?:/|(?:per|for|in|to|an?|each|every)\\s+(?:(?:each|every|one|an?|\\d[\\d,]*)\\s+)?)(${RATE_DENOM_UNIT_PAT}))?$`, 'i');
+const PROTECTED_NORM_RE = new RegExp(`^(${PROTECTED_NUM_ATOM})(?:\\s*(${PROTECTED_UNIT_PAT})\\.?)?(?:\\s*(?:/|${RATE_PREP_PAT}\\s+)(?:(?:each|every|an?)\\s+)?(one|\\d[\\d,]*)?\\s*(${RATE_DENOM_UNIT_PAT})\\.?)?$`, 'i');
 const NEGATION_RE = /\b(?:not|never|no|none|don't|doesn't|didn't|won't|can't|couldn't|shouldn't|isn't|aren't|wasn't|weren't)\b/gi;
 
 const SELF_CORRECTION_NO_RE = /\bno,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)\b/gi;
-const RATE_DENOM_LOOKAHEAD = `(?!${RATE_DENOM_PAT})`;
-const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(${PROTECTED_TOKEN_WITH_UNIT})${RATE_DENOM_LOOKAHEAD}\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually(?:,?\\s+(?:make\\s+that|let'?s\\s+do))?|scratch\\s+that)\\b(?=\\s*(?:,\\s*)?(${PROTECTED_TOKEN_WITH_UNIT})${RATE_DENOM_LOOKAHEAD})`, 'gi');
-const COMPOUND_SPOKEN_PRESENT_RE = /\b(?:hundred|thousand)\b|\bpoint\s+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/i;
-const FLAT_SPOKEN_FACT_RE = new RegExp(`\\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|point|half|quarter|third|acres?|${PROTECTED_UNIT_PAT})\\b|\\b\\d+(?:\\.\\d+)?\\b`, 'gi');
+const RATE_DENOM_START_RE = new RegExp(`^${RATE_DENOM_PAT}`, 'i');
+const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(${PROTECTED_TOKEN_WITH_UNIT})\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually(?:,?\\s+(?:make\\s+that|let'?s\\s+do))?|scratch\\s+that)\\b\\s*(?:,\\s*)?(${PROTECTED_TOKEN_WITH_UNIT})`, 'gi');
+const SPOKEN_QTY_WORD_RE = /\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|half|halves|quarter|quarters|third|thirds|fourth|fourths)\b/i;
+const FLAT_SPOKEN_FACT_RE = new RegExp(`\\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|point|half|halves|quarter|quarters|third|thirds|fourth|fourths|acres?|fl\\.?\\s*oz|fluid\\s+ounces?|sq\\.?\\s*ft|square\\s+feet|tablespoons?|tbsp|teaspoons?|tsp|kilograms?|kg|milligrams?|mg|grams?|g|liters?|litres?|quarts?|qt|pints?|pt|ml|${UNIT_NOUNS})(?:\\.|\\b)`, 'gi');
 
 const CANONICAL_PROTECTED_UNITS = {
   minute: 'min', minutes: 'min', min: 'min', mins: 'min',
@@ -294,7 +295,7 @@ const CANONICAL_PROTECTED_UNITS = {
 };
 
 function canonicalUnit(raw) {
-  const key = raw ? raw.toLowerCase().replace(/\s+/g, ' ').trim() : '';
+  const key = raw ? raw.toLowerCase().replace(/\.$/, '').replace(/\s+/g, ' ').trim() : '';
   if (!key) return '';
   if (key === '1,000' || key === '1000' || key === 'thousand') return '1000';
   return CANONICAL_PROTECTED_UNITS[key] || key;
@@ -302,16 +303,18 @@ function canonicalUnit(raw) {
 
 function parseProtectedToken(tok) {
   const m = PROTECTED_NORM_RE.exec(String(tok || '').trim());
-  if (!m) return { num: String(tok || '').toLowerCase(), unit: '', denom: '' };
+  if (!m) return { num: String(tok || '').toLowerCase(), unit: '', denomQty: '', denom: '' };
   let num = m[1].toLowerCase().trim();
   if (num.startsWith('.')) num = `0${num}`;
-  return { num, unit: canonicalUnit(m[2]), denom: canonicalUnit(m[3]) };
+  const denomQty = m[3] ? (m[3].toLowerCase() === 'one' ? '1' : m[3].replace(/,/g, '')) : '';
+  return { num, unit: canonicalUnit(m[2]), denomQty, denom: canonicalUnit(m[4]) };
 }
 
 function normalizeProtectedToken(tok) {
-  const { num, unit, denom } = parseProtectedToken(tok);
+  const { num, unit, denomQty, denom } = parseProtectedToken(tok);
   const base = unit ? `${num} ${unit}` : num;
-  return denom ? `${base}/${denom}` : base;
+  if (!denom) return base;
+  return denomQty && denomQty !== '1' ? `${base}/${denomQty} ${denom}` : `${base}/${denom}`;
 }
 
 const DURATION_PROTECTED_UNITS = new Set(['min', 'hr', 'sec', 'day', 'wk', 'mo', 'yr']);
@@ -336,9 +339,10 @@ function protectedTokenFamily(rawTok) {
 }
 
 function stripDiscardedCorrectedNums(text) {
-  return String(text || '').replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, (match, oldTok, newTok) => (
-    protectedTokenFamily(oldTok) === protectedTokenFamily(newTok) ? '' : match
-  ));
+  return String(text || '').replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, (match, oldTok, newTok, offset, full) => {
+    if (RATE_DENOM_START_RE.test(full.slice(offset + match.length))) return match;
+    return protectedTokenFamily(oldTok) === protectedTokenFamily(newTok) ? newTok : match;
+  });
 }
 
 function extractProtectedNums(text) {
@@ -361,8 +365,9 @@ function validateProtectedFacts(before, after) {
   const b = String(before || '');
   const a = String(after || '');
   if (!a.trim()) return false;
-  if (!numbersMatchProtected(extractProtectedNums(stripDiscardedCorrectedNums(b)), extractProtectedNums(a))) return false;
-  if (COMPOUND_SPOKEN_PRESENT_RE.test(b) && !numbersMatchProtected(extractFlatSpokenFacts(b), extractFlatSpokenFacts(a))) return false;
+  const cleanedBefore = stripDiscardedCorrectedNums(b);
+  if (!numbersMatchProtected(extractProtectedNums(cleanedBefore), extractProtectedNums(a))) return false;
+  if (SPOKEN_QTY_WORD_RE.test(cleanedBefore) && !numbersMatchProtected(extractFlatSpokenFacts(cleanedBefore), extractFlatSpokenFacts(a))) return false;
   return countFactualNegations(a) >= countFactualNegations(b);
 }
 

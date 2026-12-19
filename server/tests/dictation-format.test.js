@@ -121,6 +121,13 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('Apply 2 ounces per gallon around the foundation.', 'Apply 2 ounces per acre around the foundation.')).toBe(false);
     expect(validateProtectedFacts('Apply 2 ounces per gallon around the foundation.', 'Apply 2 ounces around the foundation.')).toBe(false);
     expect(validateProtectedFacts('Apply 2 ounces per gallon around the foundation.', 'Apply 2 oz per gal around the foundation.')).toBe(true);
+    expect(validateProtectedFacts('Apply 2 ounces per 10 gallons around the house.', 'Apply 2 ounces per 100 gallons around the house.')).toBe(false);
+    expect(validateProtectedFacts('Apply 2 ounces per 10 gallons around the house.', 'Apply 2 oz per 10 gal around the house.')).toBe(true);
+    expect(validateProtectedFacts('Wait 2 to 3 days before mowing.', 'Wait 2 to 8 days before mowing.')).toBe(false);
+    expect(validateProtectedFacts('Apply 2 oz. per gallon around the patio.', 'Apply 2 oz. per acre around the patio.')).toBe(false);
+    expect(validateProtectedFacts('Applied 2 gallons, actually 3 oz. per gallon around the patio.', 'Applied 3 oz. per gallon around the patio.')).toBe(false);
+    expect(validateProtectedFacts('Applied two gallons of Taurus SC.', 'Applied ten gallons of Taurus SC.')).toBe(false);
+    expect(validateProtectedFacts('Applied two thirds gallon of Taurus SC.', 'Applied one third gallon of Taurus SC.')).toBe(false);
     // Linear O(n) check: repeated spoken pairs must never trigger exponential backtracking.
     const repeatedPairs = `${'twenty one '.repeat(30)}around the perimeter.`;
     const t0 = Date.now();
