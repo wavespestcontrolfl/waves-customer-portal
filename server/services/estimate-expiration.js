@@ -53,18 +53,24 @@ function rowShowsDeliveryOrView(row) {
   const data = parseEstimateDataObj(row.estimate_data);
   if (isUndeliveredSelfServe(row.source, data)) return false;
   if (rowShowsCustomerView(row)) return true;
+  if (firstDeliveryEvidenceMs(row) != null) return true;
+  if (data && data.websiteLinkText && Number.isFinite(Date.parse(data.websiteLinkText.at))) return true;
   if (data && data.deliveryState && typeof data.deliveryState === 'object') {
     return deliveryStateShowsHandoff(data.deliveryState);
   }
-  return firstDeliveryEvidenceMs(row) != null;
+  return false;
 }
 
 // True ONLY when the estimate had real customer delivery or view evidence before expiry
 // (Fable 5.2 + Astra 6.3, 2026-12-18): never-sent, never-viewed internal drafts still age
 // out cleanly for DB hygiene, but must not fire misleading "Customer walked away" office bells.
-// Evaluate deliveryState from the pre-update locked row (which carries estimate_data); the
-// post-update RETURNING row omits estimate_data and can only add real customer-view proof.
+// Evaluate self-serve exclusion and deliveryState from the pre-update locked row (which carries
+// source & estimate_data); the post-update RETURNING row omits estimate_data and can only add
+// real customer-view proof for non-self-serve rows.
 function hadCustomerDeliveryOrView(preRow, postRow = null) {
+  const primary = preRow || postRow;
+  if (!primary) return false;
+  if (isUndeliveredSelfServe(primary.source, parseEstimateDataObj(primary.estimate_data))) return false;
   if (!preRow) return rowShowsDeliveryOrView(postRow);
   return rowShowsDeliveryOrView(preRow) || rowShowsCustomerView(postRow);
 }

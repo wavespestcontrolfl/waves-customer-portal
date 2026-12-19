@@ -231,13 +231,19 @@ async function mintCloseFileUrl({ lead, enrollment, sendId, recipientEmail, step
   );
 }
 
-function pestStep1Copy(range) {
+function pestStep1Copy(range, suppressAssessment = false) {
   const priceLine = range
     ? `Most homes we treat for quarterly pest control pay about $${range.low} to $${range.high} per application, every 3 months.`
     : 'Your quarterly pest control price depends on your home size and yard layout — most homes take less than two minutes to price online.';
   const preview = range
     ? `Most homes pay about $${range.low} to $${range.high} per application. Here is what every visit covers.`
     : 'Here is what every Waves quarterly pest visit covers — no long contract.';
+  const ctaHtml = suppressAssessment
+    ? '<p>Tap below for your exact property price.</p>'
+    : '<p>Tap below for your exact property price, or pick a time for a free Waves Assessment.</p>';
+  const ctaText = suppressAssessment
+    ? 'Use the link below for your exact property price.'
+    : 'Use the links below for your exact property price, or pick a time for a free Waves Assessment.';
   return {
     subject: 'What pest control costs at a home like yours',
     previewText: preview,
@@ -249,7 +255,7 @@ function pestStep1Copy(range) {
   <li>No long contract — pause or cancel any time</li>
   <li>Setup fee waived when you bundle 2+ recurring services or prepay the year</li>
 </ul>
-<p>Tap below for your exact property price, or pick a time for a free Waves Assessment.</p>`,
+${ctaHtml}`,
     bodyText: `Hi {{first_name}},
 
 Most people ask about price first, so here it is. ${priceLine}
@@ -259,7 +265,7 @@ Most people ask about price first, so here it is. ${priceLine}
 - No long contract — pause or cancel any time
 - Setup fee waived when you bundle 2+ recurring services or prepay the year
 
-Use the links below for your exact property price, or pick a time for a free Waves Assessment.`,
+${ctaText}`,
   };
 }
 
@@ -465,12 +471,14 @@ function selectStepCopy({ stepOrder, track, isHotClickNudge, hotClickCtaKind, pe
   if (order === 1) {
     if (track === 'lawn_ts') return lawnStep1Copy();
     if (track === 'specialty') return specialtyStep1Copy();
-    return pestStep1Copy(pestRange);
+    return pestStep1Copy(pestRange, suppressAssessment);
   }
   if (order === 2) return step2Copy(track);
   if (order === 3) return step3Copy(track, suppressAssessment);
   return step4Copy(suppressAssessment);
 }
+
+const shouldSuppressTrackedAssessment = (track, lead) => track === 'pest' && shouldSuppressGeneralPestConsultation({ lead });
 
 async function renderTrackedNewLeadStep({
   step,
@@ -483,7 +491,7 @@ async function renderTrackedNewLeadStep({
   trackClicks = true,
 } = {}) {
   const track = classifyLeadDripTrack(lead);
-  const suppressAssessment = shouldSuppressGeneralPestConsultation({ lead });
+  const suppressAssessment = shouldSuppressTrackedAssessment(track, lead);
   const pestRange = track === 'pest' && Number(step?.step_order) === 1 && !isHotClickNudge
     ? getLiveQuarterlyPestRange()
     : null;

@@ -130,6 +130,34 @@ describe('PR 1A: estimate-expiration unsent-draft notification guard', () => {
       view_count: 0,
       estimate_data: {},
     })).toBe(false);
+    // Viewed but undelivered self-serve estimate (plan_start with viewed_at repeated on postRow) MUST NOT fire walk-away
+    expect(hadCustomerDeliveryOrView(
+      {
+        status: 'viewed',
+        source: 'plan_start',
+        created_at: '2026-12-10T00:00:00Z',
+        sent_at: '2026-12-10T00:00:00Z',
+        viewed_at: '2026-12-10T00:05:00Z',
+        view_count: 1,
+        estimate_data: {},
+      },
+      {
+        status: 'expired',
+        viewed_at: '2026-12-10T00:05:00Z',
+        view_count: 1,
+      },
+    )).toBe(false);
+    // Website quote with websiteLinkText.at followed by a suppressed staff resend STILL counts as delivered
+    expect(hadCustomerDeliveryOrView({
+      status: 'sent',
+      source: 'quote_wizard',
+      created_at: '2026-12-10T00:00:00Z',
+      sent_at: '2026-12-10T00:00:00Z',
+      estimate_data: {
+        websiteLinkText: { at: '2026-12-10T00:01:00Z' },
+        deliveryState: { firstDeliveredAt: null, failedChannels: ['sms'] },
+      },
+    })).toBe(true);
     // Website quote with websiteLinkText.at counts as real delivery
     expect(hadCustomerDeliveryOrView({
       status: 'sent',
@@ -330,6 +358,8 @@ describe('PR 1B: GATE_GENERAL_PEST_FIRST_VISIT_TREATS consultation suppression',
     ['Quiz seeing unsure', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { quiz: { kind: 'pest', seeing: 'unsure', property: 'house' } } } }],
     ['Quiz commercial property business', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { quiz: { kind: 'pest', seeing: 'ants', property: 'business' } } } }],
     ['Quiz lawn kind', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { quiz: { kind: 'lawn', seeing: 'bugs', property: 'house' } } } }],
+    ['Specialty service_key (termites)', { lead: { service_interest: 'Recurring Pest Control', service_key: 'termites' } }],
+    ['Specialty extracted_data.service_interest', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { service_interest: 'Rodent Exclusion' } } }],
     ['Inspection / come look request', { lead: { service_interest: 'Recurring Pest Control', notes: 'wants someone to come look first' } }],
     ['Missing / blank service_interest', { lead: { service_interest: '' } }],
     ['Multi-service estimate lineItems', { lead: { service_interest: 'Quarterly Pest Control Service' }, estimateData: { engineResult: { lineItems: [{ service: 'pest_control' }, { service: 'lawn_care' }] } } }],
@@ -358,6 +388,16 @@ describe('PR 1B: GATE_GENERAL_PEST_FIRST_VISIT_TREATS consultation suppression',
         service_interest: 'Recurring Pest Control',
         status: 'new',
       };
+      const step1 = await renderTrackedNewLeadStep({
+        step: { step_order: 1 },
+        lead,
+        recipientEmail: lead.email,
+        trackClicks: true,
+      });
+      expect(step1.links.assessmentUrl).toBeNull();
+      expect(step1.htmlBody).not.toContain('Waves Assessment');
+      expect(step1.textBody).not.toContain('Waves Assessment');
+
       const step3 = await renderTrackedNewLeadStep({
         step: { step_order: 3 },
         lead,

@@ -84,6 +84,16 @@ async function resolveEstimate(token) {
   return { estimate, data };
 }
 
+async function suppressedByFirstVisitTreats(estimate, data, conn) {
+  if (!require('../config/feature-gates').generalPestFirstVisitTreatsLive()) return false;
+  const { linkedLeadIdFor } = require('../services/estimate-consultation-offer');
+  const leadId = await linkedLeadIdFor(estimate.id, data);
+  const linkedLead = leadId
+    ? await conn('leads').where({ id: leadId }).whereNull('deleted_at').first('id', 'service_interest', 'service_key', 'notes', 'transcript_summary', 'extracted_data', 'is_commercial', 'is_residential')
+    : null;
+  return require('../services/lead-recurring-intent').shouldSuppressGeneralPestConsultation({ lead: linkedLead, estimate, estimateData: data });
+}
+
 // 'gone' (not offered for this estimate), 'already_booked' (an open Waves Assessment), else 'ok' with the customer.
 // Shared with /data's offer (assessmentFirstFor), so the page never offers what this page refuses.
 async function assessmentEligibility(estimate, data, conn = db) {
@@ -91,6 +101,7 @@ async function assessmentEligibility(estimate, data, conn = db) {
   // A customer's own plan quote that staff changed: its accept refuses it and its page books nothing, so no visit is
   // booked from it here either (codex pre-push P1). Judged on the row this read has: the booking re-check's is locked.
   if (require('../services/cancellation-resolution/restart').staffChangedQuoteRefusal(estimate)) return { state: 'gone' };
+  if (await suppressedByFirstVisitTreats(estimate, data, conn)) return { state: 'gone' };
   const customer = await conn('customers').where({ id: estimate.customer_id }).whereNull('deleted_at').first(...CUSTOMER_COLUMNS);
   if (!customer?.address_line1) return { state: 'gone' };
   const { sameProperty } = require('../services/estimate-consultation-offer');

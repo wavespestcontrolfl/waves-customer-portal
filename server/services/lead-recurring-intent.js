@@ -129,7 +129,7 @@ function hasCommercialOrProposalFlag(lead, estimate, data) {
   return Boolean(isCommercialEstimateData(data) || (data.proposal && typeof data.proposal === 'object'));
 }
 
-const EXTRACTED_DATA_TEXT_KEYS = ['quiz', 'pain_points', 'pest_types', 'pests', 'issues', 'notes', 'summary', 'service_requested', 'property_type'];
+const EXTRACTED_DATA_TEXT_KEYS = ['quiz', 'service_interest', 'pain_points', 'pest_types', 'pests', 'issues', 'notes', 'summary', 'service_requested', 'property_type'];
 
 function flattenExtractedValues(val) {
   if (typeof val === 'string') return [val];
@@ -148,7 +148,7 @@ function hasKeepCue(lead, estimate) {
   const l = lead || {};
   const e = estimate || {};
   const texts = [
-    l.service_interest, l.transcript_summary, l.notes,
+    l.service_interest, l.service_key, l.transcript_summary, l.notes,
     e.service_interest, e.notes,
     ...extractedLeadTextSnippets(l),
   ];
