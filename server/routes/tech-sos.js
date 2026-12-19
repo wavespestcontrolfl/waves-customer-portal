@@ -33,6 +33,8 @@ const FIELD_FLAG_KINDS = Object.freeze({
   gate_tip: 'Gate / access tip',
   low_stock: 'Low truck stock',
   ask_adam: 'Ask Adam (field question)',
+  damage_shield: 'Arrival Damage Shield (pre-work proof)',
+  pov_training: 'POV Training Standard',
 });
 
 function cleanText(raw, maxLen) {
@@ -153,6 +155,9 @@ router.post('/field-flag', async (req, res, next) => {
     const parsed = parseFieldFlagRequest(req);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     const { kind, label, note, serviceId, photoMediaId, techName } = parsed;
+    if (kind === 'pov_training' && req.techRole !== 'admin') {
+      return res.status(403).json({ error: 'Only admins can tag POV Training Standards.' });
+    }
     const photoCheck = await verifyStagedVisitPhoto(req, serviceId, photoMediaId);
     if (!photoCheck.ok) return res.status(photoCheck.status).json({ error: photoCheck.error });
     const flagId = crypto.randomUUID();
