@@ -13,6 +13,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const {
   buildCustomerFieldCandidates,
   stageCustomerFieldCandidates,
+  expireStaleCandidates,
   __resetForTests,
 } = require('../services/call-field-candidates');
 
@@ -354,5 +355,47 @@ describe('round-21 evidence binding', () => {
     // the quote, and a stale routine quote must not suppress a genuine
     // correction.
     expect(data[0].evidence_quote).toBe('you spelled my last name wrong, it is Rodriguez');
+  });
+});
+
+describe('expireStaleCandidates (owner 2026-12-19)', () => {
+  test('expires only pending spoken candidates older than 14 days and never touches customers', async () => {
+    const now = new Date('2026-12-19T12:00:00Z');
+    const rows = [
+      { id: 'old-pending', status: 'pending', created_at: new Date('2026-12-01T00:00:00Z') },
+      { id: 'fresh-pending', status: 'pending', created_at: new Date('2026-12-15T00:00:00Z') },
+      { id: 'old-accepted', status: 'accepted', created_at: new Date('2026-11-01T00:00:00Z') },
+    ];
+    const touched = [];
+    const fakeConn = (table) => {
+      touched.push(table);
+      const preds = [];
+      const chain = {
+        where(a, b, c) {
+          if (typeof a === 'object') for (const [k, v] of Object.entries(a)) preds.push((r) => r[k] === v);
+          else if (b === '<') preds.push((r) => r[a] < c);
+          return chain;
+        },
+        update(patch) {
+          let count = 0;
+          for (const r of rows) {
+            if (preds.every((p) => p(r))) {
+              Object.assign(r, patch);
+              count += 1;
+            }
+          }
+          return Promise.resolve(count);
+        },
+      };
+      return chain;
+    };
+    fakeConn.schema = { hasTable: async () => true };
+
+    const res = await expireStaleCandidates({ conn: fakeConn, maxAgeDays: 14, now });
+    expect(res).toEqual({ expired: 1 });
+    expect(touched).toEqual(['customer_field_candidates']);
+    expect(rows.find((r) => r.id === 'old-pending').status).toBe('expired');
+    expect(rows.find((r) => r.id === 'fresh-pending').status).toBe('pending');
+    expect(rows.find((r) => r.id === 'old-accepted').status).toBe('accepted');
   });
 });

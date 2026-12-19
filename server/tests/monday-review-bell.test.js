@@ -38,6 +38,7 @@ const loaders = (over = {}) => ({
   drafts: jest.fn(async () => DRAFTS),
   visits: jest.fn(async () => VISITS),
   parked: jest.fn(async () => ({ count: 0, entries: [] })),
+  humanHolds: jest.fn(async () => ({ count: 0, oldest: null })),
   ...over,
 });
 const ZERO = {
@@ -47,6 +48,7 @@ const ZERO = {
   drafts: async () => ({ count: 0, total: 0 }),
   visits: async () => ({ count: 0, priced: 0 }),
   parked: async () => ({ count: 0, entries: [] }),
+  humanHolds: async () => ({ count: 0, oldest: null }),
 };
 
 beforeEach(() => {
@@ -114,6 +116,60 @@ describe('one alert for a busy week', () => {
       parked: { count: 2, entries: [{ name: 'Dana Whitfield', at: new Date('2026-11-13T15:00:00Z'), location: 'Lakewood Ranch', checkGoogle: false }, { name: 'Lee Park', at: new Date('2026-11-14T15:00:00Z'), location: 'Venice', checkGoogle: false }] },
     }));
     expect(composeAdminAlert(spec).link).toBe('/admin/reviews');
+  });
+
+  test('humanHolds surfaces oldest permanent hold (complaints, cancellations, commercial quotes, unpinned 72h stops) without leaking free text', async () => {
+    const prevGate = process.env.GATE_GEOCODE_REVIEW;
+    process.env.GATE_GEOCODE_REVIEW = 'true';
+    try {
+      const triageRows = [
+        { id: 't-adv', reason_code: 'commercial_requires_quote', severity: 'advisory', created_at: '2026-10-01T12:00:00Z', first_name: 'Skip', last_name: 'Advisory' },
+        { id: 't-can', reason_code: 'cancellation_request', severity: 'blocking', created_at: '2026-10-28T15:00:00Z', first_name: 'Jordan', last_name: 'Lee', summary: 'Gate code #4829 secret' },
+      ];
+      const fakeDb = jest.fn(() => {
+        const ch = {
+          leftJoin: () => ch,
+          where: () => ch,
+          whereIn: () => ch,
+          orderBy: () => ch,
+          select: () => Promise.resolve(triageRows),
+        };
+        return ch;
+      });
+      fakeDb.raw = jest.fn(async () => ({
+        rows: [{
+          visit_id: 'v-unpinned',
+          customer_id: 'c-1',
+          scheduled_date: '2026-11-03',
+          window_start: '10:00:00',
+          service_type: 'Quarterly Pest Control',
+          created_at: '2026-10-30T15:00:00Z',
+          first_name: 'Casey',
+          last_name: 'Brown',
+        }],
+      }));
+
+      const holds = await review._private.loadHumanHolds({ database: fakeDb, now: MONDAY });
+      expect(holds).toEqual({
+        count: 2,
+        oldest: { kind: 'cancellation_request', label: 'Cancellation request', who: 'Jordan L.', date: 'Oct 28' },
+        link: '/admin/communications',
+      });
+
+      const out = await review.runMondayReview({
+        now: MONDAY,
+        loaders: { ...ZERO, humanHolds: async () => holds },
+      });
+      expect(out).toMatchObject({ count: 1, outcome: 'raised', counts: { humanHolds: 2 } });
+      const [, , body, opts] = notifyAdmin.mock.calls[0];
+      expect(body).toBe('Waiting for you: 2 human holds.');
+      expect(opts.detail).toContain('Oldest unhandled hold: Cancellation request (Oct 28, Jordan L.).');
+      expect(opts.detail).not.toContain('#4829');
+      expect(opts.link).toBe('/admin/communications');
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_GEOCODE_REVIEW;
+      else process.env.GATE_GEOCODE_REVIEW = prevGate;
+    }
   });
 });
 

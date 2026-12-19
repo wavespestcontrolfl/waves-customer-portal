@@ -38,6 +38,22 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString } = require('../utils/datetime-et');
 const { MAX_HEADLINE_CHARS, MAX_WHY_CHARS, cutAtWord, raiseAdminAlert } = require('./admin-alert-compose');
+const { loadUnpinnedUpcomingBookedVisits } = require('./geocode-review-alert');
+const { dateOnlyString } = require('../utils/date-only');
+
+const HUMAN_HOLD_REASONS = Object.freeze([
+  'prior_complaint_unresolved',
+  'after_hours_emergency',
+  'cancellation_request',
+  'commercial_requires_quote',
+]);
+const HUMAN_HOLD_LABELS = Object.freeze({
+  prior_complaint_unresolved: 'Complaint or safety hold',
+  after_hours_emergency: 'After-hours emergency hold',
+  cancellation_request: 'Cancellation request',
+  commercial_requires_quote: 'Commercial quote hold',
+  unpinned_booked_visit: 'Booked visit missing map pin (next 72h)',
+});
 
 const KEY_PREFIX = 'monday-review:';
 const CATEGORY = 'system';
@@ -318,9 +334,63 @@ function parkedReviewsList(parked) {
   }];
 }
 
+function shortHoldName(first, last) {
+  const f = String(first || '').trim();
+  const l = String(last || '').trim();
+  if (!f && !l) return null;
+  return l ? `${f} ${l[0].toUpperCase()}.` : f;
+}
+
+function holdCandidate(kind, who, anchor, dateLabel) {
+  const ts = anchor ? new Date(anchor).getTime() : NaN;
+  if (!Number.isFinite(ts)) return null;
+  return { kind, label: HUMAN_HOLD_LABELS[kind] || 'Human hold', who: who || null, date: dateLabel || shortDate(anchor), ts };
+}
+
+// Permanent human-only holds (owner 2026-12-19): complaints/safety, emergencies,
+// cancellations, blocking commercial quotes, and unpinned booked visits inside 72h.
+// Selects only short labels + First L. names + dates (never free-text or gate codes).
+async function loadHumanHolds({ database = db, now = new Date() } = {}) {
+  const rows = await database('triage_items as t')
+    .leftJoin('customers as c', 'c.id', 't.related_customer_id')
+    .where('t.status', 'open')
+    .whereIn('t.reason_code', HUMAN_HOLD_REASONS)
+    .orderBy('t.created_at', 'asc')
+    .orderBy('t.id', 'asc')
+    .select('t.id', 't.reason_code', 't.severity', 't.created_at', 'c.first_name', 'c.last_name');
+  const triageHolds = (rows || []).filter((r) => !(r.reason_code === 'commercial_requires_quote' && r.severity === 'advisory'));
+  const unpinnedVisits = await loadUnpinnedUpcomingBookedVisits(database, now);
+  const candidates = [
+    ...triageHolds.map((r) => holdCandidate(r.reason_code, shortHoldName(r.first_name, r.last_name), r.created_at, shortDate(r.created_at))),
+    ...unpinnedVisits.map((v) => {
+      const ymd = dateOnlyString(v.scheduledDate);
+      const anchor = v.createdAt || (ymd ? `${ymd}T12:00:00Z` : null);
+      return holdCandidate('unpinned_booked_visit', v.name, anchor, ymd ? `for ${shortDate(ymd)}` : shortDate(anchor));
+    }),
+  ].filter(Boolean).sort((a, b) => a.ts - b.ts);
+  const oldest = candidates.length ? (({ ts: _ts, ...rest }) => rest)(candidates[0]) : null;
+  const link = oldest?.kind === 'unpinned_booked_visit' ? '/admin/dispatch?tab=schedule' : '/admin/communications';
+  return { count: triageHolds.length + unpinnedVisits.length, oldest, link };
+}
+
+function humanHoldsList(humanHolds) {
+  if (!humanHolds?.count) return [];
+  const o = humanHolds.oldest;
+  const meta = [o?.date, o?.who].filter(Boolean).join(', ');
+  const oldestText = o ? ` Oldest unhandled hold: ${o.label}${meta ? ` (${meta})` : ''}.` : '';
+  const link = humanHolds.link || '/admin/communications';
+  return [{
+    key: 'humanHolds',
+    count: humanHolds.count,
+    phrase: `${humanHolds.count} human ${plural(humanHolds.count, 'hold', 'holds')}`,
+    detail: `Permanent human holds waiting (complaints, cancellations, commercial quotes, unpinned 72h stops): ${humanHolds.count}.${oldestText} Page: ${link}`,
+    link,
+  }];
+}
+
 // The lists with a count above zero, in the owner's order, each with the short
 // phrase for the "why" and the detail text.
-function buildLists({ alerts, staleContacts, promises, drafts, visits, parked }) {
+function buildLists({ alerts, staleContacts, promises, drafts, visits, parked, humanHolds }) {
   const lists = [];
   if (alerts?.count > 0) lists.push(fellOffList(alerts));
   if (staleContacts?.count > 0) lists.push(staleContactsList(staleContacts));
@@ -353,6 +423,7 @@ function buildLists({ alerts, staleContacts, promises, drafts, visits, parked })
     });
   }
   lists.push(...parkedReviewsList(parked));
+  lists.push(...humanHoldsList(humanHolds));
   return lists;
 }
 
@@ -422,6 +493,7 @@ const defaultLoaders = {
   drafts: loadDraftOnlyVisits,
   visits: loadOpenPastVisits,
   parked: loadParkedReviews,
+  humanHolds: loadHumanHolds,
 };
 
 /**
@@ -443,9 +515,14 @@ async function runMondayReview({ now = new Date(), database = db, loaders = {} }
     logger.warn(`[monday-review] parked-reviews list not read; this week goes out without it: ${require('./notification-service').safeErrorSummary(err)}`);
     return null;
   });
-  const lists = buildLists({ alerts, staleContacts, promises, drafts, visits, parked });
+  const humanHolds = await read.humanHolds(ctx).catch((err) => {
+    logger.warn(`[monday-review] human-holds list not read; this week goes out without it: ${require('./notification-service').safeErrorSummary(err)}`);
+    return null;
+  });
+  const lists = buildLists({ alerts, staleContacts, promises, drafts, visits, parked, humanHolds });
   const dedupeKey = `${KEY_PREFIX}${etDateString(now)}`;
-  if (!lists.length && (parked === null || alerts?.unread || alerts?.capped || staleContacts?.unread || staleContacts?.capped)) {
+  const incomplete = [parked, humanHolds].includes(null) || [alerts, staleContacts].some((x) => x?.unread || x?.capped);
+  if (!lists.length && incomplete) {
     return { count: 0, outcome: 'unknown' };
   }
   if (!lists.length) {
@@ -474,7 +551,7 @@ module.exports = {
   runMondayReview,
   KEY_PREFIX,
   _private: {
-    loadOverduePromises, loadDraftOnlyVisits, loadOpenPastVisits, loadParkedReviews,
+    loadOverduePromises, loadDraftOnlyVisits, loadOpenPastVisits, loadParkedReviews, loadHumanHolds,
     reviewerLabel, buildLists, composeReview, closeReviewRows, shortDate,
     DRAFT_FLOOR_DAYS, REPLACED, NOTHING,
   },
