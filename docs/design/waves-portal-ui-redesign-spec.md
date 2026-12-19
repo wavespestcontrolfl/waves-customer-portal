@@ -1,6 +1,6 @@
 # Waves Portal — UI Redesign Specification
 
-**Staff palette exception, December 15, 2026.** The [Waves Admin colors decision](DECISIONS.md#2026-12-15--waves-admin-colors) supersedes the monochrome baseline for the V2 staff shell, navigation, current stop, inbox, directory and primary actions.
+**Staff design system update, December 19, 2026 (supersedes monochrome & light-only styling rules).** The [Waves Admin V2 unification decision](DECISIONS.md#2026-12-19--waves-admin-v2-design-system-across-all-new-and-refreshed-admin-screens) extends the December 15 Waves blues, 14px rounded cards, yellow/navy primary CTA, and light/dark CSS token system across ALL new and refreshed `/admin/*` screens. The historical monochrome, light-only, 6–8px radius, and uppercase-CTA styling sections below are superseded; density, 1:1 visual-refresh discipline, and role/data contracts still apply.
 
 A prescriptive design spec for rebuilding the Waves Portal (/admin and /tech) in a monochrome-professional visual language. Written to be handed to Claude Code as an implementation brief.
 

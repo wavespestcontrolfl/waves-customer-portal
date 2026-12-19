@@ -542,3 +542,44 @@ it('shows nothing about the engine when the payload has no engine block', async 
   await screen.findByText('No scheduled days in range');
   expect(screen.queryByText(/Route engine/)).not.toBeInTheDocument();
 });
+
+it('renders stacked mobile day cards with two technicians, planned vs actual, and unknown values at 390px', async () => {
+  const originalWidth = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+  try {
+    mockAdminFetch.mockResolvedValue(ok({
+      driveModel: 'calibrated',
+      days: [
+        {
+          date: '2026-09-01',
+          closed: false,
+          byTech: [{
+            technicianId: 'tech1', technician: 'Tech One', driveModel: 'calibrated',
+            planned: { stops: 4, physicalStops: 4, onSiteMinutes: 100, driveMinutes: 35, waitMinutes: 0, driveShare: 0.26, stopsPerHour: 1.8, returnMinute: 780, lateVisits: null },
+            actual: { onSiteMinutes: 95, onSiteCoverage: { covered: 4, total: 4, gps: 4 }, driveMinutes: 40, driveTrips: 4, spanMinutes: 150 },
+          }],
+        },
+        {
+          date: '2026-10-02',
+          closed: true,
+          byTech: [{
+            technicianId: 'tech2', technician: 'Tech Two', driveModel: 'calibrated',
+            planned: { stops: 2, physicalStops: 2, onSiteMinutes: 50, driveMinutes: 20, waitMinutes: 5, driveShare: 0.29, stopsPerHour: 1.5, returnMinute: 600, lateVisits: 0 },
+            actual: null,
+          }],
+        },
+      ],
+    }));
+    render(<DayScorecardPanel />);
+    const list = await screen.findByTestId('scorecard-mobile-list');
+    expect(within(list).getByText('Tech One')).toBeInTheDocument();
+    expect(within(list).getByText('Tech Two')).toBeInTheDocument();
+    expect(within(list).getByText('Planned (calibrated)')).toBeInTheDocument();
+    expect(within(list).getByText('Actual')).toBeInTheDocument();
+    expect(within(list).getByText('Closed')).toBeInTheDocument();
+    expect(within(list).getAllByText('unknown').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalWidth });
+  }
+});
