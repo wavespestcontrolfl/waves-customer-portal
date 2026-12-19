@@ -57,13 +57,31 @@ async function closeAdminAlertIds(conn, ids, reason, { now = new Date(), resolut
     reason, { now, resolution });
 }
 
+// Max prefix length backed by notifications_admin_open_dedupe_prefix_idx.
+const OPEN_DEDUPE_PREFIX_INDEX_LEN = 120;
+
+// Shared query for open (not auto-cleared) admin rows under a dedupeKey prefix.
+// Repeats the literal partial-index predicate and adds the implied left(..., 120)
+// COLLATE "C" prefix guard when prefix fits within 120 chars so Postgres uses
+// notifications_admin_open_dedupe_prefix_idx while preserving exact full-key
+// semantics for arbitrarily long prefixes.
+function openAdminAlertQuery(conn, prefix) {
+  const query = conn('notifications')
+    .whereRaw("recipient_type = 'admin'")
+    .whereRaw("metadata->>'autoCleared' IS DISTINCT FROM 'true'")
+    .whereRaw("metadata->>'dedupeKey' IS NOT NULL")
+    .whereRaw("starts_with(metadata->>'dedupeKey', ?)", [prefix]);
+  if (typeof prefix === 'string' && prefix.length > 0 && prefix.length <= OPEN_DEDUPE_PREFIX_INDEX_LEN) {
+    query.whereRaw("starts_with((left(metadata->>'dedupeKey', 120) COLLATE \"C\"), (?::text COLLATE \"C\"))", [prefix]);
+  }
+  return query;
+}
+
 // The dedupe keys of every admin row under a key prefix that is not yet
 // auto-cleared (read or unread) — the set a source judges against its live
 // findings to decide what to close.
 async function openAdminAlertKeys(conn, prefix) {
-  const rows = await conn('notifications').where({ recipient_type: 'admin' })
-    .whereRaw("starts_with(metadata->>'dedupeKey', ?)", [prefix])
-    .whereRaw("metadata->>'autoCleared' IS DISTINCT FROM 'true'")
+  const rows = await openAdminAlertQuery(conn, prefix)
     .select(conn.raw("metadata->>'dedupeKey' as dedupe_key"));
   return [...new Set(rows.map((r) => r.dedupe_key))];
 }
@@ -132,9 +150,7 @@ async function raiseAdminAlertWithReopen(category, title, body, opts = {}) {
 // prefix, for a caller that must know what a standing alert is about before
 // closing it.
 async function openAdminAlertMetadata(conn, prefix) {
-  const rows = await conn('notifications').where({ recipient_type: 'admin' })
-    .whereRaw("starts_with(metadata->>'dedupeKey', ?)", [prefix])
-    .whereRaw("metadata->>'autoCleared' IS DISTINCT FROM 'true'")
+  const rows = await openAdminAlertQuery(conn, prefix)
     .select('metadata');
   return rows.map((r) => (typeof r.metadata === 'string' ? JSON.parse(r.metadata) : r.metadata) || {});
 }
