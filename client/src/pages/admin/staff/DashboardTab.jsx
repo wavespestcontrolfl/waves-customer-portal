@@ -6,7 +6,6 @@ import {
   adminFetch, sCard, sBtn, sBadge, fmt, fmtHrs, fmtPct, errMessage,
   effectivePayRate, paidMinutesOf, unpaidMinutesOf, MiniStat, LoadFailedNotice, UtilRing,
 } from "./staffShared";
-import { CompactStatSummary } from "../../../components/admin/CompactStatSummary";
 
 // =============================================================================
 // DASHBOARD TAB
@@ -93,6 +92,17 @@ export function DashboardTab({ showToast }) {
       return s + (activeMinutesFor(sh) / 60) * effectivePayRate(tech);
     }, 0);
   const todayUtil = todayShiftMin > 0 ? (todayJobMin / todayShiftMin) * 100 : 0;
+
+  const laborTotals = [
+    { label: "Total Hours", value: fmtHrs(todayPaidMin), color: D.teal },
+    // Labor cost reveals wages. Revenue, jobs and utilization use office-only data.
+    ...(isRestrictedViewer ? [] : [
+      { label: "Labor Cost", value: fmt(todayLaborCost), color: D.amber },
+      { label: "Revenue", value: fmt(todayRevenue), color: D.green },
+      { label: "Jobs Done", value: todayJobs, color: D.purple },
+      { label: "Utilization", value: fmtPct(todayUtil), color: todayUtil >= 70 ? D.green : todayUtil >= 50 ? D.amber : D.red },
+    ]),
+  ];
 
   // This week totals
   const weekPaidMin = weekDailies.reduce(
@@ -252,15 +262,21 @@ export function DashboardTab({ showToast }) {
       >
         Today's Labor
       </div>{" "}
-      <CompactStatSummary className="mb-6" items={[
-        { label: "Total Hours", value: fmtHrs(todayPaidMin) },
-        /* Labor cost implies a coworker wage: office-only. */
-        !isRestrictedViewer && { label: "Labor Cost", value: fmt(todayLaborCost), tone: "warn" },
-        /* Revenue / Jobs Done / Utilization derive from office-only fields. */
-        !isRestrictedViewer && { label: "Revenue", value: fmt(todayRevenue), tone: "success" },
-        !isRestrictedViewer && { label: "Jobs Done", value: todayJobs },
-        !isRestrictedViewer && { label: "Utilization", value: fmtPct(todayUtil), tone: todayUtil >= 70 ? "success" : todayUtil >= 50 ? "warn" : "alert" },
-      ]} />
+      <dl style={{
+        display: "flex", flexWrap: "wrap", gap: 1, margin: "0 0 24px", background: D.border,
+      }}>
+        {laborTotals.map(({ label, value, color }) => (
+          <div key={label} style={{
+            display: "flex", flexDirection: isMobile ? "row" : "column",
+            flex: isMobile ? "1 1 100%" : "1 1 120px", minWidth: 0,
+            alignItems: "baseline", justifyContent: "space-between", gap: 4,
+            background: D.card, padding: "10px 12px", flexWrap: "wrap",
+          }}>
+            <dt style={{ fontSize: 14, color: D.text }}>{label}</dt>
+            <dd style={{ margin: 0, fontFamily: MONO, color, fontSize: 18, fontWeight: 600, overflowWrap: "anywhere" }}>{value}</dd>
+          </div>
+        ))}
+      </dl>
       {/* This Week Bar Chart */}
       <div
         style={{
