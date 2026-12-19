@@ -67,6 +67,38 @@ describe("AdminCommandHeader heading hierarchy", () => {
     }
   });
 
+  it("hides both section pickers when hideSectionPicker is set while keeping active reveal", () => {
+    const observers = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(sync) { observers.push(sync); }
+      observe() {}
+      disconnect() {}
+    });
+    try {
+      const { unmount } = render(<AdminCommandHeader title="SEO" hideSectionPicker
+        sections={[{ key: "a", label: "Overview" }, { key: "b", label: "Content" }]} activeKey="b"
+        secondarySections={[{ key: "x", label: "Audit" }, { key: "y", label: "Rankings" }]} secondaryActiveKey="y" />);
+      const navs = screen.getAllByRole("navigation");
+      for (const nav of navs) {
+        Object.defineProperties(nav, { scrollWidth: { value: 300 }, clientWidth: { value: 200 } });
+        Object.defineProperty(nav.parentElement, "clientWidth", { value: 200 });
+        nav.getBoundingClientRect = () => ({ left: 0, right: 200, width: 200 });
+      }
+      const [first, second] = navs;
+      screen.getByRole("button", { name: "Content" }).getBoundingClientRect =
+        () => ({ left: 170 - first.scrollLeft, right: 265 - first.scrollLeft, width: 95 });
+      screen.getByRole("button", { name: "Rankings" }).getBoundingClientRect =
+        () => ({ left: 170 - second.scrollLeft, right: 265 - second.scrollLeft, width: 95 });
+      act(() => observers.forEach(sync => sync()));
+      expect(first.scrollLeft).toBeGreaterThanOrEqual(65);
+      expect(second.scrollLeft).toBeGreaterThanOrEqual(65);
+      expect(screen.queryByRole("combobox")).toBeNull();
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("puts the primary action first without changing handlers or readiness", () => {
     const create = vi.fn();
     const secondary = vi.fn();

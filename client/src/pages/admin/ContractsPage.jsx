@@ -61,7 +61,7 @@ export default function ContractsPage() {
       {/* One header card: Templates / Requests on the first row; the active
           tab page hands its category/status filters + actions up for the
           second row instead of stacking a second header. */}
-      <AdminCommandHeader
+      <AdminCommandHeader hideSectionPicker
         variant="workspace"
         title="Contracts"
         icon={FileText}
