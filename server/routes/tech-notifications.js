@@ -28,9 +28,13 @@ const DAY_SCOPED_NOTICE_TYPES_SQL = [
 const ISO_TS_PATTERN = '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}(:?[0-9]{2})?)$';
 
 function pastDayRouteNoticeSql(alias, today) {
+  // Prefer scheduled_service_id (grouped customer_visit_photos puts the group
+  // id in visit_id and the scheduled_services row id in scheduled_service_id)
+  // and service_id (lawn_watering_tech_note) before falling back to visit_id.
   const visitId = `CASE`
-    + ` WHEN ${alias}.payload->>'visit_id' ~* '${UUID_PATTERN}' THEN (${alias}.payload->>'visit_id')::uuid`
     + ` WHEN ${alias}.payload->>'scheduled_service_id' ~* '${UUID_PATTERN}' THEN (${alias}.payload->>'scheduled_service_id')::uuid`
+    + ` WHEN ${alias}.payload->>'service_id' ~* '${UUID_PATTERN}' THEN (${alias}.payload->>'service_id')::uuid`
+    + ` WHEN ${alias}.payload->>'visit_id' ~* '${UUID_PATTERN}' THEN (${alias}.payload->>'visit_id')::uuid`
     + ' END';
   const fallbackDay = `CASE`
     + ` WHEN ${alias}.payload->>'scheduled_date' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN LEFT(${alias}.payload->>'scheduled_date', 10)`
@@ -39,9 +43,10 @@ function pastDayRouteNoticeSql(alias, today) {
     + ' END';
   // Arrival-check notices belong to one specific promised arrival window;
   // once that window's ET day passes (even if the visit was later moved to a
-  // future date), hide the old arrival card at read time.
+  // future date), hide the old arrival card at read time. Bind ISO_TS_PATTERN
+  // so regex '?' quantifiers are never parsed by Knex as binding placeholders.
   const trackingWindowDay = `CASE`
-    + ` WHEN ${alias}.payload->'promised_window'->>'start_at' ~ '${ISO_TS_PATTERN}'`
+    + ` WHEN ${alias}.payload->'promised_window'->>'start_at' ~ ?`
     + ` THEN to_char((${alias}.payload->'promised_window'->>'start_at')::timestamptz AT TIME ZONE 'America/New_York', 'YYYY-MM-DD')`
     + ` ELSE to_char(${alias}.created_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD')`
     + ' END';
@@ -55,7 +60,7 @@ function pastDayRouteNoticeSql(alias, today) {
       + ` AND hv.scheduled_date < ?::date AND NOT (hv.customer_pick_by IS NOT NULL AND hv.window_start IS NULL))`
       + ` OR (NOT EXISTS (SELECT 1 FROM scheduled_services hv_any WHERE hv_any.id = ${visitId}) AND (${fallbackDay}) < ?)`
       + ')))',
-    bindings: [today, today, today, today],
+    bindings: [ISO_TS_PATTERN, today, today, today, today],
   };
 }
 

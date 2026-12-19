@@ -175,15 +175,27 @@ describe('feed age rules', () => {
     expect(pastDayCall).toBeTruthy();
     const [sql, bindings] = pastDayCall;
     // Evaluates follow_through_tracking by promised_window start_at in ET and linked visit date
-    expect(sql).toMatch(/promised_window'->>'start_at'/);
+    expect(sql).toMatch(/promised_window'->>'start_at' ~ \?/);
     expect(sql).toMatch(/America\/New_York/);
     expect(sql).toMatch(/hv\.scheduled_date < \?::date/);
     expect(sql).toMatch(/customer_visit_photos/);
     expect(sql).toMatch(/tech_open_visit_nudge/);
+    expect(sql).toMatch(/lawn_watering_tech_note/);
+    // Prefers scheduled_service_id (grouped photo notices) and service_id (lawn watering) before visit_id
+    expect(sql.indexOf("payload->>'scheduled_service_id'")).toBeGreaterThan(-1);
+    expect(sql.indexOf("payload->>'service_id'")).toBeGreaterThan(sql.indexOf("payload->>'scheduled_service_id'"));
+    expect(sql.indexOf("payload->>'visit_id'")).toBeGreaterThan(sql.indexOf("payload->>'service_id'"));
     // Never hides direct tech-line texts or route handovers by clock
     expect(sql).not.toMatch(/tech_line_sms/);
     expect(sql).not.toMatch(/series_handover/);
-    expect(bindings).toHaveLength(4);
-    expect(bindings[0]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(bindings).toHaveLength(5);
+    expect(bindings[1]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // Real Knex PG compiler must accept the raw predicate and emit exact positional $1..$5 bindings
+    const pgKnex = require('knex')({ client: 'pg' });
+    const compiled = pgKnex('tech_notifications').whereRaw(sql, bindings).toSQL().toNative();
+    expect(compiled.bindings).toHaveLength(5);
+    expect(compiled.sql).toContain('$1');
+    expect(compiled.sql).toContain('$5');
+    expect(compiled.sql).not.toContain('$6');
   });
 });
