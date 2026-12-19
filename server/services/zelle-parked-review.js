@@ -110,6 +110,8 @@ async function loadUnlinkedPaidZelleInvoices(minEtDay, maxEtDay, { database = db
     .join('customers as c', 'c.id', 'i.customer_id')
     .where('i.status', 'paid')
     .whereRaw("LOWER(COALESCE(i.payment_method, '')) = 'zelle'")
+    .whereNull('i.payer_id')
+    .whereNull('i.payer_statement_id')
     .whereNotNull('i.paid_at')
     .whereRaw("(i.paid_at AT TIME ZONE 'America/New_York')::date BETWEEN ?::date AND ?::date", [minEtDay, maxEtDay])
     .whereNotExists(function noClaimedOrAppliedNoticeLink() {
@@ -120,7 +122,7 @@ async function loadUnlinkedPaidZelleInvoices(minEtDay, maxEtDay, { database = db
       this.select(database.raw('1')).from('payments as p')
         .whereRaw("p.metadata::jsonb ->> 'invoice_id' = i.id::text")
         .whereIn('p.status', ['paid', 'refunded', 'processing'])
-        .whereRaw("(p.metadata::jsonb ->> 'partial_payment' = 'true' OR p.metadata::jsonb ->> 'completes_part_payments' = 'true' OR (p.description IS NOT NULL AND LOWER(p.description) NOT LIKE '%zelle%'))");
+        .whereRaw("(p.metadata::jsonb ->> 'partial_payment' = 'true' OR p.metadata::jsonb ->> 'completes_part_payments' = 'true' OR CASE WHEN p.metadata::jsonb ? 'method' THEN LOWER(COALESCE(p.metadata::jsonb ->> 'method', '')) <> 'zelle' ELSE (p.description IS NOT NULL AND LOWER(p.description) NOT LIKE '%zelle%') END)");
     })
     .orderBy([{ column: 'i.paid_at', order: 'desc' }, { column: 'i.id', order: 'asc' }])
     .select(
@@ -260,12 +262,17 @@ async function attachRecentPaidZelleHints(notices, { database = db, windowDays =
   const days = collectNoticeEtDays(list);
   if (!days.length) return list.map((n) => (n?.status === 'parked' ? { ...n, recent_paid_zelle: null } : n));
 
-  const minPaidDay = shiftCalendarDay(days[0], -windowDays);
-  const maxPaidDay = shiftCalendarDay(days[days.length - 1], windowDays);
-  const paidRows = await loadUnlinkedPaidZelleInvoices(minPaidDay, maxPaidDay, { database });
   const extraParked = Array.isArray(allParkedNotices)
     ? allParkedNotices
-    : await loadCompetingParkedWindow(shiftCalendarDay(minPaidDay, -windowDays), shiftCalendarDay(maxPaidDay, windowDays), { database });
+    : await loadCompetingParkedWindow(shiftCalendarDay(days[0], -2 * windowDays), shiftCalendarDay(days[days.length - 1], 2 * windowDays), { database });
+  // Load paid invoices across the union of displayed AND off-page competing notices'
+  // windows so every off-page notice resolves against its own full ±windowDays set.
+  const allDays = [...days, ...collectNoticeEtDays(extraParked)].sort();
+  const paidRows = await loadUnlinkedPaidZelleInvoices(
+    shiftCalendarDay(allDays[0], -windowDays),
+    shiftCalendarDay(allDays[allDays.length - 1], windowDays),
+    { database },
+  );
   const matchedPerIndex = list.map((n) => (n?.status === 'parked' ? matchRecentPaidCustomer(n, paidRows, windowDays) : null));
   const noticesByInvoice = buildCompetingByInvoice(list, matchedPerIndex, extraParked, paidRows, windowDays);
 

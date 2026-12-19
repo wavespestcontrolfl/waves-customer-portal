@@ -41,7 +41,7 @@ function makeDbMock() {
   const fn = jest.fn((table) => {
     const queue = selectsByTable[table] || [];
     const chain = {};
-    ['join', 'where', 'whereIn', 'whereRaw', 'whereNotNull', 'whereNotExists', 'orderBy', 'limit'].forEach((m) => {
+    ['join', 'where', 'whereIn', 'whereRaw', 'whereNull', 'whereNotNull', 'whereNotExists', 'orderBy', 'limit'].forEach((m) => {
       chain[m] = jest.fn(() => chain);
     });
     chain.select = jest.fn(async () => (queue.length ? queue.shift() : []));
@@ -217,6 +217,29 @@ describe('attachRecentPaidZelleHints', () => {
     ], { database: makeDbMock() });
     expect(out[0].recent_paid_zelle).toMatchObject({ multiple_parked_notices: false, competing_parked_count: 1 });
     expect(out[1].recent_paid_zelle).toMatchObject({ multiple_parked_notices: false, competing_parked_count: 1 });
+  });
+
+  test('loads paid invoices across off-page competing notices windows so an off-page full-name match does not falsely collide by surname', async () => {
+    const dbMock = makeDbMock();
+    // Displayed notice (Nov 21, Pat Vance) matches Pat Vance's Nov 14 invoice.
+    // Off-page notice (Nov 8, Sam Vance) has its own full-name invoice on Nov 5.
+    // Without widening the paid-invoice window to Nov 8 - 7d (Nov 1), Sam Vance
+    // would miss Nov 5 and falsely surname-match Pat Vance's Nov 14 invoice.
+    selectsByTable['inbound_payment_notices as cpn'] = [[
+      parkedNotice({ id: 'n-sam', payer_name: 'Sam Vance', received_at: '2026-11-08T05:00:00.000Z' }),
+    ]];
+    selectsByTable['invoices as i'] = [[
+      paidInvoiceRow({ id: UUID_1, customer_id: 'cust-pat', customer_first_name: 'Pat', customer_last_name: 'Vance', paid_et_day: '2026-11-14' }),
+      paidInvoiceRow({ id: UUID_2, customer_id: 'cust-sam', customer_first_name: 'Sam', customer_last_name: 'Vance', paid_et_day: '2026-11-05' }),
+    ]];
+    const [out] = await attachRecentPaidZelleHints([
+      parkedNotice({ id: 'n-pat', payer_name: 'Pat Vance', received_at: '2026-11-21T05:00:00.000Z' }),
+    ], { database: dbMock });
+    expect(out.recent_paid_zelle).toMatchObject({
+      customer_id: 'cust-pat',
+      multiple_parked_notices: false,
+      competing_parked_count: 1,
+    });
   });
 
   test('flags competing parked transfers across pages even when only one notice is in the current display page', async () => {

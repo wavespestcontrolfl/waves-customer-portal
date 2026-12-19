@@ -204,13 +204,32 @@ postgres('zelle-parked-review against migrated PostgreSQL', () => {
     }
   });
 
-  test('attaches factual unlinked Zelle hint with live open balance inside ±7 ET days, and excludes 8-day-old and non-Zelle invoices', async () => {
+  test('attaches factual unlinked Zelle hint (including prepaid metadata.method=zelle) while excluding payer-billed, 8-day-old, and non-Zelle invoices', async () => {
     const cust = await seedCustomer('Pat', 'Synthhint');
+    const [hoa] = await trx('payers').insert({ display_name: 'Synthetic Payer HOA' }).returning('*');
     const paidInv = await seedInvoice(cust.id, {
       total: '250.00',
       status: 'paid',
       payment_method: 'zelle',
       paid_at: parseETDateTime('2026-11-21T18:02'),
+    });
+    // Scheduled-service prepayment shape: generic description without "Zelle",
+    // structured tender stored in metadata.method = 'zelle' -> MUST be included!
+    await trx('payments').insert({
+      customer_id: cust.id,
+      amount: '250.00',
+      status: 'paid',
+      payment_date: '2026-11-21',
+      description: 'Prepaid service visit',
+      metadata: JSON.stringify({ invoice_id: paidInv.id, method: 'zelle' }),
+    });
+    // Payer-billed (HOA) Zelle invoice -> excluded from homeowner payment hints!
+    await seedInvoice(cust.id, {
+      total: '100.00',
+      status: 'paid',
+      payment_method: 'zelle',
+      payer_id: hoa.id,
+      paid_at: parseETDateTime('2026-11-21T18:03'),
     });
     // 8 days earlier -> excluded; cash -> excluded
     await seedInvoice(cust.id, {
