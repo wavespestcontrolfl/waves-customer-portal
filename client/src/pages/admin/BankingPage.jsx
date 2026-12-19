@@ -2071,7 +2071,7 @@ export default function BankingPage() {
       density="comfortable"
       className="ui-workspace mx-auto max-w-[1300px] text-ui-body text-zinc-900"
     >
-      <AdminCommandHeader
+      <AdminCommandHeader hideSectionPicker
         title="Banking"
         icon={Landmark}
         sections={nav.sections}
