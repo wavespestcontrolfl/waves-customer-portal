@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   canIdlePrefetch,
+  canIntentPrefetch,
   preloadAdminRouteForPath,
+  preloadAdminRouteOnIntent,
   resetAdminRoutePreloadForTests,
   routePreloadKeyForPath,
   scheduleDailyAdminPrefetch,
@@ -119,6 +121,34 @@ describe('adminRoutePreload', () => {
       vi.stubGlobal('window', prevWindow);
       vi.stubGlobal('sessionStorage', prevStorage);
     }
+  });
+
+  it('maps secondary admin workspace routes and skips intent prefetch on Save-Data, 2G, or offline', async () => {
+    expect(routePreloadKeyForPath('/admin/projects?projectId=p1')).toBe('projects');
+    expect(routePreloadKeyForPath('/admin/timetracking?tab=approvals')).toBe('timetracking');
+    expect(routePreloadKeyForPath('/admin/invoices')).toBe('invoices');
+    expect(routePreloadKeyForPath('/admin/service-library')).toBe('serviceLibrary');
+    expect(canIntentPrefetch({ onLine: false })).toBe(false);
+    expect(canIntentPrefetch({ onLine: true, connection: { saveData: true } })).toBe(false);
+    expect(canIntentPrefetch({ onLine: true, connection: { effectiveType: '2g' } })).toBe(false);
+    expect(canIntentPrefetch({ onLine: true, connection: { effectiveType: '3g' } })).toBe(true);
+
+    const projectsLoader = vi.fn()
+      .mockRejectedValueOnce(new Error('network hiccup'))
+      .mockResolvedValueOnce({ default: {} });
+    const loaders = { projects: [projectsLoader] };
+
+    expect(preloadAdminRouteOnIntent('/admin/projects', { hasToken: () => true, nav: { onLine: true, connection: { saveData: true } }, loaders })).toBeNull();
+    expect(projectsLoader).not.toHaveBeenCalled();
+
+    // First intent attempt fails and clears the dedupe key so a subsequent intent can retry.
+    expect(preloadAdminRouteOnIntent('/admin/projects', { hasToken: () => true, nav: { onLine: true }, loaders })).toBe('projects');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(preloadAdminRouteOnIntent('/admin/projects', { hasToken: () => true, nav: { onLine: true }, loaders })).toBe('projects');
+    expect(projectsLoader).toHaveBeenCalledTimes(2);
+    // Subsequent duplicate intent is deduplicated once succeeded.
+    expect(preloadAdminRouteOnIntent('/admin/projects', { hasToken: () => true, nav: { onLine: true }, loaders })).toBe('projects');
+    expect(projectsLoader).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -5,6 +5,7 @@ import {
 } from "./serverDictation";
 import useServerDictationMode, { readToken } from "./useServerDictationMode";
 import useMicMeter from "./useMicMeter";
+import { isGlassesBridgeAvailable, startGlassesDictationSession } from "../native/wavesAdminGlasses";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -116,7 +117,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
   const [listening, setListening] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadAvailable, setUploadAvailable] = useState(false);
-  const [activeStream, setActiveStream] = useState(null);
+  const [activeStream, setActiveStream] = useState(null); const [nativeRecording, setNativeRecording] = useState(false);
   const { elapsedSeconds, audioLevel } = useMicMeter(activeStream, listening);
   // The words so far while a server-mode recording runs (live words); "" otherwise.
   const [liveText, setLiveText] = useState("");
@@ -382,6 +383,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
       startingRef.current = false;
       if (mountedRef.current) setStarting(false);
     };
+    if (isGlassesBridgeAvailable() && await startGlassesDictationSession({ clip, slot, clipMaxMs, mountedRef, recorderRef, unguardRef, setNativeRecording, setListening, uploadClip, doneStarting, readToken, guardRecording, stopOnLoginChange, stopQuietly })) return;
     let stream;
     try {
       stream = await requestMicStream();
@@ -703,12 +705,10 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     recorder.onstop = null;
     recorder.onerror = null;
     try {
-      recorder.stream?.getTracks?.().forEach((t) => t.stop());
-      recorder.stop();
-    } catch {
-      /* no-op */
-    }
-    recorderRef.current = null;
+      if (typeof recorder.abandon === "function") recorder.abandon();
+      else { recorder.stream?.getTracks?.().forEach((t) => t.stop()); recorder.stop(); }
+    } catch { /* no-op */ }
+    recorderRef.current = null; if (mountedRef.current) setNativeRecording(false);
   }, []);
   useEffect(() => {
     mountedRef.current = true;
@@ -768,5 +768,5 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     }
   }, [clearLive, dropRecorder]);
 
-  return { listening, recording: Boolean(activeStream && listening), supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds };
+  return { listening, recording: Boolean((activeStream || nativeRecording) && listening), supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds };
 }

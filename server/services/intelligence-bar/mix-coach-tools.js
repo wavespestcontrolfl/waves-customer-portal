@@ -112,18 +112,25 @@ async function runRoutePlan(input, { techId, technician }) {
     resolvedTechId = reqTech;
   }
   const productIds = Array.isArray(input.product_ids) ? input.product_ids : [];
-  const plan = await mixPlan.buildRouteMixPlan(db, {
-    technicianId: resolvedTechId,
-    date: input.date || null,
-    productIds,
-  });
+  const rigId = String(input.rig_id || '').trim();
+  const planArgs = { technicianId: resolvedTechId, date: input.date || null, productIds };
+  const inputs = { date: null, technician_id: resolvedTechId, product_ids: productIds, scoped_to_self: Boolean(technician) };
+  if (rigId) {
+    planArgs.rigId = rigId;
+    inputs.rig_id = rigId;
+  }
+  const plan = await mixPlan.buildRouteMixPlan(db, planArgs);
+  inputs.date = plan.date;
   const safetyLines = buildMixSafetySpeech(plan.mixSafety);
+  if (plan.sprayerCompatibility) {
+    safetyLines.push(...plan.sprayerCompatibility.warnings.map((w) => w.message));
+  }
   const speak = resolvedTechId
     ? summarizeRouteMixSpeak(plan, safetyLines)
     : [`No technician route was linked for ${plan.date}. Provide technician_id to load a tech's stops.`, ...safetyLines].join(' ');
   return {
     calc: 'route_plan',
-    inputs: { date: plan.date, technician_id: resolvedTechId, product_ids: productIds, scoped_to_self: Boolean(technician) },
+    inputs,
     speak,
     date: plan.date,
     stop_count: plan.stopCount,
@@ -133,6 +140,7 @@ async function runRoutePlan(input, { techId, technician }) {
     estimated_rig_loads: plan.estimatedRigLoads,
     route_warnings: plan.routeWarnings,
     mix_safety: plan.mixSafety,
+    ...(plan.sprayerCompatibility ? { sprayer_compatibility: plan.sprayerCompatibility } : {}),
   };
 }
 

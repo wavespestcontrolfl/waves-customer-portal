@@ -60,6 +60,12 @@ function computeTopOffLocal(currentGal, targetGal, ratePer1000, carrierGalPer100
   };
 }
 
+function SprayerWarnings({ compatibility }) {
+  const warnings = compatibility?.warnings || [];
+  if (!warnings.length) return null;
+  return warnings.map((w, i) => <div key={`sprayer-${i}`} className="tf-alert">{w.message}</div>);
+}
+
 function RouteTab({ plan, loading }) {
   if (loading && !plan) return <p role="status">Loading morning route mix…</p>;
   if (!plan) return <p className="tf-muted">Connect once to cache today&apos;s morning route mix.</p>;
@@ -84,6 +90,7 @@ function RouteTab({ plan, loading }) {
           <li><strong>1-gal B&amp;G (Interior):</strong> {bg.gallons ?? 0} gal</li>
         </ul>
         {warnings.map((w, i) => <div key={i} className="tf-alert">{w}</div>)}
+        <SprayerWarnings compatibility={plan.sprayerCompatibility} />
       </div>
 
       <div className="tf-card tf-card-main">

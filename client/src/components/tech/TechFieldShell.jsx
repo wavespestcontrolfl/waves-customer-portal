@@ -1,12 +1,72 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link, matchPath, Outlet, useLocation } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, matchPath, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import AddToHomeScreenHint from './AddToHomeScreenHint';
 import { useTechNavigationLock } from './TechNavigationLock';
 import { useTechBasePath } from './techBasePath';
 import TechEmergencySosDrawer from './TechEmergencySosDrawer';
 import TechMixCalcDrawer from './TechMixCalcDrawer';
 import TechWalkupQrDrawer from './TechWalkupQrDrawer';
+import { getAdminAuthToken } from '../../lib/adminAuth';
+import { dispatchVoiceCommand, normalizeVoiceCommand, useGlassesVoiceCommands, WAVES_VOICE_COMMANDS, WAVES_VOICE_EVENT } from './wavesVoiceCommands';
 import './tech-field.css';
+
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
+
+async function fetchVoiceAnswer(kind) {
+  const token = getAdminAuthToken();
+  const res = await fetch(`${API_BASE}/tech/answers/${encodeURIComponent(kind)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+  if (res.status === 400 && kind === 'promises') return fetchVoiceAnswer('brief');
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+function useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navigate, setSosOpen }) {
+  const [voiceCard, setVoiceCard] = useState(null);
+  const handleCommand = useCallback((rawCommand, source = 'siriIntent') => {
+    const cmd = normalizeVoiceCommand(rawCommand);
+    if (!cmd) return;
+    if (cmd === 'need_office_help') { setSosOpen(true); return; }
+    const spec = WAVES_VOICE_COMMANDS.find((c) => c.id === cmd);
+    const answerKind = spec?.answerKind || (cmd === 'what_did_we_promise' ? 'promises' : null);
+    if (answerKind) {
+      fetchVoiceAnswer(answerKind)
+        .then((d) => setVoiceCard({ title: d.title, lines: Array.isArray(d.lines) ? d.lines : [] }))
+        .catch(() => setVoiceCard({ title: spec?.label || 'Waves Voice', lines: ['Open Today to check this stop.'] }));
+      return;
+    }
+    if (cmd === 'close_stop') {
+      if (!matchPath(base, pathname) && !navigationBusy) {
+        navigate(`${base}${visitKey ? `?visit=${encodeURIComponent(visitKey)}` : ''}`);
+      }
+      if (source !== 'windowEvent') dispatchVoiceCommand('close_stop', source);
+    }
+  }, [base, navigate, navigationBusy, pathname, setSosOpen, visitKey]);
+  useGlassesVoiceCommands(handleCommand);
+  useEffect(() => {
+    const onVoiceCommand = (ev) => {
+      if (ev?.detail?.command && ev?.detail?.source !== 'shell') handleCommand(ev.detail.command, 'windowEvent');
+    };
+    window.addEventListener(WAVES_VOICE_EVENT, onVoiceCommand);
+    return () => window.removeEventListener(WAVES_VOICE_EVENT, onVoiceCommand);
+  }, [handleCommand]);
+  return [voiceCard, setVoiceCard];
+}
+
+function VoiceAnswerBanner({ card, onClose }) {
+  if (!card) return null;
+  return (
+    <div role="status" aria-live="polite" className="tf-card" style={{ marginBottom: 10 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <strong>{card.title}</strong>
+        <button type="button" className="tf-button" onClick={onClose}>Close</button>
+      </div>
+      {card.lines.map((line, i) => <p key={i} style={{ margin: '4px 0 0' }}>{line}</p>)}
+    </div>
+  );
+}
 
 // Mounted only after the admin shell verifies the staff profile. Child routes
 // consume the outlet context. The workspace sits inside Waves Admin: the admin
@@ -15,6 +75,7 @@ import './tech-field.css';
 // persistent 1-tap Mix and Emergency SOS field pills (owner 2026-11-28).
 export default function TechFieldShell({ staffProfile = null, techRole, documentsAvailable }) {
   const base = useTechBasePath();
+  const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const [mixOpen, setMixOpen] = useState(false);
   const [sosOpen, setSosOpen] = useState(false);
@@ -27,6 +88,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
   const visitKey = new URLSearchParams(search).get('visit');
   useEffect(() => { rootRef.current?.closest('.admin-main')?.scrollTo?.({ top: 0, behavior: 'instant' }); }, [pathname, visitKey]);
   const { navigationBusy, setNavigationBusy } = useTechNavigationLock();
+  const [voiceCard, setVoiceCard] = useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navigate, setSosOpen });
   const documentsRoute = Boolean(matchPath(`${base}/documents`, pathname));
   const todayRoute = Boolean(matchPath(base, pathname));
   const moreRoute = Boolean(matchPath(`${base}/more`, pathname));
@@ -57,6 +119,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
       </div>
       <div className="tf-main">
         <AddToHomeScreenHint />
+        <VoiceAnswerBanner card={voiceCard} onClose={() => setVoiceCard(null)} />
         {visit && !todayRoute && <Link className="tf-button" to={`${base}${visitSearch}`} onClick={(event) => { if (navigationBusy) event.preventDefault(); }}>Return to visit</Link>}
         <div className={legacyTool ? 'tf-existing' : undefined}>
           {documentsRoute && !documentsAvailable

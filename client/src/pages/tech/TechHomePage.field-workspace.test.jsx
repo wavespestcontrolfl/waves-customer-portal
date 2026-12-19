@@ -445,7 +445,8 @@ describe('Tech field workspace uses the existing route workflow', () => {
   it('preserves owner-only estimating and the social feature gate in Tools', async () => {
     mount('/admin/today/tools');
     expect(await screen.findByRole('heading', { name: 'Tools' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Protocols & SOPs/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Protocols/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ID guide and scripts/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Field Estimator/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Social Post/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Messages')).not.toBeInTheDocument();
