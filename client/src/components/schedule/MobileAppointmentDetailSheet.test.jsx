@@ -9,10 +9,19 @@
  * negative assertion stays so the terminal button never quietly returns.)
  */
 import { useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 
-vi.mock('./MobileCustomerDetailSheet', () => ({ default: () => null }));
+vi.mock('./MobileCustomerDetailSheet', () => ({
+  default: ({ customerId, focusServiceId }) => (
+    <div
+      data-testid="mobile-customer-detail-sheet"
+      data-customer-id={customerId}
+      data-focus-service-id={focusServiceId}
+    />
+  ),
+}));
 vi.mock('./RainOutSheet', () => ({ default: () => null }));
 vi.mock('./EstimateProvenanceCard', () => ({ default: () => null }));
 vi.mock('../../hooks/useCustomerCards', () => ({
@@ -392,5 +401,74 @@ describe('mobile access to appointment availability', () => {
     } finally {
       cleanup();
     }
+  });
+});
+
+function LocationSpy() {
+  const loc = useLocation();
+  return <div data-testid="location-spy">{`${loc.pathname}${loc.search}`}</div>;
+}
+
+describe('Customer row navigation', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  function renderCustomerRow({ adminActions = true, customerId = 9, save } = {}) {
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      if (options?.method === 'PATCH' && url.endsWith('/note')) return save();
+      return { ok: true, json: async () => ({}) };
+    }));
+    render(
+      <MemoryRouter initialEntries={['/admin/dispatch']}>
+        <LocationSpy />
+        <MobileAppointmentDetailSheet
+          service={{ ...baseService, status: 'confirmed', customerId }}
+          adminActions={adminActions}
+          onClose={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    return screen.getByRole('button', { name: /Test Customer/i });
+  }
+
+  it('opens Customer 360 directly with the appointment customer ID', () => {
+    fireEvent.click(renderCustomerRow({ customerId: 'cust/9 & more' }));
+    expect(screen.getByTestId('location-spy').textContent).toBe('/admin/customers?customerId=cust%2F9%20%26%20more');
+    expect(screen.queryByTestId('mobile-customer-detail-sheet')).toBeNull();
+  });
+
+  it('waits for a single note save before leaving the appointment', async () => {
+    let resolveNote;
+    const pending = new Promise((resolve) => { resolveNote = resolve; });
+    const save = vi.fn(() => pending);
+    const row = renderCustomerRow({ save });
+    fireEvent.change(screen.getByLabelText('Appointment note'), { target: { value: 'Side gate' } });
+    fireEvent.click(row);
+    fireEvent.click(row);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('location-spy').textContent).toBe('/admin/dispatch');
+
+    await act(async () => resolveNote({ ok: true, json: async () => ({}) }));
+    expect(screen.getByTestId('location-spy').textContent).toBe('/admin/customers?customerId=9');
+  });
+
+  it('keeps the appointment and note open when saving fails', async () => {
+    vi.stubGlobal('alert', vi.fn());
+    const row = renderCustomerRow({ save: () => ({ ok: false, status: 500, json: async () => ({ error: 'offline' }) }) });
+    fireEvent.change(screen.getByLabelText('Appointment note'), { target: { value: 'Gate jammed' } });
+    fireEvent.click(row);
+    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Failed to save note: offline'));
+    expect(screen.getByTestId('location-spy').textContent).toBe('/admin/dispatch');
+    expect(screen.getByLabelText('Appointment note').value).toBe('Gate jammed');
+  });
+
+  it('keeps technicians in the restricted customer sheet for this visit', () => {
+    fireEvent.click(renderCustomerRow({ adminActions: false }));
+    expect(screen.getByTestId('location-spy').textContent).toBe('/admin/dispatch');
+    const sheet = screen.getByTestId('mobile-customer-detail-sheet');
+    expect(sheet.getAttribute('data-customer-id')).toBe('9');
+    expect(sheet.getAttribute('data-focus-service-id')).toBe('55');
   });
 });

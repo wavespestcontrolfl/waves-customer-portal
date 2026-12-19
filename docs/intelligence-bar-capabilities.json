@@ -17505,6 +17505,30 @@
       "status": "unmapped"
     },
     {
+      "id": "66acad15355359c4e400c3ac",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/MobileAppointmentDetailSheet.jsx",
+        "line": 915,
+        "handler": "MobileAppointmentDetailSheet"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/customers",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "8LLBy9lqhlJM-6hCgORw_SGtGBdOkv1K_OZz8FEJhtM",
+      "tools": [],
+      "evidence": [
+        "client/src/components/schedule/MobileAppointmentDetailSheet.test.jsx"
+      ],
+      "exception": {
+        "review": "The appointment Customer row opens the selected Customer 360 profile through React Router for office staff. Technicians keep their read-only details.",
+        "reason": "This link only changes the page. Customer 360 uses its existing reads. The link adds no API operation or Intelligence Bar capability."
+      }
+    },
+    {
       "id": "66e74a0c2ff69648f53a83ae",
       "module": "NewsletterTabs.jsx",
       "ui": {

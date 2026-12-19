@@ -2706,7 +2706,7 @@ export default function DispatchPageV2({
           onClose={() => setDetailService(null)}
           onMessage={(svc) => { closeFastSheetsBehindDetails(); openCustomerMessages(svc); }}
           onMessageOnSite={(svc, contact) => { closeFastSheetsBehindDetails(); openOnSiteMessages(svc, contact); }}
-          onOpenVisit={leaveVisitDetails(handleClientSearchSelect)} onReschedule={leaveVisitDetails(setRescheduleService)}
+          onReschedule={leaveVisitDetails(setRescheduleService)}
           onEdit={leaveVisitDetails(setEditingService)}
           onTreatmentPlan={leaveVisitDetails(openTreatmentPlan)}
           onReviewCheckout={leaveVisitDetails(setCheckoutService)}
