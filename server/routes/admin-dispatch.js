@@ -5688,12 +5688,9 @@ router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceF
     const { baseType, filename } = dictationClipType(req.file);
     if (!filename) return res.status(415).json({ error: `Unsupported audio type: ${baseType || 'unknown'}`, code: 'bad_audio_type' });
     const durationSeconds = Number(req.body?.duration_seconds) || 0;
-    const [result, recordName] = await Promise.all([
-      VoiceFill.transcribeVisitClip({
-        serviceId: req.params.serviceId, audio: req.file.buffer, mimeType: baseType, filename, durationSeconds,
-      }),
-      loadVisitRecordName(req.params.serviceId, db),
-    ]);
+    const result = await VoiceFill.transcribeVisitClip({
+      serviceId: req.params.serviceId, audio: req.file.buffer, mimeType: baseType, filename, durationSeconds,
+    });
     const size = `bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds}`;
     const timings = result.timings || { ctxMs: 0, transcribeMs: 0 };
     if (!result.ok) {
@@ -5703,6 +5700,7 @@ router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceF
       return res.status(502).json({ error: 'Transcription unavailable. Type your notes instead.' });
     }
     const formatStart = Date.now();
+    const recordName = await loadVisitRecordName(req.params.serviceId, db, req);
     const formatted = formatVisitNoteTranscript(result.text, { recordName });
     const formatMs = Date.now() - formatStart;
     logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=true chars=${formatted.payload.text.length} cleaned=${formatted.cleaned} ctxMs=${timings.ctxMs} transcribeMs=${timings.transcribeMs} formatMs=${formatMs} totalMs=${Date.now() - totalStart}`);

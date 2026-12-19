@@ -111,7 +111,7 @@ const FRACTION_RULES = [
 
 const DECIMAL_DIGIT_TOKEN = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)';
 const NUM_WORD_PAT = '(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[-\\s](?:one|two|three|four|five|six|seven|eight|nine))?|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|two|three|four|five|six|seven|eight|nine)';
-const COMPOUND_NUM_PREFIX_RE = /(?:\bpoint(?:\s+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine))*|\b(?:hundred|thousand)(?:\s+and)?|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))\s*$/i;
+const COMPOUND_NUM_PREFIX_RE = /(?:\bpoint(?:[\s,-]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine))*|\b(?:hundred|thousand)(?:[\s,]+and)?|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))[\s,-]*$/i;
 
 function formatDecimalSpoken(intWord, seq) {
   let intPart = '0';
@@ -124,7 +124,7 @@ function formatDecimalSpoken(intWord, seq) {
       intPart = String(parsed);
     }
   }
-  const digits = seq.toLowerCase().split(/\s+/).map((w) => DIGIT_WORDS[w] ?? '').join('');
+  const digits = seq.toLowerCase().split(/[\s-]+/).map((w) => DIGIT_WORDS[w] ?? '').join('');
   return digits ? `${intPart}.${digits}` : '';
 }
 
@@ -146,9 +146,9 @@ function formatDictationNumbers(rawText) {
   // 2. Common fractions: "Two thirds" -> "2/3"
   for (const [re, out] of FRACTION_RULES) text = text.replace(re, out);
 
-  // 3. Decimal percentages and explicit-unit quantities ("point zero six percent" -> "0.06%", "twelve point five ounces" -> "12.5 ounces")
+  // 3. Decimal percentages and explicit-unit quantities ("point zero six percent" -> "0.06%", "point two-five ounces" -> "0.25 ounces")
   text = text.replace(
-    new RegExp(`\\b(?:(zero|one|${NUM_WORD_PAT}|\\d+)\\s+)?point\\s+(${DECIMAL_DIGIT_TOKEN}(?:\\s+${DECIMAL_DIGIT_TOKEN}){0,3})\\s+(percent|${UNIT_NOUNS})\\b`, 'gi'),
+    new RegExp(`\\b(?:(zero|one|${NUM_WORD_PAT}|\\d+)\\s+)?point\\s+(${DECIMAL_DIGIT_TOKEN}(?:[\\s-]+${DECIMAL_DIGIT_TOKEN}){0,3})\\s+(percent|${UNIT_NOUNS})\\b`, 'gi'),
     (match, intWord, seq, unit, offset, full) => {
       const before = full.slice(Math.max(0, offset - 32), offset);
       if (COMPOUND_NUM_PREFIX_RE.test(before)) return match;
@@ -238,26 +238,36 @@ function normalizeSmsPunctuation(text) {
     .replace(/\u00A0/g, ' ');
 }
 
-const PROTECTED_UNIT_PAT = 'fl\\.?\\s*oz|fluid\\s+ounces?|gallons?|gals?|ounces?|oz|pounds?|lbs?|grams?|ml|tsp|teaspoons?|am|pm';
+const PROTECTED_UNIT_PAT = `fl\\.?\\s*oz|fluid\\s+ounces?|grams?|ml|tsp|teaspoons?|am|pm|${UNIT_NOUNS}`;
 const PROTECTED_NUM_RE = new RegExp(`(?:\\$\\d[\\d,]*(?:\\.\\d+)?|\\b\\d+(?:[.:/]\\d+)*%?#?\\*?)(?:\\s*(?:${PROTECTED_UNIT_PAT})\\b)?`, 'gi');
 const NEGATION_RE = /\b(?:not|never|no|none|don't|doesn't|didn't|won't|can't|couldn't|shouldn't|isn't|aren't|wasn't|weren't)\b/gi;
 
 const SELF_CORRECTION_NO_RE = /\bno,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)\b/gi;
-const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(?:\\$\\d[\\d,]*(?:\\.\\d+)?|\\b\\d+(?:[.:/]\\d+)*%?#?\\*?)(?:\\s*(?:am|pm|${UNIT_NOUNS}))?\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually(?:,?\\s+(?:make\\s+that|let'?s\\s+do))?|scratch\\s+that)\\b(?=\\s*(?:,\\s*)?(?:\\$\\d|\\d))`, 'gi');
+const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(?:\\$\\d[\\d,]*(?:\\.\\d+)?|\\b\\d+(?:[.:/]\\d+)*%?#?\\*?)(?:\\s*(?:${PROTECTED_UNIT_PAT})\\b)?\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually(?:,?\\s+(?:make\\s+that|let'?s\\s+do))?|scratch\\s+that)\\b(?=\\s*(?:,\\s*)?(?:\\$\\d|\\d))`, 'gi');
 
 const CANONICAL_PROTECTED_UNITS = {
+  minute: 'min', minutes: 'min', min: 'min', mins: 'min',
+  hour: 'hr', hours: 'hr', hr: 'hr', hrs: 'hr',
+  second: 'sec', seconds: 'sec', day: 'day', days: 'day',
+  week: 'wk', weeks: 'wk', month: 'mo', months: 'mo', year: 'yr', years: 'yr',
+  visit: 'visit', visits: 'visit', stop: 'stop', stops: 'stop',
+  treatment: 'treatment', treatments: 'treatment', application: 'application', applications: 'application',
   gallon: 'gal', gallons: 'gal', gal: 'gal', gals: 'gal',
-  'fluid ounce': 'fl_oz', 'fluid ounces': 'fl_oz', 'fl oz': 'fl_oz', 'fl. oz': 'fl_oz',
+  'fluid ounce': 'fl_oz', 'fluid ounces': 'fl_oz', 'fl oz': 'fl_oz', 'fl. oz': 'fl_oz', 'fl.oz': 'fl_oz', 'floz': 'fl_oz',
   ounce: 'oz', ounces: 'oz', oz: 'oz',
   pound: 'lb', pounds: 'lb', lb: 'lb', lbs: 'lb',
+  feet: 'ft', ft: 'ft', inch: 'in', inches: 'in',
+  room: 'room', rooms: 'room', bedroom: 'bedroom', bedrooms: 'bedroom',
+  trap: 'trap', traps: 'trap', station: 'station', stations: 'station',
+  bag: 'bag', bags: 'bag', coat: 'coat', coats: 'coat',
   gram: 'g', grams: 'g', ml: 'ml', tsp: 'tsp', teaspoon: 'tsp', teaspoons: 'tsp',
   am: 'am', pm: 'pm',
 };
 
 function normalizeProtectedToken(tok) {
-  const m = /^(\$\d[\d,]*(?:\.\d+)?|\d+(?:[.:/]\d+)*%?#?\*?)(?:\s+(.+))?$/i.exec(String(tok || '').trim());
+  const m = /^(\$\d[\d,]*(?:\.\d+)?|\d+(?:[.:/]\d+)*%?#?\*?)(?:\s*(.+))?$/i.exec(String(tok || '').trim());
   if (!m) return String(tok || '').toLowerCase();
-  const unitKey = m[2] ? m[2].toLowerCase().replace(/\s+/g, ' ') : '';
+  const unitKey = m[2] ? m[2].toLowerCase().replace(/\s+/g, ' ').trim() : '';
   const unit = unitKey ? (CANONICAL_PROTECTED_UNITS[unitKey] || unitKey) : '';
   return unit ? `${m[1]} ${unit}` : m[1];
 }

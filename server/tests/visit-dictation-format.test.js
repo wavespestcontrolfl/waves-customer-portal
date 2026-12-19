@@ -1,4 +1,4 @@
-const { formatVisitNoteTranscript } = require('../utils/visit-dictation-format');
+const { formatVisitNoteTranscript, loadVisitRecordName } = require('../utils/visit-dictation-format');
 const { validateProductFill } = require('../services/fast-complete-voice-fill');
 
 describe('visit-dictation-format', () => {
@@ -77,6 +77,36 @@ describe('visit-dictation-format', () => {
       unclear: [],
     }, ctx, hundredAndFiveHalf.payload.text);
     expect(wrongFiveHalf.products[0].amount).toBeNull();
+
+    const hyphenDecimal = formatVisitNoteTranscript('Applied point two-five ounces of Taurus SC.');
+    expect(hyphenDecimal.payload.text).toBe('Applied 0.25 ounces of Taurus SC.');
+    const hyphenOk = validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 0.25, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '0.25 ounces of Taurus SC' }],
+      unclear: [],
+    }, ctx, hyphenDecimal.payload.text);
+    expect(hyphenOk.products).toEqual([expect.objectContaining({ productId: 'p-taurus', amount: 0.25, unit: 'fl_oz' })]);
+
+    const commaHundred = formatVisitNoteTranscript('Applied one hundred, and five ounces of Taurus SC.');
+    expect(commaHundred.payload.text).toBe('Applied one hundred, and five ounces of Taurus SC.');
+    const commaWrongFive = validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'one hundred, and five ounces of Taurus SC' }],
+      unclear: [],
+    }, ctx, commaHundred.payload.text);
+    expect(commaWrongFive.products[0].amount).toBeNull();
+  });
+
+  test('loadVisitRecordName applies technicianCurrentVisitFilter for technician requests', async () => {
+    const query = {
+      join: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      whereNotIn: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      first: jest.fn().mockResolvedValue(null),
+    };
+    const knex = jest.fn(() => query);
+    const out = await loadVisitRecordName('svc-reassigned', knex, { techRole: 'technician', technicianId: 'tech-1' });
+    expect(out).toBeNull();
+    expect(query.where).toHaveBeenCalledWith('scheduled_services.technician_id', 'tech-1');
   });
 
   test('handles empty input cleanly', () => {

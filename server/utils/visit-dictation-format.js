@@ -10,14 +10,18 @@ const { formatDictationDeterministic } = require('./dictation-format');
 const { respellRecordName } = require('./name-spelling');
 const { normalizeSpokenMoney } = require('./spoken-money');
 const { buildDictationSuggestions } = require('./dictation-suggestions');
+const { isTechnicianRequest, technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
 
-async function loadVisitRecordName(serviceId, knex) {
+async function loadVisitRecordName(serviceId, knex, req = null) {
   if (!serviceId || typeof knex !== 'function') return null;
   try {
-    const row = await knex('scheduled_services as ss')
-      .join('customers as c', 'c.id', 'ss.customer_id')
-      .where('ss.id', String(serviceId))
-      .first('c.first_name', 'c.last_name');
+    let query = knex('scheduled_services')
+      .join('customers as c', 'c.id', 'scheduled_services.customer_id')
+      .where('scheduled_services.id', String(serviceId));
+    if (req && isTechnicianRequest(req)) {
+      query = technicianCurrentVisitFilter(req, query);
+    }
+    const row = await query.first('c.first_name', 'c.last_name');
     if (!row) return null;
     return { firstName: row.first_name || '', lastName: row.last_name || '' };
   } catch {
