@@ -93,6 +93,18 @@ afterEach(() => {
   delete Element.prototype.scrollIntoView;
 });
 
+describe("DashboardJumpNav custom range", () => {
+  it("turns Apply off for a date that has not happened yet", () => {
+    renderNav();
+    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    const from = document.querySelector('input[type="date"]');
+    fireEvent.change(from, { target: { value: "2026-10-31" } });
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+    fireEvent.change(from, { target: { value: "2026-10-12" } });
+    expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled();
+  });
+});
+
 describe("DashboardJumpNav scroll tracking", () => {
   it("highlights the section whose heading sits just under the sticky nav", () => {
     renderNav();

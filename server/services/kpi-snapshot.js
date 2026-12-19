@@ -30,7 +30,8 @@ const SNAPSHOT_METRICS = [
   // change onto 90 days of customer-wide history.
   ['recurring_autopay_pct', (k) => k.billing?.autopayPct],
   ['net_customers', (k) => k.momentum?.customers?.net],
-  ['net_mrr', (k) => k.momentum?.mrr?.net],
+  // Separate key from legacy `net_mrr`, whose churn read $0: a clean trend, not a step.
+  ['net_plan_revenue', (k) => k.momentum?.mrr?.net],
 ];
 
 // Coerce a raw getter value to a finite Number, else null. A metric that is

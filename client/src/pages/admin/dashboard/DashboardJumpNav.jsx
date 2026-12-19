@@ -158,7 +158,6 @@ export default function DashboardJumpNav({
   };
 
   const applyCustom = () => {
-    if (!draftFrom || draftFrom > todayISO) return;
     onApplyCustomRange(draftFrom);
     setShowRangePicker(false);
   };
@@ -290,7 +289,7 @@ export default function DashboardJumpNav({
                 <Button
                   type="button"
                   onClick={applyCustom}
-                  disabled={!draftFrom}
+                  disabled={!draftFrom || draftFrom > todayISO}
                 >
                   Apply
                 </Button>

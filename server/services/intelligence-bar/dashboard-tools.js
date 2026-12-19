@@ -23,6 +23,8 @@ const { INTERNAL_TEST_CUSTOMERS } = require('../internal-test-customers');
 const { whereNotUndeliveredSelfServe, sentAtSql, countableViewAtSql } = require('../self-serve-estimates');
 const { bookedWinSql } = require('../estimate-disposition');
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('../pest-pressure/first-visit');
+const { INVOICE_UNCOLLECTIBLE_STATUSES } = require('../invoice-helpers');
+const { daysOverdueOn } = require('../collections/account-anchor');
 const { customerVisibleServiceRecordPredicate } = require('../pest-pressure/history-filter');
 const { CANONICAL_SIBLING } = require('../completion-record-invariants');
 const { REPORT_QUESTION_TOPICS } = require('../service-report/report-assistant');
@@ -305,21 +307,7 @@ async function getKpiSnapshot() {
     // the snapshot, so the IB answer can't sit below them while an annual
     // invoice awaits payment (Codex #3669 r3).
     computeMrrBreakdown(db),
-    // Source-of-truth filter for "outstanding" — paid_at IS NULL and not
-    // a draft/void. Mirrors the cleaner pattern used by /core-kpis AR
-    // Days; the prior status whitelist would silently drop any new
-    // status (e.g. 'in_collections') that gets added later.
-    // `overdue` is computed from due_date < today (ET) instead of
-    // trusting the `status='overdue'` string, which only flips when a
-    // cron flips it.
-    db('invoices')
-      .whereNull('paid_at')
-      .whereNotIn('status', ['draft', 'void'])
-      .select(
-        db.raw('SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)) as total_owed'),
-        db.raw("SUM(CASE WHEN due_date < (NOW() AT TIME ZONE 'America/New_York')::date THEN GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0) ELSE 0 END) as overdue"),
-        db.raw('COUNT(*) as count'),
-      ).first(),
+    getOutstandingBalances({}),
     // Latest per customer keys on scored_at (current rows are updated in
     // place, so created_at never moves); created_at is the tie/null fallback.
     db('customer_health_scores as h')
@@ -350,9 +338,9 @@ async function getKpiSnapshot() {
       completed: parseInt(servicesWeek?.completed || 0),
     },
     outstanding_balances: {
-      total_owed: parseFloat(balances?.total_owed || 0),
-      overdue: parseFloat(balances?.overdue || 0),
-      invoice_count: parseInt(balances?.count || 0),
+      total_owed: balances.total_outstanding,
+      overdue: balances.total_overdue,
+      invoice_count: balances.invoice_count,
     },
     customer_health: healthMap,
     period: { month_start: r.month_start, today: r.today },
@@ -519,7 +507,7 @@ async function getMrrTrend(months) {
     windows.push({
       start: d,
       end: monthEnd,
-      startDay,
+      startDay, endDay,
       label: d.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'America/New_York' }),
     });
   }
@@ -570,7 +558,7 @@ async function getMrrTrend(months) {
   // WRITER, unlike this, refuses to persist on a failed lookup (r14).
   const pendingIds = (await pendingPrepayIds(db)) || [];
 
-  function customersActiveAsOf(endIso, { includePendingUnion = false } = {}) {
+  function customersActiveAsOf(endIso, endDay, { includePendingUnion = false } = {}) {
     const unionIds = includePendingUnion ? pendingIds : [];
     return excludeInternalCustomers(
       db({ c: 'customers' })
@@ -586,7 +574,8 @@ async function getMrrTrend(months) {
           this.whereNull('c.deleted_at').orWhere('c.deleted_at', '>', endIso);
         })
         .where(function () {
-          this.whereNull('c.churned_at').orWhere('c.churned_at', '>', endIso);
+          // churned_at is an ET DATE: compare days, so a customer lost on the 1st still counts in the month before.
+          this.whereNull('c.churned_at').orWhere('c.churned_at', '>', endDay);
         }),
     );
   }
@@ -620,12 +609,12 @@ async function getMrrTrend(months) {
     const endIso = w.end.toISOString();
     const isCurrentMonth = w.startDay === currentMonthStart;
     const [mrrRow, byTier] = await Promise.all([
-      customersActiveAsOf(endIso, { includePendingUnion: isCurrentMonth })
+      customersActiveAsOf(endIso, w.endDay, { includePendingUnion: isCurrentMonth })
         .select(
           db.raw('SUM(c.monthly_rate) as mrr'),
           db.raw('COUNT(*) as customer_count'),
         ).first(),
-      customersActiveAsOf(endIso, { includePendingUnion: isCurrentMonth })
+      customersActiveAsOf(endIso, w.endDay, { includePendingUnion: isCurrentMonth })
         .select('c.waveguard_tier', db.raw('SUM(c.monthly_rate) as mrr'), db.raw('COUNT(*) as count'))
         .groupBy('c.waveguard_tier'),
     ]);
@@ -939,16 +928,20 @@ async function getServiceMix(input) {
   const from = input.date_from || r.month_start;
   const to = input.date_to || r.today;
 
-  const mix = await db('service_records')
-    .whereBetween('service_date', [from, to])
-    .where('status', 'completed')
+  const category = "CASE WHEN sr.service_type ILIKE '%pest%' THEN 'Pest Control' WHEN sr.service_type ILIKE '%lawn%' OR sr.service_type ILIKE '%turf%' THEN 'Lawn Care' WHEN sr.service_type ILIKE '%mosquito%' THEN 'Mosquito' WHEN sr.service_type ILIKE '%termite%' THEN 'Termite' WHEN sr.service_type ILIKE '%tree%' OR sr.service_type ILIKE '%shrub%' THEN 'Tree & Shrub' WHEN sr.service_type ILIKE '%rodent%' THEN 'Rodent' ELSE 'Other' END";
+  const mix = await excludeInternalCustomers(
+    db({ sr: 'service_records' })
+      .leftJoin({ c: 'customers' }, 'sr.customer_id', 'c.id')
+      .whereBetween('sr.service_date', [from, to])
+      .where('sr.status', 'completed'),
+  )
     .select(
-      db.raw("CASE WHEN service_type ILIKE '%pest%' THEN 'Pest Control' WHEN service_type ILIKE '%lawn%' OR service_type ILIKE '%turf%' THEN 'Lawn Care' WHEN service_type ILIKE '%mosquito%' THEN 'Mosquito' WHEN service_type ILIKE '%termite%' THEN 'Termite' WHEN service_type ILIKE '%tree%' OR service_type ILIKE '%shrub%' THEN 'Tree & Shrub' WHEN service_type ILIKE '%rodent%' THEN 'Rodent' ELSE 'Other' END as category"),
+      db.raw(`${category} as category`),
       db.raw('COUNT(*) as service_count'),
-      db.raw('SUM(COALESCE(revenue, 0)) as revenue'),
-      db.raw('COUNT(DISTINCT customer_id) as unique_customers'),
+      db.raw('SUM(COALESCE(sr.revenue, 0)) as revenue'),
+      db.raw('COUNT(DISTINCT sr.customer_id) as unique_customers'),
     )
-    .groupByRaw("CASE WHEN service_type ILIKE '%pest%' THEN 'Pest Control' WHEN service_type ILIKE '%lawn%' OR service_type ILIKE '%turf%' THEN 'Lawn Care' WHEN service_type ILIKE '%mosquito%' THEN 'Mosquito' WHEN service_type ILIKE '%termite%' THEN 'Termite' WHEN service_type ILIKE '%tree%' OR service_type ILIKE '%shrub%' THEN 'Tree & Shrub' WHEN service_type ILIKE '%rodent%' THEN 'Rodent' ELSE 'Other' END")
+    .groupByRaw(category)
     .orderByRaw('COUNT(*) DESC');
 
   const total = mix.reduce((s, m) => s + parseInt(m.service_count), 0);
@@ -1349,15 +1342,21 @@ async function getCustomerAcquisition(input) {
 }
 
 
+// Six ST-style buckets so the oldest, least-collectible debt (91-120, 121+) is
+// visible/chasable on its own instead of lumped into one "90+".
+const AGING_BUCKETS = [
+  [0, 'current'], [30, 'days_30'], [60, 'days_60'], [90, 'days_90'], [120, 'days_120'], [Infinity, 'days_120_plus'],
+];
+
+// The one receivables read: the dashboard's AR tile, aging card and 60-day
+// alert, Billing Recovery, and the Intelligence Bar all take their numbers here.
 async function getOutstandingBalances(input) {
   const minAmount = input.min_amount || 0;
 
-  // Source-of-truth filter: an invoice is unpaid if `paid_at IS NULL` and
-  // it isn't a draft or void. The previous status whitelist
-  // (['sent','viewed','overdue']) was fragile — if a partial-payment or
-  // 'in_collections' state ever gets added, those invoices would silently
-  // disappear from AR. matches the cleaner pattern already used by the
-  // /admin/dashboard/core-kpis AR Days query.
+  // Source-of-truth filter: an invoice is unpaid if `paid_at IS NULL` and it
+  // is not an unsent draft, archived, or in a closed/in-flight status (the
+  // Invoices page's own list). Never a status whitelist: a new unpaid state
+  // would silently disappear from AR.
   // Report amount DUE (total − applied account credit), not gross total: a
   // partially credit-applied invoice owes the reduced amount, so it must filter,
   // age, sort, and surface on the cash the customer actually still owes.
@@ -1365,7 +1364,8 @@ async function getOutstandingBalances(input) {
     db({ i: 'invoices' })
       .leftJoin({ c: 'customers' }, 'i.customer_id', 'c.id')
       .whereNull('i.paid_at')
-      .whereNotIn('i.status', ['draft', 'void'])
+      .whereNull('i.archived_at')
+      .whereNotIn('i.status', ['draft', ...INVOICE_UNCOLLECTIBLE_STATUSES])
       .whereRaw('GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0) > ?', [minAmount])
   )
     .select(
@@ -1376,51 +1376,33 @@ async function getOutstandingBalances(input) {
     )
     .orderByRaw('GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0) desc');
 
-  // ET-anchored "today" so the days-past-due math doesn't drift at the
-  // UTC midnight boundary. due_date is a date-only column — parse it as
-  // ET noon to keep the day count stable regardless of the server's TZ.
-  const todayET = parseETDateTime(`${etDateString()}T12:00`);
-  let total = 0, overdue = 0;
-  // Six ST-style buckets so the oldest, least-collectible debt (91-120, 121+) is
-  // visible/chasable on its own instead of lumped into one "90+". days_90_plus is
-  // kept below as a back-compat alias (BillingRecoveryPage still reads it).
-  const aging = { current: 0, days_30: 0, days_60: 0, days_90: 0, days_120: 0, days_120_plus: 0 };
-
-  invoices.forEach((row) => {
-    const amt = parseFloat(row.amount_due || 0);
-    total += amt;
-
-    let age = 0;
-    if (row.due_date) {
-      // due_date is a Postgres DATE: a 'YYYY-MM-DD' string, or (pg's default)
-      // a JS Date at UTC midnight. Take that calendar day as-is, then ET noon.
-      // Reading the Date as an ET instant lands on the PREVIOUS day and aged
-      // every invoice one day: a bill due today counted as overdue.
-      const dueStr = dateOnlyString(row.due_date);
-      const dueET = parseETDateTime(`${dueStr}T12:00`);
-      age = Math.floor((todayET - dueET) / 86400000);
-    }
-
-    // Overdue is derived from days-past-due, NOT the `status='overdue'`
-    // string — that string only flips when a cron flips it, so freshly
-    // past-due invoices still in 'sent' or 'viewed' wouldn't otherwise
-    // count.
-    if (age > 0) overdue += amt;
-
-    if (age <= 0) aging.current += amt;
-    else if (age <= 30) aging.days_30 += amt;
-    else if (age <= 60) aging.days_60 += amt;
-    else if (age <= 90) aging.days_90 += amt;
-    else if (age <= 120) aging.days_120 += amt;
-    else aging.days_120_plus += amt;
-  });
+  const now = new Date();
+  const aging = Object.fromEntries(AGING_BUCKETS.map(([, key]) => [key, 0]));
+  // Overdue is derived from whole ET days past the due date, NOT the
+  // `status='overdue'` string, which only flips when a cron flips it. due_date
+  // is a Postgres DATE (a 'YYYY-MM-DD' string, or a JS Date at UTC midnight):
+  // dateOnlyString takes that calendar day as-is, so a bill due today is current.
+  const aged = invoices.map((row) => ({
+    due: parseFloat(row.amount_due || 0),
+    daysPastDue: row.due_date ? daysOverdueOn(now, dateOnlyString(row.due_date)) : 0,
+  }));
+  for (const { due, daysPastDue } of aged) {
+    aging[AGING_BUCKETS.find(([max]) => daysPastDue <= max)[1]] += due;
+  }
+  const pastDue = (days) => aged.filter((row) => row.daysPastDue > days);
+  const sumDue = (rows) => rows.reduce((sum, row) => sum + row.due, 0);
+  const openDays = invoices.map((row) => (now - new Date(row.created_at)) / 86400000);
   // Back-compat alias = the old "90+" (now 61+ split into three).
   aging.days_90_plus = aging.days_90 + aging.days_120 + aging.days_120_plus;
 
   return {
-    total_outstanding: total,
-    total_overdue: overdue,
+    total_outstanding: sumDue(aged),
+    total_overdue: sumDue(pastDue(0)),
     invoice_count: invoices.length,
+    overdue_count: pastDue(0).length,
+    over_60_count: pastDue(60).length,
+    over_60_amount: sumDue(pastDue(60)),
+    avg_days_open: openDays.length ? Math.round(openDays.reduce((sum, days) => sum + days, 0) / openDays.length) : null,
     aging,
     top_balances: invoices.slice(0, 15).map((row) => ({
       invoice_id: row.id,

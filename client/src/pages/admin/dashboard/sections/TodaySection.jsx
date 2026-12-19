@@ -101,13 +101,7 @@ export default function TodaySection({
           {today ? (
             <>
               <Suspense fallback={<EmptyState>Loading…</EmptyState>}>
-                <CompletionGauge
-                  completed={today.completed}
-                  total={today.total}
-                  remaining={today.remaining}
-                  cancelled={today.cancelled}
-                  noShow={today.noShow}
-                />
+                <CompletionGauge {...today} />
               </Suspense>
               <Verdict verdict={completionVerdict(today)} />
             </>

@@ -188,16 +188,17 @@ export default function RecurringPlansToggleCard({
   const meta = trendMeta(scope, recurringPlansBridge, mrrTrend);
 
   const trendContent = scope === "all" ? (
-    <DashboardFeed value={recurringPlansBridge} pending={pending.recurringPlansBridge} label="recurring plans trend" onRetry={onRetry}>
-      <AllPlansTrendChart months={recurringPlansBridge?.months || []} />
-    </DashboardFeed>
-  ) : (
     <>
-      <DashboardFeed value={mrrTrend} pending={pending.mrrTrend} label="recurring revenue trend" onRetry={onRetry}>
-        <MrrTrendChart trend={mrrTrend?.trend || []} />
+      <DashboardFeed value={recurringPlansBridge} pending={pending.recurringPlansBridge} label="recurring plans trend" onRetry={onRetry}>
+        <AllPlansTrendChart months={recurringPlansBridge?.months || []} />
       </DashboardFeed>
+      {/* The verdict's gains and losses cover every billing type, as this chart does. */}
       <Verdict verdict={mrrVerdict(kpis?.momentum?.mrr)} />
     </>
+  ) : (
+    <DashboardFeed value={mrrTrend} pending={pending.mrrTrend} label="recurring revenue trend" onRetry={onRetry}>
+      <MrrTrendChart trend={mrrTrend?.trend || []} />
+    </DashboardFeed>
   );
 
   const bridgeContent = scope === "all" ? (

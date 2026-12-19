@@ -64,15 +64,6 @@ function OrganicTrafficSection({ isMobile, organicTraffic, pending, onRetry }) {
   );
 }
 
-// Build a daily-revenue sparkline series from the array of { date, total }
-// returned by /admin/dashboard. Pad to at least 2 points so the sparkline
-// renders even on day 1 of the month.
-function sparkSeries(daily) {
-  if (!Array.isArray(daily) || daily.length === 0) return [];
-  if (daily.length === 1) return [0, daily[0].total];
-  return daily.map((d) => Number(d.total) || 0);
-}
-
 const periodTag = (feed) => feed?.period?.label || "MTD";
 
 // GROWTH — is the business growing? Revenue capture, hero KPIs, lead-to-booked
@@ -110,7 +101,7 @@ export default function GrowthSection({
   pending = {},
 }) {
   const k = data?.kpis || {};
-  const dailySpark = sparkSeries(data?.revenueChart?.daily);
+  const dailySpark = (data?.revenueChart?.daily || []).map((d) => Number(d.total) || 0);
   const sales = kpis?.sales || {};
   const salesUnavailable = !!sales.error;
 
@@ -270,7 +261,7 @@ export default function GrowthSection({
                 sub={
                   salesUnavailable
                     ? "lead metrics unavailable"
-                    : `${sales.booked ?? 0} booked / ${sales.inboundCalls ?? 0} calls`
+                    : `${sales.bookedFromCalls ?? 0} booked / ${sales.inboundCalls ?? 0} calls`
                 }
                 chart={{ kind: "gauge", value: salesUnavailable ? null : sales.callToBooking, max: 100 }}
               />
@@ -299,9 +290,7 @@ export default function GrowthSection({
           <DashboardFeed value={funnel} pending={pending.funnel} label="estimate funnel" onRetry={onRetry}>
             <EstimateFunnel
               funnel={funnel?.funnel}
-              rates={funnel?.rates}
               cohort={funnel?.cohort}
-              totalAcceptedValue={funnel?.total_accepted_value}
               byService={funnel?.by_service}
             />
           </DashboardFeed>

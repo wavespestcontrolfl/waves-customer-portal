@@ -93,6 +93,6 @@ describe("BillingHealthPanel", () => {
     expect(screen.getByText("14 billable")).toBeInTheDocument();
     expect(screen.getByText("No card")).toBeInTheDocument();
     expect(screen.getByText("Cards expiring (60d)")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Open billing recovery/ })).toHaveAttribute("href", "/admin/billing-recovery");
+    expect(screen.getByRole("link", { name: /Open billing recovery/ })).toHaveAttribute("href", "/admin/billing-recovery?tab=at-risk");
   });
 });
