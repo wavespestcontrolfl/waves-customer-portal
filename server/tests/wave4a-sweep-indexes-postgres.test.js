@@ -28,8 +28,6 @@ describePg('Wave 4A Postgres sweep indexes & query rewrites', () => {
   let episodes;
   let siteOne;
 
-  const createdEmailIds = [];
-
   async function indexInfo(name) {
     const res = await pg.raw(`
       SELECT i.indisvalid
@@ -66,10 +64,13 @@ describePg('Wave 4A Postgres sweep indexes & query rewrites', () => {
   beforeAll(async () => {
     const connection = process.env.DATABASE_URL;
     const url = new URL(connection);
-    const localCI = ['localhost', '127.0.0.1'].includes(url.hostname);
+    const localHost = ['localhost', '127.0.0.1'].includes(url.hostname);
+    const ciDb = url.pathname === '/waves_test';
     const ownedQA = process.env.WAVES_LOCAL_DEV === '1'
       && url.pathname === `/waves_qa_${String(process.env.WAVES_WORKTREE_ID || '').replaceAll('-', '')}`;
-    if (!localCI && !ownedQA) throw new Error("Use disposable CI or this worktree's private QA database");
+    if (!localHost || (!ciDb && !ownedQA)) {
+      throw new Error("Refusing to run against non-test database: require localhost /waves_test or this worktree's private /waves_qa_* database");
+    }
     pg = knexLib({ client: 'pg', connection, pool: { min: 1, max: 4 } });
     migration = require('../models/migrations/20261219060000_wave4a_notif_prefix_and_siteone_email_indexes');
     episodes = require('../services/admin-alert-episodes');
@@ -79,8 +80,7 @@ describePg('Wave 4A Postgres sweep indexes & query rewrites', () => {
 
   afterAll(async () => {
     if (!pg) return;
-    await pg('notifications').whereRaw("starts_with(metadata->>'dedupeKey', ?)", [RUN]).del().catch(() => {});
-    if (createdEmailIds.length) await pg('emails').whereIn('id', createdEmailIds).del().catch(() => {});
+    await migration.up(pg).catch(() => {});
     await pg.destroy();
   });
 
@@ -104,42 +104,48 @@ describePg('Wave 4A Postgres sweep indexes & query rewrites', () => {
     const longKeyA = `${shared125}:alpha`;
     const longKeyB = `${shared125}:beta`;
     const hugeKey = `${RUN}:huge:${'z'.repeat(3000)}`;
+    const ROLLBACK_DONE = Symbol('rollback_done');
 
-    await pg('notifications').insert([
-      {
-        recipient_type: 'admin', category: 'alert', title: 'Open A', body: 'A',
-        metadata: JSON.stringify({ dedupeKey: `${shortPrefix}a`, tag: 'a' }),
-      },
-      {
-        recipient_type: 'admin', category: 'alert', title: 'Cleared', body: 'C',
-        metadata: JSON.stringify({ dedupeKey: `${shortPrefix}cleared`, autoCleared: true }),
-      },
-      {
-        recipient_type: 'customer', category: 'alert', title: 'Customer row', body: 'Cust',
-        metadata: JSON.stringify({ dedupeKey: `${shortPrefix}cust` }),
-      },
-      {
-        recipient_type: 'admin', category: 'alert', title: 'Long A', body: 'LA',
-        metadata: JSON.stringify({ dedupeKey: longKeyA, tag: 'la' }),
-      },
-      {
-        recipient_type: 'admin', category: 'alert', title: 'Long B', body: 'LB',
-        metadata: JSON.stringify({ dedupeKey: longKeyB, tag: 'lb' }),
-      },
-      {
-        recipient_type: 'admin', category: 'alert', title: 'Huge 3KB key', body: 'H',
-        metadata: JSON.stringify({ dedupeKey: hugeKey }),
-      },
-    ]);
+    await pg.transaction(async (trx) => {
+      await trx('notifications').insert([
+        {
+          recipient_type: 'admin', category: 'alert', title: 'Open A', body: 'A',
+          metadata: JSON.stringify({ dedupeKey: `${shortPrefix}a`, tag: 'a' }),
+        },
+        {
+          recipient_type: 'admin', category: 'alert', title: 'Cleared', body: 'C',
+          metadata: JSON.stringify({ dedupeKey: `${shortPrefix}cleared`, autoCleared: true }),
+        },
+        {
+          recipient_type: 'customer', category: 'alert', title: 'Customer row', body: 'Cust',
+          metadata: JSON.stringify({ dedupeKey: `${shortPrefix}cust` }),
+        },
+        {
+          recipient_type: 'admin', category: 'alert', title: 'Long A', body: 'LA',
+          metadata: JSON.stringify({ dedupeKey: longKeyA, tag: 'la' }),
+        },
+        {
+          recipient_type: 'admin', category: 'alert', title: 'Long B', body: 'LB',
+          metadata: JSON.stringify({ dedupeKey: longKeyB, tag: 'lb' }),
+        },
+        {
+          recipient_type: 'admin', category: 'alert', title: 'Huge 3KB key', body: 'H',
+          metadata: JSON.stringify({ dedupeKey: hugeKey }),
+        },
+      ]);
 
-    expect(await episodes.openAdminAlertKeys(pg, shortPrefix)).toEqual([`${shortPrefix}a`]);
-    const meta = await episodes.openAdminAlertMetadata(pg, shortPrefix);
-    expect(meta).toHaveLength(1);
-    expect(meta[0]).toMatchObject({ dedupeKey: `${shortPrefix}a`, tag: 'a' });
+      expect(await episodes.openAdminAlertKeys(trx, shortPrefix)).toEqual([`${shortPrefix}a`]);
+      const meta = await episodes.openAdminAlertMetadata(trx, shortPrefix);
+      expect(meta).toHaveLength(1);
+      expect(meta[0]).toMatchObject({ dedupeKey: `${shortPrefix}a`, tag: 'a' });
 
-    // >120-char prefix still distinguishes keys sharing the first 120 characters.
-    expect(await episodes.openAdminAlertKeys(pg, `${shared125}:alpha`)).toEqual([longKeyA]);
-    expect(await episodes.openAdminAlertKeys(pg, `${RUN}:huge:`)).toEqual([hugeKey]);
+      // >120-char prefix still distinguishes keys sharing the first 120 characters.
+      expect(await episodes.openAdminAlertKeys(trx, `${shared125}:alpha`)).toEqual([longKeyA]);
+      expect(await episodes.openAdminAlertKeys(trx, `${RUN}:huge:`)).toEqual([hugeKey]);
+      throw ROLLBACK_DONE;
+    }).catch((err) => {
+      if (err !== ROLLBACK_DONE) throw err;
+    });
 
     // EXPLAIN proves Postgres plans notifications_admin_open_dedupe_prefix_idx for <=120-char prefixes.
     const plan = await explainWithSeqScanOff(
@@ -160,6 +166,7 @@ describePg('Wave 4A Postgres sweep indexes & query rewrites', () => {
     const since = new Date('2026-12-10T00:00:00Z');
     const beforeSince = new Date('2026-12-09T12:00:00Z');
     const afterSince = new Date('2026-12-11T12:00:00Z');
+    const ROLLBACK_DONE = Symbol('rollback_done');
 
     const rows = [
       {
@@ -207,16 +214,21 @@ describePg('Wave 4A Postgres sweep indexes & query rewrites', () => {
         authentication_results: 'mx.google.com; dkim=pass header.d=example.com',
       },
     ];
-    createdEmailIds.push(...rows.map((r) => r.id));
-    await pg('emails').insert(rows);
 
-    expect(await siteOne.copyReceivedBefore(invStore, since, pg)).toBe(true);
-    expect(await siteOne.copyReceivedBefore(invBill, since, pg)).toBe(true);
-    expect(await siteOne.copyReceivedBefore('999999999-999', since, pg)).toBe(false);
+    await pg.transaction(async (trx) => {
+      await trx('emails').insert(rows);
 
-    const found = await siteOne.findSiteOneInvoiceEmails(since, pg);
-    expect(found.map((e) => e.id)).toContain(rows[2].id);
-    expect(found.map((e) => e.id)).not.toContain(rows[3].id);
+      expect(await siteOne.copyReceivedBefore(invStore, since, trx)).toBe(true);
+      expect(await siteOne.copyReceivedBefore(invBill, since, trx)).toBe(true);
+      expect(await siteOne.copyReceivedBefore('999999999-999', since, trx)).toBe(false);
+
+      const found = await siteOne.findSiteOneInvoiceEmails(since, trx);
+      expect(found.map((e) => e.id)).toContain(rows[2].id);
+      expect(found.map((e) => e.id)).not.toContain(rows[3].id);
+      throw ROLLBACK_DONE;
+    }).catch((err) => {
+      if (err !== ROLLBACK_DONE) throw err;
+    });
 
     const copyPlan = await explainWithSeqScanOff(
       pg('emails').select('id').where('received_at', '<', since)
