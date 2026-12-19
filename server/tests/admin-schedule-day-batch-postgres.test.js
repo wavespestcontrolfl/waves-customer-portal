@@ -48,7 +48,7 @@ const postgres = SKIP ? describe.skip : describe;
 const { randomUUID } = require('node:crypto');
 
 const { loadLastServices, loadBatchLastServices } = require('../utils/last-line-service');
-const { isNewCustomer, loadBatchHasCompletedVisit } = require('../utils/service-normalizer');
+const { isNewCustomer, loadBatchHasCompletedVisit, safeDate } = require('../utils/service-normalizer');
 const {
   customerOnAutopay, customerOnAutopayFromMethods, loadBatchStripePaymentMethods,
 } = require('../services/autopay-eligibility');
@@ -365,13 +365,15 @@ postgres('schedule day-view N+1 batching parity and query scaling (PostgreSQL)',
     const r3 = byId.get(fx.s3.id);
     const r4 = byId.get(fx.s4.id);
 
+    const expectedMar1 = safeDate(new Date(2040, 2, 1));
+    const expectedFeb15 = safeDate(new Date(2040, 1, 15));
     expect(r1Pest.isNewCustomer).toBe(false);
     expect(r1Pest.lastServiceType).toContain('Lawn');
-    expect(r1Pest.lastServiceDate).toBe('2040-03-01');
+    expect(r1Pest.lastServiceDate).toBe(expectedMar1);
     expect(r1Pest.lastLineServiceType).toContain('Pest');
-    expect(r1Pest.lastLineServiceDate).toBe('2040-02-15');
+    expect(r1Pest.lastLineServiceDate).toBe(expectedFeb15);
     expect(r1Lawn.lastLineServiceType).toContain('Lawn');
-    expect(r1Lawn.lastLineServiceDate).toBe('2040-03-01');
+    expect(r1Lawn.lastLineServiceDate).toBe(expectedMar1);
     expect(r1Pest.billingLane.autopayActive).toBe(true);
     expect(r1Pest.billingLane.openBalance).toBe(125);
     expect(r1Pest.billingLane.openInvoiceCount).toBe(1);

@@ -374,3 +374,87 @@ describe('charge-path parity (cron-gap audit B4)', () => {
     }, { db: () => query, now: frozenNow })).resolves.toBe(true);
   });
 });
+
+describe('batched schedule autopay helpers', () => {
+  const {
+    selectChargeableAutopayMethodsFromRows,
+    loadBatchStripePaymentMethods,
+    customerOnAutopayFromMethods,
+  } = require('../services/autopay-eligibility');
+  const frozenNow = new Date('2026-07-16T16:00:00Z');
+  const validCard = {
+    id: 'pm-card-1',
+    customer_id: 'c1',
+    processor: 'stripe',
+    method_type: 'card',
+    stripe_payment_method_id: 'pm_card_1',
+    is_default: true,
+    autopay_enabled: true,
+    exp_month: 12,
+    exp_year: 2045,
+    ach_status: null,
+  };
+  const validBank = {
+    id: 'pm-bank-1',
+    customer_id: 'c1',
+    processor: 'stripe',
+    method_type: 'us_bank_account',
+    stripe_payment_method_id: 'pm_bank_1',
+    is_default: true,
+    autopay_enabled: true,
+    exp_month: null,
+    exp_year: null,
+    ach_status: 'verified',
+  };
+
+  test('selectChargeableAutopayMethodsFromRows prioritizes valid pointer, skips expired cards, and falls back past blocked ACH', () => {
+    const pointerCard = { ...validCard, id: 'pm-ptr', is_default: false };
+    const expiredCard = { ...validCard, id: 'pm-exp', exp_month: 1, exp_year: 2020 };
+    const rows = [expiredCard, validCard, pointerCard];
+    const customer = { id: 'c1', autopay_enabled: true, autopay_payment_method_id: 'pm-ptr', ach_status: 'active' };
+
+    expect(selectChargeableAutopayMethodsFromRows(customer, rows, { now: frozenNow }).map((m) => m.id))
+      .toEqual(['pm-ptr', 'pm-card-1']);
+    expect(selectChargeableAutopayMethodsFromRows(customer, rows, { now: frozenNow, ignoreCardExpiry: true }).map((m) => m.id))
+      .toEqual(['pm-ptr', 'pm-exp', 'pm-card-1']);
+    expect(selectChargeableAutopayMethodsFromRows(customer, null, { now: frozenNow })).toEqual([]);
+
+    const achBlockedCustomer = { id: 'c1', autopay_enabled: true, autopay_payment_method_id: 'pm-bank-1', ach_status: 'suspended' };
+    expect(selectChargeableAutopayMethodsFromRows(achBlockedCustomer, [validBank, validCard], { now: frozenNow }).map((m) => m.id))
+      .toEqual(['pm-card-1']);
+  });
+
+  test('loadBatchStripePaymentMethods deduplicates customer ids and groups rows by customer', async () => {
+    const mockRows = [
+      { ...validCard, customer_id: 'c1' },
+      { ...validBank, customer_id: 'c2' },
+    ];
+    const whereIn = jest.fn(() => chain);
+    const chain = {
+      whereIn,
+      where: jest.fn(() => chain),
+      whereNotNull: jest.fn(() => chain),
+      orderBy: jest.fn(() => chain),
+      select: jest.fn(async () => mockRows),
+    };
+    const mockKnex = jest.fn(() => chain);
+
+    expect((await loadBatchStripePaymentMethods(mockKnex, [])).size).toBe(0);
+    expect(mockKnex).not.toHaveBeenCalled();
+
+    const grouped = await loadBatchStripePaymentMethods(mockKnex, ['c1', 'c1', null, 'c2']);
+    expect(whereIn).toHaveBeenCalledWith('customer_id', ['c1', 'c2']);
+    expect(grouped.get('c1')).toHaveLength(1);
+    expect(grouped.get('c2')).toHaveLength(1);
+  });
+
+  test('customerOnAutopayFromMethods enforces off/paused/ACH suspension and falls back to a valid card', () => {
+    expect(customerOnAutopayFromMethods(null, [validCard], { now: frozenNow })).toBe(false);
+    expect(customerOnAutopayFromMethods({ id: 'c1', autopay_enabled: false }, [validCard], { now: frozenNow })).toBe(false);
+    expect(customerOnAutopayFromMethods({ id: 'c1', autopay_enabled: true, autopay_paused_until: '2099-01-01' }, [validCard], { now: frozenNow })).toBe(false);
+    expect(customerOnAutopayFromMethods({ id: 'c1', autopay_enabled: true }, [], { now: frozenNow })).toBe(false);
+    expect(customerOnAutopayFromMethods({ id: 'c1', autopay_enabled: true, ach_status: 'active' }, [validBank], { now: frozenNow })).toBe(true);
+    expect(customerOnAutopayFromMethods({ id: 'c1', autopay_enabled: true, ach_status: 'suspended' }, [validBank], { now: frozenNow })).toBe(false);
+    expect(customerOnAutopayFromMethods({ id: 'c1', autopay_enabled: true, ach_status: 'suspended' }, [validBank, validCard], { now: frozenNow })).toBe(true);
+  });
+});
