@@ -22,7 +22,7 @@ const { toDateStr, shiftDateStr } = require('./dates');
 const { heldSqlGuard } = require('../visit-hold');
 const { stampedDivergesSql } = require('../stamped-address');
 const {
-  sharedArrivalWindowsLive, isHardConflictRow, canShareHour, MAX_STOPS_PER_SHARED_HOUR,
+  sharedArrivalWindowsLive, isHardConflictRow, canShareHour, sharedPairWithinDistance, MAX_STOPS_PER_SHARED_HOUR,
 } = require('../scheduling/shared-arrival-windows');
 const {
   findScheduledOverlaps, verifyDbSharedOverlapCandidates,
@@ -39,6 +39,8 @@ const {
   loadYesterdayGpsSummary,
   formatGpsRealityLine,
   formatHighWasteLines,
+  computeProjectedLateDays,
+  formatProjectedLateLine,
 } = require('./nightly-audit-phase1');
 const {
   detectProtectedMoves,
@@ -174,11 +176,16 @@ function hourStopCountFor(row, hourStopCounts) {
   return hourStopCounts.get(hourKey)?.size || 2;
 }
 
+function overlapCoordsWithinCap(row) {
+  if (row.lat_a == null || row.lng_a == null || row.lat_b == null || row.lng_b == null) return true;
+  return sharedPairWithinDistance({ lat: row.lat_a, lng: row.lng_a }, { lat: row.lat_b, lng: row.lng_b });
+}
+
 function isApprovedSharedOverlap(row, hourStopCounts = null) {
   if (!sharedArrivalWindowsLive() || !row.start_a || !row.start_b) return false;
   if (String(row.start_a) !== String(row.start_b) || exceedsSharedDuration(row)) return false;
   if (typeof row.physical_hour_ok === 'boolean') return row.physical_hour_ok;
-  if (hourStopCountFor(row, hourStopCounts) > MAX_STOPS_PER_SHARED_HOUR) return false;
+  if (hourStopCountFor(row, hourStopCounts) > MAX_STOPS_PER_SHARED_HOUR || !overlapCoordsWithinCap(row)) return false;
   const rowA = toSharedOverlapStop(row, 'a');
   const rowB = toSharedOverlapStop(row, 'b');
   return !isHardConflictRow(rowA, row.technician_id)
@@ -447,7 +454,7 @@ async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, ru
 
 async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
   const res = await conn.raw(`
-    SELECT s.id, s.scheduled_date, s.technician_id, t.name AS tech, t.ramp_extra_minutes,
+    SELECT s.id, s.scheduled_date, s.technician_id, t.name AS tech, t.role AS tech_role, t.ramp_extra_minutes,
            s.customer_id, s.property_id, s.visit_id, s.status, s.route_order, s.created_at,
            s.window_start, s.window_end, s.estimated_duration_minutes, s.service_type,
            s.is_recurring, s.is_callback, s.followup_included, s.notes,
@@ -478,8 +485,9 @@ async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
       ${heldSqlGuard('s')}
     ORDER BY s.scheduled_date, s.window_start, s.id
   `, [horizonEnd, shiftDateStr(todayEt, -1), shiftDateStr(todayEt, -1), todayEt]);
-  const candidates = findScheduledOverlaps(res?.rows || [], { deferRouteCheck: true, minDate: todayEt, maxDate: horizonEnd });
-  return { rows: await verifyDbSharedOverlapCandidates(conn, candidates) };
+  const scheduledStops = res?.rows || [];
+  const candidates = findScheduledOverlaps(scheduledStops, { deferRouteCheck: true, minDate: todayEt, maxDate: horizonEnd });
+  return { rows: await verifyDbSharedOverlapCandidates(conn, candidates), scheduledStops };
 }
 
 function querySplitSameHouseVisits(conn, todayEt, horizonEnd) {
@@ -572,6 +580,7 @@ async function loadNightAuditData(conn, nowDate) {
   const dayReplan = await loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt);
   const { holdBypasses: proofreaderHoldBypasses, unsureMoves: proofreaderUnsureMoves } = await loadProofreaderBypassAudit(conn, nowDate);
   const yesterdayGps = await loadYesterdayGpsSummary(conn, nowDate);
+  const projectedLateDays = await computeProjectedLateDays(conn, overlapsRes.scheduledStops || [], todayEt);
 
   const rawOverlaps = overlapsRes.rows || [];
   const hourStopCounts = buildHourStopCounts(rawOverlaps);
@@ -591,6 +600,7 @@ async function loadNightAuditData(conn, nowDate) {
     protectedMoves: [...(protectedMoves || []), ...(dayReplan?.protectedMoves || []), ...proofreaderHoldBypasses],
     proofreaderUnsureMoves,
     overlaps,
+    projectedLateDays,
     splitVisits: splitVisitsRes.rows || [],
     dayReplan,
     yesterdayGps,
@@ -907,7 +917,7 @@ function dayReplanEmptyText(dayReplan, dayReplanStatusLine) {
 }
 
 function renderAuditText({
-  summaryLine, dayReplanStatusLine, gpsRealityLine, dayReplan, issues, issueCount, manualOverlaps,
+  summaryLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
   unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines,
   showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines,
 }) {
@@ -916,6 +926,7 @@ function renderAuditText({
     summaryLine,
     ...(dayReplanStatusLine ? [dayReplanStatusLine] : []),
     ...(gpsRealityLine ? [gpsRealityLine] : []),
+    ...(projectedLateLine ? [projectedLateLine] : []),
     '',
     `Bugs & Issues (${issueCount}):`,
     ...(issues.length ? issues.map((i) => `- [${i.severity.toUpperCase()}] ${i.text}`) : ['- None found.']),
@@ -937,7 +948,7 @@ function renderAuditText({
 }
 
 function renderAuditHtml({
-  summaryLine, dayReplanStatusLine, gpsRealityLine, dayReplan, issues, issueCount, manualOverlaps,
+  summaryLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
   unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines,
   showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines,
 }) {
@@ -970,6 +981,7 @@ function renderAuditHtml({
     `<p><strong>${esc(summaryLine)}</strong></p>`,
     ...(dayReplanStatusLine ? [`<p><strong>${esc(dayReplanStatusLine)}</strong></p>`] : []),
     ...(gpsRealityLine ? [`<p>${esc(gpsRealityLine)}</p>`] : []),
+    ...(projectedLateLine ? [`<p>${esc(projectedLateLine)}</p>`] : []),
     `<h3>Bugs &amp; Issues (${issueCount})</h3>`,
     issueList,
     ...overlapSection,
@@ -1002,6 +1014,7 @@ function composeNightlyAuditEmail(data) {
   const dayReplan = data.dayReplan || null;
   const dayReplanStatusLine = formatDayReplanStatusLine(dayReplan);
   const gpsRealityLine = formatGpsRealityLine(data.yesterdayGps);
+  const projectedLateLine = formatProjectedLateLine(data.projectedLateDays);
   const dayReplanLines = dayReplan?.appliedLines || data.dayReplanLines || [];
   const dayReplanCustomerCount = dayReplan?.appliedCustomerCount ?? dayReplanLines.length;
   const dayReplanImpactLines = dayReplan?.impact?.lines || [];
@@ -1009,14 +1022,14 @@ function composeNightlyAuditEmail(data) {
   const highWasteLines = formatHighWasteLines(dayReplan);
   const showDayReplanSection = Boolean(dayReplanLines.length > 0 || (dayReplan && dayReplan.status !== 'off'));
   const sections = {
-    summaryLine, dayReplanStatusLine, gpsRealityLine, dayReplan, issues, issueCount, manualOverlaps,
+    summaryLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
     unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines,
     showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines,
   };
   return {
     subject, text: renderAuditText(sections), html: renderAuditHtml(sections),
     issues, issueCount, highCount, manualOverlaps, protectedHolds, rainSkippedNote, moveCount,
-    dayReplanStatusLine, gpsRealityLine, dayReplanLines, dayReplanCustomerCount, dayReplanImpactLines,
+    dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplanLines, dayReplanCustomerCount, dayReplanImpactLines,
     unappliedOverlapLines, highWasteLines,
     measuredMoveCount: measuredCount, netMin, estDollars,
   };
@@ -1150,6 +1163,8 @@ module.exports = {
     loadDayReplanAuditData,
     loadYesterdayGpsSummary,
     formatGpsRealityLine,
+    computeProjectedLateDays,
+    formatProjectedLateLine,
     formatPackGainTag,
     buildUnplannableDayIssues,
     buildDoubleMoveIssues,
