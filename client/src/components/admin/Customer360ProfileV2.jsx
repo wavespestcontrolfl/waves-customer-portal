@@ -5994,74 +5994,32 @@ function CustomerOverlayHeader({
             )}
             {c.memberSince && <span>Since {fmtDate(c.memberSince)}</span>}
           </div>{" "}
-          <div className="flex gap-2 flex-wrap">
+          <div className="flex gap-2 flex-wrap items-center">
             {isAdmin && openIntelligenceBar && (
               <Button variant="secondary" className="text-14" onClick={openIntelligenceBar}>Intelligence Bar</Button>
             )}
             {c.phone && (
               <>
-                {" "}
-                <button
-                  data-ui-text-action
-                  type="button"
-                  onClick={() => openMessages?.(smsCustomer, { layout: "sheet" })}
-                  className="inline-flex items-center h-8 px-3.5 text-ui-caption ui-label font-medium rounded-sm bg-zinc-900 text-white no-underline hover:bg-zinc-800 u-focus-ring border-0"
-                >
-                  Text
-                </button>{" "}
+                <Button data-ui-text-action variant="primary" className="text-14" onClick={() => openMessages?.(smsCustomer, { layout: "sheet" })}>Text</Button>
                 {isAdmin && (
-                  <button data-ui-text-action
-                    type="button"
-                    onClick={() =>
-                      callViaBridge(
-                        c.phone,
-                        `${c.firstName || ""} ${c.lastName || ""}`.trim(),
-                        undefined,
-                        c.id,
-                      )
-                    }
-                    className="inline-flex items-center h-8 px-3.5 text-ui-caption ui-label font-medium rounded-sm bg-zinc-900 text-white no-underline hover:bg-zinc-800 u-focus-ring border-0"
-                  >
-                    Call
-                  </button>
-                )}{" "}
+                  <Button data-ui-text-action variant="secondary" className="text-14" onClick={() => callViaBridge(c.phone, `${c.firstName || ""} ${c.lastName || ""}`.trim(), undefined, c.id)}>Call</Button>
+                )}
               </>
             )}
             {/* Booking and invoices are office pages: a technician would land on Today (or get a 403 on Save). */}
             {isAdmin && (
               <>
-                <a
-                  href={`/admin/schedule?customer=${customerId}`}
-                  className="inline-flex items-center h-8 px-3.5 text-ui-caption ui-label font-medium rounded-sm bg-zinc-900 text-white no-underline hover:bg-zinc-800 u-focus-ring border-0"
-                >
-                  Book Appt
-                </a>{" "}
-                <a
-                  href={`/admin/invoices?customer=${customerId}`}
-                  className="inline-flex items-center h-8 px-3.5 text-ui-caption ui-label font-medium rounded-sm bg-zinc-900 text-white no-underline hover:bg-zinc-800 u-focus-ring border-0"
-                >
-                  Invoice
-                </a>
+                <a href={`/admin/schedule?customer=${customerId}`} className={buttonStyles({ variant: "secondary", density: "comfortable", className: "no-underline text-14" })}>Book Appt</a>
+                <a href={`/admin/invoices?customer=${customerId}`} className={buttonStyles({ variant: "secondary", density: "comfortable", className: "no-underline text-14" })}>Invoice</a>
               </>
             )}
             {isAdmin && (
-              <button data-ui-text-action
-                type="button"
-                onClick={() => setAnnualPrepayInvoiceOpen(true)}
-                className="inline-flex items-center h-8 px-3.5 text-ui-caption ui-label font-medium rounded-sm bg-zinc-900 text-white no-underline hover:bg-zinc-800 u-focus-ring border-0"
-              >
-                Prepay Invoice
-              </button>
+              <Button data-ui-text-action variant="secondary" className="text-14" onClick={() => setAnnualPrepayInvoiceOpen(true)}>Prepay Invoice</Button>
             )}
             {isAdmin && (
-              <button data-ui-text-action
-                onClick={openEditModal}
-                className="inline-flex items-center h-8 px-3.5 text-ui-caption ui-label font-medium rounded-sm bg-zinc-900 text-white no-underline hover:bg-zinc-800 u-focus-ring border-0"
-              >
-                Edit
-              </button>
+              <Button data-ui-text-action variant="secondary" className="text-14" onClick={openEditModal}>Edit</Button>
             )}
-          </div>{" "}
+          </div>
         </div>
         {/* Mobile header (< 768px) — per mobile-admin-audit PR #3 item 2:
               back / menu / Text pills on top, large name, three-stat row */}
@@ -6073,7 +6031,7 @@ function CustomerOverlayHeader({
           <div
             aria-hidden="true"
             style={{
-              height: "calc(60px + env(safe-area-inset-top, 0px))",
+              height: "calc(68px + env(safe-area-inset-top, 0px))",
             }}
           />
           <div className="text-26 font-medium tracking-tight text-zinc-900 leading-tight mb-1">
@@ -6099,7 +6057,7 @@ function CustomerOverlayHeader({
             <StageBadgeV2 stage={c.pipelineStage} />{" "}
             <CustomerContactRoleBadge role={c.contactRole} />
           </div>{" "}
-          <div className="flex items-stretch gap-3 pt-3 border-t border-hairline border-zinc-200">
+          <div className="flex items-stretch gap-3 pt-3 border-0 border-t border-solid border-zinc-200">
             {" "}
             {isAdmin && (
               <>
@@ -6110,7 +6068,7 @@ function CustomerOverlayHeader({
                 {fmtCurrency(c.monthlyRate)}
               </div>{" "}
             </div>{" "}
-            <div className="flex-1 border-l border-hairline border-zinc-200 pl-3">
+            <div className="flex-1 border-0 border-l border-solid border-zinc-200 pl-3">
               {" "}
               <div className="ui-label text-ink-tertiary">Annual</div>{" "}
               <div className="u-nums text-15 font-medium text-zinc-900 mt-0.5">
@@ -6119,7 +6077,7 @@ function CustomerOverlayHeader({
             </div>{" "}
               </>
             )}
-            <div className={cn("flex-1", isAdmin && "border-l border-hairline border-zinc-200 pl-3")}>
+            <div className={cn("flex-1", isAdmin && "border-0 border-l border-solid border-zinc-200 pl-3")}>
               {" "}
               <div className="ui-label text-ink-tertiary">Health</div>{" "}
               <div

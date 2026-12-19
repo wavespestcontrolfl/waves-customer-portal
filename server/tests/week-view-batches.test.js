@@ -178,7 +178,6 @@ describe('week-view-batches', () => {
         loadBatchCheckoutInvoices: jest.fn(async () => new Map([['s1', { id: 'inv1' }]])),
         deferredPrepayHoldCustomerIds: jest.fn(async () => new Set()),
         absentTechDays: jest.fn(async () => new Set()),
-        neighborhoodGateWaypointsForVisits: jest.fn(async () => new Map()),
       });
 
       const failures = [
@@ -188,7 +187,6 @@ describe('week-view-batches', () => {
         ['paymentMethods', () => { autopayEligibility.loadBatchStripePaymentMethods.mockRejectedValue(new Error('pm')); }],
         ['openCandidates', () => { balance.loadOpenSelfPayCandidateCustomerIds.mockRejectedValue(new Error('open')); }],
         ['absentTechDays', (l) => { l.absentTechDays.mockRejectedValue(new Error('abs')); }],
-        ['gateWaypoints', (l) => { l.neighborhoodGateWaypointsForVisits.mockRejectedValue(new Error('gate')); }],
         ['prepaidApplied', () => { dayBatches.loadBatchPrepaidApplied.mockRejectedValue(new Error('prepaid')); }],
       ];
 
@@ -200,8 +198,8 @@ describe('week-view-batches', () => {
         const loaders = baseLoaders();
         inject(loaders);
         const res = await loadWeekViewBatches({
-          db: {}, services, weekGateVisits: [], forTech: false, traceGateOn: false,
-          dateFrom: '2026-12-14', dateTo: '2026-12-20', ...loaders, logger: { warn: jest.fn() },
+          db: {}, services, forTech: false, traceGateOn: false,
+          dateFrom: '2026-12-14', dateTo: '2026-12-20', ...loaders,
         });
         if (name === 'openCandidates') {
           expect(await res.resolveOpenInvoices('c1')).toEqual(UNAVAILABLE_OPEN_INVOICES);

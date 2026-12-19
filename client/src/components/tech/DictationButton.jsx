@@ -48,13 +48,14 @@ function micLabel({ uploading, listening, title }) {
   return listening ? "Stop dictation" : title;
 }
 
-// The bubble holds two lines of 14px text; a long dictation keeps its newest words.
+// The compact inline bubble holds two lines of 14px text; the fullWidth anchored strip holds up to three lines.
 const BUBBLE_MAX_CHARS = 160;
+const WIDE_BUBBLE_MAX_CHARS = 320;
 const BUBBLE_LINE_PX = 20;
 
-function bubbleText(text) {
+function bubbleText(text, maxChars = BUBBLE_MAX_CHARS) {
   const clean = String(text || "").replace(/\s+/g, " ").trim();
-  return clean.length > BUBBLE_MAX_CHARS ? `…${clean.slice(clean.length - BUBBLE_MAX_CHARS).replace(/^\S*\s/, "")}` : clean;
+  return clean.length > maxChars ? `…${clean.slice(clean.length - maxChars).replace(/^\S*\s/, "")}` : clean;
 }
 
 export function MicLevelBars({ level = 0, dark = false, migrated = false }) {
@@ -106,23 +107,37 @@ export function RecordingStatusPill({ elapsedSeconds = 0, audioLevel = 0, onCanc
   );
 }
 
-// column-reverse pins the text to the bottom of the box, so when it runs past two lines the oldest words scroll off the top.
-export function LiveWordsBubble({ text, migrated, palette }) {
+// column-reverse pins the text to the bottom of the box, so when it runs past its max lines the oldest words scroll off the top.
+export function LiveWordsBubble({ text, migrated, palette, fullWidth = false }) {
   const { muted = "#94a3b8" } = palette || {};
-  const box = {
-    display: "inline-flex",
-    flexDirection: "column-reverse",
-    overflow: "hidden",
-    height: BUBBLE_LINE_PX * 2 + 8,
-    maxWidth: "14rem",
-    padding: "4px 8px",
-    borderRadius: 4,
-    fontSize: 14,
-    lineHeight: `${BUBBLE_LINE_PX}px`,
-    verticalAlign: "middle",
-    wordBreak: "break-word",
-    ...(migrated ? {} : { color: muted, border: `1px solid ${muted}55` }),
-  };
+  const maxChars = fullWidth ? WIDE_BUBBLE_MAX_CHARS : BUBBLE_MAX_CHARS;
+  const box = fullWidth
+    ? {
+        display: "block",
+        boxSizing: "border-box",
+        width: "100%",
+        padding: "6px 10px",
+        borderRadius: 4,
+        fontSize: 14,
+        lineHeight: `${BUBBLE_LINE_PX}px`,
+        wordBreak: "break-word",
+        ...(migrated ? {} : { color: muted, border: `1px solid ${muted}55` }),
+      }
+    : {
+        display: "inline-flex",
+        flexDirection: "column-reverse",
+        overflow: "hidden",
+        boxSizing: "border-box",
+        height: BUBBLE_LINE_PX * 2 + 8,
+        maxWidth: "14rem",
+        padding: "4px 8px",
+        borderRadius: 4,
+        fontSize: 14,
+        lineHeight: `${BUBBLE_LINE_PX}px`,
+        verticalAlign: "middle",
+        wordBreak: "break-word",
+        ...(migrated ? {} : { color: muted, border: `1px solid ${muted}55` }),
+      };
   return (
     <span
       data-testid="dictation-live-words"
@@ -130,7 +145,13 @@ export function LiveWordsBubble({ text, migrated, palette }) {
       className={migrated ? "border border-hairline bg-zinc-100 text-zinc-600" : undefined}
       style={box}
     >
-      <span>{bubbleText(text)}</span>
+      {fullWidth ? (
+        <span style={{ display: "flex", flexDirection: "column-reverse", overflow: "hidden", maxHeight: BUBBLE_LINE_PX * 3 }}>
+          <span>{bubbleText(text, maxChars)}</span>
+        </span>
+      ) : (
+        <span>{bubbleText(text, maxChars)}</span>
+      )}
     </span>
   );
 }

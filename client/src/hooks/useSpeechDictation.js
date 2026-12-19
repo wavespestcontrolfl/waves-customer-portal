@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  dictationTarget, guardRecording, openRecorderSlot, pickMode, pickRecorderMime, stopOnLoginChange, stopQuietly,
-  transcribeClipWithResend,
+  createAudioRecorder, dictationTarget, guardRecording, openRecorderSlot, pickMode, pickRecorderMime, requestMicStream,
+  stopOnLoginChange, stopQuietly, transcribeClipWithResend,
 } from "./serverDictation";
 import useServerDictationMode, { readToken } from "./useServerDictationMode";
 import useMicMeter from "./useMicMeter";
@@ -384,7 +384,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     };
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await requestMicStream();
     } catch (e) {
       release();
       doneStarting();
@@ -403,7 +403,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     const mimeType = pickRecorderMime();
     let rec;
     try {
-      rec = new window.MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      rec = createAudioRecorder(stream, mimeType);
     } catch (e) {
       // Recorder construction can throw (unsupported options, device gone):
       // release the live mic and let the tech type.

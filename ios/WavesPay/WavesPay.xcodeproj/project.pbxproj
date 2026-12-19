@@ -15,6 +15,7 @@
 		4326481737F7DF7716706BEA /* waves-text.caf in Resources */ = {isa = PBXBuildFile; fileRef = 5017D1CBE70714BB97CF75C1 /* waves-text.caf */; };
 		4BB4A635D1542ED0F3160D1D /* GlassesBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A5B06358BAF167AC076EBFA /* GlassesBridge.swift */; };
 		4ED058A6547F383E40977BAD /* MWDATCore in Frameworks */ = {isa = PBXBuildFile; productRef = E682EA19290126476927D1B2 /* MWDATCore */; };
+		59E4AFB1535C018E35040B0B /* GlassesHealthMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10A227DB7656BAB3B849367B /* GlassesHealthMonitor.swift */; };
 		5B4CE5DF257AE388559CE024 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F66184170B2FD174561E1F62 /* RootView.swift */; };
 		693F6579FC4F8E662993A132 /* HowToTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = F72AB2068EA75B9DD83360CE /* HowToTap.swift */; };
 		71F2A1650406233E4A2CD653 /* CollectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D1C0BACE518171B312F5B32 /* CollectView.swift */; };
@@ -50,6 +51,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		10A227DB7656BAB3B849367B /* GlassesHealthMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassesHealthMonitor.swift; sourceTree = "<group>"; };
 		133549DCC05FA73366E9B7DC /* WavesPayGlassesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WavesPayGlassesTests.swift; sourceTree = "<group>"; };
 		249565D6A7B77B6762F6352A /* waves-lead.caf */ = {isa = PBXFileReference; path = "waves-lead.caf"; sourceTree = "<group>"; };
 		351DD25470E3B279414584FC /* SaveCardFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveCardFlow.swift; sourceTree = "<group>"; };
@@ -112,6 +114,7 @@
 				7D1C0BACE518171B312F5B32 /* CollectView.swift */,
 				7EBAFFDC0A86E08B3B304779 /* CustomerHandoff.swift */,
 				6A5B06358BAF167AC076EBFA /* GlassesBridge.swift */,
+				10A227DB7656BAB3B849367B /* GlassesHealthMonitor.swift */,
 				426214503520A893CF644F6B /* HandoffLock.swift */,
 				F72AB2068EA75B9DD83360CE /* HowToTap.swift */,
 				78F12D9BA969C35A97B98616 /* Keychain.swift */,
@@ -285,6 +288,7 @@
 				71F2A1650406233E4A2CD653 /* CollectView.swift in Sources */,
 				9137995403FD7C04808657CB /* CustomerHandoff.swift in Sources */,
 				4BB4A635D1542ED0F3160D1D /* GlassesBridge.swift in Sources */,
+				59E4AFB1535C018E35040B0B /* GlassesHealthMonitor.swift in Sources */,
 				D309C1083AEC9EA81C1B28B4 /* HandoffLock.swift in Sources */,
 				693F6579FC4F8E662993A132 /* HowToTap.swift in Sources */,
 				E3D72235F0CE1767D22C1AA5 /* Keychain.swift in Sources */,

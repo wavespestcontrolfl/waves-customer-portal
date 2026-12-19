@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildLinePriceOverridesPayload, overridableLines } from "./linePriceOverrides";
+import {
+  buildLinePriceOverridesPayload,
+  overridableLines,
+  raisableLines,
+  resolveDraftRaise,
+} from "./linePriceOverrides";
 
 describe("overridableLines", () => {
   it("lists only the rows the engine stamped priceOverridable, once each", () => {
@@ -45,8 +50,61 @@ describe("overridableLines", () => {
   });
 });
 
+describe("raisableLines", () => {
+  it("lists recurring, palm injection, termite installation, one-time, and specialty raisable lines", () => {
+    const estimate = {
+      recurring: {
+        services: [
+          {
+            service: "pest_control", name: "Pest Control", perTreatment: 145, enginePerApp: 125,
+            priceRaisable: true, priceRaiseUnit: "per_application", priceRaised: true, priceOverridden: true,
+            priceRaiseAmount: 20, priceOverrideReason: "Heavy foliage",
+          },
+          { service: "termite_bait", name: "Termite Bait", perTreatment: 100 },
+        ],
+      },
+      results: {
+        injection: {
+          treatmentLabel: "Palm Nutrition", perVisit: 120, priceRaisable: true, priceRaiseUnit: "per_application",
+        },
+      },
+      oneTime: {
+        items: [
+          { service: "termite_bait_installation", name: "Trelona Installation", price: 1200, priceRaisable: true, priceRaiseUnit: "installation" },
+          { service: "one_time_pest", name: "One-Time Pest", price: 240, priceOverridable: true, priceRaisable: true, priceRaiseUnit: "one_time" },
+        ],
+      },
+      specItems: [
+        { service: "wdo_inspection", name: "WDO", price: 250, priceOverridable: true, priceRaisable: true, priceRaiseUnit: "one_time" },
+      ],
+    };
+    expect(raisableLines(estimate).map((l) => [l.service, l.unit, l.enginePrice, l.price])).toEqual([
+      ["pest_control", "per_application", 125, 145],
+      ["palm_injection", "per_application", 120, 120],
+      ["termite_bait_installation", "installation", 1200, 1200],
+      ["one_time_pest", "one_time", 240, 240],
+      ["wdo_inspection", "one_time", 250, 250],
+    ]);
+  });
+});
+
+describe("resolveDraftRaise", () => {
+  const line = { service: "pest_control", name: "Pest Control", enginePrice: 125 };
+
+  it("computes positive raiseAmount when typed price is higher than list", () => {
+    expect(resolveDraftRaise({ price: "145" }, line)).toEqual({
+      active: true, error: null, raiseAmount: 20, newPrice: 145,
+    });
+  });
+
+  it("rejects equal or lower prices with the Discounts guidance", () => {
+    expect(resolveDraftRaise({ price: "125" }, line).error).toMatch(/Use Discounts to lower a price/);
+    expect(resolveDraftRaise({ price: "100" }, line).error).toMatch(/Use Discounts to lower a price/);
+  });
+});
+
 describe("buildLinePriceOverridesPayload", () => {
-  it("drops blank entries and keeps typed amounts with a trimmed reason", () => {
+  it("drops blank entries and keeps typed amounts with a trimmed reason in legacy mode", () => {
     expect(
       buildLinePriceOverridesPayload({
         one_time_pest: { price: "400", reason: " carpenter ant infestation ", name: "One-Time Pest" },
@@ -66,5 +124,29 @@ describe("buildLinePriceOverridesPayload", () => {
     });
     expect(payload).toBeNull();
     expect(error).toMatch(/One-Time Pest must be a positive dollar amount/);
+  });
+
+  it("emits upward-only { raiseAmount, reason } and blocks lower prices or blank reasons in raise mode", () => {
+    const lines = [{ service: "pest_control", name: "Pest Control", enginePrice: 125 }];
+    expect(
+      buildLinePriceOverridesPayload(
+        { pest_control: { price: "145", reason: " Heavy brush ", name: "Pest Control" } },
+        { raiseMode: true, lines },
+      ),
+    ).toEqual({ payload: { pest_control: { raiseAmount: 20, reason: "Heavy brush" } }, error: null });
+
+    expect(
+      buildLinePriceOverridesPayload(
+        { pest_control: { price: "120", reason: "Discount", name: "Pest Control" } },
+        { raiseMode: true, lines },
+      ).error,
+    ).toMatch(/Use Discounts to lower a price/);
+
+    expect(
+      buildLinePriceOverridesPayload(
+        { pest_control: { price: "145", reason: "   ", name: "Pest Control" } },
+        { raiseMode: true, lines },
+      ).error,
+    ).toMatch(/Enter an internal reason/);
   });
 });

@@ -100,6 +100,7 @@ final class StaffAlerts {
         HandoffLock.shared.clear()
         UIApplication.shared.unregisterForRemoteNotifications()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        GlassesBridge.shared.healthMonitor.cancelPendingReminders()
         setBadge(0)
     }
 
@@ -110,6 +111,7 @@ final class StaffAlerts {
     // the server deactivates the row; the portal's alert list still has it.
     func pauseForHandoff() {
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        GlassesBridge.shared.healthMonitor.cancelPendingReminders()
         UIApplication.shared.unregisterForRemoteNotifications()
     }
 
@@ -120,6 +122,7 @@ final class StaffAlerts {
     func resumeAfterHandoff() {
         guard signedIn else { return }
         UIApplication.shared.registerForRemoteNotifications()
+        GlassesBridge.shared.resumePassiveListenersIfConnected()
     }
 
     // Set by PortalCoordinator: runs the push's Call on the open page, else loads its link.

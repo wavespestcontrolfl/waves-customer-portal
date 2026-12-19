@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useVisiblePageRefresh from "../../../hooks/useVisiblePageRefresh";
+import {
+  clearAdminReadCache,
+  deleteAdminCacheEntry,
+  getAdminReadCacheContext,
+  readAdminCache,
+  writeAdminCache,
+} from "../../../lib/adminReadCache";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { isBuyerViewPayload } from "./buyer-view-shape";
 
@@ -73,6 +80,61 @@ const REQUIRED_SHAPE = {
 };
 const DASHBOARD_REFRESH_MS = 60000;
 
+function readSeededDashboardRecord(key, path) {
+  const hit = readAdminCache(path, { maxAgeMs: DASHBOARD_REFRESH_MS });
+  if (!hit || !hit.value || hit.value.error || (REQUIRED_SHAPE[key] && !REQUIRED_SHAPE[key](hit.value))) {
+    return null;
+  }
+  return { path, value: hit.value, pending: true, error: null, updatedAt: hit.cachedAt };
+}
+
+function readSeededDashboardRecords(requests) {
+  const seeded = {};
+  for (const [key, path] of requests) {
+    const record = readSeededDashboardRecord(key, path);
+    if (record) seeded[key] = record;
+  }
+  return seeded;
+}
+
+function seedPendingCycleRecords(previous, cycleRequests) {
+  const next = { ...previous };
+  for (const [key, path] of cycleRequests) {
+    const retained = previous[key]?.path === path
+      ? previous[key]
+      : (readSeededDashboardRecord(key, path) || {});
+    next[key] = { ...retained, path, pending: true };
+  }
+  return next;
+}
+
+function clearCachedDashboardOnAuthError(key, path, error) {
+  if (error?.status === 401 || (error?.status === 403 && key !== "cashForecast")) {
+    clearAdminReadCache();
+  } else if (error?.status === 403) {
+    deleteAdminCacheEntry(path);
+  }
+}
+
+async function fetchValidatedDashboardFeed(key, path, signal) {
+  const cacheContext = getAdminReadCacheContext();
+  const value = await fetchDashboard(path, signal);
+  // An error-shaped or malformed payload is unavailable (REQUIRED_SHAPE).
+  if (!value || value.error || (REQUIRED_SHAPE[key] && !REQUIRED_SHAPE[key](value))) {
+    deleteAdminCacheEntry(path);
+    throw new Error("Dashboard data is unavailable.");
+  }
+  const now = Date.now();
+  if (!signal.aborted) {
+    writeAdminCache(path, value, {
+      expectedVersion: cacheContext.version,
+      expectedScope: cacheContext.scope,
+      now,
+    });
+  }
+  return { value, now };
+}
+
 async function fetchDashboard(path, signal) {
   const controller = new AbortController();
   let timeout;
@@ -97,17 +159,17 @@ async function fetchDashboard(path, signal) {
 }
 
 export default function useDashboardData(section, periodQS) {
-  const [records, setRecords] = useState({});
+  const requests = useMemo(() => REQUESTS
+    .filter(([, , group]) => section === "all" || group === "shared" || (Array.isArray(group) ? group.includes(section) : group === section))
+    .map(([key, path, , periodDriven]) => [key, periodDriven ? `${path}?${periodQS}` : path, !!periodDriven]),
+  [section, periodQS]);
+  const [records, setRecords] = useState(() => readSeededDashboardRecords(requests));
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
   const running = useRef(false);
   const recordsRef = useRef(records);
   const previousCycle = useRef(null);
   recordsRef.current = records;
-  const requests = useMemo(() => REQUESTS
-    .filter(([, , group]) => section === "all" || group === "shared" || (Array.isArray(group) ? group.includes(section) : group === section))
-    .map(([key, path, , periodDriven]) => [key, periodDriven ? `${path}?${periodQS}` : path, !!periodDriven]),
-  [section, periodQS]);
 
   useEffect(() => {
     const prior = previousCycle.current;
@@ -131,30 +193,20 @@ export default function useDashboardData(section, periodQS) {
     const controller = new AbortController();
     const { signal } = controller;
     running.current = true;
-    setRecords((previous) => {
-      const next = { ...previous };
-      for (const [key, path] of cycleRequests) {
-        const retained = previous[key]?.path === path ? previous[key] : {};
-        next[key] = { ...retained, path, pending: true };
-      }
-      return next;
-    });
+    setRecords((previous) => seedPendingCycleRecords(previous, cycleRequests));
     let nextIndex = 0;
     async function worker() {
       while (!signal.aborted && nextIndex < cycleRequests.length) {
         const [key, path] = cycleRequests[nextIndex++];
         try {
-          const value = await fetchDashboard(path, signal);
-          // An error-shaped or malformed payload is unavailable (REQUIRED_SHAPE).
-          if (!value || value.error || (REQUIRED_SHAPE[key] && !REQUIRED_SHAPE[key](value))) {
-            throw new Error("Dashboard data is unavailable.");
-          }
+          const { value, now } = await fetchValidatedDashboardFeed(key, path, signal);
           if (signal.aborted) return;
           setRecords((previous) => ({ ...previous,
-            [key]: { path, value, pending: false, error: null, updatedAt: Date.now() },
+            [key]: { path, value, pending: false, error: null, updatedAt: now },
           }));
         } catch (error) {
           if (signal.aborted) return;
+          clearCachedDashboardOnAuthError(key, path, error);
           setRecords((previous) => ({ ...previous,
             [key]: { ...previous[key], pending: false, error },
           }));

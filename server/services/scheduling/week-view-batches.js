@@ -11,15 +11,11 @@ const { addDateOnlyDays, dateOnlyString, dateOnlyWeekday } = require('../../util
 const { loadBatchStripePaymentMethods, customerOnAutopayFromMethods } = require('../autopay-eligibility');
 const { openInvoiceFacts, zeroOpenInvoiceFacts, loadOpenSelfPayCandidateCustomerIds } = require('../visit-context/balance');
 const { loadBatchPrepaidApplied } = require('./day-view-batches');
+const { effectivePoolConcurrency } = require('./dispatch-day-batches');
 
 const WEEK_POOL_CONCURRENCY = 4;
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const UNAVAILABLE_OPEN_INVOICES = Object.freeze({ balance: null, count: null, overdue: false, complete: false, unavailable: true });
-
-function effectivePoolConcurrency(conn, cap = WEEK_POOL_CONCURRENCY) {
-  const target = conn?.connection || conn;
-  return target && (target.isTransaction || target.client?.transacting) ? 1 : cap;
-}
 
 async function settledCall(fn) {
   try { return { ok: true, value: await fn() }; } catch (error) { return { ok: false, error }; }
@@ -113,31 +109,27 @@ function emptyWeekBatches(absentTechs) {
     checkoutInvoicesResult: { ok: true, value: new Map() }, prepaidAppliedSet: new Set(),
     paymentMethodsResult: { ok: true, value: new Map() }, resolveOpenInvoices: async () => zeroOpenInvoiceFacts(),
     weekKeyByCatalogId: new Map(), weekPointerByKey: new Map(), weekPointerLookupFailed: false,
-    absentTechs, gateWaypoints: new Map(), paymentMethodsLoaderForGap: () => new Map(),
+    absentTechs, paymentMethodsLoaderForGap: () => new Map(),
   };
 }
 
 async function loadWeekViewBatches(opts) {
-  const { db, services, weekGateVisits, forTech, traceGateOn, dateFrom, dateTo, logger } = opts;
+  const { db, services, forTech, traceGateOn, dateFrom, dateTo } = opts;
   const allServices = Array.isArray(services) ? services : [];
   if (!allServices.length) {
     return emptyWeekBatches(settledOr(await settledCall(() => opts.absentTechDays(db, { dateFrom, dateTo })), null));
   }
   const allServiceIds = allServices.map((s) => s.id);
   const uniqueCustomerIds = [...new Set(allServices.map((s) => s.customer_id).filter(Boolean))];
-  const cap = effectivePoolConcurrency(db);
-  const [addonsResult, deferredPrepayResult, checkoutInvoicesResult, paymentMethodsResult, openCandidatesResult, absentResult, gateWaypointsResult] = await runBoundedPool(cap, [
+  const cap = effectivePoolConcurrency(db, WEEK_POOL_CONCURRENCY);
+  const [addonsResult, deferredPrepayResult, checkoutInvoicesResult, paymentMethodsResult, openCandidatesResult, absentResult] = await runBoundedPool(cap, [
     () => settledCall(() => opts.loadAddonsByServiceId(allServiceIds, { forTech })),
     () => settledCall(() => opts.deferredPrepayHoldCustomerIds(db, uniqueCustomerIds)),
     () => settledCall(() => opts.loadBatchCheckoutInvoices(allServiceIds)),
     () => settledCall(() => loadBatchStripePaymentMethods(db, uniqueCustomerIds)),
     () => settledCall(() => loadOpenSelfPayCandidateCustomerIds(uniqueCustomerIds, { db })),
     () => settledCall(() => opts.absentTechDays(db, { dateFrom, dateTo })),
-    () => settledCall(() => opts.neighborhoodGateWaypointsForVisits(db, weekGateVisits)),
   ]);
-  if (!gateWaypointsResult.ok && logger) {
-    logger.warn(`[admin-schedule] week gate waypoint lookup failed (${gateWaypointsResult.error?.code || gateWaypointsResult.error?.name || 'error'})`);
-  }
   const addonsByServiceId = settledOr(addonsResult, new Map());
   // Separate phase so loadProjectCompletionContextByServiceId's pool never nests inside Phase 1.
   const projectCompletionContextByServiceId = await opts.loadProjectCompletionContextByServiceId(allServices);
@@ -154,7 +146,7 @@ async function loadWeekViewBatches(opts) {
     checkoutInvoicesResult, prepaidAppliedSet: settledOr(prepaidResult, new Set()),
     paymentMethodsResult, resolveOpenInvoices: makeWeekOpenInvoiceResolver(db, openCandidatesResult),
     weekKeyByCatalogId: addonCatalog.weekKeyByCatalogId, weekPointerByKey: addonCatalog.weekPointerByKey, weekPointerLookupFailed: addonCatalog.weekPointerLookupFailed,
-    absentTechs: settledOr(absentResult, null), gateWaypoints: settledOr(gateWaypointsResult, new Map()),
+    absentTechs: settledOr(absentResult, null),
     paymentMethodsLoaderForGap: () => { if (!paymentMethodsResult.ok) throw paymentMethodsResult.error; return paymentMethodsResult.value; },
   };
 }

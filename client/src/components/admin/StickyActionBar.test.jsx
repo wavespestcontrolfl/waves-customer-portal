@@ -12,12 +12,12 @@ afterEach(cleanup);
 
 const customer = { id: "fixture-1", firstName: "Avery", lastName: "Sample", phone: "+15555550102" };
 
-function renderBar(role) {
+function renderBar(role, props = {}) {
   render(
     <MemoryRouter initialEntries={["/admin"]}>
       <Routes>
         <Route path="/admin" element={<Outlet context={{ user: { role } }} />}>
-          <Route index element={<CustomerActionBar customer={customer} />} />
+          <Route index element={<CustomerActionBar customer={customer} {...props} />} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -61,5 +61,33 @@ describe("CustomerActionBar Text link", () => {
   it("is unchanged for an admin", () => {
     renderBar("admin");
     expect(screen.getByRole("link", { name: /Text/ }).getAttribute("href")).toBe("/admin/communications?phone=%2B15555550102&action=sms");
+  });
+});
+
+describe("StickyActionBar layout and native-element reset", () => {
+  it("anchors standalone bar to viewport bottom with safe-area padding so content cannot peek below", () => {
+    renderBar("admin", { standalone: true });
+    const toolbar = screen.getByRole("toolbar", { name: "Actions" });
+    expect(toolbar.style.bottom).toBe("var(--keyboard-inset, 0px)");
+    expect(toolbar.style.paddingBottom).toBe("max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--keyboard-inset, 0px)))");
+    expect(toolbar).toHaveClass("bg-white", "border-0", "border-t", "border-solid");
+  });
+
+  it("keeps the 56px bottom offset and no extra safe-area pad when non-standalone", () => {
+    renderBar("admin");
+    const toolbar = screen.getByRole("toolbar", { name: "Actions" });
+    expect(toolbar.style.bottom).toBe("calc(56px + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px))");
+    expect(toolbar.style.paddingBottom).toBe("");
+  });
+
+  it("strips browser link underlines and native button fills across all action items", () => {
+    renderBar("admin", { standalone: true });
+    const callBtn = screen.getByRole("button", { name: /Call/ });
+    expect(callBtn).toHaveClass("no-underline", "appearance-none", "bg-transparent");
+    for (const name of [/Text/, /Estimate/, /Invoice/]) {
+      expect(screen.getByRole("link", { name })).toHaveClass("no-underline", "appearance-none", "bg-transparent");
+    }
+    const bookLink = screen.getByRole("link", { name: /Book/ });
+    expect(bookLink).toHaveClass("no-underline", "appearance-none", "ui-btn-primary");
   });
 });
