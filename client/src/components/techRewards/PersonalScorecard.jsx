@@ -102,6 +102,22 @@ function Reviews({ reviews, revealed, notice }) {
   </>;
 }
 
+function SeasonProgress({ busySeason, revealed }) {
+  if (busySeason.eligible === false) return <span>Busy-season top prize starts Mar 2027.</span>;
+  const status = busySeason.paidCents != null ? 'Paid' : busySeason.status === 'running' ? 'In progress'
+    : busySeason.status === 'upcoming' ? 'Upcoming' : busySeason.qualified ? 'Qualified' : 'Not qualified';
+  return <>
+    <span>{busySeason.goldMonths} / 6 Gold</span>
+    <Track value={busySeason.goldMonths} goal={busySeason.requiredGoldMonths} />
+    <span>{busySeason.requiredGoldMonths} Gold months needed · {status}</span>
+    {revealed && <span>
+      {busySeason.paidCents != null ? `${centsToDollars(busySeason.paidCents)} paid`
+        : busySeason.choice === 'paid_days_off' ? 'Paid days off selected'
+          : busySeason.prizeCents > 0 ? `Potential prize · ${centsToDollars(busySeason.prizeCents)} or ${busySeason.altPaidDaysOff} paid days off` : null}
+    </span>}
+  </>;
+}
+
 function Bonuses({ board, months, revealed, privateDetails, history }) {
   const { monthly, busySeason, stayBonus, moneyThisMonth } = board;
   return <>
@@ -116,41 +132,82 @@ function Bonuses({ board, months, revealed, privateDetails, history }) {
         ? 'Monthly score bonuses begin Jan 2027.' : monthly.status === 'closed' ? 'Month closed' : 'In progress · Silver at 80, Gold at 90'}</span>
       {history}
       <strong className="personal-row">Busy season · March–August {busySeason.year}</strong>
-      {busySeason.eligible === false ? <span>Busy-season top prize starts Mar 2027.</span> : <>
-        <span>{busySeason.goldMonths} / 6 Gold</span>
-        <Track value={busySeason.goldMonths} goal={busySeason.requiredGoldMonths} />
-        <span>{busySeason.requiredGoldMonths} Gold months needed · {busySeason.paidCents != null ? 'Paid' : busySeason.status === 'running' ? 'In progress' : busySeason.status === 'upcoming' ? 'Upcoming' : busySeason.qualified ? 'Qualified' : 'Not qualified'}</span>
-      </>}
-      {revealed && busySeason.eligible !== false && <span>
-        {busySeason.paidCents != null ? `${centsToDollars(busySeason.paidCents)} paid`
-          : busySeason.choice === 'paid_days_off' ? 'Paid days off selected'
-            : busySeason.prizeCents > 0 ? `Potential prize · ${centsToDollars(busySeason.prizeCents)} or ${busySeason.altPaidDaysOff} paid days off` : null}
-      </span>}
+      <SeasonProgress busySeason={busySeason} revealed={revealed} />
       {stayBonus?.dueDate && <span className="personal-row">{stayBonus.years}-year milestone · {dayLabel(stayBonus.dueDate)}</span>}
     </Card>
     {revealed && privateDetails}
   </>;
 }
 
-// Only render personal financial details during an explicit, short-lived reveal.
-export default function PersonalScorecard({ board, onMonthChange, parts, notice, history, privateDetails }) {
-  const [section, setSection] = useState('Overview');
-  const [revealed, setRevealed] = useState(false);
+function ScoreSummary({ board, months, parts, onBonuses }) {
   const [expanded, setExpanded] = useState(false);
-  const { monthly, reviews, streak, leanV3, isCurrentMonth } = board;
-  const ladder = leanV3?.salesLadder;
-  const rings = leanV3?.dailyRings;
+  const { monthly } = board;
   const closed = monthly.status === 'closed';
-  const months = (closed ? streak.currentGoldStreak : streak.consecutiveGoldPrior) ?? 0;
   const score = monthly.complete ? monthly.score : null;
-  const gold = monthly.tier === 'gold' && score != null;
-  const tier = gold ? 'Gold' : monthly.tier === 'silver' && score != null ? 'Silver' : 'Building';
+  const tier = score == null ? 'Building' : ({ gold: 'Gold', silver: 'Silver' }[monthly.tier] || 'Building');
+  const onTrack = !closed && tier === 'Gold' && board.moneyThisMonth.monthlyBonusEligible !== false;
+  return <>
+    <div className="personal-hero">
+      <div className="flex items-center gap-4">
+        <div className="personal-ring" role="img" aria-label={score == null ? 'Monthly score not yet available' : `Monthly score ${score} out of 100, ${tier}`}
+          style={{ '--score': `${Math.max(0, Math.min(score ?? 0, 100))}%` }}>
+          <strong>{score ?? '—'}</strong><span>of 100</span>
+        </div>
+        <div className="grid gap-1">
+          <span>{board.monthLabel} · {closed ? 'Closed' : 'In progress'}</span>
+          <strong className="personal-rank"><Trophy size={21} aria-hidden />{tier}</strong>
+          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide my six scores' : 'See my six scores'}</button>
+        </div>
+      </div>
+      <button type="button" className="personal-streak" onClick={onBonuses}>
+        <span aria-hidden>{[1, 2, 3].map(n => <span key={n} data-earned={n <= months}>{n <= months ? <Star size={14} fill="currentColor" /> : n}</span>)}</span>
+        <span><strong>{months} straight Gold {months === 1 ? 'month' : 'months'}</strong>
+          {onTrack && <span className="block">On track for {months + 1}</span>}</span>
+        <ChevronRight size={17} aria-hidden />
+      </button>
+    </div>
+    {expanded && parts}
+  </>;
+}
+
+function Milestones({ board, months, go }) {
+  const { reviews, leanV3 } = board;
+  const ladder = leanV3?.salesLadder;
   const nextGoal = reviews.stepReached || !reviews.stepThresholdCount ? reviews.monthlyCapCount : reviews.stepThresholdCount;
   const planGoal = ladder?.plansToNextTier > 0 ? ladder.effectivePlans90d + ladder.plansToNextTier : null;
   const active = pilotEnabled(ladder);
-  const sparkle = isCurrentMonth && rings?.clockStatus === 'clocked_in' && rings.drivingNow === false &&
+  return <>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <strong className="text-ui-title">My milestones</strong><span className="text-ink-secondary">As of {dayLabel(board.asOf)}</span>
+    </div>
+    <div className="grid gap-3 lg:grid-cols-3">
+      <Milestone title="Commission" icon={TrendingUp} value={ladder?.effectivePlans90d} goal={planGoal}
+        note={ladder ? `90 days · ${active ? 'Pilot active' : 'Pilot preview'}` : 'View my sales'}
+        detail={ladder && nextPlanLabel(ladder)} onClick={() => go('Sales')} />
+      <Milestone title="Review bonus" icon={Star} value={reviews.countedCount} goal={nextGoal}
+        note="Confirmed this month" detail={reviews.stepReached ? 'Higher rate reached' : reviews.stepThresholdCount && `Rate changes at ${reviews.stepThresholdCount} reviews`} onClick={() => go('Reviews')} />
+      <Milestone title="My bonuses" icon={Gift} value={months} goal={months > 3 ? null : 3}
+        note="Gold streak" detail="Season and anniversaries" onClick={() => go('Bonuses')} />
+    </div>
+  </>;
+}
+
+function ShiftProgress({ board, months }) {
+  const { leanV3, reviews } = board;
+  const rings = leanV3?.dailyRings;
+  const sparkle = rings?.clockStatus === 'clocked_in' && rings.drivingNow === false &&
     !rings.pausedAtClockOut && (months >= 3 || reviews.stepReached);
-  const go = key => { setRevealed(false); setSection(key); };
+  return <>
+    {sparkle && <strong className="personal-spark"><Star size={20} aria-hidden />{months >= 3 ? 'Gold streak milestone reached' : 'Review milestone reached'}</strong>}
+    <DailyRingsStrip dailyRings={rings} />
+    <WeeklyPaceCard weeklyPace={leanV3?.weeklyPace} />
+  </>;
+}
+
+// Each tab owns its disclosure. Changing tabs, months or accounts unmounts all pay details.
+function RewardDetails({ board, section, months, notice, history, privateDetails }) {
+  const { leanV3, reviews } = board;
+  const [revealed, setRevealed] = useState(false);
   useEffect(() => {
     if (!revealed) return;
     const hide = () => setRevealed(false);
@@ -166,66 +223,44 @@ export default function PersonalScorecard({ board, onMonthChange, parts, notice,
     };
   }, [revealed]);
 
+  return <>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <strong className="text-ui-title">{section === 'Sales' ? 'My commissions' : section}</strong>
+      <Button type="button" variant="ghost" aria-pressed={revealed} onClick={() => setRevealed(!revealed)}>
+        <Lock size={16} aria-hidden />{revealed ? 'Hide my amounts' : 'Show my amounts'}
+      </Button>
+    </div>
+    {revealed && <span role="status">Amounts hide in 10 seconds. Payroll confirms final amounts.</span>}
+    {section === 'Sales' && <>
+      <Sales ladder={leanV3?.salesLadder} commission={board.commission} revealed={revealed} />
+      {revealed && <FridayPayCard fridayPay={leanV3?.fridayPay} />}
+    </>}
+    {section === 'Reviews' && <Reviews reviews={reviews} notice={notice} revealed={revealed} />}
+    {section === 'Bonuses' && <Bonuses board={board} months={months} revealed={revealed} history={history} privateDetails={privateDetails} />}
+  </>;
+}
+
+export default function PersonalScorecard({ board, onMonthChange, parts, notice, history, privateDetails }) {
+  const [section, setSection] = useState('Overview');
+  const { monthly, streak } = board;
+  // The service includes a tentative Gold month in currentGoldStreak.
+  const months = monthly.status === 'closed' ? streak.currentGoldStreak : streak.consecutiveGoldPrior;
   return <section className="personal-score" aria-label={`Scoreboard for ${board.technician.name}`}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="m-0 text-ui-title font-semibold waves-heading">My scoreboard</h2>
-      {board.availableMonths?.length > 0 && <Select aria-label="Scoreboard month" value={board.month} onChange={e => { setRevealed(false); onMonthChange(e.target.value); }}>
+      {board.availableMonths?.length > 0 && <Select aria-label="Scoreboard month" value={board.month} onChange={e => onMonthChange(e.target.value)}>
         {board.availableMonths.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
       </Select>}
     </div>
     <div className="personal-nav" role="group" aria-label="Scoreboard views">
-      {sections.map(key => <button type="button" key={key} aria-pressed={section === key} onClick={() => go(key)}>{key}</button>)}
+      {sections.map(key => <button type="button" key={key} aria-pressed={section === key} onClick={() => setSection(key)}>{key}</button>)}
     </div>
-    {monthly.safetyCapped && <strong role="alert" className="text-alert-fg">Safety cap active: held at {score} (uncapped {monthly.uncappedScore})</strong>}
+    {monthly.safetyCapped && <strong role="alert" className="text-alert-fg">Safety cap active: held at {monthly.score} (uncapped {monthly.uncappedScore})</strong>}
     {section === 'Overview' ? <>
-      <div className="personal-hero">
-        <div className="flex items-center gap-4">
-          <div className="personal-ring" role="img" aria-label={score == null ? 'Monthly score not yet available' : `Monthly score ${score} out of 100, ${tier}`}
-            style={{ '--score': `${Math.max(0, Math.min(score ?? 0, 100))}%` }}>
-            <strong>{score ?? '—'}</strong><span>of 100</span>
-          </div>
-          <div className="grid gap-1">
-            <span>{board.monthLabel} · {closed ? 'Closed' : 'In progress'}</span>
-            <strong className="personal-rank"><Trophy size={21} aria-hidden />{tier}</strong>
-            <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide my six scores' : 'See my six scores'}</button>
-          </div>
-        </div>
-        <button type="button" className="personal-streak" onClick={() => go('Bonuses')}>
-          <span aria-hidden>{[1, 2, 3].map(n => <span key={n} data-earned={n <= months}>{n <= months ? <Star size={14} fill="currentColor" /> : n}</span>)}</span>
-          <span><strong>{months} straight Gold {months === 1 ? 'month' : 'months'}</strong>
-            {!closed && gold && board.moneyThisMonth.monthlyBonusEligible !== false && <span className="block">On track for {months + 1}</span>}</span>
-          <ChevronRight size={17} aria-hidden />
-        </button>
-      </div>
-      {expanded && parts}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <strong className="text-ui-title">My milestones</strong><span className="text-ink-secondary">As of {dayLabel(board.asOf)}</span>
-      </div>
-      <div className="grid gap-3 lg:grid-cols-3">
-        <Milestone title="Commission" icon={TrendingUp} value={ladder?.effectivePlans90d} goal={planGoal}
-          note={ladder ? `90 days · ${active ? 'Pilot active' : 'Pilot preview'}` : 'View my sales'}
-          detail={ladder && nextPlanLabel(ladder)} onClick={() => go('Sales')} />
-        <Milestone title="Review bonus" icon={Star} value={reviews.countedCount} goal={nextGoal}
-          note="Confirmed this month" detail={reviews.stepReached ? 'Higher rate reached' : reviews.stepThresholdCount && `Rate changes at ${reviews.stepThresholdCount} reviews`} onClick={() => go('Reviews')} />
-        <Milestone title="My bonuses" icon={Gift} value={months} goal={months > 3 ? null : 3}
-          note="Gold streak" detail="Season and anniversaries" onClick={() => go('Bonuses')} />
-      </div>
-      {sparkle && <strong className="personal-spark"><Star size={20} aria-hidden />{months >= 3 ? 'Gold streak milestone reached' : 'Review milestone reached'}</strong>}
-      {isCurrentMonth && <><DailyRingsStrip dailyRings={rings} /><WeeklyPaceCard weeklyPace={leanV3?.weeklyPace} /></>}
-    </> : <>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <strong className="text-ui-title">{section === 'Sales' ? 'My commissions' : section}</strong>
-        <Button type="button" variant="ghost" aria-pressed={revealed} onClick={() => setRevealed(!revealed)}>
-          <Lock size={16} aria-hidden />{revealed ? 'Hide my amounts' : 'Show my amounts'}
-        </Button>
-      </div>
-      {revealed && <span role="status">Amounts hide in 10 seconds. Payroll confirms final amounts.</span>}
-      {section === 'Sales' && <>
-        <Sales ladder={ladder} commission={board.commission} revealed={revealed} />
-        {revealed && <FridayPayCard fridayPay={leanV3?.fridayPay} />}
-      </>}
-      {section === 'Reviews' && <Reviews reviews={reviews} notice={notice} revealed={revealed} />}
-      {section === 'Bonuses' && <Bonuses board={board} months={months} revealed={revealed} history={history} privateDetails={privateDetails} />}
-    </>}
+      <ScoreSummary board={board} months={months} parts={parts} onBonuses={() => setSection('Bonuses')} />
+      <Milestones board={board} months={months} go={setSection} />
+      {board.isCurrentMonth && <ShiftProgress board={board} months={months} />}
+    </> : <RewardDetails key={section} board={board} section={section} months={months}
+      notice={notice} history={history} privateDetails={privateDetails} />}
   </section>;
 }

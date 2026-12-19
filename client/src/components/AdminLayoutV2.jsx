@@ -255,12 +255,19 @@ function TechnicianScoreLink() {
   </Link>;
 }
 
-function MobilePageTitle({ title }) {
-  return (
+function MobilePageTitle({ title, user, sessionReady, fieldBusy }) {
+  const location = useLocation();
+  return <>
     <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center" }}>
       {title ? <span className="admin-mobile-title">{title}</span> : null}
     </div>
-  );
+    {sessionReady && user?.role === "technician" && !fieldBusy && (
+      location.pathname === "/admin/today" && !new URLSearchParams(location.search).has("visit")
+        ? <span id="tech-today-score" className="empty:hidden" />
+        : ["/admin/today/tools", "/admin/today/more", "/admin/more", "/admin/dispatch", "/admin/inventory", "/admin/equipment"].includes(location.pathname)
+          && <TechnicianScoreLink key={user.id} />
+    )}
+  </>;
 }
 
 function WorkspaceOutlet({ user, unreadConversations, needsReplyConversations, phoneTitle, isMobile }) {
@@ -564,13 +571,7 @@ export default function AdminLayoutV2() {
           {/* No menu button: on a phone the Settings tab is the one full menu
               (owner 2026-10-29), so the top bar keeps search, Ask and the bell. */}
           <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 38, width: "auto", marginLeft: 4, flexShrink: 0 }} />
-          <MobilePageTitle title={phoneTitle} />
-          {sessionReady && user?.role === "technician" && !fieldBusy && (
-            location.pathname === "/admin/today" && !new URLSearchParams(location.search).has("visit")
-              ? <span id="tech-today-score" className="empty:hidden" />
-              : ["/admin/today/tools", "/admin/today/more", "/admin/more", "/admin/dispatch", "/admin/inventory", "/admin/equipment"].includes(location.pathname)
-                && <TechnicianScoreLink key={user.id} />
-          )}
+          <MobilePageTitle title={phoneTitle} user={user} sessionReady={sessionReady} fieldBusy={fieldBusy} />
           <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><Search size={20} aria-hidden /></Button>
           <button
             type="button"

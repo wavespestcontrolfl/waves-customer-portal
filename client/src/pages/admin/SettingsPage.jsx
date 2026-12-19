@@ -253,6 +253,17 @@ function PhoneSettingsPicker({ groups, active, onSelect }) {
   );
 }
 
+const SETTINGS_PANELS = {
+  "link-library": LinkLibraryTab,
+  "integrations": IntegrationsTab,
+  "gates": FeatureGatesTab,
+  "service-reports": ServiceCoverageSettingsTab,
+  "blackout-days": BlackoutDaysTab,
+  "day-start": DayStartTab,
+  "kpi-targets": KpiTargetsSettingsTab,
+  "operating-costs": OperatingCostsSettingsTab,
+};
+
 export default function SettingsPage() {
   const [searchParams] = useSearchParams();
   const [health, setHealth] = useState(null);
@@ -371,6 +382,7 @@ export default function SettingsPage() {
   // General at once: the redirect effect above runs only after this render,
   // and by then the leaf would have mounted and fired its owner-only read.
   const shownTab = !isAdminRole && OWNER_ONLY_SETTINGS_LEAVES.includes(tab) ? "general" : tab;
+  const Panel = SETTINGS_PANELS[shownTab];
   const activeGroup =
     visibleGroups.find((g) => g.tabs.includes(shownTab)) || visibleGroups[0];
 
@@ -459,7 +471,7 @@ export default function SettingsPage() {
               </CardBody>
             </Card>
           )}
-          {user?.role === "admin" && (
+          {isAdminRole && (
             <Card>
               <CardBody>
                 <Link to="/admin/settings/pest-pressure" className="flex min-h-11 items-center justify-between gap-3 rounded-sm no-underline u-focus-ring">
@@ -481,16 +493,9 @@ export default function SettingsPage() {
           )}
         </div>
       )}
-      {shownTab === "link-library" && <LinkLibraryTab />}
-      {shownTab === "integrations" && <IntegrationsTab />}
-      {shownTab === "gates" && <FeatureGatesTab />}
-      {shownTab === "service-reports" && <ServiceCoverageSettingsTab />}
-      {shownTab === "blackout-days" && <BlackoutDaysTab />}
-      {shownTab === "day-start" && <DayStartTab />}
-      {shownTab === "kpi-targets" && <KpiTargetsSettingsTab />}
-      {shownTab === "operating-costs" && <OperatingCostsSettingsTab />}
+      {Panel && <Panel />}
       {shownTab === "system" && <SystemTab health={health} />}
-      {shownTab === "usage" && <PortalUsageTab canAdmin={user?.role === "admin"} />}
+      {shownTab === "usage" && <PortalUsageTab canAdmin={isAdminRole} />}
     </UiSurface>
   );
 }

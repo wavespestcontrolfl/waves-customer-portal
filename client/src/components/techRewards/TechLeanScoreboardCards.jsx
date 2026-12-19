@@ -159,21 +159,37 @@ export function FridayPayCard({ fridayPay }) {
   </Card>;
 }
 
+function TodayScoreLink({ score, href }) {
+  const header = document.getElementById('tech-today-score');
+  if (!header) return null;
+  return createPortal(
+    <Link to={href} aria-label="My scoreboard" className="flex h-11 items-center gap-1 rounded-lg px-2 text-14 font-semibold no-underline"
+      style={{ background: 'var(--waves-gold-ink)', color: 'white' }}>
+      <Trophy size={16} aria-hidden />{score ?? '—'}
+    </Link>, header);
+}
+
+function FieldCounts({ board, salesLadder }) {
+  const streak = board.streak?.consecutiveGoldPrior;
+  const { reviews } = board;
+  return (
+    <div className="flex flex-wrap items-center justify-evenly gap-2 p-2 text-14 font-semibold"
+      style={{ color: 'white', background: 'var(--waves-gold-ink)' }}>
+      {streak != null && <span className="flex items-center gap-1"><Star size={14} fill="currentColor" aria-hidden />{streak}× Gold</span>}
+      {salesLadder && <span>{salesLadder.effectivePlans90d} plans</span>}
+      {reviews && <span>{reviews.count} reviews</span>}
+    </div>
+  );
+}
+
 // The field summary contains counts only. Keep it quiet while traveling or off shift.
-export function TechFieldWinCard({ leanV3, board, compact, scoreboardHref = '/admin/timetracking?tab=scoreboard' }) {
+export function TechFieldWinCard({ leanV3, board = {}, compact, scoreboardHref = '/admin/timetracking?tab=scoreboard' }) {
   if (!leanV3?.dailyRings) return null;
   const { dailyRings, salesLadder } = leanV3;
   const paused = compact || dailyRings.drivingNow !== false || dailyRings.pausedAtClockOut || dailyRings.clockStatus !== 'clocked_in';
-  const score = board?.monthly?.complete ? board.monthly.score : null;
-  const streak = board?.streak?.consecutiveGoldPrior;
-  const header = document.getElementById('tech-today-score');
+  const score = board.monthly?.complete ? board.monthly.score : null;
   return <section className="tf-card mt-3" aria-label="Today's win card">
-    {header && !dailyRings.drivingNow && createPortal(
-      <Link to={scoreboardHref} aria-label="My scoreboard" className="flex h-11 items-center gap-1 rounded-lg px-2 text-14 font-semibold no-underline"
-        style={{ background: 'var(--waves-gold-ink)', color: 'white' }}>
-        <Trophy size={16} aria-hidden />{score ?? '—'}
-      </Link>, header)}
-
+    {dailyRings.drivingNow === false && <TodayScoreLink score={score} href={scoreboardHref} />}
     <Link to={scoreboardHref} aria-label="Full scoreboard" className="tf-card-top tf-card-top--next"
       style={{ justifyContent: 'space-between', textDecoration: 'none', textTransform: 'none', letterSpacing: 0, minHeight: 44 }}>
       <span>My scoreboard · {dailyRings.drivingNow ? 'Driving' : clockBadgeLabel(dailyRings).label}</span>
@@ -181,12 +197,7 @@ export function TechFieldWinCard({ leanV3, board, compact, scoreboardHref = '/ad
     </Link>
     {!paused && <>
       <div className="tf-card-main"><ThreeRingsRow dailyRings={dailyRings} showSubNotes={false} /></div>
-      <div className="flex flex-wrap items-center justify-evenly gap-2 p-2 text-14 font-semibold"
-        style={{ color: 'white', background: 'var(--waves-gold-ink)' }}>
-        {streak != null && <span className="flex items-center gap-1"><Star size={14} fill="currentColor" aria-hidden />{streak}× Gold</span>}
-        {salesLadder && <span>{salesLadder.effectivePlans90d} plans</span>}
-        {board?.reviews && <span>{board.reviews.count} reviews</span>}
-      </div>
+      <FieldCounts board={board} salesLadder={salesLadder} />
     </>}
   </section>;
 }

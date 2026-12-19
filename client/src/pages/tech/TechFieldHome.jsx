@@ -49,10 +49,14 @@ function FeaturedStopActions({ stop, sameCommunity, onOpen, disabled }) {
   );
 }
 
+function isActiveStop(stop) {
+  return stop?.services.some(row => ['on_site', 'en_route'].includes(row.status));
+}
+
 function StopCard({ stop, onOpen, disabled, featured = false, index, gaps, sameCommunity }) {
   const service = stop.primary;
   const name = service.customerName || service.customer_name || 'Customer';
-  const active = stop.services.some((row) => ['on_site', 'en_route'].includes(row.status));
+  const active = isActiveStop(stop);
   const serviceLabel = stopSummaryLabel(stop) || service.serviceTypeDisplay || service.serviceType || service.service_type || 'Service';
   const customerSentPhotos = stopHasCustomerSentPhotos(stop);
   const toolGap = gapNamesFor(stop, gaps);
@@ -159,7 +163,7 @@ function RouteColumn({ loading, error, stops, inlineReminders = [], onReminderSt
           : <div className="tf-card tf-card-main"><MapPin aria-hidden="true" /><h2>{emptyTitle}</h2><p className="tf-muted">Refresh to check for schedule updates.</p></div>)}
         <StillOpen stops={stillOpen} onOpen={onOpen} disabled={busy} />
         <TechFieldWinCardSlot refreshKey={`${completed}:${stops.length}`}
-          compact={nextStop?.services.some(row => ['on_site', 'en_route'].includes(row.status)) || stillOpen.length > 0} />
+          compact={stops.some(isActiveStop)} />
       </div>
       {!loading && !error && routeEntries.length > 0 && (
         <section className="tf-area-route">
