@@ -1240,6 +1240,21 @@ const TRIGGER_REGISTRY = {
       link: p.alertLink || '/admin/communications#tab=triage',
     }),
   },
+  // Happy customer reply ready for 1-tap review-ask approval (owner 2026-12-18 "do all", GATE_REVIEW_PRAISE_CARD).
+  // review-praise-card.js writes the bell row and names this kind with notifyAdmin's bannerKind; admin-only.
+  review_praise_card: {
+    label: 'Happy reply ready for 1-tap review ask',
+    category: 'review_praise_card',
+    priority: 'normal',
+    group: 'Messages & Calls',
+    rule: { area: 'Comms', severity: 'needs-you', who: 'person', doneWhen: 'praise_sent', closedBy: 'server/services/review-praise-card.js' },
+    adminRoleOnly: true,
+    build: (p) => ({
+      title: p.alertTitle || 'Comms — send review link',
+      body: p.alertBody || 'A customer texted positive feedback and has not reviewed Waves yet.',
+      link: p.alertLink || '/admin/communications',
+    }),
+  },
   bundle_quote_requested: {
     label: 'Bundle quote requested',
     category: 'estimate',

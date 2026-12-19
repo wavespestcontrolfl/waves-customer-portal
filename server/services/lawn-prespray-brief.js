@@ -456,6 +456,13 @@ function briefNeedsCloseup(photoQuality, rawFindings) {
   return noAdequate || asksCloseup;
 }
 
+function priorComparisonFields(run) {
+  const vc = parseJsonField(run?.vision_context, null);
+  return vc?.priorPhotoDate
+    ? { comparedToPriorDate: vc.priorPhotoDate, priorPhotosLightMatched: Boolean(vc.priorPhotosLightMatched) }
+    : {};
+}
+
 function buildPreSprayPhotoBrief(run, assessment = null) {
   if (!run || !run.status || run.status === 'tech_scored') return null;
   const assessmentId = assessment?.id || run.assessment_id || null;
@@ -474,6 +481,7 @@ function buildPreSprayPhotoBrief(run, assessment = null) {
   return {
     assessmentId, status: 'complete', model: run.requested_model || null, fallbackUsed: Boolean(run.fallback_used), photoCount,
     needsCloseup: briefNeedsCloseup(photoQuality, rawFindings),
+    ...priorComparisonFields(run),
     summary: String(run.observations || '').trim().slice(0, 320),
     findings, signals: buildPreSpraySignals(parseJsonField(run.severities, null)), handChecks: extractHandChecks(findings),
   };

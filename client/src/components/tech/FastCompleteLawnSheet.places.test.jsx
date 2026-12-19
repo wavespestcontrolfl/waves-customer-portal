@@ -168,6 +168,7 @@ class FixtureImage {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   requests = [];
   completeErrors = [];
   guideAnswer = null;
@@ -954,6 +955,7 @@ describe('the guide answer carries the fresh per-place limits, shown as warnings
     fireEvent.click(chipOf(chipsOf(), 'Front'));
     expect(limitWarnings()).toHaveLength(1);
     cleanup();
+    localStorage.clear();
     guideAnswer = refusal(500, 'boom', 'Internal error');
     await open(ctxWith(closedFront));
     await analyze();

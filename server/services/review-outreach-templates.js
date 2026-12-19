@@ -139,6 +139,39 @@ const OUTREACH_TEMPLATES = [
     // owner-spec'd 1-after-first + 3-after-final flow fits inside one series.
     body: "Hi {first}! {tech} with Waves. First visit done - see you at the follow-up. Drop a note here:\n\n{review_url}",
   },
+  // Results-first no-link check-ins (owner 2026-12-18, GATE_REVIEW_CHECKIN_ONETIME
+  // & GATE_REVIEW_CHECKIN_RECURRING_PEST). All ask BOTH sides ("all quiet or still
+  // seeing activity"), fit 1 GSM-7 segment with a 12-char name, and carry no review link.
+  {
+    id: 'checkin_bee_wasp',
+    name: 'Results Check-In: Bee / Wasp',
+    sentiment: 'neutral',
+    body: 'Hi {first}, checking in from Waves after your nest removal. All quiet now, or still seeing any activity? Just reply here and let us know.',
+  },
+  {
+    id: 'checkin_onetime_pest',
+    name: 'Results Check-In: One-Time Pest',
+    sentiment: 'neutral',
+    body: 'Hi {first}, checking in from Waves after your pest treatment. Are things looking clear, or still seeing any bugs? Just reply here.',
+  },
+  {
+    id: 'checkin_rodent_final',
+    name: 'Results Check-In: Rodent Final',
+    sentiment: 'neutral',
+    body: 'Hi {first}, checking in from Waves since we wrapped up trapping. Has everything stayed quiet, or any new signs? Just reply here.',
+  },
+  {
+    id: 'checkin_onetime_general',
+    name: 'Results Check-In: General Treatment',
+    sentiment: 'neutral',
+    body: 'Hi {first}, checking in from Waves after your treatment. Are things looking clear, or still seeing any activity? Just reply here.',
+  },
+  {
+    id: 'checkin_recurring_pest_v1',
+    name: 'Results Check-In: Recurring Pest Visit 1',
+    sentiment: 'neutral',
+    body: 'Hi {first}, checking in from Waves after your first pest visit. Are things looking clear, or still seeing any activity? Reply anytime.',
+  },
 ];
 
 const TEMPLATES_BY_ID = Object.fromEntries(OUTREACH_TEMPLATES.map((t) => [t.id, t]));
@@ -149,6 +182,14 @@ const TEMPLATES_BY_ID = Object.fromEntries(OUTREACH_TEMPLATES.map((t) => [t.id, 
 const NO_LINK_TEMPLATE_KEYS = OUTREACH_TEMPLATES
   .filter((t) => !t.body.includes("{review_url}"))
   .map((t) => t.id);
+
+const CHECKIN_TEMPLATE_KEYS = OUTREACH_TEMPLATES
+  .filter((t) => t.id.startsWith('checkin_'))
+  .map((t) => t.id);
+
+function isCheckinTemplate(id) {
+  return Boolean(id) && CHECKIN_TEMPLATE_KEYS.includes(id);
+}
 
 // True when a template (by id) is an actual review ask (contains a link). An
 // unknown / null id is treated as an ask (the canonical post-service template).
@@ -301,6 +342,8 @@ module.exports = {
   RECURRING_SEQUENCE_PLAN,
   MULTI_TREATMENT_FIRST_PLAN,
   NO_LINK_TEMPLATE_KEYS,
+  CHECKIN_TEMPLATE_KEYS,
+  isCheckinTemplate,
   CAP_EXEMPT_TEMPLATE_KEYS,
   ASK_TOUCH_SQL,
   CAP_TOUCH_SQL,

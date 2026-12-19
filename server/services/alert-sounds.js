@@ -42,6 +42,7 @@ const ALERT_SOUNDS = Object.freeze({
   waiting_summary: 'waves-reminder.caf',
   estimate_call_today: 'waves-reminder.caf',
   open_visits_nudge: 'waves-reminder.caf',
+  review_praise_card: 'waves-reminder.caf',
   payment_failed: 'waves-payment-problem.caf',
   bill_payment_error: 'waves-payment-problem.caf',
 });
