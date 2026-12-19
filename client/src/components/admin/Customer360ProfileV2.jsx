@@ -7653,8 +7653,8 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
       <AccessPrefsSubheading>Lawn &amp; Irrigation</AccessPrefsSubheading>
       <AccessPrefsPills {...f} label="Irrigation System Type" field="irrigationSystemType" options={ACCESS_PREFS_IRRIGATION_TYPE_OPTIONS} />
       <div className="grid grid-cols-2 gap-2">
-        <AccessPrefsTextInput {...f} label="Inches / Week" field="irrigationInchesPerWeek" type="number" min="0" max="5" step="0.1" />
-        <AccessPrefsTextInput {...f} label="Run Minutes / Zone" field="irrigationRunMinutes" type="number" min="1" max="240" />
+        <AccessPrefsTextInput {...f} label="Inches / Week" field="irrigationInchesPerWeek" type="number" inputMode="decimal" min="0" max="5" step="0.01" />
+        <AccessPrefsTextInput {...f} label="Run Minutes / Zone" field="irrigationRunMinutes" type="number" inputMode="numeric" min="1" max="240" step="1" />
       </div>
       <AccessPrefsPills {...f} label="Watering Days" field="wateringDays" options={DAY_KEYS} />
       <AccessPrefsTextInput {...f} label="Controller Location" field="irrigationControllerLocation" maxLength={200} />

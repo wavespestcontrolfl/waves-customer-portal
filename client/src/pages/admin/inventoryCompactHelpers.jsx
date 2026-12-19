@@ -213,7 +213,7 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
         <div className="inv-search-controls">
           <div className="inv-search-field">
             <Search size={16} aria-hidden="true" className="inv-search-icon" />
-            <Input aria-label="Search products" value={search} onChange={(e) => onSearchChange(e.target.value)} placeholder="Search product or ingredient" className="inv-search-input" />
+            <Input type="search" aria-label="Search" value={search} onChange={(e) => onSearchChange(e.target.value)} className="inv-search-input" />
             {search && (
               <Button type="button" variant="ghost" aria-label="Clear search" onClick={() => onSearchChange("")} className="inv-search-clear">
                 <X size={16} aria-hidden="true" />
