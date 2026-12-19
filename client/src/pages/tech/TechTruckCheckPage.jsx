@@ -3,7 +3,7 @@
 // Missing / Damaged when a previous check already reported it), one tap per
 // problem, one save. Under a minute when nothing is wrong: "Everything's here".
 import { useMemo, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, RefreshCw } from 'lucide-react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { useTechBasePath } from '../../components/tech/techBasePath';
@@ -26,6 +26,20 @@ export function groupKit(kit) {
     groups.get(key).push(item);
   }
   return [...groups.entries()].map(([category, items]) => ({ category, label: categoryLabel(category), items }));
+}
+
+function EmptyTruckState({ heading, title, techCopy, adminCopy }) {
+  const outlet = useOutletContext();
+  const isAdmin = outlet?.techRole === 'admin';
+  return (
+    <div className="tf-page">{heading}
+      <div className="tf-card tf-card-main">
+        <h2>{title}</h2>
+        <p className="tf-muted">{isAdmin ? adminCopy : techCopy}</p>
+        {isAdmin && <div className="tf-actions"><Link className="tf-button" to="/admin/equipment">Open Equipment</Link></div>}
+      </div>
+    </div>
+  );
 }
 
 export default function TechTruckCheckPage() {
@@ -99,11 +113,7 @@ export default function TechTruckCheckPage() {
       <div role="alert" className="tf-alert tf-error">{error}<div><button type="button" className="tf-button" onClick={() => reload()}><RefreshCw aria-hidden="true" />Retry</button></div></div>
     </div>
   );
-  if (!data.truck) return (
-    <div className="tf-page">{heading}
-      <div className="tf-card tf-card-main"><h2>No truck assigned to you</h2><p className="tf-muted">Ask the office to put you on a truck under Equipment, then come back here.</p></div>
-    </div>
-  );
+  if (!data.truck) return <EmptyTruckState heading={heading} title="No truck assigned to you" techCopy="No truck is assigned yet. Contact the office to assign your truck." adminCopy="No truck is assigned to your account yet." />;
   if (saved) return (
     <div className="tf-page">{heading}
       <div className="tf-card tf-card-main">
@@ -113,11 +123,7 @@ export default function TechTruckCheckPage() {
       </div>
     </div>
   );
-  if (kit.length === 0) return (
-    <div className="tf-page">{heading}
-      <div className="tf-card tf-card-main"><h2>Nothing on the list yet</h2><p className="tf-muted">The office adds the tools that ride on this truck under Equipment → Assets. Once they are there, the check shows them here.</p></div>
-    </div>
-  );
+  if (kit.length === 0) return <EmptyTruckState heading={heading} title="Nothing on the list yet" techCopy="No tools are listed for this truck yet. Contact the office." adminCopy="No tools are listed for this truck yet." />;
 
   return (
     <div className="tf-page">

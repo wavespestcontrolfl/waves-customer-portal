@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MobileCheckoutSheet from './MobileCheckoutSheet';
 import MobileCardOnFileSheet from './MobileCardOnFileSheet';
@@ -243,26 +243,47 @@ describe('Schedule & Dispatch audit Batch 1 — Mobile Checkout, Payment & Fast 
   });
 
   it('P1-20: MobilePaymentSheet resets Safari Tap-to-Pay charging state on visibility/focus return', async () => {
-    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
-    mocks.launchTapToPay.mockResolvedValue({ inApp: false });
+    vi.useFakeTimers();
+    try {
+      localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+      mocks.launchTapToPay.mockResolvedValue({ inApp: false });
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+        ok: true,
+        json: async () => ({ id: 'inv-1', status: 'sent' }),
+      });
 
-    render(
-      <MobilePaymentSheet
-        desktopVisible
-        service={SAMPLE_SERVICE}
-        invoiceId="inv-1"
-        invoiceToken="tok-1"
-        amount={125}
-        onClose={() => {}}
-      />,
-    );
+      render(
+        <MobilePaymentSheet
+          desktopVisible
+          service={SAMPLE_SERVICE}
+          invoiceId="inv-1"
+          invoiceToken="tok-1"
+          amount={125}
+          onClose={() => {}}
+        />,
+      );
 
-    const tapBtn = screen.getByRole('button', { name: /Tap to Pay on iPhone/i });
-    fireEvent.click(tapBtn);
-    expect(await screen.findByRole('button', { name: /Opening Tap to Pay/i })).toBeDisabled();
+      const tapBtn = screen.getByRole('button', { name: /Tap to Pay on iPhone/i });
+      await act(async () => {
+        fireEvent.click(tapBtn);
+      });
+      expect(screen.getByRole('button', { name: /Opening Tap to Pay/i })).toBeDisabled();
 
-    fireEvent(window, new Event('focus'));
-    await waitFor(() => expect(screen.getByRole('button', { name: /Tap to Pay on iPhone/i })).not.toBeDisabled());
+      await act(async () => {
+        fireEvent(window, new Event('focus'));
+      });
+      expect(screen.getByRole('button', { name: /Checking payment/i })).toBeDisabled();
+
+      for (const ms of [1600, 2100, 3600, 5200]) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      }
+      expect(screen.getByRole('button', { name: /Tap to Pay on iPhone/i })).not.toBeDisabled();
+      fetchSpy.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('P1-20: MobileManualCardSheet disables Back while a charge is processing', async () => {

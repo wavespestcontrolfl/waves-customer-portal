@@ -7,6 +7,7 @@
 //   3. Forgotten promised phone quotes (>24h old with no delivered quote/visit).
 // Read-only: texts nobody, bills nobody. Renders nothing for techs or when clean.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { adminFetch } from '../../utils/admin-fetch';
 import { formatETDate, formatETDateOnly } from '../../lib/timezone';
 
@@ -68,19 +69,24 @@ function Section({ title, count, shownCount, onLoadMore, loadingMore, children }
 }
 
 function ItemRow({ title, subtitle, link, cta }) {
+  const inRouter = useInRouterContext();
+  const isSpaPath = inRouter && typeof link === 'string' && link.startsWith('/admin');
+  const linkClass = 'shrink-0 self-start sm:self-center rounded-full bg-white border border-hairline border-solid border-zinc-200 text-zinc-900 font-medium u-focus-ring no-underline text-14';
   return (
     <li className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between rounded border border-hairline border-zinc-200 px-3 py-2">
       <div className="min-w-0">
         <div className="text-14 font-medium text-zinc-900 break-words">{title}</div>
         <div className="text-14 text-ink-secondary u-nums">{subtitle}</div>
       </div>
-      <a
-        href={link}
-        className="shrink-0 self-start sm:self-center rounded-full bg-white border border-hairline border-solid border-zinc-200 text-zinc-900 font-medium u-focus-ring no-underline text-14"
-        style={{ padding: '6px 14px' }}
-      >
-        {cta}
-      </a>
+      {isSpaPath ? (
+        <Link to={link} className={linkClass} style={{ padding: '6px 14px' }}>
+          {cta}
+        </Link>
+      ) : (
+        <a href={link} className={linkClass} style={{ padding: '6px 14px' }}>
+          {cta}
+        </a>
+      )}
     </li>
   );
 }

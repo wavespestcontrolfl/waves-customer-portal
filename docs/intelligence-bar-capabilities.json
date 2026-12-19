@@ -16,6 +16,7 @@
     {"id":"bf905e927ce2ab9822b63b66","module":"ContractSendPanel.jsx","ui":{"file":"client/src/pages/admin/ContractSendPanel.jsx","line":431,"handler":"createContractDraft"},"operation":{"method":"POST","endpoint":"/admin/document-templates/:param/contracts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"fS88eQEUxEJRfHevJWafsPx4onpm-AHMSSv4WUqvbcw","evidence":["client/src/pages/admin/DocumentTemplatesPage.link-freshness.test.jsx","client/src/pages/admin/DocumentTemplatesPage.issue-bulk.test.jsx","server/tests/admin-contracts-direct-send.test.js"],"exception":{"review":"Contracts mobile send-first overhaul PR 1 (owner 2026-12-19, $0/mo): source review, fail-first server guard proof, Vitest RTL tests, and Playwright 390px/1440px visual check.","reason":"Direct admin contract send workflow (customer lookup, draft-only contract create, and single-token Email/SMS/Both send); outbound customer messaging deliberately excluded from Intelligence Bar chat actions."}},
     {"id":"d4fce113e836b8b43acf0b14","module":"ContractSendPanel.jsx","ui":{"file":"client/src/pages/admin/ContractSendPanel.jsx","line":87,"handler":"useCustomerSearch"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"J4x2OZSJjdJjUvsRV4QC9DTrme5KrGDJ8tVE5yKBu9o","evidence":["client/src/pages/admin/DocumentTemplatesPage.link-freshness.test.jsx","client/src/pages/admin/DocumentTemplatesPage.issue-bulk.test.jsx","server/tests/admin-contracts-direct-send.test.js"],"exception":{"review":"Contracts mobile redesign and direct Email/SMS/Both send PR (Fable 5.2 + Astra 6.3 advised); server/tests/admin-contracts-direct-send.test.js and client/src/pages/admin/DocumentTemplatesPage.*.test.jsx cover these actions.","reason":"Admin Contracts screen manual send/template actions; covered by dedicated admin routes and tests rather than Intelligence Bar write tools."}},
     {"id":"d8601aa1cf660560e6b380ef","module":"ContractSendPanel.jsx","ui":{"file":"client/src/pages/admin/ContractSendPanel.jsx","line":474,"handler":"handleSend"},"operation":{"method":"POST","endpoint":"/admin/contracts/:param/send","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"sJkRrMGGg3n0TKXDYEUPSQHLs8Uvvbwrc8lnVR9YMV8","evidence":["client/src/pages/admin/DocumentTemplatesPage.link-freshness.test.jsx","client/src/pages/admin/DocumentTemplatesPage.issue-bulk.test.jsx","server/tests/admin-contracts-direct-send.test.js"],"exception":{"review":"Contracts mobile redesign and direct Email/SMS/Both send PR (Fable 5.2 + Astra 6.3 advised); server/tests/admin-contracts-direct-send.test.js and client/src/pages/admin/DocumentTemplatesPage.*.test.jsx cover these actions.","reason":"Admin Contracts screen manual send/template actions; covered by dedicated admin routes and tests rather than Intelligence Bar write tools."}},
+    {"id":"086a2a29e78fdbbcf35f40a9","module":"ChemicalReviewHoldBanner.jsx","ui":{"file":"client/src/components/admin/ChemicalReviewHoldBanner.jsx","line":44,"handler":"handleRelease"},"operation":{"method":"PUT","endpoint":"/admin/invoices/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"LmQUJAOUdvF78C-Qfr1MaBopJnuE6FOI5PIYAnm4V8w","evidence":["client/src/components/admin/ChemicalReviewHoldBanner.test.jsx","server/tests/invoice-chemical-review-hold-release.test.js"],"exception":{"review":"Admin portal daily bug fixes PR 4A (owner 2026-12-19 \"fix bugs\", $0/mo): source review, fail-first Jest + Vitest guard proof, and Playwright 1440px visual check.","reason":"Explicit admin-only PUT /admin/invoices/:id { releaseChemicalReviewHold: true } button clearing chemical_addon_review hold under FOR UPDATE lock with zero outbound comms; deliberately excluded from Intelligence Bar."}},
     {"id":"783eeef42821f8e5d5ca8fff","module":"TruckCardsSection.jsx","ui":{"file":"client/src/pages/admin/TruckCardsSection.jsx","line":377,"handler":"load"},"operation":{"method":"GET","endpoint":"/admin/protocols/truck-cards","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"wYr2M-KTusKRY4W1yr3SDdJmMqEfPyINBDlyjGS1uHU","evidence":["server/tests/truck-cards-data.test.js","client/src/pages/admin/TruckCardsSection.test.jsx"],"exception":{"review":"Live printable Truck Cards tab (owner 2026-12-19 \"ok dop your picks\", $0/mo): source review, server Jest (#9739) and client Vitest suites, and Playwright 1440px/390px + PDF print check.","reason":"Read-only printable truck-card reference GET (/admin/protocols/truck-cards, requireTechOrAdmin); zero mutations, zero pricing/cost data, and no new Intelligence Bar action."}},
     {"id":"59c71b2d526cda8f5c7601e0","module":"shared admin","ui":{"file":"client/src/components/tech/GateNavigationPanel.jsx","line":176,"handler":"finish"},"operation":{"method":"POST","endpoint":"/admin/community-gates/visits/:param/track","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"f1nLNl0-yOLO-FfvtMHLGofq_Spk9DjBnJErJu5nKAM","evidence":["client/src/components/tech/GateNavigationPanel.test.jsx","client/src/lib/directionsHref.test.js"],"exception":{"review":"Field gate-first navigation, offline inside track, and parked gate report UI (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Technician field-only parked gate issue report and opt-in active-visit inside-path track upload over /admin/community-gates/visits/:visitId/(report|track); no Intelligence Bar chat parity claim."}},
     {"id":"d1ffd4c64743c8dce598317a","module":"shared admin","ui":{"file":"client/src/components/tech/GateNavigationPanel.jsx","line":93,"handler":"submit"},"operation":{"method":"POST","endpoint":"/admin/community-gates/visits/:param/report","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"jxlI8FKq3vaAJs_2cPow3IDTZyFf86b0GnkLYPCv0uM","evidence":["client/src/components/tech/GateNavigationPanel.test.jsx","client/src/lib/directionsHref.test.js"],"exception":{"review":"Field gate-first navigation, offline inside track, and parked gate report UI (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Technician field-only parked gate issue report and opt-in active-visit inside-path track upload over /admin/community-gates/visits/:visitId/(report|track); no Intelligence Bar chat parity claim."}},
@@ -38863,11 +38864,34 @@
       "status": "unmapped"
     },
     {
+      "id": "46baded096a69730ff601618",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/MobilePaymentSheet.jsx",
+        "line": 90,
+        "handler": "fetchSafariReturnInvoice"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/invoices/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "cF3ZSjy2fj59nDBWnLaAseqixlyJOC8Geh-fjh-F_Bo",
+      "evidence": [
+        "client/src/components/schedule/MobilePaymentSheet.safari-poll.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin portal daily bug fixes PR 4B (owner 2026-12-19 \"fix bugs\", $0/mo): source review, fail-first Vitest guard proof, and Playwright visual check.",
+        "reason": "Read-only Safari Tap-to-Pay return poll on GET /admin/invoices/:id (staffInvoiceExemption) to confirm paid settlement and block double-tap charges; no new Intelligence Bar action."
+      }
+    },
+    {
       "id": "e561349db074fb21697e57ab",
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/MobilePaymentSheet.jsx",
-        "line": 75,
+        "line": 254,
         "handler": "MobilePaymentSheet"
       },
       "operation": {
@@ -38878,13 +38902,11 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "W7weXsaU_IXtc9BiWCbP3mxnTal5VRue1GWsM62iaVM",
       "evidence": [
-        "client/src/components/schedule/MobilePaymentSheet.test.jsx",
-        "server/tests/admin-invoices-tech-card-on-file.test.js",
-        "server/tests/admin-invoices-tech-ownership.test.js"
+        "client/src/components/schedule/MobilePaymentSheet.safari-poll.test.jsx"
       ],
       "exception": {
-        "review": "Technician visibility pack 2c (owner 2026-11-04, D4 A card only at the visit): source review plus route tests (tech_card_on_file true only on the technician's own visit today, On Site or completed, with GATE_TECH_CARD_ON_FILE on; false when off; absent on an admin read) and MobilePaymentSheet client tests (technician list is cards only; Card on File shows only when the server marks the invoice).",
-        "reason": "Read-only: a technician's visit payment sheet reads the existing GET /admin/invoices/:id once to learn whether to show the Card on File tender (tech_card_on_file). Admins skip the read. No mutation, no customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+        "review": "Admin portal daily bug fixes PR 4B (owner 2026-12-19 \"fix bugs\", $0/mo): source review, fail-first Vitest guard proof, and Playwright visual check.",
+        "reason": "Read-only Safari Tap-to-Pay return poll on GET /admin/invoices/:id (staffInvoiceExemption) to confirm paid settlement and block double-tap charges; no new Intelligence Bar action."
       }
     },
     {
@@ -38924,7 +38946,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/MobilePaymentSheet.jsx",
-        "line": 225,
+        "line": 281,
         "handler": "handleSendInvoice"
       },
       "operation": {
@@ -38932,12 +38954,14 @@
         "endpoint": "/admin/invoices/:param/send",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "GEfYjkUtqLCewkGz7hFe48tiOrNUiopv5B23_q6lQ6Q",
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "pjg71wqIpfr1u7JI0oxzO6q-g7WIGc0xHg_nE6e4el0",
+      "evidence": [
+        "client/src/components/schedule/MobilePaymentSheet.safari-poll.test.jsx"
+      ],
       "exception": {
-        "review": "Invoice first-delivery pay-link protection lane (PR #4633) + closeout saved-card skip lane (PR #9716, owner 2026-12-19); server/tests/admin-invoices-delivery-guards.test.js, server/tests/closeout-card-skip.test.js, and client/src/components/schedule/MobilePaymentSheet.test.jsx cover the request contract",
-        "reason": "The mobile checkout Invoice tender's send POST states firstDelivery: true and checkoutSendInvoice: true — same endpoint, method, and admin auth guard. firstDelivery prevents duplicate pay-link texts; checkoutSendInvoice persists the dark-gated (GATE_CLOSEOUT_SKIP_CARD_CHARGE) saved-card auto-charge skip only for Checkout -> Send Invoice (never ordinary office sends) and refuses visits with active card holds. Intelligence Bar capability parity remains unsupported/unverified."
+        "review": "Admin portal daily bug fixes PR 4B (owner 2026-12-19 \"fix bugs\", $0/mo): source review, fail-first Vitest guard proof, and Playwright visual check.",
+        "reason": "Read-only Safari Tap-to-Pay return poll on GET /admin/invoices/:id (staffInvoiceExemption) to confirm paid settlement and block double-tap charges; no new Intelligence Bar action."
       }
     },
     {

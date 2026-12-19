@@ -77,12 +77,22 @@ const V13_COUNT_CAPS = Object.freeze([
   },
   {
     name: 'Certainty Turf Herbicide',
+    aliases: Object.freeze(['Atticus Sertay']),
     cap: 2,
     yearWindow: 'rolling365', // label says per year; counted over 365 days by Waves rule
-    description: `Certainty Turf Herbicide: max 2 applications per lawn per year under the v13 lawn program (${LABEL}).`,
-    // Certainty label: "A sequential application of 1.25 ounces per acre may be made 4 or more weeks after the initial treatment."
+    description: `Certainty Turf Herbicide / Atticus Sertay: max 2 applications per lawn per year under the v13 lawn program (${LABEL}).`,
+    // Certainty (EPA 59639-226) and Atticus Sertay (EPA 91234-120) share sulfosulfuron 75% WDG: max 1.25 oz/ac per pass (0.0286 oz/1k floored),
+    // max 2.5 oz/ac/yr (0.0573 oz/1k/yr floored), and 28+ days (4 weeks) between applications.
     minIntervalDays: 28,
-    intervalDescription: `Certainty Turf Herbicide: at least 28 days (4 weeks) between applications on a lawn under the v13 lawn program (label: "A sequential application ... may be made 4 or more weeks after the initial treatment"; ${FINAL_PASS}).`,
+    intervalDescription: `Certainty Turf Herbicide / Atticus Sertay: at least 28 days (4 or more weeks) between applications on a lawn under the v13 lawn program (EPA 59639-226 / 91234-120; ${FINAL_PASS}).`,
+    annualAmount: {
+      cap: 0.0573,
+      unit: 'oz/1000sf/year',
+      fallbackRate: 0.0286,
+      yearWindow: 'rolling365',
+      sharedEpaRegNumbers: Object.freeze(['59639-226', '91234-120']),
+      description: 'Certainty Turf Herbicide / Atticus Sertay: no more than 0.0573 oz per 1,000 sq ft (2.5 oz per acre) per rolling 365 days across all sulfosulfuron applications (EPA 59639-226 / 91234-120). An earlier application with no readable rate counts as 0.0286 oz.',
+    },
   },
   {
     name: 'Blindside Herbicide',
@@ -201,6 +211,19 @@ const V13_MORE_LIMITS = Object.freeze([
       fallbackRate: 3.0,
       sharedEpaRegNumbers: AZOXY_PROP_LIQUID_EPAS,
       description: 'Headway Fungicide / Quali-Pro Strobe Pro SC: no more than 23.75 fl oz per 1,000 sq ft (8.1 gal per acre) a year across all liquid azoxystrobin + propiconazole applications (EPA 100-1216 / 53883-418 / 89442-41). An earlier application with no readable rate counts as 3.0 fl oz.',
+    },
+  },
+  {
+    name: 'Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide',
+    aliases: Object.freeze(['Quali-Pro Dithiopyr 2EW', 'Dithiopyr 2EW']),
+    // Dimension 2EW (EPA 62719-542) and Quali-Pro Dithiopyr 2EW (EPA 53883-500) carry identical 2 lb ai/gal dithiopyr
+    // with a shared 1.5 lb ai/ac/yr = 96 fl oz/ac/yr = 2.2 fl oz/1,000 sq ft/yr annual turf maximum.
+    annualAmount: {
+      cap: 2.2,
+      unit: 'fl oz/1000sf/year',
+      fallbackRate: 0.73,
+      sharedEpaRegNumbers: Object.freeze(['62719-542', '53883-500']),
+      description: 'Dimension 2EW / Quali-Pro Dithiopyr 2EW: no more than 2.2 fl oz per 1,000 sq ft (96 fl oz per acre) a year across all dithiopyr 2EW applications (EPA 62719-542 / 53883-500). An earlier application with no readable rate counts as 0.73 fl oz.',
     },
   },
 ]);

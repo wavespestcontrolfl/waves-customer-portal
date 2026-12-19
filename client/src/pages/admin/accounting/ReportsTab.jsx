@@ -43,6 +43,14 @@ function reportQueryString(reportType, { from, to, basis, month }) {
   return `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
 }
 
+function SectionRow({ label }) {
+  return (
+    <TR className="bg-[var(--surface-hover)] hover:bg-[var(--surface-hover)]">
+      <TD colSpan={2} className="font-medium text-[var(--waves-ocean)]">{label}</TD>
+    </TR>
+  );
+}
+
 function MonthlyPacketView({ data }) {
   if (!data) return null;
   const exceptions = Array.isArray(data.exceptions) ? data.exceptions : [];
@@ -58,7 +66,7 @@ function MonthlyPacketView({ data }) {
       </CardHeader>
       <CardBody className="space-y-4">
         {exceptions.length > 0 ? (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-14 text-amber-900 space-y-1">
+          <div className="rounded-[12px] border border-warn-fg/25 bg-warn-bg p-3 text-14 text-warn-fg space-y-1">
             <div className="font-medium">Close Exceptions</div>
             <ul className="list-disc pl-5 space-y-0.5">
               {exceptions.map((item) => <li key={item}>{item}</li>)}
@@ -70,13 +78,13 @@ function MonthlyPacketView({ data }) {
             <TR><TH>Close Check / Statement</TH><TH align="right">Amount / Status</TH></TR>
           </THead>
           <TBody>
-            <MoneyRow label="Accrual P&L Net Income" amount={data.pnlAccrual?.totals?.net_income_cents || 0} strong />
+            <MoneyRow label="Accrual P&L Net Income" amount={data.pnlAccrual?.totals?.net_income_cents || 0} grand />
             <MoneyRow label="Cash P&L Net Income" amount={data.pnlCash?.totals?.net_income_cents || 0} />
             <MoneyRow label="FL DR-15 Ending Sales Tax Payable (2100)" amount={data.salesTax?.ending_payable_cents || 0} />
             <MoneyRow label={`Stripe Clearing (${data.stripeClearing?.code || "1050"}) Balance`} amount={data.stripeClearing?.balanceCents || 0} />
             <TR>
-              <TD className="text-zinc-900">Unreviewed Bank Transactions</TD>
-              <TD className="text-right font-mono text-zinc-900">{data.unreviewedBankCount || 0}</TD>
+              <TD className="text-[var(--text-primary)]">Unreviewed Bank Transactions</TD>
+              <TD align="right" nums className="font-mono whitespace-nowrap text-[var(--text-primary)]">{data.unreviewedBankCount || 0}</TD>
             </TR>
           </TBody>
         </Table>
@@ -85,14 +93,20 @@ function MonthlyPacketView({ data }) {
   );
 }
 
-function MoneyRow({ label, code, amount, strong = false, subtle = false }) {
+function MoneyRow({ label, code, amount, strong = false, grand = false, subtle = false }) {
+  const rowClass = grand
+    ? "bg-[var(--waves-ice)] hover:bg-[var(--waves-ice)] border-t border-[var(--waves-ice-border)]"
+    : strong
+      ? "bg-[var(--surface-hover)] border-t border-[var(--border-default)]"
+      : undefined;
+  const textClass = grand ? "font-medium text-[var(--waves-navy)]" : strong ? "font-medium" : "";
   return (
-    <TR className={strong ? "bg-zinc-50" : undefined}>
-      <TD className={strong ? "font-semibold text-zinc-900" : subtle ? "text-zinc-600" : "text-zinc-900"}>
-        {code ? <span className="font-mono text-zinc-500 mr-2">{code}</span> : null}
+    <TR className={rowClass}>
+      <TD className={subtle ? "text-[var(--text-secondary)]" : textClass}>
+        {code ? <span className="font-mono text-[var(--text-tertiary)] mr-2">{code}</span> : null}
         {label}
       </TD>
-      <TD className={`text-right font-mono whitespace-nowrap ${strong ? "font-semibold text-zinc-900" : "text-zinc-900"}`}>
+      <TD align="right" nums className={`font-mono whitespace-nowrap ${textClass}`}>
         {formatCents(amount)}
       </TD>
     </TR>
@@ -108,7 +122,7 @@ function PnlView({ data }) {
         <CardTitle>
           Profit &amp; Loss ({data.basis === "cash" ? "Cash Basis" : "Accrual Basis"}) — {data.from} to {data.to}
         </CardTitle>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Badge tone="neutral">Gross Margin: {totals.gross_margin_pct}%</Badge>
           <Badge tone={totals.net_income_cents >= 0 ? "strong" : "alert"}>
             Net Income: {formatCents(totals.net_income_cents)}
@@ -124,20 +138,20 @@ function PnlView({ data }) {
             </TR>
           </THead>
           <TBody>
-            <TR className="bg-zinc-50"><TD colSpan={2} className="font-semibold text-zinc-700">Revenue</TD></TR>
+            <SectionRow label="Revenue" />
             {sections.revenue.map((r) => (
               <MoneyRow key={r.id} code={r.code} label={r.name} amount={r.amount_cents} />
             ))}
             <MoneyRow label="Total Revenue" amount={totals.revenue_cents} strong />
 
-            <TR className="bg-zinc-50"><TD colSpan={2} className="font-semibold text-zinc-700">Cost of Goods Sold</TD></TR>
+            <SectionRow label="Cost of Goods Sold" />
             {sections.cogs.map((r) => (
               <MoneyRow key={r.id} code={r.code} label={r.name} amount={r.amount_cents} />
             ))}
             <MoneyRow label="Total COGS" amount={totals.cogs_cents} strong />
             <MoneyRow label={`Gross Profit (${totals.gross_margin_pct}%)`} amount={totals.gross_profit_cents} strong />
 
-            <TR className="bg-zinc-50"><TD colSpan={2} className="font-semibold text-zinc-700">Operating Expenses</TD></TR>
+            <SectionRow label="Operating Expenses" />
             {sections.expenses.map((r) => (
               <MoneyRow
                 key={r.id}
@@ -148,7 +162,7 @@ function PnlView({ data }) {
             ))}
             <MoneyRow label="Total Operating Expenses" amount={totals.operating_expenses_cents} strong />
             <MoneyRow label="EBITDA (Before Interest & Depreciation)" amount={totals.ebitda_cents} subtle />
-            <MoneyRow label={`Net Income (${totals.net_margin_pct}%)`} amount={totals.net_income_cents} strong />
+            <MoneyRow label={`Net Income (${totals.net_margin_pct}%)`} amount={totals.net_income_cents} grand />
           </TBody>
         </Table>
       </CardBody>
@@ -176,17 +190,17 @@ function BalanceSheetView({ data }) {
             </TR>
           </THead>
           <TBody>
-            <TR className="bg-zinc-50"><TD colSpan={2} className="font-semibold text-zinc-700">Current Assets</TD></TR>
+            <SectionRow label="Current Assets" />
             {sections.current_assets.map((r) => <MoneyRow key={r.id} code={r.code} label={r.name} amount={r.amount_cents} />)}
             <MoneyRow label="Total Current Assets" amount={totals.current_assets_cents} strong />
 
-            <TR className="bg-zinc-50"><TD colSpan={2} className="font-semibold text-zinc-700">Fixed Assets (Net of Accumulated Depreciation)</TD></TR>
+            <SectionRow label="Fixed Assets (Net of Accumulated Depreciation)" />
             {sections.fixed_assets.map((r) => <MoneyRow key={r.id} code={r.code} label={r.name} amount={r.amount_cents} />)}
             <MoneyRow label="Total Fixed Assets (Net)" amount={totals.fixed_assets_net_cents} strong />
 
             {sections.other_assets?.length ? (
               <>
-                <TR className="bg-zinc-50"><TD colSpan={2} className="font-semibold text-zinc-700">Other Assets</TD></TR>
+                <SectionRow label="Other Assets" />
                 {sections.other_assets.map((r) => <MoneyRow key={r.id} code={r.code} label={r.name} amount={r.amount_cents} />)}
                 <MoneyRow
                   label="Total Other Assets"
@@ -196,21 +210,21 @@ function BalanceSheetView({ data }) {
               </>
             ) : null}
 
-            <MoneyRow label="TOTAL ASSETS" amount={totals.total_assets_cents} strong />
+            <MoneyRow label="TOTAL ASSETS" amount={totals.total_assets_cents} grand />
 
-            <TR className="bg-zinc-50"><TD colSpan={2} className="font-semibold text-zinc-700">Current Liabilities</TD></TR>
+            <SectionRow label="Current Liabilities" />
             {sections.current_liabilities.map((r) => <MoneyRow key={r.id} code={r.code} label={r.name} amount={r.amount_cents} />)}
             <MoneyRow label="Total Current Liabilities" amount={totals.current_liabilities_cents} strong />
 
-            <TR className="bg-zinc-50"><TD colSpan={2} className="font-semibold text-zinc-700">Long-Term Liabilities</TD></TR>
+            <SectionRow label="Long-Term Liabilities" />
             {sections.long_term_liabilities.map((r) => <MoneyRow key={r.id} code={r.code} label={r.name} amount={r.amount_cents} />)}
             <MoneyRow label="Total Liabilities" amount={totals.total_liabilities_cents} strong />
 
-            <TR className="bg-zinc-50"><TD colSpan={2} className="font-semibold text-zinc-700">Equity</TD></TR>
+            <SectionRow label="Equity" />
             {sections.equity.map((r) => <MoneyRow key={r.id} code={r.code} label={r.name} amount={r.amount_cents} />)}
             <MoneyRow label="Current Period Net Income" amount={totals.net_income_cents} />
             <MoneyRow label="Total Equity" amount={totals.total_equity_cents} strong />
-            <MoneyRow label="TOTAL LIABILITIES & EQUITY" amount={totals.liabilities_and_equity_cents} strong />
+            <MoneyRow label="TOTAL LIABILITIES & EQUITY" amount={totals.liabilities_and_equity_cents} grand />
           </TBody>
         </Table>
       </CardBody>
@@ -229,7 +243,7 @@ function TrialBalanceView({ data }) {
         </Badge>
       </CardHeader>
       <CardBody className="p-0">
-        <Table>
+        <Table layout="records">
           <THead>
             <TR>
               <TH>Code</TH>
@@ -241,20 +255,20 @@ function TrialBalanceView({ data }) {
           </THead>
           <TBody>
             {data.rows.length === 0 ? (
-              <TR><TD colSpan={5} className="text-zinc-500 text-center py-6">No posted activity as of {data.as_of}.</TD></TR>
+              <TR><TD colSpan={5} className="text-[var(--text-tertiary)] text-center py-6">No posted activity as of {data.as_of}.</TD></TR>
             ) : data.rows.map((r) => (
               <TR key={r.id}>
-                <TD className="font-mono text-zinc-600">{r.code}</TD>
-                <TD className="text-zinc-900">{r.name}</TD>
-                <TD className="capitalize text-zinc-600">{r.account_type}</TD>
-                <TD className="text-right font-mono">{r.debit_balance_cents ? formatCents(r.debit_balance_cents) : ""}</TD>
-                <TD className="text-right font-mono">{r.credit_balance_cents ? formatCents(r.credit_balance_cents) : ""}</TD>
+                <TD data-label="Code" className="font-mono text-[var(--text-secondary)] whitespace-nowrap">{r.code}</TD>
+                <TD className="text-[var(--text-primary)]">{r.name}</TD>
+                <TD data-label="Type" className="capitalize text-[var(--text-secondary)]">{r.account_type}</TD>
+                <TD data-label="Debit" align="right" nums className="font-mono whitespace-nowrap">{r.debit_balance_cents ? formatCents(r.debit_balance_cents) : ""}</TD>
+                <TD data-label="Credit" align="right" nums className="font-mono whitespace-nowrap">{r.credit_balance_cents ? formatCents(r.credit_balance_cents) : ""}</TD>
               </TR>
             ))}
-            <TR className="bg-zinc-50 font-semibold">
+            <TR className="bg-[var(--waves-ice)] hover:bg-[var(--waves-ice)] border-t border-[var(--waves-ice-border)] font-medium text-[var(--waves-navy)]">
               <TD colSpan={3}>Totals</TD>
-              <TD className="text-right font-mono">{formatCents(data.total_debit_cents)}</TD>
-              <TD className="text-right font-mono">{formatCents(data.total_credit_cents)}</TD>
+              <TD data-label="Debit" align="right" nums className="font-mono whitespace-nowrap">{formatCents(data.total_debit_cents)}</TD>
+              <TD data-label="Credit" align="right" nums className="font-mono whitespace-nowrap">{formatCents(data.total_credit_cents)}</TD>
             </TR>
           </TBody>
         </Table>
@@ -279,7 +293,7 @@ function CashFlowView({ data }) {
             <TR><TH>Cash Flow Category</TH><TH align="right">Amount</TH></TR>
           </THead>
           <TBody>
-            <TR className="bg-zinc-50"><TD colSpan={2} className="font-semibold text-zinc-700">Operating Activities</TD></TR>
+            <SectionRow label="Operating Activities" />
             <MoneyRow label="Net Income" amount={data.operating.net_income_cents} />
             <MoneyRow label="Non-Cash Depreciation Add-Back" amount={data.operating.depreciation_addback_cents} />
             {Boolean(data.operating.disposal_gain_loss_adjustment_cents) && (
@@ -293,17 +307,17 @@ function CashFlowView({ data }) {
             ))}
             <MoneyRow label="Net Cash Provided by Operating Activities" amount={data.operating.total_cents} strong />
 
-            <TR className="bg-zinc-50"><TD colSpan={2} className="font-semibold text-zinc-700">Investing Activities</TD></TR>
+            <SectionRow label="Investing Activities" />
             {data.investing.items.map((w) => <MoneyRow key={w.code} code={w.code} label={w.name} amount={w.amount_cents} />)}
             <MoneyRow label="Net Cash Used in Investing Activities" amount={data.investing.total_cents} strong />
 
-            <TR className="bg-zinc-50"><TD colSpan={2} className="font-semibold text-zinc-700">Financing Activities</TD></TR>
+            <SectionRow label="Financing Activities" />
             {data.financing.items.map((w) => <MoneyRow key={w.code} code={w.code} label={w.name} amount={w.amount_cents} />)}
             <MoneyRow label="Net Cash from Financing Activities" amount={data.financing.total_cents} strong />
 
             <MoneyRow label="Net Change in Cash" amount={data.summary.net_cash_change_cents} strong />
             <MoneyRow label="Beginning Cash & Clearing" amount={data.summary.beginning_cash_cents} />
-            <MoneyRow label="Ending Cash & Clearing" amount={data.summary.ending_cash_cents} strong />
+            <MoneyRow label="Ending Cash & Clearing" amount={data.summary.ending_cash_cents} grand />
           </TBody>
         </Table>
       </CardBody>
@@ -332,7 +346,7 @@ function SalesTaxView({ data }) {
             <MoneyRow label="Less: Sales Tax Reversed on Refunds" amount={-data.tax_reversed_on_refunds_cents} />
             <MoneyRow label="Net Period DR-15 Tax Due" amount={data.net_tax_due_for_period_cents} strong />
             <MoneyRow label="Less: FL DOR Remittances Paid" amount={-data.tax_remitted_cents} />
-            <MoneyRow label="Ending Sales Tax Payable" amount={data.ending_payable_cents} strong />
+            <MoneyRow label="Ending Sales Tax Payable" amount={data.ending_payable_cents} grand />
           </TBody>
         </Table>
       </CardBody>
@@ -353,7 +367,7 @@ function ReportBody({ reportType, activeData, loading }) {
   if (loading && !activeData) {
     return (
       <Card>
-        <CardBody className="text-14 text-zinc-500 py-6">Loading financial statement...</CardBody>
+        <CardBody className="text-14 text-[var(--text-tertiary)] py-6">Loading financial statement...</CardBody>
       </Card>
     );
   }
@@ -404,16 +418,16 @@ export default function ReportsTab({ initialReportType = "pnl", initialMonth = n
   return (
     <div className="space-y-4">
       <Card>
-        <CardBody className="flex flex-wrap items-end gap-3">
-          <div className="min-w-[220px]">
-            <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="gl-report-type">Report</label>
+        <CardBody className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end gap-3">
+          <div className="min-w-0 sm:col-span-2 lg:min-w-[220px] lg:flex-1">
+            <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-type">Report</label>
             <Select id="gl-report-type" value={reportType} onChange={(e) => setReportType(e.target.value)}>
               {REPORT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
             </Select>
           </div>
           {reportType === "pnl" ? (
-            <div className="min-w-[160px]">
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="gl-report-basis">Basis</label>
+            <div className="min-w-0 lg:min-w-[160px]">
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-basis">Basis</label>
               <Select id="gl-report-basis" value={basis} onChange={(e) => setBasis(e.target.value)}>
                 <option value="accrual">Accrual Basis</option>
                 <option value="cash">Cash Basis</option>
@@ -422,25 +436,25 @@ export default function ReportsTab({ initialReportType = "pnl", initialMonth = n
           ) : null}
           {isPacket ? (
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="gl-report-month">Month</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-month">Month</label>
               <Input id="gl-report-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
             </div>
           ) : null}
           {!isPointInTime && !isPacket ? (
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="gl-report-from">From</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-from">From</label>
               <Input id="gl-report-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
             </div>
           ) : null}
           {!isPacket ? (
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="gl-report-to">
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-to">
                 {isPointInTime ? "As of" : "To"}
               </label>
               <Input id="gl-report-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
             </div>
           ) : null}
-          <Button variant="secondary" onClick={loadReport} loading={loading}>Refresh</Button>
+          <Button variant="primary" onClick={loadReport} loading={loading} className="w-full sm:w-auto lg:ml-auto">Refresh</Button>
         </CardBody>
       </Card>
 

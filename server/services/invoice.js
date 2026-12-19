@@ -11212,6 +11212,7 @@ const InvoiceService = {
       // guess at the error text — isStaleClaimReviewHold is the one source
       // of truth for both.
       review_hold: isStaleClaimReviewHold(invoice),
+      chemical_review_hold: require('./invoice-helpers').invoiceHeldForChemicalReview(invoice),
     };
   },
 
@@ -11427,7 +11428,7 @@ const InvoiceService = {
     // from the SAME predicate (isStaleClaimReviewHold) — one source of
     // truth for the list AND detail rows the Send modal reads.
     return {
-      invoices: invoices.map((invoice) => ({ ...invoice, review_hold: isStaleClaimReviewHold(invoice) })),
+      invoices: invoices.map((invoice) => ({ ...invoice, review_hold: isStaleClaimReviewHold(invoice), chemical_review_hold: require('./invoice-helpers').invoiceHeldForChemicalReview(invoice) })),
       total: parseInt(count, 10),
     };
   },
