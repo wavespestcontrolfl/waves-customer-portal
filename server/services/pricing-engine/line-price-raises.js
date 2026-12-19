@@ -26,23 +26,31 @@ const isPositiveMoney = (raw) => { const n = Number(raw); return Number.isFinite
 const isEstimatePriceRaiseGateOn = () => require('../../config/feature-gates').estimatePriceRaiseLive?.() === true;
 const isAdminPriceRaiseAvailable = (techRole) => techRole === 'admin' && isEstimatePriceRaiseGateOn();
 
+const isObj = (v) => Boolean(v && typeof v === 'object');
+
 function storedLinePriceOverridesOf(estData) {
-  if (!estData || typeof estData !== 'object') return null;
-  if (estData.engineRequest && typeof estData.engineRequest === 'object') {
-    return estData.engineRequest.options?.linePriceOverrides ?? null;
-  }
-  return estData.engineInputs?.linePriceOverrides ?? null;
+  if (!isObj(estData)) return null;
+  if (isObj(estData.engineRequest)) return estData.engineRequest.options?.linePriceOverrides ?? null;
+  if (isObj(estData.engineInputs)) return estData.engineInputs.linePriceOverrides ?? null;
+  return isObj(estData.inputs) ? (estData.inputs.linePriceOverrides ?? null) : null;
+}
+
+function syncCarrierOverrides(carrier, canonical) {
+  if (!isObj(carrier)) return;
+  if (isObj(canonical) && Object.keys(canonical).length > 0) carrier.linePriceOverrides = canonical;
+  else delete carrier.linePriceOverrides;
 }
 
 function canonicalizePersistedLinePriceOverrides(estData) {
-  if (!estData || typeof estData !== 'object') return;
-  if (!(estData.engineRequest && typeof estData.engineRequest === 'object')) return;
-  if (!(estData.engineInputs && typeof estData.engineInputs === 'object')) return;
-  const canonical = estData.engineRequest.options?.linePriceOverrides;
-  if (canonical && typeof canonical === 'object' && Object.keys(canonical).length > 0) {
-    estData.engineInputs.linePriceOverrides = canonical;
-  } else {
-    delete estData.engineInputs.linePriceOverrides;
+  if (!isObj(estData)) return;
+  if (isObj(estData.engineRequest)) {
+    const canonical = estData.engineRequest.options?.linePriceOverrides;
+    syncCarrierOverrides(estData.engineInputs, canonical);
+    syncCarrierOverrides(estData.inputs, canonical);
+    return;
+  }
+  if (isObj(estData.engineInputs)) {
+    syncCarrierOverrides(estData.inputs, estData.engineInputs.linePriceOverrides);
   }
 }
 
@@ -297,8 +305,7 @@ function stripOverrideReasonsForReplay(raw) {
 }
 
 function applyReplayLinePriceOverrides(out, estData) {
-  const hasRequest = Boolean(estData?.engineRequest && typeof estData.engineRequest === 'object');
-  const raw = hasRequest ? estData.engineRequest.options?.linePriceOverrides : (storedLinePriceOverridesOf(estData) ?? out?.linePriceOverrides);
+  const raw = storedLinePriceOverridesOf(estData);
   const cleaned = raw ? stripOverrideReasonsForReplay(raw) : null;
   if (cleaned) out.linePriceOverrides = cleaned;
   else delete out.linePriceOverrides;

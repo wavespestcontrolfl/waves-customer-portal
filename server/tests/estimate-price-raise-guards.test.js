@@ -553,4 +553,92 @@ describe('pre-push Codex audit regression guards (all 5 P0s + 3 P1s)', () => {
     expect(raised.detail).toContain(`$${raised.perApp}`);
     expect(raised.detail).not.toContain(`$${base.perApp} per application`);
   });
+
+  test('GH-P1: legacy inputs-only carrier refuses unauthorized raises in CLIENT_FALLBACK and quoteRequired, and strips subordinate inputs overrides', async () => {
+    const prev = process.env.GATE_ESTIMATE_PRICE_RAISE;
+    delete process.env.GATE_ESTIMATE_PRICE_RAISE;
+    try {
+      // Gate OFF + non-admin: CLIENT_FALLBACK save carrying inputs.linePriceOverrides MUST fail closed.
+      await expect(resolveServerAuthoritativePricing({
+        estimateData: {
+          inputs: { homeSqFt: 2000, linePriceOverrides: { pest_control: { raiseAmount: 20 } } },
+        },
+        clientPreview: { monthlyTotal: 50, annualTotal: 600, onetimeTotal: 0 },
+        quoteRequired: false,
+        now: () => new Date(),
+        recompute: serverRecomputeFromEstimateData,
+        priceRaiseAllowed: false,
+        enforcePriceRaisePolicy: true,
+      })).rejects.toMatchObject({ code: 'ESTIMATE_PRICE_RAISE_GATED', statusCode: 403, failClosed: true });
+
+      // quoteRequired save with legacy inputs.linePriceOverrides MUST also fail closed.
+      await expect(resolveServerAuthoritativePricing({
+        estimateData: {
+          inputs: { homeSqFt: 2000, linePriceOverrides: { pest_control: { raiseAmount: 20 } } },
+        },
+        clientPreview: { monthlyTotal: 0, annualTotal: 0, onetimeTotal: 0 },
+        quoteRequired: true,
+        now: () => new Date(),
+        recompute: serverRecomputeFromEstimateData,
+        priceRaiseAllowed: false,
+        enforcePriceRaisePolicy: true,
+      })).rejects.toMatchObject({ code: 'ESTIMATE_PRICE_RAISE_GATED', statusCode: 403, failClosed: true });
+
+      // Gate ON + non-admin: forbidden.
+      process.env.GATE_ESTIMATE_PRICE_RAISE = 'true';
+      await expect(resolveServerAuthoritativePricing({
+        estimateData: {
+          inputs: { homeSqFt: 2000, linePriceOverrides: { pest_control: { raiseAmount: 20, reason: 'Try bypass' } } },
+        },
+        clientPreview: { monthlyTotal: 50, annualTotal: 600, onetimeTotal: 0 },
+        quoteRequired: false,
+        now: () => new Date(),
+        recompute: serverRecomputeFromEstimateData,
+        priceRaiseAllowed: false,
+        enforcePriceRaisePolicy: true,
+      })).rejects.toMatchObject({ code: 'ESTIMATE_PRICE_RAISE_FORBIDDEN', statusCode: 403, failClosed: true });
+
+      // Gate ON + admin: CLIENT_FALLBACK still requires server pricing to save a new raise.
+      await expect(resolveServerAuthoritativePricing({
+        estimateData: {
+          inputs: { homeSqFt: 2000, linePriceOverrides: { pest_control: { raiseAmount: 20, reason: 'Heavy yard' } } },
+        },
+        clientPreview: { monthlyTotal: 50, annualTotal: 600, onetimeTotal: 0 },
+        quoteRequired: false,
+        now: () => new Date(),
+        recompute: serverRecomputeFromEstimateData,
+        priceRaiseAllowed: true,
+        enforcePriceRaisePolicy: true,
+      })).rejects.toMatchObject({ code: 'LINE_PRICE_RAISE_REQUIRES_SERVER_PRICING', statusCode: 400, failClosed: true });
+
+      // Subordinate inputs.linePriceOverrides is stripped when engineInputs is present without overrides.
+      const baseInput = translateV2CallToV1Input(PROFILE, ['PEST'], { urgency: 'ROUTINE' });
+      const withShadowInputs = {
+        engineInputs: baseInput,
+        inputs: { homeSqFt: 2000, linePriceOverrides: { pest_control: { raiseAmount: 25, reason: 'Shadow raise' } } },
+      };
+      await resolveServerAuthoritativePricing({
+        estimateData: withShadowInputs,
+        clientPreview: { monthlyTotal: 45, annualTotal: 540, onetimeTotal: 0 },
+        quoteRequired: false,
+        now: () => new Date(),
+        recompute: serverRecomputeFromEstimateData,
+        priceRaiseAllowed: false,
+        enforcePriceRaisePolicy: true,
+      });
+      expect(withShadowInputs.inputs.linePriceOverrides).toBeUndefined();
+      expect(extractEngineInputs(withShadowInputs, {}, new Date()).linePriceOverrides).toBeUndefined();
+
+      // Unchanged already-stored inputs.linePriceOverrides still replays cleanly without leaking reasons.
+      const legacyStored = {
+        inputs: { ...baseInput, linePriceOverrides: { pest_control: { raiseAmount: 20, reason: 'SECRET LEGACY REASON' } } },
+      };
+      const replayed = extractEngineInputs(legacyStored, {}, new Date());
+      expect(replayed.linePriceOverrides).toEqual({ pest_control: { raiseAmount: 20 } });
+      expect(JSON.stringify(replayed)).not.toContain('SECRET LEGACY REASON');
+    } finally {
+      if (prev === undefined) delete process.env.GATE_ESTIMATE_PRICE_RAISE;
+      else process.env.GATE_ESTIMATE_PRICE_RAISE = prev;
+    }
+  });
 });
