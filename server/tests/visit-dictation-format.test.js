@@ -1,4 +1,5 @@
 const { formatVisitNoteTranscript } = require('../utils/visit-dictation-format');
+const { validateProductFill } = require('../services/fast-complete-voice-fill');
 
 describe('visit-dictation-format', () => {
   test('returns plain { text } unchanged when nothing needs deterministic formatting', () => {
@@ -26,6 +27,27 @@ describe('visit-dictation-format', () => {
         expect.objectContaining({ kind: 'time', found: 'at 7:30', options: ['at 7:30 AM', 'at 7:30 PM'] }),
       ]),
     );
+  });
+
+  test('normalizes compound spoken decimals cleanly so validateProductFill accepts 0.25 fl oz and rejects 5 fl oz', () => {
+    const out = formatVisitNoteTranscript('Applied point two five ounces of Taurus SC around entry.');
+    expect(out.payload.text).toBe('Applied 0.25 ounces of Taurus SC around entry.');
+    const ctx = {
+      sheet: 'pest_reservice',
+      products: [{ id: 'p-taurus', name: 'Taurus SC', fullName: 'Taurus SC', aliases: ['Taurus'], measure: 'liquid', units: ['fl_oz', 'gal'], catalogMethod: 'perimeter_spray' }],
+      productMethods: ['spot_treatment', 'perimeter_spray'],
+    };
+    const okFill = validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 0.25, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '0.25 ounces of Taurus SC' }],
+      unclear: [],
+    }, ctx, out.payload.text);
+    expect(okFill.products).toEqual([expect.objectContaining({ productId: 'p-taurus', amount: 0.25, unit: 'fl_oz' })]);
+
+    const overdoseFill = validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '0.25 ounces of Taurus SC' }],
+      unclear: [],
+    }, ctx, out.payload.text);
+    expect(overdoseFill.products[0].amount).toBeNull();
   });
 
   test('handles empty input cleanly', () => {

@@ -46,6 +46,9 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(formatDictationNumbers('Gate code zero four five pound')).toBe('Gate code 045#');
     expect(formatDictationNumbers('Point zero six percent')).toBe('0.06%');
     expect(formatDictationNumbers('Use one point zero six percent solution.')).toBe('Use 1.06% solution.');
+    expect(formatDictationNumbers('Applied point two five ounces of Taurus.')).toBe('Applied 0.25 ounces of Taurus.');
+    expect(formatDictationNumbers('Used one point five gallons of Bifen.')).toBe('Used 1.5 gallons of Bifen.');
+    expect(formatDictationNumbers('Used one hundred five ounces of mix.')).toBe('Used one hundred five ounces of mix.');
     expect(formatDictationNumbers('See you tomorrow morning at seven thirty AM.')).toBe('See you tomorrow morning at seven thirty AM.');
     expect(formatDictationNumbers('See you tomorrow morning at seven thirty-five.')).toBe('See you tomorrow morning at seven thirty-five.');
     expect(formatDictationNumbers('Used one and a half gallons in fifteen minutes')).toBe('Used 1.5 gallons in 15 minutes');
@@ -67,6 +70,9 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('Total is $61.33', 'Total is $61.00')).toBe(false);
     expect(validateProtectedFacts('Total is $61.33', 'Total is $61.33 plus $10')).toBe(false);
     expect(validateProtectedFacts('Code 0047, total $61.33', 'Code $61.33, total 0047')).toBe(false);
+    expect(validateProtectedFacts('Gate 4829, garage 1903, Tuesday no wait Wednesday.', 'Gate 1903, garage 4829, Wednesday.')).toBe(false);
+    expect(validateProtectedFacts('Gate 4829, garage 1903, Tuesday no wait Wednesday.', 'Gate 4829, garage 1903, Wednesday.')).toBe(true);
+    expect(validateProtectedFacts('Used 2 gallons, no wait 1.5 gallons.', 'Used 1.5 gallons.')).toBe(true);
     expect(validateProtectedFacts('I did not treat the backyard.', 'I did treat the backyard.')).toBe(false);
   });
 });

@@ -133,6 +133,9 @@ describe('dictation-cleanup', () => {
     expect(shouldSkipShortCleanup('Um on my way now')).toBe(false);
     expect(shouldSkipShortCleanup('Tuesday, no wait Wednesday')).toBe(false);
     expect(shouldSkipShortCleanup('Hi Thomas, see you soon', { customerNames: ['Toma Popescu'] })).toBe(false);
+    expect(shouldSkipShortCleanup('Thomas, see you soon', { customerNames: ['Toma Popescu'] })).toBe(false);
+    expect(shouldSkipShortCleanup('Toma, see you soon', { customerNames: ['Toma Popescu'] })).toBe(true);
+    expect(shouldSkipShortCleanup('Gate locked, all set', { customerNames: ['Toma Popescu'] })).toBe(true);
 
     const res = await cleanupDictationTranscript('On my way there now.', { fetchImpl });
     expect(res).toEqual({ text: 'On my way there now.', cleaned: false });

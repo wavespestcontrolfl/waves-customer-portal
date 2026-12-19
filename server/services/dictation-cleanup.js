@@ -115,6 +115,27 @@ function acceptCleanupCandidate(data, raw, channel) {
   return { text: scrubbed, cleaned: scrubbed !== raw };
 }
 
+function editDistanceWithin2(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return false;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      cur[j] = Math.min(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[b.length] <= 2;
+}
+
+function looksLikeMisheardKnownName(word, known) {
+  if (known.has(word)) return false;
+  for (const name of known) {
+    if (name.length >= 3 && (editDistanceWithin2(word, name) || word.slice(0, 3) === name.slice(0, 3))) return true;
+  }
+  return false;
+}
+
 function hasPotentialMisheardName(raw, context) {
   const names = [
     ...(Array.isArray(context?.customerNames) ? context.customerNames : []),
@@ -123,7 +144,9 @@ function hasPotentialMisheardName(raw, context) {
   if (!names.length) return false;
   const known = new Set(names.flatMap((n) => String(n || '').toLowerCase().match(/[a-z]{2,}/g) || []));
   for (const match of raw.matchAll(/\b([A-Z][a-z]{2,})\b/g)) {
-    if (match.index > 0 && !known.has(match[1].toLowerCase())) return true;
+    const lower = match[1].toLowerCase();
+    if (match.index > 0 && !known.has(lower)) return true;
+    if (match.index === 0 && looksLikeMisheardKnownName(lower, known)) return true;
   }
   return false;
 }

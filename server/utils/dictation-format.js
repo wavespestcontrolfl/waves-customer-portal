@@ -109,6 +109,15 @@ const FRACTION_RULES = [
   [/\bone[-\s]half\b/gi, '1/2'],
 ];
 
+const DECIMAL_DIGIT_TOKEN = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)';
+const COMPOUND_NUM_PREFIX_RE = /(?:\bpoint(?:\s+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine))*|\b(?:hundred|thousand|zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))\s*$/i;
+
+function formatDecimalSpoken(intWord, seq) {
+  const intPart = !intWord ? '0' : /^\d+$/.test(intWord) ? intWord : String(SMALL_NUM_WORDS[intWord.toLowerCase()] ?? 0);
+  const digits = seq.toLowerCase().split(/\s+/).map((w) => DIGIT_WORDS[w] ?? '').join('');
+  return digits ? `${intPart}.${digits}` : '';
+}
+
 function formatDictationNumbers(rawText) {
   let text = String(rawText || '');
   if (!text) return text;
@@ -125,14 +134,13 @@ function formatDictationNumbers(rawText) {
   // 2. Common fractions: "Two thirds" -> "2/3"
   for (const [re, out] of FRACTION_RULES) text = text.replace(re, out);
 
-  // 3. Decimal percentages: "point zero six percent" -> "0.06%", "one point zero six percent" -> "1.06%"
-  const digitToken = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)';
+  // 3. Decimal percentages and explicit-unit quantities ("point zero six percent" -> "0.06%", "point two five ounces" -> "0.25 ounces")
   text = text.replace(
-    new RegExp(`\\b(?:(zero|one|two|three|four|five|six|seven|eight|nine|ten|\\d+)\\s+)?point\\s+(${digitToken}(?:\\s+${digitToken}){0,3})\\s+percent\\b`, 'gi'),
-    (_, intWord, seq) => {
-      const intPart = !intWord ? '0' : /^\d+$/.test(intWord) ? intWord : String(SMALL_NUM_WORDS[intWord.toLowerCase()] ?? 0);
-      const digits = seq.toLowerCase().split(/\s+/).map((w) => DIGIT_WORDS[w] ?? '').join('');
-      return digits ? `${intPart}.${digits}%` : _;
+    new RegExp(`\\b(?:(zero|one|two|three|four|five|six|seven|eight|nine|ten|\\d+)\\s+)?point\\s+(${DECIMAL_DIGIT_TOKEN}(?:\\s+${DECIMAL_DIGIT_TOKEN}){0,3})\\s+(percent|${UNIT_NOUNS})\\b`, 'gi'),
+    (match, intWord, seq, unit) => {
+      const num = formatDecimalSpoken(intWord, seq);
+      if (!num) return match;
+      return unit.toLowerCase() === 'percent' ? `${num}%` : `${num} ${unit}`;
     },
   );
 
@@ -192,11 +200,13 @@ function formatDictationNumbers(rawText) {
     },
   );
 
-  // 6. Quantities with explicit units: "fifteen minutes" -> "15 minutes"
+  // 6. Quantities with explicit units: "fifteen minutes" -> "15 minutes" (never split compound spoken decimals/hundreds)
   const numWordPat = '(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[-\\s](?:one|two|three|four|five|six|seven|eight|nine))?|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|two|three|four|five|six|seven|eight|nine)';
   text = text.replace(
     new RegExp(`\\b(${numWordPat})\\s+(${UNIT_NOUNS})\\b`, 'gi'),
-    (match, numStr, unit) => {
+    (match, numStr, unit, offset, full) => {
+      const before = full.slice(Math.max(0, offset - 32), offset);
+      if (COMPOUND_NUM_PREFIX_RE.test(before)) return match;
       const val = parseSmallNumber(numStr);
       return val != null ? `${val} ${unit}` : match;
     },
@@ -219,24 +229,14 @@ const PROTECTED_NUM_RE = /(?:\$\d[\d,]*(?:\.\d+)?|\b\d+(?:[.:/]\d+)*%?#?\*?)/g;
 const NEGATION_RE = /\b(?:not|never|no|none|don't|doesn't|didn't|won't|can't|couldn't|shouldn't|isn't|aren't|wasn't|weren't)\b/gi;
 
 const SELF_CORRECTION_NO_RE = /\bno,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)\b/gi;
-const ANY_SELF_CORRECTION_RE = /\b(?:no,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)|actually,?\s+(?:make\s+that|let'?s\s+do)|scratch\s+that|never\s*mind|i\s+mean)\b/i;
-const DISCARDED_NUM_BEFORE_CORRECTION_RE = /(?:\$\d[\d,]*(?:\.\d+)?|\b\d+(?:[.:/]\d+)*%?#?\*?)(?:\s*(?:am|pm))?\s*,?\s*(?:no,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)|actually,?\s+(?:make\s+that|let'?s\s+do)?|scratch\s+that)/gi;
+const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(?:\\$\\d[\\d,]*(?:\\.\\d+)?|\\b\\d+(?:[.:/]\\d+)*%?#?\\*?)(?:\\s*(?:am|pm|${UNIT_NOUNS}))?\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually,?\\s+(?:make\\s+that|let'?s\\s+do)?|scratch\\s+that)`, 'gi');
 
 function countFactualNegations(text) {
   return (String(text || '').replace(SELF_CORRECTION_NO_RE, '').match(NEGATION_RE) || []).length;
 }
 
-function numbersMatchProtected(beforeNums, afterNums, hasSelfCorrection) {
-  if (afterNums.length !== beforeNums.length) return false;
-  if (!hasSelfCorrection) return beforeNums.every((tok, i) => tok === afterNums[i]);
-  const counts = new Map();
-  for (const tok of afterNums) counts.set(tok, (counts.get(tok) || 0) + 1);
-  for (const tok of beforeNums) {
-    const n = counts.get(tok) || 0;
-    if (n <= 0) return false;
-    counts.set(tok, n - 1);
-  }
-  return true;
+function numbersMatchProtected(beforeNums, afterNums) {
+  return afterNums.length === beforeNums.length && beforeNums.every((tok, i) => tok === afterNums[i]);
 }
 
 /**
@@ -251,7 +251,7 @@ function validateProtectedFacts(before, after) {
 
   const beforeNums = b.replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, '').match(PROTECTED_NUM_RE) || [];
   const afterNums = a.match(PROTECTED_NUM_RE) || [];
-  if (!numbersMatchProtected(beforeNums, afterNums, ANY_SELF_CORRECTION_RE.test(b))) return false;
+  if (!numbersMatchProtected(beforeNums, afterNums)) return false;
 
   return countFactualNegations(a) >= countFactualNegations(b);
 }
