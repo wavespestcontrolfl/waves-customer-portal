@@ -153,4 +153,87 @@ describe('OneBreathCloseoutAssist (Phase 2 Regular Pest)', () => {
     // Fill closeout button stays available to retry products since status was failed (hash not cached).
     expect(screen.getByRole('button', { name: 'Fill closeout' })).toBeInTheDocument();
   });
+
+  test('discards stale in-flight extraction responses when the tech edits the note before the request resolves', async () => {
+    let resolveRead;
+    const readImpl = vi.fn(() => new Promise((r) => { resolveRead = r; }));
+    render(<Harness initialNote="Treated exterior. Office note: loose dog." readImpl={readImpl} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move to office note' }));
+    // Tech edits the note while extraction is still pending
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Treated exterior and garage. Office note: loose dog.' } });
+
+    await act(async () => {
+      resolveRead({
+        status: 'read',
+        products: [],
+        unclear: [],
+        customerNote: 'Treated exterior.',
+        officeNote: 'loose dog.',
+        internalChecks: [],
+        estimateIntent: { barAvailable: false, primary: null, extras: [] },
+      });
+    });
+
+    // Intervening tech edit must NOT be overwritten by the stale response.
+    expect(screen.getByLabelText('Note')).toHaveValue('Treated exterior and garage. Office note: loose dog.');
+    expect(screen.getByTestId('office-field')).toHaveTextContent('');
+  });
+
+  test('passes oneBreath holds and officeNoteField through Screen 1 one-tap completion config', async () => {
+    const { buildVisitFooterConfig } = await import('./fastCompleteOneTap');
+    const submitted = [];
+    const baseArgs = {
+      ctx: { undoSend: { oneTapSend: true }, visitIdentity: {}, houseMix: false, traceOnReport: false },
+      mode: null,
+      lane: null,
+      draft: null,
+      submission: { submitting: false, stageBusy: false, hasPendingBody: () => false, submit: (fn) => submitted.push(fn()) },
+      holdInputs: {},
+      voiceHolds: null,
+      generateMissing: { reason: '', stockRow: null },
+      asks: { field: () => ({}), holds: () => '' },
+      addonCheck: { holdReason: (r) => r, notDoneField: () => ({}) },
+      formWithAddons: { note: 'Treated exterior.', method: 'perimeter_spray', customerHome: 'no' },
+      rows: [],
+      oneTap: false,
+      trace: { zone: null },
+      typedFeetValue: null,
+      perimeterFeet: null,
+      tipsAvailable: false,
+      wrapUp: { fields: () => ({}), needsCheck: () => false },
+      isReservice: false,
+      promiseMarks: [],
+      visitPhotos: { photos: [] },
+      summary: () => 'Taurus SC',
+      action: null,
+      write: vi.fn(),
+      writing: false,
+      preReading: false,
+      photoHold: '',
+      traceHold: '',
+      setStep: vi.fn(),
+      reportFlowMissing: () => ({ reason: '', stockRow: null }),
+      reportCustomerText: () => ({}),
+      recordedApplication: () => ({}),
+      followsVisitMethod: () => false,
+      rowRate: () => null,
+      outlineReuseField: {},
+      timeOnSiteField: {},
+    };
+
+    const held = buildVisitFooterConfig({
+      ...baseArgs,
+      oneBreath: { holdReason: () => 'Confirm or dismiss the staged estimate request.', officeNoteField: { officeNote: 'dogs loose' } },
+    });
+    expect(held.footer.reason).toBe('Confirm or dismiss the staged estimate request.');
+
+    const clear = buildVisitFooterConfig({
+      ...baseArgs,
+      oneBreath: { holdReason: (r) => r, officeNoteField: { officeNote: 'dogs loose' } },
+    });
+    expect(clear.footer.reason).toBe('');
+    await clear.footer.onAction();
+    expect(submitted[0]).toEqual(expect.objectContaining({ officeNote: 'dogs loose' }));
+  });
 });

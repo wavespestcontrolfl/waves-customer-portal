@@ -112,6 +112,7 @@ function applyGapAnswerToSheet(prompt, heard, { onUpdateRow, latestRef, setGapNo
   if (typeof latestRef.current.setNote !== 'function') return;
   const base = String(latestRef.current.note || '').trim();
   const joined = base ? `${base}\n${heard.trim()}` : heard.trim();
+  latestRef.current.note = joined;
   latestRef.current.setNote(joined);
   void runExtract(joined);
 }
@@ -148,6 +149,7 @@ export function useOneBreathCloseout(opts) {
     if (seq !== reqSeqRef.current) return null;
     setExtracting(false);
     if (!res || res.status === 'unavailable') return res;
+    if (String(latestRef.current.note || '').trim() !== source) return null;
     const settledNote = applySplitResponse(res, source, { setNote: setCurNote, wrapUp: w, setOfficeNote, setInternalChecks, setPendingEstimate });
     pv.settle(res, method, settledNote);
     if (res.status === 'read') setExtractedHash(hashCloseoutNote(settledNote) || hashCloseoutNote(source));

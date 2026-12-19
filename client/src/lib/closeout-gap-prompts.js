@@ -6,18 +6,22 @@
  * - Deterministic note hash for 1-settled-run caching
  */
 
+import { UNIT_CHOICES } from './fast-complete-products';
+
 const EXPLICIT_OFFICE_MARKER_RE = /(?:^|[\s.!?,;:-])(?:(?:office|internal|dispatch)\s+notes?\s*[:\-–—]\s*|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch)\s*[:\-–—]\s*|(?:(?:office|internal|dispatch)\s+note|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch))(?:\s*,\s*|\s+))/gi;
 const PROSE_BEFORE_OFFICE_RE = /\b(?:the|a|an|my|our|your|their|this|that|per|from|in|on|of|see|saw|read|check|checked|left|leave|leaving|previous|prior|last|old)\s*$/i;
 const GAP_NEGATION_RE = /\b(?:not|no|never|don'?t|didn'?t|actually|wait|scratch)\b/i;
 
+const ONES_WORDS = Object.freeze({
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
+});
+const TENS_WORDS = Object.freeze({
+  twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
+});
 const WORD_NUMS = Object.freeze({
-  quarter: 0.25,
-  half: 0.5,
-  third: 0.33,
-  one: 1, two: 2, three: 3, four: 4, five: 5,
-  six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
-  eleven: 11, twelve: 12, fifteen: 15, twenty: 20,
-  twentyfive: 25, thirty: 30, forty: 40, fifty: 50,
+  quarter: 0.25, half: 0.5, third: 0.33,
+  ...ONES_WORDS, ...TENS_WORDS,
+  ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
 });
 
 const UNIT_MATCHERS = Object.freeze([
@@ -64,15 +68,24 @@ export function hasLeftoverOfficeMarker(note) {
   return false;
 }
 
+function rowUnitsForDimension(row) {
+  const dimension = row?.dimension || row?.measure || 'liquid';
+  if (Array.isArray(row?.units) && row.units.length) return { dimension, units: row.units };
+  const choices = UNIT_CHOICES[dimension] || UNIT_CHOICES.liquid;
+  return { dimension, units: choices.map((c) => c.value) };
+}
+
 function promptForRow(row, hasAmountFn, needsMethodFn) {
   if (typeof hasAmountFn === 'function' && !hasAmountFn(row)) {
+    const { dimension, units } = rowUnitsForDimension(row);
     return {
       id: `amount:${row.productId}`,
       slot: 'amount',
       productId: row.productId,
       productName: row.name,
-      measure: row.measure || 'liquid',
-      units: Array.isArray(row.units) ? row.units : null,
+      dimension,
+      measure: dimension,
+      units,
       prompt: `How much ${row.name} did you apply?`,
       hint: 'Say the amount and unit (e.g. "1.5 gallons" or "4 oz")',
     };
@@ -111,42 +124,86 @@ export function buildCloseoutGapPrompts({ activeRows = [], needsProduct = false,
 }
 
 const FRACTION_PHRASES = Object.freeze([
-  [/\btwo[-\s]thirds?\b/, 0.67],
-  [/\bthree[-\s](?:quarters?|fourths?)\b/, 0.75],
-  [/\b(?:one|a)[-\s](?:third)\b/, 0.33],
-  [/\b(?:one|a)[-\s](?:quarter|fourth)\b/, 0.25],
-  [/\b(?:one|a)[-\s]half\b/, 0.5],
+  [/^two[-\s]thirds?$/, 0.67],
+  [/^three[-\s](?:quarters?|fourths?)$/, 0.75],
+  [/^(?:one|a)[-\s]third$/, 0.33],
+  [/^(?:one|a)[-\s](?:quarter|fourth)$/, 0.25],
+  [/^(?:one|a)[-\s]half$/, 0.5],
 ]);
+const LEAD_FILLER_RE = /^(?:(?:i|we)\s+)?(?:applied|used|put\s+down|sprayed|placed|about|around|roughly|just|only|maybe|like|it'?s|was|were)\s+/i;
 
-function parseSpokenAmountValue(raw) {
-  const s = String(raw || '').toLowerCase().trim();
-  const frac = /\b(\d+)\s*\/\s*(\d+)\b/.exec(s);
+function parseExactQuantityPhrase(phrase) {
+  const s = String(phrase || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(s)) return Number(s);
+  const frac = /^(\d+)\s*\/\s*(\d+)$/.exec(s);
   if (frac && Number(frac[2]) > 0) return Math.round((Number(frac[1]) / Number(frac[2])) * 100) / 100;
-  const mixedHalf = /\b(one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+and\s+a\s+half\b/.exec(s);
-  if (mixedHalf) {
-    const base = /^\d+$/.test(mixedHalf[1]) ? Number(mixedHalf[1]) : WORD_NUMS[mixedHalf[1]];
+  const mixed = /^(one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+and\s+a\s+half$/.exec(s);
+  if (mixed) {
+    const base = /^\d+$/.test(mixed[1]) ? Number(mixed[1]) : WORD_NUMS[mixed[1]];
     return base > 0 ? base + 0.5 : null;
   }
-  const phrase = FRACTION_PHRASES.find(([re]) => re.test(s));
-  if (phrase) return phrase[1];
-  const numMatches = [...s.matchAll(/(?:^|[^\d.])(\d+(?:\.\d+)?|\.\d+)\b/g)].map((m) => Number(m[1]));
-  if (numMatches.length) return numMatches.length === 1 ? numMatches[0] : null;
-  const wordHit = Object.entries(WORD_NUMS).find(([word]) => new RegExp(`\\b${word}\\b`).test(s));
-  return wordHit ? wordHit[1] : null;
+  const fp = FRACTION_PHRASES.find(([re]) => re.test(s));
+  if (fp) return fp[1];
+  const compound = /^(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[-\s]+(one|two|three|four|five|six|seven|eight|nine)$/.exec(s);
+  if (compound) return TENS_WORDS[compound[1]] + ONES_WORDS[compound[2]];
+  return Object.prototype.hasOwnProperty.call(WORD_NUMS, s) ? WORD_NUMS[s] : null;
 }
 
-function resolveUnitForSlot(raw, promptItem) {
-  let unit = null;
+function findUnitMatch(raw) {
   for (const [code, re] of UNIT_MATCHERS) {
-    if (re.test(raw)) {
-      unit = code;
-      break;
-    }
+    const match = re.exec(raw);
+    if (match) return { code, index: match.index, end: match.index + match[0].length };
   }
+  return null;
+}
+
+function hasAmbiguousTrailingUnit(raw, unitEnd) {
+  const after = raw.slice(unitEnd).trim();
+  if (!after) return false;
+  if (/\b(?:per|each|every)\b|\//i.test(after)) return true;
+  return UNIT_MATCHERS.some(([, re]) => re.test(after));
+}
+
+function resolveUnitForSlot(unitCode, promptItem) {
+  let unit = unitCode;
   if (!unit) return null;
-  if (unit === 'oz' && promptItem?.measure === 'liquid') unit = 'fl_oz';
-  if (Array.isArray(promptItem?.units) && promptItem.units.length && !promptItem.units.includes(unit)) return null;
-  return unit;
+  const dimension = promptItem?.dimension || promptItem?.measure || 'liquid';
+  if (unit === 'oz' && dimension === 'liquid') unit = 'fl_oz';
+  const allowed = Array.isArray(promptItem?.units) && promptItem.units.length
+    ? promptItem.units
+    : (UNIT_CHOICES[dimension] || UNIT_CHOICES.liquid).map((c) => c.value);
+  return allowed.includes(unit) ? unit : null;
+}
+
+function extractLeadingQuantityPhrase(raw, unitIndex) {
+  let qty = raw.slice(0, unitIndex).replace(/\bof(?:\s+(?:a|an))?\s*$/i, '').trim();
+  while (LEAD_FILLER_RE.test(qty)) qty = qty.replace(LEAD_FILLER_RE, '').trim();
+  return qty;
+}
+
+function parseAmountGapAnswer(promptItem, raw) {
+  if (GAP_NEGATION_RE.test(raw)) return { matched: false };
+  const unitHit = findUnitMatch(raw);
+  if (!unitHit || hasAmbiguousTrailingUnit(raw, unitHit.end)) return { matched: false };
+  const unit = resolveUnitForSlot(unitHit.code, promptItem);
+  const amount = parseExactQuantityPhrase(extractLeadingQuantityPhrase(raw, unitHit.index));
+  if (!(amount > 0) || amount > 500 || !unit) return { matched: false };
+  return {
+    matched: true,
+    slot: 'amount',
+    productId: promptItem.productId,
+    patch: { totalAmount: String(amount), amountUnit: unit },
+    heard: raw.slice(0, 120),
+  };
+}
+
+function parseMethodGapAnswer(promptItem, raw) {
+  const allowed = Array.isArray(promptItem.allowedMethods) && promptItem.allowedMethods.length ? promptItem.allowedMethods : null;
+  const hit = METHOD_MATCHERS.find(([code, re]) => re.test(raw) && (!allowed || allowed.includes(code)));
+  return hit
+    ? { matched: true, slot: 'method', productId: promptItem.productId, patch: { method: hit[0] }, heard: raw.slice(0, 120) }
+    : { matched: false };
 }
 
 /**
@@ -156,33 +213,7 @@ function resolveUnitForSlot(raw, promptItem) {
 export function parseDeterministicGapAnswer(promptItem, transcript) {
   const raw = String(transcript || '').trim();
   if (!promptItem || !raw) return { matched: false };
-
-  if (promptItem.slot === 'amount') {
-    if (GAP_NEGATION_RE.test(raw)) return { matched: false };
-    const amount = parseSpokenAmountValue(raw);
-    const unit = resolveUnitForSlot(raw, promptItem);
-    if (!(amount > 0) || amount > 500 || !unit) return { matched: false };
-    return {
-      matched: true,
-      slot: 'amount',
-      productId: promptItem.productId,
-      patch: { totalAmount: String(amount), amountUnit: unit },
-      heard: raw.slice(0, 120),
-    };
-  }
-
-  if (promptItem.slot === 'method') {
-    for (const [code, re] of METHOD_MATCHERS) {
-      if (!re.test(raw)) continue;
-      if (Array.isArray(promptItem.allowedMethods) && promptItem.allowedMethods.length && !promptItem.allowedMethods.includes(code)) continue;
-      return {
-        matched: true,
-        slot: 'method',
-        productId: promptItem.productId,
-        patch: { method: code },
-        heard: raw.slice(0, 120),
-      };
-    }
-  }
+  if (promptItem.slot === 'amount') return parseAmountGapAnswer(promptItem, raw);
+  if (promptItem.slot === 'method') return parseMethodGapAnswer(promptItem, raw);
   return { matched: false };
 }

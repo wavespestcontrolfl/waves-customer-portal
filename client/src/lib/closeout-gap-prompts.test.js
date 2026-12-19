@@ -35,10 +35,30 @@ describe('closeout-gap-prompts (Phase 2 deterministic gap prompts & slot answers
       matched: true,
       patch: { totalAmount: '0.25', amountUnit: 'fl_oz' },
     }));
-    // Rejects mismatched measure unit (pounds for liquid), negated, or multi-number self-corrections
+    expect(parseDeterministicGapAnswer(prompts[0], 'twenty five gallons')).toEqual(expect.objectContaining({
+      matched: true,
+      patch: { totalAmount: '25', amountUnit: 'gal' },
+    }));
+    // Rejects mismatched measure unit (pounds for liquid), negated, compound decimal/hundreds, rates, or self-corrections
     expect(parseDeterministicGapAnswer(prompts[0], '5 pounds')).toEqual({ matched: false });
     expect(parseDeterministicGapAnswer(prompts[0], 'not 2 gallons')).toEqual({ matched: false });
     expect(parseDeterministicGapAnswer(prompts[0], '1 gallon actually 2 gallons')).toEqual({ matched: false });
+    expect(parseDeterministicGapAnswer(prompts[0], 'one point five gallons')).toEqual({ matched: false });
+    expect(parseDeterministicGapAnswer(prompts[0], '3 ounces per gallon')).toEqual({ matched: false });
+  });
+
+  test('derives allowed units and oz-vs-fl_oz mapping from actual Fast Complete row.dimension', () => {
+    const dryPrompts = buildCloseoutGapPrompts({
+      activeRows: [{ productId: 'p-dry', name: 'Advion Ant Granules', dimension: 'weight', totalAmount: '' }],
+      needsProduct: true,
+      hasAmountFn: (r) => Number(r.totalAmount) > 0,
+    });
+    expect(dryPrompts[0]).toEqual(expect.objectContaining({ dimension: 'weight', units: ['g', 'oz', 'lb'] }));
+    expect(parseDeterministicGapAnswer(dryPrompts[0], '4 ounces')).toEqual(expect.objectContaining({
+      matched: true,
+      patch: { totalAmount: '4', amountUnit: 'oz' },
+    }));
+    expect(parseDeterministicGapAnswer(dryPrompts[0], '2 gallons')).toEqual({ matched: false });
   });
 
   test('parses application method answers and validates against allowedMethods', () => {
