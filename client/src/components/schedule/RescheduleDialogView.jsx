@@ -73,6 +73,10 @@ function CurrentVisit({ service }) {
   );
 }
 
+function manualSubmitLabel(manualConflicts) {
+  return Array.isArray(manualConflicts) && manualConflicts.some((c) => c?.badPair) ? "Save anyway" : "Reschedule";
+}
+
 export default function RescheduleDialogView({
   service,
   reason,
@@ -207,7 +211,7 @@ export default function RescheduleDialogView({
                 <div className="sm:col-span-2">
                   <OptionHint checked={customerAskedTime} service={service} date={manualDate} start={manualTime} testId="asked-time-hint" />
                 </div>
-                <Button className="sm:col-span-2" onClick={handleManualReschedule} disabled={sending || !manualDate}>Reschedule</Button>
+                <Button className="sm:col-span-2" onClick={handleManualReschedule} disabled={sending || !manualDate}>{manualSubmitLabel(manualConflicts)}</Button>
               </div>
             )}
             {showManual && (

@@ -214,8 +214,8 @@
     background-color: #d1d6de;
   }
 
-  /* Selected chips & primary buttons in technician Fast Complete / visit sheets */
-  html.admin-app[data-admin-theme="dark"] :is(
+  /* Selected chips & primary buttons in technician Fast Complete / visit sheets (legacy non-V2 only) */
+  html.admin-app[data-admin-theme="dark"] .tech-visit-surface:not(.admin-shell-v2) :is(
     .ui-action.tech-visit-primary,
     .ui-action.tech-visit-complete,
     .ui-action.tech-visit-action.tech-visit-product--added,
@@ -227,7 +227,7 @@
     border-color: #f4f5f6;
     color: #111315;
   }
-  html.admin-app[data-admin-theme="dark"] .ui-action.tech-visit-tip[aria-pressed="true"] .tech-visit-tip-copy {
+  html.admin-app[data-admin-theme="dark"] .tech-visit-surface:not(.admin-shell-v2) .ui-action.tech-visit-tip[aria-pressed="true"] .tech-visit-tip-copy {
     color: #3f3f46;
   }
   html.admin-app[data-admin-theme="dark"] .ui-action.tech-visit-action.tech-visit-product--stock:is(

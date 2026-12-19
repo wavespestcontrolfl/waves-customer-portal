@@ -207,10 +207,17 @@ function hourFree(input, hour) {
 }
 
 function hourFreeShared(group, groups, rowHours, needHours, width, maxPerHour) {
-  const { canShareHour } = require('../scheduling/shared-arrival-windows');
+  const {
+    canShareHour,
+    sharedPairWithinDistance,
+    exceedsConsecutiveSharedHours,
+    MAX_SHARED_PAIR_STRAIGHT_MILES,
+    MAX_CONSECUTIVE_SHARED_HOURS,
+  } = require('../scheduling/shared-arrival-windows');
   const ownShareable = group.length === 1 && width <= 60 && canShareHour(group[0]);
   const counts = new Map();
   const exclusive = new Set();
+  const partnersByHour = new Map();
   for (const g of groups) {
     if (g === group) continue;
     const gShareable = g.length === 1 && widthOf(g[0]) <= 60 && canShareHour(g[0]);
@@ -218,10 +225,20 @@ function hourFreeShared(group, groups, rowHours, needHours, width, maxPerHour) {
     for (const h of gHours) {
       counts.set(h, (counts.get(h) || 0) + 1);
       if (!gShareable) exclusive.add(h);
+      else partnersByHour.set(h, g[0]);
     }
   }
   if (!ownShareable) return needHours.every((h) => !counts.has(h));
-  return needHours.every((h) => !exclusive.has(h) && (counts.get(h) || 0) < maxPerHour);
+  const existingShared = [...counts.entries()].filter(([, c]) => c >= 2).map(([h]) => h);
+  return needHours.every((h) => {
+    if (exclusive.has(h) || (counts.get(h) || 0) >= maxPerHour) return false;
+    if ((counts.get(h) || 0) === 1) {
+      const partner = partnersByHour.get(h);
+      if (partner && !sharedPairWithinDistance(group[0], partner, MAX_SHARED_PAIR_STRAIGHT_MILES)) return false;
+      if (exceedsConsecutiveSharedHours([...existingShared, h], MAX_CONSECUTIVE_SHARED_HOURS, h)) return false;
+    }
+    return true;
+  });
 }
 
 /** The replayed stop at startMin with the rest of the day as booked, in time order; null when a promise breaks. */

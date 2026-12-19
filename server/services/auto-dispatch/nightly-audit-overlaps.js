@@ -4,17 +4,14 @@
 const { toDateStr } = require('./dates');
 const { validDateOnly, diffDateOnlyDays } = require('../../utils/date-only');
 const { samePlace } = require('./current-conflict');
-const RouteOptimizer = require('../route-optimizer');
-const { currentOrder, effectiveWindowRange, simulateArrivalRoute, effectivePremise } = require('../route-reorder-window-fit');
+const { currentOrder, effectivePremise } = require('../route-reorder-window-fit');
 const { premiseStampConflicts } = require('../stamped-address');
 const { allocationKey } = require('../scheduling/visit-capacity');
-const { isHoldStop } = require('../scheduling/travel-gap');
 const { plannedWorkMinutes } = require('../scheduling/planning-minutes');
 const { normalizeRampMinutes } = require('../scheduling/tech-ramp');
-const { parseHHMM } = require('../scheduling/window-rules');
 const { techScopedConfirmActive } = require('../scheduling/occupancy');
 const sharedWindows = require('../scheduling/shared-arrival-windows');
-const { ARRIVAL_MARGIN_MIN, SHARED_WINDOW_MAX_WIDTH_MIN, sharedArrivalWindowsLive, hasUsableCoords, collapsePhysicalStops, checkSharedHourOccupancy, arrivalsKeepMargin, isHardConflictRow } = sharedWindows;
+const { SHARED_WINDOW_MAX_WIDTH_MIN, sharedArrivalWindowsLive, hasUsableCoords, collapsePhysicalStops, checkSharedHourOccupancy, isHardConflictRow } = sharedWindows;
 const fmtDate = (val) => toDateStr(val) || '?';
 const [TIME_RE, END_OF_DAY_RE] = [/^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/, /^24:00(?::00(?:\.0+)?)?$/];
 const [US_PER_MIN, US_PER_HOUR, US_PER_DAY] = [60e6, 3600e6, 86400e6];
@@ -214,23 +211,32 @@ function normalizeForRouteSim(splitBase, ordered) {
     visitSplitStops: ordered.map((r) => { const m = meta.get(r); return !m || r.visit_id == null ? r : { ...r, visit_id: m.solo ? null : `${r.visit_id}::g${m.gIdx}` }; }),
   };
 }
-const routePrecheckOk = (ordered) => ordered.length > 0 && ordered.every((s) => s && parseTimeUs(s.window_start) != null && hasUsableCoords(s) && rawRowDurationUs(s) <= US_PER_DAY && !(Number(s.slotWidthMin) > 1440) && s._interview !== true && s.kind !== 'interview' && !isHoldStop(s));
-function verifyCorrectedDaySharedHours(ordered, { origin, departureMin, blockedIntervals = [] }, candidateHours) {
-  if (!candidateHours?.size || !routePrecheckOk(ordered)) return new Set();
+const blockedIntervalHitsHour = (blockedIntervals, hour) => (blockedIntervals || []).some((b) => b && Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.startMin < (hour + 2) * 60 && b.endMin > hour * 60);
+function hourFitsBlockedIntervals(splitBase, hour, { blockedIntervals = [] } = {}) {
+  if (!blockedIntervalHitsHour(blockedIntervals, hour)) return true;
+  const hourRows = splitBase.filter((ps) => ps.hours.includes(hour)).flatMap((ps) => ps.rows);
+  if (!hourRows.length) return true;
+  const origins = hourRows
+    .filter((r) => r?.lat != null && r?.lng != null)
+    .map((r) => ({ lat: Number(r.lat), lng: Number(r.lng) }));
+  const starts = origins.length ? origins : [undefined];
+  return starts.some((origin) => sharedWindows.routeFitsSharedHour({
+    stops: hourRows,
+    origin,
+    departureMin: hour * 60,
+    blockedIntervals,
+    allowEqualHourPermutations: true,
+  }).fits === true);
+}
+function verifyCorrectedDaySharedHours(ordered, { blockedIntervals = [] } = {}, candidateHours) {
+  if (!candidateHours?.size || !ordered.length) return new Set();
+  if (ordered.some((s) => s && (rawRowDurationUs(s) > US_PER_DAY || Number(s.slotWidthMin) > 1440))) return new Set();
   const splitBase = splitConflictingPhysicalStops(collapsePhysicalStopsBounded(ordered));
-  const { simStops, visitSplitStops } = normalizeForRouteSim(splitBase, ordered);
-  const sim = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, simStops, { startMin: departureMin, origin, end: origin, reportLate: !blockedIntervals.some((b) => b && b.lat != null && b.lng != null), blockedIntervals });
-  if (!sim || !arrivalsKeepMargin(sim, simStops, ARRIVAL_MARGIN_MIN) || (sim.locatedBlockArrivals || []).some((b) => b.lateMinutes > 0)) return new Set();
+  const { visitSplitStops } = normalizeForRouteSim(splitBase, ordered);
   const [visitOcc, splitOcc, mergedBlocked] = [checkSharedHourOccupancy(toPrecisePhysicalStops(collapsePhysicalStopsBounded(visitSplitStops))), checkSharedHourOccupancy(toPrecisePhysicalStops(splitBase)), mergedBlockedHours(mergeSamePremiseOccupancyStops(splitBase))];
-  return new Set([...candidateHours].filter((h) => visitOcc.sharedHours.includes(h) && splitOcc.sharedHours.includes(h) && !visitOcc.invalidHours.has(h) && !splitOcc.invalidHours.has(h) && !mergedBlocked.has(h)));
+  return new Set([...candidateHours].filter((h) => visitOcc.sharedHours.includes(h) && splitOcc.sharedHours.includes(h) && !visitOcc.invalidHours.has(h) && !splitOcc.invalidHours.has(h) && !mergedBlocked.has(h) && hourFitsBlockedIntervals(splitBase, h, { blockedIntervals })));
 }
-function buildInMemoryDay(ordered, dayMeta, firstStart) {
-  return { origin: dayMeta?.origin || { lat: Number(ordered[0].lat), lng: Number(ordered[0].lng) }, departureMin: Number.isFinite(dayMeta?.departureMin) ? dayMeta.departureMin : firstStart, blockedIntervals: dayMeta?.blockedIntervals || [] };
-}
-function verifiedSharedHoursInMemory(ordered, dayMeta = null, candidateHours = null) {
-  const firstStart = ordered.map((s) => parseHHMM(s.window_start)).find((m) => m != null);
-  return firstStart == null ? new Set() : verifyCorrectedDaySharedHours(ordered, buildInMemoryDay(ordered, dayMeta, firstStart), candidateHours);
-}
+const verifiedSharedHoursInMemory = (ordered, dayMeta = null, candidateHours = null) => verifyCorrectedDaySharedHours(ordered, { blockedIntervals: dayMeta?.blockedIntervals || [] }, candidateHours);
 function sideFields(r, locked, stopKey, s) { const out = { [`date_${s}`]: fmtDate(r.scheduled_date), [`tech_id_${s}`]: r.technician_id ?? null, [`alloc_${s}`]: allocationKey(r), [`locked_${s}`]: locked, [`stop_key_${s}`]: stopKey || null }; for (const [k, col] of SIDE_FIELDS) out[`${k}_${s}`] = r[col]; return out; }
 function pairTechMeta(a, b) {
   const hasUnassigned = a.technician_id == null || b.technician_id == null;

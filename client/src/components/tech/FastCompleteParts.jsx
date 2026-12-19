@@ -8,7 +8,7 @@
 // "+ Other product" picker wiring, stale-visit check and footer are shared
 // by every sheet that takes products.
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useFieldPortalClass } from './fieldPortal';
+import { useTechSurfacePortal } from './fieldPortal';
 import { createPortal } from 'react-dom';
 import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-tips';
 import { UNIT_CHOICES, isOutOfStock } from '../../lib/fast-complete-products';
@@ -156,14 +156,14 @@ export function FastCompleteFrame({
   onDiscardAndClose,
   children,
 }) {
-  const fieldPortalClass = useFieldPortalClass();
+  const { portalClasses, inspectionAttr } = useTechSurfacePortal(darkSurface);
   return createPortal(
     <>
     <UiSurface
       density="touch"
-      data-inspection-mode={darkSurface ? 'true' : undefined}
+      data-inspection-mode={inspectionAttr}
       {...(suspended ? { style: { display: 'none' }, 'aria-hidden': true, inert: '' } : {})}
-      className={cn('tech-visit-surface tech-visit-overlay', isMobile && 'tech-visit-overlay--fullscreen', darkSurface && 'tech-visit-surface--dark', fieldPortalClass)}
+      className={cn('tech-visit-surface tech-visit-overlay', isMobile && 'tech-visit-overlay--fullscreen', ...portalClasses)}
       onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) onDismiss(); }}
     >
       <section
@@ -181,14 +181,13 @@ export function FastCompleteFrame({
           <div
             role="alertdialog"
             aria-label="Discard unsaved visit changes"
-            className="tech-visit-card"
-            style={{ margin: '8px 12px 0', border: '1px solid #d6d3d1' }}
+            className="tech-visit-card tech-visit-discard-card"
           >
             <p className="tech-visit-section-title" style={{ marginBottom: 4 }}>Discard unsaved changes?</p>
             <p className="tech-visit-muted" style={{ marginBottom: 8 }}>Your entered notes, photos, or product amounts will be lost if you close now.</p>
             <div className="tech-visit-tile-grid tech-visit-tile-grid--2">
               <Button type="button" variant="secondary" className="tech-visit-action" onClick={onKeepEditing}>Keep editing</Button>
-              <Button type="button" variant="primary" className="tech-visit-action" onClick={onDiscardAndClose}>Discard &amp; close</Button>
+              <Button type="button" variant="danger" className="tech-visit-action tech-visit-danger" onClick={onDiscardAndClose}>Discard &amp; close</Button>
             </div>
           </div>
         )}
@@ -978,6 +977,7 @@ export function ChoiceSection({ title, action, columns = 2, children }) {
 // past the three lines and its fourth line showed cut in half), up to
 // NOTE_MAX_LINES whole lines; a longer note scrolls inside the box.
 const NOTE_MAX_LINES = 10;
+const ALWAYS_RESEND_WANTED = () => true;
 function noteMaxHeight(el) {
   if (!el || typeof window === 'undefined') return undefined;
   const style = window.getComputedStyle(el);
@@ -1022,7 +1022,7 @@ export function VisitNote({
               <div className="tech-visit-note-field">
                 {text}
                 <span className="tech-visit-note-mic">
-                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={micPalette} size={40} title="Talk about the visit" disabled={locked || Boolean(noteClip?.retrying)} uploadServiceId={serviceId} clipHandler={onClip} />
+                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={micPalette} size={40} title="Talk about the visit" disabled={locked || Boolean(noteClip?.retrying)} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} />
                 </span>
               </div>
             );
@@ -1030,7 +1030,7 @@ export function VisitNote({
           })()
         ) : (
           <>
-            <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={micPalette} size={48} title="Talk about the visit" disabled={locked} uploadServiceId={serviceId} clipHandler={onClip} />
+            <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={micPalette} size={48} title="Talk about the visit" disabled={locked} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} pillPosition="after" />
             {children ? <div className="tech-visit-note-box">{text}{children}</div> : text}
           </>
         )}
@@ -1139,7 +1139,7 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
         <div className="ui-field tech-visit-field">
           <label className="ui-label" htmlFor={ownId}>Your own tip (one sentence)</label>
           <div className="tech-visit-note-row tech-visit-tip-own-row">
-            <DictationButton onAppend={appendOwn} onPendingChange={mic.onPendingChange} palette={MIC_PALETTE} size={48} title="Say your own tip" disabled={locked} uploadServiceId={mic.serviceId} clipHandler={mic.onClip} />
+            <DictationButton onAppend={appendOwn} onPendingChange={mic.onPendingChange} palette={MIC_PALETTE} size={48} title="Say your own tip" disabled={locked} uploadServiceId={mic.serviceId} clipHandler={mic.onClip} resendWanted={ALWAYS_RESEND_WANTED} pillPosition="after" />
             {field}
           </div>
         </div>

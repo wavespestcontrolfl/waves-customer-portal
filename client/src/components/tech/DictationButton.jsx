@@ -181,6 +181,11 @@ function legacyMicStyle({ size, listening, palette }) {
   };
 }
 
+function micButtonProps({ migrated, listening, size, palette }) {
+  if (!migrated) return { Control: "button", style: legacyMicStyle({ size, listening, palette }) };
+  return { Control: Button, variant: listening ? "danger" : "secondary", className: "min-w-11 !p-0" };
+}
+
 function useEscapeAbandon(active, abandon) {
   useEffect(() => {
     if (!active) return undefined;
@@ -208,10 +213,12 @@ export default function DictationButton({
   clipHandler,
   onPendingChange,
   resendWanted,
+  pillPosition = "before",
 }) {
   const migrated = presentation === "admin";
-  const Control = migrated ? Button : "button";
   const { listening, recording, supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds } = useSpeechDictation(onAppend, { uploadServiceId, clipHandler, dictationContext, resendWanted });
+  const btnProps = micButtonProps({ migrated, listening, size, palette });
+  const Control = btnProps.Control;
 
   const pending = mode === "upload" && (starting || listening || uploading);
   useEffect(() => {
@@ -234,9 +241,15 @@ export default function DictationButton({
   if (!supported) return null;
 
   const label = micLabel({ uploading, listening, title });
-
-  return (
+  const extras = (
     <>
+      {liveText && <LiveWordsBubble text={liveText} migrated={migrated} palette={palette} />}
+      {canCancelRecording && (
+        <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} migrated={migrated} />
+      )}
+    </>
+  );
+  const control = (
     <Control
       type="button"
       onClick={toggle}
@@ -245,9 +258,9 @@ export default function DictationButton({
       title={label}
       aria-label={label}
       aria-pressed={listening}
-      variant={migrated ? (listening ? "danger" : "secondary") : undefined}
-      className={migrated ? "min-w-11 !p-0" : undefined}
-      style={migrated ? undefined : legacyMicStyle({ size, listening, palette })}
+      variant={btnProps.variant}
+      className={btnProps.className}
+      style={btnProps.style}
     >
       <svg
         width={Math.round(size * 0.52)}
@@ -265,10 +278,7 @@ export default function DictationButton({
         <line x1="12" y1="19" x2="12" y2="22" />
       </svg>
     </Control>
-    {canCancelRecording ? (
-      <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} migrated={migrated} />
-    ) : null}
-    {liveText ? <LiveWordsBubble text={liveText} migrated={migrated} palette={palette} /> : null}
-    </>
   );
+
+  return pillPosition === "after" ? <>{control}{extras}</> : <>{extras}{control}</>;
 }

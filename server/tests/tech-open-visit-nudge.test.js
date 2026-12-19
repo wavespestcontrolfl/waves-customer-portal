@@ -1057,4 +1057,64 @@ describe('owner banner', () => {
     expect(PushService.sendToAdminUser).toHaveBeenCalledTimes(1);
     expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-a', expect.objectContaining({ url: '/tech' }));
   });
+
+  test('6:05 PM runFreeOpenVisitNudge does not consume 7:00 PM banner slot, and $0 spend guard suppresses paid SMS at 7:00 PM if free banner already delivered today', async () => {
+    process.env[GATE] = 'true';
+    TwilioService.isKnownOwnerPhone.mockReturnValue(true);
+    const rows = [visitRow({ id: 'v1', techId: 'tech-a' })];
+    const storedDedupeKeys = new Set();
+
+    db.mockImplementation((table) => {
+      if (table === 'scheduled_services as s') return chain({ select: jest.fn().mockResolvedValue(rows) });
+      if (table === 'tech_notifications' || table === 'tech_notifications as tn') {
+        let pendingInsertKey = null;
+        let queriedKey = null;
+        const c = chain();
+        c.insert = jest.fn((row) => {
+          pendingInsertKey = row.dedupe_key;
+          return c;
+        });
+        c.returning = jest.fn(async () => {
+          if (pendingInsertKey && !storedDedupeKeys.has(pendingInsertKey)) {
+            storedDedupeKeys.add(pendingInsertKey);
+            return ['new-id'];
+          }
+          return [];
+        });
+        c.where = jest.fn((filter) => {
+          const dk = filter && typeof filter === 'object' ? (filter.dedupe_key || filter['tn.dedupe_key']) : null;
+          if (dk) queriedKey = dk;
+          return c;
+        });
+        c.select = jest.fn(async () => (queriedKey && storedDedupeKeys.has(queriedKey) ? [{ id: 'existing' }] : []));
+        c.del = jest.fn(async () => {
+          if (queriedKey) storedDedupeKeys.delete(queriedKey);
+          return 1;
+        });
+        return c;
+      }
+      return chain();
+    });
+
+    // 1. 6:05 PM free sweeper delivers push banner (sent: 1) under its own free dedupe key.
+    triggerNotification.mockResolvedValueOnce({ bellWritten: false, push: { sent: 1 } });
+    const sixPm = await runFreeOpenVisitNudge({ now: new Date('2026-09-28T22:05:00Z') });
+    expect(sixPm).toMatchObject({ status: 'ok', sent: 1, skipped: 0 });
+    expect(storedDedupeKeys.has('tech_open_visit_free_nudge:tech-a:2026-09-28')).toBe(true);
+    expect(storedDedupeKeys.has('tech_open_visit_nudge:tech-a:2026-09-28')).toBe(false);
+
+    // 2. 7:00 PM sweep runs while stop is still open and push fails (sent: 0):
+    //    it MUST try the free push banner, and MUST NOT fall back to paid Twilio SMS ($0 spend guard).
+    triggerNotification.mockResolvedValueOnce({ bellWritten: false, push: { sent: 0 } });
+    const sevenPmUnaccepted = await runTechOpenVisitNudge({ now: NOW });
+    expect(sevenPmUnaccepted).toMatchObject({ status: 'ok', sent: 0, skipped: 1 });
+    expect(triggerNotification).toHaveBeenCalledTimes(2);
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+
+    // 3. When a device accepts the 7:00 PM free push banner, it delivers at $0 cost.
+    triggerNotification.mockResolvedValueOnce({ bellWritten: false, push: { sent: 1 } });
+    const sevenPmAccepted = await runTechOpenVisitNudge({ now: NOW });
+    expect(sevenPmAccepted).toMatchObject({ status: 'ok', sent: 1, skipped: 0 });
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+  });
 });
