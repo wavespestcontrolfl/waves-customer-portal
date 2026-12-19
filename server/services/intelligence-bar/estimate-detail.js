@@ -32,7 +32,7 @@ const lazy = {
 // Other priced sections pass through so the reader tracks the page composer.
 // consultationOffer.url is a live 14-day /inspection bearer that can book
 // a visit (Codex #4853 r1 P1) — never handed to the model.
-const DROPPED_PAYLOAD_KEYS = new Set(['intelligence', 'showYourWork', 'propertyGroup', 'consultationOffer']);
+const DROPPED_PAYLOAD_KEYS = new Set(['intelligence', 'showYourWork', 'propertyGroup', 'consultationOffer', 'walkthroughPhotos']);
 const DROPPED_ESTIMATE_KEYS = new Set([
   'askToken', 'token', 'intelligence', 'satelliteUrl', 'licenseNumber', 'notes',
 ]);
@@ -206,6 +206,7 @@ async function pageProjection(row, linkState) {
       adminDraftPreview: linkState === 'staff_preview_only',
       isPdfRenderPass: false,
       docRenderPin: null,
+      omitWalkthroughPhotos: true,
     });
     if (!payload || typeof payload !== 'object') {
       return { page: null, page_unavailable: 'the estimate page composed no payload for this row' };
