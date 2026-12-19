@@ -8,7 +8,7 @@ const postgres = SKIP ? describe.skip : describe;
 
 const { randomUUID } = require('node:crypto');
 const knex = require('knex');
-const { gateGuidanceForVisits } = require('../services/community-gates');
+const { gateGuidanceForVisits, loadDayGateContext } = require('../services/community-gates');
 
 jest.setTimeout(30000);
 
@@ -182,5 +182,32 @@ postgres('community gates postgres schema, guidance, and coverage', () => {
     const { visitId, customerId, propertyId } = await seedVisit({ neighborhoodId: nbId, scheduledDate: '2027-03-04', windowStart: null });
     const g = await gateGuidanceForVisits(trx, [{ id: visitId, customer_id: customerId, property_id: propertyId, scheduled_date: '2027-03-04', window_start: null }]);
     expect(g.get(visitId).entryGate).toBeNull();
+  });
+
+  test('loadDayGateContext suppresses stale legacy pin on contradicted stamp and destination mismatch', async () => {
+    const nbId = await seedCommunity('Synthetic Legacy Suppress');
+    await trx('neighborhood_access').insert({
+      neighborhood_id: nbId, access_type: 'keypad', code: '1234', status: 'active',
+      gate_lat: 27.451, gate_lng: -82.411, source: 'office',
+    });
+    const { customerId, propertyId, visitId } = await seedVisit({ neighborhoodId: nbId });
+
+    // Stamped address contradicts property_id -> legacy pin MUST be suppressed
+    const contradictedRow = {
+      id: visitId, customer_id: customerId, property_id: propertyId, status: 'confirmed',
+      service_address_line1: '999 Other House Way', service_address_city: 'Bradenton', service_address_zip: '34211',
+      address_line1: '999 Other House Way', city: 'Bradenton', zip: '34211',
+    };
+    const ctx1 = await loadDayGateContext(trx, [contradictedRow]);
+    expect(ctx1.gateWaypointByVisit.has(visitId)).toBe(false);
+
+    // Unstamped visit whose Directions destination (address_line1) is another house -> pin suppressed
+    const destMismatchRow = {
+      id: visitId, customer_id: customerId, property_id: propertyId, status: 'confirmed',
+      address_line1: '777 Primary Home Ave', city: 'Bradenton', zip: '34211',
+    };
+    const ctx2 = await loadDayGateContext(trx, [destMismatchRow]);
+    expect(ctx2.gateWaypointByVisit.has(visitId)).toBe(false);
+    expect(ctx2.gateGuidanceByVisit.has(visitId)).toBe(false);
   });
 });

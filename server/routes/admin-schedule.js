@@ -550,6 +550,7 @@ async function applyTechScheduleFeedRecheck(conn, req, candidates, { enriched, b
     if (lostWindow) {
       c.row.lastServiceNotes = redactFreeTextAccessCodes(c.row.lastServiceNotes, knownCodes);
       c.row.lastLineServiceNotes = redactFreeTextAccessCodes(c.row.lastLineServiceNotes, knownCodes);
+      if (c.row.gateGuidance) c.row.gateGuidance = require('../services/community-gates').redactGateGuidanceText(c.row.gateGuidance, knownCodes);
     }
   });
   if (droppedIds.size) {
@@ -8094,7 +8095,8 @@ router.get('/', async (req, res, next) => {
       return row;
     }));
     require('../services/visit-groups').visitSummariesForRows(enriched);
-    require('../services/community-gates').stampGateGuidance(enriched, gateGuidanceByVisit);
+    const knownCodesById = new Map(techRecheckCandidates.map((c) => [c.visit.id, c.knownCodes]));
+    require('../services/community-gates').stampGateGuidance(enriched, gateGuidanceByVisit, { req, rawVisits: services, knownCodesById });
     const visitIds = [...new Set(enriched.map((service) => service.visitId).filter(Boolean))];
     const closeouts = visitIds.length
       ? await db('visit_completion_packets').whereIn('visit_id', visitIds).select('id', 'visit_id', 'status')
@@ -8378,8 +8380,9 @@ router.get('/week', async (req, res, next) => {
         .orderByRaw('COALESCE(route_order, 999)');
       for (const s of services) {
         weekGateVisits.push({
-          id: s.id, property_id: s.property_id, customer_id: s.customer_id,
+          id: s.id, property_id: s.property_id, customer_id: s.customer_id, technician_id: s.technician_id, status: s.status,
           source_estimate_id: s.source_estimate_id, scheduled_date: dateStr, window_start: s.window_start,
+          address_line1: s.address_line1, address_line2: s.address_line2, city: s.city, zip: s.zip,
           service_address_line1: s.stamped_address_line1, service_address_line2: s.stamped_address_line2,
           service_address_city: s.stamped_address_city, service_address_zip: s.stamped_address_zip,
         });
@@ -8765,7 +8768,7 @@ router.get('/week', async (req, res, next) => {
     // sheet route Directions through it before the house. One lookup for the
     // week; only a visit with a pin gets the key, so every other row is
     // byte-identical. A failed read routes plainly.
-    await require('../services/community-gates').attachWeekGateContext(db, weekGateVisits, days, logger);
+    await require('../services/community-gates').attachWeekGateContext(db, weekGateVisits, days, logger, req);
 
     await attachScheduleFeedExtras(req, days.flatMap((day) => day.services));
     stripTechOwnerOnlyMoney(req, days.flatMap((day) => day.services));

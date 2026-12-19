@@ -7,6 +7,7 @@ const {
   isGateOpenAt,
   simplifyTrack,
   selectVisitGateGuidance,
+  sanitizeGateGuidanceForTech,
   reconcileWaypoint,
 } = require('../services/community-gates');
 
@@ -35,6 +36,45 @@ describe('community-gates pure helpers', () => {
     expect(validateHoursRule({ days: [], openMin: 420, closeMin: 1020 }).error).toBeDefined();
     expect(validateHoursRule({ days: [1], openMin: 1020, closeMin: 420 }).error).toBeDefined();
     expect(validateHoursRule({ days: [7], openMin: 420, closeMin: 1020 }).error).toBeDefined();
+    expect(validateHoursRule(false).error).toBeDefined();
+    expect(validateHoursRule(0).error).toBeDefined();
+    expect(validateHoursRule('').error).toBeDefined();
+    expect(validateHoursRule({ days: [[1]], openMin: 420, closeMin: 1020 }).error).toBeDefined();
+    expect(validateHoursRule({ days: [1], openMin: [420], closeMin: 1020 }).error).toBeDefined();
+  });
+
+  test('malformed falsy hoursRule fails closed through serializeGate and isGateOpenAt', () => {
+    expect(isGateOpenAt(false, new Date('2027-01-14T15:30:00Z'))).toBe(false);
+    expect(isGateOpenAt(0, new Date('2027-01-14T15:30:00Z'))).toBe(false);
+    expect(isGateOpenAt('', new Date('2027-01-14T15:30:00Z'))).toBe(false);
+    const g = selectVisitGateGuidance({
+      neighborhood: { id: 'nb-1', name: 'Sample Bad Hours' },
+      gates: [{ id: 'g-bad', neighborhood_id: 'nb-1', label: 'Corrupt', entry_ok: true, exit_ok: true, status: 'verified', access_kind: 'vendor', lat: 27.45, lng: -82.41, source: 'office', hours_rule: false }],
+    });
+    expect(g.entryGate).toBeNull();
+    expect(g.blockedGates).toHaveLength(1);
+  });
+
+  test('sanitizeGateGuidanceForTech redacts codes on labels and laneNotes outside tech visit window', () => {
+    const raw = {
+      neighborhoodId: 'nb-1', neighborhoodName: 'Sample',
+      entryGate: { id: 'g1', label: 'South gate #4582', laneNote: 'Use code 9911 at box' },
+      exitGate: { id: 'g2', label: 'North exit', laneNote: 'Exit pin 2468' },
+      restrictedGates: [{ id: 'g3', label: 'RFID 7777' }],
+      blockedGates: [{ id: 'g3', label: 'RFID #7777' }],
+    };
+    const techReq = { techRole: 'technician', technicianId: 'tech-1' };
+    const completedVisit = { technician_id: 'tech-1', status: 'completed', scheduled_date: '2027-01-14' };
+    const scrubbed = sanitizeGateGuidanceForTech(raw, techReq, completedVisit, ['7777']);
+    expect(scrubbed.entryGate.label).not.toContain('4582');
+    expect(scrubbed.entryGate.laneNote).not.toContain('9911');
+    expect(scrubbed.exitGate.laneNote).not.toContain('2468');
+    expect(scrubbed.restrictedGates[0].label).not.toContain('7777');
+    expect(scrubbed.blockedGates[0].label).not.toContain('7777');
+    // Admin request keeps text intact
+    const adminRes = sanitizeGateGuidanceForTech(raw, { techRole: 'admin' }, completedVisit);
+    expect(adminRes).toBe(raw);
+    expect(sanitizeGateGuidanceForTech(raw, null, completedVisit)).toBe(raw);
   });
 
   test('isGateOpenAt and etClockFromVisit evaluate appointment day/window in Eastern time', () => {
