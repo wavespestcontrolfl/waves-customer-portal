@@ -5,12 +5,8 @@
  * bounded portal-era invoice sync window (`>= 2026-04-15` cutover).
  */
 
+const { addStaffWorkDays } = require('../../utils/staff-time-work-date');
 const { dateCellText } = require('./coa-seed');
-
-function addDaysToIsoDate(isoDate, days) {
-  const [y, m, d] = isoDate.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
-}
 
 function appendOrigDateMemo(memo, origDate) {
   const base = String(memo || '').trim();
@@ -22,7 +18,7 @@ function appendOrigDateMemo(memo, origDate) {
 function computeSameYearOpenDate(origDate, { closedOrLockedMonths = new Set(), maxReconciledEndDate = null } = {}) {
   const year = origDate.slice(0, 4);
   let candidate = maxReconciledEndDate && origDate <= maxReconciledEndDate
-    ? addDaysToIsoDate(maxReconciledEndDate, 1)
+    ? addStaffWorkDays(maxReconciledEndDate, 1)
     : origDate;
   if (candidate.slice(0, 4) !== year) return null;
 
@@ -210,7 +206,6 @@ async function previewReversalEntry(origEntry, reversalDate, revKey, ctx, bucket
 }
 
 module.exports = {
-  addDaysToIsoDate,
   appendOrigDateMemo,
   computeSameYearOpenDate,
   loadMaxReconciledEndDateForAccounts,
