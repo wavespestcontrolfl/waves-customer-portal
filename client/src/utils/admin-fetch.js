@@ -119,10 +119,27 @@ if (typeof subscribeApiWrites === 'function') {
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   // Capture phase runs before component/hook bubble listeners (e.g.
   // useUnreadConversations, NotificationBell) so an event-triggered refresh
-  // after a mutation through an alternative fetch wrapper never joins a stale
-  // pre-write poll.
+  // after a mutation or incoming push never joins a stale pre-event poll.
   window.addEventListener('waves:sms-unread-changed', () => { inFlightGets.clear(); }, true);
+  window.addEventListener('waves:native-notification', () => { inFlightGets.clear(); }, true);
 }
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') inFlightGets.clear();
+  }, true);
+}
+let swBound = null;
+function onServiceWorkerMessage(event) {
+  if (event?.data?.type === 'waves:push-received') inFlightGets.clear();
+}
+function ensureServiceWorkerPushListener() {
+  const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : null;
+  if (sw && sw !== swBound && typeof sw.addEventListener === 'function') {
+    sw.addEventListener('message', onServiceWorkerMessage, true);
+    swBound = sw;
+  }
+}
+ensureServiceWorkerPushListener();
 
 function clonePayload(value) {
   if (value === null || typeof value !== 'object') return value;
@@ -239,6 +256,7 @@ export async function adminFetch(path, { redirectOn401 = true, dedup = true, ...
   if (!isDedupableGet(options, dedup)) {
     return executeAdminFetch(path, { redirectOn401, ...options });
   }
+  ensureServiceWorkerPushListener();
   const token = localStorage.getItem('waves_admin_token') || '';
   const key = `${token}\0${redirectOn401 ? '1' : '0'}\0${path}`;
   let pending = inFlightGets.get(key);

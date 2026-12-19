@@ -250,6 +250,48 @@ describe("concurrent in-flight GET dedup", () => {
     await expect(freshAfterNotify).resolves.toEqual({ conversations: 0 });
   });
 
+  it("clears pending GETs when a service worker push or foreground visibility event fires", async () => {
+    localStorage.setItem("waves_admin_token", "tok-1");
+    const resolvers = [];
+    const fetchMock = vi.fn(() => new Promise((resolve) => {
+      resolvers.push(resolve);
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pendingPoll = adminFetch("/admin/communications/unread-count");
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    const afterVisible = adminFetch("/admin/communications/unread-count");
+
+    window.dispatchEvent(new Event("waves:native-notification"));
+    const afterNativePush = adminFetch("/admin/communications/unread-count");
+
+    const worker = new EventTarget();
+    const hadSw = Object.prototype.hasOwnProperty.call(navigator, "serviceWorker");
+    const prevSw = navigator.serviceWorker;
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: worker });
+    let afterSwPush;
+    try {
+      const beforeSwPush = adminFetch("/admin/communications/unread-count");
+      worker.dispatchEvent(new MessageEvent("message", { data: { type: "waves:push-received" } }));
+      afterSwPush = adminFetch("/admin/communications/unread-count");
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      resolvers[0]({ ok: true, status: 200, json: async () => ({ conversations: 0 }) });
+      resolvers[1]({ ok: true, status: 200, json: async () => ({ conversations: 1 }) });
+      resolvers[2]({ ok: true, status: 200, json: async () => ({ conversations: 2 }) });
+      resolvers[3]({ ok: true, status: 200, json: async () => ({ conversations: 3 }) });
+      await expect(beforeSwPush).resolves.toEqual({ conversations: 2 });
+      await expect(afterSwPush).resolves.toEqual({ conversations: 3 });
+    } finally {
+      if (hadSw) Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: prevSw });
+      else delete navigator.serviceWorker;
+    }
+
+    await expect(pendingPoll).resolves.toEqual({ conversations: 0 });
+    await expect(afterVisible).resolves.toEqual({ conversations: 1 });
+    await expect(afterNativePush).resolves.toEqual({ conversations: 2 });
+  });
+
   it("isolates by token, redirectOn401, signal, headers, and dedup:false", async () => {
     const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }));
     vi.stubGlobal("fetch", fetchMock);
