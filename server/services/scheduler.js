@@ -1600,6 +1600,16 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`[messenger-inbox] poll failed: ${err.message}`);
     }
+    // Fast 3-minute office rescue alerts (Phase 1, owner 2026-12-18 "go all", $0/mo):
+    // held residential calls, commercial voice commitments, and third-party quote drafts.
+    try {
+      const result = await require('./call-booking-rescue').runCallBookingRescueWatchdog();
+      if (result && !result.skipped && (result.alerted > 0 || result.closed > 0)) {
+        logger.info(`[call-booking-rescue] alerted=${result.alerted} closed=${result.closed}`);
+      }
+    } catch (err) {
+      logger.error(`[call-booking-rescue] tick failed: ${err.message}`);
+    }
   }, { timezone: 'America/New_York' });
 
   // EVERY 2 MIN — Lock Screen visit cards (GATE_VISIT_LIVE_ACTIVITY, read in the sweep): the repair pass
