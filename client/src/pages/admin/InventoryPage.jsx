@@ -1353,7 +1353,7 @@ function PriceSyncTab({ showToast }) {
         ))}
       </div>
 
-      <div className="flex gap-[6px] mb-[12px] flex-wrap">
+      <div className="flex gap-[6px] mb-[12px] md:flex-wrap u-mobile-slider">
         {[
           {
             key: "vendors",
@@ -2692,7 +2692,7 @@ export function ProductsTab({
   return (
     <div>
       {" "}
-      <div className="flex gap-[6px] mb-[12px] flex-wrap">
+      <div className="flex gap-[6px] mb-[12px] md:flex-wrap u-mobile-slider">
         {[
           {
             key: "all",
@@ -4763,7 +4763,7 @@ function RegistryTab({ showToast }) {
     return <ActionFeedback>Loading...</ActionFeedback>;
   return (
     <div>
-      <div className="flex gap-[6px] mb-[12px] flex-wrap">
+      <div className="flex gap-[6px] mb-[12px] md:flex-wrap u-mobile-slider">
         {[
           {
             key: "all",

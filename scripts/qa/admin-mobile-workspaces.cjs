@@ -41,7 +41,8 @@ async function readable(locator) {
       }).map((node) => node.textContent.trim()),
       small: text.filter((node) => parseFloat(getComputedStyle(node).fontSize) < 14).map((node) => node.textContent.trim().slice(0, 90)),
       clipped: text.filter((node) => {
-        const box = node.getBoundingClientRect();
+        const slider = node.closest('.u-mobile-slider, .phone-stop-actions');
+        const box = (slider || node).getBoundingClientRect();
         return box.left < -1 || box.right > innerWidth + 1;
       }).map((node) => node.textContent.trim().slice(0, 90)),
     };

@@ -266,7 +266,7 @@ function ArticleRowCard({ entry, selectedId, canEdit, readOnly, onSelect }) {
 function BrowseToolbar({ view, onSwitchView, onOpenCreate }) {
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Article collection">
+      <div className="flex md:flex-wrap gap-2 u-mobile-slider" role="group" aria-label="Article collection">
         {ARTICLE_VIEWS.map((item) => (
           <Button
             key={item.key}

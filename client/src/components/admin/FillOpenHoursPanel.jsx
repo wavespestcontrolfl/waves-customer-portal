@@ -148,7 +148,7 @@ export default function FillOpenHoursPanel() {
           ) : null}
           {blocks.length > 0 ? (
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Open hours fill filters">
+              <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Open hours fill filters">
                 {filterOptions.map((opt) => {
                   const active = filter === opt.key;
                   return (

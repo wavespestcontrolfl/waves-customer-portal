@@ -924,7 +924,51 @@ it('renders consistent icons across compact Next Visit buttons and uniform weigh
     expect(screen.getByRole('button', { name: 'Reschedule Pat Sample' }).querySelector('svg')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Review visit' }).querySelector('svg')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Tech En Route' }).querySelector('svg')).not.toBeNull();
+
+    // Single-row horizontal slider: Map and En route show first; remaining actions scroll horizontally.
+    const actionsRow = container.querySelector('.phone-stop-actions');
+    expect(actionsRow).not.toBeNull();
+    expect(actionsRow.querySelector('.phone-review-tools')).toBeNull();
+    const actionLabels = Array.from(actionsRow.children).map((el) => el.getAttribute('aria-label') || el.textContent.trim());
+    expect(actionLabels.slice(0, 5)).toEqual([
+      'Open 1 Test Lane in Google Maps',
+      'Tech En Route',
+      'Review visit',
+      'Message Pat Sample',
+      'Reschedule Pat Sample',
+    ]);
+    expect(actionLabels[actionLabels.length - 1]).toBe('More actions for Pat Sample');
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('puts Map and En route first in a single slider row on non-compact mobile stops too', () => {
+  const svc = {
+    ...SERVICE,
+    customerId: 'cust-1',
+    customerPhone: '941-555-0101',
+    status: 'confirmed',
+  };
+  const { container } = render(
+    <MobileDispatchList
+      mode="day"
+      date="2026-07-15"
+      services={[svc]}
+      technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
+      canAssign
+      onEdit={vi.fn()}
+      onReschedule={vi.fn()}
+      onEnRoute={vi.fn()}
+      onProtocol={vi.fn()}
+      onMessage={vi.fn()}
+      onOpenStopMenu={vi.fn()}
+    />,
+  );
+  const slider = container.querySelector('.u-mobile-slider');
+  expect(slider).not.toBeNull();
+  const children = Array.from(slider.children);
+  expect(children[0]).toHaveAttribute('aria-label', 'Open 1 Test Lane in Google Maps');
+  expect(children[1]).toHaveAttribute('aria-label', 'Tech En Route');
+  expect(children[children.length - 1]).toHaveAttribute('aria-label', 'More actions for Pat Sample');
 });

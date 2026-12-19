@@ -498,7 +498,7 @@ function ViewTabs({ showFound, tab, onChange, foundTotal }) {
   const tabs = [["neighborhoods", "Neighborhoods"], ["gates", "Entrances & exits"]];
   if (showFound) tabs.push(["found", `Found in messages (${foundTotal})`]);
   return (
-    <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Gate codes view">
+    <div className="mb-3 flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Gate codes view">
       {tabs.map(([key, label]) => (
         <Button key={key} size="sm" variant={tab === key ? "primary" : "secondary"} aria-pressed={tab === key} onClick={() => onChange(key)}>
           {label}
@@ -858,7 +858,7 @@ export default function NeighborhoodGateCodesPage() {
                 />
               </Field>
             </div>
-            <div className="flex items-center gap-2" role="group" aria-label="Filter">
+            <div className="flex items-center gap-2 u-mobile-slider" role="group" aria-label="Filter">
               <Button
                 size="sm"
                 variant={filter === "all" ? "primary" : "secondary"}
