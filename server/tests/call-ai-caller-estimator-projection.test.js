@@ -342,4 +342,40 @@ describe('PR 2/2 — Estimator context-builder AI-relay isolation & existing-cus
     expect(limitCalled).toBe(false);
     expect(regexPattern).toBe('^10([^a-z0-9]|$)');
   });
+
+  test('address conflict check distinguishes explicitly different units while still catching same unit in alternate format', async () => {
+    const makeUnitCall = (id, street2) => ({
+      id,
+      twilio_call_sid: `CA_${id}`,
+      direction: 'inbound',
+      from_phone: '+13195550194',
+      to_phone: '+19412975749',
+      created_at: '2026-12-19T10:00:00Z',
+      transcription: `Staff: Waves Pest Control.\nCaller: Hi, I'm a virtual assistant calling on behalf of Sam Sample for 100 Example Ln ${street2}.`,
+      v2_extraction_status: 'valid',
+      ai_extraction_enriched: {
+        caller: { first_name: 'Muse' },
+        secondary_contact: { first_name: 'Sam', last_name: 'Sample' },
+        property: { service_address: { street_line_1: '100 Example Ln', street_line_2: street2 } },
+      },
+      metadata: {},
+    });
+
+    db.mockImplementation((table) => {
+      if (table === 'call_log') return mockKnexBuilder(() => [makeUnitCall('call-unit-diff', 'Apt 2')]);
+      if (table === 'customers') return mockKnexBuilder(() => [{ id: 'live-apt-1', address_line1: '100 Example Ln', address_line2: 'Apt 1' }]);
+      return mockKnexBuilder(() => []);
+    });
+    const diffUnitCtx = await buildCallContext('call-unit-diff');
+    expect(diffUnitCtx.error).toBeUndefined();
+    expect(diffUnitCtx.aiCallerRelay.detected).toBe(true);
+
+    db.mockImplementation((table) => {
+      if (table === 'call_log') return mockKnexBuilder(() => [makeUnitCall('call-unit-same', 'Unit 1')]);
+      if (table === 'customers') return mockKnexBuilder(() => [{ id: 'live-apt-1', address_line1: '100 Example Ln, Apt 1', address_line2: null }]);
+      return mockKnexBuilder(() => []);
+    });
+    const sameUnitCtx = await buildCallContext('call-unit-same');
+    expect(sameUnitCtx.error).toBe('email_matches_existing_customer');
+  });
 });
