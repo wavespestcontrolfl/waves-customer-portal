@@ -729,6 +729,49 @@ describe("Finance workflow preservation", () => {
   });
 });
 
+describe("Taxes overview", () => {
+  it("shows deadlines once and links to Filings and Exports", async () => {
+    overrides.set("GET /api/admin/tax/dashboard", () =>
+      response({
+        ytdTaxCollected: 1680,
+        expenses: { total: 24860, count: 142 },
+        equipment: { bookValue: 9500, count: 8 },
+        nextDeadlines: [
+          { id: "dl-1", title: "Quarterly return", dueDate: "2099-01-15", status: "upcoming" },
+        ],
+      }),
+    );
+    overrides.set("GET /api/admin/tax/accounts-receivable", () =>
+      response({
+        summary: { total: 840, count: 6, over90: 120 },
+        invoices: [],
+      }),
+    );
+    open(TaxPage);
+    expect(await screen.findAllByText("Quarterly return")).toHaveLength(1);
+    expect(screen.getByText("$120.00 over 90 days")).toBeInTheDocument();
+
+    expect(screen.queryByRole("combobox", { name: /section/i })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Filings" }));
+    expect(await screen.findByText("Synthetic filing")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Export tax package" }));
+    expect(screen.getByRole("button", { name: "Exports" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("opens A/R tab from the Customer invoices summary tile", async () => {
+    overrides.set("GET /api/admin/tax/accounts-receivable", () =>
+      response({
+        summary: { total: 840, count: 6, over90: 0 },
+        invoices: [],
+      }),
+    );
+    open(TaxPage);
+    fireEvent.click(await screen.findByRole("button", { name: /Customer invoices/ }));
+    expect(screen.getByRole("button", { name: "A/R" })).toHaveAttribute("aria-current", "page");
+  });
+});
+
 describe("Banking: Cash today card", () => {
   const cashToday = {
     fetched_at: "2026-11-05T15:00:00.000Z",

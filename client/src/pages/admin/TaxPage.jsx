@@ -23,6 +23,7 @@ import {
   Bot,
   CalendarDays,
   Calculator,
+  ChevronRight,
   DollarSign,
   Download,
   FileSpreadsheet,
@@ -38,7 +39,12 @@ import {
   Truck,
 } from "lucide-react";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import {
+  MoneyHeader,
+  MoneySectionCard,
+  MoneySectionNav,
+  MoneySummaryGrid,
+} from "../../components/admin/MoneyLayout";
 import LedgerInboxTab from "./tax/LedgerInboxTab";
 import SharedBillsPanel from "./tax/SharedBillsPanel";
 import ReturnTab from "./tax/ReturnTab";
@@ -6840,7 +6846,6 @@ export function BankImportTab() {
   );
 }
 export default function TaxPage() {
-  const isMobile = useIsMobile(640);
   // a bank's OAuth redirect lands here (PLAID_REDIRECT_URI) — open Bank
   // Import so its feeds panel can finish the Plaid Link session
   const [activeTab, setActiveTab] = useState(() =>
@@ -6893,12 +6898,20 @@ export default function TaxPage() {
   return (
     <UiSurface
       density="comfortable"
-      className="ui-workspace mx-auto max-w-[1300px] text-ui-body text-zinc-900"
+      className="money-page ui-workspace mx-auto max-w-[1300px] text-ui-body"
     >
-      {" "}
-      <AdminCommandHeader hideSectionPicker
+      <MoneyHeader
         title="Taxes"
         icon={Receipt}
+        right={
+          <Button variant="secondary" onClick={() => setActiveTab("exports")}>
+            <Download size={16} strokeWidth={1.9} aria-hidden="true" />
+            Export tax package
+          </Button>
+        }
+      />
+      <MoneySectionNav
+        label="Taxes section"
         sections={tabGroups.map((g) =>
           g.tabs.includes("advisor") && d?.pendingAlerts?.high
             ? {
@@ -6913,11 +6926,10 @@ export default function TaxPage() {
               },
         )}
         activeKey={activeGroup.key}
-        onSectionChange={(key) => {
+        onChange={(key) => {
           const g = tabGroups.find((x) => x.key === key);
           if (g) setActiveTab(g.tabs[0]);
         }}
-        navGridClassName="grid-cols-2 md:grid-cols-4 xl:grid-cols-7"
         secondarySections={
           activeGroup.tabs.length > 1
             ? activeGroup.tabs.map((key) => TAX_LEAF_BY_KEY[key])
@@ -6926,7 +6938,6 @@ export default function TaxPage() {
         secondaryActiveKey={activeTab}
         onSecondaryChange={setActiveTab}
         secondaryAriaLabel="Tax sub-section"
-        variant="workspace"
       />
       {!d && activeTab === "overview" && (
         <div
@@ -6967,405 +6978,160 @@ export default function TaxPage() {
           Could not load the receivables summary.
         </ActionFeedback>
       )}
-      {/* Dashboard stats */}
       {d && activeTab === "overview" && (
-        <>
-          {" "}
-          <div
-            style={{
-              display: "flex",
-              gap: 10,
-              marginBottom: 14,
-              flexWrap: "wrap",
-            }}
+        <div className="money-tax-overview">
+          <MoneySectionCard
+            title="Upcoming deadlines"
+            className="money-tax-deadlines"
+            right={
+              <button type="button" className="money-link-btn u-focus-ring" onClick={() => setActiveTab("filings")}>
+                <span>Filings</span>
+                <ChevronRight size={15} strokeWidth={1.9} aria-hidden="true" />
+              </button>
+            }
           >
-            {" "}
-            <StatCard
-              label="Tax Collected YTD"
-              value={fmtM(d.ytdTaxCollected)}
-              color={d.ytdTaxCollected != null ? "#18181B" : "#71717A"}
-              sub={d.ytdTaxCollected == null ? "Not recorded" : undefined}
-            />{" "}
-            <StatCard
-              label="Expenses YTD"
-              value={fmtM(d.expenses?.total)}
-              color={"#52525B"}
-              sub={`${d.expenses?.count || 0} records`}
-            />{" "}
-            <StatCard
-              label="Equipment Book Value"
-              value={fmtM(d.equipment?.bookValue)}
-              color={"#18181B"}
-              sub={`${d.equipment?.count || 0} assets`}
-            />{" "}
-            <StatCard
-              label="Next Deadline"
-              value={
-                d.nextDeadlines?.[0]
-                  ? daysUntil(d.nextDeadlines[0].dueDate) < 0
-                    ? `${Math.abs(daysUntil(d.nextDeadlines[0].dueDate))}d OVERDUE`
-                    : `${daysUntil(d.nextDeadlines[0].dueDate)}d`
-                  : "—"
-              }
-              color={
-                d.nextDeadlines?.[0] &&
-                daysUntil(d.nextDeadlines[0].dueDate) <= 14
-                  ? "#C8312F"
-                  : "#18181B"
-              }
-              sub={d.nextDeadlines?.[0]?.title?.substring(0, 40)}
-            />{" "}
-          </div>
-          {/* Latest advisor */}
-          {d.latestReport && (
-            <Button
-              style={{
-                padding: "14px 18px",
-                marginBottom: 14,
-                cursor: "pointer",
-              }}
-              onClick={() => setActiveTab("advisor")}
-              variant="secondary"
-              className="!block h-auto w-full text-left whitespace-normal"
-              type="button"
-            >
-              {" "}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  marginBottom: 6,
-                }}
-              >
-                {" "}
-                <span
-                  style={{
-                    fontSize: 14,
-                    color: "#18181B",
-                    fontWeight: 500,
-                  }}
-                >
-                  AI Tax Advisor
-                </span>{" "}
-                <span className="u-nums"
-                  style={{
-                    fontSize: 16,
-                    fontWeight: 500,
-                    color:
-                      {
-                        A: "#18181B",
-                        B: "#18181B",
-                        C: "#52525B",
-                      }[d.latestReport.grade] || "#71717A",
-                  }}
-                >
-                  {d.latestReport.grade}
-                </span>{" "}
-                <span
-                  style={{
-                    fontSize: 14,
-                    color: "#71717A",
-                  }}
-                >
-                  {fmtD(d.latestReport.date)}
-                </span>{" "}
-              </div>{" "}
-              <div
-                style={{
-                  fontSize: 14,
-                  color: "#27272A",
-                  lineHeight: 1.5,
-                }}
-              >
-                {d.latestReport.summary?.substring(0, 200)}
-                {d.latestReport.summary?.length > 200 ? "..." : ""}
-              </div>{" "}
-            </Button>
-          )}
-          {/* Upcoming deadlines */}
-          {d.nextDeadlines?.length > 0 && (
-            <div
-              style={{
-                marginBottom: 14,
-              }}
-            >
-              {" "}
-              <div
-                style={{
-                  fontSize: 14,
-                  fontWeight: 500,
-                  color: "#09090B",
-                  marginBottom: 8,
-                }}
-              >
-                Upcoming Deadlines
-              </div>
-              {d.nextDeadlines.map((dl) => {
+            {d.nextDeadlines?.length > 0 ? (
+              d.nextDeadlines.map((dl) => {
                 const days = daysUntil(dl.dueDate);
                 return (
-                  <Card
-                    key={dl.id}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 10,
-                      padding: "8px 12px",
-                      marginBottom: 3,
-                    }}
-                  >
-                    {" "}
-                    <Badge
-                      tone={
-                        STATUS_COLORS[dl.status] === "#C8312F"
-                          ? "alert"
-                          : "neutral"
-                      }
-                    >
-                      {dl.status}
-                    </Badge>{" "}
-                    <span
-                      style={{
-                        fontSize: 14,
-                        color: "#09090B",
-                        flex: 1,
-                      }}
-                    >
-                      {dl.title}
-                    </span>{" "}
-                    <span
-                      style={{
-                        fontSize: 14,
-                        color: "#71717A",
-                      }}
-                    >
-                      {fmtD(dl.dueDate)}
-                    </span>{" "}
-                    <span className="u-nums"
-                      style={{
-                        fontSize: 14,
-                        fontWeight: 500,
-                        color:
-                          days <= 7
-                            ? "#C8312F"
-                            : days <= 30
-                              ? "#52525B"
-                              : "#71717A",
-                      }}
-                    >
-                      {days}d
-                    </span>{" "}
-                  </Card>
-                );
-              })}
-            </div>
-          )}
-          {/* Quick P&L + A/R + Tax Package row */}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr 1fr",
-              gap: 10,
-              marginBottom: 14,
-            }}
-          >
-            {/* Quick P&L */}
-            <Button
-              onClick={() => setActiveTab("pnl")}
-              style={{
-                padding: "14px 18px",
-                cursor: "pointer",
-              }}
-              variant="secondary"
-              className="!block h-auto w-full text-left whitespace-normal"
-              type="button"
-            >
-              {" "}
-              <div
-                style={{
-                  fontSize: 14,
-                  color: "#71717A",
-                  marginBottom: 8,
-                }}
-              >
-                Quick P&L (MTD)
-              </div>
-              {quickPnl ? (
-                <div
-                  style={{
-                    fontSize: 14,
-                  }}
-                >
-                  {[
-                    ["Revenue", quickPnl.revenue?.total, "#27272A"],
-                    ["COGS", quickPnl.cogs?.total, "#27272A"],
-                    [
-                      "Gross Profit",
-                      quickPnl.grossProfit,
-                      quickPnl.grossProfit >= 0 ? "#18181B" : "#C8312F",
-                    ],
-                    ["OpEx", quickPnl.operatingExpenses?.total, "#27272A"],
-                    [
-                      "Net Income",
-                      quickPnl.netIncome,
-                      quickPnl.netIncome >= 0 ? "#18181B" : "#C8312F",
-                    ],
-                  ].map(([label, val, color]) => (
-                    <div
-                      key={label}
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        padding: "2px 0",
-                      }}
-                    >
-                      {" "}
-                      <span
-                        style={{
-                          color: "#71717A",
-                        }}
-                      >
-                        {label}
-                      </span>{" "}
-                      <span className="u-nums"
-                        style={{
-                          color,
-                          fontWeight: label === "Net Income" ? 700 : 400,
-                        }}
-                      >
-                        {fmtM(val)}
-                      </span>{" "}
+                  <div key={dl.id} className="money-row">
+                    <div className="money-row-main">
+                      <div className="money-payer-head">
+                        <span className="money-row-label">{dl.title}</span>
+                        {dl.status && dl.status !== "upcoming" && (
+                          <Badge tone={STATUS_COLORS[dl.status] === "#C8312F" ? "alert" : "neutral"}>
+                            {dl.status}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="money-subline u-nums">{fmtD(dl.dueDate)}</div>
                     </div>
-                  ))}
-                </div>
-              ) : (
-                <div
-                  style={{
-                    color: "#71717A",
-                    fontSize: 14,
-                  }}
-                >
-                  No data yet
-                </div>
-              )}
-            </Button>
-            {/* Outstanding A/R */}
-            <Button
-              onClick={() => setActiveTab("ar")}
-              style={{
-                padding: "14px 18px",
-                cursor: "pointer",
-              }}
-              variant="secondary"
-              className="!block h-auto w-full text-left whitespace-normal"
-              type="button"
-            >
-              {" "}
-              <div
-                style={{
-                  fontSize: 14,
-                  color: "#71717A",
-                  marginBottom: 8,
-                }}
-              >
-                Outstanding A/R
-              </div>
-              {arSummary ? (
-                <>
-                  {" "}
-                  <div className="u-nums"
-                    style={{
-                      fontSize: 22,
-                      fontWeight: 500,
-                      color: arSummary.total > 500 ? "#C8312F" : "#09090B",
-                      marginBottom: 4,
-                    }}
-                  >
-                    {fmtM(arSummary.total)}
-                  </div>{" "}
-                  <div
-                    style={{
-                      fontSize: 14,
-                      color: "#71717A",
-                    }}
-                  >
-                    {arSummary.count} unpaid invoice
-                    {arSummary.count !== 1 ? "s" : ""}
+                    {days < 0 ? (
+                      <span className="money-pill-overdue text-alert-fg u-nums">
+                        {Math.abs(days)}d overdue
+                      </span>
+                    ) : days === 0 ? (
+                      <span className="money-pill-soon u-nums">Due today</span>
+                    ) : days <= 14 ? (
+                      <span className="money-pill-soon u-nums">
+                        In {days} day{days === 1 ? "" : "s"}
+                      </span>
+                    ) : (
+                      <strong className="money-row-value">In {days} days</strong>
+                    )}
                   </div>
-                  {arSummary.over90 > 0 && (
-                    <div
-                      style={{
-                        fontSize: 14,
-                        color: "#C8312F",
-                        marginTop: 4,
-                      }}
-                    >
+                );
+              })
+            ) : (
+              <div className="money-row">
+                <span className="money-subline">No upcoming deadlines</span>
+              </div>
+            )}
+          </MoneySectionCard>
+
+          <MoneySummaryGrid
+            items={[
+              {
+                key: "tax",
+                label: "Tax collected",
+                value: fmtM(d.ytdTaxCollected),
+                sub: d.ytdTaxCollected == null ? "Not recorded" : "Year to date",
+              },
+              {
+                key: "expenses",
+                label: "Expenses",
+                value: fmtM(d.expenses?.total),
+                sub: `${d.expenses?.count || 0} this year`,
+              },
+              {
+                key: "equipment",
+                label: "Equipment",
+                value: fmtM(d.equipment?.bookValue),
+                sub: `${d.equipment?.count || 0} asset${(d.equipment?.count || 0) === 1 ? "" : "s"} · book value`,
+              },
+              {
+                key: "ar",
+                label: "Customer invoices",
+                value: arSummary ? fmtM(arSummary.total) : "—",
+                alert: Boolean(arSummary && arSummary.total > 500),
+                sub: arSummary
+                  ? `${arSummary.count} unpaid ›`
+                  : arRead.error
+                    ? "Unavailable"
+                    : arRead.loading
+                      ? "Loading…"
+                      : "Not loaded",
+                accentSub: Boolean(arSummary),
+                extra:
+                  arSummary?.over90 > 0 ? (
+                    <div className="money-stat-sub text-alert-fg mt-1">
                       {fmtM(arSummary.over90)} over 90 days
                     </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  {/* Not-yet-loaded / failed ≠ zero owed — never a green $0. */}
-                  <div className="u-nums"
-                    style={{
-                      fontSize: 22,
-                      fontWeight: 500,
-                      color: "#71717A",
-                    }}
-                  >
-                    —
-                  </div>
+                  ) : null,
+                onClick: () => setActiveTab("ar"),
+              },
+            ]}
+          />
+
+          <MoneySectionCard
+            title="Profit & loss"
+            className="money-tax-pnl"
+            right={
+              <button type="button" className="money-link-btn u-focus-ring" onClick={() => setActiveTab("pnl")}>
+                <span>This month</span>
+                <ChevronRight size={15} strokeWidth={1.9} aria-hidden="true" />
+              </button>
+            }
+          >
+            {quickPnl ? (
+              <>
+                {[
+                  ["Revenue", quickPnl.revenue?.total, false, false],
+                  ["Cost of goods sold", quickPnl.cogs?.total, false, false],
+                  ["Gross profit", quickPnl.grossProfit, quickPnl.grossProfit < 0, false],
+                  ["Operating expenses", quickPnl.operatingExpenses?.total, false, false],
+                  ["Net income", quickPnl.netIncome, quickPnl.netIncome < 0, true],
+                ].map(([label, val, alert, isTotal]) => (
                   <div
-                    style={{
-                      fontSize: 14,
-                      color: "#71717A",
-                    }}
+                    key={label}
+                    className={isTotal ? "money-row money-row-total" : "money-row"}
                   >
-                    Not loaded
+                    <span className={isTotal ? "money-row-label" : "money-subline"}>
+                      {label}
+                    </span>
+                    <strong className={alert ? "money-row-value text-alert-fg" : "money-row-value"}>
+                      {fmtM(val)}
+                    </strong>
                   </div>
-                </>
-              )}
-            </Button>
-            {/* Download Tax Package */}
-            <Card
-              style={{
-                padding: "14px 18px",
-                display: "flex",
-                flexDirection: "column",
-                justifyContent: "center",
-                alignItems: "center",
-                gap: 8,
-              }}
+                ))}
+              </>
+            ) : (
+              <div className="money-row">
+                <span className="money-subline">
+                  {quickPnlRead.loading ? "Loading…" : "No data yet"}
+                </span>
+              </div>
+            )}
+          </MoneySectionCard>
+
+          {d.latestReport && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("advisor")}
+              className="money-advisor-card u-focus-ring"
             >
-              {" "}
-              <div
-                style={{
-                  fontSize: 14,
-                  color: "#71717A",
-                }}
-              >
-                CPA Tax Package
-              </div>{" "}
-              <Button
-                onClick={() => setActiveTab("exports")}
-                type="button"
-                variant="primary"
-                className="min-w-11"
-              >
-                Download Tax Package
-              </Button>{" "}
-              <div
-                style={{
-                  fontSize: 14,
-                  color: "#71717A",
-                }}
-              >
-                ZIP with all CSVs + README
-              </div>{" "}
-            </Card>{" "}
-          </div>{" "}
-        </>
+              <div className="flex items-center gap-2.5 mb-1.5 flex-wrap">
+                <span className="money-row-label">AI Tax Advisor</span>
+                <strong className="money-row-value">{d.latestReport.grade}</strong>
+                <span className="money-subline">{fmtD(d.latestReport.date)}</span>
+              </div>
+              <div className="money-subline">
+                {d.latestReport.summary?.substring(0, 200)}
+                {d.latestReport.summary?.length > 200 ? "..." : ""}
+              </div>
+            </button>
+          )}
+        </div>
       )}
       {activeTab === "rates" && <TaxRatesTab />}
       {activeTab === "rates" && bankImportOn && <SharedBillsPanel />}

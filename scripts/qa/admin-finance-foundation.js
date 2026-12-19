@@ -105,20 +105,17 @@ const bankRow = {
 };
 function fixtures(state) {
   return new Map([
-    [
-      "GET /api/admin/auth/me",
-      () => ({
-        id: "fixture-admin",
-        name: "Fixture operator",
-        role: state.role || "admin",
-      }),
-    ],
+    ["GET /api/admin/auth/me", () => ({ id: "fixture-admin", name: "Fixture operator", role: state.role || "admin" })],
+    ["GET /api/admin/tax/shared-bills", () => ({ bills: [] })],
+    [`GET /api/admin/tax/home-office/${new Date().getFullYear()}`, () => ({ row: null })],
+    ["GET /api/admin/tax/bank-import/plaid/status", () => ({ configured: false, items: [], existingLabels: [] })],
     ["GET /api/admin/feature-flags", () => ({ flags: {} })],
     ["GET /api/admin/notifications/unread-count", () => ({ count: 0 })],
     [
       "GET /api/admin/communications/unread-count",
       () => ({ count: 0, conversations: 0 }),
     ],
+    ["GET /api/tech/dictation/availability", () => ({ available: false })],
     ["POST /api/admin/usage/track", () => ({ ok: true })],
     ["POST /api/client-errors", () => ({ ok: true })],
     [
@@ -559,7 +556,7 @@ async function geometry(page, state, surface) {
     if (!root) throw Error("Surface missing");
     const visible = (n) =>
       n.getClientRects().length > 0 && !n.closest("[hidden],[inert]");
-    const inScrollable = (n) => !!n.closest(".ui-table,.ui-workspace-nav");
+    const inScrollable = (n) => !!n.closest(".ui-table,.ui-workspace-nav,.money-nav,.money-subnav");
     const controls = [
       ...root.querySelectorAll(
         'button,input:not([type="checkbox"]):not([type="file"]),select,textarea,a',
@@ -615,7 +612,7 @@ async function geometry(page, state, surface) {
     assert.ok(numeric.numerals.includes("tabular-nums"), `${surface}: numeric alignment ${numeric.numerals}`);
   }
   assert.deepEqual(data.smallText, [], `${surface}: small text`);
-  assert.equal(data.title, 22, `${surface}: title`);
+  assert.equal(data.title, page.viewportSize().width < 768 ? 18 : 22, `${surface}: title`);
   for (const c of data.controls) {
     assert.ok(c.height >= 43.5, `${surface}: height ${JSON.stringify(c)}`);
     assert.ok(c.font >= 14, `${surface}: font ${JSON.stringify(c)}`);
@@ -658,13 +655,18 @@ async function bankSection(page, name) {
   await page.waitForTimeout(100);
 }
 async function taxSection(page, group, leaf) {
+  assert.equal(
+    await page.getByRole("combobox", { name: /section/i }).count(),
+    0,
+    "No section combobox on Taxes",
+  );
   await page
     .getByRole("navigation", { name: "Taxes section", exact: true })
     .getByRole("button", { name: group, exact: true })
     .click();
   if (leaf)
     await page
-      .locator("main")
+      .getByRole("navigation", { name: "Tax sub-section", exact: true })
       .getByRole("button", { name: leaf, exact: true })
       .click();
   await page.waitForTimeout(150);
@@ -745,7 +747,7 @@ async function views(page, server, state, report, device) {
     );
   }
   await page.goto(`${server.baseUrl}/admin/tax`);
-  await page.getByText("Tax Collected YTD", { exact: true }).waitFor();
+  await page.getByText("Tax collected", { exact: true }).waitFor();
   await waitForFonts(page);
   for (const [group, leaf, key] of [
     ["Overview", null, "overview"],
@@ -888,11 +890,11 @@ async function workflows(page, server, state, report, device) {
       ),
   );
   await page.goto(`${server.baseUrl}/admin/tax`);
-  await page.getByText("Tax Collected YTD", { exact: true }).waitFor();
+  await page.getByText("Tax collected", { exact: true }).waitFor();
   await page.goBack();
-  await page.getByRole("heading", { name: "Banking", exact: true }).waitFor();
+  await page.getByRole("navigation", { name: "Banking section", exact: true }).waitFor();
   await page.goForward();
-  await page.getByText("Tax Collected YTD", { exact: true }).waitFor();
+  await page.getByText("Tax collected", { exact: true }).waitFor();
   for (const [group, label, key, fields] of [
     [
       "Expenses",
