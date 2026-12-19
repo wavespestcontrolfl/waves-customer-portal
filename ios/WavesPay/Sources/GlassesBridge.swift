@@ -104,6 +104,12 @@ final class SilentVideoClipWriter: @unchecked Sendable {
             : 0
         return (outputURL, ms)
     }
+
+    func cancelAndCleanup() {
+        finished = true
+        writer.cancelWriting()
+        try? FileManager.default.removeItem(at: outputURL)
+    }
 }
 
 private final class ClipWriterBox: @unchecked Sendable {
@@ -323,7 +329,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             try? FileManager.default.removeItem(at: url)
         }
         recorder = nil; isRecordingVoice = false; isPreparingVoice = false; voiceStartAt = nil
-        capturePhase = .idle; pendingClipCompletion = nil; _ = clipWriterBox.take()
+        capturePhase = .idle; pendingClipCompletion = nil; clipWriterBox.take()?.cancelAndCleanup()
         stopCameraSession()
         stopSpeedTracking()
     }
