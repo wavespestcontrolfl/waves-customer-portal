@@ -5,7 +5,7 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { UUID_RE } = require('./task-context');
-const { changedSizingFields, unconfirmedFieldsRaw } = require('../irrigation-schedule-confirmation');
+const { changedSizingFields, unconfirmedFieldsRaw, parseConfirmedFields } = require('../irrigation-schedule-confirmation');
 const PropertyPrefsStore = require('../property-preferences-store');
 
 // Matches services/property-preferences-schema.js canonical vocabularies.
@@ -18,6 +18,7 @@ const ZONE_TOKEN_Y = /Zone\s+(\d{1,2})(?:\s*\(([^()]{1,60})\))?\s*:\s*(\d{1,3})\
 const ZONE_SEP_Y = /,\s*/y;
 const ZONE_TAIL_Y = /\.\s+/y;
 const FREE_TEXT_ZONE_RE = /\bzones?\s*\d/i;
+const SCHEDULE_ESTABLISHED_TOKEN = 'irrigation_schedule_established';
 
 const LAWN_IRRIGATION_WRITE_TOOLS = [{
   name: 'update_customer_irrigation',
@@ -181,9 +182,16 @@ function checkZoneCountVsSaved(input, existing, existingEntries) {
   return null;
 }
 
+function hasStaleMovedSchedule(saved, existing) {
+  if (!saved || !saved.irrigation_home_changed_at) return false;
+  const ok = new Set(parseConfirmedFields(saved.irrigation_confirmed_fields));
+  return !ok.has(SCHEDULE_ESTABLISHED_TOKEN) && !ok.has('irrigation_run_minutes')
+    && Boolean(saved.irrigation_run_minutes != null || saved.irrigation_zones != null || existing.map.size > 0 || existing.ambiguous);
+}
+
 function checkMovedHomeSchedule(input, own, existing, existingEntries) {
   const hasSavedZones = existingEntries.length > 0 || existing.ambiguous;
-  if (!own || !own.irrigation_home_changed_at || !hasSavedZones || input.replace_zones === true) return null;
+  if (!hasSavedZones || !hasStaleMovedSchedule(own, existing) || input.replace_zones === true) return null;
   const touchesSchedule = input.run_minutes != null || input.zones != null || input.schedule_notes !== undefined;
   return touchesSchedule ? 'Home address changed since the old schedule was saved. Pass replace_zones: true with the new home schedule.' : null;
 }
@@ -199,6 +207,9 @@ function applyStandaloneNotes(input, existing, existingEntries, updates, parts) 
   const combined = [keepZones, noteRes.text].filter(Boolean).join('. ');
   if (combined.length > 500) return 'Combined irrigation schedule notes exceed 500 characters. Shorten the notes or pass replace_zones: true.';
   if (combined) { updates.irrigation_schedule_notes = combined; parts.push(`Notes: ${combined}`); }
+  else if (input.replace_zones === true && (existingEntries.length > 0 || existing.ambiguous)) {
+    updates.irrigation_schedule_notes = null; parts.push('Cleared saved zone notes');
+  }
   return null;
 }
 
@@ -214,7 +225,7 @@ function applyNotesAndUniformCheck(input, current, own, updates, parts) {
 }
 
 function validatePartialZonePreconditions(input, saved, existing) {
-  if (saved.irrigation_home_changed_at) {
+  if (hasStaleMovedSchedule(saved, existing)) {
     return 'Home address changed since the old schedule was saved. Pass replace_zones: true with the new home zone schedule.';
   }
   if (existing.ambiguous) {
@@ -419,7 +430,12 @@ async function buildIrrigationPlan(input) {
   };
 }
 
-async function persistIrrigationRow(trx, customerId, target, built, actionContext) {
+const confirmedFieldsUpdateExpr = (trx, toRemove, markEstablished) => (!markEstablished ? unconfirmedFieldsRaw(trx, toRemove) : trx.raw(
+  "(SELECT COALESCE(jsonb_agg(DISTINCT v), '[]'::jsonb) FROM jsonb_array_elements_text(COALESCE(irrigation_confirmed_fields, '[]'::jsonb) || ?::jsonb) AS t(v) WHERE v <> ALL(?::text[]))",
+  [JSON.stringify([SCHEDULE_ESTABLISHED_TOKEN]), toRemove],
+));
+
+async function persistIrrigationRow(trx, customerId, target, built, actionContext, replaceZones) {
   const primaryRow = await trx('property_preferences').where({ customer_id: customerId }).first();
   if (target.isSecondary) {
     await PropertyPrefsStore.writeSecondaryPreferences(trx, customerId, target.propertyId, built.updates, {
@@ -428,8 +444,9 @@ async function persistIrrigationRow(trx, customerId, target, built, actionContex
     return;
   }
   const row = { ...built.updates };
-  const unconfirm = primaryRow ? unconfirmedFieldsRaw(trx, changedSizingFields(primaryRow, row)) : null;
-  if (unconfirm) row.irrigation_confirmed_fields = unconfirm;
+  const markEstablished = Boolean(primaryRow && primaryRow.irrigation_home_changed_at && replaceZones === true);
+  const confirmedExpr = primaryRow ? confirmedFieldsUpdateExpr(trx, changedSizingFields(primaryRow, row), markEstablished) : null;
+  if (confirmedExpr) row.irrigation_confirmed_fields = confirmedExpr;
   const now = trx.raw('clock_timestamp()');
   if (primaryRow) await trx('property_preferences').where({ customer_id: customerId }).update({ ...row, updated_at: now });
   else await trx('property_preferences').insert({ customer_id: customerId, ...row, updated_at: now });
@@ -455,7 +472,7 @@ async function commitIrrigationPlan(input, actionContext) {
     if (JSON.stringify(pinned) !== JSON.stringify(liveVersion)) {
       return { failed: true, code: 'preview_changed', preview_changed: true, error: 'Irrigation settings or home changed after the card was shown, so nothing was saved. Ask again for a fresh confirmation card.' };
     }
-    await persistIrrigationRow(trx, customerId, target, built, actionContext);
+    await persistIrrigationRow(trx, customerId, target, built, actionContext, input.replace_zones);
     return {
       success: true, customer_id: customerId, property_id: target.propertyId, property_display: target.propertyDisplay,
       customer_name: [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || customerId,

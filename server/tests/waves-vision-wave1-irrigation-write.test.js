@@ -483,5 +483,54 @@ describe('update_customer_irrigation (Waves Vision Wave 1)', () => {
     expect(uniformReplace.would_update.irrigation_zones).toBe(1);
     expect(uniformReplace.would_update.irrigation_run_minutes).toBe(15);
     expect(uniformReplace.would_update.irrigation_schedule_notes).toBe('Skip when windy');
+
+    // Empty schedule_notes with replace_zones: true clears saved per-zone notes to null instead of skipping.
+    const emptyClear = await executeLawnIrrigationWriteTool('update_customer_irrigation', {
+      customer_id: CUST_ID,
+      zones: 1,
+      replace_zones: true,
+      schedule_notes: '',
+    }, { isAdmin: true });
+    expect(emptyClear.preview).toBe(true);
+    expect(emptyClear.would_update.irrigation_zones).toBe(1);
+    expect(emptyClear.would_update.irrigation_schedule_notes).toBeNull();
+  });
+
+  test('allows subsequent partial zone edits after establishing a moved home schedule via replace_zones: true', async () => {
+    mockState.property_preferences.push({
+      customer_id: CUST_ID,
+      irrigation_system: true,
+      irrigation_zones: 4,
+      irrigation_run_minutes: 15,
+      irrigation_home_changed_at: '2026-12-01T12:00:00.000Z',
+      irrigation_confirmed_fields: JSON.stringify([]),
+    });
+
+    const fullPreview = await executeLawnIrrigationWriteTool('update_customer_irrigation', {
+      customer_id: CUST_ID,
+      zone_minutes: [{ zone: 1, minutes: 18 }, { zone: 2, minutes: 12 }],
+      replace_zones: true,
+    }, { isAdmin: true });
+    expect(fullPreview.preview).toBe(true);
+
+    const committed = await executeLawnIrrigationWriteTool('update_customer_irrigation', {
+      customer_id: CUST_ID,
+      zone_minutes: [{ zone: 1, minutes: 18 }, { zone: 2, minutes: 12 }],
+      replace_zones: true,
+      confirmed: true,
+      _verified_irrigation_version: fullPreview._version,
+    }, { isAdmin: true });
+    expect(committed.success).toBe(true);
+    // Commit marks irrigation_schedule_established without forging customer sizing confirmation.
+    expect(mockState.property_preferences[0].irrigation_confirmed_fields.bindings[0]).toBe('["irrigation_schedule_established"]');
+
+    // Simulate Postgres storing the resulting JSONB array, then run a partial Zone 1 edit without replace_zones.
+    mockState.property_preferences[0].irrigation_confirmed_fields = JSON.stringify(['irrigation_schedule_established']);
+    const followUp = await executeLawnIrrigationWriteTool('update_customer_irrigation', {
+      customer_id: CUST_ID,
+      zone_minutes: [{ zone: 1, minutes: 22 }],
+    }, { isAdmin: true });
+    expect(followUp.preview).toBe(true);
+    expect(followUp.would_update.irrigation_schedule_notes).toBe('Zone 1: 22 min, Zone 2: 12 min');
   });
 });
