@@ -980,6 +980,21 @@ describe("CustomerGeocodeReviewPanel", () => {
     await waitFor(() => expect(onDraftActiveChange).toHaveBeenLastCalledWith(false));
   });
 
+  it("says what was wrong when the server refuses the address, and keeps the entries", async () => {
+    vi.stubGlobal("fetch", vi.fn((url, options = {}) => (options.method === "POST"
+      ? response({ error: "Pin is outside Florida" }, 400)
+      : response({ enabled: true, records: [record()], total: 1 }))));
+    render(<CustomerGeocodeReviewPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: /Address review queue/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Review location" }));
+    fireEvent.change(screen.getByLabelText("Evidence"), { target: { value: "Confirmed by phone." } });
+    fireEvent.click(screen.getByLabelText("I confirmed this is the primary service location"));
+    fireEvent.click(screen.getByRole("button", { name: "Verify pin" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Pin is outside Florida$/);
+    expect(screen.getByLabelText("Evidence")).toHaveValue("Confirmed by phone.");
+  });
+
   it("reloads the authoritative record and softens the wording after a non-409, non-404 resolve failure", async () => {
     const original = record();
     const latest = record({
