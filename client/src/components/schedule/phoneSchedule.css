@@ -73,6 +73,7 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
   color: var(--waves-gold-ink);
   border-color: var(--waves-gold-border);
 }
+.phone-stop-actions a:hover { background: var(--waves-gold-hover); }
 .phone-stop-actions a:active { background: var(--waves-gold-active); }
 .phone-stop-actions button { border-color: var(--border-strong); color: var(--waves-ocean); }
 @media (max-width: 359px) {
