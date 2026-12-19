@@ -25,6 +25,9 @@ describe('isCountCorrection — production fixtures', () => {
     ['admin_manual_adjustment', 'Count correction', {}],
     // An absolute on-hand number typed on the Inventory page.
     ['admin_inline_stock_edit', 'Inline product stock edit', {}],
+    // The Inventory form saves a numeric total even when the reason is blank.
+    ['admin_manual_adjustment', null, { setTotal: 12.5 }],
+    ['admin_manual_adjustment', 'Empty shelf', { setTotal: 0 }],
     // Intelligence Bar set_total = what is physically on the shelf, even with no reason typed.
     ['intelligence_bar_adjust_stock', null, { setTotal: 12 }],
     ['intelligence_bar_adjust_stock', 'Moved to the van', { setTotal: 0 }],
@@ -48,6 +51,10 @@ describe('isCountCorrection — production fixtures', () => {
 
   test.each(NOT_COUNTS)('not a count: %s | %s', (source, reason, extra) => {
     expect(isCountCorrection(correction(source, reason, extra))).toBe(false);
+  });
+
+  test.each([null, '', 'lots', false, true, -1])('a manual adjustment with setTotal %p alone is not a count', (setTotal) => {
+    expect(isCountCorrection(correction('admin_manual_adjustment', null, { setTotal }))).toBe(false);
   });
 
   test('the excluded sources win over countedAt and a "count" reason', () => {
