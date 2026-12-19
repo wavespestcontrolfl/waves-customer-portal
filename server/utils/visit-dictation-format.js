@@ -1,12 +1,10 @@
 /**
  * Pure ($0, 0ms) deterministic post-processing for Fast Complete visit-note dictation.
  *
- * Brings visit-note clips up to parity with general staff dictation formatting
- * (fractions, decimal percentages, gate codes, clock times, spoken breaks,
- * verified customer-name respelling, spoken-money warnings, tap-to-fix chips)
- * without adding any paid LLM cleanup or live-streaming call.
+ * Adds verified customer-name respelling, spoken-money warnings, and tap-to-fix
+ * suggestions without altering spoken pesticide doses, mixing rates, gate codes,
+ * or field observations (which fast-complete-voice-fill parses natively).
  */
-const { formatDictationDeterministic } = require('./dictation-format');
 const { respellRecordName } = require('./name-spelling');
 const { normalizeSpokenMoney } = require('./spoken-money');
 const { buildDictationSuggestions } = require('./dictation-suggestions');
@@ -33,8 +31,7 @@ function formatVisitNoteTranscript(heardText, { recordName = null } = {}) {
   const heard = String(heardText || '').trim();
   if (!heard) return { payload: { text: '' }, cleaned: false, nameFixes: 0, moneyCount: 0, suggestionCount: 0 };
 
-  const { text: formatted } = formatDictationDeterministic(heard, { channel: 'tech_note' });
-  const { text: respelled, fixes } = respellRecordName(formatted, recordName || {});
+  const { text: respelled, fixes } = respellRecordName(heard, recordName || {});
   const money = normalizeSpokenMoney(respelled);
   const hasMoney = Boolean(money.changes.length || money.ambiguous.length);
   const suggestions = buildDictationSuggestions(respelled, { recordName });

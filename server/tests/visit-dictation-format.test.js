@@ -8,11 +8,11 @@ describe('visit-dictation-format', () => {
     expect(out.cleaned).toBe(false);
   });
 
-  test('formats gate codes and explicit paragraph breaks at $0 while keeping spoken doses raw for product parsing', () => {
-    const raw = 'Used two thirds gallon at point zero six percent. New paragraph gate code zero zero four seven pound.';
-    const out = formatVisitNoteTranscript(raw);
+  test('returns rawText for Undo when verified record name respelling changes the visit note', () => {
+    const raw = 'Spoke with Sarah at the side gate before treating perimeter.';
+    const out = formatVisitNoteTranscript(raw, { recordName: { firstName: 'Sara', lastName: 'Sample' } });
     expect(out.cleaned).toBe(true);
-    expect(out.payload.text).toBe('Used two thirds gallon at point zero six percent.\n\nGate code 0047#.');
+    expect(out.payload.text).toBe('Spoke with Sara at the side gate before treating perimeter.');
     expect(out.payload.cleaned).toBe(true);
     expect(out.payload.rawText).toBe(raw);
   });
