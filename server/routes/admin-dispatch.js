@@ -5671,7 +5671,7 @@ router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceF
     if (!filename) return res.status(415).json({ error: `Unsupported audio type: ${baseType || 'unknown'}`, code: 'bad_audio_type' });
     const result = await VoiceFill.transcribeVisitClip({
       serviceId: req.params.serviceId, audio: req.file.buffer, mimeType: baseType, filename,
-      durationSeconds: Number(req.body?.duration_seconds) || 0,
+      durationSeconds: Number(req.body?.duration_seconds) || 0, techRole: req.techRole,
     });
     const size = `bytes=${req.file.buffer.length} type=${baseType}`;
     if (!result.ok) {
@@ -5702,7 +5702,7 @@ router.post('/:serviceId/fast-complete/voice-fill/products', fastCompleteVoiceFi
     const VoiceFill = require('../services/fast-complete-voice-fill');
     const { buildCloseoutVoiceExtras } = require('../utils/closeout-voice-split');
     const { split, extras } = await buildCloseoutVoiceExtras({ serviceId: req.params.serviceId, note, req, knex: db });
-    const result = await VoiceFill.voiceProductsFromNote({ serviceId: req.params.serviceId, note: split.hasExplicitMarker ? split.customerNote : note });
+    const result = await VoiceFill.voiceProductsFromNote({ serviceId: req.params.serviceId, note: split.hasExplicitMarker ? split.customerNote : note, techRole: req.techRole });
     if (!result.ok) {
       logger.info(`[voice-fill] products service=${req.params.serviceId} tech=${req.technicianId} chars=${note.trim().length} ok=false reason=${result.reason}`);
       if (VOICE_FILL_VISIT_REASONS.has(result.reason)) return voiceFillVisitRefusal(res, result.reason);

@@ -471,7 +471,7 @@ export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx })
   const confirm = useCallback((id) => {
     const item = confirmsRef.current.find((entry) => entry.id === id);
     const row = latest.current.products.rows.find((r) => String(r.productId) === item?.watch);
-    if (row?.fromLast) latest.current.products.updateRow(row.productId, { fromLast: false });
+    if (row) latest.current.products.updateRow(row.productId, { fromLast: false });
     setConfirms((prev) => prev.filter((entry) => entry.id !== id));
   }, []);
 

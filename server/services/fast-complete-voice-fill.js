@@ -331,7 +331,10 @@ async function loadLawnReserviceContext(serviceId, knex = db) {
 }
 
 const REGULAR_LAWN_SHEET_LABEL = 'regular lawn';
-async function loadRegularLawnContext(serviceId, knex = db) {
+async function loadRegularLawnContext(serviceId, knex = db, { techRole = null } = {}) {
+  if (!require('../config/feature-gates').oneBreathCloseoutAllowedForRole?.(techRole)) {
+    return { ok: false, reason: 'not_eligible' };
+  }
   const lawn = await require('./lawn-fast-complete').buildLawnFastContext(serviceId, { knex });
   if (!lawn.ok) return { ok: false, reason: lawn.reason === 'not_found' ? 'not_found' : 'not_eligible' };
   if (!lawn.eligible) return { ok: false, reason: 'not_eligible' };
@@ -371,13 +374,13 @@ async function loadRegularLawnContext(serviceId, knex = db) {
 }
 
 // The visit a note read is for: any pest visit the report flow takes, else a lawn
-// re-service on its own sheet, else a regular lawn Fast Complete visit.
-async function loadNoteContext(serviceId, knex = db) {
+// re-service on its own sheet, else a regular lawn Fast Complete visit (gated by GATE_ONE_BREATH_CLOSEOUT).
+async function loadNoteContext(serviceId, knex = db, opts = {}) {
   const pest = await loadPestContext(serviceId, knex, { anyPestVisit: true });
   if (pest.ok || pest.reason !== 'not_eligible') return pest;
   const lawnReservice = await loadLawnReserviceContext(serviceId, knex);
   if (lawnReservice.ok || lawnReservice.reason !== 'not_eligible') return lawnReservice;
-  return loadRegularLawnContext(serviceId, knex);
+  return loadRegularLawnContext(serviceId, knex, opts);
 }
 
 // The method a product's row offers on the pest sheet, derived EXACTLY as the
@@ -1923,8 +1926,8 @@ async function voiceFillFromClip({ serviceId, sheet, audio, mimeType, filename, 
  * Returns { ok: true, text } or { ok: false, reason }: the context reasons plus
  * transcription_failed | transcription_unreliable | nothing_heard.
  */
-async function transcribeVisitClip({ serviceId, audio, mimeType, filename, durationSeconds = 0, knex = db, transcribe = null }) {
-  const loaded = await loadNoteContext(serviceId, knex);
+async function transcribeVisitClip({ serviceId, audio, mimeType, filename, durationSeconds = 0, techRole = null, knex = db, transcribe = null }) {
+  const loaded = await loadNoteContext(serviceId, knex, { techRole });
   if (!loaded.ok) return { ok: false, reason: loaded.reason };
   return hearClip(loaded.context, { audio, mimeType, filename, durationSeconds }, transcribe);
 }
@@ -1935,9 +1938,9 @@ async function transcribeVisitClip({ serviceId, audio, mimeType, filename, durat
  * the context and model reasons, plus note_too_long. An empty note is an empty fill
  * and no model call.
  */
-async function voiceProductsFromNote({ serviceId, note, knex = db, call = callAnthropic }) {
+async function voiceProductsFromNote({ serviceId, note, techRole = null, knex = db, call = callAnthropic }) {
   const text = typeof note === 'string' ? note.trim() : '';
-  const loaded = await loadNoteContext(serviceId, knex);
+  const loaded = await loadNoteContext(serviceId, knex, { techRole });
   if (!loaded.ok) return { ok: false, reason: loaded.reason };
   if (!text) return { ok: true, fill: { products: [], unclear: [] }, chars: 0 };
   // Never cut: a correction near the end would be lost.
