@@ -6,16 +6,11 @@
  * job_status_history, invoices, payment_methods, projects) with bounded (<=4)
  * batch reads and per-request completion-profile deduplication.
  */
-const { runBoundedPool } = require('../../utils/bounded-pool');
+const { runBoundedPool, effectivePoolConcurrency } = require('../../utils/bounded-pool');
 const { loadBatchLastServices } = require('../../utils/last-line-service');
 const { loadBatchStripePaymentMethods, customerOnAutopayFromMethods } = require('../autopay-eligibility');
 
 const DISPATCH_POOL_CONCURRENCY = 4;
-
-function effectivePoolConcurrency(conn, cap = DISPATCH_POOL_CONCURRENCY) {
-  const target = conn?.connection || conn;
-  return target && (target.isTransaction || target.client?.transacting) ? 1 : cap;
-}
 
 async function settledCall(fn) {
   try { return { ok: true, value: await fn() }; } catch (error) { return { ok: false, error }; }
@@ -139,7 +134,7 @@ async function loadDispatchDayBatches(db, orderedServices) {
   }
   const serviceIds = services.map((s) => s.id);
   const customerIds = [...new Set(services.map((s) => s.customer_id).filter(Boolean))];
-  const cap = effectivePoolConcurrency(db);
+  const cap = effectivePoolConcurrency(db, DISPATCH_POOL_CONCURRENCY);
 
   const [prefsByCustomer, lastServicesBatch, statusLogsByJob, invoicesResult, paymentMethodsResult, projectsResult] = await runBoundedPool(cap, [
     () => loadBatchPropertyPrefs(db, customerIds),
@@ -162,7 +157,6 @@ async function loadDispatchDayBatches(db, orderedServices) {
 
 module.exports = {
   DISPATCH_POOL_CONCURRENCY,
-  effectivePoolConcurrency,
   loadBatchPropertyPrefs,
   loadBatchStatusLogs,
   loadBatchDispatchInvoices,
