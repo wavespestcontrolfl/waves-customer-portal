@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -458,5 +461,35 @@ describe("ProtocolGlancePanel", () => {
     resolveCockroach({ ok: true, json: async () => ({ program: COCKROACH_PROGRAM, viewerRole: "technician" }) });
     await new Promise((r) => setTimeout(r, 15));
     expect(screen.getByRole("heading", { name: "General pest visit" })).toBeInTheDocument();
+  });
+
+  it("uses semantic Waves/dark-safe classes on ProtocolGlancePanel, ProtocolSopSheet portal, and protocol-glance.css", async () => {
+    const dir = path.dirname(fileURLToPath(import.meta.url));
+    const panelSrc = fs.readFileSync(path.join(dir, "ProtocolGlancePanel.jsx"), "utf8");
+    const sopSrc = fs.readFileSync(path.join(dir, "ProtocolSopSheet.jsx"), "utf8");
+    const cssSrc = fs.readFileSync(path.join(dir, "protocol-glance.css"), "utf8");
+
+    for (const src of [panelSrc, sopSrc]) {
+      expect(src).not.toMatch(/\b(?:bg|text|border|accent)-\[#[0-9a-fA-F]{3,8}\]/);
+      expect(src).not.toMatch(/color:\s*["']#[0-9a-fA-F]{3,8}["']/);
+      expect(src).not.toMatch(/\bdark:/);
+      expect(src).not.toMatch(/\brounded-\[4px\]/);
+    }
+    expect(cssSrc).toContain('@media not print');
+    expect(cssSrc).toContain('html.admin-app[data-admin-theme="dark"] .protocol-glance-root');
+    expect(cssSrc).toContain('html.admin-app[data-admin-theme="dark"] .protocol-sop-sheet');
+    expect(cssSrc).toContain('.tech-field .protocol-glance-root');
+
+    // Body-portaled Full SOP sheet carries explicit theme root and field-portal class inside .tech-field.
+    const { unmount } = render(
+      <div className="tech-field">
+        <ProtocolGlancePanel />
+      </div>,
+    );
+    await screen.findByRole("heading", { name: "General pest visit" });
+    fireEvent.click(screen.getByRole("button", { name: "Full SOP" }));
+    const dialog = await screen.findByRole("dialog", { name: "General pest visit Full SOP" });
+    expect(dialog.querySelector(".protocol-sop-sheet.tech-field-portal")).not.toBeNull();
+    unmount();
   });
 });
