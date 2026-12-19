@@ -122,7 +122,7 @@ export function TableControlsExample() {
   const changeSearch = (value) => views.setState((current) => ({ ...current, search: value, page: 1 }));
   return <div className="space-y-3">
     <TableToolbar label="Example directory" search={search} onSearchChange={changeSearch}
-      searchPlaceholder="Search fictional records" onReset={() => changeSearch('')} canReset={Boolean(search)}>
+      onReset={() => changeSearch('')} canReset={Boolean(search)}>
       <Field label="Sort" className="w-44"><Select value={sort} onChange={(event) => views.setState((current) => ({ ...current, sort: event.target.value, page: 1 }))}>
         <option value="asc">Name A–Z</option><option value="desc">Name Z–A</option>
       </Select></Field>

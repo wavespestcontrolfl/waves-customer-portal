@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useState } from 'react';
 import { ActionFeedback } from './ActionFeedback';
 import { Button } from './Button';
@@ -65,7 +66,7 @@ export function TableSavedViews({ label, controller, onApply = controller.applyV
     : message && <ActionFeedback>{message}</ActionFeedback>;
 
   return <>
-    <Button variant="secondary" disabled={Boolean(pending)} aria-label={`${label} saved views`} aria-haspopup="dialog" aria-expanded={open}
+    <Button variant="ghost" disabled={Boolean(pending)} aria-label={`${label} saved views`} aria-haspopup="dialog" aria-expanded={open}
       onClick={(event) => {
         event.currentTarget.focus({ preventScroll: true });
         setName('');
@@ -80,7 +81,7 @@ export function TableSavedViews({ label, controller, onApply = controller.applyV
       <DialogHeader><DialogTitle>{label} saved views</DialogTitle></DialogHeader>
       <form onSubmit={save}>
         <DialogBody>
-          <p className="mb-4 text-ui-body text-ink-secondary">Table settings and named views are saved for your account in this browser.</p>
+          <p className="mb-4 text-ui-body text-ink-secondary">Saved in this browser only.</p>
           {controller.catalogLoading ? <p className="text-ui-body text-ink-secondary" role="status">Loading saved views…</p>
             : controller.views.length ? <div className="grid gap-3">
             <Field label="Saved view">
@@ -89,9 +90,9 @@ export function TableSavedViews({ label, controller, onApply = controller.applyV
                 {controller.views.map((view) => <option key={view.id} value={view.id}>{view.name}</option>)}
               </Select>
             </Field>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" loading={pending === 'apply'} disabled={Boolean(pending) || !selected} onClick={apply}>Use view</Button>
-              <Button variant="ghost" loading={pending === 'remove'} disabled={Boolean(pending) || !selected} onClick={remove}>Delete view</Button>
+            <div className="grid grid-cols-2 gap-2">
+              <Button className="w-full" loading={pending === 'apply'} disabled={Boolean(pending) || !selected} onClick={apply}>Use view</Button>
+              <Button variant="ghost" className="w-full" loading={pending === 'remove'} disabled={Boolean(pending) || !selected} onClick={remove}>Delete view</Button>
             </div>
           </div> : <p className="text-ui-body text-ink-secondary">No saved views yet.</p>}
           <div className="mt-4 border-t border-zinc-200 pt-4">
@@ -102,7 +103,7 @@ export function TableSavedViews({ label, controller, onApply = controller.applyV
           {feedback && <div className="mt-3">{feedback}</div>}
         </DialogBody>
         <DialogFooter>
-          <Button variant="secondary" disabled={Boolean(pending)} onClick={() => setOpen(false)}>Done</Button>
+          <Button disabled={Boolean(pending)} onClick={() => setOpen(false)}>Done</Button>
           <Button type="submit" loading={pending === 'save'} disabled={Boolean(pending) || controller.catalogLoading || !name.trim()}>Save current view</Button>
         </DialogFooter>
       </form>

@@ -194,7 +194,7 @@ it("resets paging when search or page size changes", async () => {
   expect(screen.getByText("Project 101")).toBeInTheDocument();
 
   fireEvent.change(screen.getByRole("searchbox", { name: "Bid Desk search" }), { target: { value: "Project 101" } });
-  expect(screen.getByText("Page 1 of 1")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
   expect(screen.getByText("Project 101")).toBeInTheDocument();
 
   fireEvent.change(screen.getByRole("searchbox", { name: "Bid Desk search" }), { target: { value: "" } });
@@ -209,7 +209,7 @@ it("resets paging when search or page size changes", async () => {
   expect(screen.getByText("Page 1 of 2")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   fireEvent.change(screen.getByLabelText("Bid Desk rows per page"), { target: { value: "500" } });
-  expect(screen.getByText("Page 1 of 1")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
   expect(screen.getByText("Project 001")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
   expect(screen.getByLabelText("Status")).toHaveValue("open");
@@ -249,7 +249,7 @@ it("keeps a restored page through initial loading, then clamps it after the load
   fireEvent.change(screen.getByLabelText("Mark an email as a bid"), { target: { value: "mail-1" } });
   fireEvent.click(screen.getByRole("button", { name: "Mark as bid" }));
   await waitFor(() => expect(listLoads).toBe(2));
-  expect(await screen.findByText("Page 1 of 1")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Next page" })).toBeNull());
   expect(screen.getAllByText("Project 001").length).toBeGreaterThan(0);
 });
 
@@ -363,7 +363,7 @@ it("saves and applies a named Bid Desk view through the shared control", async (
   expect(screen.getByLabelText("Sort")).toHaveValue("due");
   expect(screen.getByRole("columnheader", { name: "Project" })).toBeInTheDocument();
   expect(screen.queryByRole("columnheader", { name: "Buyer" })).toBeNull();
-  expect(screen.getByText("Page 1 of 1")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
 });
 
 it("warns that the capped response contains only the first 500 loaded bids", async () => {

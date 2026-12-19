@@ -11,17 +11,19 @@
 The owner runs the admin app from a phone. Every new, refreshed or audited `/admin/*` screen follows these rules. Where an older line in this contract, the redesign spec or an earlier `DECISIONS.md` entry conflicts, this section governs.
 
 1. **Phone first.** Design and verify at 390px in light and dark before desktop. Controls are at least 44px tall. Nothing a thumb needs sits in the lowest 140px of the screen.
-2. **One yellow button look.** Every action is `Button variant="primary"` (yellow with navy text). A screen may show several. A way out (Cancel, Close, Back) is `variant="ghost"`. A destructive action is `ghost` plus a confirm step whose yellow button names the action. `secondary` and `danger` are retired on admin screens. Red is for alert text and status only, never a button fill.
-3. **Pairs fill the row.** Two actions side by side each take half the width (`grid grid-cols-2 gap-2`, each `w-full`).
+2. **One yellow button look.** Every action is `Button variant="primary"` (yellow with navy text). A screen may show several. A way out (Cancel, Close, Back) is `variant="ghost"`. A destructive action is `ghost` plus a confirm step (`useConfirmDialog`, never the browser's own pop-up) whose yellow button names the action. `secondary` and `danger` are retired on admin screens. Red is for alert text and status only, never a button fill.
+3. **Pairs fill the row.** Two actions side by side each take half the width (`grid grid-cols-2 gap-2`, each `w-full`). `AdminCommandHeader`, `DialogFooter` and `SheetFooter` do this on phones by themselves.
 4. **Three or more actions scroll.** Use one horizontal slider (`u-mobile-slider` or `u-scroll-strip`), not wrapped rows and not a "Tools" dropdown. Payment-method, safety and answer grids stay fully visible.
 5. **No description text under a header.** Delete sentences that only say what the screen is. Keep text that changes what the reader does: amounts, deadlines, warnings, errors and empty states.
-6. **Search inputs say nothing.** `type="search"`, no placeholder, no visible label, `aria-label="Search"`.
+6. **Search inputs say nothing.** Use `SearchInput`: `type="search"`, no placeholder, no visible label, `aria-label="Search"`.
 7. **Search before filters.** Make search match what a filter selected (status words, dates, amounts) and remove the filter. A filter that is a real work queue becomes a section in a swipe row.
 8. **One type scale and spacing.** Use the Typography and spacing sections below. No page-specific sizes.
 9. **One row of sections.** A page shows its sections directly in one swipe row. Old deep links keep working.
 10. **Remove what is unused, with proof.** Grep for importers and callers first. Never delete data.
 11. **Everything works.** Trace each control from the screen through the route and service to the database and back, on synthetic data.
 12. **Fewer taps.** Prefer defaults, pre-filled values and direct actions over extra screens.
+
+A file brought to the standard carries the comment `admin-ui-standard: v1` in its first 15 lines. `client/src/__tests__/admin-ui-standard-guard.test.js` then holds that file to rules 2 and 6.
 
 Unchanged by this section: customer-facing pages, `.tech-field` field surfaces, Customers status colors, Autopilot green, role rules and zero prices for technicians.
 
@@ -111,7 +113,7 @@ Use the existing Tier-1 primitives instead of restyling local copies:
 - Tables: `Table`, `THead`, `TBody`, `TR`, `TH`, and `TD`. `Table layout="records"` presents the same semantic rows with visible `TD data-label` captions at widths of 1100px and below. Use the default scrolling layout when columns must remain aligned; sorting, data, permissions, and row actions stay with the caller.
 - Keep money, short dates, counts, and short status labels intact. Scrolling tables must retain readable column widths; do not use `overflow-wrap: anywhere` to force every column into the viewport. Long descriptions may wrap at word boundaries. Each nested table chooses its own scrolling or record layout.
 - An overflowing table exposes a named, focusable scroll region with horizontal arrow-key access. Tables that fit their container do not add a scroll-region tab stop.
-- List controls use `TableToolbar`, `TablePagination`, and `TableColumnPicker`. Keep search, filter, and sort values in the existing page controller; changing the query or page size returns to page 1. Filters and sort controls that remain after rule 7 of the phone-first standard use visible `Field` labels. Pagination shows the result range, total, current page, and Previous/Next actions, with unavailable actions disabled.
+- List controls use `TableToolbar`, `TablePagination`, and `TableColumnPicker`. Keep search, filter, and sort values in the existing page controller; changing the query or page size returns to page 1. Filters and sort controls that remain after rule 7 of the phone-first standard use visible `Field` labels. Pagination shows the result range and total. Page number and Previous/Next actions appear only when there is more than one page, with the unavailable one disabled; the rows-per-page choice shows from 768px up.
 - Customer workspace Directory and Bid Desk use these controls by default. `?tableControls=0` restores their legacy controls; existing `?tableControls=1` links still work. Customer Map and explicit overlay mode retain their existing controls and 500-row requests.
 - Column selection always retains record identity and row actions. Hidden columns must disappear from both headings and cells, including mobile records; expanded rows span the visible columns. Column choices apply within the current page session until a separate persistence workflow is adopted.
 - A server-paged list uses server totals and sorting. A capped local list describes its results as loaded records and calls out the cap when reached; it must not imply that search or sorting covers records the API did not return.
