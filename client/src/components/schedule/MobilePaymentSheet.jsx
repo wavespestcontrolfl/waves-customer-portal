@@ -83,8 +83,88 @@ function buildPaymentSheetMethods({
   ];
 }
 
-function TapToPaySection({ offline, charging, onTapToPay }) {
-  const disabled = charging || offline;
+const SAFARI_POLL_DELAYS_MS = [0, 1500, 3500, 7000, 12000];
+
+async function fetchSafariReturnInvoice(API_BASE, invoiceId) {
+  try {
+    const r = await fetch(`${API_BASE}/admin/invoices/${encodeURIComponent(invoiceId)}`, {
+      cache: 'no-store',
+      headers: { Authorization: `Bearer ${localStorage.getItem('waves_admin_token')}` },
+    });
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+function isInvoicePaidStatus(inv) {
+  const status = String(inv?.status || '').toLowerCase();
+  return status === 'paid' || status === 'prepaid';
+}
+
+function useSafariTapToPayReturnPoll({
+  API_BASE, awaitingSafariReturn, setAwaitingSafariReturn, invoiceId, chargingRef, setCharging, setError, onChargeSuccess, onClose,
+}) {
+  const [checkingSafariPayment, setCheckingSafariPayment] = useState(false);
+  const checkingSafariRef = useRef(false);
+  const settledInvoiceRef = useRef(null);
+
+  useEffect(() => {
+    if (!awaitingSafariReturn || !invoiceId) return undefined;
+    let cancelled = false;
+    let activeTimer = null;
+    const targetKey = String(invoiceId);
+    const clearLocks = () => {
+      checkingSafariRef.current = false;
+      chargingRef.current = false;
+      setCheckingSafariPayment(false);
+      setCharging(false);
+      setAwaitingSafariReturn(false);
+    };
+    const settlePaid = (inv) => {
+      clearLocks();
+      if (settledInvoiceRef.current === targetKey) return;
+      settledInvoiceRef.current = targetKey;
+      onChargeSuccess?.({ paymentIntentId: inv?.stripe_payment_intent_id || null });
+      onClose?.();
+    };
+    const step = async (idx) => {
+      const inv = await fetchSafariReturnInvoice(API_BASE, invoiceId);
+      if (cancelled) return;
+      if (isInvoicePaidStatus(inv)) { settlePaid(inv); return; }
+      const nextIdx = idx + 1;
+      if (nextIdx < SAFARI_POLL_DELAYS_MS.length) {
+        activeTimer = setTimeout(() => { void step(nextIdx); }, SAFARI_POLL_DELAYS_MS[nextIdx] - SAFARI_POLL_DELAYS_MS[idx]);
+        return;
+      }
+      clearLocks();
+      setError('No Tap to Pay payment recorded yet. Confirm before tapping again, or pick another payment method.');
+    };
+    const pollSafariReturn = () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      if (checkingSafariRef.current || settledInvoiceRef.current === targetKey) return;
+      checkingSafariRef.current = true;
+      setCheckingSafariPayment(true);
+      void step(0);
+    };
+    document.addEventListener('visibilitychange', pollSafariReturn);
+    window.addEventListener('pageshow', pollSafariReturn);
+    window.addEventListener('focus', pollSafariReturn);
+    return () => {
+      cancelled = true;
+      if (activeTimer) clearTimeout(activeTimer);
+      checkingSafariRef.current = false;
+      document.removeEventListener('visibilitychange', pollSafariReturn);
+      window.removeEventListener('pageshow', pollSafariReturn);
+      window.removeEventListener('focus', pollSafariReturn);
+    };
+  }, [API_BASE, awaitingSafariReturn, chargingRef, invoiceId, onChargeSuccess, onClose, setAwaitingSafariReturn, setCharging, setError]);
+
+  return { checkingSafariPayment, checkingSafariRef };
+}
+
+function TapToPaySection({ offline, charging, checkingPayment = false, onTapToPay }) {
+  const disabled = charging || checkingPayment || offline;
   return (
     <>
       {offline && (
@@ -110,7 +190,11 @@ function TapToPaySection({ offline, charging, onTapToPay }) {
           className="w-full bg-zinc-900 text-white font-medium rounded-full u-focus-ring"
           style={{ padding: '16px 20px', fontSize: 16, opacity: disabled ? 0.6 : 1 }}
         >
-          {charging ? 'Opening Tap to Pay…' : 'Tap to Pay on iPhone'}
+          {checkingPayment
+            ? 'Checking payment…'
+            : charging
+              ? 'Opening Tap to Pay…'
+              : 'Tap to Pay on iPhone'}
         </button>
         <div
           className="text-center text-ink-tertiary"
@@ -149,6 +233,9 @@ export default function MobilePaymentSheet({
   const sendingInvoiceRef = useRef(false);
 
   const API_BASE = import.meta.env.VITE_API_URL || '/api';
+  const { checkingSafariPayment, checkingSafariRef } = useSafariTapToPayReturnPoll({
+    API_BASE, awaitingSafariReturn, setAwaitingSafariReturn, invoiceId, chargingRef, setCharging, setError, onChargeSuccess, onClose,
+  });
   // Missing or unknown role fails closed to the technician's card-only list:
   // the server refuses the office tenders to anyone but an admin.
   const isAdmin = useIsStaffAdmin();
@@ -165,32 +252,6 @@ export default function MobilePaymentSheet({
     },
     !subSheetOpen,
   );
-
-  // Safari Tap-to-Pay hands off via deep link without a callback: if the user
-  // cancels WavesPay or returns to Safari, unlock the button instead of leaving
-  // it stuck on "Opening Tap to Pay…".
-  useEffect(() => {
-    if (!awaitingSafariReturn) return undefined;
-    const resetOnReturn = () => {
-      if (document.visibilityState && document.visibilityState !== 'visible') return;
-      chargingRef.current = false;
-      setCharging(false);
-      setAwaitingSafariReturn(false);
-    };
-    const onPageShow = () => {
-      chargingRef.current = false;
-      setCharging(false);
-      setAwaitingSafariReturn(false);
-    };
-    document.addEventListener('visibilitychange', resetOnReturn);
-    window.addEventListener('pageshow', onPageShow);
-    window.addEventListener('focus', onPageShow);
-    return () => {
-      document.removeEventListener('visibilitychange', resetOnReturn);
-      window.removeEventListener('pageshow', onPageShow);
-      window.removeEventListener('focus', onPageShow);
-    };
-  }, [awaitingSafariReturn]);
 
   useEffect(() => {
     if (isAdmin || !invoiceId) return undefined;
@@ -254,7 +315,7 @@ export default function MobilePaymentSheet({
   }
 
   async function handleTapToPay() {
-    if (chargingRef.current || charging) return;
+    if (chargingRef.current || charging || checkingSafariRef.current || checkingSafariPayment) return;
     if (isBrowserOffline()) {
       setError(offlineBlockMessage('charge'));
       return;
@@ -348,7 +409,7 @@ export default function MobilePaymentSheet({
           </div>
 
           {/* Tap to Pay card */}
-          <TapToPaySection offline={offline} charging={charging} onTapToPay={handleTapToPay} />
+          <TapToPaySection offline={offline} charging={charging} checkingPayment={checkingSafariPayment} onTapToPay={handleTapToPay} />
           {error && (
             <div
               className="text-alert-fg text-center"
