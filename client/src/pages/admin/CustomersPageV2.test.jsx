@@ -26,7 +26,9 @@ vi.mock('../../components/admin/Customer360ProfileV2', () => ({
     </div>;
   },
 }));
-vi.mock('../../components/admin/MobileNewCustomerSheet', () => ({ default: () => null }));
+vi.mock('../../components/admin/MobileNewCustomerSheet', () => ({
+  default: ({ open, onClose }) => (open ? <div role="dialog" aria-label="New customer sheet"><button type="button" onClick={onClose}>Close new customer</button></div> : null),
+}));
 vi.mock('../../components/admin/CustomerGeocodeReviewPanel', () => ({
   default: function GeocodeReviewPanel({ refreshToken = 0, onResolved, onDraftActiveChange }) {
     // Stands in for this panel's own draft-active signal — real for the
@@ -129,39 +131,92 @@ function VerifiedDirectory({ remountable = false }) {
 }
 
 describe('CustomersPageV2 workflow state', () => {
-  it('keeps one phone toolbar through search, sort, reset and rotation without a second list read', async () => {
+  it('keeps one phone toolbar through search, sort, clear filters and rotation without a second list read', async () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     const reads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/admin/customers?'));
     render(<MemoryRouter initialEntries={['/admin/customers']}><VerifiedDirectory /></MemoryRouter>);
     const controls = within(screen.getByRole('region', { name: 'Customers controls' }));
+    const newCustomer = controls.getByRole('button', { name: 'New Customer' });
     const field = controls.getByRole('searchbox', { name: 'Customers search' });
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByRole('button', { name: 'Directory' })).toBeNull();
-    expect(controls.getByRole('button', { name: 'Add Customer' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Add Customer' })).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'New Customer' })).toHaveLength(1);
+    expect(newCustomer).toHaveClass('ui-command-action', 'ui-btn-primary');
+    expect(newCustomer.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(controls.queryByRole('button', { name: 'List options' })).toBeNull();
+    expect(controls.getByRole('button', { name: 'Filter customers' })).toHaveTextContent('Filters');
     expect(controls.getByText('1 result')).toBeVisible();
-    const options = controls.getByRole('button', { name: 'List options' });
-    expect(options).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(options);
-    expect(controls.getByRole('button', { name: /Columns/ })).toBeVisible();
+    fireEvent.click(newCustomer);
+    expect(await screen.findByRole('dialog', { name: 'New customer sheet' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Close new customer' }));
+    fireEvent.click(controls.getByRole('button', { name: 'Filter customers' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
+    const viewToggle = dialog.getByRole('button', { name: 'View' });
+    expect(viewToggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(viewToggle);
+    expect(viewToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(dialog.getByRole('button', { name: /Columns/ })).toBeVisible();
     expect(reads()).toHaveLength(1);
-    fireEvent.change(controls.getByLabelText('Customers sort'), { target: { value: 'desc' } });
+    fireEvent.change(dialog.getByLabelText('Customers sort'), { target: { value: 'desc' } });
     await waitFor(() => expect(String(reads().at(-1)[0])).toContain('order=desc'));
-    fireEvent.click(options);
+    fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
     field.focus();
     fireEvent.change(field, { target: { value: 'Avery' } });
     expect(field).toHaveFocus();
     expect(controls.queryByText('1 result')).toBeNull();
     await waitFor(() => expect(String(reads().at(-1)[0])).toContain('search=Avery'));
-    fireEvent.click(controls.getByRole('button', { name: 'Reset filters' }));
-    expect(field).toHaveValue('');
-    await controls.findByText('1 result');
+    expect(controls.queryByRole('button', { name: 'Clear filters' })).toBeNull();
     vi.stubGlobal('innerWidth', 1200);
     fireEvent(window, new Event('resize'));
     expect(screen.getByRole('button', { name: 'Directory' })).toBeVisible();
     expect(screen.getAllByRole('button', { name: 'Add Customer' })).toHaveLength(1);
     expect(screen.getAllByText('1 result')).toHaveLength(1);
-    expect(reads()).toHaveLength(4);
+    expect(reads()).toHaveLength(3);
+  });
+
+  it('clears URL-backed filters while preserving search and sort on compact phone, and exposes saved views in filters View section when enabled', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+    const reads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/admin/customers?'));
+    render(
+      <MemoryRouter initialEntries={['/admin/customers?healthRisk=at_risk&homeNotes=missing&savedViews=1']}>
+        <VerifiedDirectory remountable />
+      </MemoryRouter>,
+    );
+    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
+    const controls = within(screen.getByRole('region', { name: 'Customers controls' }));
+    const filterBtn = controls.getByRole('button', { name: 'Filter customers' });
+    expect(filterBtn).toHaveTextContent('Filters');
+    expect(filterBtn).toHaveTextContent('2');
+    expect(controls.getByText('1 result')).toBeVisible();
+
+    const field = controls.getByRole('searchbox', { name: 'Customers search' });
+    fireEvent.change(field, { target: { value: 'Avery' } });
+    await waitFor(() => expect(String(reads().at(-1)[0])).toContain('search=Avery'));
+
+    fireEvent.click(filterBtn);
+    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'View' }));
+    expect(dialog.getByRole('button', { name: 'Customers saved views' })).toBeVisible();
+    fireEvent.change(dialog.getByLabelText('Customers sort'), { target: { value: 'desc' } });
+    await waitFor(() => expect(String(reads().at(-1)[0])).toContain('order=desc'));
+    fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
+
+    fireEvent.click(controls.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => {
+      const lastUrl = String(reads().at(-1)[0]);
+      expect(lastUrl).toContain('search=Avery');
+      expect(lastUrl).toContain('order=desc');
+      expect(lastUrl).not.toContain('healthRisk=');
+      expect(lastUrl).not.toContain('homeNotes=');
+    });
+    expect(field).toHaveValue('Avery');
+    expect(filterBtn).not.toHaveTextContent('2');
+    expect(controls.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    expect(screen.getByTestId('directory-url').textContent).not.toContain('healthRisk');
+    expect(screen.getByTestId('directory-url').textContent).not.toContain('homeNotes');
   });
 
   it('opens the directory next tick once and still debounces typing', async () => {

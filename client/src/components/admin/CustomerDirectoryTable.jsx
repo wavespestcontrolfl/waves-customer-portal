@@ -2,7 +2,7 @@ import "./customer-directory.css";
 import CustomerHealthGrade from "./CustomerHealthGrade";
 import DidYouMean, { isApproximateRow } from "./DidYouMean";
 import { Fragment, useEffect, useId, useRef, useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, CalendarDays, MapPin, MessageSquare, MoreHorizontal, PenLine, Phone, ShieldCheck, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, MessageSquare, MoreHorizontal, PenLine, Phone, ShieldCheck, Trash2 } from "lucide-react";
 import { Button, Table, THead, TBody, TR, TH, TD } from "../ui";
 import { formatETDateOnly } from "../../lib/timezone";
 import { canMessageCustomer, useCustomerSms } from "./customer360/CustomerSmsPanel";
@@ -52,10 +52,7 @@ function resolveTier(tier) {
 function renderAddressContent(address, compact) {
   if (!compact) return address;
   const parts = splitAddressLocality(address);
-  return <>
-    <MapPin size={16} aria-hidden="true" />
-    {parts ? <span><span>{parts.street}</span>{" "}<span className="directory-city">{parts.locality}</span></span> : <span>{address}</span>}
-  </>;
+  return parts ? <span><span>{parts.street}</span>{" "}<span className="directory-city">{parts.locality}</span></span> : <span>{address}</span>;
 }
 
 function renderAttention(overdueCount, compact) {
@@ -67,7 +64,7 @@ function renderAttention(overdueCount, compact) {
 function ServiceDate({ date, compact }) {
   const next = date ? formatETDateOnly(date, { month: "short", day: "numeric" }) : null;
   if (!compact) return next || "Not scheduled";
-  return <><CalendarDays size={16} aria-hidden /><span>{next ? `Next ${next}` : "Not scheduled"}</span></>;
+  return <span>{next ? `Next ${next}` : "Not scheduled"}</span>;
 }
 
 function CustomerDirectoryCells({ customer, visible, compact, propertyId }) {
