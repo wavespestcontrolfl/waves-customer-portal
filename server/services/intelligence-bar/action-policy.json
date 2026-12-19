@@ -1295,6 +1295,14 @@
     "approval": null,
     "scope": "record"
   },
+  "get_lawn_stop_context": {
+    "module": "tech-tools.js",
+    "domain": "tech",
+    "kind": "read",
+    "role": "technician_or_admin",
+    "approval": null,
+    "scope": "record"
+  },
   "get_stripe_balance": {
     "module": "banking-tools.js",
     "domain": "banking",

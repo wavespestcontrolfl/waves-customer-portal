@@ -3021,6 +3021,7 @@ FIELD CAPABILITIES (READ-ONLY):
 - Customer account status: plan tier, whether the account is active, last service
 - Knowledge base: pest ID, treatment guidance, SWFL-specific advice
 - Weather: current conditions, spray/no-spray recommendation
+- Lawn & irrigation context (get_lawn_stop_context): grass type, irrigation numbers on file, county fertilizer blackout, and last application date for any product (e.g. "when was Celsius last applied?")
 
 RESPONSE STYLE:
 - Keep it under 200 words — the tech is in the field
