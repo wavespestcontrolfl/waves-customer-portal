@@ -19,43 +19,64 @@ function centsToDollars(cents) {
   return (n / 100).toFixed(2);
 }
 
+const VALID_CSV_NUMERIC_RE = /^-?\d+(?:\.\d+)?%?$/;
+
+function moneyCell(cents) {
+  return { __csvNumeric: centsToDollars(cents) };
+}
+
+function pctCell(val) {
+  const n = Number(val);
+  return Number.isFinite(n) ? { __csvNumeric: `${n}%` } : '';
+}
+
+function glCsvRow(vals) {
+  return vals.map((v) => {
+    if (v && typeof v === 'object' && typeof v.__csvNumeric === 'string' && VALID_CSV_NUMERIC_RE.test(v.__csvNumeric)) {
+      return v.__csvNumeric;
+    }
+    return csvRow([v]);
+  }).join(',');
+}
+
 function maskTinLast4(last4) {
   const clean = String(last4 || '').replace(/\D/g, '').slice(-4);
   return clean.length === 4 ? `***-**-${clean}` : '';
 }
 
 function glPnlToCsv(report) {
+  const { sections = {}, totals = {} } = report;
   const basisLabel = report.basis === 'cash' ? 'Cash Basis' : 'Accrual Basis';
   const lines = [
-    csvRow(['Waves Pest Control — Profit & Loss (General Ledger)', basisLabel, `${report.from} to ${report.to}`]),
-    csvRow([]),
-    csvRow(['Section', 'Account Code', 'Account Name', 'Schedule C Line', 'Deductible %', 'Amount']),
+    glCsvRow(['Waves Pest Control — Profit & Loss (General Ledger)', basisLabel, `${report.from} to ${report.to}`]),
+    glCsvRow([]),
+    glCsvRow(['Section', 'Account Code', 'Account Name', 'Schedule C Line', 'Deductible %', 'Amount']),
   ];
 
   const pushRows = (section, rows) => {
     for (const r of rows || []) {
-      lines.push(csvRow([
+      lines.push(glCsvRow([
         section,
-        r.code || '',
-        r.name || '',
-        r.schedule_c_line || '',
-        r.deductible_pct != null ? `${r.deductible_pct}%` : '',
-        centsToDollars(r.amount_cents),
+        str(r.code),
+        str(r.name),
+        str(r.schedule_c_line),
+        r.deductible_pct != null ? pctCell(r.deductible_pct) : '',
+        moneyCell(r.amount_cents),
       ]));
     }
   };
 
-  pushRows('Revenue', report.sections?.revenue);
-  lines.push(csvRow(['Total Revenue', '', '', '', '', centsToDollars(report.totals?.revenue_cents)]));
+  pushRows('Revenue', sections.revenue);
+  lines.push(glCsvRow(['Total Revenue', '', '', '', '', moneyCell(totals.revenue_cents)]));
 
-  pushRows('Cost of Goods Sold', report.sections?.cogs);
-  lines.push(csvRow(['Total COGS', '', '', '', '', centsToDollars(report.totals?.cogs_cents)]));
-  lines.push(csvRow(['Gross Profit', '', '', '', `${report.totals?.gross_margin_pct ?? 0}%`, centsToDollars(report.totals?.gross_profit_cents)]));
+  pushRows('Cost of Goods Sold', sections.cogs);
+  lines.push(glCsvRow(['Total COGS', '', '', '', '', moneyCell(totals.cogs_cents)]));
+  lines.push(glCsvRow(['Gross Profit', '', '', '', pctCell(totals.gross_margin_pct ?? 0), moneyCell(totals.gross_profit_cents)]));
 
-  pushRows('Operating Expenses', report.sections?.expenses);
-  lines.push(csvRow(['Total Operating Expenses', '', '', '', '', centsToDollars(report.totals?.operating_expenses_cents)]));
-  lines.push(csvRow(['EBITDA', '', '', '', '', centsToDollars(report.totals?.ebitda_cents)]));
-  lines.push(csvRow(['Net Income', '', '', '', `${report.totals?.net_margin_pct ?? 0}%`, centsToDollars(report.totals?.net_income_cents)]));
+  pushRows('Operating Expenses', sections.expenses);
+  lines.push(glCsvRow(['Total Operating Expenses', '', '', '', '', moneyCell(totals.operating_expenses_cents)]));
+  lines.push(glCsvRow(['EBITDA', '', '', '', '', moneyCell(totals.ebitda_cents)]));
+  lines.push(glCsvRow(['Net Income', '', '', '', pctCell(totals.net_margin_pct ?? 0), moneyCell(totals.net_income_cents)]));
 
   return lines.join('\n');
 }
@@ -66,64 +87,64 @@ function str(v) {
 
 function appendAccountRows(lines, section, rows) {
   for (const r of rows || []) {
-    lines.push(csvRow([section, str(r.code), str(r.name), centsToDollars(r.amount_cents)]));
+    lines.push(glCsvRow([section, str(r.code), str(r.name), moneyCell(r.amount_cents)]));
   }
 }
 
 function glBalanceSheetToCsv(report) {
   const { sections = {}, totals = {} } = report;
   const lines = [
-    csvRow(['Waves Pest Control — Balance Sheet (General Ledger)', `As of ${report.as_of}`, totals.balanced ? 'Balanced' : 'Out of Balance']),
-    csvRow([]),
-    csvRow(['Section', 'Account Code', 'Account Name', 'Balance']),
+    glCsvRow(['Waves Pest Control — Balance Sheet (General Ledger)', `As of ${report.as_of}`, totals.balanced ? 'Balanced' : 'Out of Balance']),
+    glCsvRow([]),
+    glCsvRow(['Section', 'Account Code', 'Account Name', 'Balance']),
   ];
 
   appendAccountRows(lines, 'Current Assets', sections.current_assets);
-  lines.push(csvRow(['Total Current Assets', '', '', centsToDollars(totals.current_assets_cents)]));
+  lines.push(glCsvRow(['Total Current Assets', '', '', moneyCell(totals.current_assets_cents)]));
 
   appendAccountRows(lines, 'Fixed Assets', sections.fixed_assets);
-  lines.push(csvRow(['Total Fixed Assets (Net)', '', '', centsToDollars(totals.fixed_assets_net_cents)]));
+  lines.push(glCsvRow(['Total Fixed Assets (Net)', '', '', moneyCell(totals.fixed_assets_net_cents)]));
 
   if (sections.other_assets && sections.other_assets.length > 0) {
     appendAccountRows(lines, 'Other Assets', sections.other_assets);
   }
-  lines.push(csvRow(['TOTAL ASSETS', '', '', centsToDollars(totals.total_assets_cents)]));
+  lines.push(glCsvRow(['TOTAL ASSETS', '', '', moneyCell(totals.total_assets_cents)]));
 
   appendAccountRows(lines, 'Current Liabilities', sections.current_liabilities);
-  lines.push(csvRow(['Total Current Liabilities', '', '', centsToDollars(totals.current_liabilities_cents)]));
+  lines.push(glCsvRow(['Total Current Liabilities', '', '', moneyCell(totals.current_liabilities_cents)]));
 
   appendAccountRows(lines, 'Long-Term Liabilities', sections.long_term_liabilities);
-  lines.push(csvRow(['Total Liabilities', '', '', centsToDollars(totals.total_liabilities_cents)]));
+  lines.push(glCsvRow(['Total Liabilities', '', '', moneyCell(totals.total_liabilities_cents)]));
 
   appendAccountRows(lines, 'Equity', sections.equity);
-  lines.push(csvRow(['Equity', '', 'Current Period Net Income', centsToDollars(totals.net_income_cents)]));
-  lines.push(csvRow(['Total Equity', '', '', centsToDollars(totals.total_equity_cents)]));
-  lines.push(csvRow(['TOTAL LIABILITIES & EQUITY', '', '', centsToDollars(totals.liabilities_and_equity_cents)]));
+  lines.push(glCsvRow(['Equity', '', 'Current Period Net Income', moneyCell(totals.net_income_cents)]));
+  lines.push(glCsvRow(['Total Equity', '', '', moneyCell(totals.total_equity_cents)]));
+  lines.push(glCsvRow(['TOTAL LIABILITIES & EQUITY', '', '', moneyCell(totals.liabilities_and_equity_cents)]));
 
   return lines.join('\n');
 }
 
 function glTrialBalanceToCsv(report) {
   const lines = [
-    csvRow(['Waves Pest Control — Trial Balance (General Ledger)', `As of ${report.as_of}`, report.balanced ? 'Balanced' : 'Out of Balance']),
-    csvRow([]),
-    csvRow(['Account Code', 'Account Name', 'Type', 'Debit', 'Credit']),
+    glCsvRow(['Waves Pest Control — Trial Balance (General Ledger)', `As of ${report.as_of}`, report.balanced ? 'Balanced' : 'Out of Balance']),
+    glCsvRow([]),
+    glCsvRow(['Account Code', 'Account Name', 'Type', 'Debit', 'Credit']),
   ];
   for (const r of report.rows || []) {
-    lines.push(csvRow([
-      r.code || '',
-      r.name || '',
-      r.account_type || '',
-      r.debit_balance_cents ? centsToDollars(r.debit_balance_cents) : '',
-      r.credit_balance_cents ? centsToDollars(r.credit_balance_cents) : '',
+    lines.push(glCsvRow([
+      str(r.code),
+      str(r.name),
+      str(r.account_type),
+      r.debit_balance_cents ? moneyCell(r.debit_balance_cents) : '',
+      r.credit_balance_cents ? moneyCell(r.credit_balance_cents) : '',
     ]));
   }
-  lines.push(csvRow([
+  lines.push(glCsvRow([
     'TOTALS',
     '',
     '',
-    centsToDollars(report.total_debit_cents),
-    centsToDollars(report.total_credit_cents),
+    moneyCell(report.total_debit_cents),
+    moneyCell(report.total_credit_cents),
   ]));
   return lines.join('\n');
 }
@@ -131,78 +152,92 @@ function glTrialBalanceToCsv(report) {
 function glCashFlowToCsv(report) {
   const { operating = {}, investing = {}, financing = {}, summary = {} } = report;
   const lines = [
-    csvRow(['Waves Pest Control — Statement of Cash Flows', `${report.from} to ${report.to}`, summary.reconciles_to_cash ? 'Reconciles to Cash' : 'Variance']),
-    csvRow([]),
-    csvRow(['Activity', 'Code', 'Line Item', 'Amount']),
-    csvRow(['Operating', '', 'Net Income', centsToDollars(operating.net_income_cents)]),
-    csvRow(['Operating', '', 'Non-Cash Depreciation Add-Back', centsToDollars(operating.depreciation_addback_cents)]),
+    glCsvRow(['Waves Pest Control — Statement of Cash Flows', `${report.from} to ${report.to}`, summary.reconciles_to_cash ? 'Reconciles to Cash' : 'Variance']),
+    glCsvRow([]),
+    glCsvRow(['Activity', 'Code', 'Line Item', 'Amount']),
+    glCsvRow(['Operating', '', 'Net Income', moneyCell(operating.net_income_cents)]),
+    glCsvRow(['Operating', '', 'Non-Cash Depreciation Add-Back', moneyCell(operating.depreciation_addback_cents)]),
   ];
   if (operating.disposal_gain_loss_adjustment_cents) {
-    lines.push(csvRow(['Operating', '', 'Loss / (Gain) on Fixed Asset Disposals', centsToDollars(operating.disposal_gain_loss_adjustment_cents)]));
+    lines.push(glCsvRow(['Operating', '', 'Loss / (Gain) on Fixed Asset Disposals', moneyCell(operating.disposal_gain_loss_adjustment_cents)]));
   }
   if (operating.owner_contributed_expense_adjustment_cents) {
-    lines.push(csvRow(['Operating', '', 'Non-Cash Owner-Paid Expenses', centsToDollars(operating.owner_contributed_expense_adjustment_cents)]));
+    lines.push(glCsvRow(['Operating', '', 'Non-Cash Owner-Paid Expenses', moneyCell(operating.owner_contributed_expense_adjustment_cents)]));
   }
   appendAccountRows(lines, 'Operating', operating.working_capital);
-  lines.push(csvRow(['Operating', '', 'Net Cash Provided by Operating Activities', centsToDollars(operating.total_cents)]));
+  lines.push(glCsvRow(['Operating', '', 'Net Cash Provided by Operating Activities', moneyCell(operating.total_cents)]));
 
   appendAccountRows(lines, 'Investing', investing.items);
-  lines.push(csvRow(['Investing', '', 'Net Cash Used in Investing Activities', centsToDollars(investing.total_cents)]));
+  lines.push(glCsvRow(['Investing', '', 'Net Cash Used in Investing Activities', moneyCell(investing.total_cents)]));
 
   appendAccountRows(lines, 'Financing', financing.items);
-  lines.push(csvRow(['Financing', '', 'Net Cash from Financing Activities', centsToDollars(financing.total_cents)]));
+  lines.push(glCsvRow(['Financing', '', 'Net Cash from Financing Activities', moneyCell(financing.total_cents)]));
 
-  lines.push(csvRow(['Summary', '', 'Net Change in Cash', centsToDollars(summary.net_cash_change_cents)]));
-  lines.push(csvRow(['Summary', '', 'Beginning Cash & Clearing', centsToDollars(summary.beginning_cash_cents)]));
-  lines.push(csvRow(['Summary', '', 'Ending Cash & Clearing', centsToDollars(summary.ending_cash_cents)]));
+  lines.push(glCsvRow(['Summary', '', 'Net Change in Cash', moneyCell(summary.net_cash_change_cents)]));
+  lines.push(glCsvRow(['Summary', '', 'Beginning Cash & Clearing', moneyCell(summary.beginning_cash_cents)]));
+  lines.push(glCsvRow(['Summary', '', 'Ending Cash & Clearing', moneyCell(summary.ending_cash_cents)]));
   return lines.join('\n');
 }
 
 function glSalesTaxToCsv(report) {
   const lines = [
-    csvRow(['Waves Pest Control — Florida DR-15 Sales Tax Summary', `${report.from} to ${report.to}`]),
-    csvRow([]),
-    csvRow(['Line Item', 'Amount']),
-    csvRow(['Opening FL Sales Tax Payable (2100)', centsToDollars(report.opening_payable_cents)]),
-    csvRow(['Sales Tax Accrued on Taxable Invoices', centsToDollars(report.tax_accrued_cents)]),
-    csvRow(['Less: Sales Tax Reversed on Refunds', centsToDollars(-(report.tax_reversed_on_refunds_cents || 0))]),
-    csvRow(['Net Period DR-15 Tax Due', centsToDollars(report.net_tax_due_for_period_cents)]),
-    csvRow(['Less: FL DOR Remittances Paid', centsToDollars(-(report.tax_remitted_cents || 0))]),
-    csvRow(['Ending Sales Tax Payable (2100)', centsToDollars(report.ending_payable_cents)]),
+    glCsvRow(['Waves Pest Control — Florida DR-15 Sales Tax Summary', `${report.from} to ${report.to}`]),
+    glCsvRow([]),
+    glCsvRow(['Line Item', 'Amount']),
+    glCsvRow(['Opening FL Sales Tax Payable (2100)', moneyCell(report.opening_payable_cents)]),
+    glCsvRow(['Sales Tax Accrued on Taxable Invoices', moneyCell(report.tax_accrued_cents)]),
+    glCsvRow(['Less: Sales Tax Reversed on Refunds', moneyCell(-(report.tax_reversed_on_refunds_cents || 0))]),
+    glCsvRow(['Net Period DR-15 Tax Due', moneyCell(report.net_tax_due_for_period_cents)]),
+    glCsvRow(['Less: FL DOR Remittances Paid', moneyCell(-(report.tax_remitted_cents || 0))]),
+    glCsvRow(['Ending Sales Tax Payable (2100)', moneyCell(report.ending_payable_cents)]),
   ];
   return lines.join('\n');
 }
 
 function gl1099ToCsv(report) {
+  const unlinked = Array.isArray(report.unlinked_contractor_entries) ? report.unlinked_contractor_entries : [];
+  const readiness = report.ready_for_filing === false || unlinked.length > 0
+    ? 'INCOMPLETE — Resolve Exceptions Before Filing'
+    : 'Ready for Filing';
   const lines = [
-    csvRow(['Waves Pest Control — 1099-NEC Vendor Summary', `Tax Year ${report.year || ''}`, `Threshold $${centsToDollars(report.threshold_cents)}`]),
-    csvRow([]),
-    csvRow(['Vendor', 'Legal Name', 'Entity Type', 'Masked TIN', 'W-9 On File', 'Payments', 'Reportable Amount', 'Excluded (1099-K Card/Platform)', 'Filing Required']),
+    glCsvRow(['Waves Pest Control — 1099-NEC Vendor Summary', `Tax Year ${str(report.year)}`, `Threshold $${centsToDollars(report.threshold_cents)}`, readiness]),
+    glCsvRow([]),
+    glCsvRow(['Vendor', 'Legal Name', 'Entity Type', 'Masked TIN', 'W-9 On File', 'Payments', 'Reportable Amount', 'Excluded (1099-K Card/Platform)', 'Filing Required']),
   ];
   for (const v of report.vendors || []) {
-    lines.push(csvRow([
-      v.display_name || '',
-      v.legal_name || '',
-      v.entity_type || '',
+    lines.push(glCsvRow([
+      str(v.display_name),
+      str(v.legal_name),
+      str(v.entity_type),
       maskTinLast4(v.tin_last4),
       v.w9_on_file ? 'Yes' : 'No',
       v.payment_count ?? 0,
-      centsToDollars(v.total_paid_cents),
-      centsToDollars(v.excluded_1099k_cents),
+      moneyCell(v.total_paid_cents),
+      moneyCell(v.excluded_1099k_cents),
       v.filing_required ? 'Yes' : 'No',
     ]));
+  }
+  if (unlinked.length > 0) {
+    const unlinkedTotalCents = report.unlinked_contractor_cents
+      ?? unlinked.reduce((s, u) => s + (Number(u.amount_cents) || 0), 0);
+    lines.push(glCsvRow([]));
+    lines.push(glCsvRow(['WARNING: Unlinked Contractor Payments (Missing Vendor)', `${unlinked.length} entry(s)`, 'Total Unlinked', moneyCell(unlinkedTotalCents)]));
+    lines.push(glCsvRow(['Entry #', 'Date', 'Memo', 'Reportable Amount']));
+    for (const u of unlinked) {
+      lines.push(glCsvRow([str(u.entry_number), str(u.entry_date), str(u.memo), moneyCell(u.amount_cents)]));
+    }
   }
   return lines.join('\n');
 }
 
 function glDetailLinesToCsv(rows, { from = '', to = '' } = {}) {
   const lines = [
-    csvRow(['Waves Pest Control — General Ledger Detail', `${from || 'Start'} to ${to || 'End'}`]),
-    csvRow([]),
-    csvRow(['Entry #', 'Date', 'Entry Type', 'Source Type', 'Reference', 'Account Code', 'Account Name', 'Debit', 'Credit', 'Memo', 'Line Memo']),
+    glCsvRow(['Waves Pest Control — General Ledger Detail', `${from || 'Start'} to ${to || 'End'}`]),
+    glCsvRow([]),
+    glCsvRow(['Entry #', 'Date', 'Entry Type', 'Source Type', 'Reference', 'Account Code', 'Account Name', 'Debit', 'Credit', 'Memo', 'Line Memo']),
   ];
   for (const r of rows || []) {
-    lines.push(csvRow([
+    lines.push(glCsvRow([
       str(r.entry_number),
       str(r.entry_date),
       str(r.entry_type),
@@ -210,8 +245,8 @@ function glDetailLinesToCsv(rows, { from = '', to = '' } = {}) {
       str(r.reference),
       str(r.account_code),
       str(r.account_name),
-      r.debit_cents ? centsToDollars(r.debit_cents) : '',
-      r.credit_cents ? centsToDollars(r.credit_cents) : '',
+      r.debit_cents ? moneyCell(r.debit_cents) : '',
+      r.credit_cents ? moneyCell(r.credit_cents) : '',
       str(r.entry_memo),
       str(r.line_memo),
     ]));

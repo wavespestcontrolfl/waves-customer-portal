@@ -122,12 +122,40 @@ describe('accounting/csv-export serializers', () => {
       to: '2026-12-31',
       opening_payable_cents: 0,
       tax_accrued_cents: 1337,
-      tax_reversed_on_refunds_cents: 0,
-      net_tax_due_for_period_cents: 1337,
-      tax_remitted_cents: 0,
-      ending_payable_cents: 1337,
+      tax_reversed_on_refunds_cents: 1000,
+      net_tax_due_for_period_cents: 337,
+      tax_remitted_cents: 250,
+      ending_payable_cents: 87,
     });
-    expect(st).toContain('Ending Sales Tax Payable (2100),13.37');
+    expect(st).toContain('Less: Sales Tax Reversed on Refunds,-10.00');
+    expect(st).toContain('Less: FL DOR Remittances Paid,-2.50');
+    expect(st).not.toContain("'-10.00");
+    expect(st).toContain('Ending Sales Tax Payable (2100),0.87');
+
+    const lossPnl = glPnlToCsv({
+      basis: 'cash',
+      from: '2026-01-01',
+      to: '2026-01-31',
+      sections: { revenue: [], cogs: [], expenses: [{ code: '6350', name: '-DangerousLabel', schedule_c_line: '27a', deductible_pct: 100, amount_cents: 25000 }] },
+      totals: { revenue_cents: 0, cogs_cents: 0, gross_profit_cents: 0, gross_margin_pct: 0, operating_expenses_cents: 25000, ebitda_cents: -25000, net_income_cents: -25000, net_margin_pct: -100 },
+    });
+    expect(lossPnl).toContain("Operating Expenses,6350,'-DangerousLabel,27a,100%,250.00");
+    expect(lossPnl).toContain('Net Income,,,,-100%,-250.00');
+
+    const unlinked1099 = gl1099ToCsv({
+      year: 2026,
+      threshold_cents: 200000,
+      ready_for_filing: false,
+      vendors: [],
+      unlinked_contractor_count: 1,
+      unlinked_contractor_cents: 300000,
+      unlinked_contractor_entries: [
+        { entry_number: 99, entry_date: '2026-06-15', memo: 'Subcontractor check', amount_cents: 300000 },
+      ],
+    });
+    expect(unlinked1099).toContain('INCOMPLETE');
+    expect(unlinked1099).toContain('WARNING: Unlinked Contractor Payments (Missing Vendor),1 entry(s),Total Unlinked,3000.00');
+    expect(unlinked1099).toContain('99,2026-06-15,Subcontractor check,3000.00');
 
     const detail = glDetailLinesToCsv([
       { entry_number: 42, entry_date: '2026-12-01', entry_type: 'operational', source_type: 'payment', reference: 'ref-1', account_code: '1010', account_name: 'Checking', debit_cents: 11700, credit_cents: 0, entry_memo: '+Formula', line_memo: '' },
