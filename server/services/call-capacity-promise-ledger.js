@@ -26,6 +26,7 @@ const { isExcludedLocality, isExcludedZip, sharedZipNeedsCity, normalizeLocality
 const { applyOpenLeadPredicate } = require('./lead-statuses');
 const { leadContactCompleteness } = require('../utils/lead-contact-completeness');
 const { firstDeliveryEvidenceSql } = require('./self-serve-estimates');
+const { DISPATCH_OWNED_PENDING_SOURCE_ACTIONS, isUnreviewedDispatchOwned } = require('./call-booking-source-actions');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { deliveredTexts } = require('./messaging/auto-text-holds');
 const { phoneIdentitySql } = require('./sms-response-policy');
@@ -409,6 +410,12 @@ function deduplicateCallers(calls) {
   return [...byCaller.values()];
 }
 
+function isUnapprovedAiBooking(v) {
+  if (!v || !DISPATCH_OWNED_PENDING_SOURCE_ACTIONS.includes(v.source_action)) return false;
+  if (isUnreviewedDispatchOwned(v)) return true;
+  return ['cancelled', 'skipped'].includes(String(v.status || '').toLowerCase()) && !v.customer_confirmed;
+}
+
 function buildResponseIndexes(visits, estimates, outboundSms) {
   const visitsByCall = new Map();
   const unlinkedVisitsByCustomer = new Map();
@@ -423,6 +430,7 @@ function buildResponseIndexes(visits, estimates, outboundSms) {
     map.get(k).push(val);
   };
   for (const v of visits) {
+    if (isUnapprovedAiBooking(v)) continue;
     const bookedAt = v.booked_at || v.created_at;
     if (v.source_call_log_id) push(visitsByCall, v.source_call_log_id, bookedAt);
     else push(unlinkedVisitsByCustomer, v.customer_id, bookedAt);
@@ -632,12 +640,17 @@ async function loadPromiseLedgerInputs(db, now, days) {
   const windowEnd = new Date(to.getTime() + PROMISE_WINDOW_MS);
 
   const quoteDeliveredSql = firstDeliveryEvidenceSql('e');
-  const bookedAtSql = 'CASE WHEN ss.source_estimate_id IS NOT NULL AND se.accepted_at IS NOT NULL THEN se.accepted_at ELSE ss.created_at END';
+  const dispatchOwnedListSql = DISPATCH_OWNED_PENDING_SOURCE_ACTIONS.map((a) => `'${a}'`).join(', ');
+  const bookedAtSql = `CASE
+    WHEN ss.source_action IN (${dispatchOwnedListSql}) THEN COALESCE(ss.confirmed_at, ss.field_confirmed_at, ss.created_at)
+    WHEN ss.source_estimate_id IS NOT NULL AND se.accepted_at IS NOT NULL THEN se.accepted_at
+    ELSE ss.created_at
+  END`;
   const smsCallIdSql = "COALESCE(metadata->>'call_log_id', metadata->>'callLogId')";
   const callIdTexts = callIds.map(String);
 
   const [visits, estimates, outboundSms] = await Promise.all([
-    excludeHeld(db('scheduled_services as ss'), 'ss')
+    db('scheduled_services as ss')
       .leftJoin('estimates as se', 'se.id', 'ss.source_estimate_id')
       .whereNotNull('ss.customer_id')
       .whereNull('ss.reservation_expires_at')
@@ -646,7 +659,7 @@ async function loadPromiseLedgerInputs(db, now, days) {
         q.whereIn('ss.source_call_log_id', callIds);
         if (custIds.length) q.orWhere((u) => u.whereNull('ss.source_call_log_id').whereIn('ss.customer_id', custIds));
       })
-      .select('ss.source_call_log_id', 'ss.customer_id', 'ss.created_at', db.raw(`${bookedAtSql} AS booked_at`)),
+      .select('ss.source_call_log_id', 'ss.customer_id', 'ss.created_at', 'ss.source_action', 'ss.status', 'ss.customer_confirmed', db.raw(`${bookedAtSql} AS booked_at`)),
     db('estimates as e')
       .whereRaw(`${quoteDeliveredSql} >= ? AND ${quoteDeliveredSql} <= ?`, [from, windowEnd])
       .where((q) => {

@@ -150,12 +150,15 @@ describe('Phase 2b: Matt Area-Capacity View & Weekly 15-Minute Promise Ledger', 
         { id: 'c-alt', customer_id: null, phone_key: '9415550202', started_at: '2026-12-18T15:00:00Z' },
         { id: 'c-hold-late', customer_id: 'cu-hl', phone_key: '9415550203', started_at: '2026-12-18T15:00:00Z' },
         { id: 'c-hold-pre', customer_id: 'cu-hp', phone_key: '9415550204', started_at: '2026-12-18T15:00:00Z' },
+        { id: 'c-ai-pend', customer_id: 'cu-ap', phone_key: '9415550205', started_at: '2026-12-18T15:00:00Z' },
       ],
       visits: [
         // Hold created at +10m but committed at +20m -> misses 15m promise!
         { source_call_log_id: null, customer_id: 'cu-hl', created_at: '2026-12-18T15:10:00Z', booked_at: '2026-12-18T15:20:00Z' },
         // Hold created 5m before call but committed at +6m -> earns 15m booking credit!
         { source_call_log_id: null, customer_id: 'cu-hp', created_at: '2026-12-18T14:55:00Z', booked_at: '2026-12-18T15:06:00Z' },
+        // Unreviewed AI voice booking awaiting office approval must NOT earn booking credit!
+        { source_call_log_id: 'c-ai-pend', customer_id: 'cu-ap', source_action: 'voice_agent', status: 'pending', customer_confirmed: false, created_at: '2026-12-18T15:02:00Z', booked_at: '2026-12-18T15:02:00Z' },
       ],
       estimates: [
         { customer_id: 'cu-r', phone_key: '9415550201', delivered_at: '2026-12-18T14:06:00Z', sent_at: '2026-12-18T16:30:00Z' },
@@ -164,7 +167,7 @@ describe('Phase 2b: Matt Area-Capacity View & Weekly 15-Minute Promise Ledger', 
         { call_log_id: 'c-alt', phone_key: '9415559999', created_at: '2026-12-18T15:04:00Z' },
       ],
     });
-    expect(altLedger).toMatchObject({ totalQualifiedLeads: 4, promisedWithin15m: 3, bookedWithin15m: 1, quoteSentWithin15m: 1, offerSmsWithin15m: 1, missedPromise: 1, promisePct: 75 });
+    expect(altLedger).toMatchObject({ totalQualifiedLeads: 5, promisedWithin15m: 3, bookedWithin15m: 1, quoteSentWithin15m: 1, offerSmsWithin15m: 1, missedPromise: 2, promisePct: 60 });
 
     // Explicitly disqualified stamped lead cannot be overridden by an unrelated qualified lead on the same phone
     const explicitDisq = filterQualifiedLeadCalls(
