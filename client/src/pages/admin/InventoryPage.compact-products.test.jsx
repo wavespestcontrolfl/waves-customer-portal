@@ -131,14 +131,19 @@ describe('Inventory compact layout and products controls', () => {
 
     const search = screen.getByRole('textbox', { name: 'Search products' });
     expect(search).toHaveAttribute('placeholder', 'Search product or ingredient');
+    const start = search.closest('.inv-search-sticky').previousElementSibling;
+    start.scrollIntoView = vi.fn();
     fireEvent.change(search, { target: { value: 'barrier' } });
+    expect(start.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', behavior: 'instant' });
     await waitFor(() =>
       expect(fetch.mock.calls.some(([u]) => String(u).includes('search=barrier'))).toBe(true),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
     expect(search).toHaveValue('');
 
+    start.scrollIntoView.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    expect(start.scrollIntoView).toHaveBeenCalledOnce();
     fireEvent.change(screen.getByLabelText('Product category'), { target: { value: 'General pest' } });
     fireEvent.click(screen.getByRole('button', { name: /Needs Price 3/ }));
     await waitFor(() =>
@@ -150,6 +155,20 @@ describe('Inventory compact layout and products controls', () => {
     expect(screen.getByText('Category: General pest')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
     await waitFor(() => expect(screen.queryByText('Category: General pest')).not.toBeInTheDocument());
+  });
+
+  it('shows editable size and category when editing an expanded product', async () => {
+    mount('tab=products', 'admin');
+    const toggle = await screen.findByRole('button', { name: 'Synthetic barrier concentrate' });
+    const row = toggle.closest('tr');
+    fireEvent.click(toggle);
+    fireEvent.click(row.querySelector('button[title="Edit"]'));
+    expect(row).toHaveAttribute('data-editing', 'true');
+    expect(row).toHaveAttribute('data-expanded', 'false');
+    expect(row.querySelector('.inv-cell-category input')).toBeVisible();
+    expect(row.querySelector('.inv-cell-size input')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(row).toHaveAttribute('data-editing', 'false');
   });
 
   it('renders null stock as unknown dash, expands and closes row details in place, and preserves delete confirmation', async () => {

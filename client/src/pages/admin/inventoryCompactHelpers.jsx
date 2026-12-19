@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { Badge, Button, Input, Select, cn } from "../../components/ui";
 
@@ -156,6 +156,10 @@ export function InventoryStatsBar({ stats, tab, isAdminRole, hideMoreCounts = fa
 
 export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilterChange, catFilter, onCatFilterChange, categories, stats, canAuthor }) {
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const start = useRef(null);
+  useLayoutEffect(() => {
+    start.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+  }, [search, filter, catFilter, filtersOpen]);
   const [all, low, ...pricing] = productFilters(stats?.products ?? {}, canAuthor);
   const activePrice = pricing.find((item) => item.key === filter);
   const extraCount = Number(Boolean(catFilter)) + Number(Boolean(activePrice));
@@ -172,6 +176,7 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
 
   return (
     <>
+      <div ref={start} aria-hidden="true" className="md:scroll-mt-3" />
       <div className="inv-search-sticky">
         <div className="inv-search-field">
           <Search size={16} aria-hidden="true" className="inv-search-icon" />
@@ -183,8 +188,7 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
           )}
         </div>
         <div className="inv-tabs-row">
-          {renderTab({ ...all, label: "All" })}
-          {renderTab(low)}
+          {renderTab({ ...all, label: "All" })}{renderTab(low)}
           <button type="button" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((o) => !o)} className={cn("inv-tab-btn inv-tab-filters u-focus-ring", (filtersOpen || extraCount > 0) && "inv-tab-active")}>
             <SlidersHorizontal size={15} aria-hidden="true" /> Filters{extraCount > 0 ? ` (${extraCount})` : ""}
           </button>
