@@ -1946,8 +1946,10 @@ async function attachOfficeToldFields(req, rows) {
   try {
     if (isTechnicianRequest(req) || !Array.isArray(rows) || !rows.length) return;
     const fields = await require('../services/time-promise').loadOfficeToldFields(db, rows);
+    const saveGuardEnabled = require('../config/feature-gates').saveTimePromiseGuardLive?.() === true;
     for (const row of rows) {
       const found = fields.get(row.id);
+      if (saveGuardEnabled) row.saveTimePromiseGuard = true;
       if (!found) continue;
       if (found.customerAskedTime !== undefined) row.customerAskedTime = found.customerAskedTime;
       if (found.told) row.told = found.told;
@@ -1971,7 +1973,9 @@ async function officeFieldsForVisit(id) {
     const row = await db('scheduled_services').where({ id }).first('id', 'scheduled_date', 'status');
     if (!row) return {};
     const found = (await timePromise.loadOfficeToldFields(db, [row])).get(row.id);
-    return found ? { office: found } : {};
+    const saveGuardEnabled = require('../config/feature-gates').saveTimePromiseGuardLive?.() === true;
+    if (!found && !saveGuardEnabled) return {};
+    return { office: { ...(found || {}), ...(saveGuardEnabled ? { saveTimePromiseGuard: true } : {}) } };
   } catch (err) {
     logger.warn(`[admin-schedule] office fields failed (${err.code || err.name || 'error'})`);
     return {};
@@ -9087,6 +9091,21 @@ function assertNoDiscountStackGroupConflict(rows) {
     { code: 'DISCOUNT_STACK_GROUP_CONFLICT' },
   );
 }
+
+// Read-only server-rendered SMS preview for Edit/Reschedule/Create Save screens
+// (owner 2026-12-19 "build both", GATE_SAVE_TIME_PROMISE_GUARD, $0/mo).
+router.post('/sms-preview', requireAdmin, async (req, res, next) => {
+  try {
+    if (require('../config/feature-gates').saveTimePromiseGuardLive?.() !== true) {
+      return res.status(404).json({ enabled: false });
+    }
+    const { buildSaveSmsPreview } = require('../services/save-sms-preview');
+    const preview = await buildSaveSmsPreview(db, req.body || {});
+    return res.json(preview);
+  } catch (err) {
+    return next(err);
+  }
+});
 
 router.post('/preview', requireAdmin, async (req, res, next) => {
   try {
