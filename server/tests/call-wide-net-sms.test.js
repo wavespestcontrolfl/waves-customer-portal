@@ -16,12 +16,14 @@ const {
   countRecentOutboundTouches24h,
   hasCompetingOpenQuestion,
   acquireMissedCallAtomicClaim,
+  settleMissedCallAtomicClaim,
   hasMissedCallLaneClaim,
   callAlreadyHasBookedVisit,
 } = require('../services/call-wide-net-sms-guards');
 const {
   anyWideNetGateLive,
   normalizePersistedRouting,
+  hasAcceptedInAreaValidation,
   evaluateCallWideNetCandidate,
   prepareOfferPayload,
   pickDistinctTwoSlots,
@@ -83,6 +85,11 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
     const missed = buildWideNetSmsCopy('missed_instant', { firstName: 'Qxzz' });
     expect(missed).toMatch(/^Hi, this is Waves\./);
     expect(missed).not.toMatch(/Waves Pest Control|Adam|Benetti|Qxzz/i);
+
+    // Caller whose name matches brand-filter token falls back cleanly to generic greeting (never throws)
+    expect(safeSmsFirstName('Adam')).toBeNull();
+    expect(safeSmsFirstName('Benetti')).toBeNull();
+    expect(buildWideNetSmsCopy('missed_instant', { firstName: 'Adam' })).toMatch(/^Hi, this is Waves\./);
 
     const price = buildWideNetSmsCopy('price_link', { firstName: 'Sarah', estimateUrl: 'https://portal.wavespestcontrol.com/estimate/tok-1' });
     expect(price).toContain('Hi Sarah, this is Waves.');
@@ -208,6 +215,7 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
           selectedEstCols.push(...cols);
           return Promise.resolve([
             { id: 'e-comm', token: 'tok-c', customer_id: 'c-1', customer_phone: '+19415550101', estimate_data: { propertyType: 'commercial' } },
+            { id: 'e-intl', token: 'tok-i', customer_id: 'c-1', customer_phone: '+449415550101', estimate_data: { estimatorEngine: { callLogId: 'call-req' } } },
             { id: 'e-other-recip', token: 'tok-r', customer_id: 'c-1', customer_phone: '+19415558888', estimate_data: { estimatorEngine: { callLogId: 'call-req' } } },
             { id: 'e-other', token: 'tok-o', customer_id: 'c-1', customer_phone: '+19415550101', estimate_data: { estimatorEngine: { callLogId: 'other-call' } } },
             { id: 'e-good', token: 'tok-ok', customer_id: 'c-1', customer_phone: '+19415550101', estimate_data: { estimatorEngine: { callLogId: 'call-req' } } },
@@ -249,21 +257,58 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
     });
     expect(clarifyPayload.body).toContain('Sun, Dec 20 (9:00 AM - 11:00 AM)');
 
-    // Routing adapter reads ai_validation.routing & call_log.ai_address_validation
+    // Routing adapter reads ai_validation.routing & call_log.ai_address_validation,
+    // and excludes wrapper reason 'triage_flags' so address-only holds classify as hold_and_clarify
     const persisted = normalizePersistedRouting({
-      ai_validation: { routing: { allowed: false, reason: 'out_of_area', flags: ['out_of_area'], appointment_blocking_flags: ['caller_not_authorized'] } },
-      ai_address_validation: { status: 'out_of_area', inServiceArea: false },
+      ai_validation: { routing: { allowed: false, reason: 'triage_flags', flags: ['missing_service_address'], appointment_blocking_flags: ['missing_service_address'] } },
+      ai_address_validation: { status: 'incomplete', inServiceArea: true },
     });
-    expect(persisted.routingResult).toMatchObject({ allowed: false, appointmentBlockingFlags: ['caller_not_authorized'] });
-    expect(persisted.addressValidation).toMatchObject({ status: 'out_of_area', inServiceArea: false });
+    expect(persisted.routingResult).toMatchObject({ allowed: false, appointmentBlockingFlags: ['missing_service_address'], blockedReasons: [] });
+    expect(persisted.addressValidation).toMatchObject({ status: 'incomplete', inServiceArea: true });
+    const clarifyEval = evaluateCallWideNetCandidate({
+      call: { ...call, created_at: '2026-12-18T16:20:00Z', duration_seconds: 60 },
+      extraction: {
+        ...extraction,
+        scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-20T14:00:00Z' },
+        property: { service_address: { city: 'Bradenton', postal_code: '34210' } },
+      },
+      routingResult: persisted.routingResult,
+      addressValidation: persisted.addressValidation,
+    }, { now, env: { GATE_CALL_ADDRESS_CLARIFY_SMS: 'true' } });
+    expect(clarifyEval).toMatchObject({ eligible: true, offerKind: 'address_clarify' });
 
     // Eligible Waves line rejects toll-free AI line and accepts Bradenton office line
     expect(isEligibleCustomerFacingSmsLine('+19412975749')).toBe('+19412975749');
     expect(isEligibleCustomerFacingSmsLine('+18005550199')).toBeNull();
 
-    // Property match refuses different street number & authorization rejects unconfirmed auto-linked slot + inactive customer
-    expect(propertiesMatchForBooking({ street_line1: '200 Pine Ave' }, { address_line1: '100 Oak St', city: 'Bradenton', zip: '34210' })).toBe(false);
-    expect(propertiesMatchForBooking({ street_line1: '100 Oak St', city: 'Bradenton', postal_code: '34210' }, { address_line1: '100 Oak St', city: 'Bradenton', zip: '34210' })).toBe(true);
+    // Property match reads canonical V2 street_line_1 / street_line_2 (never drops stated unit when on-file unit is blank)
+    expect(propertiesMatchForBooking({ street_line_1: '200 Pine Ave', city: 'Bradenton', postal_code: '34210' }, { address_line1: '100 Oak St', city: 'Bradenton', zip: '34210' })).toBe(false);
+    expect(propertiesMatchForBooking({ street_line_1: '100 Oak St', street_line_2: 'Unit C', city: 'Bradenton', postal_code: '34210' }, { address_line1: '100 Oak St', address_line2: 'Unit B', city: 'Bradenton', zip: '34210' })).toBe(false);
+    expect(propertiesMatchForBooking({ street_line_1: '100 Oak St', street_line_2: 'Apt 4', city: 'Bradenton', postal_code: '34210' }, { address_line1: '100 Oak St', address_line2: '', city: 'Bradenton', zip: '34210' })).toBe(false);
+    expect(propertiesMatchForBooking({ street_line_1: '100 Oak St', street_line_2: 'Unit B', city: 'Bradenton', postal_code: '34210' }, { address_line1: '100 Oak St', address_line2: 'Unit B', city: 'Bradenton', zip: '34210' })).toBe(true);
+
+    // Fail-closed address validation for route_slot_offer (rejects missing, api_unavailable, confirm_needed, missing_unit_number)
+    expect(hasAcceptedInAreaValidation(null, null, null)).toBe(false);
+    expect(hasAcceptedInAreaValidation({ status: 'api_unavailable', inServiceArea: true }, null, null)).toBe(false);
+    expect(hasAcceptedInAreaValidation({ status: 'confirm_needed', inServiceArea: true }, null, null)).toBe(false);
+    expect(hasAcceptedInAreaValidation({ status: 'validated_accept', inServiceArea: true }, { flags: ['missing_unit_number'] }, null)).toBe(false);
+    expect(hasAcceptedInAreaValidation({ status: 'validated_accept', inServiceArea: true }, { flags: [] }, null)).toBe(true);
+    expect(hasAcceptedInAreaValidation({ status: 'corrected', inServiceArea: true }, { flags: [] }, null)).toBe(true);
+
+    // Uncertain ('unknown') provider delivery retains missed-call claim as 'uncertain'; only 'not_sent' deletes it
+    const claimOps = [];
+    const settleClaimDb = () => ({
+      where: (w) => ({
+        update: (patch) => { claimOps.push({ op: 'update', w, patch }); return Promise.resolve(1); },
+        del: () => { claimOps.push({ op: 'del', w }); return Promise.resolve(1); },
+      }),
+    });
+    await settleMissedCallAtomicClaim(settleClaimDb, { phoneE164: '+19415550101', certainty: 'unknown' });
+    await settleMissedCallAtomicClaim(settleClaimDb, { phoneE164: '+19415550101', certainty: 'not_sent' });
+    expect(claimOps).toEqual([
+      { op: 'update', w: { phone: '+19415550101', outcome: 'dispatching' }, patch: { outcome: 'uncertain' } },
+      { op: 'del', w: { phone: '+19415550101', outcome: 'dispatching' } },
+    ]);
     expect(isAuthorizedAccountCaller({ id: 'c-1', active: false, phone: '+19415550101' }, '9415550101')).toBe(false);
     expect(isAuthorizedAccountCaller({
       id: 'c-1', active: true, phone: '+19415550999', service_contact_phone: '+19415550101',
@@ -345,6 +390,10 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
             if (table === 'customers') return Promise.resolve(custOverride);
             return Promise.resolve(null);
           },
+          join() { return q; },
+          whereRaw() { return q; },
+          limit() { return q; },
+          select() { return Promise.resolve([]); },
           update(patch) { updates.push({ table, patch }); return Promise.resolve(1); },
         };
         return q;
@@ -361,6 +410,7 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
       lockCustomerComms: async (_trx, cid) => { lockOrder.push(`cust:${cid}`); },
       findConflictingVisits: async (args) => { conflictArgs.push(args); return []; },
       skipCompetingConversationCheck: true,
+      skipRescheduleConflictCheck: true,
       skipReplyGuardDb: true,
     };
 
@@ -376,6 +426,10 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
     expect(await handleWideNetSlotReply({
       fromPhone: '+19415550101', toPhone: '+19412975749', body: '1', repliedAt: now,
       db: makeTrxDb({ ...customerRow, address_line1: '999 Different Rd' }), env, deps: baseDeps,
+    })).toEqual({ matched: false });
+    expect(await handleWideNetSlotReply({
+      fromPhone: '+19415550101', toPhone: '+19412975749', body: '1', repliedAt: now,
+      db: makeTrxDb({ ...customerRow, address_line2: 'Unit C' }), env, deps: baseDeps,
     })).toEqual({ matched: false });
     lockOrder.length = 0;
 

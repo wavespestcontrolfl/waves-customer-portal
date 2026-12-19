@@ -35,14 +35,16 @@ const { ASSESSMENT_SERVICE_KEY } = require('./assessment-booking');
 const { isCommercialEstimateData } = require('./estimate-delivery-options');
 const { etWallClockOfConfirmedStart } = require('./call-triage-flags');
 const { loadBookableCallServices, resolveCallBookingCatalogService } = require('./call-booking-catalog');
+const { autoTextHoldReason } = require('./messaging/auto-text-holds');
+const { phoneIdentityKey } = require('../utils/phone');
 const {
   MAX_TOUCHES_24H,
   UNAUTHORIZED_CALLER_RELATIONSHIPS,
-  phoneLast10,
   normalizeUsSmsPhone,
   isDirectAccountHolderPhone,
   isAuthorizedAccountCaller,
   resolveEligibleOutboundWavesLine,
+  statedStreetOf,
   propertiesMatchForBooking,
   isPositivelyServedTerritory,
   checkCallerAndEtQuietHours,
@@ -125,9 +127,10 @@ function computeRoutingAllowed(dec, aiRouting) {
   return Boolean(aiRouting && aiRouting.allowed === true);
 }
 
+const ROUTING_REASON_WRAPPERS = new Set(['', 'triage_flags', 'ok', 'auto_routable']);
+
 function buildPersistedRoutingResult(dec, aiVal, aiRouting) {
-  const blocked = [...listOf(dec && dec.blocked_reasons)];
-  if (aiRouting && aiRouting.reason) blocked.push(aiRouting.reason);
+  const blocked = listOf(dec && dec.blocked_reasons).filter((r) => !ROUTING_REASON_WRAPPERS.has(String(r || '')));
   const blockingFlags = [
     ...listOf(aiRouting && aiRouting.appointment_blocking_flags),
     ...listOf(aiVal.appointment_blocking_flags),
@@ -257,16 +260,38 @@ async function findTwoNearbyRouteSlots(args) {
   return pickDistinctTwoSlots(res && res.slots, { serviceType, serviceId, serviceKey, durationMinutes, address });
 }
 
-async function checkSharedSendGuards(db, { call, extraction, offerKind, phoneNorm, now, excludeOfferId = null }) {
+async function checkMissedInstantGuards(db, { call, phoneNorm, now, skipAutoTextHold = false }) {
+  if (await hasMissedCallLaneClaim(db, phoneNorm.last10, call)) return 'missed_call_lane_claimed';
+  if (await hasNewerAnsweredCall(db, phoneNorm.last10, call.created_at)) return 'answered_later';
+  if (skipAutoTextHold !== true) {
+    const hold = await autoTextHoldReason(phoneNorm.e164, {
+      callAt: new Date((call && call.created_at) || now),
+      originCallId: call && call.id,
+      excludeMessageTypes: ['call_missed_instant'],
+      dbi: db,
+    });
+    if (hold) return `auto_text_hold:${hold}`;
+  }
+  return null;
+}
+
+async function checkSharedSendGuards(db, { call, extraction, offerKind, phoneNorm, now, excludeOfferId = null, customerId = null, skipAutoTextHold = false }) {
   const veto = await checkSmsVetoes(db, phoneNorm.e164, { extraction });
   if (veto) return veto;
-  if (await callAlreadyHasBookedVisit(db, call.id)) return 'already_booked';
+  const booked = await callAlreadyHasBookedVisit(db, call.id, {
+    customerId: customerId || (call && call.customer_id),
+    since: call && call.created_at,
+    phone: phoneNorm.e164,
+  });
+  if (booked) return 'already_booked';
   if (offerKind === 'missed_instant') {
-    if (await hasMissedCallLaneClaim(db, phoneNorm.last10, call)) return 'missed_call_lane_claimed';
-    if (await hasNewerAnsweredCall(db, phoneNorm.last10, call.created_at)) return 'answered_later';
+    const missedBlock = await checkMissedInstantGuards(db, { call, phoneNorm, now, skipAutoTextHold });
+    if (missedBlock) return missedBlock;
   }
   if (await countRecentOutboundTouches24h(db, phoneNorm.last10, now, { excludeOfferId }) >= MAX_TOUCHES_24H) return 'touch_cap_24h';
-  if (await hasCompetingOpenQuestion(db, phoneNorm.last10, now, { excludeOfferId })) return 'competing_open_question';
+  if (await hasCompetingOpenQuestion(db, phoneNorm.last10, now, { excludeOfferId, customerId: customerId || (call && call.customer_id) })) {
+    return 'competing_open_question';
+  }
   return null;
 }
 
@@ -422,9 +447,10 @@ function estimateBelongsToVerifiedRecipient(est, { call, phoneNorm, customer, ex
   if (isCommercialEstimateData(estData)) return false;
   const linkedCall = estData && estData.estimatorEngine && estData.estimatorEngine.callLogId;
   if (linkedCall && String(linkedCall) !== String(call.id)) return false;
-  const estPhoneLast10 = phoneLast10(est.customer_phone);
-  if (estPhoneLast10) return estPhoneLast10 === phoneNorm.last10;
-  return Boolean(call.customer_id && String(est.customer_id) === String(call.customer_id) && isDirectAccountHolderPhone(customer, phoneNorm.last10));
+  const targetKey = phoneNorm.identityKey || phoneIdentityKey(phoneNorm.e164 || phoneNorm.last10);
+  const estPhoneKey = phoneIdentityKey(String(est.customer_phone || ''));
+  if (estPhoneKey) return estPhoneKey === targetKey;
+  return Boolean(call.customer_id && String(est.customer_id) === String(call.customer_id) && isDirectAccountHolderPhone(customer, targetKey));
 }
 
 // Strict published-only residential estimate lookup (NEVER auto-sends drafts or another recipient's quote).
@@ -432,7 +458,8 @@ async function loadVerifiedPublishedEstimate(db, { call, extraction = null, phon
   if (!call || !phoneNorm) return null;
   const rel = String((extraction && extraction.caller && extraction.caller.relationship_to_property) || '').trim().toLowerCase();
   if (rel && UNAUTHORIZED_CALLER_RELATIONSHIPS.has(rel)) return null;
-  const canQueryByCustomer = Boolean(call.customer_id && isDirectAccountHolderPhone(customer, phoneNorm.last10));
+  const targetKey = phoneNorm.identityKey || phoneIdentityKey(phoneNorm.e164 || phoneNorm.last10);
+  const canQueryByCustomer = Boolean(call.customer_id && isDirectAccountHolderPhone(customer, targetKey));
   const rows = await db('estimates')
     .whereNull('archived_at')
     .whereIn('status', ['sent', 'viewed'])
@@ -454,36 +481,44 @@ async function loadVerifiedPublishedEstimate(db, { call, extraction = null, phon
 async function resolveCatalogServiceForOffer(db, call, extraction) {
   const services = await loadBookableCallServices(db);
   const sr = (extraction && extraction.service_request) || {};
+  const transcription = (call && call.transcription) || '';
+  const { applyRecurringIntentDefault } = require('./call-recording-processor');
+  const rawView = {
+    specific_service_name: sr.specific_service_name || null,
+    matched_service: sr.matched_service || null,
+    requested_service: sr.requested_service || sr.primary_service_category || null,
+  };
+  const serviceNames = services.map((s) => s.name).filter(Boolean);
+  const extracted = applyRecurringIntentDefault(rawView, transcription, serviceNames);
   const resolved = services.length
-    ? resolveCallBookingCatalogService({
-      extracted: {
-        specific_service_name: sr.specific_service_name || null,
-        matched_service: sr.matched_service || null,
-        requested_service: sr.requested_service || sr.service_category || null,
-      },
-      transcription: (call && call.transcription) || '',
-      services,
-      v2Extraction: extraction || null,
-    })
+    ? resolveCallBookingCatalogService({ extracted, transcription, services, v2Extraction: extraction || null })
     : null;
   if (resolved) return resolved;
   const fallback = services.find((s) => s.service_key === ASSESSMENT_SERVICE_KEY);
   return fallback || { id: null, name: 'Waves Assessment', service_key: ASSESSMENT_SERVICE_KEY, default_duration_minutes: 60 };
 }
 
-function addressValidationBlocksBooking(av) {
-  if (!av || typeof av !== 'object') return false;
-  if (av.inServiceArea === false) return true;
-  const st = String(av.status || '').toLowerCase();
-  return st === 'out_of_area' || st === 'invalid' || st === 'unverified';
+const ACCEPTED_ADDRESS_VALIDATION_STATUSES = new Set(['validated_accept', 'corrected']);
+
+function hasAcceptedInAreaValidation(av, routingResult, extraction) {
+  if (!av || typeof av !== 'object' || av.inServiceArea !== true) return false;
+  if (!ACCEPTED_ADDRESS_VALIDATION_STATUSES.has(String(av.status || '').toLowerCase())) return false;
+  if (av.missingUnit === true || av.missing_unit === true) return false;
+  const flags = [
+    ...listOf(extraction && extraction.triage_flags),
+    ...listOf(routingResult && routingResult.flags),
+    ...listOf(routingResult && routingResult.appointmentBlockingFlags),
+  ];
+  return !flags.includes('missing_unit_number');
 }
 
-async function prepareRouteSlotPayload(db, { call, extraction, phoneNorm, customer, addressValidation, knownCallerPropertyCount, firstName, now, deps }) {
-  if (!isAuthorizedAccountCaller(customer, phoneNorm.last10, extraction)) return null;
+async function prepareRouteSlotPayload(db, { call, extraction, phoneNorm, customer, routingResult, addressValidation, knownCallerPropertyCount, firstName, now, deps }) {
+  const targetKey = phoneNorm.identityKey || phoneIdentityKey(phoneNorm.e164 || phoneNorm.last10);
+  if (!isAuthorizedAccountCaller(customer, targetKey, extraction)) return null;
   if (customer.lat == null || customer.lng == null || !isPositivelyServedTerritory(customer.city, customer.zip)) return null;
-  if (addressValidationBlocksBooking(addressValidation)) return null;
+  if (!hasAcceptedInAreaValidation(addressValidation, routingResult, extraction)) return null;
   const statedAddr = serviceAddressOf(extraction);
-  const statedStreet = String(statedAddr.street_line1 || statedAddr.address_line1 || statedAddr.street || '').trim();
+  const statedStreet = statedStreetOf(statedAddr);
   if (knownCallerPropertyCount > 1 && !statedStreet) return null;
   if (!propertiesMatchForBooking(statedAddr, customer)) return null;
 
@@ -511,7 +546,7 @@ async function prepareRouteSlotPayload(db, { call, extraction, phoneNorm, custom
   return { body: buildWideNetSmsCopy('route_slot_offer', { firstName, serviceLabel: catalog.name, slots }), slotOptions: slots, estimateId: null };
 }
 
-async function prepareOfferPayload(db, { call, extraction, offerKind, phoneNorm, customer, addressValidation, knownCallerPropertyCount, now, deps }) {
+async function prepareOfferPayload(db, { call, extraction, offerKind, phoneNorm, customer, routingResult, addressValidation, knownCallerPropertyCount, now, deps }) {
   const firstName = orNull((extraction && extraction.caller && extraction.caller.first_name) || (customer && customer.first_name));
   if (offerKind === 'missed_instant') {
     return { body: buildWideNetSmsCopy('missed_instant', { firstName }), slotOptions: null, estimateId: null };
@@ -530,7 +565,7 @@ async function prepareOfferPayload(db, { call, extraction, offerKind, phoneNorm,
   }
   if (offerKind === 'route_slot_offer') {
     return prepareRouteSlotPayload(db, {
-      call, extraction, phoneNorm, customer, addressValidation, knownCallerPropertyCount, firstName, now, deps,
+      call, extraction, phoneNorm, customer, routingResult, addressValidation, knownCallerPropertyCount, firstName, now, deps,
     });
   }
   return null;
@@ -565,13 +600,13 @@ async function processCandidateCall(db, call, { now, env, deps }) {
   if (!fromPhoneE164) return false;
   const payload = await prepareOfferPayload(db, {
     call, extraction, offerKind: evalRes.offerKind, phoneNorm: evalRes.phoneNorm,
-    customer, addressValidation, knownCallerPropertyCount, now, deps,
+    customer, routingResult, addressValidation, knownCallerPropertyCount, now, deps,
   });
   if (!payload) return false;
   const res = await reserveAndSendWideNetOffer({
     db, call, extraction, offerKind: evalRes.offerKind, phoneNorm: evalRes.phoneNorm, fromPhoneE164,
     body: payload.body, slotOptions: payload.slotOptions, estimateId: payload.estimateId,
-    customer, customerAuthorized: isAuthorizedAccountCaller(customer, evalRes.phoneNorm.last10, extraction),
+    customer, customerAuthorized: isAuthorizedAccountCaller(customer, evalRes.phoneNorm.identityKey, extraction),
     now, deps,
   });
   return res.status === 'sent';
@@ -598,7 +633,11 @@ async function runCallWideNetSmsSweep({ db = defaultDb, now = new Date(), env = 
     let sent = 0;
     for (const call of (calls || [])) {
       if (sent >= MAX_SENDS_PER_TICK) break;
-      if (await processCandidateCall(db, call, { now, env, deps })) sent += 1;
+      try {
+        if (await processCandidateCall(db, call, { now, env, deps })) sent += 1;
+      } catch (err) {
+        logger.warn(`[call-wide-net-sms] candidate skipped (${err?.code || err?.name || 'error'})`);
+      }
     }
     return { skipped: false, sent };
   });
@@ -610,6 +649,7 @@ module.exports = {
   formatSlotLabel,
   resolveVerifiedCallPhone,
   normalizePersistedRouting,
+  hasAcceptedInAreaValidation,
   evaluateCallWideNetCandidate,
   prepareOfferPayload,
   pickDistinctTwoSlots,

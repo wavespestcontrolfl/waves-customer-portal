@@ -39,6 +39,7 @@ const {
   buildWideNetSmsCopy,
   countRecentOutboundTouches24h,
   checkSmsVetoes,
+  hasPendingRescheduleOffer,
   callAlreadyHasBookedVisit,
 } = require('./call-wide-net-sms-guards');
 
@@ -255,6 +256,23 @@ async function loadLockedAuthorizedCustomer(trx, customerId, phoneLast10Val, cho
   return customer;
 }
 
+async function checkOfferReplyConflicts(trx, { offer, phoneNorm, toLineLast10, smsLogId, now, deps }) {
+  if (deps.skipRescheduleConflictCheck !== true && await hasPendingRescheduleOffer(trx, offer.customer_id, now)) {
+    return { matched: false, ambiguousWithReschedule: true };
+  }
+  const booked = await callAlreadyHasBookedVisit(trx, offer.call_log_id, {
+    customerId: offer.customer_id,
+    since: offer.created_at || offer.sent_at,
+    phone: phoneNorm.e164,
+  });
+  if (booked) return { matched: false };
+  const competing = deps.skipCompetingConversationCheck !== true && await hasNewerCompetingConversation(trx, {
+    phoneKey: phoneNorm.last10, wavesLineLast10: toLineLast10 || phoneLast10(offer.from_phone_e164),
+    sentAt: offer.sent_at, repliedAt: now, smsLogId, providerMessageId: offer.provider_message_id,
+  });
+  return competing ? { matched: false } : null;
+}
+
 async function verifyOfferAndBookUnderLocks(trx, { offerId, chosen, choice, phoneNorm, toLineLast10, smsLogId, messageSid, now, deps }) {
   await (deps.acquireOccupancyLock || acquireOccupancyLock)(trx, chosen.dateET);
   const peek = await trx(OFFERS_TABLE).where({ id: offerId }).first('customer_id');
@@ -262,14 +280,11 @@ async function verifyOfferAndBookUnderLocks(trx, { offerId, chosen, choice, phon
   await (deps.lockCustomerComms || lockCustomerComms)(trx, peek.customer_id);
 
   const offer = await trx(OFFERS_TABLE).where({ id: offerId, status: 'sent' }).where('expires_at', '>', now).forUpdate().first();
-  if (!offer || await callAlreadyHasBookedVisit(trx, offer.call_log_id)) return { matched: false };
-  const competing = deps.skipCompetingConversationCheck !== true && await hasNewerCompetingConversation(trx, {
-    phoneKey: phoneNorm.last10, wavesLineLast10: toLineLast10 || phoneLast10(offer.from_phone_e164),
-    sentAt: offer.sent_at, repliedAt: now, smsLogId, providerMessageId: offer.provider_message_id,
-  });
-  if (competing) return { matched: false };
+  if (!offer) return { matched: false };
+  const conflictRes = await checkOfferReplyConflicts(trx, { offer, phoneNorm, toLineLast10, smsLogId, now, deps });
+  if (conflictRes) return conflictRes;
 
-  const customer = await loadLockedAuthorizedCustomer(trx, offer.customer_id, phoneNorm.last10, chosen);
+  const customer = await loadLockedAuthorizedCustomer(trx, offer.customer_id, phoneNorm.identityKey, chosen);
   if (!customer) return { matched: false };
   const stillOpen = await isSlotClearUnderLock(trx, { chosen, customer, deps });
   if (!stillOpen) {
@@ -309,7 +324,9 @@ async function handleWideNetSlotReply(params) {
     offerId: candidate.id, chosen, choice, phoneNorm, toLineLast10,
     smsLogId: opts.smsLogId, messageSid: opts.messageSid, now, deps,
   }));
-  if (!outcome.matched) return { matched: false };
+  if (!outcome.matched) {
+    return outcome.ambiguousWithReschedule ? { matched: false, ambiguousWithReschedule: true } : { matched: false };
+  }
 
   await sendGuardedReplyNotice(db, {
     offer: outcome.offer,

@@ -2153,25 +2153,33 @@ async function tryReserveAutofillReply({ isAiNumber, staffSender, inboundMedia, 
 }
 
 async function tryHandleWideNetSlotReply({ isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, res }) {
-  if (isAiNumber || staffSender || inboundMedia.length > 0) return false;
+  if (isAiNumber || staffSender || inboundMedia.length > 0) return 'none';
   try {
     const handled = await require('../services/call-wide-net-slot-reply').handleWideNetSlotReply({
       fromPhone: From, toPhone: To, body: Body, messageSid: MessageSid, smsLogId: smsLogEntry.id, repliedAt: smsLogEntry.created_at,
     });
-    if (!handled?.matched) return false;
+    if (handled?.ambiguousWithReschedule) return 'ambiguous';
+    if (!handled?.matched) return 'none';
     await retypeConsumedInbound(smsLogEntry.id, 'call_wide_net_slot_reply', 'call-wide-net-slot');
     res.type('text/xml').send('<Response></Response>');
-    return true;
+    return 'handled';
   } catch (e) {
     logger.error(`Wide-net slot reply check failed (${e?.code || e?.name || 'error'})`);
-    return false;
+    return 'none';
   }
 }
 
 async function handlePendingScheduleSmsReply({ customer, numberConfig, isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, fireContactCorrection, res }) {
+  if (numberConfig.type === 'location') {
+    if (await tryReserveAutofillReply({ isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, res })) return true;
+  }
+  if (TWILIO_NUMBERS.isCustomerFacingSmsLine(numberConfig, To) && !TWILIO_NUMBERS.isTechLine(To)) {
+    const wideNetOutcome = await tryHandleWideNetSlotReply({ isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, res });
+    if (wideNetOutcome === 'handled') return true;
+    // Competing open wide-net offer AND pending reschedule offer: route ambiguous 1/2 straight to Messages inbox.
+    if (wideNetOutcome === 'ambiguous') return false;
+  }
   if (numberConfig.type !== 'location') return false;
-  if (await tryReserveAutofillReply({ isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, res })) return true;
-  if (await tryHandleWideNetSlotReply({ isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, res })) return true;
   if (!customer) return false;
   try {
     const RescheduleSMS = require('../services/reschedule-sms');

@@ -28,7 +28,7 @@ const { phoneIdentitySql } = require('./sms-response-policy');
 const { ZIP_TO_CITY, zipToCity } = require('../utils/zip-to-city');
 const { CITY_TO_LOCATION } = require('../config/locations');
 const { isExcludedLocality, isExcludedZip, sharedZipNeedsCity, normalizeLocality } = require('./excluded-localities');
-const { toE164, isValidNanpNumber } = require('../utils/phone');
+const { toE164, isValidNanpNumber, phoneIdentityKey } = require('../utils/phone');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 
 const DIRECT_CALLER_PHONE_COLS = ['phone', 'secondary_phone'];
@@ -106,7 +106,9 @@ function phoneLast10(phone) {
 function normalizeUsSmsPhone(phone) {
   const e164 = toE164(String(phone || ''));
   if (!e164 || !e164.startsWith('+1') || !isValidNanpNumber(e164)) return null;
-  return { e164, last10: e164.slice(-10) };
+  const identityKey = phoneIdentityKey(e164);
+  if (!identityKey || identityKey.length !== 10) return null;
+  return { e164, last10: identityKey, identityKey };
 }
 
 function parseJsonObj(val) {
@@ -115,29 +117,34 @@ function parseJsonObj(val) {
   try { return JSON.parse(val); } catch { return null; }
 }
 
-function isConfirmedSlotPhone(customer, last10) {
+function sameCanonicalPhone(storedPhone, targetIdentityKey) {
+  if (!targetIdentityKey || !storedPhone) return false;
+  return phoneIdentityKey(String(storedPhone)) === targetIdentityKey;
+}
+
+function isConfirmedSlotPhone(customer, identityKey) {
   const prefs = parseJsonObj(customer && customer.service_preferences) || {};
   const autoLinked = Array.isArray(prefs.auto_linked_sms_slot_phones) ? prefs.auto_linked_sms_slot_phones : [];
-  const isAuto = autoLinked.some((e) => phoneLast10(e && e.phone_key) === last10);
+  const isAuto = autoLinked.some((e) => sameCanonicalPhone(e && e.phone_key, identityKey));
   if (!isAuto) return true;
   const confirmed = Array.isArray(prefs.office_confirmed_slot_phones) ? prefs.office_confirmed_slot_phones : [];
-  return confirmed.some((e) => phoneLast10(e && e.phone_key) === last10 && Boolean(e && e.by) && Boolean(e && e.at));
+  return confirmed.some((e) => sameCanonicalPhone(e && e.phone_key, identityKey) && Boolean(e && e.by) && Boolean(e && e.at));
 }
 
-function isDirectAccountHolderPhone(customer, last10) {
-  if (!customer || customer.active === false || !last10) return false;
-  return DIRECT_CALLER_PHONE_COLS.some((col) => phoneLast10(customer[col]) === last10);
+function isDirectAccountHolderPhone(customer, identityKey) {
+  if (!customer || customer.active === false || !identityKey) return false;
+  return DIRECT_CALLER_PHONE_COLS.some((col) => sameCanonicalPhone(customer[col], identityKey));
 }
 
-function isAuthorizedAccountCaller(customer, last10, extraction = null) {
-  if (!customer || customer.active === false || !last10) return false;
+function isAuthorizedAccountCaller(customer, identityKey, extraction = null) {
+  if (!customer || customer.active === false || !identityKey) return false;
   const caller = (extraction && extraction.caller) || {};
   if (caller.caller_id_disclaimed === true) return false;
   const rel = String(caller.relationship_to_property || '').trim().toLowerCase();
   if (rel && UNAUTHORIZED_CALLER_RELATIONSHIPS.has(rel)) return false;
-  if (isDirectAccountHolderPhone(customer, last10)) return true;
-  const slotMatch = SLOT_CALLER_PHONE_COLS.some((col) => phoneLast10(customer[col]) === last10);
-  return slotMatch && isConfirmedSlotPhone(customer, last10);
+  if (isDirectAccountHolderPhone(customer, identityKey)) return true;
+  const slotMatch = SLOT_CALLER_PHONE_COLS.some((col) => sameCanonicalPhone(customer[col], identityKey));
+  return slotMatch && isConfirmedSlotPhone(customer, identityKey);
 }
 
 function isEligibleCustomerFacingSmsLine(phoneNumber) {
@@ -166,6 +173,16 @@ function normStreetKey(raw) {
   return String(raw || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+function statedStreetOf(sa) {
+  if (!sa || typeof sa !== 'object') return '';
+  return String(sa.street_line_1 || sa.street_line1 || sa.address_line1 || sa.street || '').trim();
+}
+
+function statedUnitOf(sa) {
+  if (!sa || typeof sa !== 'object') return '';
+  return String(sa.street_line_2 || sa.street_line2 || sa.address_line2 || sa.unit || '').trim();
+}
+
 function streetMatchesCustomer(statedStreet, custStreet) {
   if (!statedStreet) return true;
   const statedNum = statedStreet.split(' ')[0];
@@ -182,7 +199,10 @@ function propertiesMatchForBooking(statedAddr, customer) {
   const custStreet = normStreetKey(customer && customer.address_line1);
   if (!custStreet) return false;
   const sa = statedAddr || {};
-  const statedStreet = normStreetKey(sa.street_line1 || sa.address_line1 || sa.street);
+  const statedStreet = normStreetKey(statedStreetOf(sa));
+  const statedUnit = normStreetKey(statedUnitOf(sa));
+  const custUnit = normStreetKey(customer.address_line2);
+  if (statedUnit && statedUnit !== custUnit) return false;
   const statedZip = String(sa.postal_code || sa.zip || '').trim().slice(0, 5);
   const custZip = String(customer.zip || '').trim().slice(0, 5);
   return streetMatchesCustomer(statedStreet, custStreet)
@@ -193,6 +213,7 @@ function propertiesMatchForBooking(statedAddr, customer) {
 function addressSnapshotMatchesCustomer(snapshot, customer) {
   if (!snapshot || !customer) return false;
   if (normStreetKey(snapshot.address_line1) !== normStreetKey(customer.address_line1)) return false;
+  if (normStreetKey(snapshot.address_line2) !== normStreetKey(customer.address_line2)) return false;
   if (normalizeLocality(snapshot.city) !== normalizeLocality(customer.city)) return false;
   if (String(snapshot.zip || '').slice(0, 5) !== String(customer.zip || '').slice(0, 5)) return false;
   if (snapshot.lat == null || snapshot.lng == null || customer.lat == null || customer.lng == null) return false;
@@ -239,6 +260,7 @@ function safeSmsFirstName(rawName) {
   const token = String(rawName || '').trim().split(/\s+/)[0] || '';
   if (!token || token.length < 2 || token.length > 18) return null;
   if (!/^[A-Za-z]+(?:-[A-Za-z]+)?$/.test(token)) return null;
+  if (BRAND_VIOLATION_RE.test(token)) return null;
   const lower = token.toLowerCase();
   if (DISALLOWED_NAME_WORDS.has(lower)) return null;
   if (!/[aeiouy]/i.test(token) || /(.)\1\1/i.test(token)) return null;
@@ -331,15 +353,33 @@ async function checkSmsVetoes(db, phone, { extraction = null } = {}) {
   return null;
 }
 
+function rowHasActionableRescheduleOptions(row) {
+  const notes = parseJsonObj(row && row.notes);
+  return Boolean(notes && Array.isArray(notes.options) && notes.options.length > 0);
+}
+
+async function hasPendingRescheduleOffer(db, customerId, now = new Date()) {
+  if (!customerId) return false;
+  const since = new Date(now.getTime() - 7 * 86400 * 1000);
+  const rows = await db('reschedule_log')
+    .where({ customer_id: customerId })
+    .whereNull('customer_response')
+    .where('created_at', '>', since)
+    .orderBy('created_at', 'desc')
+    .limit(5)
+    .select('id', 'notes');
+  return (rows || []).some(rowHasActionableRescheduleOptions);
+}
+
 // cancel_autofill_offers expiration lives on cancel_autofill_campaigns.expires_at.
-async function hasCompetingOpenQuestion(db, last10, now = new Date(), { excludeOfferId = null } = {}) {
+async function hasCompetingOpenQuestion(db, last10, now = new Date(), { excludeOfferId = null, customerId = null } = {}) {
   const since = new Date(now.getTime() - 24 * 3600 * 1000);
   let openOfferQ = db('call_wide_net_sms_offers')
     .where({ phone_last10: last10 })
     .whereIn('status', ['reserved', 'sent', 'uncertain'])
     .where((q) => q.whereNull('expires_at').orWhere('expires_at', '>', now));
   if (excludeOfferId) openOfferQ = openOfferQ.whereNot('id', excludeOfferId);
-  const [openOffer, openAutofill, recentPrompt] = await Promise.all([
+  const [openOffer, openAutofill, recentPrompt, openReschedule] = await Promise.all([
     openOfferQ.first('id'),
     db('cancel_autofill_offers as o')
       .join('cancel_autofill_campaigns as c', 'c.id', 'o.campaign_id')
@@ -353,8 +393,9 @@ async function hasCompetingOpenQuestion(db, last10, now = new Date(), { excludeO
       .where('created_at', '>=', since)
       .whereRaw(`${phoneIdentitySql('to_phone')} = ?`, [last10])
       .first('id'),
+    customerId ? hasPendingRescheduleOffer(db, customerId, now) : Promise.resolve(false),
   ]);
-  return Boolean(openOffer || openAutofill || recentPrompt);
+  return Boolean(openOffer || openAutofill || recentPrompt || openReschedule);
 }
 
 // Atomic cross-sender missed-call claim matching missed-call-text-back.js:
@@ -374,12 +415,14 @@ async function acquireMissedCallAtomicClaim(db, { phoneE164, last10, callLogId }
   return { claimed: true, reason: null };
 }
 
+// Retain the claim for every outcome except definitive 'not_sent' (classifyDeliveryCertainty returns 'unknown' on uncertain).
 async function settleMissedCallAtomicClaim(db, { phoneE164, certainty }) {
-  if (certainty === 'sent' || certainty === 'uncertain') {
-    await db('missed_call_text_claims').where({ phone: phoneE164, outcome: 'dispatching' }).update({ outcome: certainty });
+  if (certainty === 'not_sent') {
+    await db('missed_call_text_claims').where({ phone: phoneE164, outcome: 'dispatching' }).del();
     return;
   }
-  await db('missed_call_text_claims').where({ phone: phoneE164, outcome: 'dispatching' }).del();
+  const outcome = certainty === 'sent' ? 'sent' : 'uncertain';
+  await db('missed_call_text_claims').where({ phone: phoneE164, outcome: 'dispatching' }).update({ outcome });
 }
 
 async function hasMissedCallLaneClaim(db, last10, call) {
@@ -402,7 +445,7 @@ async function hasNewerAnsweredCall(db, last10, callStart) {
   return Boolean(row);
 }
 
-async function callAlreadyHasBookedVisit(db, callId) {
+async function findDirectCallBooking(db, callId) {
   if (!callId) return false;
   const [visit, offer] = await Promise.all([
     db('scheduled_services')
@@ -417,6 +460,14 @@ async function callAlreadyHasBookedVisit(db, callId) {
   return Boolean(visit || offer);
 }
 
+async function callAlreadyHasBookedVisit(db, callId, opts = {}) {
+  const { customerId = null, since = null, phone = null } = opts || {};
+  if (await findDirectCallBooking(db, callId)) return true;
+  if (!since || (!customerId && !phone)) return false;
+  const { bookedSinceCall } = require('./call-booking-link-text');
+  return Boolean(await bookedSinceCall(db, customerId, new Date(since), phone));
+}
+
 module.exports = {
   MAX_TOUCHES_24H,
   QUIET_START_HOUR,
@@ -427,10 +478,12 @@ module.exports = {
   UNAUTHORIZED_CALLER_RELATIONSHIPS,
   phoneLast10,
   normalizeUsSmsPhone,
+  sameCanonicalPhone,
   isDirectAccountHolderPhone,
   isAuthorizedAccountCaller,
   isEligibleCustomerFacingSmsLine,
   resolveEligibleOutboundWavesLine,
+  statedStreetOf,
   propertiesMatchForBooking,
   addressSnapshotMatchesCustomer,
   isPositivelyServedTerritory,
@@ -443,6 +496,7 @@ module.exports = {
   countRecentOutboundTouches24h,
   hasActiveSuppression,
   checkSmsVetoes,
+  hasPendingRescheduleOffer,
   hasCompetingOpenQuestion,
   acquireMissedCallAtomicClaim,
   settleMissedCallAtomicClaim,
