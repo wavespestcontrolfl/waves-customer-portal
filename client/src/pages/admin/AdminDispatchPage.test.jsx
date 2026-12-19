@@ -253,3 +253,10 @@ it("drops the enabled scorecard when the current user changes to a technician", 
   expect(screen.queryByRole("button", { name: "Scorecard" })).toBeNull();
   expect(await screen.findByText("Dispatch workspace: board")).toBeInTheDocument();
 });
+
+it("leaves pending visit actions behind on a tab change and retains the date and source", async () => {
+  renderSchedule("/admin/dispatch?tab=schedule&date=2026-09-30&source=desk&customer=a&book=1&chooseTime=1&windowStart=10&propertyId=p&techId=t&appointment=z&moveVisit=z&completeService=z&completeSheet=1");
+  fireEvent.click(await screen.findByRole("button", { name: "Scores" }));
+  expect(await screen.findByText("Dispatch workspace: revenue")).toBeInTheDocument();
+  expect(screen.getByTestId("location-search").textContent).toBe("/admin/dispatch?tab=revenue&date=2026-09-30&source=desk");
+});

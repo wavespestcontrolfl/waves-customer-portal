@@ -408,6 +408,7 @@ it('opens the selected visit from the target day instead of editing the partial 
   fireEvent.change(screen.getByLabelText('Search clients for upcoming appointments'), { target: { value: 'House' } });
   fireEvent.click(await screen.findByRole('button', { name: /Quarterly service.*22 Sample Way/ }));
   expect(await screen.findByText('Complete details fresh')).toBeInTheDocument();
+  expect(screen.getByLabelText('Search clients for upcoming appointments')).toHaveValue('');
 });
 
 function MissingAppointmentLink() {
@@ -652,4 +653,69 @@ it('still opens the New appointment modal on ?book=1 when no customer is passed 
   expect(await screen.findByRole('dialog')).toHaveTextContent('New booking for 2026-12-03');
   expect(appointmentModalState.props.defaultWindowStart).toBe('11:00');
   expect(appointmentModalState.props.defaultCustomer).toBeNull();
+});
+
+it('keeps the selected week across Scores and when a report temporarily unmounts the calendar', async () => {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+  vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
+  const calendarRef = React.createRef();
+  const page = (tab) => (
+    <MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}>
+      {tab && <DispatchPageV2 activeTab={tab} calendarRef={calendarRef} />}
+    </MemoryRouter>
+  );
+  const { rerender } = render(page('board'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Week' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  await screen.findByText('Grid date: 2026-10-07');
+  rerender(page('revenue'));
+  await screen.findByText('Job Scores tools');
+  expect(screen.queryByRole('button', { name: 'Block Time' })).toBeNull();
+  rerender(page('board'));
+  await screen.findByText('Grid date: 2026-10-07');
+  rerender(page(null));
+  rerender(page('board'));
+  await screen.findByText('Grid date: 2026-10-07');
+});
+
+it('ignores direct booking and appointment parameters on a Scores link', async () => {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+  vi.mocked(adminFetch).mockResolvedValue(schedulePayload('2026-09-30', 'Sample visit'));
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=revenue&date=2026-09-30&customer=a&book=1&appointment=z']}>
+    <DispatchPageV2 activeTab="revenue" />
+  </MemoryRouter>);
+  await screen.findByText('Job Scores tools');
+  expect(adminFetch.mock.calls.some(([url]) => url.includes('/customers/'))).toBe(false);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(fetch.mock.calls.some(([url]) => String(url).includes('recurring-alerts'))).toBe(false);
+});
+
+it('discards a pending booking lookup when the user opens Scores', async () => {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+  const booking = deferred();
+  vi.mocked(adminFetch).mockImplementation((url) => url.includes('/customers/')
+    ? booking.promise : Promise.resolve(schedulePayload('2026-09-30', 'Sample visit')));
+  const page = (tab) => <MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30&customer=a&book=1']}>
+    <DispatchPageV2 activeTab={tab} />
+  </MemoryRouter>;
+  const { rerender } = render(page('board'));
+  await waitFor(() => expect(adminFetch.mock.calls.some(([url]) => url.includes('/customers/'))).toBe(true));
+  rerender(page('revenue'));
+  await act(async () => { booking.resolve({ customer: { id: 'a' } }); });
+  await screen.findByText('Job Scores tools');
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('keeps a delayed sync result off a different day', async () => {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+  vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
+  const sync = deferred();
+  vi.mocked(fetch).mockImplementation((url) => String(url).includes('/dispatch/sync')
+    ? sync.promise : Promise.resolve({ ok: true, json: async () => ({ alerts: [] }) }));
+  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}><DispatchPageV2 activeTab="revenue" /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: /Sync AI Data/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  await act(async () => { sync.resolve({ ok: true, json: async () => ({ message: 'Previous sync result' }) }); });
+  expect(screen.queryByText('Previous sync result')).toBeNull();
+  expect(screen.getByRole('button', { name: /Sync AI Data/ })).toBeEnabled();
 });

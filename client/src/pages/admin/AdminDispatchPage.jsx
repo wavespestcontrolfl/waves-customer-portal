@@ -1,15 +1,14 @@
 /**
  * <AdminDispatchPage>— top-level dispatcher surface at /admin/dispatch.
- * Dispatch workspaces, rendered as one centered pill:
+ * Dispatch workspaces share a single tab strip:
  *   - "Board"        — phase 2 dispatch board (map + roster)
  *   - "Schedule"     — DispatchPageV2's schedule grid
  *   - "Protocols"    — DispatchPageV2's Protocols panel
- *   - "Job Scores"   — DispatchPageV2's RevenuePanel
+ *   - "Scores"      — DispatchPageV2's RevenuePanel
+ *   - "Capacity" and "Scorecard" — standalone reports
  * Auto-Dispatch runs in the background; old diagnostic links still redirect.
  *
- * Per-tab URL state via ?tab=<key>. Default = board. Tabs that route into
- * DispatchPageV2 pass `activeTab` so its internal tab strip can stay
- * hidden (the top-level pill replaces it).
+ * The URL selects the tab. An admin defaults to Board and a technician to Schedule.
  *
  * Why a tab wrapper at /admin/dispatch (not sibling routes): one canonical
  * URL space for the dispatcher's primary surface — two top-level routes
@@ -106,7 +105,7 @@ const SHELL_HEIGHT_CLASS = {
 const innerActiveTabFor = (topTab) =>
   topTab === TABS.SCHEDULE ? "board" : topTab;
 
-function DispatchTabContent({ tab, handleOpenCloseout, setOpenCreateHandler }) {
+function DispatchTabContent({ calendarRef, tab, handleOpenCloseout, setOpenCreateHandler }) {
   if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
   if (tab === TABS.CAPACITY) {
     return (
@@ -124,6 +123,7 @@ function DispatchTabContent({ tab, handleOpenCloseout, setOpenCreateHandler }) {
   }
   return (
     <DispatchPageV2
+      calendarRef={calendarRef}
       activeTab={innerActiveTabFor(tab)}
       setOpenCreateHandler={setOpenCreateHandler}
     />
@@ -177,8 +177,12 @@ export default function AdminDispatchPage() {
   // null while a scorecard deep link is unresolved = nothing rendered yet
   // (no active section, no beacon, a loading placeholder below).
   const tab = scorecardDeepLinkPending ? null : resolvedTab;
+  const calendarRef = useRef(null);
   const setTab = (nextTab) => {
     const next = new URLSearchParams(searchParams);
+    // These actions belong to the original link, never a later tab selection.
+    for (const key of ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId",
+      "appointment", "moveVisit", "completeService", "completeSheet"]) next.delete(key);
     next.set(TAB_KEY, nextTab);
     setSearchParams(next, { replace: true });
   };
@@ -263,6 +267,7 @@ export default function AdminDispatchPage() {
             }
           >
             <DispatchTabContent
+              calendarRef={calendarRef}
               tab={tab}
               handleOpenCloseout={handleOpenCloseout}
               setOpenCreateHandler={setOpenCreateHandler}

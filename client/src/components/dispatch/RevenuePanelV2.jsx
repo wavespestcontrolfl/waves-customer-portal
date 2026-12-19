@@ -95,57 +95,58 @@ export default function RevenuePanelV2({ date }) {
       <Card>
         <CardBody className="p-4">
           <h3 className="m-0 text-14 font-semibold waves-heading mb-3">Job scores · {date}</h3>
-          <div>
-            {jobs.map((job) => {
-              const score = job.job_score || 0;
-              const flags = job.upsell_flags || [];
-              const risk = isAtRisk(score);
-              return (
-                <div
-                  key={job.id}
-                  className={cn(
-                    'flex items-center gap-3 p-3.5 mb-2.5',
-                    risk ? 'waves-tint-alert' : 'waves-surface-tile'
-                  )}
-                >
-                  <div className="flex-1 min-w-0">
-                    <div className="text-14 font-semibold text-ink-primary truncate">{job.customer_name}</div>
-                    <div className="text-14 text-ink-secondary mt-0.5">
-                      {job.service_type?.replace(/_/g, ' ')} · {job.waveguard_tier !== 'none' ? job.waveguard_tier : job.job_category}
-                    </div>
-                    {flags.length > 0 && (
-                      <div className="flex gap-1.5 mt-1.5 flex-wrap">
-                        {flags.map((f, i) => (
-                          <span key={i} className="text-14 waves-pill-selected px-2 py-0.5 rounded-md">
-                            {f}
-                          </span>
-                        ))}
-                      </div>
+          {!jobs.length ? (
+            <div className="text-14 text-ink-secondary py-6 text-center">No jobs found for {date}</div>
+          ) : (
+            <div>
+              {jobs.map((job) => {
+                const score = job.job_score || 0;
+                const flags = job.upsell_flags || [];
+                const risk = isAtRisk(score);
+                return (
+                  <div
+                    key={job.id}
+                    className={cn(
+                      'flex items-center gap-3 p-3.5 mb-2.5',
+                      risk ? 'waves-tint-alert' : 'waves-surface-tile'
                     )}
-                  </div>
-                  <div className="flex-shrink-0 text-right">
-                    <div
-                      className={cn(
-                        'u-nums text-18 font-semibold',
-                        risk ? 'text-alert-fg' : 'waves-heading'
+                  >
+                    <div className="flex-1 min-w-0">
+                      <div className="text-14 font-semibold text-ink-primary truncate">{job.customer_name}</div>
+                      <div className="text-14 text-ink-secondary mt-0.5">
+                        {job.service_type?.replace(/_/g, ' ')} · {job.waveguard_tier !== 'none' ? job.waveguard_tier : job.job_category}
+                      </div>
+                      {flags.length > 0 && (
+                        <div className="flex gap-1.5 mt-1.5 flex-wrap">
+                          {flags.map((f, i) => (
+                            <span key={i} className="text-14 waves-pill-selected px-2 py-0.5 rounded-md">
+                              {f}
+                            </span>
+                          ))}
+                        </div>
                       )}
-                    >
-                      {score}
                     </div>
-                    <div className="w-24 h-2 waves-progress-track mt-1 overflow-hidden">
+                    <div className="flex-shrink-0 text-right">
                       <div
-                        className={cn('h-full transition-all', risk ? 'bg-alert-fg rounded-full' : 'waves-progress-fill')}
-                        style={{ width: `${Math.max(0, Math.min(100, score))}%` }}
-                      />
+                        className={cn(
+                          'u-nums text-18 font-semibold',
+                          risk ? 'text-alert-fg' : 'waves-heading'
+                        )}
+                      >
+                        {score}
+                      </div>
+                      <div className="w-24 h-2 waves-progress-track mt-1 overflow-hidden">
+                        <div
+                          className={cn('h-full transition-all', risk ? 'bg-alert-fg rounded-full' : 'waves-progress-fill')}
+                          style={{ width: `${Math.max(0, Math.min(100, score))}%` }}
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
-            {!jobs.length && (
-              <div className="text-14 text-ink-secondary py-6 text-center">No jobs found for {date}</div>
-            )}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </CardBody>
       </Card>
     </UiSurface>
