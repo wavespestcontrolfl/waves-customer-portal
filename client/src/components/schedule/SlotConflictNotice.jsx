@@ -29,6 +29,28 @@ export function conflictLabel(c) {
 }
 
 const cardStyle = { ...noticeCardStyle, display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 14, color: '#854D0E' };
+const redCardStyle = {
+  ...noticeCardStyle,
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: 8,
+  fontSize: 14,
+  color: '#991B1B',
+  background: '#FEF2F2',
+  border: '1px solid #FCA5A5',
+};
+
+function BadPairCard({ warning, style }) {
+  return (
+    <div role="alert" data-testid="slot-bad-pair-warning" style={{ ...redCardStyle, ...style }}>
+      <span aria-hidden="true" style={{ ...noticeDotStyle, background: '#B91C1C' }} />
+      <div style={{ minWidth: 0, overflowWrap: 'break-word' }}>
+        <div style={{ fontWeight: 600 }}>{warning.title}</div>
+        <div style={{ color: '#52525B', marginTop: 2 }}>{warning.detail}</div>
+      </div>
+    </div>
+  );
+}
 
 function ShiftCard({ warning, style }) {
   return (
@@ -42,17 +64,17 @@ function ShiftCard({ warning, style }) {
   );
 }
 
-export default function SlotConflictNotice({ conflicts, shiftWarning, style }) {
-  if (!conflicts?.length) return shiftWarning ? <ShiftCard warning={shiftWarning} style={style} /> : null;
-  if (shiftWarning) {
-    // Both: the overlap card keeps the site's top margin, the shift card its bottom margin.
-    return (
-      <>
-        <SlotConflictNotice conflicts={conflicts} style={{ ...style, marginBottom: 8 }} />
-        <ShiftCard warning={shiftWarning} style={{ ...style, marginTop: 0 }} />
-      </>
-    );
-  }
+function resolveSlotWarnings(conflicts, badPairWarning) {
+  const list = Array.isArray(conflicts) ? conflicts : [];
+  const activeBadPair = badPairWarning || list.find((c) => c?.badPair) || null;
+  const nonBadPair = list.filter((c) => !c?.badPair);
+  const visibleConflicts = activeBadPair
+    ? nonBadPair.filter((c) => Boolean(c?.warning))
+    : nonBadPair;
+  return { activeBadPair, visibleConflicts };
+}
+
+function AmberConflictCard({ conflicts, style }) {
   const first = conflicts[0];
   const span = first.windowStart
     ? ` ${fmtTime(first.windowStart)}${first.windowEnd ? `–${fmtTime(first.windowEnd)}` : ''}`
@@ -70,5 +92,26 @@ export default function SlotConflictNotice({ conflicts, shiftWarning, style }) {
         </div>
       )}
     </div>
+  );
+}
+
+export default function SlotConflictNotice({ conflicts, shiftWarning, badPairWarning, style }) {
+  // When the red Bad Pair card is shown, hide redundant generic double-booking
+  // copy while keeping any distinct route-timing warning or shift warning.
+  const { activeBadPair, visibleConflicts } = resolveSlotWarnings(conflicts, badPairWarning);
+  const cards = [];
+  if (activeBadPair) cards.push((s) => <BadPairCard key="bad-pair" warning={activeBadPair} style={s} />);
+  if (visibleConflicts.length) cards.push((s) => <AmberConflictCard key="conflict" conflicts={visibleConflicts} style={s} />);
+  if (shiftWarning) cards.push((s) => <ShiftCard key="shift" warning={shiftWarning} style={s} />);
+  if (!cards.length) return null;
+  if (cards.length === 1) return cards[0](style);
+  return (
+    <>
+      {cards.map((renderCard, i) => renderCard({
+        ...style,
+        ...(i > 0 ? { marginTop: 0 } : {}),
+        ...(i < cards.length - 1 ? { marginBottom: 8 } : {}),
+      }))}
+    </>
   );
 }
