@@ -255,11 +255,11 @@ describe('FastCompleteSheet photos', () => {
   });
 });
 
-describe('FastCompleteSheet tip for the customer', () => {
+describe('FastCompleteSheet Tips', () => {
   test('with the picker unavailable nothing is shown and no tip is sent', async () => {
     const request = makeRequest({ tips: { available: false } });
     await openSheet(request);
-    expect(screen.queryByText('Tip for the customer')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Tips' })).toBeNull();
     const body = await completeAndReadBody(request);
     expect(body.techTips).toBeNull();
   });
@@ -267,7 +267,7 @@ describe('FastCompleteSheet tip for the customer', () => {
   test('a failed tips read hides the picker and leaves the sheet usable', async () => {
     const request = makeRequest({ tips: new Error('tips down') });
     await openSheet(request);
-    expect(screen.queryByText('Tip for the customer')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Tips' })).toBeNull();
     const body = await completeAndReadBody(request);
     expect(body.techTips).toBeNull();
   });
@@ -283,25 +283,27 @@ describe('FastCompleteSheet tip for the customer', () => {
     await openSheet(request);
     // The form is usable with the tips read still open.
     expect(screen.getByLabelText('Tell me about the visit')).toBeTruthy();
-    expect(screen.queryByText('Tip for the customer')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Tips' })).toBeNull();
 
     await React.act(async () => { answerTips(TIP_LIBRARY); });
-    expect(await screen.findByText('Tip for the customer')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Tips' })).toBeTruthy();
   });
 
   const searchTips = (value) => fireEvent.change(screen.getByLabelText('Search tips'), { target: { value } });
   const tipButton = (name) => screen.getByRole('button', { name });
 
-  test('quick-pick tips show immediately with no Pick 1 (optional) or Write your own clutter, and a pick shows full wording (owner 2026-12-18)', async () => {
+  test('Tips shows ONLY the search bar before typing (zero pre-listed chips, zero Write your own), and a pick shows full wording (owner 2026-10-12 & 2026-12-19)', async () => {
     const request = makeRequest({ tips: TIP_LIBRARY });
     await openSheet(request);
-    await screen.findByText('Tip for the customer');
+    await screen.findByRole('heading', { name: 'Tips' });
 
+    expect(screen.queryByText('Tip for the customer')).toBeNull();
     expect(screen.queryByText('Pick 1 (optional)')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
-    // Top library tips appear as 1-tap quick-pick chips before typing.
-    expect(tipButton('Fix drips at hose bibs')).toBeTruthy();
-    expect(tipButton('Check under the kitchen sink')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Quick-pick tips' })).toBeNull();
+    // Guard: zero tip chips render before typing in Search tips.
+    expect(screen.queryByRole('button', { name: /Fix drips at hose bibs/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Check under the kitchen sink/ })).toBeNull();
 
     searchTips('light');
     expect(tipButton(/Lights on a motion sensor/)).toBeTruthy();
@@ -327,7 +329,7 @@ describe('FastCompleteSheet tip for the customer', () => {
   test('Remove tip, or a tap on the picked tip, clears it and brings the search back', async () => {
     const request = makeRequest({ tips: TIP_LIBRARY });
     await openSheet(request);
-    await screen.findByText('Tip for the customer');
+    await screen.findByRole('heading', { name: 'Tips' });
     searchTips('hose');
     fireEvent.click(tipButton(/Fix drips at hose bibs/));
     fireEvent.click(tipButton('Remove tip'));
@@ -346,7 +348,7 @@ describe('FastCompleteSheet tip for the customer', () => {
     const library = { ...TIP_LIBRARY, more: [tip('flea_yard', 'Open up where pets rest outside', { pests: ['Fleas'], keywords: ['dog run'] })] };
     const request = makeRequest({ tips: library });
     await openSheet(request);
-    await screen.findByText('Tip for the customer');
+    await screen.findByRole('heading', { name: 'Tips' });
 
     searchTips('ghost ants');
     expect(tipButton(/Fix drips at hose bibs/)).toBeTruthy();

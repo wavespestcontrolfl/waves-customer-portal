@@ -39,6 +39,8 @@ import {
   wrapUpBilling,
   wrapUpEarlyProblem,
   wrapUpFields,
+  wrapUpFooterStatus,
+  wrapUpShowPayLink,
 } from '../../lib/fast-complete-wrap-up';
 import { NEXT_VISIT_NOTE_MAX } from '../../lib/completion-next-visit-note';
 import { etDateString, formatETDateOnly } from '../../lib/timezone';
@@ -261,9 +263,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       hint,
       notice,
       // No pay-link row where the text carries no pay link.
-      willInvoice: billing.willInvoice && !noPayLink,
-      canSkipCardCharge: billing.canSkipCardCharge,
-      activeCardHold: billing.activeCardHold,
+      willInvoice: billing.willInvoice && !noPayLink, canSkipCardCharge: billing.canSkipCardCharge, activeCardHold: billing.activeCardHold, showPayLink: wrapUpShowPayLink({ billing, noPayLink, choice, isAdmin }),
       ...spotFlagView,
       composerMeta: review.composerMeta, composer, previewStatus: review.previewStatus, onRetryPreview: review.retryPreview, request: (...a) => requestRef.current(...a),
       payerBanner: billing.payerBanner,
@@ -272,12 +272,21 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   };
 }
 
+// Switch-only hit target: tapping the text label while scrolling never flips a toggle off
+// (owner 2026-12-19). Checkbox's u-touch-hit gives a 44px touch target on the switch itself.
 function Toggle({ checked, disabled, onChange, children, indent = false }) {
+  const labelId = useId();
   return (
-    <label className={indent ? 'ui-choice-label tech-visit-choice tech-wrapup-indent' : 'ui-choice-label tech-visit-choice'}>
-      <Checkbox className="tech-visit-checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-      <span>{children}</span>
-    </label>
+    <div className={indent ? 'ui-choice-label tech-visit-choice tech-wrapup-toggle-row tech-wrapup-indent' : 'ui-choice-label tech-visit-choice tech-wrapup-toggle-row'}>
+      <Checkbox
+        className="tech-visit-checkbox"
+        checked={checked}
+        disabled={disabled}
+        aria-labelledby={labelId}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span id={labelId} className="tech-wrapup-toggle-label">{children}</span>
+    </div>
   );
 }
 
@@ -441,25 +450,46 @@ export function Visit1TrappingExclusionPrompt({ service }) {
   );
 }
 
+export function SkipCardChargeSlot({
+  activeCardHold, canSkipCardCharge, payerBanner, value, isAdmin, onChange, showHoldNotice = true, noticeClassName = 'tech-visit-muted', noticeStyle, blockStyle,
+}) {
+  if (payerBanner) return null;
+  return (
+    <>
+      {activeCardHold && showHoldNotice && (
+        <p className={noticeClassName} style={noticeStyle} role="status">{ACTIVE_CARD_HOLD_NOTICE}</p>
+      )}
+      {canSkipCardCharge && (
+        <div style={blockStyle}>
+          <SkipCardChargeBlock value={value} isAdmin={isAdmin} onChange={onChange} />
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
   if (!wrapUp?.enabled) return null;
-  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, canSkipCardCharge, activeCardHold, payerBanner, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview, request } = wrapUp.view;
-  const activeSkipReason = canSkipCardCharge ? normalizeSkipCardCharge(choice.skipCardCharge, { isAdmin: wrapUp.isAdmin }) : null;
+  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, showPayLink, canSkipCardCharge, activeCardHold, payerBanner, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview, request } = wrapUp.view;
   return (
     <section className="tech-visit-choice-section tech-wrapup" aria-label="Wrap-up">
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Wrap-up</h3>
       </div>
       {payerBanner && <p className="tech-visit-status--warn" role="status">{payerBanner}</p>}
-      {activeCardHold && !payerBanner && <p className="tech-visit-muted" role="status">{ACTIVE_CARD_HOLD_NOTICE}</p>}
       <Visit1TrappingPrompt prompt={visit1TrappingPrompt} />
       {wrapUp.isAdmin && <AdjustTimeRow value={choice.adjusted} onChange={set('adjusted')} />}
       <ReentryBlock stepper={stepper} />
-      {canSkipCardCharge && !payerBanner && (
-        <SkipCardChargeBlock value={choice.skipCardCharge} isAdmin={wrapUp.isAdmin} onChange={set('skipCardCharge')} />
-      )}
+      <SkipCardChargeSlot
+        activeCardHold={activeCardHold}
+        canSkipCardCharge={canSkipCardCharge}
+        payerBanner={payerBanner}
+        value={choice.skipCardCharge}
+        isAdmin={wrapUp.isAdmin}
+        onChange={set('skipCardCharge')}
+      />
       <Toggle checked={choice.sendSms} onChange={set('sendSms')}>Send completion text</Toggle>
-      {willInvoice && choice.sendSms && !payerBanner && !activeSkipReason && <PayLinkRow checked={choice.includePayLink} onChange={set('includePayLink')} />}
+      {showPayLink && <PayLinkRow checked={choice.includePayLink} onChange={set('includePayLink')} />}
       <Toggle checked={willReview} disabled={!!suppression} onChange={setReview}>
         {reviewLabel}
       </Toggle>
@@ -474,11 +504,25 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
           previewStatus={previewStatus}
           onRetryPreview={onRetryPreview}
           request={request}
+          compactReview
         />
       )}
       {nextVisit && <NextVisitBlock nextVisit={nextVisit} note={choice.nextVisitNote} onNote={set('nextVisitNote')} />}
       {notice && <p className="tech-visit-feedback" role="alert">{notice}</p>}
     </section>
+  );
+}
+
+// Compact status strip right above sticky Complete & send: highlights accidental OFF toggles
+// in warning color and surfaces any selected estimate or queued follow-up text.
+export function WrapUpFooterStrip({ wrapUp }) {
+  const { warnings, notes } = wrapUpFooterStatus(wrapUp);
+  if (!warnings.length && !notes.length) return null;
+  return (
+    <div className="tech-wrapup-footer-strip" role="status" aria-label="Wrap-up status">
+      {warnings.map((text) => <span key={text} className="tech-wrapup-footer-pill tech-wrapup-footer-pill--warn">{text}</span>)}
+      {notes.map((text) => <span key={text} className="tech-wrapup-footer-pill">{text}</span>)}
+    </div>
   );
 }
 

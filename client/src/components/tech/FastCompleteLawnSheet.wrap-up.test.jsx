@@ -173,19 +173,22 @@ describe('wrapUp key in the context', () => {
     await waitFor(() => expect(reads(/reentry-defaults/).map((r) => r.path.split('?')[1])).toEqual(['applicationsRecorded=1']));
   });
 
-  test('Phase 1 on (fastCompletePhase1: true): collapses wrap-up to 1 line, removes Saw something button, and shows Send an estimate bar for admin above Wrap-up', async () => {
+  test('Phase 1 on (fastCompletePhase1: true): renders inline Send an estimate chips above always-open Wrap-up with zero reveal clicks', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'op-1', role: 'admin' }));
     await openSheet({ request: makeRequest({ contextExtra: { fastCompletePhase1: true } }) });
     const estimateBar = await screen.findByRole('region', { name: 'Send an estimate' });
-    const wrap = screen.getByRole('region', { name: 'Wrap-up summary' });
+    const wrap = screen.getByRole('region', { name: 'Wrap-up' });
     const zoneMap = screen.getByRole('region', { name: 'Treatment zone map' });
     expect(zoneMap.compareDocumentPosition(estimateBar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(estimateBar.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Wrap-up summary' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit wrap-up' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Saw something/i })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Spot & flag for office' })).toBeNull();
   });
 
-  test('inline follow-up & review composer stays aligned above Wrap-up without extra expand click and untouched payload/SMS stay byte-identical', async () => {
+  test('follow-up text bar sits inside consolidated always-open Wrap-up and untouched mounted payload stays byte-identical', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'op-1', role: 'admin' }));
     const baseReq = makeRequest({ contextExtra: { fastCompletePhase1: true } });
     const reqWithComposer = vi.fn(async (path, options = {}) => {
@@ -203,15 +206,30 @@ describe('wrapUp key in the context', () => {
       return baseReq(path, options);
     });
     await openSheet({ request: reqWithComposer });
-    // Follow-up composer is immediately visible without tapping Edit wrap-up.
-    expect(await screen.findByRole('button', { name: '+ Add follow-up text' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Edit wrap-up' })).toBeTruthy();
-    // Expanding Wrap-up must NOT render a second duplicate composer.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit wrap-up' }));
-    expect(screen.getAllByRole('button', { name: '+ Add follow-up text' })).toHaveLength(1);
+    // Follow-up text bar is directly inside consolidated Wrap-up below Send an estimate (no split, no extra clicks).
+    const wrap = await screen.findByRole('region', { name: 'Wrap-up' });
+    const estimateBar = screen.getByRole('region', { name: 'Send an estimate' });
+    expect(estimateBar.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const followUpInput = await screen.findByLabelText('Follow-up 1 message');
+    expect(wrap.contains(followUpInput)).toBe(true);
+    expect(screen.getAllByLabelText('Follow-up 1 message')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Edit wrap-up' })).toBeNull();
+    expect(screen.queryByRole('status', { name: 'Wrap-up status' })).toBeNull();
+
+    // Focusing and blurring the follow-up bar without typing must NOT pollute payload or block submit.
+    fireEvent.focus(followUpInput);
+    fireEvent.blur(followUpInput);
+
+    // Flipping Completion text OFF surfaces a warning pill in the sticky footer status strip; restoring clears it.
+    const smsBox = screen.getByRole('checkbox', { name: 'Send completion text' });
+    fireEvent.click(smsBox);
+    expect(screen.getByRole('status', { name: 'Wrap-up status' }).textContent).toContain('Completion text is OFF');
+    fireEvent.click(smsBox);
+    expect(screen.queryByRole('status', { name: 'Wrap-up status' })).toBeNull();
+
     await confirmAssessment();
     const body = await complete();
-    // Guard: untouched aligned composer/wrap-up posts identical completion SMS & review flags and zero unasked extras.
+    // Guard: untouched always-mounted Wrap-up + composer posts byte-identical completion SMS & review flags.
     expect(body).toMatchObject(FOUR_FLAGS);
     for (const key of WRAP_UP_KEYS) expect(body).not.toHaveProperty(key);
     expect(body).not.toHaveProperty('visitFollowups');

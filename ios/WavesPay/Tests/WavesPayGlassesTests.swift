@@ -119,6 +119,52 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertEqual(plist["com.apple.developer.wifi-aware"] as? [String], ["Subscribe"])
     }
 
+    func testVoiceRecordingBlocksSpeechAndDeactivatesAudioSessionOnStopAndHandoff() {
+        let bridge = GlassesBridge()
+        bridge.setRecordingVoiceForTesting(true)
+        XCTAssertFalse(bridge.speak("Must not bleed into active mic"), "TTS must not speak while recording voice.")
+        let countBefore = bridge.audioSessionDeactivateCount
+        bridge.pauseForHandoff()
+        XCTAssertFalse(bridge.isRecordingVoice)
+        XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 1, "Handoff must deactivate AVAudioSession so Bluetooth/WKWebView mic is released.")
+        XCTAssertTrue(bridge.speak("Gate code 4829"), "TTS should resume after recording stops.")
+        // Duplicate/idle stopSoloVoice() must NOT deactivate the shared audio session again.
+        XCTAssertThrowsError(try bridge.stopSoloVoice())
+        XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 1, "Idle stopSoloVoice must not interrupt other audio sessions.")
+        // Handoff during permission prep (before setActive(true)) must NOT deactivate a session we never owned.
+        bridge.setPreparingVoiceForTesting(true)
+        XCTAssertFalse(bridge.speak("Blocked while preparing voice"))
+        bridge.pauseForHandoff()
+        XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 1, "Handoff before audio activation must not deactivate another audio session.")
+
+        // Failed AVAudioSession deactivation must keep ownership so a subsequent teardown can recover.
+        var shouldFail = true
+        bridge.deactivateAudioSessionHandler = {
+            if shouldFail {
+                throw NSError(domain: "WavesAdminGlassesTest", code: 500)
+            }
+        }
+        bridge.setRecordingVoiceForTesting(true)
+        bridge.pauseForHandoff()
+        XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 1, "Failed deactivation must not increment success count.")
+        XCTAssertEqual(bridge.audioSessionDeactivateFailureCount, 1, "Failed deactivation must be counted.")
+        shouldFail = false
+        bridge.pauseForHandoff()
+        XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 2, "Retained ownership must allow retry teardown to succeed.")
+
+        // AVAudioSession.ErrorCode.isBusy clears ownership so a subsequent teardown never interrupts another session.
+        var busyCalls = 0
+        bridge.deactivateAudioSessionHandler = {
+            busyCalls += 1
+            throw NSError(domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.isBusy.rawValue)
+        }
+        bridge.setRecordingVoiceForTesting(true)
+        bridge.pauseForHandoff()
+        XCTAssertEqual(busyCalls, 1)
+        bridge.pauseForHandoff()
+        XCTAssertEqual(busyCalls, 1, "isBusy must clear ownership so later idle teardowns do not retry.")
+    }
+
     func testHealthMonitorPreservesZeroBatteryAndHonestAlerts() {
         let suite = "waves.test.health.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

@@ -829,6 +829,164 @@ function closeoutSkipNoteFragment({
   return reason ? { cardChargeSkippedAtCloseout: buildCardChargeSkipNote({ reason, recordedByRole: recordedByRole || null }) } : {};
 }
 
+async function assertInvoiceNotSkippedAtCloseout(database, invoice, { customerInitiated = false, operatorOverride = false } = {}) {
+  if (customerInitiated || operatorOverride) return;
+  const skip = await isInvoiceCardChargeSkippedAtCloseout(database, invoice, { failClosed: true });
+  if (skip.skipped) throw cardChargeSkippedError(skip.reason);
+}
+
+async function beginCheckoutSendInvoiceSkip(database, {
+  isCheckoutSendInvoice = false, invoiceId, actorId = null, recordedByRole = null, logger = null,
+} = {}) {
+  let attemptId = null;
+  if (isCheckoutSendInvoice) {
+    const prePersist = await recordCheckoutSendInvoiceSkipIfEligible(database, { invoiceId, actorId, recordedByRole });
+    if (prePersist?.conflict) return { conflict: prePersist.conflict };
+    if (prePersist?.recorded && prePersist.attemptId) attemptId = prePersist.attemptId;
+  }
+  const release = async (reason) => {
+    if (!attemptId) return;
+    const idToRelease = attemptId;
+    attemptId = null;
+    await releaseCheckoutSendInvoiceSkipIfUnsent(database, { invoiceId, attemptId: idToRelease, actorId, reason })
+      .catch((err) => logger?.error?.(`[admin-invoices:send] failed to release checkout skip marker for invoice ${invoiceId}: ${err.message}`));
+  };
+  const onNoop = async (outcome) => {
+    const idToSettle = attemptId;
+    attemptId = null;
+    await settleCheckoutSkipOnFirstDeliveryNoop(database, { outcome, invoiceId, attemptId: idToSettle, actorId, logger });
+  };
+  return { conflict: null, release, onNoop };
+}
+
+const RETRYABLE_SEND_HOLD_CODES = new Set(['deposit_settlement_pending', 'INVOICE_VISIT_TERMINAL_UNVOIDED', 'balance_changed_retry']);
+
+function checkoutSkipReleaseReason(result) {
+  if (RETRYABLE_SEND_HOLD_CODES.has(result?.code)) return result.code;
+  if (result?.code === 'INVOICE_VISIT_TERMINAL') return 'invoice_visit_terminal';
+  if (!result?.ok) return 'send_failed';
+  return result?.settled_zero_due ? 'settled_zero_due' : null;
+}
+
+async function handleCheckoutSkipSendError(guard, err, firstDeliveryOnly) {
+  const outcome = require('./invoice-send-outcome').firstDeliveryOutcome(err, firstDeliveryOnly);
+  if (outcome?.type === 'noop') return guard.onNoop(outcome);
+  const reason = outcome?.code === 'deposit_settlement_pending' ? 'deposit_settlement_pending' : (err?.code || 'send_error');
+  return guard.release(reason);
+}
+
+async function sendInvoiceWithCheckoutSkip(database, {
+  isCheckoutSendInvoice = false, invoiceId, actorId = null, recordedByRole = null,
+  firstDeliveryOnly = false, logger = null, send,
+}) {
+  const guard = await beginCheckoutSendInvoiceSkip(database, { isCheckoutSendInvoice, invoiceId, actorId, recordedByRole, logger });
+  if (guard.conflict) return { conflict: guard.conflict };
+  try {
+    const result = await send();
+    const releaseReason = checkoutSkipReleaseReason(result);
+    if (releaseReason) await guard.release(releaseReason);
+    return { result };
+  } catch (err) {
+    await handleCheckoutSkipSendError(guard, err, firstDeliveryOnly);
+    throw err;
+  }
+}
+
+async function attachCloseoutSkipEligibility(database, billingLane, svc) {
+  if (!require('../config/feature-gates').closeoutSkipCardChargeLive()) return billingLane;
+  if (!svc?.id || !['auto_charge', 'invoice'].includes(billingLane?.prediction?.kind) || !(Number(billingLane?.prediction?.amount) > 0)) return billingLane;
+  try {
+    const liveHold = await database('estimate_card_holds')
+      .where({ scheduled_service_id: svc.id })
+      .whereRaw("status NOT IN ('released', 'cancelled', 'failed')")
+      .first('id');
+    billingLane.activeCardHold = Boolean(liveHold);
+    billingLane.canSkipCardCharge = !liveHold && billingLane.prediction.kind === 'auto_charge';
+  } catch {
+    billingLane.activeCardHold = false;
+    billingLane.canSkipCardCharge = false;
+  }
+  return billingLane;
+}
+
+async function filterCloseoutSkippedSweepCandidates(database, candidates, plan, summary) {
+  if (!candidates.length) return candidates;
+  const skipTargets = candidates.map((inv) => ({
+    ...inv,
+    id: inv.id,
+    service_record_id: inv.service_record_id || null,
+    scheduled_service_id: inv.scheduled_service_id || plan.get(String(inv.id))?.visitId || null,
+    visit_completion_packet_id: inv.visit_completion_packet_id || null,
+  }));
+  const closeoutSkipped = await loadSkippedInvoiceReasonMap(database, skipTargets);
+  if (!closeoutSkipped.size) return candidates;
+  summary.skipped += candidates.filter((inv) => closeoutSkipped.has(String(inv.id))).length;
+  return candidates.filter((inv) => !closeoutSkipped.has(String(inv.id)));
+}
+
+function isCloseoutSkipChargeError(err) {
+  return err?.code === 'CARD_CHARGE_SKIPPED_AT_CLOSEOUT';
+}
+
+async function handleVisitCompletionCloseoutSkip(database, invoice, visit) {
+  const skip = await isInvoiceCardChargeSkippedAtCloseout(database, invoice, { failClosed: true });
+  if (!skip.skipped) return { skipped: false, reason: null };
+  if (skip.reason === 'check' || skip.reason === 'cash') {
+    await database('service_visits').where({ id: visit.id }).update({ billing_hold: true, updated_at: database.fn.now() });
+    return { skipped: true, reason: 'office_required' };
+  }
+  return { skipped: true, reason: null };
+}
+
+async function buildCloseoutSkipRecordContext(trx, {
+  svcId, gateOn, visitOutcome, isBackfillCompletion, systemQuietCloseout, issuedInvoiceCloseout,
+  skipCardChargeReason, invoiceAlreadySent, includePayLink, recordedByRole,
+}) {
+  const quiet = [invoiceAlreadySent, isBackfillCompletion, systemQuietCloseout, issuedInvoiceCloseout].some(Boolean);
+  const persisted = quiet ? { skipped: false, delivered: false } : await getPersistedCheckoutSendStateForVisit(trx, svcId);
+  const payLinkOmitted = includePayLink === false && isChargeableCloseoutOutcome(visitOutcome) && !quiet && !persisted.delivered;
+  const skipFragment = closeoutSkipNoteFragment({
+    gateOn, visitOutcome, isBackfillCompletion, systemQuietCloseout, issuedInvoiceCloseout,
+    skipCardChargeReason, invoiceAlreadySent,
+    persistedCheckoutSendSkip: persisted.skipped,
+    persistedCheckoutSendDelivered: persisted.delivered,
+    recordedByRole,
+  });
+  return {
+    payLinkOmitted,
+    cardChargeSkippedAtCloseout: skipFragment.cardChargeSkippedAtCloseout || null,
+    invoiceAlreadySent: Boolean(invoiceAlreadySent || persisted.delivered),
+  };
+}
+
+async function handlePostCompletionCloseoutSkip(database, {
+  svc, invoice, source, committedCardChargeSkip, isBackfillCompletion, visitPerformed,
+  alreadyPaid, customerAutopayActive, hasChargeLane, logger,
+}) {
+  if (!committedCardChargeSkip?.skipped || isBackfillCompletion || !visitPerformed || !invoice?.id || alreadyPaid) return;
+  if (customerAutopayActive && hasChargeLane) {
+    await logCloseoutCardChargeSkipped({ svc, invoice, source, reason: committedCardChargeSkip.reason, logger });
+  }
+  await reconcileAutopayHoldForSkippedInvoice(database, invoice, { skipReason: committedCardChargeSkip.reason })
+    .catch((holdErr) => logger.warn(`[dispatch] autopay-hold reconcile failed for skipped invoice ${invoice.id}: ${holdErr.message}`));
+}
+
+function resolveEffectiveIncludePayLink({ committedCardChargeSkip, resumingCommittedCompletion, includePayLinkPosted, includePayLink }) {
+  if (committedCardChargeSkip?.skipped) return includePayLinkForSkipReason(committedCardChargeSkip.reason, includePayLinkPosted);
+  return resumingCommittedCompletion ? includePayLinkPosted : includePayLink;
+}
+
+function resolveSkipCompletionLinkFlags({
+  invoiceAlreadySent, committedCardChargeSkip, resumingCommittedCompletion, includePayLinkPosted, includePayLink,
+}) {
+  return {
+    suppressCompletionInvoiceLink: Boolean(invoiceAlreadySent) || committedCardChargeSkip?.reason === 'invoice_already_sent',
+    effectiveIncludePayLink: resolveEffectiveIncludePayLink({
+      committedCardChargeSkip, resumingCommittedCompletion, includePayLinkPosted, includePayLink,
+    }),
+  };
+}
+
 async function logCloseoutCardChargeSkipped({ svc, invoice, source, reason, logger }) {
   logger.info(`[dispatch] closeout skip (${reason || 'unspecified'}): completion auto-charge skipped for visit ${svc.id} — invoice ${invoice.id} left open`);
   try {
@@ -865,4 +1023,15 @@ module.exports = {
   validateCloseoutSkipInput,
   closeoutSkipNoteFragment,
   logCloseoutCardChargeSkipped,
+  assertInvoiceNotSkippedAtCloseout,
+  beginCheckoutSendInvoiceSkip,
+  sendInvoiceWithCheckoutSkip,
+  attachCloseoutSkipEligibility,
+  filterCloseoutSkippedSweepCandidates,
+  isCloseoutSkipChargeError,
+  handleVisitCompletionCloseoutSkip,
+  buildCloseoutSkipRecordContext,
+  handlePostCompletionCloseoutSkip,
+  resolveEffectiveIncludePayLink,
+  resolveSkipCompletionLinkFlags,
 };

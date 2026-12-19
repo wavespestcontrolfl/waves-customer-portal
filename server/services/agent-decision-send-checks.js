@@ -108,20 +108,35 @@ async function followupBlock({ decision, outgoingBody }) {
 // seam now matches it. A body with an affirmative Zelle offer but no
 // customer_id on the decision can never be checked against a real invoice —
 // fail CLOSED (refuse) rather than let an unverifiable Zelle offer out.
+function stripUneditedPolicyCopies(body, inboundMessage, staffEdited) {
+  return staffEdited
+    ? body
+    : require('./payment-status-contract').withoutCompanyPolicyCopies(body, inboundMessage);
+}
+
+function hasZelleOrCardFeeClaim(outgoingBody, decision) {
+  return /\bzelle\b/i.test(String(outgoingBody || ''))
+    || require('./payment-status-contract').claimsCardFee(outgoingBody, resolveInboundMessage(decision));
+}
+
 async function amountsBlock({ decision, outgoingBody }) {
   const realAnswers = isRealAnswersDecision(decision);
   const { outgoingAmountsStale, bodyNeedsPaymentRecheck } = require('./sms-amount-recheck');
   // Codex round-23 P2: a Zelle OFFER or DENIAL is rechecked for every decision (an edited pre-v12 body too); v12 decisions always
-  // run the whole recheck.
-  // (any mention of Zelle - the money-sentence contract has no offer / denial grammar)
-  const zelleClaim = /\bzelle\b/i.test(String(outgoingBody || ''));
-  if (!realAnswers && !zelleClaim) return null;
+  // run the whole recheck. Card #3: unverified card-fee claims on non-v12 (rich-lead) drafts are rechecked too.
+  if (!realAnswers && !hasZelleOrCardFeeClaim(outgoingBody, decision)) return null;
   // A staff edit's free-text status is theirs: it neither needs the contract's reads nor can the contract fail it. Zelle and amount rules stay.
   const staffEdited = realAnswers && bodyIsStaffEdited(decision.suggested_message, outgoingBody);
   if (!decision.customer_id) {
     // With no customer to re-read billing for, ANY body the recheck would judge (an amount, a Zelle claim, a payment-status
     // assertion, price grammar) cannot be verified - fail closed. Benign copy ("Your invoice is attached") needs no billing.
-    return (zelleClaim || bodyNeedsPaymentRecheck(outgoingBody, { inboundMessage: resolveInboundMessage(decision), promptVersion: decision.prompt_version, statusVocabulary: !staffEdited })) ? 'amount no longer authorized (amount_recheck_no_customer)' : null;
+    // General live payment policy (Card #3: card fees / saved-card Zelle policy) needs no customer record: verify verbatim
+    // against today's livePaymentPolicyLines() before falling back to amount_recheck_no_customer.
+    const inbound = resolveInboundMessage(decision);
+    const afterPolicy = stripUneditedPolicyCopies(outgoingBody, inbound, staffEdited);
+    return bodyNeedsPaymentRecheck(afterPolicy, { inboundMessage: inbound, promptVersion: decision.prompt_version, statusVocabulary: !staffEdited })
+      ? 'amount no longer authorized (amount_recheck_no_customer)'
+      : null;
   }
   // Pre-push audit P1 (finding 2): the invoice the drafter's Zelle fact was
   // built for, so a body carrying a Zelle contact is rechecked against that
@@ -338,8 +353,12 @@ function etaProviderPreSendCheck({ decisionId, getBody }) {
 const billingBoundaryJudged = (decision, body) => {
   const realAnswers = typeof decision?.prompt_version === 'string' && decision.prompt_version.startsWith('house_voice_v12');
   const staffEdited = realAnswers && bodyIsStaffEdited(decision?.suggested_message, body);
-  return require('./sms-amount-recheck').bodyNeedsBillingBoundaryCheck(body, {
-    inboundMessage: resolveInboundMessage(decision), promptVersion: decision?.prompt_version, statusVocabulary: !staffEdited,
+  const inboundMessage = resolveInboundMessage(decision);
+  // Verified verbatim live general payment policy (Card #3) needs no customer billing fingerprint;
+  // stripping it here matches amountsBlock so lead-only (customer_id: null) policy replies can send.
+  const effectiveBody = stripUneditedPolicyCopies(body, inboundMessage, staffEdited);
+  return require('./sms-amount-recheck').bodyNeedsBillingBoundaryCheck(effectiveBody, {
+    inboundMessage, promptVersion: decision?.prompt_version, statusVocabulary: !staffEdited,
   });
 };
 async function billingFingerprintForSend({ decision, outgoingBody }) {

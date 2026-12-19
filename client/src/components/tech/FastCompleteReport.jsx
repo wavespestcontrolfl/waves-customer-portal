@@ -391,9 +391,9 @@ export function BlogPostSection({ search, value, locked, onChange, quiet = false
   // admin UI), so this sheet keeps the plain list it had.
   const { query, setQuery, results, status } = useBlogPostSearch(search);
   return (
-    <section className="tech-visit-choice-section" aria-label="Blog post for the customer" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
+    <section className="tech-visit-choice-section" aria-label="Blog post" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
       <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Blog post for the customer</h3>
+        <h3 className="tech-visit-section-title">Blog post</h3>
         {(!quiet || value) && <span className="tech-visit-muted">{value ? (pairedFromTip ? 'Paired from tip' : '1 picked') : 'Pick 1 (optional)'}</span>}
       </div>
       {value ? (
@@ -1051,11 +1051,12 @@ function ReportNoteCard({ draft, textId, stale, locked, extra, blogPost, onWrite
 
 // A footer for a step that is not the completion itself: the reason it is
 // held, then one full-width action (`children` go first, e.g. "Check stock").
-export function StepFooter({ reason, error = '', warn, label, onAction, busy, disabled, secondaryAction = null, coverProps, children }) {
+export function StepFooter({ reason, error = '', warn, statusStrip, label, onAction, busy, disabled, secondaryAction = null, coverProps, children }) {
   return (
     <footer className={cn('tech-visit-footer tech-visit-footer--stacked', secondaryAction && 'tech-visit-footer--one-tap')} {...coverProps}>
       {error && <ActionFeedback error className="tech-visit-feedback">{error}</ActionFeedback>}
       {reason && <p className={cn('tech-visit-muted', warn && 'tech-visit-status--warn')} role="status">{reason}</p>}
+      {statusStrip}
       <div className="tech-visit-actions">
         {children}
         <Button className="tech-visit-action tech-visit-complete tech-visit-wide" onClick={onAction} loading={busy} disabled={disabled || !!reason}>

@@ -56,6 +56,8 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
   // customer target, so only the owner login (owner-direct) can carry both; another admin login is never offered it.
   'link_customer_family',
   'unlink_customer_family',
+  // Capture-only owner Field Dev Inbox (Waves Vision Wave 2C): owner login only, always behind a confirmation card.
+  'save_field_dev_note',
 ]);
 
 // General admin reads (owner ruling 2026-10-12, GATE_IB_GENERAL_READ):
@@ -64,7 +66,7 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
 // named here beside FULL_ACCESS_TWO_STEP_TOOL_NAMES because they use the same
 // one predicate (ibFullAccess). action-registry.js allowed() refuses them
 // without fullAccess, so no tool list offers them to another login.
-const FULL_ACCESS_READ_TOOL_NAMES = new Set(['find_admin_reads', 'read_admin_data', 'find_admin_edits']);
+const FULL_ACCESS_READ_TOOL_NAMES = new Set(['find_admin_reads', 'read_admin_data', 'find_admin_edits', 'list_field_dev_notes']);
 
 // Writes with a structural preview→confirmed two-step in their executor.
 // Their no-confirmed call produces the rich preview shown to the operator.
@@ -164,6 +166,7 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   // process behind a card; each sends nothing and changes no price.
   'link_customer_family',
   'unlink_customer_family',
+  'save_field_dev_note',
   'update_lead_contact',
   // propose_admin_edit (owner ruling 2026-10-12): one reviewed small internal
   // edit, replayed through the screen's own PUT or PATCH after a confirm card.

@@ -82,7 +82,7 @@ const { acceptedEstimateIdFromNotes } = require('./setup-fee-alert-reconcile');
 const { billByInvoiceEstimateIds } = require('./bill-by-invoice');
 
 const { collectionHoldInvoiceIds, isCollectionHoldRefusal } = require('./collections/collection-hold');
-const { loadSkippedInvoiceReasonMap } = require('./closeout-card-skip');
+const { filterCloseoutSkippedSweepCandidates, isCloseoutSkipChargeError } = require('./closeout-card-skip');
 
 const SWEEP_SOURCE = 'completion_balance_sweep';
 
@@ -170,6 +170,38 @@ async function performedWorkPlan(invoiceIds, { database = db, today = etDateStri
  * @param {string} paymentMethodId — payment_methods.id the completion charge used
  * @returns {{ charged: number, failed: number, skipped: number, considered: number }}
  */
+async function handleSweepChargeError(err, { inv, customerId, triggerScheduledServiceId, summary, StripeService }) {
+  if (isCloseoutSkipChargeError(err)) {
+    summary.skipped += 1;
+    logger.info(`[balance-sweep] invoice ${inv.invoice_number} skipped (card charge skipped at closeout) for customer ${customerId}`);
+    return 'continue';
+  }
+  if (isCollectionHoldRefusal(err)) {
+    summary.skipped += 1;
+    logger.info(`[balance-sweep] invoice ${inv.invoice_number} skipped (collections hold) for customer ${customerId} — sweep stopped`);
+    try {
+      await logAutopay(customerId, 'skipped_collection_hold', {
+        details: { source: SWEEP_SOURCE, invoice_id: inv.id, invoice_number: inv.invoice_number, trigger_scheduled_service_id: triggerScheduledServiceId, error: String(err.message || '').slice(0, 300) },
+      });
+    } catch { /* log-only */ }
+    return 'break';
+  }
+  summary.failed += 1;
+  const fenced = StripeService.savedCardChargeSuppressesAlternateCollection(err);
+  logger.warn(`[balance-sweep] charge ${fenced ? 'fenced' : 'failed'} for invoice ${inv.invoice_number} (customer ${customerId}) — sweep stopped: ${err.message}`);
+  try {
+    await logAutopay(customerId, 'charge_failed', {
+      details: {
+        source: SWEEP_SOURCE, invoice_id: inv.id, invoice_number: inv.invoice_number,
+        trigger_scheduled_service_id: triggerScheduledServiceId, collection_fenced: fenced,
+        reconciliation_required: !!StripeService.savedCardChargeNeedsReconciliation(err),
+        error: String(err.message || '').slice(0, 300),
+      },
+    });
+  } catch { /* log-only */ }
+  return 'break';
+}
+
 async function runCompletionBalanceSweep({ customerId, excludeInvoiceId, paymentMethodId, triggerScheduledServiceId = null }) {
   const summary = { charged: 0, pending: 0, failed: 0, skipped: 0, considered: 0 };
   if (!isEnabled('completionBalanceSweep')) return { ...summary, gateOff: true };
@@ -189,20 +221,7 @@ async function runCompletionBalanceSweep({ customerId, excludeInvoiceId, payment
     plan = await performedWorkPlan(candidates.map((inv) => String(inv.id)));
     summary.skipped += candidates.filter((inv) => !plan.has(String(inv.id))).length;
     candidates = candidates.filter((inv) => plan.has(String(inv.id)));
-    if (candidates.length) {
-      const skipTargets = candidates.map((inv) => ({
-        ...inv,
-        id: inv.id,
-        service_record_id: inv.service_record_id || null,
-        scheduled_service_id: inv.scheduled_service_id || plan.get(String(inv.id))?.visitId || null,
-        visit_completion_packet_id: inv.visit_completion_packet_id || null,
-      }));
-      const closeoutSkipped = await loadSkippedInvoiceReasonMap(db, skipTargets);
-      if (closeoutSkipped.size) {
-        summary.skipped += candidates.filter((inv) => closeoutSkipped.has(String(inv.id))).length;
-        candidates = candidates.filter((inv) => !closeoutSkipped.has(String(inv.id)));
-      }
-    }
+    candidates = await filterCloseoutSkippedSweepCandidates(db, candidates, plan, summary);
   } catch (err) {
     logger.error(`[balance-sweep] candidate lookup failed for customer ${customerId}: ${err.message}`);
     return summary;
@@ -266,43 +285,8 @@ async function runCompletionBalanceSweep({ customerId, excludeInvoiceId, payment
         break;
       }
     } catch (err) {
-      if (err?.code === 'CARD_CHARGE_SKIPPED_AT_CLOSEOUT') {
-        // Closeout card-charge skip landed after the preflight: skip this
-        // invoice without stopping the sweep for other eligible invoices.
-        summary.skipped += 1;
-        logger.info(`[balance-sweep] invoice ${inv.invoice_number} skipped (card charge skipped at closeout) for customer ${customerId}`);
-        continue;
-      }
-      if (isCollectionHoldRefusal(err)) {
-        // A collections dispute hold landed after the preflight (or its
-        // lookup failed): a SKIP, not a failed charge. Stop the sweep quietly
-        // (same stop-on-refusal posture); the next completion re-runs it.
-        summary.skipped += 1;
-        logger.info(`[balance-sweep] invoice ${inv.invoice_number} skipped (collections hold) for customer ${customerId} — sweep stopped`);
-        try {
-          await logAutopay(customerId, 'skipped_collection_hold', {
-            details: { source: SWEEP_SOURCE, invoice_id: inv.id, invoice_number: inv.invoice_number, trigger_scheduled_service_id: triggerScheduledServiceId, error: String(err.message || '').slice(0, 300) },
-          });
-        } catch (e) { /* log-only */ }
-        break;
-      }
-      summary.failed += 1;
-      const fenced = StripeService.savedCardChargeSuppressesAlternateCollection(err);
-      logger.warn(`[balance-sweep] charge ${fenced ? 'fenced' : 'failed'} for invoice ${inv.invoice_number} (customer ${customerId}) — sweep stopped: ${err.message}`);
-      try {
-        await logAutopay(customerId, 'charge_failed', {
-          details: {
-            source: SWEEP_SOURCE,
-            invoice_id: inv.id,
-            invoice_number: inv.invoice_number,
-            trigger_scheduled_service_id: triggerScheduledServiceId,
-            collection_fenced: fenced,
-            reconciliation_required: !!StripeService.savedCardChargeNeedsReconciliation(err),
-            error: String(err.message || '').slice(0, 300),
-          },
-        });
-      } catch (e) { /* log-only */ }
-      break; // stop-on-failure: remaining invoices keep pay links + dunning
+      if (await handleSweepChargeError(err, { inv, customerId, triggerScheduledServiceId, summary, StripeService }) === 'continue') continue;
+      break;
     }
   }
   logger.info(`[balance-sweep] customer ${customerId}: ${summary.charged} charged, ${summary.failed} failed, ${summary.skipped} skipped of ${summary.considered} open`);

@@ -69,7 +69,7 @@ const cand = (id, intent, createdAt) => ({
 // PR #5331 round 9); COMPANY FACTS is the EXACT rendered section before the first BILLING:
 // line (Codex #5392 r3 P2), so its clause binds the delimiter + exact suffix.
 const {
-  BILLING_DELIMITER: D_, exactStructureRegexSource,
+  BILLING_DELIMITER: D_, exactStructureRegexSource, LIVE_PAYMENT_POLICY_HEADER,
 } = require('../services/sms-company-facts');
 // SLA line + Payment options (structural patterns, Postgres `~`, PR #5331 round 9), COMPANY FACTS + LABEL FACTS (exact-structure regex twins of
 // hasExactCompanyFacts / hasExactLabelFacts), and FREE RE-SERVICE at its rendered position too (round-24 P2): the text before the first
@@ -88,6 +88,8 @@ const MV_BINDINGS = [`\n${MISSED_VISIT_SCOPE_LINE}\n`, D_, '\nUPCOMING SERVICES:
 // 'n' (2026-10-09): the PORTAL SELF-CANCEL line, a generic line-start marker like Payment options;
 // contract order SLA, CF, LBL, VL, Payment options, MISSED VISIT scope line, PORTAL SELF-CANCEL, FREE RE-SERVICE
 const PC_BINDING = pattern_('PORTAL SELF-CANCEL:');
+// 'o' (2026-12-19, Card #3): the live PAYMENT POLICY header, rendered in the same UPCOMING..BILLING span as VISIT STATUS & OPEN LOOPS
+const PP_BINDINGS = [`\n${LIVE_PAYMENT_POLICY_HEADER}\n`, D_, '\nUPCOMING SERVICES:\n'];
 // The freezer's CANDIDATE query reads a known earlier render of the static COMPANY FACTS section as current
 // (it rebases the block before freezing it); every other query keeps the exact-current test.
 const anyRender = (bindings) => bindings.map((b) => {
@@ -104,6 +106,7 @@ const CONTRACT_BINDINGS = [
   pattern_('- Payment options:'),
   ...MV_BINDINGS,
   PC_BINDING,
+  ...PP_BINDINGS,
   ...RS_BINDINGS,
 ];
 
@@ -291,17 +294,17 @@ describe('sealEvalItems — v12 compatibility-aware replenishment', () => {
   });
 
   test('+c (complaints on): the compatibility count, the candidate filter and the retirement all require BOTH fact lines', async () => {
-    versionSpy = jest.spyOn(drafter, 'currentPromptVersion').mockReturnValue('house_voice_v12_real_answers11_n+c');
+    versionSpy = jest.spyOn(drafter, 'currentPromptVersion').mockReturnValue('house_voice_v12_real_answers121o+c');
     const dbi = makeV12FakeDb({ activeCount: 100, compatibleCount: 0, candidates: [v12cand('a', '2026-08-01')] });
     await sealEvalItems({ target: 100, dbi });
     const likeRaws = dbi.calls.filter(([name, args]) => name === 'whereRaw' && /~ \?/.test(String(args[0])));
     expect(likeRaws.length).toBeGreaterThanOrEqual(3); // count, candidates, retirement
-    // the current identity (11_n) requires, in token order: SLA, FREE RE-SERVICE (its rendered-position twin), COMPANY FACTS, LABEL FACTS,
-    // VISIT STATUS & OPEN LOOPS (header at its rendered position), Payment options, the MISSED VISIT scope line, PORTAL SELF-CANCEL
-    const CURRENT_BINDINGS = [pattern_('FOLLOW-UP SLA RIGHT NOW:'), ...RS_BINDINGS, D_, D_, exactStructureRegexSource('optional'), D_, D_, exactStructureRegexSource('required'), ...VL_BINDINGS, pattern_('- Payment options:'), ...MV_BINDINGS, PC_BINDING];
+    // the current identity (121o) requires, in token order: SLA, FREE RE-SERVICE (its rendered-position twin), COMPANY FACTS, LABEL FACTS,
+    // VISIT STATUS & OPEN LOOPS (header at its rendered position), Payment options, the MISSED VISIT scope line, PORTAL SELF-CANCEL, PAYMENT POLICY
+    const CURRENT_BINDINGS = [pattern_('FOLLOW-UP SLA RIGHT NOW:'), ...RS_BINDINGS, D_, D_, exactStructureRegexSource('optional'), D_, D_, exactStructureRegexSource('required'), ...VL_BINDINGS, pattern_('- Payment options:'), ...MV_BINDINGS, PC_BINDING, ...PP_BINDINGS];
     for (const [, args] of likeRaws) {
       expect(args[1]).toEqual(CURRENT_BINDINGS);
-      expect(String(args[0])).not.toMatch(/!~ \?/); // 11_n+c: every fact the version carries is required, none forbidden
+      expect(String(args[0])).not.toMatch(/!~ \?/); // 121o+c: every fact the version carries is required, none forbidden
       expect(String(args[0])).not.toMatch(/NOT \(position\(\?::text in split_part\(split_part\(/);
     }
     // the candidate query (md.facts_block) takes ONLY today's company render too: a draft under an earlier render (all of them carry
@@ -322,8 +325,8 @@ describe('sealEvalItems — v12 compatibility-aware replenishment', () => {
     expect(likeRaws.length).toBeGreaterThanOrEqual(2);
     for (const [, args] of likeRaws) {
       expect(String(args[0])).toMatch(/NOT \(position\(\?::text in split_part\(split_part\(/);
-      // forbidden in contract order: VISIT STATUS & OPEN LOOPS, Payment options (PR #5331), the MISSED VISIT scope line (#5610), PORTAL SELF-CANCEL
-      expect(args[1].slice(-(VL_BINDINGS.length + 1 + MV_BINDINGS.length + 1))).toEqual([...VL_BINDINGS, pattern_('- Payment options:'), ...MV_BINDINGS, PC_BINDING]);
+      // forbidden in contract order: VISIT STATUS & OPEN LOOPS, Payment options (PR #5331), the MISSED VISIT scope line (#5610), PORTAL SELF-CANCEL, PAYMENT POLICY
+      expect(args[1].slice(-(VL_BINDINGS.length + 1 + MV_BINDINGS.length + 1 + PP_BINDINGS.length))).toEqual([...VL_BINDINGS, pattern_('- Payment options:'), ...MV_BINDINGS, PC_BINDING, ...PP_BINDINGS]);
     }
   });
 
@@ -437,7 +440,7 @@ test('v12 without +c, _cf or _p: the compatibility SQL requires the SLA line AND
     // LABEL FACTS, Payment options, the PORTAL SELF-CANCEL line and FREE RE-SERVICE.
     const contract = require('../services/sms-sealed-eval')._test.compatibleWhereRaw(
       ['FOLLOW-UP SLA RIGHT NOW:'],
-      [require('../services/sms-company-facts').COMPANY_FACTS_HEADER, require('../services/sms-label-facts').LABEL_FACTS_MARKER, 'VISIT STATUS & OPEN LOOPS:', '- Payment options:', MISSED_VISIT_SCOPE_LINE, 'PORTAL SELF-CANCEL:', 'FREE RE-SERVICE:'],
+      [require('../services/sms-company-facts').COMPANY_FACTS_HEADER, require('../services/sms-label-facts').LABEL_FACTS_MARKER, 'VISIT STATUS & OPEN LOOPS:', '- Payment options:', MISSED_VISIT_SCOPE_LINE, 'PORTAL SELF-CANCEL:', LIVE_PAYMENT_POLICY_HEADER, 'FREE RE-SERVICE:'],
     );
     expect(compat[1][0]).toBe(contract.sql);
     expect(compat[1][1]).toEqual(contract.bindings);

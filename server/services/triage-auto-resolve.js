@@ -269,8 +269,8 @@ const QUIET_AGE_CODES = new Set([
   // Address read-back notes. The replay and readiness scripts read
   // address_recovered with NO status filter, so a dismissal changes nothing.
   'address_recovered', 'address_readback',
-  // Commercial, HOA, complaint, area and competing-quote notes.
-  'prior_complaint_unresolved', 'commercial_requires_quote',
+  // HOA, area and competing-quote notes (prior_complaint_unresolved and
+  // commercial_requires_quote stay permanent human holds — owner 2026-12-19).
   'hoa_common_area_requires_approval', 'out_of_service_area',
   'competing_quotes_active',
   // Voicemail marker.
@@ -1317,7 +1317,8 @@ const CLASSIFY_RULES = [
   // Any severity; both clocks must be old (a card a person or a recurrence
   // touched restarts it). A missing updated_at reads as age 0: fail closed.
   { rule: QUIET_AGED_RULE, action: 'dismiss',
-    when: (item, ev, now) => QUIET_AGE_CODES.has(item.reason_code)
+    when: (item, ev, now) => (QUIET_AGE_CODES.has(item.reason_code)
+      || (item.reason_code === 'commercial_requires_quote' && item.severity === 'advisory'))
       && ageDays(item.created_at, now) >= QUIET_AGE_DAYS && ageDays(item.updated_at, now) >= QUIET_AGE_DAYS },
 ];
 
@@ -1343,7 +1344,18 @@ async function runTriageAutoResolve({ now = new Date() } = {}) {
     // reprocess filed again after a standing callback-spam verdict, that rule only.
     return runExclusive('triage-auto-resolve', () => sweep({ now, only: 'callback_spam' }));
   }
-  return runExclusive('triage-auto-resolve', () => sweep({ now }));
+  return runExclusive('triage-auto-resolve', async () => {
+    // Owner 2026-12-19: expire unapplied spoken call-field suggestions after 14 days
+    // during the nightly triage sweep (never auto-applies spoken fields to customers).
+    try {
+      const { expireStaleCandidates } = require('./call-field-candidates');
+      const { expired } = await expireStaleCandidates({ now });
+      if (expired > 0) logger.info(`[triage-sweep] expired ${expired} stale customer_field_candidates (>14d)`);
+    } catch (err) {
+      logger.warn(`[triage-sweep] stale customer_field_candidates expiry skipped: ${err.message}`);
+    }
+    return sweep({ now });
+  });
 }
 
 // Non-claimant resolution rules safe to evaluate over a scoped subset of sibling

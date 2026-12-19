@@ -58,8 +58,8 @@ describe('SendEstimateBar', () => {
     render(<Harness request={request} fieldFindingContext={{ ownedServiceKeys: ['pest_control'], hasGrassType: false }} />);
 
     expect(screen.getByRole('region', { name: 'Send an estimate' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
     expect(document.body.textContent).not.toMatch(/\$/);
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
     expect(screen.queryByRole('button', { name: 'Pest Control' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Lawn Care' }));
@@ -91,7 +91,7 @@ describe('SendEstimateBar', () => {
     const request = makeRequest(async () => { throw new Error('offline'); });
     render(<Harness request={request} fieldFindingContext={{ ownedServiceKeys: [], hasGrassType: true }} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Lawn Care' }));
     expect(screen.queryByText(/Grass type note/i)).toBeNull();
 
@@ -111,7 +111,10 @@ describe('SendEstimateBar', () => {
     const uploadMock = vi.fn(() => new Promise((r) => { resolveUpload = r; }));
     render(<Harness request={makeRequest(uploadMock)} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lawn Care' }));
+    // Tapping the same chip again unselects it cleanly
+    fireEvent.click(screen.getByRole('button', { name: 'Lawn Care' }));
+    expect(wrapUp.fields().fieldSpotFlag).toBeUndefined();
     fireEvent.click(screen.getByRole('button', { name: 'Lawn Care' }));
     fireEvent.change(screen.getByLabelText('Yard finding photo'), {
       target: { files: [new File(['img'], 'lawn.jpg', { type: 'image/jpeg' })] },

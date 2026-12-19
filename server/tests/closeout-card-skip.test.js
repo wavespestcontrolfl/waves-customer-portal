@@ -379,7 +379,7 @@ describe('Guard #1 & #4 integration: stripe.js chokepoint & autopay-invoice-hold
     // Refuses skip (explicit, invoiceAlreadySent, or persisted checkout send) when live card hold exists under stop lock
     expect(src).toContain('refuseCloseoutSkipBeforeClaim(lockTrx, svc, completionInput)');
     // Retry derives payment-link posture from committed skip reason in both directions
-    expect(src).toContain('includePayLinkForSkipReason(committedCardChargeSkip.reason, includePayLinkPosted)');
+    expect(src).toContain('resolveSkipCompletionLinkFlags({');
     const helperSrc = fs.readFileSync(require('path').join(__dirname, '../services/closeout-card-skip.js'), 'utf8');
     expect(helperSrc).toContain("code: 'active_card_hold_office_must_release'");
   });

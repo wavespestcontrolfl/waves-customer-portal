@@ -4,21 +4,30 @@ export const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // explicit hex maps so completed/exported, shift/drive, and sop/offer_letter
 // stay visually distinct (would all collapse to zinc-900 under naive fold).
 export const D = {
-  bg: "#F4F4F5",
-  card: "#FFFFFF",
-  border: "#E4E4E7",
-  teal: "#18181B",
-  green: "#15803D",
-  amber: "#A16207",
-  red: "#991B1B",
-  purple: "#18181B",
-  text: "#27272A",
-  muted: "#71717A",
-  white: "#FFFFFF",
-  input: "#FFFFFF",
-  heading: "#09090B",
-  inputBorder: "#D4D4D8",
+  bg: "var(--staff-bg, #F4F4F5)",
+  card: "var(--staff-card, #FFFFFF)",
+  subtle: "var(--staff-subtle, #F1F5F9)",
+  border: "var(--staff-border, #E4E4E7)",
+  teal: "var(--staff-accent, #18181B)",
+  green: "var(--staff-green, #15803D)",
+  greenBg: "var(--staff-green-bg, #DCFCE7)",
+  amber: "var(--staff-amber, #A16207)",
+  amberBg: "var(--staff-amber-bg, #FEF3C7)",
+  amberInk: "var(--staff-amber-ink, #78350F)",
+  red: "var(--staff-red, #991B1B)",
+  redBg: "var(--staff-red-bg, #FEF2F2)",
+  purple: "var(--staff-accent, #18181B)",
+  text: "var(--staff-text, #27272A)",
+  muted: "var(--staff-muted, #71717A)",
+  white: "var(--staff-on-solid, #FFFFFF)",
+  input: "var(--staff-input, #FFFFFF)",
+  heading: "var(--staff-heading, #09090B)",
+  inputBorder: "var(--staff-input-border, #D4D4D8)",
+  docIconBg: "var(--staff-doc-icon-bg, #F1F7FA)",
+  docIconBorder: "var(--staff-doc-icon-border, #D5DEE5)",
+  docIconFg: "var(--staff-doc-icon-fg, #04395E)",
 };
+export const tint = (color, pct = 14) => `color-mix(in srgb, ${color} ${pct}%, transparent)`;
 export const MONO = "'JetBrains Mono', monospace";
 // Fallback only when the API does not supply defaultLaborRate (company_financials / pricing_config).
 export const DEFAULT_LABOR_RATE = 35;
@@ -143,22 +152,22 @@ export const effectivePayRate = (tech, fallbackRate = DEFAULT_LABOR_RATE) => {
 export const ymdOnly = (v) => (v == null ? "" : String(v).slice(0, 10));
 
 export const STATUS_COLORS = {
-  active: "#15803D", // green-700
-  completed: "#3F3F46", // zinc-700 — distinct from exported
-  edited: "#A16207", // amber-700
-  voided: "#991B1B", // alert-fg red
-  pending: "#A16207", // amber (mirrors edited = needs attention)
-  approved: "#15803D", // green (mirrors active = good state)
-  disputed: "#991B1B", // red (mirrors voided = bad state)
-  rejected: "#991B1B", // red
-  exported: "#52525B", // zinc-600 — distinct from completed
+  active: "var(--staff-green, #15803D)", // green-700
+  completed: "var(--staff-zinc-strong, #3F3F46)", // zinc-700 — distinct from exported
+  edited: "var(--staff-amber, #A16207)", // amber-700
+  voided: "var(--staff-red, #991B1B)", // alert-fg red
+  pending: "var(--staff-amber, #A16207)", // amber (mirrors edited = needs attention)
+  approved: "var(--staff-green, #15803D)", // green (mirrors active = good state)
+  disputed: "var(--staff-red, #991B1B)", // red (mirrors voided = bad state)
+  rejected: "var(--staff-red, #991B1B)", // red
+  exported: "var(--staff-zinc-mid, #52525B)", // zinc-600 — distinct from completed
 };
 export const TYPE_COLORS = {
-  shift: "#3F3F46", // zinc-700
-  job: "#15803D", // green
-  break: "#A16207", // amber
-  drive: "#18181B", // zinc-900 — distinct from shift
-  admin_time: "#71717A", // zinc-500
+  shift: "var(--staff-zinc-strong, #3F3F46)", // zinc-700
+  job: "var(--staff-green, #15803D)", // green
+  break: "var(--staff-amber, #A16207)", // amber
+  drive: "var(--staff-accent, #18181B)", // zinc-900 — distinct from shift
+  admin_time: "var(--staff-muted, #71717A)", // zinc-500
 };
 
 export const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];

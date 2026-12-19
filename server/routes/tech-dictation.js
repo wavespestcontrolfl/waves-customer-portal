@@ -104,19 +104,23 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
 
       // Ids only, already fenced. The prompt is built here from our own records;
       // nothing the client sends other than an id ever reaches the transcriber.
+      const totalStart = Date.now();
       const { buildDictationHints } = require('../services/dictation-word-list');
       const { customerId, serviceId } = req.dictationContext;
       // The customer-name section and surname keyword hints. A technician login's names come
       // from its OWN stops only (the word list reads req's scope from the login, never from
       // the client).
+      const hintsStart = Date.now();
       const { prompt, keywords, recordName, cleanupContext } = await buildDictationHints({
         customerId,
         serviceId,
         scope: isTechnicianRequest(req) ? { technicianId: req.technicianId } : {},
       });
+      const hintsMs = Date.now() - hintsStart;
 
       const { transcribeWithOpenAI, isImplausibleTranscript } = require('../services/call-recording-processor');
       const voiceFill = require('../services/fast-complete-voice-fill');
+      const transcribeStart = Date.now();
       const result = await transcribeWithOpenAI(req.file.buffer, {
         model: process.env.OPENAI_VOICE_FILL_TRANSCRIBE_MODEL || voiceFill.VOICE_FILL_TRANSCRIBE_MODEL,
         prompt,
@@ -126,23 +130,30 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
         // silence is an answer ({ text: '' }), not a provider failure
         emptyOk: true,
       });
+      const transcribeMs = Date.now() - transcribeStart;
       const heard = String(result?.text || '').trim();
       const context = serviceId ? 'service' : customerId ? 'customer' : 'none';
-      logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} context=${context} promptChars=${prompt.length} ok=${Boolean(result)} chars=${heard.length}`);
-      if (!result) return res.status(502).json({ error: 'Transcription unavailable. Type instead.' });
+      const durationSeconds = Number(req.body?.duration_seconds) || 0;
+      const channel = req.dictationChannel || 'general';
+      if (!result) {
+        logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=false chars=0 hintsMs=${hintsMs} transcribeMs=${transcribeMs} totalMs=${Date.now() - totalStart}`);
+        return res.status(502).json({ error: 'Transcription unavailable. Type instead.' });
+      }
       // Same hallucination guard as call recordings and field dictation: far
       // more characters than the clip's seconds can hold is a fabricated
       // transcript. The client reports the recorded seconds; unknown fails open.
-      const durationSeconds = Number(req.body?.duration_seconds) || 0;
       if (isImplausibleTranscript(heard, durationSeconds)) {
         logger.warn(`[server-dictation] implausible transcript rejected chars=${heard.length} seconds=${durationSeconds}`);
         return res.status(502).json({ error: 'Transcription looked unreliable. Try again or type.' });
       }
+      const finalizeStart = Date.now();
       const finalPayload = await finalizeDictationTranscript(heard, {
-        channel: req.dictationChannel || 'general',
+        channel,
         recordName,
         cleanupContext,
       });
+      const cleanupMs = Date.now() - finalizeStart;
+      logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=true chars=${heard.length} hintsMs=${hintsMs} transcribeMs=${transcribeMs} cleanupMs=${cleanupMs} totalMs=${Date.now() - totalStart}`);
       return res.json(finalPayload);
     } catch (err) { return next(err); }
   });

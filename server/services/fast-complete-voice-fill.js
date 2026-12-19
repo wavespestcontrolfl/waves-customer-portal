@@ -1878,9 +1878,14 @@ async function voiceFillFromClip({ serviceId, sheet, audio, mimeType, filename, 
  * transcription_failed | transcription_unreliable | nothing_heard.
  */
 async function transcribeVisitClip({ serviceId, audio, mimeType, filename, durationSeconds = 0, knex = db, transcribe = null }) {
+  const ctxStart = Date.now();
   const loaded = await loadNoteContext(serviceId, knex);
-  if (!loaded.ok) return { ok: false, reason: loaded.reason };
-  return hearClip(loaded.context, { audio, mimeType, filename, durationSeconds }, transcribe);
+  const ctxMs = Date.now() - ctxStart;
+  if (!loaded.ok) return { ok: false, reason: loaded.reason, timings: { ctxMs, transcribeMs: 0 } };
+  const transcribeStart = Date.now();
+  const heard = await hearClip(loaded.context, { audio, mimeType, filename, durationSeconds }, transcribe);
+  const transcribeMs = Date.now() - transcribeStart;
+  return { ...heard, timings: { ctxMs, transcribeMs } };
 }
 
 /**

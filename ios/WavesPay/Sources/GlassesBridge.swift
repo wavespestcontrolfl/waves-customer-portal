@@ -182,8 +182,14 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     var isRecordingClip: Bool { capturePhase == .recordingClip }
     private(set) var isRecordingVoice = false
     private var isPreparingVoice = false
+    private var ownsVoiceAudioSession = false
     private(set) var isTrackingSpeed = false
     private(set) var cameraStopCount = 0
+    private(set) var audioSessionDeactivateCount = 0
+    private(set) var audioSessionDeactivateFailureCount = 0
+    var deactivateAudioSessionHandler: () throws -> Void = {
+        try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
     private(set) var lastSpokenText = ""
     var isVisualLocked: Bool { GlassesGuardrails.isVisualLocked(speedMps: speedMps) }
 
@@ -358,7 +364,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     @discardableResult
     func speak(_ text: String) -> Bool {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty, !HandoffLock.shared.isActive else { return false }
+        guard !cleaned.isEmpty, !HandoffLock.shared.isActive, !isRecordingVoice, !isPreparingVoice else { return false }
         lastSpokenText = cleaned
         speaker.stopSpeaking(at: .immediate)
         let u = AVSpeechUtterance(string: cleaned)
@@ -405,6 +411,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             try? FileManager.default.removeItem(at: url)
         }
         recorder = nil; isRecordingVoice = false; isPreparingVoice = false; voiceStartAt = nil
+        deactivateVoiceAudioSession()
         capturePhase = .idle; pendingClipCompletion = nil; clipWriterBox.take()?.cancelAndCleanup()
         disconnectWatchTask?.cancel(); disconnectWatchTask = nil
         healthMonitor.cancelPendingReminders()
@@ -586,15 +593,24 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         guard gen == generation, !HandoffLock.shared.isActive else {
             throw NSError(domain: "WavesAdminGlasses", code: 15, userInfo: [NSLocalizedDescriptionKey: "Voice recording cancelled."])
         }
+        stopSpeaking()
         let av = AVAudioSession.sharedInstance()
         try av.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
         try av.setActive(true)
+        ownsVoiceAudioSession = true
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("waves-voice-\(UUID().uuidString).m4a")
-        let rec = try AVAudioRecorder(url: url, settings: [
-            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1,
-        ])
+        let rec: AVAudioRecorder
+        do {
+            rec = try AVAudioRecorder(url: url, settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1,
+            ])
+        } catch {
+            deactivateVoiceAudioSession()
+            throw error
+        }
         guard rec.record() else {
             try? FileManager.default.removeItem(at: url)
+            deactivateVoiceAudioSession()
             throw NSError(domain: "WavesAdminGlasses", code: 23, userInfo: [NSLocalizedDescriptionKey: "Could not start microphone recording."])
         }
         recorder = rec; voiceStartAt = Date(); isRecordingVoice = true
@@ -614,11 +630,35 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         recorder?.stop(); recorder = nil; isRecordingVoice = false
         let elapsed = Int(GlassesGuardrails.clampedVoiceSeconds(Date().timeIntervalSince(voiceStartAt ?? Date())))
         voiceStartAt = nil
+        deactivateVoiceAudioSession()
         guard let url else {
             throw NSError(domain: "WavesAdminGlasses", code: 18, userInfo: [NSLocalizedDescriptionKey: "No active voice recording."])
         }
         defer { try? FileManager.default.removeItem(at: url) }
         return (try Data(contentsOf: url), max(1, elapsed))
+    }
+
+    private func deactivateVoiceAudioSession() {
+        guard ownsVoiceAudioSession else { return }
+        do {
+            try deactivateAudioSessionHandler()
+            ownsVoiceAudioSession = false
+            audioSessionDeactivateCount += 1
+        } catch {
+            audioSessionDeactivateFailureCount += 1
+            if (error as NSError).code == AVAudioSession.ErrorCode.isBusy.rawValue {
+                ownsVoiceAudioSession = false
+            }
+        }
+    }
+
+    func setRecordingVoiceForTesting(_ active: Bool, ownsSession: Bool? = nil) {
+        isRecordingVoice = active
+        ownsVoiceAudioSession = ownsSession ?? active
+    }
+
+    func setPreparingVoiceForTesting(_ active: Bool) {
+        isPreparingVoice = active
     }
 
     func signOut() {

@@ -1869,6 +1869,33 @@ async function persistBillingRecipientAfterSend(invoiceId, { email, name }) {
   }
 }
 
+function buildInvoiceSendOptions({
+  requestReview, reviewDelayMinutes, emailRecipientOverride, ccEmail, firstDeliveryOnly, overridesReviewHold, req,
+}) {
+  return {
+    requestReview,
+    reviewDelayMinutes,
+    emailRecipientOverride,
+    ...(ccEmail ? { emailCc: ccEmail } : {}),
+    firstDeliveryOnly,
+    overridesReviewHold,
+    operatorInitiated: true,
+    holdExempt: 'operator',
+    actorTechnicianId: req.technicianId || null,
+    ...(req.ibApprovedSend ? {
+      expectedTotal: req.ibApprovedSend.expectedTotal,
+      expectedRecipients: req.ibApprovedSend.recipients,
+      expectedVersion: req.ibApprovedSend.version || null,
+      skipAccountCreditAutoApply: true,
+      holdExempt: null,
+      refusalOnly: true,
+      channels: req.ibApprovedSend.channel === 'email' ? ['email'] : ['sms'],
+      adoptsQueuedInvoiceSend: false,
+      emailCc: req.ibApprovedSend.channel === 'email' ? (req.ibApprovedSend.cc || null) : null,
+    } : {}),
+  };
+}
+
 async function invoiceSendHandler(req, res, next) {
   try {
     const { id } = req.params;
@@ -1931,91 +1958,20 @@ async function invoiceSendHandler(req, res, next) {
       };
     }
 
-    // Persist Checkout -> Send Invoice card-skip intent BEFORE delivery under the invoice
-    // lock (fail-closed, refusing visits with an active card hold) so a concurrent completion
-    // cannot charge during delivery; release only this attempt if delivery fails without
-    // durable delivery evidence and no competing delivery owns the send claim.
-    let checkoutSkipAttemptId = null;
-    if (isCheckoutSendInvoice) {
-      const prePersist = await require('../services/closeout-card-skip').recordCheckoutSendInvoiceSkipIfEligible(db, {
-        invoiceId: id,
-        actorId: req.technicianId || null,
-        recordedByRole: req.techRole || null,
-      });
-      if (prePersist?.conflict) {
-        return res.status(prePersist.conflict.status).json(prePersist.conflict.body);
-      }
-      if (prePersist?.recorded && prePersist.attemptId) {
-        checkoutSkipAttemptId = prePersist.attemptId;
-      }
-    }
-    const releasePrePersistedSkip = async (reason) => {
-      if (!checkoutSkipAttemptId) return;
-      const attemptId = checkoutSkipAttemptId;
-      checkoutSkipAttemptId = null;
-      await require('../services/closeout-card-skip').releaseCheckoutSendInvoiceSkipIfUnsent(db, {
-        invoiceId: id,
-        attemptId,
-        actorId: req.technicianId || null,
-        reason,
-      }).catch((releaseErr) => {
-        logger.error(`[admin-invoices:send] failed to release checkout skip marker for invoice ${id}: ${releaseErr.message}`);
-      });
-    };
-
+    const sendOpts = buildInvoiceSendOptions({
+      requestReview, reviewDelayMinutes, emailRecipientOverride, ccEmail, firstDeliveryOnly, overridesReviewHold, req,
+    });
     let result;
     try {
-      result = await InvoiceService.sendViaSMSAndEmail(id, {
-        requestReview,
-        reviewDelayMinutes,
-        emailRecipientOverride,
-        ...(ccEmail ? { emailCc: ccEmail } : {}),
-        firstDeliveryOnly,
-        overridesReviewHold,
-        operatorInitiated: true,
-        holdExempt: 'operator',
-        actorTechnicianId: req.technicianId || null,
-        // Set only by sendInvoiceFromBar (never an HTTP field): the total and the
-        // phone the bar's card showed, no account-credit draw (the card never
-        // offered one), no dispute-hold exemption (the bar never overrides one) and
-        // refusalOnly: a terminal-visit invoice is never voided and a hold refusal is
-        // never requeued for a later send outside the approval.
-        ...(req.ibApprovedSend ? {
-          expectedTotal: req.ibApprovedSend.expectedTotal, expectedRecipients: req.ibApprovedSend.recipients,
-          // The row version the card showed (edit time + amount due / lines digest): the
-          // claim refuses an edit or partial credit that landed after the card.
-          expectedVersion: req.ibApprovedSend.version || null,
-          skipAccountCreditAutoApply: true, holdExempt: null, refusalOnly: true,
-          // The bar sends ONE text, or (its email card) ONE email with at most the card's one CC, and nothing else. A pay-link
-          // text already queued for the send window is never adopted or cancelled (the claim refuses it).
-          channels: req.ibApprovedSend.channel === 'email' ? ['email'] : ['sms'], adoptsQueuedInvoiceSend: false,
-          emailCc: req.ibApprovedSend.channel === 'email' ? (req.ibApprovedSend.cc || null) : null,
-        } : {}),
+      const guarded = await require('../services/closeout-card-skip').sendInvoiceWithCheckoutSkip(db, {
+        isCheckoutSendInvoice, invoiceId: id, actorId: req.technicianId || null, recordedByRole: req.techRole || null,
+        firstDeliveryOnly, logger, send: () => InvoiceService.sendViaSMSAndEmail(id, sendOpts),
       });
+      if (guarded.conflict) return res.status(guarded.conflict.status).json(guarded.conflict.body);
+      result = guarded.result;
     } catch (err) {
-      // A FIRST delivery finding the invoice already owned by another live
-      // delivery is a no-op success in every shape: delivered
-      // (already_delivered), queued for the send window (queued_pay_link —
-      // a held text already carries this pay link and delivers then), or
-      // currently being delivered by a concurrent first-delivery request
-      // that won this exact race (delivery_in_progress, pre-push audit P1
-      // #4633). An explicit Resend never takes this branch — every one of
-      // these codes there falls through as a real conflict below. A
-      // stale-claim review hold is NOT special-cased here (unlike the
-      // batch routes' "held" reporting) — this single-invoice route
-      // surfaces it as the ordinary refusal below, straight to the
-      // operator who made the request.
       const outcome = firstDeliveryOutcome(err, firstDeliveryOnly);
       if (outcome?.type === 'noop') {
-        const attemptId = checkoutSkipAttemptId;
-        checkoutSkipAttemptId = null;
-        await require('../services/closeout-card-skip').settleCheckoutSkipOnFirstDeliveryNoop(db, {
-          outcome,
-          invoiceId: id,
-          attemptId,
-          actorId: req.technicianId || null,
-          logger,
-        });
         logger.info(`[admin-invoices] first delivery of invoice ${id} skipped (${outcome.code}): ${err.message}`);
         return res.json({
           ok: true,
@@ -2027,56 +1983,30 @@ async function invoiceSendHandler(req, res, next) {
           email: { ok: false, code: outcome.code },
         });
       }
-      // Pre-push audit P1 (#4131 slice 4): converges the THROWN claim-path
-      // race re-check onto the SAME 409 shape the RESOLVED pre-claim path
-      // below already returns for this code — an operator must see one
-      // consistent retryable conflict regardless of which check caught it.
       if (outcome?.code === 'deposit_settlement_pending') {
-        await releasePrePersistedSkip('deposit_settlement_pending');
         return res.status(409).json({
           ok: false, code: outcome.code, error: outcome.reason,
           sms: { ok: false, code: outcome.code }, email: { ok: false, code: outcome.code },
         });
       }
-      await releasePrePersistedSkip(err?.code || 'send_error');
       throw err;
     }
     if (result.code === 'deposit_settlement_pending' || result.code === 'INVOICE_VISIT_TERMINAL_UNVOIDED'
       || result.code === 'balance_changed_retry') {
-      await releasePrePersistedSkip(result.code);
-      // Nothing due (deposit-covered) but not settleable right now; a
-      // terminal-visit invoice the void sweep safety-refused to touch; or
-      // an exhausted zero-due retry (the balance changed again while
-      // resolving the send): all a retryable/held-for-review conflict,
-      // never a $0 pay link or a silent "handled" (#4131 slice 4, round-6
-      // and round-7 audit P1s).
       return res.status(409).json(result);
     }
-    // Codex round-9 audit P2 (#4131 slice 4): the void sweep COMPLETED —
-    // the linked visit is terminal and the invoice was voided instead of
-    // delivering a pay link. A genuine no-op success (distinct from the
-    // 409 above, which is only the safety-refused/un-voided case), never
-    // the generic 400 below.
     if (result.code === 'INVOICE_VISIT_TERMINAL') {
-      await releasePrePersistedSkip('invoice_visit_terminal');
       return res.json({
         ok: true, code: result.code, voided: true,
         sms: { ok: false, code: result.code }, email: { ok: false, code: result.code },
       });
     }
     if (!result.ok) {
-      await releasePrePersistedSkip('send_failed');
-      // Both channels failed. adminFetch toasts `body.error` — without a
-      // top-level error the operator sees a bare "HTTP 400" instead of the
-      // per-channel reason (no phone on file, bounced email, ...).
       return res.status(400).json({
         ...result,
         error: result.error || result.sms?.error || result.email?.error
           || 'Invoice send failed on both channels',
       });
-    }
-    if (result.settled_zero_due) {
-      await releasePrePersistedSkip('settled_zero_due');
     }
     if (shouldPersistOverrideBillingRecipient(shouldSaveBillingRecipient, overrideEmail, result)) {
       await persistBillingRecipientAfterSend(id, { email: overrideEmail, name: overrideName });
