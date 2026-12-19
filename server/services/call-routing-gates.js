@@ -1141,7 +1141,7 @@ function buildTriageItem({
   const synopsis = extraction?.meta?.call_summary || null;
   const flagPayload = Object.assign({}, ...FLAG_PAYLOAD_STAMPS
     .filter(({ flags }) => flags.has(flag))
-    .map(({ stamp }) => stamp({ extraction, addressValidation })));
+    .map(({ stamp }) => stamp({ extraction, addressValidation, onFileAddress })));
 
   return {
     call_log_id: callLogId,

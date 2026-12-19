@@ -13635,8 +13635,17 @@ const CallRecordingProcessor = {
     // instead of the customer's current columns. Reassigned to the
     // CANONICAL customer's row once Step 3 resolves it (below), so the
     // cards filed after that point carry the right property too.
+    const knownCallerSharedPhone = typeof knownCaller?.sharedPhoneAmbiguous === 'boolean'
+      ? knownCaller.sharedPhoneAmbiguous
+      : null;
     let onFileAddress = knownCaller
-      ? { address_line1: knownCaller.addressLine1, address_line2: knownCaller.addressLine2, city: knownCaller.addressCity, zip: knownCaller.addressZip }
+      ? {
+        address_line1: knownCaller.addressLine1,
+        address_line2: knownCaller.addressLine2,
+        city: knownCaller.addressCity,
+        zip: knownCaller.addressZip,
+        shared_phone_ambiguous: knownCallerSharedPhone,
+      }
       : null;
     // Every card this pass files is created after this instant — the
     // canonical re-stamp after Step 3 below is scoped to them.
@@ -16853,7 +16862,9 @@ const CallRecordingProcessor = {
         const canonical = createdCustomerFromCall
           ? null
           : await db('customers').where({ id: customerId }).first('address_line1', 'address_line2', 'city', 'zip');
-        onFileAddress = canonical || null;
+        onFileAddress = canonical
+          ? { ...canonical, shared_phone_ambiguous: knownCallerSharedPhone }
+          : null;
         await db('triage_items')
           .where({ call_log_id: call.id, status: 'open' })
           .where('created_at', '>=', cardsFiledSince)

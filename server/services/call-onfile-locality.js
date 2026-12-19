@@ -244,12 +244,15 @@ function buildSyntheticLocalityExtraction(snap, ctx) {
   };
 }
 
-function isProvenSinglePropertyLocality(aiVal, ctx, singleProperty) {
+function isProvenSinglePropertyLocality(aiVal, ctx, singleProperty, fromSnapshot) {
   if (!aiVal || typeof aiVal !== 'object') return false;
   const propCount = aiVal.known_caller_property_count;
   const flags = Array.isArray(ctx.triage_flags) ? ctx.triage_flags : [];
+  const sharedPhoneSafe = fromSnapshot
+    ? ctx.shared_phone_ambiguous === false
+    : aiVal.known_caller_shared_phone === false;
   return [
-    ctx.shared_phone_ambiguous !== true,
+    sharedPhoneSafe,
     aiVal.known_caller_shared_phone === false,
     singleProperty === true,
     !(Number.isFinite(propCount) && propCount > 1),
@@ -266,7 +269,7 @@ function addressSnapshotRestatesOnFileLocality(item, snap, onFile, { singlePrope
   if (!fromSnapshot && (!callEx || typeof callEx !== 'object' || callReprocessedAfterCard(aiVal, item))) return false;
   const hasLocalityText = [snap.city, snap.postal_code, snap.raw_text].some(nonBlankText);
   const hasStreetOrSub = [snap.street_line_1, snap.street_line_2, ctx.subdivision_or_community].some(nonBlankText);
-  if (!hasLocalityText || hasStreetOrSub || !isProvenSinglePropertyLocality(aiVal, ctx, singleProperty)) return false;
+  if (!hasLocalityText || hasStreetOrSub || !isProvenSinglePropertyLocality(aiVal, ctx, singleProperty, fromSnapshot)) return false;
   const { statesNewAddress } = require('./call-triage-flags');
   return !statesNewAddress(buildSyntheticLocalityExtraction(snap, ctx), {
     hasAddress: true,

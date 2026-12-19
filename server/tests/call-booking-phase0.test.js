@@ -795,11 +795,48 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
     expect(requestedAddressIsOnFile(reprocessedItem, { singleProperty: true })).toBe(false);
 
     // Filing-time locality_context snapshot preserves immutability even if call_extraction is later reprocessed
+    const { buildTriageItem } = require('../services/call-routing-gates');
+    const sharedFiled = buildTriageItem({
+      callLogId: 'call-shared-snap',
+      flag: 'address_unverified',
+      extraction: {
+        caller: { relationship_to_property: 'owner' },
+        triage_flags: ['address_unverified'],
+        scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-20T17:00:00-05:00' },
+        property: {
+          additional_properties: [],
+          service_address: { city: 'Bradenton', postal_code: '34210', raw_text: '34210, right next to like the sample golf course' },
+        },
+      },
+      onFileAddress: { address_line1: '100 Sample Oak Ave', city: 'Bradenton', zip: '34210', shared_phone_ambiguous: true },
+    });
+    const sharedPayload = JSON.parse(sharedFiled.payload);
+    expect(sharedPayload.locality_context.shared_phone_ambiguous).toBe(true);
+    expect(requestedAddressIsOnFile({ ...item, payload: sharedPayload }, { singleProperty: true })).toBe(false);
+
+    const unsharedFiled = buildTriageItem({
+      callLogId: 'call-unshared-snap',
+      flag: 'address_unverified',
+      extraction: {
+        caller: { relationship_to_property: 'owner' },
+        triage_flags: ['address_unverified'],
+        scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-20T17:00:00-05:00' },
+        property: {
+          additional_properties: [],
+          service_address: { city: 'Bradenton', postal_code: '34210', raw_text: '34210, right next to like the sample golf course' },
+        },
+      },
+      onFileAddress: { address_line1: '100 Sample Oak Ave', city: 'Bradenton', zip: '34210', shared_phone_ambiguous: false },
+    });
+    const unsharedPayload = JSON.parse(unsharedFiled.payload);
+    expect(unsharedPayload.locality_context.shared_phone_ambiguous).toBe(false);
+    expect(requestedAddressIsOnFile({ ...item, payload: unsharedPayload }, { singleProperty: true })).toBe(true);
+
     const snapshottedPmItem = {
       ...item,
       payload: {
         ...item.payload,
-        locality_context: { caller_role: 'property_manager', subdivision_or_community: null, additional_properties_count: 0, triage_flags: [] },
+        locality_context: { caller_role: 'property_manager', subdivision_or_community: null, additional_properties_count: 0, triage_flags: [], shared_phone_ambiguous: false },
       },
     };
     expect(requestedAddressIsOnFile(snapshottedPmItem, { singleProperty: true })).toBe(false);
