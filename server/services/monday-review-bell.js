@@ -36,9 +36,9 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { MAX_HEADLINE_CHARS, MAX_WHY_CHARS, cutAtWord, raiseAdminAlert } = require('./admin-alert-compose');
-const { loadUnpinnedUpcomingBookedVisits } = require('./geocode-review-alert');
+const { loadUnpinnedUpcomingBookedVisits, BOOKED_LOOKAHEAD_DAYS } = require('./geocode-review-alert');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { dateOnlyString } = require('../utils/date-only');
 
@@ -346,6 +346,14 @@ function shortHoldName(first, last) {
   return l ? `${f} ${l[0].toUpperCase()}.` : f;
 }
 
+function unpinnedHoldAnchor(v) {
+  const ymd = dateOnlyString(v.scheduledDate);
+  const windowEntryMs = ymd ? parseETDateTime(`${ymd}T00:00`).getTime() - BOOKED_LOOKAHEAD_DAYS * DAY_MS : NaN;
+  const createdMs = v.createdAt ? new Date(v.createdAt).getTime() : NaN;
+  if (Number.isFinite(windowEntryMs) && Number.isFinite(createdMs)) return new Date(Math.max(createdMs, windowEntryMs));
+  if (Number.isFinite(windowEntryMs)) return new Date(windowEntryMs);
+  return Number.isFinite(createdMs) ? new Date(createdMs) : null;
+}
 function holdCandidate(kind, who, anchor, dateLabel, link) {
   const ts = anchor ? new Date(anchor).getTime() : NaN;
   if (!Number.isFinite(ts)) return null;
@@ -411,7 +419,7 @@ async function loadHumanHolds({ database = db, now = new Date() } = {}) {
     ...triageHolds.map((r) => holdCandidate(r.reason_code, holdWho(r), r.created_at, shortDate(r.created_at), triageHoldLink(r))),
     ...unpinnedVisits.map((v) => {
       const ymd = dateOnlyString(v.scheduledDate);
-      const anchor = v.createdAt || (ymd ? `${ymd}T12:00:00Z` : null);
+      const anchor = unpinnedHoldAnchor(v);
       return holdCandidate('unpinned_booked_visit', v.name, anchor, ymd ? `for ${shortDate(ymd)}` : shortDate(anchor), '/admin/dispatch?tab=schedule');
     }),
   ].filter(Boolean).sort((a, b) => a.ts - b.ts);

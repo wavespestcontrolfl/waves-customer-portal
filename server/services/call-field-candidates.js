@@ -208,6 +208,9 @@ async function expireStaleCandidates({ conn = db, maxAgeDays = DEFAULT_CANDIDATE
   const expired = await conn('customer_field_candidates')
     .where({ status: 'pending' })
     .where('created_at', '<', cutoff)
+    .where(function staleUpdated() {
+      this.whereNull('updated_at').orWhere('updated_at', '<', cutoff);
+    })
     .update({ status: 'expired', updated_at: now });
   return { expired: Number(expired || 0) };
 }

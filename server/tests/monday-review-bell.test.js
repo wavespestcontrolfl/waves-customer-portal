@@ -149,7 +149,8 @@ describe('one alert for a busy week', () => {
           scheduled_date: '2026-11-03',
           window_start: '10:00:00',
           service_type: 'Quarterly Pest Control',
-          created_at: '2026-10-30T15:00:00Z',
+          // Booked 90 days ago, but only entered the 72h review window on Oct 31 — must NOT outrank the Oct 27 complaint!
+          created_at: '2026-08-01T15:00:00Z',
           first_name: 'Casey',
           last_name: 'Brown',
         }],

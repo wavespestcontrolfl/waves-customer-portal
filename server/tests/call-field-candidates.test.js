@@ -100,9 +100,21 @@ function installDbStub(rows = [], { callLog = [] } = {}) {
     if (!data) throw new Error(`unexpected table ${table}`);
     const preds = [];
     const chain = {
-      where(a, b) {
-        if (typeof a === 'object') for (const [k, v] of Object.entries(a)) preds.push((r) => r[k] === v);
-        else preds.push((r) => r[a] === b);
+      where(a, b, c) {
+        if (typeof a === 'function') {
+          const orPreds = [];
+          a.call({
+            whereNull(col) { orPreds.push((r) => r[col] == null); return this; },
+            orWhere(col, op, val) { if (op === '<') orPreds.push((r) => r[col] != null && r[col] < val); return this; },
+          });
+          preds.push((r) => orPreds.some((p) => p(r)));
+        } else if (typeof a === 'object') {
+          for (const [k, v] of Object.entries(a)) preds.push((r) => r[k] === v);
+        } else if (b === '<') {
+          preds.push((r) => r[a] < c);
+        } else {
+          preds.push((r) => r[a] === b);
+        }
         return chain;
       },
       forUpdate() { return chain; },
@@ -362,9 +374,10 @@ describe('expireStaleCandidates (owner 2026-12-19)', () => {
   test('expires only pending spoken candidates older than 14 days and never touches customers', async () => {
     const now = new Date('2026-12-19T12:00:00Z');
     const rows = [
-      { id: 'old-pending', status: 'pending', created_at: new Date('2026-12-01T00:00:00Z') },
-      { id: 'fresh-pending', status: 'pending', created_at: new Date('2026-12-15T00:00:00Z') },
-      { id: 'old-accepted', status: 'accepted', created_at: new Date('2026-11-01T00:00:00Z') },
+      { id: 'old-pending', status: 'pending', created_at: new Date('2026-12-01T00:00:00Z'), updated_at: new Date('2026-12-01T00:00:00Z') },
+      { id: 'refreshed-pending', status: 'pending', created_at: new Date('2026-12-01T00:00:00Z'), updated_at: new Date('2026-12-18T00:00:00Z') },
+      { id: 'fresh-pending', status: 'pending', created_at: new Date('2026-12-15T00:00:00Z'), updated_at: null },
+      { id: 'old-accepted', status: 'accepted', created_at: new Date('2026-11-01T00:00:00Z'), updated_at: new Date('2026-11-01T00:00:00Z') },
     ];
     const touched = [];
     const fakeConn = (table) => {
@@ -372,8 +385,18 @@ describe('expireStaleCandidates (owner 2026-12-19)', () => {
       const preds = [];
       const chain = {
         where(a, b, c) {
-          if (typeof a === 'object') for (const [k, v] of Object.entries(a)) preds.push((r) => r[k] === v);
-          else if (b === '<') preds.push((r) => r[a] < c);
+          if (typeof a === 'function') {
+            const orPreds = [];
+            a.call({
+              whereNull(col) { orPreds.push((r) => r[col] == null); return this; },
+              orWhere(col, op, val) { if (op === '<') orPreds.push((r) => r[col] != null && r[col] < val); return this; },
+            });
+            preds.push((r) => orPreds.some((p) => p(r)));
+          } else if (typeof a === 'object') {
+            for (const [k, v] of Object.entries(a)) preds.push((r) => r[k] === v);
+          } else if (b === '<') {
+            preds.push((r) => r[a] < c);
+          }
           return chain;
         },
         update(patch) {
@@ -395,6 +418,7 @@ describe('expireStaleCandidates (owner 2026-12-19)', () => {
     expect(res).toEqual({ expired: 1 });
     expect(touched).toEqual(['customer_field_candidates']);
     expect(rows.find((r) => r.id === 'old-pending').status).toBe('expired');
+    expect(rows.find((r) => r.id === 'refreshed-pending').status).toBe('pending');
     expect(rows.find((r) => r.id === 'fresh-pending').status).toBe('pending');
     expect(rows.find((r) => r.id === 'old-accepted').status).toBe('accepted');
   });
