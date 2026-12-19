@@ -25,6 +25,13 @@ let live = { build: null, boot: 0, heardAt: 0 };
 let writes = 0;
 let requests = 0;
 const listeners = new Set();
+const writeListeners = new Set();
+
+function notifyApiWrites() {
+  writeListeners.forEach((listener) => {
+    try { listener(); } catch { /* never breaks a caller's request */ }
+  });
+}
 
 export function loadedBuild() {
   if (pageBuild === undefined) {
@@ -130,6 +137,11 @@ export function subscribePortalVersion(listener) {
   return () => listeners.delete(listener);
 }
 
+export function subscribeApiWrites(listener) {
+  writeListeners.add(listener);
+  return () => writeListeners.delete(listener);
+}
+
 function apiRequest(input, init) {
   const url = typeof input === 'string' ? input : (input?.url || String(input || ''));
   const parsed = new URL(url, window.location.href);
@@ -144,7 +156,10 @@ export function installPortalVersionWatch({ target = globalThis } = {}) {
   const watched = async function watchedFetch(input, init) {
     let request = { api: false, write: false };
     try { request = apiRequest(input, init); } catch { /* never breaks the caller's request */ }
-    if (request.write) writes += 1;
+    if (request.write) {
+      writes += 1;
+      notifyApiWrites();
+    }
     if (request.api) requests += 1;
     try {
       const response = await original.call(this, input, init);
@@ -154,7 +169,10 @@ export function installPortalVersionWatch({ target = globalThis } = {}) {
       }
       return response;
     } finally {
-      if (request.write) writes -= 1;
+      if (request.write) {
+        writes -= 1;
+        notifyApiWrites();
+      }
       if (request.api) requests -= 1;
     }
   };
