@@ -12,7 +12,7 @@
  */
 
 const featureGates = require('../config/feature-gates');
-const { formatETDay, formatETDate, formatETTime, parseETDateTime, etDateString, dateOnlyString } = require('../utils/datetime-et');
+const { formatETDay, formatETDate, formatETTime, parseETDateTime, etDateString, dateOnlyString, validCalendarDate } = require('../utils/datetime-et');
 const { arrivalWindowRange, formatSmsTimeRange, spokenArrivalWindow } = require('../utils/sms-time-format');
 const { shouldPromiseDayOnly } = require('./time-promise');
 const { renderSmsTemplate } = require('./sms-template-renderer');
@@ -21,7 +21,6 @@ const { buildRescheduleLink, smsLineFor, dayOnlyLineFor, RESCHEDULED_REPLY_LINE 
 const { eligibility } = require('./reschedule-eligibility');
 const { tooSoonToSelfServeMove } = require('./reschedule-link-promises');
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^(\d{1,2}):(\d{2})/;
 const PREVIEW_LINK_PLACEHOLDER = 'portal.wavespestcontrol.com/l/your-link';
 const PREVIEW_OPTS = Object.freeze({ audit: false });
@@ -249,7 +248,7 @@ async function resolveReminder24hEnabled(conn, input, customerId) {
 async function buildSaveSmsPreview(conn, input = {}, now = new Date()) {
   const kind = ['move', 'series_move', 'create'].includes(input.kind) ? input.kind : 'move';
   const dateStr = dateOnlyString(input.date) || '';
-  if (!DATE_RE.test(dateStr)) return { enabled: true, error: 'Pick a valid date to preview the outgoing text.' };
+  if (!validCalendarDate(dateStr)) return { enabled: true, error: 'Pick a valid date to preview the outgoing text.' };
   const start = normalizeStartHHMM(input.windowStart);
   if (!start) return { enabled: true, error: 'Pick a start time to preview the outgoing text.' };
 
