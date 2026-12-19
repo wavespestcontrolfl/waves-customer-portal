@@ -55,7 +55,8 @@ struct PendingWiFiAwarePairing: Identifiable {
 
 final class SilentVideoClipWriter: @unchecked Sendable {
     private let writer: AVAssetWriter
-    private let input: AVAssetWriterInput
+    private var input: AVAssetWriterInput?
+    private let passthroughHEVC: Bool
     private let outputURL: URL
     private let maxSeconds: TimeInterval
     private var startPTS: CMTime?
@@ -66,29 +67,43 @@ final class SilentVideoClipWriter: @unchecked Sendable {
         try? FileManager.default.removeItem(at: outputURL)
         self.outputURL = outputURL
         self.maxSeconds = GlassesGuardrails.clampedClipSeconds(maxSeconds)
+        self.passthroughHEVC = passthroughHEVC
         self.writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
-        let settings: [String: Any]? = passthroughHEVC ? nil : [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: width,
-            AVVideoHeightKey: height,
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: width >= 720 ? 3_800_000 : 2_200_000,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264MainAutoLevel,
-            ],
-        ]
-        self.input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-        self.input.expectsMediaDataInRealTime = true
-        guard writer.canAdd(input) else {
-            throw NSError(domain: "WavesAdminGlasses", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot attach silent video input."])
-        }
-        writer.add(input)
         writer.shouldOptimizeForNetworkUse = true
-        writer.startWriting()
+        if !passthroughHEVC {
+            let settings: [String: Any] = [
+                AVVideoCodecKey: AVVideoCodecType.h264,
+                AVVideoWidthKey: width,
+                AVVideoHeightKey: height,
+                AVVideoCompressionPropertiesKey: [
+                    AVVideoAverageBitRateKey: width >= 720 ? 3_800_000 : 2_200_000,
+                    AVVideoProfileLevelKey: AVVideoProfileLevelH264MainAutoLevel,
+                ],
+            ]
+            let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+            videoInput.expectsMediaDataInRealTime = true
+            guard writer.canAdd(videoInput) else {
+                throw NSError(domain: "WavesAdminGlasses", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot attach silent video input."])
+            }
+            writer.add(videoInput)
+            self.input = videoInput
+            writer.startWriting()
+        }
     }
 
     @discardableResult
     func append(_ sampleBuffer: CMSampleBuffer) -> Bool {
         guard !finished, CMSampleBufferDataIsReady(sampleBuffer) else { return false }
+        if input == nil && passthroughHEVC {
+            guard let formatHint = CMSampleBufferGetFormatDescription(sampleBuffer) else { return false }
+            let passInput = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: formatHint)
+            passInput.expectsMediaDataInRealTime = true
+            guard writer.canAdd(passInput) else { return false }
+            writer.add(passInput)
+            input = passInput
+            guard writer.startWriting() else { return false }
+        }
+        guard let input else { return false }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         if startPTS == nil { startPTS = pts; writer.startSession(atSourceTime: pts) }
         guard let start = startPTS, CMTimeGetSeconds(CMTimeSubtract(pts, start)) <= maxSeconds else { return false }
@@ -99,6 +114,11 @@ final class SilentVideoClipWriter: @unchecked Sendable {
 
     func finish() async throws -> (url: URL, durationMs: Int) {
         finished = true
+        guard let input else {
+            writer.cancelWriting()
+            try? FileManager.default.removeItem(at: outputURL)
+            throw NSError(domain: "WavesAdminGlasses", code: 2, userInfo: [NSLocalizedDescriptionKey: "No video frames received for silent clip."])
+        }
         input.markAsFinished()
         await withCheckedContinuation { cont in writer.finishWriting { cont.resume() } }
         guard writer.status == .completed else {
@@ -186,7 +206,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private var cameraTokens: [any AnyListenerToken] = []
     private var voiceTokens: [any AnyListenerToken] = []
     private var phoneThermalObserver: NSObjectProtocol?
-    private var devicesTask, wifiAwareTask, sessionStartTask, sessionStateTask, sessionErrorTask, sessionStartTimeoutTask, streamReadyTimeoutTask, inputsTask, photoTimeoutTask: Task<Void, Never>?
+    private var devicesTask, wifiAwareTask, sessionStartTask, sessionStateTask, sessionErrorTask, sessionStartTimeoutTask, streamReadyTimeoutTask, inputsTask, photoTimeoutTask, disconnectWatchTask: Task<Void, Never>?
+    private static let disconnectObservationSeconds: UInt64 = 360
     private var sessionStartWaiters: [CheckedContinuation<Void, Error>] = []
     private var pendingStreamReadyContinuation: CheckedContinuation<Void, Error>?
     private var pendingPhotoContinuation: CheckedContinuation<Data, Error>?
@@ -212,6 +233,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     func setInTruckCase(_ inCase: Bool) {
         healthMonitor.setInTruckCase(inCase, stopLabel: activeStopLabel)
+        syncDisconnectLocationWatch()
         emitDeviceStatePayload()
     }
 
@@ -261,7 +283,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         guard isSDKConfigured || configureSDK() else {
             throw NSError(domain: "WavesAdminGlasses", code: 10, userInfo: [NSLocalizedDescriptionKey: "Meta glasses toolkit is not configured in this build."])
         }
+        healthMonitor.markGlassesEnrolled()
         try await Wearables.shared.startRegistration()
+        healthMonitor.refreshNightlyChargeReminder(authorized: isSessionAuthorized)
     }
 
     #if DEBUG
@@ -378,6 +402,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
         recorder = nil; isRecordingVoice = false; isPreparingVoice = false; voiceStartAt = nil
         capturePhase = .idle; pendingClipCompletion = nil; clipWriterBox.take()?.cancelAndCleanup()
+        disconnectWatchTask?.cancel(); disconnectWatchTask = nil
+        healthMonitor.cancelPendingReminders()
         stopCameraSession()
         stopSpeedTracking()
     }
@@ -385,8 +411,13 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     func resumePassiveListenersIfConnected() {
         isSessionAuthorized = true
         guard !HandoffLock.shared.isActive else { return }
+        healthMonitor.refreshNightlyChargeReminder(authorized: isSessionAuthorized)
         if isSDKConfigured && devicesTask == nil { observeDevices() }
-        guard isConnected, let id = selectedDeviceId ?? Wearables.shared.devices.first else { return }
+        guard isConnected, let id = selectedDeviceId ?? Wearables.shared.devices.first else {
+            syncDisconnectLocationWatch()
+            return
+        }
+        disconnectWatchTask?.cancel(); disconnectWatchTask = nil
         startSpeedTracking()
         attachPassiveTriggers(deviceId: id)
     }
@@ -611,10 +642,29 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         if !tokens.isEmpty { Task { for t in tokens { await t.cancel() } } }
     }
     private func emitDeviceStatePayload() { var p = statusPayload(); p["event"] = "deviceState"; onHardwareEvent?(p) }
+    private func syncDisconnectLocationWatch() {
+        if healthMonitor.needsDisconnectLocationWatch && isSessionAuthorized && !HandoffLock.shared.isActive {
+            startSpeedTracking()
+            guard disconnectWatchTask == nil else { return }
+            disconnectWatchTask = Task { @MainActor [weak self] in
+                do { try await Task.sleep(nanoseconds: Self.disconnectObservationSeconds * 1_000_000_000) }
+                catch { return }
+                guard let self, !Task.isCancelled else { return }
+                self.disconnectWatchTask = nil
+                if !self.isConnected && !self.isCameraActive && !self.isRecordingClip {
+                    self.stopSpeedTracking()
+                }
+            }
+        } else {
+            disconnectWatchTask?.cancel(); disconnectWatchTask = nil
+            if !isConnected && !isCameraActive && !isRecordingClip { stopSpeedTracking() }
+        }
+    }
+
     private func applyHealthSnapshot(_ snap: GlassesHealthSnapshot) {
         isConnected = snap.connected; deviceName = snap.deviceName; batteryPercent = snap.batteryLevel; thermalStatus = snap.thermalLevel
         let events = healthMonitor.evaluate(snap, location: lastLocation, stopLabel: activeStopLabel)
-        healthMonitor.refreshNightlyChargeReminder()
+        healthMonitor.refreshNightlyChargeReminder(authorized: isSessionAuthorized)
         emitDeviceStatePayload()
         events.forEach { handleHealthEvent($0) }
     }
@@ -727,8 +777,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
                         phoneThermalLevel: GlassesHealthSnapshot.phoneThermalName(ProcessInfo.processInfo.thermalState)
                     ))
                     if hadDevice {
-                        tearDownPassiveListeners(); stopSpeedTracking(); resetDeviceSession()
+                        tearDownPassiveListeners(); resetDeviceSession()
                     }
+                    syncDisconnectLocationWatch()
                     continue
                 }
                 let hadPrevious = selectedDeviceId != nil
@@ -741,10 +792,11 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
                     attachDeviceStateListeners(for: chosen)
                 }
                 if isConnected && isSessionAuthorized && !HandoffLock.shared.isActive {
+                    disconnectWatchTask?.cancel(); disconnectWatchTask = nil
                     startSpeedTracking()
                     attachPassiveTriggers(deviceId: chosen.identifier)
                 } else {
-                    stopSpeedTracking()
+                    syncDisconnectLocationWatch()
                 }
             }
         }
@@ -976,7 +1028,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in
-            if self.isConnected || self.isCameraActive || self.isRecordingClip {
+            if self.isConnected || self.isCameraActive || self.isRecordingClip || self.healthMonitor.needsDisconnectLocationWatch {
                 self.startSpeedTracking()
             }
         }
@@ -989,6 +1041,10 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             if loc.speed >= 0 { self.applySpeed(loc.speed) }
             if let alert = self.healthMonitor.evaluateLocationWhileDisconnected(loc, stopLabel: self.activeStopLabel) {
                 self.handleHealthEvent(alert)
+            }
+            if !self.isConnected && !self.healthMonitor.needsDisconnectLocationWatch {
+                self.disconnectWatchTask?.cancel(); self.disconnectWatchTask = nil
+                if !self.isCameraActive && !self.isRecordingClip { self.stopSpeedTracking() }
             }
         }
     }

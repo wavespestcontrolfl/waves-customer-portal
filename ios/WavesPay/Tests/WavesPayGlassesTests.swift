@@ -167,12 +167,14 @@ final class WavesPayGlassesTests: XCTestCase {
         _ = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 84, chargingState: "notCharging", thermalLevel: "light", phoneThermalLevel: "fair"), now: t0.addingTimeInterval(120))
         XCTAssertFalse(mon.thermalCooldownRequired)
 
-        // Unexpected disconnect saves last-seen GPS pin + logs displacement after 90s & >120m.
+        // Unexpected disconnect saves last-seen GPS pin + keeps disconnect watch active until displacement recorded.
         _ = mon.evaluate(GlassesHealthSnapshot(connected: false, deviceName: "No glasses paired"), now: t0.addingTimeInterval(180), location: stopLoc, stopLabel: "412 Oak St")
         XCTAssertEqual(mon.lastSeenPin?.stopLabel, "412 Oak St")
         XCTAssertEqual(mon.lastSeenPin?.batteryPercent, 84)
+        XCTAssertTrue(mon.needsDisconnectLocationWatch)
         let awayLoc = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 27.5015, longitude: -82.5748), altitude: 0, horizontalAccuracy: 10, verticalAccuracy: 10, timestamp: t0.addingTimeInterval(300))
         XCTAssertNil(mon.evaluateLocationWhileDisconnected(awayLoc, now: t0.addingTimeInterval(300)), "Step 1 stays silent while logging displacement counts.")
+        XCTAssertFalse(mon.needsDisconnectLocationWatch, "Disconnect watch should stop once displacement is logged.")
         XCTAssertTrue(mon.disconnectLog.contains { $0.kind == "displacement" })
 
         // In Truck Case suppresses pin overwrite and auto-resets when worn again.
@@ -181,8 +183,34 @@ final class WavesPayGlassesTests: XCTestCase {
         mon.setInTruckCase(true, now: t0.addingTimeInterval(410), stopLabel: "412 Oak St")
         _ = mon.evaluate(GlassesHealthSnapshot(connected: false, deviceName: "No glasses paired"), now: t0.addingTimeInterval(420), location: stopLoc)
         XCTAssertNil(mon.lastSeenPin)
+        XCTAssertFalse(mon.needsDisconnectLocationWatch)
         _ = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 80, donState: "donned"), now: t0.addingTimeInterval(500))
         XCTAssertFalse(mon.inTruckCase)
+    }
+
+    func testNightlyReminderRequiresEnrollmentAndAuthorizationAndHevcWriterWaitsForFormatHint() async throws {
+        let suite = "waves.test.enroll.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let mon = GlassesHealthMonitor(defaults: defaults)
+        XCTAssertFalse(mon.hasEnrolledGlasses)
+        XCTAssertFalse(mon.shouldScheduleNightlyChargeReminder(authorized: true), "Unenrolled staff must not receive 8 PM reminders.")
+        mon.markGlassesEnrolled()
+        XCTAssertTrue(mon.shouldScheduleNightlyChargeReminder(authorized: true))
+        XCTAssertFalse(mon.shouldScheduleNightlyChargeReminder(authorized: false), "Signed-out sessions must not schedule reminders.")
+        HandoffLock.shared.start()
+        XCTAssertFalse(mon.shouldScheduleNightlyChargeReminder(authorized: true), "Customer hand-off must block nightly reminders.")
+        HandoffLock.shared.clear()
+
+        let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("test-hevc-empty-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: outURL) }
+        let writer = try SilentVideoClipWriter(outputURL: outURL, width: 720, height: 1280, maxSeconds: 5, passthroughHEVC: true)
+        do {
+            _ = try await writer.finish()
+            XCTFail("Empty HEVC passthrough writer should fail cleanly when no frames arrived.")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("No video frames"))
+        }
     }
 
     private func makeDummyVideoBuffer(ptsSeconds: Double, width: Int, height: Int) throws -> CMSampleBuffer {

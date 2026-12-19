@@ -68,6 +68,7 @@ struct GlassesHealthEvent: Equatable, Sendable {
 final class GlassesHealthMonitor {
     static let lastSeenKey = "waves.glasses.lastSeenPin.v1"
     static let disconnectLogKey = "waves.glasses.disconnectLog.v1"
+    static let enrolledKey = "waves.glasses.enrolled.v1"
     static let nightlyReminderId = "waves.glasses.nightly-charge"
     static let hotLevels: Set<String> = ["severe", "critical", "emergency", "shutdown"]
     static let coolLevels: Set<String> = ["none", "light", "unknown"]
@@ -82,6 +83,7 @@ final class GlassesHealthMonitor {
     private(set) var inTruckCase = false
     private(set) var thermalCooldownRequired = false
     private(set) var driveAwayAlarmEnabled = false
+    private(set) var hasEnrolledGlasses = false
     private(set) var lastSeenPin: GlassesLastSeenPin?
     private(set) var disconnectLog: [GlassesDisconnectLogEntry] = []
 
@@ -95,6 +97,15 @@ final class GlassesHealthMonitor {
         self.calendarET = cal
         if let d = defaults.data(forKey: Self.lastSeenKey), let p = try? JSONDecoder().decode(GlassesLastSeenPin.self, from: d) { lastSeenPin = p }
         if let d = defaults.data(forKey: Self.disconnectLogKey), let l = try? JSONDecoder().decode([GlassesDisconnectLogEntry].self, from: d) { disconnectLog = l }
+        hasEnrolledGlasses = defaults.bool(forKey: Self.enrolledKey) || lastSeenPin != nil
+    }
+
+    var needsDisconnectLocationWatch: Bool {
+        !lastSnapshot.connected && !inTruckCase && disconnectedAt != nil && lastSeenPin != nil && !loggedDisplacement
+    }
+    func markGlassesEnrolled() {
+        hasEnrolledGlasses = true
+        defaults.set(true, forKey: Self.enrolledKey)
     }
 
     var shouldThrottleCapture: Bool {
@@ -129,6 +140,7 @@ final class GlassesHealthMonitor {
     func evaluate(_ next: GlassesHealthSnapshot, now: Date = Date(), location: CLLocation? = nil, stopLabel: String? = nil) -> [GlassesHealthEvent] {
         let prev = lastSnapshot; lastSnapshot = next
         var evs: [GlassesHealthEvent] = []
+        if next.connected { markGlassesEnrolled() }
         if let b = next.batteryLevel { lastKnownBattery = b; lastKnownBatteryAt = now }
         if next.connected && next.donState == "donned" && inTruckCase { inTruckCase = false }
         if !prev.connected && next.connected && disconnectedAt != nil {
@@ -226,10 +238,19 @@ final class GlassesHealthMonitor {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "waves.glasses.\(ev.kind).\(UUID().uuidString)", content: c, trigger: nil))
     }
 
-    func refreshNightlyChargeReminder() {
+    func cancelPendingReminders() {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.nightlyReminderId])
+    }
+
+    func shouldScheduleNightlyChargeReminder(authorized: Bool) -> Bool {
+        authorized && hasEnrolledGlasses && !HandoffLock.shared.isActive
+            && !(lastSnapshot.connected && lastSnapshot.chargingState == "charging" && (lastSnapshot.batteryLevel ?? 0) >= 80)
+    }
+
+    func refreshNightlyChargeReminder(authorized: Bool = true) {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [Self.nightlyReminderId])
-        guard !HandoffLock.shared.isActive, !(lastSnapshot.connected && lastSnapshot.chargingState == "charging" && (lastSnapshot.batteryLevel ?? 0) >= 80) else { return }
+        guard shouldScheduleNightlyChargeReminder(authorized: authorized) else { return }
         let c = UNMutableNotificationContent(); c.title = "Plug in Waves Vision for tomorrow"; c.sound = .default
         if let b = lastKnownBattery, let ts = lastKnownBatteryAt {
             let tf = DateFormatter(); tf.timeZone = calendarET.timeZone; tf.dateFormat = "h:mm a"
