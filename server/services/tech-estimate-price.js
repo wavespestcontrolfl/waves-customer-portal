@@ -333,7 +333,9 @@ function recurringQuoteLine(row) {
   const monthly = numberOrNull(row.mo ?? row.monthly);
   if (!(monthly > 0)) return null;
   const annual = roundMoney(numberOrNull(row.annualAfterDiscount) ?? monthly * 12);
-  const perApp = numberOrNull(row.perTreatment ?? row.perApp);
+  const visits = numberOrNull(row.visitsPerYear ?? row.visits);
+  const rawPerApp = numberOrNull(row.perTreatment ?? row.perApp);
+  const perApp = visits > 0 && rawPerApp > 0 ? roundMoney(annual / visits) : rawPerApp;
   return {
     label: cleanName(row.name),
     monthly: roundMoney(annual / 12),
@@ -402,10 +404,12 @@ async function prepareQuote(req, body) {
   const priceRaises = Raises.normalizeTechPriceRaises(body.priceRaises, { req, keys, PriceRefusal });
   const subject = await resolveSubject(req, body);
   const canRaise = Raises.canRaiseTechEstimatePrices(req);
-  const activeKeys = (canRaise || priceRaises)
-    ? await Raises.loadActiveCustomerServiceKeys(db, subject, { failClosed: Boolean(priceRaises), PriceRefusal })
+  const needsStrictActiveCheck = Raises.hasRecurringOrInstallRaise(priceRaises);
+  const needsActivePreview = canRaise && Raises.hasRecurringOrInstallServiceKeys(keys);
+  const activeKeys = (needsActivePreview || needsStrictActiveCheck)
+    ? await Raises.loadActiveCustomerServiceKeys(db, subject, { failClosed: needsStrictActiveCheck, PriceRefusal })
     : new Set();
-  Raises.assertNoRaiseOnActiveServices(priceRaises, activeKeys, PriceRefusal);
+  if (needsStrictActiveCheck) Raises.assertNoRaiseOnActiveServices(priceRaises, activeKeys, PriceRefusal);
   const lookup = await lookupFor(req, subject.address);
   assertCountyConfirmedHome(lookup, subject.address);
   const layered = layerFacts(lookup, facts, keys);
@@ -473,7 +477,7 @@ async function priceQuote(req, body) {
   return {
     ...quoteAnswer(judged.estimate, judged.data, { facts: prep.layered.shown, detailed: detailedReasons(prep, judged, { phoneMatch }) }),
     ...(Raises.canRaiseTechEstimatePrices(req)
-      ? { raisableLines: Raises.buildRaisableLines(judged.data.result, prep.activeKeys) }
+      ? { raisableLines: Raises.buildRaisableLines(judged.data.result, prep.activeKeys, prep.keys) }
       : {}),
     // A hash of the engine result, not a price: the create sends it back so a price that moved in between is refused.
     digest: agentEngineResultDigest(judged.data.engineResult),

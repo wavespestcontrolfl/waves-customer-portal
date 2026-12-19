@@ -102,32 +102,96 @@ function normalizeTechPriceRaises(raw, { req, keys, PriceRefusal }) {
   return out;
 }
 
-async function resolveStreetScopeForSubject(database, subject) {
-  if (!subject?.customerId || !subject?.address) return null;
-  try {
-    const { normalizedEstimateStreet, normalizedStampedStreet } = require('./estimate-property-linkage');
-    const custRow = await database('customers')
-      .where({ id: subject.customerId })
-      .first('address_line1', 'address_line2', 'city', 'zip');
-    const estimateStreet = normalizedEstimateStreet(subject.address);
-    const customerPrimaryStreet = normalizedStampedStreet(
-      custRow?.address_line1, custRow?.address_line2, custRow?.city, custRow?.zip,
-    );
-    return estimateStreet ? { estimateStreet, customerPrimaryStreet } : null;
-  } catch {
+function hasRecurringOrInstallRaise(raises) {
+  return Boolean(raises && Object.keys(raises).some((svc) => Boolean(ACTIVE_OWNED_FAMILY_FOR_RAISE[svc])));
+}
+
+function hasRecurringOrInstallServiceKeys(keys) {
+  return Array.isArray(keys) && keys.some((k) => Boolean(ACTIVE_OWNED_FAMILY_FOR_RAISE[TECH_RAISABLE_OVERRIDE_KEY[k]]));
+}
+
+function recurringOrInstallRaiseMap(appliedRaises) {
+  const entries = (Array.isArray(appliedRaises) ? appliedRaises : [])
+    .filter((r) => r?.service && Boolean(ACTIVE_OWNED_FAMILY_FOR_RAISE[r.service]))
+    .map((r) => [r.service, r]);
+  return entries.length > 0 ? Object.fromEntries(entries) : null;
+}
+
+function normalizeLedgerFamilyKey(raw) {
+  const key = String(raw || '').trim().toLowerCase();
+  if (!key || key === 'unattributed') return null;
+  if (key === 'pest' || key === 'pest_control') return 'pest_control';
+  if (key === 'mosquito') return 'mosquito';
+  if (key === 'rodent' || key === 'rodent_bait') return 'rodent_bait';
+  if (key === 'termite' || key === 'termite_bait' || key.startsWith('termite_bait_')) return 'termite_bait';
+  return key;
+}
+
+async function resolveCustomerAndStreetScope(database, subject) {
+  const { normalizedEstimateStreet, normalizedStampedStreet, scopeKeyLacksLocality } = require('./estimate-property-linkage');
+  const estimateStreet = normalizedEstimateStreet(subject?.address);
+  if (!estimateStreet || scopeKeyLacksLocality(estimateStreet)) {
+    throw new Error('unprovable estimate premises locality');
+  }
+  const customer = await database('customers')
+    .where({ id: subject.customerId })
+    .whereNull('deleted_at')
+    .first('id', 'active', 'monthly_rate', 'address_line1', 'address_line2', 'city', 'zip');
+  if (!customer) throw new Error('customer record unavailable for active-plan check');
+  const customerPrimaryStreet = normalizedStampedStreet(
+    customer.address_line1, customer.address_line2, customer.city, customer.zip,
+  );
+  if (!customerPrimaryStreet || scopeKeyLacksLocality(customerPrimaryStreet)) {
+    throw new Error('unprovable customer primary premises locality');
+  }
+  return { customer, streetScope: { estimateStreet, customerPrimaryStreet, requireSharedLocality: true } };
+}
+
+function mergeCoverageFamilies({ customer, allScopedRows, addonKeys, prepayFamilies, ledgerRows, heldFamilies }) {
+  const { ownershipKeysForRow } = require('./waveguard-existing-services');
+  if (!addonKeys || !prepayFamilies) return null;
+  const activeRates = (ledgerRows || []).filter((row) => Number(row?.monthly_rate) > 0);
+  const hasUnattributed = activeRates.some((row) => {
+    const rawKey = String(row.family_key || '').trim().toLowerCase();
+    return !rawKey || rawKey === 'unattributed';
+  });
+  if (hasUnattributed) return null;
+  if (customer.active !== false && Number(customer.monthly_rate) > 0 && activeRates.length === 0) {
     return null;
   }
+  const active = new Set();
+  for (const row of allScopedRows) ownershipKeysForRow(row).forEach((k) => active.add(k));
+  for (const k of [...addonKeys, ...prepayFamilies]) if (k) active.add(k);
+  for (const rawKey of [...(heldFamilies || []), ...activeRates.map((r) => r.family_key)]) {
+    const mapped = normalizeLedgerFamilyKey(rawKey);
+    if (mapped) active.add(mapped);
+  }
+  return active;
 }
 
 async function loadActiveCustomerServiceKeys(database, subject, { failClosed = false, PriceRefusal } = {}) {
   if (!subject?.customerId) return new Set();
   try {
-    const { loadOwnedRecurringServiceKeys } = require('./waveguard-existing-services');
-    const streetScope = await resolveStreetScopeForSubject(database, subject);
-    const owned = await loadOwnedRecurringServiceKeys(database, subject.customerId, { streetScope });
-    return new Set(Array.isArray(owned) ? owned : []);
+    const { loadCatalogFieldsByRowId } = require('./waveguard-existing-services');
+    const { loadComponents } = require('./plan-rate-ledger');
+    const coverage = require('./tech-addon-prompt');
+    const { customer, streetScope } = await resolveCustomerAndStreetScope(database, subject);
+    const catalogById = await loadCatalogFieldsByRowId(database, subject.customerId);
+    if (!catalogById) throw new Error('ownership catalog join failed');
+    const [liveRows, offCalRows, ongoingRows, prepayFamilies, ledgerRows, heldFamilies] = await Promise.all([
+      coverage.loadScopedLiveRows(database, subject.customerId, { streetScope }),
+      coverage.loadScopedOffCalendarRows(database, subject.customerId, { streetScope, catalogById }),
+      coverage.loadScopedOngoingRootRows(database, subject.customerId, { streetScope, catalogById }),
+      coverage.loadActivePrepayCoveredFamilies(database, subject.customerId),
+      loadComponents(database, subject.customerId, { strictProbe: true }),
+      coverage.loadActivePlanHoldFamilies(database, subject.customerId),
+    ]);
+    const allScopedRows = [liveRows, offCalRows, ongoingRows].flat().filter(Boolean);
+    const addonKeys = await coverage.loadScopedVisitAddonKeys(database, allScopedRows.map((r) => r.id));
+    return mergeCoverageFamilies({ customer, allScopedRows, addonKeys, prepayFamilies, ledgerRows, heldFamilies });
   } catch (err) {
-    logger.warn(`[tech-estimates] active service lookup failed: ${String(err?.code || err?.name || 'error').slice(0, 40)}`);
+    const tag = String(err?.code || err?.name || 'error').slice(0, 40);
+    logger.warn(`[tech-estimates] active service lookup failed: ${tag}`);
     if (failClosed && PriceRefusal) {
       throw new PriceRefusal(503, 'Could not confirm this customer\'s active services. Try again.');
     }
@@ -138,18 +202,42 @@ async function loadActiveCustomerServiceKeys(database, subject, { failClosed = f
 function isServiceBlockedByActivePlan(service, activeKeys) {
   const ownedFamily = ACTIVE_OWNED_FAMILY_FOR_RAISE[service];
   if (!ownedFamily) return false;
-  // null activeKeys = lookup failed on preview -> fail conservative for recurring/install raises
+  // null activeKeys = ambiguous billing or lookup failure -> fail conservative for recurring/install raises
   if (activeKeys === null) return true;
   return activeKeys.has(ownedFamily);
 }
 
-function assertNoRaiseOnActiveServices(raises, activeKeys, PriceRefusal) {
+function assertNoRaiseOnActiveServices(raises, activeKeys, PriceRefusal, status = 400) {
   if (!raises) return;
   for (const service of Object.keys(raises)) {
     if (isServiceBlockedByActivePlan(service, activeKeys)) {
-      throw new PriceRefusal(400, ACTIVE_SERVICE_RAISE_BLOCKED_MESSAGE, { code: 'active_service_raise_blocked' });
+      throw new PriceRefusal(status, ACTIVE_SERVICE_RAISE_BLOCKED_MESSAGE, { code: 'active_service_raise_blocked' });
     }
   }
+}
+
+async function lockCustomerForRaiseCheck(trx, customerId) {
+  if (!customerId) return;
+  if (typeof trx.raw === 'function') {
+    await require('../utils/customer-comms-lock').lockCustomerComms(trx, customerId);
+  }
+  await trx('customers').where({ id: customerId }).forUpdate().first('id');
+}
+
+async function verifyActiveServicesForRaise(trx, { customerId, address, raises, PriceRefusal, blockedStatus = 400 }) {
+  if (!customerId || !hasRecurringOrInstallRaise(raises)) return;
+  const activeKeys = await loadActiveCustomerServiceKeys(
+    trx,
+    { customerId: String(customerId), address },
+    { failClosed: true, PriceRefusal },
+  );
+  assertNoRaiseOnActiveServices(raises, activeKeys, PriceRefusal, blockedStatus);
+}
+
+async function recheckActiveServicesUnderLock(trx, { customerId, address, raises, PriceRefusal, blockedStatus = 400 }) {
+  if (!customerId || !hasRecurringOrInstallRaise(raises)) return;
+  await lockCustomerForRaiseCheck(trx, customerId);
+  await verifyActiveServicesForRaise(trx, { customerId, address, raises, PriceRefusal, blockedStatus });
 }
 
 function canonicalPriceRaisesForFingerprint(raw) {
@@ -206,18 +294,25 @@ function oneTimeRaiseRow(row, activeKeys) {
   };
 }
 
-function buildRaisableLines(mapped, activeKeys) {
+function collectRaisableRows(rows, allowed, builder, activeKeys) {
   const out = [];
-  for (const row of (mapped?.recurring?.services) || []) {
-    const built = recurringRaiseRow(row, activeKeys);
-    if (built) out.push(built);
-  }
-  const ot = mapped?.oneTime || {};
-  for (const row of [...(ot.items || []), ...(ot.specItems || [])]) {
-    const built = oneTimeRaiseRow(row, activeKeys);
+  for (const row of rows || []) {
+    if (!allowed.has(row?.service)) continue;
+    const built = builder(row, activeKeys);
     if (built) out.push(built);
   }
   return out;
+}
+
+function buildRaisableLines(mapped, activeKeys, selectedKeys = null) {
+  const allowed = Array.isArray(selectedKeys)
+    ? allowedRaiseKeysForServices(selectedKeys)
+    : new Set(Object.values(TECH_RAISABLE_OVERRIDE_KEY));
+  const ot = mapped?.oneTime || {};
+  return [
+    ...collectRaisableRows(mapped?.recurring?.services, allowed, recurringRaiseRow, activeKeys),
+    ...collectRaisableRows([...(ot.items || []), ...(ot.specItems || [])], allowed, oneTimeRaiseRow, activeKeys),
+  ];
 }
 
 function priceRaiseRefusalFromError(err, PriceRefusal) {
@@ -268,9 +363,16 @@ module.exports = {
   TECH_RAISABLE_OVERRIDE_KEY,
   canRaiseTechEstimatePrices,
   normalizeTechPriceRaises,
+  hasRecurringOrInstallRaise,
+  hasRecurringOrInstallServiceKeys,
+  recurringOrInstallRaiseMap,
+  normalizeLedgerFamilyKey,
   loadActiveCustomerServiceKeys,
   isServiceBlockedByActivePlan,
   assertNoRaiseOnActiveServices,
+  lockCustomerForRaiseCheck,
+  verifyActiveServicesForRaise,
+  recheckActiveServicesUnderLock,
   canonicalPriceRaisesForFingerprint,
   buildRaisableLines,
   priceRaiseRefusalFromError,

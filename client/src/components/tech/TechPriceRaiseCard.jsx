@@ -156,9 +156,11 @@ function RaiseLineRow({ row, draft, error, onChange, disabled }) {
   );
 }
 
-export default function TechPriceRaiseCard({ raisableLines, drafts, evaluation, onChange, onUpdate, onCancel, disabled }) {
+export default function TechPriceRaiseCard({ raisableLines, drafts, evaluation, onChange, onUpdate, onCancel, disabled, factBlocked = false }) {
   if (!Array.isArray(raisableLines) || raisableLines.length === 0) return null;
   const anyRaisable = raisableLines.some((r) => r.raisable);
+  const inputsDisabled = disabled || factBlocked;
+  const updateOff = inputsDisabled || evaluation.hasError;
   return (
     <div style={s.card}>
       <h4 style={{ margin: '0 0 4px', fontSize: 16, color: INK }}>Raise price (optional)</h4>
@@ -167,6 +169,11 @@ export default function TechPriceRaiseCard({ raisableLines, drafts, evaluation, 
           ? 'Raise a line above list price. Lowering prices stays with office discounts. Reasons stay internal.'
           : 'No lines on this quote can be raised here.'}
       </p>
+      {factBlocked && (
+        <p role="status" style={{ ...s.notice, marginBottom: 8 }}>
+          Update or cancel your measured fact change first so list prices stay accurate before raising a price.
+        </p>
+      )}
       {raisableLines.map((row) => (
         <RaiseLineRow
           key={row.service}
@@ -174,16 +181,16 @@ export default function TechPriceRaiseCard({ raisableLines, drafts, evaluation, 
           draft={drafts?.[row.service]}
           error={evaluation.errors[row.service]}
           onChange={onChange}
-          disabled={disabled}
+          disabled={inputsDisabled}
         />
       ))}
       {evaluation.hasChanges && (
         <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
           <button
             type="button"
-            disabled={disabled || evaluation.hasError}
+            disabled={updateOff}
             onClick={() => onUpdate(evaluation.payload)}
-            style={{ ...s.secondary, marginBottom: 0, flex: 1, opacity: disabled || evaluation.hasError ? 0.5 : 1 }}
+            style={{ ...s.secondary, marginBottom: 0, flex: 1, opacity: updateOff ? 0.5 : 1 }}
           >
             Update price
           </button>

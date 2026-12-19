@@ -77,7 +77,26 @@ function FactRow({ name, label, unit, fact, edit, onEdit, disabled }) {
 
 const NUMBER = /^\d+(\.\d+)?$/;
 
-function Quote({ priced, setup, keys, edits, onEdit, onUpdate, raiseDrafts, onRaiseChange, onApplyRaises, onCancelRaises, onSave, busy }) {
+function factUpdateHint(invalid, raiseHasChanges) {
+  if (invalid) return 'Type a number in each changed field, or cancel the change.';
+  if (raiseHasChanges) return 'Cancel your unsaved price raise first, then update the measured fact.';
+  return 'Update the price to use your change, or cancel it. Then you can save.';
+}
+
+function buildRepriceBody(baseBody, pendingFacts, raisePayload, raiseChanged) {
+  const next = { ...baseBody };
+  if (pendingFacts.length > 0) {
+    next.facts = { ...(baseBody.facts || {}), ...Object.fromEntries(pendingFacts.map(([name, v]) => [name, Number(v)])) };
+    // Measurement edits move list prices; clear prior price raises so the tech reconfirms against the new list price.
+    delete next.priceRaises;
+  } else if (raiseChanged) {
+    if (raisePayload) next.priceRaises = raisePayload;
+    else delete next.priceRaises;
+  }
+  return next;
+}
+
+function Quote({ priced, setup, keys, edits, onEdit, onReprice, raiseDrafts, onRaiseChange, onCancelRaises, onSave, busy }) {
   const { answer } = priced;
   // An open change that is not the value this quote was priced with. While one is open the estimate cannot be saved: the
   // save would keep the old value and say nothing, and the office would not get its check. He updates the price with the
@@ -87,6 +106,9 @@ function Quote({ priced, setup, keys, edits, onEdit, onUpdate, raiseDrafts, onRa
   const factBlocked = unapplied.length > 0;
   const raiseEval = evaluateTechRaiseDrafts(answer.raisableLines, raiseDrafts);
   const blocked = factBlocked || raiseEval.hasChanges;
+  const factUpdateOff = busy || invalid || raiseEval.hasChanges;
+  const applyFacts = () => onReprice(unapplied, null, false);
+  const applyRaises = () => onReprice([], raiseEval.payload, true);
   return (
     <div>
       <div style={s.card}>
@@ -99,8 +121,9 @@ function Quote({ priced, setup, keys, edits, onEdit, onUpdate, raiseDrafts, onRa
           drafts={raiseDrafts}
           evaluation={raiseEval}
           onChange={onRaiseChange}
-          onUpdate={onApplyRaises}
+          onUpdate={applyRaises}
           onCancel={onCancelRaises}
+          factBlocked={factBlocked}
           disabled={busy}
         />
       )}
@@ -112,10 +135,8 @@ function Quote({ priced, setup, keys, edits, onEdit, onUpdate, raiseDrafts, onRa
         <p style={s.muted}>If you change a measured fact, the office checks the estimate before it goes.</p>
         {factBlocked && (
           <>
-            <button type="button" style={{ ...s.secondary, marginTop: 10, marginBottom: 0, opacity: busy || invalid ? 0.5 : 1 }} disabled={busy || invalid} onClick={() => onUpdate(unapplied)}>Update price</button>
-            <p role="status" style={s.muted}>
-              {invalid ? 'Type a number in each changed field, or cancel the change.' : 'Update the price to use your change, or cancel it. Then you can save.'}
-            </p>
+            <button type="button" style={{ ...s.secondary, marginTop: 10, marginBottom: 0, opacity: factUpdateOff ? 0.5 : 1 }} disabled={factUpdateOff} onClick={applyFacts}>Update price</button>
+            <p role="status" style={s.muted}>{factUpdateHint(invalid, raiseEval.hasChanges)}</p>
           </>
         )}
       </div>
@@ -236,17 +257,12 @@ function NewEstimate({ setup, customer, service, onHandOff, onMine }) {
     reset();
     price({ ...(customer ? { visitId: customer.visitId } : { prospect: typed }), services: keys });
   };
-  const update = (pending) => {
-    const facts = { ...(priced.body.facts || {}), ...Object.fromEntries(pending.map(([name, v]) => [name, Number(v)])) };
-    price({ ...priced.body, facts });
+  const repricePending = (pendingFacts, raisePayload, raiseChanged) => {
+    const clearedRaise = pendingFacts.length > 0 && Boolean(priced.body.priceRaises);
+    const note = clearedRaise ? 'Measured facts updated. Review the new list prices and re-enter any price raise.' : '';
+    price(buildRepriceBody(priced.body, pendingFacts, raisePayload, raiseChanged), note);
   };
-  const applyRaises = (priceRaises) => {
-    const { priceRaises: _dropped, ...rest } = priced.body;
-    price(priceRaises ? { ...rest, priceRaises } : rest);
-  };
-  const handleRaiseChange = (serviceKey, patch) => {
-    setRaiseDrafts((cur) => ({ ...cur, [serviceKey]: { targetPrice: '', reason: '', ...cur[serviceKey], ...patch } }));
-  };
+  const handleRaiseChange = (serviceKey, patch) => setRaiseDrafts((cur) => ({ ...cur, [serviceKey]: { targetPrice: '', reason: '', ...cur[serviceKey], ...patch } }));
   const save = () => run(async () => {
     try {
       const result = await techEstimateRequest('', { method: 'POST', body: { ...priced.body, clientDraftId: priced.draftId, digest: priced.answer.digest } });
@@ -292,8 +308,8 @@ function NewEstimate({ setup, customer, service, onHandOff, onMine }) {
       {notice && <div role="status" style={s.notice}>{notice}</div>}
       <Problem problem={problem} onHandOff={canHandOff ? () => onHandOff({ service, prospect: customer ? null : typed }) : null} />
       {problem?.final ? null : priced ? (
-        <Quote priced={priced} setup={setup} keys={priced.body.services} edits={edits} busy={busy} onSave={save} onUpdate={update}
-          raiseDrafts={raiseDrafts} onRaiseChange={handleRaiseChange} onApplyRaises={applyRaises}
+        <Quote priced={priced} setup={setup} keys={priced.body.services} edits={edits} busy={busy} onSave={save} onReprice={repricePending}
+          raiseDrafts={raiseDrafts} onRaiseChange={handleRaiseChange}
           onCancelRaises={() => setRaiseDrafts(initialRaiseDrafts(priced.answer.raisableLines))}
           onEdit={(name, value) => setEdits(({ [name]: _dropped, ...rest }) => (value === undefined ? rest : { ...rest, [name]: value }))} />
       ) : (

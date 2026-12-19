@@ -95,9 +95,25 @@ const claimable = (trx, id) => trx('estimates')
 // One transaction: lock his tool row and the estimate, run every refusal against the stored row, then claim the draft for
 // the send (draft to sending) and, for a new person, store the confirmation time with the claim. `ctx.row` is set as soon
 // as the row is read, so the caller can tell the office about a refusal.
+async function lockCustomerBeforeEstimateForRaise(trx, req, id) {
+  const Raises = require('./tech-estimate-price-raises');
+  const peek = await trx('tech_estimates as t')
+    .join('estimates as e', 'e.id', 't.estimate_id')
+    .where({ 't.estimate_id': id, 't.technician_id': req.technicianId })
+    .first('e.customer_id', 'e.estimate_data');
+  const peekRaises = peek ? Raises.recurringOrInstallRaiseMap(Raises.appliedRaisesFromEstimate(peek)) : null;
+  const lockedCustomerId = peek?.customer_id && peekRaises ? String(peek.customer_id) : null;
+  if (lockedCustomerId) await Raises.lockCustomerForRaiseCheck(trx, lockedCustomerId);
+  return lockedCustomerId;
+}
+
 async function claimForSend(req, id, body, ctx) {
   if (typeof id !== 'string' || !UUID_RE.test(id)) throw refuse.notFound();
   return db.transaction(async (trx) => {
+    const Raises = require('./tech-estimate-price-raises');
+    // Lock customer BEFORE estimate row lock when a recurring/install raise is present
+    // so customer edits (customer -> estimate) and sends never deadlock on reverse lock order.
+    const lockedCustomerId = await lockCustomerBeforeEstimateForRaise(trx, req, id);
     const row = await trx('tech_estimates as t')
       .join('estimates as e', 'e.id', 't.estimate_id')
       .where({ 't.estimate_id': id, 't.technician_id': req.technicianId })
@@ -108,6 +124,19 @@ async function claimForSend(req, id, body, ctx) {
     if (refusal) throw refusal;
     const unsendable = sendabilityRefusal(row);
     if (unsendable) throw unsendable;
+    const lockedRaises = Raises.recurringOrInstallRaiseMap(Raises.appliedRaisesFromEstimate(row));
+    if (lockedRaises && row.customer_id) {
+      if (String(row.customer_id) !== lockedCustomerId) {
+        throw new PriceRefusal(409, 'Estimate changed while preparing send. Try again.');
+      }
+      await Raises.verifyActiveServicesForRaise(trx, {
+        customerId: String(row.customer_id),
+        address: row.address,
+        raises: lockedRaises,
+        PriceRefusal,
+        blockedStatus: 409,
+      });
+    }
     if (!isWithinSendWindowET(clock.now())) throw refuse.outsideHours();
     const [claimed] = await claimable(trx, id).update({ status: 'sending', send_method: 'sms', updated_at: clock.now() }).returning('*');
     if (!claimed) throw refuse.alreadySent();

@@ -19,7 +19,9 @@ const {
 const {
   canRaiseTechEstimatePrices,
   normalizeTechPriceRaises,
+  loadActiveCustomerServiceKeys,
   assertNoRaiseOnActiveServices,
+  recheckActiveServicesUnderLock,
   buildRaisableLines,
   recordQuietRaiseActivity,
   ACTIVE_SERVICE_RAISE_BLOCKED_MESSAGE,
@@ -182,6 +184,10 @@ describe('tech estimate price raises — lines, raisable preview, fingerprint & 
     const pestLine = lines.find((l) => /pest/i.test(l.label));
     const mosqLine = lines.find((l) => /mosquito/i.test(l.label));
     expect(pestLine.perApp).toBeGreaterThan(0);
+    // WaveGuard multi-service discount: displayed perApp matches net annual / visitsPerYear, while raisableLines keeps list price.
+    const rawPest = mapped.recurring.services.find((s) => s.service === 'pest_control');
+    expect(pestLine.perApp).toBe(Math.round((rawPest.annualAfterDiscount / rawPest.visitsPerYear) * 100) / 100);
+    expect(pestLine.perApp).toBeLessThan(rawPest.perTreatment);
     expect(mosqLine.perApp).toBeGreaterThan(0);
     expect(mosqLine.priceRaised).toBe(true);
     expect(mosqLine.priceRaiseAmount).toBe(20);
@@ -282,6 +288,108 @@ describe('tech estimate price raises — lines, raisable preview, fingerprint & 
       expect(canRaiseTechEstimatePrices(TECH_DENIED)).toBe(false);
       expect(canRaiseTechEstimatePrices(TECH_ALLOWED)).toBe(true);
     });
+  });
+
+  test('P0 + P1-1 + P1-2: active-plan check reuses full tech-addon-prompt coverage, fails closed on legacy monthly_rate without ledger, enforces requireSharedLocality, and skips one-time raises', async () => {
+    const wg = require('../services/waveguard-existing-services');
+    const ledger = require('../services/plan-rate-ledger');
+    const coverage = require('../services/tech-addon-prompt');
+    const catSpy = jest.spyOn(wg, 'loadCatalogFieldsByRowId').mockResolvedValue(new Map());
+    const liveSpy = jest.spyOn(coverage, 'loadScopedLiveRows').mockResolvedValue([]);
+    const offCalSpy = jest.spyOn(coverage, 'loadScopedOffCalendarRows').mockResolvedValue([]);
+    const ongoingSpy = jest.spyOn(coverage, 'loadScopedOngoingRootRows').mockResolvedValue([]);
+    const addonSpy = jest.spyOn(coverage, 'loadScopedVisitAddonKeys').mockResolvedValue(['mosquito']);
+    const prepaySpy = jest.spyOn(coverage, 'loadActivePrepayCoveredFamilies').mockResolvedValue(['rodent_bait']);
+    const holdSpy = jest.spyOn(coverage, 'loadActivePlanHoldFamilies').mockResolvedValue(['termite_bait']);
+    const ledgerSpy = jest.spyOn(ledger, 'loadComponents').mockResolvedValue([
+      { family_key: 'pest', monthly_rate: 45 },
+    ]);
+    let customerRow = { id: 'cust-1', active: true, monthly_rate: 45, address_line1: '100 Sample St', address_line2: null, city: 'Bradenton', zip: '34205' };
+    const lockOrder = [];
+    const fakeTrx = (table) => ({
+      where: () => ({
+        whereNull: () => ({ first: async () => customerRow }),
+        forUpdate: () => ({ first: async () => { lockOrder.push(`forUpdate:${table}`); return { id: 'cust-1' }; } }),
+        first: async () => customerRow,
+      }),
+    });
+    fakeTrx.raw = async (sql) => { lockOrder.push(`raw:${sql.includes('advisory') ? 'advisory' : 'other'}`); };
+
+    try {
+      // Merges ledger (pest_control), visit add-on (mosquito), annual prepay (rodent_bait), and plan hold (termite_bait).
+      const active = await loadActiveCustomerServiceKeys(
+        fakeTrx,
+        { customerId: 'cust-1', address: '100 Sample St, Bradenton, FL 34205' },
+        { failClosed: true, PriceRefusal },
+      );
+      expect(liveSpy).toHaveBeenCalledWith(fakeTrx, 'cust-1', expect.objectContaining({
+        streetScope: expect.objectContaining({ requireSharedLocality: true }),
+      }));
+      expect(ledgerSpy).toHaveBeenCalledWith(fakeTrx, 'cust-1', { strictProbe: true });
+      expect([...active].sort()).toEqual(['mosquito', 'pest_control', 'rodent_bait', 'termite_bait']);
+
+      // Under-lock recheck acquires customer-comms advisory lock BEFORE customers FOR UPDATE, and refuses with 409.
+      await expect(recheckActiveServicesUnderLock(fakeTrx, {
+        customerId: 'cust-1',
+        address: '100 Sample St, Bradenton, FL 34205',
+        raises: { pest_control: { raiseAmount: 20, reason: 'Heavy yard' } },
+        PriceRefusal,
+        blockedStatus: 409,
+      })).rejects.toMatchObject({ status: 409, extra: { code: 'active_service_raise_blocked' } });
+      expect(lockOrder).toEqual(['raw:advisory', 'forUpdate:customers']);
+
+      // One-time raises skip mandatory ownership locking/checks altogether!
+      lockOrder.length = 0;
+      await expect(recheckActiveServicesUnderLock(fakeTrx, {
+        customerId: 'cust-1',
+        address: '100 Sample St', // even missing locality does NOT block a one-time raise
+        raises: { one_time_pest: { raiseAmount: 50, reason: 'Heavy infestation' } },
+        PriceRefusal,
+        blockedStatus: 409,
+      })).resolves.toBeUndefined();
+      expect(lockOrder).toEqual([]);
+
+      // Legacy positive customer.monthly_rate with NO ledger rows -> ambiguous billing -> returns null (fail-closed for recurring/install).
+      ledgerSpy.mockResolvedValueOnce([]);
+      customerRow = { ...customerRow, monthly_rate: 89 };
+      const ambiguous = await loadActiveCustomerServiceKeys(
+        fakeTrx,
+        { customerId: 'cust-1', address: '100 Sample St, Bradenton, FL 34205' },
+        { failClosed: true, PriceRefusal },
+      );
+      expect(ambiguous).toBeNull();
+      expect(() => assertNoRaiseOnActiveServices({ pest_control: { raiseAmount: 10, reason: 'x' } }, ambiguous, PriceRefusal))
+        .toThrow(ACTIVE_SERVICE_RAISE_BLOCKED_MESSAGE);
+
+      // Missing locality fails closed (503 when failClosed=true; conservative null on preview).
+      await expect(loadActiveCustomerServiceKeys(
+        fakeTrx,
+        { customerId: 'cust-1', address: '100 Sample St' },
+        { failClosed: true, PriceRefusal },
+      )).rejects.toMatchObject({ status: 503 });
+      expect(await loadActiveCustomerServiceKeys(
+        fakeTrx,
+        { customerId: 'cust-1', address: '100 Sample St' },
+        { failClosed: false, PriceRefusal },
+      )).toBeNull();
+    } finally {
+      catSpy.mockRestore();
+      liveSpy.mockRestore();
+      offCalSpy.mockRestore();
+      ongoingSpy.mockRestore();
+      addonSpy.mockRestore();
+      prepaySpy.mockRestore();
+      holdSpy.mockRestore();
+      ledgerSpy.mockRestore();
+    }
+  });
+
+  test('P1-3: buildRaisableLines filters out engine-only rows like rodent_bait_setup that the tech API rejects', () => {
+    const v1 = generateEstimate(translateV2CallToV1Input(PROFILE, ['RODENT_BAIT'], {}));
+    const mapped = mapV1ToLegacyShape(v1);
+    const raisable = buildRaisableLines(mapped, new Set(), ['RODENT_BAIT']);
+    expect(raisable.map((r) => r.service)).toEqual(['rodent_bait']);
+    expect(raisable.some((r) => r.service === 'rodent_bait_setup')).toBe(false);
   });
 });
 

@@ -161,4 +161,81 @@ describe('TechEstimateSheet upward-only price raises', () => {
     render(<Probe />);
     expect(await screen.findByText('raise:true')).toBeInTheDocument();
   });
+
+  it('requires settling measured fact edits before raising a price so neither edit is dropped and target prices never drift', async () => {
+    reply('POST /price', 200, LIST_PREVIEW);
+    reply('POST /price', 200, {
+      ...LIST_PREVIEW,
+      lines: [{ label: 'Pest Control', monthly: 46.67, annual: 560, perApp: 140 }],
+      raisableLines: [{ service: 'pest_control', label: 'Pest Control', unit: 'per_application', listPrice: 140, currentPrice: 140, raisable: true }],
+      facts: { ...LIST_PREVIEW.facts, homeSqFt: { value: 2200, source: 'technician' } },
+      officeFirst: { required: true, reasons: ['changed_fact:homeSqFt'] },
+      digest: 'c'.repeat(64),
+    });
+    reply('POST /price', 200, {
+      ...RAISED_PREVIEW,
+      facts: { ...LIST_PREVIEW.facts, homeSqFt: { value: 2200, source: 'technician' } },
+      officeFirst: { required: true, reasons: ['changed_fact:homeSqFt'] },
+    });
+
+    render(<TechEstimateSheet setup={SETUP_WITH_RAISE} service={VISIT} onClose={() => {}} onHandOff={() => {}} />);
+    fireEvent.click(screen.getByLabelText('Recurring pest control'));
+    fireEvent.click(screen.getByRole('button', { name: 'Get price' }));
+    await screen.findByText('Raise price (optional)');
+
+    // Open a raise draft first, then open a measured fact edit -> BOTH Update price buttons are disabled.
+    fireEvent.change(screen.getByLabelText('New price for Pest Control'), { target: { value: '155' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Heavy pressure' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Change home size' }));
+    fireEvent.change(screen.getByLabelText('New home size'), { target: { value: '2200' } });
+
+    const updateButtons = screen.getAllByRole('button', { name: 'Update price' });
+    expect(updateButtons).toHaveLength(2);
+    expect(updateButtons[0]).toBeDisabled();
+    expect(updateButtons[1]).toBeDisabled();
+    expect(screen.getByLabelText('New price for Pest Control')).toBeDisabled();
+    expect(screen.getByText(/Update or cancel your measured fact change first/i)).toBeInTheDocument();
+
+    // Cancel the unsaved raise -> Fact Update price unlocks, reprices the new $140 list price cleanly.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    const factUpdate = screen.getByRole('button', { name: 'Update price' });
+    expect(factUpdate).toBeEnabled();
+    fireEvent.click(factUpdate);
+    await screen.findByText('$140.00 per visit');
+
+    // Now enter $155 against the updated $140 list -> sends exact +$15 raise (never stale +$20!).
+    fireEvent.change(screen.getByLabelText('New price for Pest Control'), { target: { value: '155' } });
+    expect(screen.getByText('+$15.00 / visit above list')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Heavy pressure' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Update price' }));
+    await screen.findByText('Raised +$20.00 / visit');
+
+    const priceReqs = calls.filter((c) => c.path === '/price');
+    expect(priceReqs[1].body).toEqual({ visitId: 'visit-1', services: ['PEST'], facts: { homeSqFt: 2200 } });
+    expect(priceReqs[2].body).toEqual({
+      visitId: 'visit-1',
+      services: ['PEST'],
+      facts: { homeSqFt: 2200 },
+      priceRaises: { pest_control: { raiseAmount: 15, reason: 'Heavy pressure' } },
+    });
+
+    // Updating a measured fact AFTER a raise was applied clears priceRaises and prompts reconfirmation.
+    reply('POST /price', 200, {
+      ...LIST_PREVIEW,
+      lines: [{ label: 'Pest Control', monthly: 48.33, annual: 580, perApp: 145 }],
+      raisableLines: [{ service: 'pest_control', label: 'Pest Control', unit: 'per_application', listPrice: 145, currentPrice: 145, raisable: true }],
+      facts: { ...LIST_PREVIEW.facts, homeSqFt: { value: 2600, source: 'technician' } },
+      officeFirst: { required: true, reasons: ['changed_fact:homeSqFt'] },
+      digest: 'd'.repeat(64),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Change home size' }));
+    fireEvent.change(screen.getByLabelText('New home size'), { target: { value: '2600' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update price' }));
+    await screen.findByText(/Measured facts updated\. Review the new list prices/i);
+    expect(calls.filter((c) => c.path === '/price')[3].body).toEqual({
+      visitId: 'visit-1',
+      services: ['PEST'],
+      facts: { homeSqFt: 2600 },
+    });
+  });
 });

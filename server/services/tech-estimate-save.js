@@ -133,6 +133,15 @@ async function recordToolEstimate(trx, req, saved, { detailed, fingerprint }) {
 async function saveDraft(req, { prep, clientDraftId, digest, detailed, fingerprint }) {
   try {
     return await db.transaction(async (trx) => {
+      if (Raises.hasRecurringOrInstallRaise(prep.priceRaises) && prep.subject?.customerId) {
+        await Raises.recheckActiveServicesUnderLock(trx, {
+          customerId: prep.subject.customerId,
+          address: prep.subject.address,
+          raises: prep.priceRaises,
+          PriceRefusal,
+          blockedStatus: 400,
+        });
+      }
       const saved = await require('./admin-estimate-persistence').createOrReuseAdminEstimate({
         database: trx,
         body: { ...prep.saveBody, clientDraftId },
