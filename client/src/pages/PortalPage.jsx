@@ -10281,7 +10281,7 @@ function PropertyTab({
           inputMode="decimal"
           min="0"
           max="5"
-          step="0.25"
+          step="0.01"
           value={prefs.irrigationInchesPerWeek ?? ''}
           onChange={e => updateField('irrigationInchesPerWeek', e.target.value === '' ? null : Number(e.target.value))}
           placeholder="1.00"
@@ -10318,7 +10318,7 @@ function PropertyTab({
           inputMode="numeric"
           min="1"
           max={MAX_RUN_MINUTES}
-          step="5"
+          step="1"
           value={prefs.irrigationRunMinutes ?? ''}
           // Zero is not a schedule — the server validates 1–240 and the
           // runtime treats <= 0 as missing, so 0 (or blank) clears to null.
