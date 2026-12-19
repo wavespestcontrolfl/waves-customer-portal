@@ -57,7 +57,8 @@ const { sendCustomerMessage } = require('../services/messaging/send-customer-mes
 const { renderRequiredSmsTemplate } = require('../services/sms-template-renderer');
 const ProjectEmail = require('../services/project-email');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
-const { projectReportPathForProject } = require('../services/project-report-links');
+const { runBoundedPool } = require('../utils/bounded-pool');
+const { loadBatchProjectReportPaths, projectReportPathForProject } = require('../services/project-report-links');
 const { findReportFollowupAppointment } = require('../services/report-followup-appointment');
 const { resolveProjectReportPreviewFields } = require('../services/service-report/report-data');
 const {
@@ -1772,14 +1773,19 @@ router.get('/', async (req, res, next) => {
     if (tech_id) q = q.where('p.created_by_tech_id', tech_id);
 
     const rows = await q;
-    const photoCounts = await db('project_photos')
-      .whereIn('project_id', rows.map(r => r.id))
-      .select('project_id')
-      .count('* as n')
-      .groupBy('project_id');
+    if (!rows.length) return res.json({ projects: [] });
+
+    const [photoCounts, reportUrls] = await runBoundedPool(db?.isTransaction ? 1 : 2, [
+      () => db('project_photos')
+        .whereIn('project_id', rows.map(r => r.id))
+        .select('project_id')
+        .count('* as n')
+        .groupBy('project_id'),
+      () => loadBatchProjectReportPaths(db, rows),
+    ]);
     const photoMap = Object.fromEntries(photoCounts.map(x => [x.project_id, Number(x.n)]));
 
-    const projects = await Promise.all(rows.map(async (r) => {
+    const projects = rows.map((r) => {
       // wdo_signed comes from SQL (IS NOT NULL); wdo_signature is no longer
       // selected. The fallback handles the pre-columnInfo p.* path.
       const { wdo_signature, wdo_signed, ...rest } = r;
@@ -1787,14 +1793,46 @@ router.get('/', async (req, res, next) => {
         ...rest,
         wdo_signed: !!(wdo_signed ?? wdo_signature),
         customer_name: `${r.first_name || ''} ${r.last_name || ''}`.trim(),
-        report_url: r.report_token ? await projectReportPathForProject(db, r, r) : null,
+        report_url: r.report_token ? (reportUrls.get(String(r.id)) ?? '') : null,
         photo_count: photoMap[r.id] || 0,
       };
-    }));
+    });
 
     res.json({ projects });
   } catch (err) { next(err); }
 });
+
+async function loadProjectDetailSupplements(project, adminViewer) {
+  const [
+    photos, upcomingAppointment, closeoutPreview, wdoApplicator,
+    previewFields, reportUrl, heldInvoiceKeys, wdoHoldAvailability,
+  ] = await runBoundedPool(db?.isTransaction ? 1 : 4, [
+    () => db('project_photos').where({ project_id: project.id }).orderBy(['visit', 'sort_order', 'created_at']),
+    () => findReportFollowupAppointment({
+      customerId: project.customer_id,
+      scheduledServiceId: project.scheduled_service_id,
+    }),
+    () => (adminViewer
+      ? buildProjectCloseoutPreview(project.id).catch((err) => {
+        logger.warn(`[projects] closeout preview failed for ${project.id}: ${err.message}`);
+        return null;
+      })
+      : Promise.resolve(null)),
+    () => (project.project_type === 'wdo_inspection'
+      ? resolveProjectApplicator(project).catch(() => null)
+      : Promise.resolve(null)),
+    () => resolveProjectReportPreviewFields(
+      project, project.project_date || project.created_at, db,
+    ).catch(() => ({ applicatorFdacsId: null, applicatorName: null, poisonControl: false })),
+    () => (project.report_token ? projectReportPathForProject(db, project, project) : Promise.resolve(null)),
+    () => heldInvoiceStatusKeys(project),
+    () => resolveWdoHoldAvailability(project),
+  ]);
+  return {
+    photos, upcomingAppointment, closeoutPreview, wdoApplicator,
+    previewFields, reportUrl, heldInvoiceKeys, wdoHoldAvailability,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // GET /api/admin/projects/:id — single project with photos
@@ -1814,25 +1852,13 @@ router.get('/:id', async (req, res, next) => {
       .first();
     if (!(await requireProjectAccess(req, res, project))) return;
 
-    const photos = await db('project_photos')
-      .where({ project_id: project.id })
-      .orderBy(['visit', 'sort_order', 'created_at']);
-
-    // Same follow-up scoping as the public report page (shared helper) so
-    // the staff preview can never show a different "Follow-up" than the
-    // customer's copy — the old linked-visit-only lookup printed the just-
-    // treated visit itself as its own follow-up on the service day.
-    const upcomingAppointment = await findReportFollowupAppointment({
-      customerId: project.customer_id,
-      scheduledServiceId: project.scheduled_service_id,
-    });
-
-    const closeoutPreview = isAdmin(req)
-      ? await buildProjectCloseoutPreview(project.id).catch((err) => {
-        logger.warn(`[projects] closeout preview failed for ${project.id}: ${err.message}`);
-        return null;
-      })
-      : null;
+    // Independent project detail lookups share one bounded pool (<= 4) so
+    // opening a project runs in 2 waves instead of 8 serial round trips, while
+    // preserving each lookup's exact fail-soft / fail-loud semantics.
+    const {
+      photos, upcomingAppointment, closeoutPreview, wdoApplicator,
+      previewFields, reportUrl, heldInvoiceKeys, wdoHoldAvailability,
+    } = await loadProjectDetailSupplements(project, isAdmin(req));
 
     const prepGuide = project.prep_token ? {
       token: project.prep_token,
@@ -1865,23 +1891,6 @@ router.get('/:id', async (req, res, next) => {
     };
     const propertyProfile = parseJsonCol(project.property_profile);
     const wdoHistory = parseJsonCol(project.wdo_history);
-    // Resolved inspector identity (name + FDACS ID) so the signature pad can
-    // prefill the required FDACS ID-card field for WDO projects.
-    const wdoApplicator = project.project_type === 'wdo_inspection'
-      ? await resolveProjectApplicator(project).catch(() => null)
-      : null;
-
-    // Applicator identity + Poison Control verdict for the customer-report
-    // preview (Codex P1, 2026-09-26): the SAME shared resolver the public
-    // project report uses (report-data.js), so the preview can never show a
-    // different applicator or Poison Control line than the sent report —
-    // the technician who actually PERFORMED the linked service, never
-    // merely `tech_name` (the project's created_by_tech_id, which can be an
-    // admin typing up someone else's visit), judged against the same date
-    // absent a WDO filing (project_date, or created_at when blank).
-    const previewFields = await resolveProjectReportPreviewFields(
-      project, project.project_date || project.created_at, db,
-    ).catch(() => ({ applicatorFdacsId: null, applicatorName: null, poisonControl: false }));
     const applicator_fdacs_id = previewFields.applicatorFdacsId;
     const applicator_name = previewFields.applicatorName;
     const poison_control = previewFields.poisonControl;
@@ -1923,10 +1932,10 @@ router.get('/:id', async (req, res, next) => {
         wdo_history: wdoHistory,
         wdo_applicator: wdoApplicator,
         customer_name: `${project.first_name || ''} ${project.last_name || ''}`.trim(),
-        report_url: project.report_token ? await projectReportPathForProject(db, project, project) : null,
-        ...(await heldInvoiceStatusKeys(project)),
+        report_url: reportUrl,
+        ...heldInvoiceKeys,
         // Drives the "Invoice now, report after payment" choice in the drawer and sign step.
-        ...(await resolveWdoHoldAvailability(project)),
+        ...wdoHoldAvailability,
       },
       prepGuide,
       upcomingAppointment: upcomingAppointment ? {
