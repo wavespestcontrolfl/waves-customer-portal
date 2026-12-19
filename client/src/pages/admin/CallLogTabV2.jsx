@@ -31,7 +31,7 @@ import {
   resolveRecipientSelection,
 } from "../../lib/comms-recipient-search";
 import { Suspense, useState, useEffect, useMemo, useRef } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { lazyPanel } from "../../components/LazyPanel";
 import { ArrowDown, ArrowUp, ArrowUpDown, CheckCircle2, ChevronDown, MessageSquare, PhoneCall, PhoneIncoming, PhoneOutgoing, Voicemail, XCircle } from "lucide-react";
 import {
@@ -72,6 +72,33 @@ function CallLogCustomerDrawer({ active = true, customerId, onClose }) {
       <Customer360ProfileV2 customerId={customerId} onClose={onClose} />
     </Suspense>
   );
+}
+
+function parseHashCallId(hash) {
+  try {
+    return new URLSearchParams(String(hash || "").replace(/^#/, "")).get("call") || null;
+  } catch {
+    return null;
+  }
+}
+
+function useFocusCallIdFromLocation() {
+  const location = useLocation();
+  const [focusCallId, setFocusCallId] = useState(() => parseHashCallId(location.hash || window.location.hash));
+  useEffect(() => {
+    setFocusCallId(parseHashCallId(location.hash || window.location.hash));
+  }, [location.hash, location.key]);
+  useEffect(() => {
+    const onHash = () => setFocusCallId(parseHashCallId(window.location.hash));
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  return focusCallId;
+}
+
+function scrollFocusedCallIntoView(active, focusCallId) {
+  if (active === false || !focusCallId) return;
+  document.getElementById(`call-intel-${focusCallId}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 import { CallLogFilterBars, PhoneSectionDisclosure } from "./calls/CallLogPhoneControls";
 import CallTranscriptSync, {
@@ -674,21 +701,10 @@ export default function CallLogTabV2({ active }) {
   const [transcriptHighlights, setTranscriptHighlights] = useState(() => new Map());
   // Deep link from the Owed tab (#tab=calls&call=<id>): open that call's
   // intelligence panel and scroll to it once the list has rendered.
-  const [focusCallId, setFocusCallId] = useState(() => {
-    try { return new URLSearchParams(window.location.hash.replace(/^#/, "")).get("call") || null; } catch { return null; }
-  });
+  const focusCallId = useFocusCallIdFromLocation();
   useEffect(() => {
-    const onHash = () => {
-      try { setFocusCallId(new URLSearchParams(window.location.hash.replace(/^#/, "")).get("call") || null); } catch { setFocusCallId(null); }
-    };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-  useEffect(() => {
-    if (!focusCallId) return;
-    const el = document.getElementById(`call-intel-${focusCallId}`);
-    if (el) el.scrollIntoView({ block: "start", behavior: "smooth" });
-  }, [focusCallId, calls]);
+    scrollFocusedCallIntoView(active, focusCallId);
+  }, [active, focusCallId, calls]);
   // A deep-linked call outside the loaded window (older than the default
   // 365 days, or past the newest 200) is fetched by exact id and pinned to
   // the top of the list so the link never opens an empty tab. One attempt
