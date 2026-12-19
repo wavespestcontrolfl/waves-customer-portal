@@ -189,4 +189,60 @@ describe('office Bad Pair advisory warning (owner 2026-12-19, PR 2)', () => {
     expect(whereSubCalls).toEqual(['whereNull', 'orWhereRaw']);
     expect(warning).toMatchObject({ reason: 'exclusive_stop_overlap', hour: 11, stopCount: 2 });
   });
+
+  test('preserves stored work duration when durationEdit is false, preserves explicit technicianId: null, and applies tech ramp buffers', async () => {
+    const { checkBadPairWarning } = require('../services/scheduling/bad-pair-warning');
+    const makeDayQuery = (rows) => {
+      const q = {
+        leftJoin: jest.fn(() => q),
+        whereRaw: jest.fn(() => q),
+        where: jest.fn(() => q),
+        whereNotIn: jest.fn(() => q),
+        select: jest.fn(() => q),
+        then: (resolve) => resolve(rows),
+      };
+      return q;
+    };
+    const storedLongConn = jest.fn((table) => {
+      if (table === 'technicians') return { whereIn: () => ({ select: async () => [] }) };
+      if (table === 'scheduled_services') {
+        const q = makeDayQuery([stop('other', '10:00', { technician_id: 'tech-1', lat: 27.395, lng: -82.455 })]);
+        q.first = async () => ({
+          technician_id: 'tech-1', customer_id: 'cust-a', property_id: 'prop-a', visit_id: null,
+          service_type: 'Rodent Exclusion', estimated_duration_minutes: 90,
+          lat: 27.390, lng: -82.450, service_address_line1: '100 Main St', service_address_line2: null,
+        });
+        return q;
+      }
+      return makeDayQuery([]);
+    });
+    storedLongConn.raw = jest.fn(async () => ({ rows: [] }));
+    const warnLong = await checkBadPairWarning(storedLongConn, {
+      date: '2026-12-22', windowStart: '10:00', windowEnd: '11:00',
+      serviceId: 'svc-long', technicianId: 'tech-1', durationMinutes: 60, durationEdit: false,
+    });
+    expect(warnLong).toMatchObject({ reason: 'exclusive_stop_overlap', hour: 10 });
+
+    const rampConn = jest.fn((table) => {
+      if (table === 'technicians') {
+        return { whereIn: () => ({ select: async () => [{ id: 'tech-2', ramp_extra_minutes: 20 }] }) };
+      }
+      if (table === 'scheduled_services') {
+        const q = makeDayQuery([stop('other-tech', '10:00', { technician_id: 'tech-2', estimated_duration_minutes: 50, lat: 27.395, lng: -82.455 })]);
+        q.first = async () => ({
+          technician_id: 'tech-1', customer_id: 'cust-a', property_id: 'prop-a', visit_id: null,
+          service_type: 'Quarterly Pest Control Service', estimated_duration_minutes: 30,
+          lat: 27.390, lng: -82.450, service_address_line1: '100 Main St', service_address_line2: null,
+        });
+        return q;
+      }
+      return makeDayQuery([]);
+    });
+    rampConn.raw = jest.fn(async () => ({ rows: [] }));
+    const warnUnassign = await checkBadPairWarning(rampConn, {
+      date: '2026-12-22', windowStart: '10:00', windowEnd: '11:00',
+      serviceId: 'svc-unassign', technicianId: null, durationMinutes: 30,
+    });
+    expect(warnUnassign).toMatchObject({ reason: 'exclusive_stop_overlap', hour: 10 });
+  });
 });

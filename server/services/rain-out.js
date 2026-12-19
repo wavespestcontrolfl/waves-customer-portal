@@ -1949,6 +1949,7 @@ async function badPairWarningsForSlots(parsed, caller) {
       customerId: isAdmin ? p.customerId : null,
       propertyId: isAdmin ? p.propertyId : null,
       durationMinutes: p.durationMinutes,
+      durationEdit: p.durationEdit === true,
       excludeServiceIds: p.excludeServiceIds,
     }).catch(() => null);
   }));

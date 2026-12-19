@@ -15,6 +15,7 @@ const { dayStopsQuery, guardedCoordSelects } = require('./day-stops');
 const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
 const { findInterviewConflicts } = require('./occupancy');
 const { ADMIN_OCCUPANCY_EXCLUDE_STATUSES, parseHHMM } = require('./window-rules');
+const { loadTechRampMap, rampFromMap } = require('./tech-ramp');
 const { isHoldStop } = require('./travel-gap');
 const { allocationKey } = require('./visit-capacity');
 
@@ -125,6 +126,10 @@ function pinAddressFields(pin) {
   };
 }
 
+function hasExplicitTechnicianId(target) {
+  return Boolean(target && Object.prototype.hasOwnProperty.call(target, 'technicianId') && target.technicianId !== undefined);
+}
+
 async function loadExistingServiceCandidate(conn, base, target) {
   const [coords, row] = await Promise.all([
     sharedWindows.loadServiceCoordsForSharedCheck(conn, target.serviceId),
@@ -133,14 +138,18 @@ async function loadExistingServiceCandidate(conn, base, target) {
       .first('technician_id', 'customer_id', 'property_id', 'visit_id', 'service_type', 'estimated_duration_minutes', 'reservation_policy_version', 'reservation_service_mix'),
   ]);
   if (!row) return { ...base, ...(coords || {}) };
+  const resolvedTech = hasExplicitTechnicianId(target) ? target.technicianId : (row.technician_id ?? null);
+  const resolvedDuration = target.durationEdit && target.durationMinutes
+    ? target.durationMinutes
+    : (row.estimated_duration_minutes || base.estimated_duration_minutes);
   return {
     ...base,
     ...row,
     ...(coords || {}),
-    technician_id: target.technicianId ?? row.technician_id ?? null,
+    technician_id: resolvedTech,
     window_start: target.windowStart,
     window_end: target.windowEnd || null,
-    estimated_duration_minutes: target.durationMinutes || row.estimated_duration_minutes || base.estimated_duration_minutes,
+    estimated_duration_minutes: resolvedDuration,
   };
 }
 
@@ -177,13 +186,24 @@ async function loadInterviewRowsForBadPair(conn, date, windowStart, candidate, s
   return (rows || []).map((row) => ({ ...row, _interview: true, kind: 'interview', technician_id: null }));
 }
 
+function attachRampFromMap(row, rampMap) {
+  if (!row || row.ramp_extra_minutes != null || !row.technician_id) return row;
+  const extra = rampFromMap(rampMap, row.technician_id);
+  return extra > 0 ? { ...row, ramp_extra_minutes: extra } : row;
+}
+
+async function loadRampMapForStops(conn, candidate, stops) {
+  const ids = [...new Set([candidate?.technician_id, ...(stops || []).map((s) => s?.technician_id)].filter(Boolean).map(String))];
+  return ids.length ? loadTechRampMap(conn, ids).catch(() => new Map()) : new Map();
+}
+
 async function checkBadPairWarning(conn, target) {
   if (!conn || !target?.date || !target?.windowStart) return null;
   const startMin = parseHHMM(target.windowStart);
   if (startMin == null) return null;
   try {
-    const candidate = await loadCandidateForBadPair(conn, target);
-    const techId = target.technicianId ?? candidate.technician_id ?? null;
+    const rawCandidate = await loadCandidateForBadPair(conn, target);
+    const techId = hasExplicitTechnicianId(target) ? target.technicianId : (rawCandidate.technician_id ?? null);
     const excluded = new Set((target.excludeServiceIds || []).map(String));
     if (target.serviceId) excluded.add(String(target.serviceId));
     const [stops, interviews] = await Promise.all([
@@ -204,10 +224,12 @@ async function checkBadPairWarning(conn, target) {
           ...guardedCoordSelects(conn),
         ],
       }).where(bookedVisitOrLiveHold),
-      loadInterviewRowsForBadPair(conn, target.date, target.windowStart, candidate, startMin),
+      loadInterviewRowsForBadPair(conn, target.date, target.windowStart, rawCandidate, startMin),
     ]);
+    const rampMap = await loadRampMapForStops(conn, rawCandidate, stops);
+    const candidate = attachRampFromMap(rawCandidate, rampMap);
     const activeStops = [
-      ...(stops || []).filter((s) => !excluded.has(String(s.id)) && s.window_start),
+      ...(stops || []).filter((s) => !excluded.has(String(s.id)) && s.window_start).map((s) => attachRampFromMap(s, rampMap)),
       ...interviews,
     ];
     for (const hour of candidateOccupiedHours(candidate, startMin)) {
