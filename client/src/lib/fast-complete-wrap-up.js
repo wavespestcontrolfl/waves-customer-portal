@@ -19,6 +19,7 @@ import {
   GRASS_KEY_SET,
   SPOT_FLAG_CHOICES,
   SPOT_FLAG_KEY_SET,
+  SPOT_FLAG_LABEL_BY_KEY,
   SPOT_FLAG_NOTE_MAX,
   observationKeyValid,
 } from './field-finding-presets';
@@ -188,4 +189,37 @@ export function exclusionQuoteHref(service) {
   const customerId = service?.customerId || service?.customer_id;
   if (customerId) params.set('customerId', String(customerId));
   return `/admin/pipeline?${params.toString()}`;
+}
+
+function footerWarningsOf({ choice = {}, willReview, suppression, willInvoice, payerBanner }) {
+  const warnings = [];
+  if (choice.sendSms === false) warnings.push('Completion text is OFF');
+  if (!willReview && !suppression) warnings.push('Review ask is OFF');
+  if (willInvoice && choice.sendSms && !payerBanner && choice.includePayLink === false) warnings.push('Pay link is OFF');
+  return warnings;
+}
+
+function hasCustomReviewFooterNote(willReview, composer = {}) {
+  if (!willReview) return false;
+  if (String(composer.reviewCustomNote || '').trim()) return true;
+  if (String(composer.reviewDelayDays ?? '').trim() !== '') return true;
+  return Boolean(composer.reviewChannel) || String(composer.reviewFollowupCount ?? '').trim() !== '';
+}
+
+function footerNotesOf({ choice = {}, willReview, composer = {}, spotFlagEnabled }) {
+  const notes = [];
+  const flagKey = spotFlagEnabled ? choice.spotFlag?.serviceKey : '';
+  if (flagKey) notes.push(`Estimate: ${SPOT_FLAG_LABEL_BY_KEY[flagKey] || flagKey}`);
+  const fuCount = Array.isArray(composer.followups) ? composer.followups.length : 0;
+  if (fuCount > 0) notes.push(`${fuCount} follow-up ${fuCount === 1 ? 'text' : 'texts'} queued`);
+  if (hasCustomReviewFooterNote(willReview, composer)) notes.push('Custom review text');
+  return notes;
+}
+
+export function wrapUpFooterStatus(wrapUp) {
+  if (!wrapUp?.enabled || !wrapUp.view) return { warnings: [], notes: [] };
+  return {
+    warnings: footerWarningsOf(wrapUp.view),
+    notes: footerNotesOf(wrapUp.view),
+  };
 }

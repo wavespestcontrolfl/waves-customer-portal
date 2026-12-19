@@ -2,12 +2,10 @@
 //
 // Shared Phase 1A speed primitives for tech closeout sheets:
 // - StopClockBadge: live elapsed minutes vs. service standard (25m / 20m)
-// - CollapsibleWrapUp: fold wrap-up options to 1 tidy line
+// - CollapsibleWrapUp: always-open Send an estimate + consolidated Wrap-up
 // - UndoSendCountdownBar & StagedSheetBody: 60s server-held Undo Send + Tech #2 preview guard
 import React, { useEffect, useRef, useState } from 'react';
-import { formatETDateOnly } from '../../lib/timezone';
 import { getAdminUser } from '../../lib/adminAuth';
-import { wrapUpComposerSummary, wrapUpExpandLabel } from '../../lib/visit-followup-composer';
 import { computeSecondsLeft } from '../../hooks/useUndoSendStage';
 import FastCompleteWrapUp from './FastCompleteWrapUp';
 import SendEstimateBar from './SendEstimateBar';
@@ -350,53 +348,14 @@ export function VisitContextStrips({ enabled, ctx, suppressCustomerRequest = fal
   );
 }
 
-const wrapUpToggleText = (composerMeta, hideComposer) => (hideComposer ? 'Edit wrap-up' : wrapUpExpandLabel(composerMeta));
-
-export function CollapsibleWrapUp({ wrapUp, enabled = true, hideComposer }) {
-  const [open, setOpen] = useState(() => Boolean(wrapUp?.view?.payerBanner || wrapUp?.view?.notice));
-  const alertOpen = Boolean(wrapUp?.view?.payerBanner || wrapUp?.view?.notice);
-  useEffect(() => {
-    if (alertOpen) setOpen(true);
-  }, [alertOpen]);
+// Always-open Wrap-up (owner 2026-12-19): Send an estimate sits directly above
+// consolidated Wrap-up with zero reveal-only collapse clicks.
+export function CollapsibleWrapUp({ wrapUp, hideComposer }) {
   if (!wrapUp?.enabled) return null;
-  if (!enabled) return <FastCompleteWrapUp wrapUp={wrapUp} hideComposer={hideComposer} />;
-  const { choice, nextVisit, willReview, composerMeta } = wrapUp.view;
-  const nextDate = nextVisit?.date ? formatETDateOnly(nextVisit.date, { month: 'short', day: 'numeric' }) : '';
-  const summary = [
-    choice.sendSms ? 'SMS ON' : 'SMS OFF',
-    willReview ? 'Review ON' : 'Review OFF',
-    ...wrapUpComposerSummary(wrapUp.view),
-    nextDate ? `Next: ${nextDate}` : '',
-  ].filter(Boolean).join(' · ');
-
-  if (open) {
-    return (
-      <>
-        <SendEstimateBar wrapUp={wrapUp} />
-        <div className="tech-speed-wrapup-open">
-          <div className="tech-visit-section-head">
-            <span className="tech-visit-muted">Wrap-up options</span>
-            <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded="true" onClick={() => setOpen(false)}>
-              Hide wrap-up
-            </Button>
-          </div>
-          <FastCompleteWrapUp wrapUp={wrapUp} hideComposer={hideComposer} />
-        </div>
-      </>
-    );
-  }
   return (
     <>
       <SendEstimateBar wrapUp={wrapUp} />
-      <section className="tech-speed-bar" aria-label="Wrap-up summary">
-        <div className="tech-speed-bar-text">
-          <strong className="tech-speed-bar-title">Wrap-up</strong>
-          <span className="tech-visit-muted">{summary}</span>
-        </div>
-        <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded="false" onClick={() => setOpen(true)}>
-          {wrapUpToggleText(composerMeta, hideComposer)}
-        </Button>
-      </section>
+      <FastCompleteWrapUp wrapUp={wrapUp} hideComposer={hideComposer} />
     </>
   );
 }

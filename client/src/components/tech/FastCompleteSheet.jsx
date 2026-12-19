@@ -93,7 +93,7 @@ import { pestSweepActions, pestSweepCompletionFields } from '../../lib/pest-swee
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
-import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
+import FastCompleteWrapUp, { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import {
   ClockHeader, CollapsibleWrapUp, DrivewayProgressStrip, OvernightTimerChips, PreviewGuardNotice, StagedSheetBody, VisitContextStrips,
   canAdjustTimeOnSite, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf,
@@ -1119,7 +1119,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
           </div>
           {tipsAvailable && (
             <TipSection
-              library={tips} tipId={form.tipId} customTip={form.customTip} locked={formLocked} quiet allowCustom={false} quickPick
+              library={tips} tipId={form.tipId} customTip={form.customTip} locked={formLocked} quiet
               onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
               onCustom={setCustomTip} mic={{ serviceId, onPendingChange: dictating.tip }}
             />
@@ -1132,7 +1132,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
-        warn={!!stockRow}
+        warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
         label="Complete re-service"
         onSubmit={submit}
         coverProps={picker.coverProps}
@@ -2577,7 +2577,7 @@ function ReportStep({
   const [editing, setEditing] = useState(false);
   const showDraft = draft && !writing;
   let footer = (
-    <CompleteFooter submission={wrapUp.lock(submission)} missingReason={completeMissing.reason} warn={!!completeMissing.stockRow} label="Complete & send" onSubmit={onSubmit}>
+    <CompleteFooter submission={wrapUp.lock(submission)} missingReason={completeMissing.reason} warn={!!completeMissing.stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />} label="Complete & send" onSubmit={onSubmit}>
       {stockButton}
       <TraceFooterButtons
         locked={locked}
@@ -2691,8 +2691,6 @@ function VisitTipAndBlogSection({ tips, blog, form, setCustomTip, tipBlog, locke
           customTip={form.customTip}
           locked={locked}
           quiet
-          allowCustom={false}
-          quickPick
           onPick={tipBlog.pickTip}
           onCustom={setCustomTip}
           mic={mic}
@@ -2825,7 +2823,7 @@ function VisitStep({
           <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} />
         </fieldset>
       </div>
-      <StepFooter reason={footer.reason} error={footer.error} warn={warn} label={footer.label} busy={footer.busy} disabled={footer.busy} secondaryAction={footer.secondaryAction} onAction={footer.onAction} coverProps={picker.coverProps}>
+      <StepFooter reason={footer.reason} error={footer.error} warn={warn} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />} label={footer.label} busy={footer.busy} disabled={footer.busy} secondaryAction={footer.secondaryAction} onAction={footer.onAction} coverProps={picker.coverProps}>
         {stockButton}
       </StepFooter>
       {picker.sheet}
