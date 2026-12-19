@@ -12,6 +12,7 @@ const logger = require('./logger');
 const { scrubPansDetailed } = require('../utils/pan-scrub');
 const modelsConfig = require('../config/models');
 const { normalizeSmsPunctuation, validateProtectedFacts } = require('../utils/dictation-format');
+const { editDistance } = require('../utils/dictation-suggestions');
 const { recordDictationFailure, recordDictationSuccess } = require('./dictation-health');
 
 const OPENAI_RESPONSES_API = 'https://api.openai.com/v1/responses';
@@ -115,17 +116,27 @@ function acceptCleanupCandidate(data, raw, channel) {
   return { text: scrubbed, cleaned: scrubbed !== raw };
 }
 
-function hasVerifiedContextNames(context) {
-  return (Array.isArray(context?.customerNames) && context.customerNames.some((n) => String(n || '').trim()))
-    || (Array.isArray(context?.staffNames) && context.staffNames.some((n) => String(n || '').trim()));
+function hasActiveCustomerOrMisheardStaffName(raw, context) {
+  if (Array.isArray(context?.customerNames) && context.customerNames.some((n) => String(n || '').trim())) return true;
+  const staff = Array.isArray(context?.staffNames) ? context.staffNames : [];
+  if (!staff.length) return false;
+  const known = new Set(staff.flatMap((n) => String(n || '').toLowerCase().match(/[a-z]{2,}/g) || []));
+  for (const match of String(raw || '').matchAll(/\b([A-Za-z]{3,})\b/g)) {
+    const word = match[1].toLowerCase();
+    if (known.has(word)) continue;
+    for (const name of known) {
+      if (name.length >= 3 && Math.abs(word.length - name.length) <= 2 && editDistance(word, name) <= 2) return true;
+    }
+  }
+  return false;
 }
 
-/** Skips slow LLM cleanup on short (<=5 words) clean clips with no fillers, self-corrections, or verified context names. */
+/** Skips slow LLM cleanup on short (<=5 words) clean clips with no fillers, corrections, customer context, or misheard staff names. */
 function shouldSkipShortCleanup(raw, context = null) {
   const words = String(raw || '').trim().split(/\s+/).filter(Boolean);
   if (words.length === 0 || words.length > SHORT_CLEAN_MAX_WORDS) return false;
   if (FILLER_OR_CORRECTION_RE.test(raw)) return false;
-  if (hasVerifiedContextNames(context)) return false;
+  if (hasActiveCustomerOrMisheardStaffName(raw, context)) return false;
   return true;
 }
 

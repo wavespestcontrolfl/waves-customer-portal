@@ -129,6 +129,8 @@ describe('dictation-cleanup', () => {
   test('skips LLM cleanup for clean <=5-word clips without verified context names while keeping fillers, corrections, and named contexts', async () => {
     const fetchImpl = jest.fn();
     expect(shouldSkipShortCleanup('On my way now.')).toBe(true);
+    expect(shouldSkipShortCleanup('On my way now.', { staffNames: ['Adam Benetti', 'Matt Sample'] })).toBe(true);
+    expect(shouldSkipShortCleanup('Mat will arrive soon.', { staffNames: ['Adam Benetti', 'Matt Sample'] })).toBe(false);
     expect(shouldSkipShortCleanup('Gate code is 4829#.')).toBe(true);
     expect(shouldSkipShortCleanup('Um on my way now')).toBe(false);
     expect(shouldSkipShortCleanup('Tuesday, no wait Wednesday')).toBe(false);
