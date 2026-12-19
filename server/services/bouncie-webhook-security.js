@@ -54,6 +54,7 @@ function inspectBouncieWebhook(req, env = process.env) {
     return {
       accepted: mode !== 'enforce',
       matched: false,
+      verifiedEnforced: false,
       mode,
       from: null,
       reason: 'no-secret-configured',
@@ -73,6 +74,7 @@ function inspectBouncieWebhook(req, env = process.env) {
     return {
       accepted: true,
       matched: true,
+      verifiedEnforced: mode === 'enforce',
       mode,
       from: match[0],
       reason: null,
@@ -81,6 +83,7 @@ function inspectBouncieWebhook(req, env = process.env) {
   return {
     accepted: mode !== 'enforce',
     matched: false,
+    verifiedEnforced: false,
     mode,
     from: null,
     reason: 'mismatch',
