@@ -772,12 +772,12 @@ function assertConfirmedRender(templateKey, body, renderedBody) {
   }
 }
 
-// A new warranty is a draft with no signing link: nothing has gone to the
-// owner yet. Document Requests (email, text or copy link) mints the link and
-// stamps it sent when it really goes out. Every other template keeps its
-// created-and-shared row.
-function issueDeliveryState(templateKey, token, expiresAt, now = new Date()) {
-  if (templateKey === NEW_CONSTRUCTION_WARRANTY_KEY) {
+// A new warranty (or any explicit draftOnly issue from the Send workflow) is a
+// draft with no signing link: nothing has gone to the owner yet. Delivery
+// (email, SMS, or copy link) mints the link and stamps it sent when it really
+// goes out. Other legacy callers keep their created-and-shared row.
+function issueDeliveryState(templateKey, token, expiresAt, now = new Date(), { draftOnly = false } = {}) {
+  if (templateKey === NEW_CONSTRUCTION_WARRANTY_KEY || draftOnly === true) {
     return { fields: { status: 'draft', share_token_hash: null, share_token_expires_at: null, shared_at: null }, linkCreated: false, signingUrl: null };
   }
   return {

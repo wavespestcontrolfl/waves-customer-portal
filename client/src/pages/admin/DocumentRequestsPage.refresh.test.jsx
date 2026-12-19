@@ -101,3 +101,20 @@ it("offers an in-page retry after a list refresh fails", async () => {
   await screen.findByText("No document requests match this view.");
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
+
+it("omits the 5 KPI stat cards and never fetches /admin/contracts/requests/stats", async () => {
+  adminFetch.mockImplementation((path) => {
+    if (path.startsWith("/admin/contracts/requests?")) {
+      return Promise.resolve(response({ requests: [request("r1", "Bora-Care Wood Treatment Agreement")] }));
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+
+  mount();
+  await screen.findByText("Bora-Care Wood Treatment Agreement");
+  expect(screen.queryByText("Viewed unsigned")).not.toBeInTheDocument();
+  expect(screen.queryByText("Expiring soon")).not.toBeInTheDocument();
+  expect(screen.queryByText("Failed delivery")).not.toBeInTheDocument();
+  expect(screen.queryByText("Signed this week")).not.toBeInTheDocument();
+  expect(adminFetch.mock.calls.some(([p]) => p.includes("/requests/stats"))).toBe(false);
+});

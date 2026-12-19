@@ -13,6 +13,9 @@
   "upstreamBaselineCommit": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
   "splitBaselineCommit": "4322d6203563083feac3d4980bddba313f6c38de",
   "actions": [
+    {"id":"bf905e927ce2ab9822b63b66","module":"ContractSendPanel.jsx","ui":{"file":"client/src/pages/admin/ContractSendPanel.jsx","line":431,"handler":"createContractDraft"},"operation":{"method":"POST","endpoint":"/admin/document-templates/:param/contracts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"fS88eQEUxEJRfHevJWafsPx4onpm-AHMSSv4WUqvbcw","evidence":["client/src/pages/admin/DocumentTemplatesPage.link-freshness.test.jsx","client/src/pages/admin/DocumentTemplatesPage.issue-bulk.test.jsx","server/tests/admin-contracts-direct-send.test.js"],"exception":{"review":"Contracts mobile send-first overhaul PR 1 (owner 2026-12-19, $0/mo): source review, fail-first server guard proof, Vitest RTL tests, and Playwright 390px/1440px visual check.","reason":"Direct admin contract send workflow (customer lookup, draft-only contract create, and single-token Email/SMS/Both send); outbound customer messaging deliberately excluded from Intelligence Bar chat actions."}},
+    {"id":"d4fce113e836b8b43acf0b14","module":"ContractSendPanel.jsx","ui":{"file":"client/src/pages/admin/ContractSendPanel.jsx","line":87,"handler":"useCustomerSearch"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"J4x2OZSJjdJjUvsRV4QC9DTrme5KrGDJ8tVE5yKBu9o","evidence":["client/src/pages/admin/DocumentTemplatesPage.link-freshness.test.jsx","client/src/pages/admin/DocumentTemplatesPage.issue-bulk.test.jsx","server/tests/admin-contracts-direct-send.test.js"],"exception":{"review":"Contracts mobile redesign and direct Email/SMS/Both send PR (Fable 5.2 + Astra 6.3 advised); server/tests/admin-contracts-direct-send.test.js and client/src/pages/admin/DocumentTemplatesPage.*.test.jsx cover these actions.","reason":"Admin Contracts screen manual send/template actions; covered by dedicated admin routes and tests rather than Intelligence Bar write tools."}},
+    {"id":"d8601aa1cf660560e6b380ef","module":"ContractSendPanel.jsx","ui":{"file":"client/src/pages/admin/ContractSendPanel.jsx","line":474,"handler":"handleSend"},"operation":{"method":"POST","endpoint":"/admin/contracts/:param/send","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"sJkRrMGGg3n0TKXDYEUPSQHLs8Uvvbwrc8lnVR9YMV8","evidence":["client/src/pages/admin/DocumentTemplatesPage.link-freshness.test.jsx","client/src/pages/admin/DocumentTemplatesPage.issue-bulk.test.jsx","server/tests/admin-contracts-direct-send.test.js"],"exception":{"review":"Contracts mobile redesign and direct Email/SMS/Both send PR (Fable 5.2 + Astra 6.3 advised); server/tests/admin-contracts-direct-send.test.js and client/src/pages/admin/DocumentTemplatesPage.*.test.jsx cover these actions.","reason":"Admin Contracts screen manual send/template actions; covered by dedicated admin routes and tests rather than Intelligence Bar write tools."}},
     {"id":"783eeef42821f8e5d5ca8fff","module":"TruckCardsSection.jsx","ui":{"file":"client/src/pages/admin/TruckCardsSection.jsx","line":377,"handler":"load"},"operation":{"method":"GET","endpoint":"/admin/protocols/truck-cards","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"wYr2M-KTusKRY4W1yr3SDdJmMqEfPyINBDlyjGS1uHU","evidence":["server/tests/truck-cards-data.test.js","client/src/pages/admin/TruckCardsSection.test.jsx"],"exception":{"review":"Live printable Truck Cards tab (owner 2026-12-19 \"ok dop your picks\", $0/mo): source review, server Jest (#9739) and client Vitest suites, and Playwright 1440px/390px + PDF print check.","reason":"Read-only printable truck-card reference GET (/admin/protocols/truck-cards, requireTechOrAdmin); zero mutations, zero pricing/cost data, and no new Intelligence Bar action."}},
     {"id":"59c71b2d526cda8f5c7601e0","module":"shared admin","ui":{"file":"client/src/components/tech/GateNavigationPanel.jsx","line":176,"handler":"finish"},"operation":{"method":"POST","endpoint":"/admin/community-gates/visits/:param/track","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"f1nLNl0-yOLO-FfvtMHLGofq_Spk9DjBnJErJu5nKAM","evidence":["client/src/components/tech/GateNavigationPanel.test.jsx","client/src/lib/directionsHref.test.js"],"exception":{"review":"Field gate-first navigation, offline inside track, and parked gate report UI (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Technician field-only parked gate issue report and opt-in active-visit inside-path track upload over /admin/community-gates/visits/:visitId/(report|track); no Intelligence Bar chat parity claim."}},
     {"id":"d1ffd4c64743c8dce598317a","module":"shared admin","ui":{"file":"client/src/components/tech/GateNavigationPanel.jsx","line":93,"handler":"submit"},"operation":{"method":"POST","endpoint":"/admin/community-gates/visits/:param/report","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"jxlI8FKq3vaAJs_2cPow3IDTZyFf86b0GnkLYPCv0uM","evidence":["client/src/components/tech/GateNavigationPanel.test.jsx","client/src/lib/directionsHref.test.js"],"exception":{"review":"Field gate-first navigation, offline inside track, and parked gate report UI (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Technician field-only parked gate issue report and opt-in active-visit inside-path track upload over /admin/community-gates/visits/:visitId/(report|track); no Intelligence Bar chat parity claim."}},
@@ -1248,7 +1251,7 @@
       "module": "DocumentTemplatesPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/DocumentTemplatesPage.jsx",
-        "line": 654,
+        "line": 444,
         "handler": "runBulkPreview"
       },
       "operation": {
@@ -1259,8 +1262,8 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "a0-N8aIFNI6DeovX183i2DhmGz5Fd8__uTORtGINtBU",
       "exception": {
-        "review": "Contracts audit fixes 2026-10-30 (branch fix/contracts-audit-templates-20261030); DocumentTemplatesPage.issue-bulk tests",
-        "reason": "Read-only audience count: same route and fields; the call now posts a payload captured once with the template key, so a response that lands after an input or template change is dropped and Send batch can send exactly what was reviewed. No write; no Intelligence Bar parity is claimed."
+        "review": "Contracts mobile redesign and direct Email/SMS/Both send PR (Fable 5.2 + Astra 6.3 advised); server/tests/admin-contracts-direct-send.test.js and client/src/pages/admin/DocumentTemplatesPage.*.test.jsx cover these actions.",
+        "reason": "Admin Contracts screen manual send/template actions; covered by dedicated admin routes and tests rather than Intelligence Bar write tools."
       }
     },
     {
@@ -5304,7 +5307,7 @@
       "module": "DocumentTemplatesPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/DocumentTemplatesPage.jsx",
-        "line": 649,
+        "line": 400,
         "handler": "runPreview"
       },
       "operation": {
@@ -5315,8 +5318,8 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "sI1vWX-dfjWtvorWiI58t2agXw7Vgwo1HdJ63LWGfmU",
       "exception": {
-        "review": "Contracts audit fixes 2026-10-30 (branch fix/contracts-audit-templates-20261030) + big-job treatment outlines 2026-12-02 (PR #9106); DocumentTemplatesPage.issue-bulk + DocumentTemplatesPage.outline-category + admin-document-templates-preview-draft tests",
-        "reason": "Read-only render: the request now carries the editor draft (title, body, and signerDisclosure) so Preview renders and validates the text being edited, unsaved edits included. The route writes nothing. No Intelligence Bar parity is claimed."
+        "review": "Contracts mobile redesign and direct Email/SMS/Both send PR (Fable 5.2 + Astra 6.3 advised); server/tests/admin-contracts-direct-send.test.js and client/src/pages/admin/DocumentTemplatesPage.*.test.jsx cover these actions.",
+        "reason": "Admin Contracts screen manual send/template actions; covered by dedicated admin routes and tests rather than Intelligence Bar write tools."
       }
     },
     {
@@ -5671,7 +5674,7 @@
       "module": "DocumentTemplatesPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/DocumentTemplatesPage.jsx",
-        "line": 281,
+        "line": 192,
         "handler": "DocumentTemplatesPage"
       },
       "operation": {
@@ -5680,7 +5683,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "7AeCXayCEgxf100BJUBiXBlbIaGW_bl9lJIEhXuG8MY",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "AXUXmdfVaDRT0oYceJmivU5kIpPl0qhqZQWTbGI_mHg",
+      "exception": {
+        "review": "Contracts mobile redesign and direct Email/SMS/Both send PR (Fable 5.2 + Astra 6.3 advised); server/tests/admin-contracts-direct-send.test.js and client/src/pages/admin/DocumentTemplatesPage.*.test.jsx cover these actions.",
+        "reason": "Admin Contracts screen manual send/template actions; covered by dedicated admin routes and tests rather than Intelligence Bar write tools."
+      }
     },
     {
       "id": "20feb152d747792926f431d9",
@@ -10019,7 +10027,7 @@
       "module": "DocumentTemplatesPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/DocumentTemplatesPage.jsx",
-        "line": 693,
+        "line": 472,
         "handler": "sendBulkGuide"
       },
       "operation": {
@@ -10028,10 +10036,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "a1PLisD25QZq0B8pyolXA6cgrFqbntsKhV51USZxOAQ",
+      "reviewedFingerprint": "ndaU3g9qPV39PqBH8wxk-KadqS8GsHrNvczR2zZPfok",
       "exception": {
-        "review": "Contracts audit fixes 2026-10-30 (branch fix/contracts-audit-templates-20261030); DocumentTemplatesPage.issue-bulk + document-template-bulk-send-reviewed-count tests",
-        "reason": "Staff-confirmed bulk guide send: the call now posts the exact payload staff previewed plus expectedSendable (the confirmed count); the server recounts and refuses a different count before any document or text. The send stays a UI-confirmed staff action behind the Send batch dialog; no Intelligence Bar parity is claimed."
+        "review": "Contracts mobile redesign and direct Email/SMS/Both send PR (Fable 5.2 + Astra 6.3 advised); server/tests/admin-contracts-direct-send.test.js and client/src/pages/admin/DocumentTemplatesPage.*.test.jsx cover these actions.",
+        "reason": "Admin Contracts screen manual send/template actions; covered by dedicated admin routes and tests rather than Intelligence Bar write tools."
       }
     },
     {
@@ -31780,7 +31788,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/tech/FastCompleteLawnSheet.jsx",
-        "line": 557,
+        "line": 549,
         "handler": "CustomerContact"
       },
       "operation": {
@@ -34430,7 +34438,7 @@
       "module": "DocumentTemplatesPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/DocumentTemplatesPage.jsx",
-        "line": 457,
+        "line": 374,
         "handler": "saveVersion"
       },
       "operation": {
@@ -34439,7 +34447,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "8JxNm7wUKsJrck59yZ3uhI5D2HV7jZL_Bc0OjiE85pE",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "bQYOS3xBftz-PIXrQK2Zw0668eEvbWtK4ZgBiZ7fiZ0",
+      "exception": {
+        "review": "Contracts mobile redesign and direct Email/SMS/Both send PR (Fable 5.2 + Astra 6.3 advised); server/tests/admin-contracts-direct-send.test.js and client/src/pages/admin/DocumentTemplatesPage.*.test.jsx cover these actions.",
+        "reason": "Admin Contracts screen manual send/template actions; covered by dedicated admin routes and tests rather than Intelligence Bar write tools."
+      }
     },
     {
       "id": "cc04122e373552fbd203f77e",
@@ -42546,7 +42559,7 @@
       "module": "DocumentRequestsPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/DocumentRequestsPage.jsx",
-        "line": 365,
+        "line": 550,
         "handler": "DocumentRequestsPage"
       },
       "operation": {

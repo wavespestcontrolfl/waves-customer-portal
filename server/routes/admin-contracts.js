@@ -7,6 +7,7 @@ const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { logAutopay } = require('../services/autopay-log');
 const {
   deliverDocumentRequest,
+  deliverDocumentRequestChannels,
   documentRequestStats,
   listDocumentRequests,
 } = require('../services/document-contract-delivery');
@@ -153,6 +154,67 @@ router.get('/:id/events', async (req, res, next) => {
       events: serializedEvents,
     });
   } catch (err) { next(err); }
+});
+
+function parseRequestedChannels(rawChannels) {
+  if (!Array.isArray(rawChannels) || rawChannels.length === 0) return null;
+  const allowed = new Set(['email', 'sms']);
+  const seen = new Set();
+  const normalized = [];
+  for (const raw of rawChannels) {
+    if (typeof raw !== 'string') return null;
+    const channel = raw.trim().toLowerCase();
+    if (!allowed.has(channel)) return null;
+    if (!seen.has(channel)) {
+      seen.add(channel);
+      normalized.push(channel);
+    }
+  }
+  return normalized.length ? normalized : null;
+}
+
+function stripSigningUrl(contract) {
+  if (!contract || typeof contract !== 'object') return contract;
+  const { signingUrl: _signingUrl, signing_url: _signing_url, ...rest } = contract;
+  return rest;
+}
+
+function formatDeliveryFailureError(deliveries = []) {
+  const reasons = deliveries
+    .filter((item) => item && !item.ok)
+    .map((item) => {
+      const label = item.channel === 'sms' ? 'SMS' : 'Email';
+      return `${label}: ${item.error || 'Delivery failed'}`;
+    });
+  return reasons.join(' · ') || 'Could not send document.';
+}
+
+router.post('/:id/send', async (req, res, next) => {
+  try {
+    const channels = parseRequestedChannels(req.body?.channels);
+    if (!channels) {
+      return res.status(400).json({
+        error: 'Select email, sms, or both.',
+        code: 'INVALID_CHANNEL',
+      });
+    }
+    const result = await deliverDocumentRequestChannels(req.params.id, req, {
+      channels,
+      action: 'send',
+      disallowExpired: true,
+    });
+    const deliveries = result.deliveries || [];
+    const payload = {
+      ok: result.ok,
+      contract: stripSigningUrl(result.contract),
+      deliveries,
+    };
+    if (!result.ok) payload.error = formatDeliveryFailureError(deliveries);
+    res.status(result.ok ? 200 : 422).json(payload);
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message, code: err.code });
+    next(err);
+  }
 });
 
 router.post('/:id/send-email', async (req, res, next) => {
