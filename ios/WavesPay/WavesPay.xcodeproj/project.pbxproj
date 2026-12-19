@@ -37,6 +37,7 @@
 		D9FB03251C3C9A3B41F3A971 /* SaveCardFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 351DD25470E3B279414584FC /* SaveCardFlow.swift */; };
 		E2992EBB19D438A7542DC24F /* GlassesOfflineQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4211B083E95CD07C3A8F740 /* GlassesOfflineQueue.swift */; };
 		E3D72235F0CE1767D22C1AA5 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78F12D9BA969C35A97B98616 /* Keychain.swift */; };
+		E4EC370FA1A3C185BCB0C98D /* WavesVoiceIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B4218DFB0CB664FF7FF54B0 /* WavesVoiceIntents.swift */; };
 		E9F638CD374B27B61851FC98 /* waves-voicemail.caf in Resources */ = {isa = PBXBuildFile; fileRef = 872CCDC578BFECDEE172FC4C /* waves-voicemail.caf */; };
 		F8EAA6884B0B6828AE6CF933 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5B9CD87D59328DCBC2F6C369 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
@@ -61,6 +62,7 @@
 		426214503520A893CF644F6B /* HandoffLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandoffLock.swift; sourceTree = "<group>"; };
 		5017D1CBE70714BB97CF75C1 /* waves-text.caf */ = {isa = PBXFileReference; path = "waves-text.caf"; sourceTree = "<group>"; };
 		5879EC992F1DFD981D2C3E75 /* Brand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Brand.swift; sourceTree = "<group>"; };
+		5B4218DFB0CB664FF7FF54B0 /* WavesVoiceIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WavesVoiceIntents.swift; sourceTree = "<group>"; };
 		5B9CD87D59328DCBC2F6C369 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		6A5B06358BAF167AC076EBFA /* GlassesBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassesBridge.swift; sourceTree = "<group>"; };
 		78F12D9BA969C35A97B98616 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
@@ -128,6 +130,7 @@
 				B697676CF8667C3A3F9C626B /* StaffAlerts.swift */,
 				F257791252A99A45F5501281 /* TerminalManager.swift */,
 				CAA9FEDF1B265FBD0000DBBE /* WavesPayApp.swift */,
+				5B4218DFB0CB664FF7FF54B0 /* WavesVoiceIntents.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -303,6 +306,7 @@
 				D99E615FC3F554C7F4A69C6B /* StaffAlerts.swift in Sources */,
 				AC3A5837C1092E9D149FB407 /* TerminalManager.swift in Sources */,
 				0F177742641723078AB6BCA4 /* WavesPayApp.swift in Sources */,
+				E4EC370FA1A3C185BCB0C98D /* WavesVoiceIntents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

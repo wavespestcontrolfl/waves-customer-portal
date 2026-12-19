@@ -25,6 +25,7 @@ final class NativeBridge {
         "glassesCapturePhoto", "glassesStartClip", "glassesStopClip",
         "glassesStartVoice", "glassesStopVoice", "glassesMockPair",
         "glassesSetInCase", "glassesSetActiveStop", "glassesClearLastSeen",
+        "glassesConsumeVoiceCommand",
         "glassesQueueList", "glassesQueueRead", "glassesQueueMarkStatus", "glassesQueueDelete",
     ]
     static let capabilities = ["handoffOpen"]
@@ -57,6 +58,9 @@ final class NativeBridge {
     func attachPortalPage(_ page: WKWebView) {
         portalPage = page
         glasses.resumePassiveListenersIfConnected()
+        if !lock.isActive, let cmd = glasses.consumePendingVoiceCommand() {
+            Self.dispatch(Self.glassesEvent, ["event": "voiceCommand", "command": cmd, "source": "siriIntent"], requestId: nil, to: page)
+        }
     }
 
     func signOut() {
@@ -104,8 +108,15 @@ final class NativeBridge {
                 catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
             }
         case "glassesSpeak":
-            let ok = glasses.speak((body["text"] as? String) ?? "")
-            reply(["status": ok ? "ok" : "failed", "action": type])
+            let privateOnly = (body["privateOnly"] as? Bool) ?? true
+            let ok = glasses.speak((body["text"] as? String) ?? "", privateOnly: privateOnly)
+            var d: [String: Any] = ["status": ok ? "ok" : "failed", "action": type]
+            if !ok, let reason = glasses.lastSpeechBlockReason { d["message"] = reason }
+            reply(d)
+        case "glassesConsumeVoiceCommand":
+            var d: [String: Any] = ["status": "ok", "action": type]
+            if let cmd = glasses.consumePendingVoiceCommand() { d["command"] = cmd }
+            reply(d)
         case "glassesStopSpeaking":
             glasses.stopSpeaking(); reply(["status": "ok", "action": type])
         case "glassesCapturePhoto":

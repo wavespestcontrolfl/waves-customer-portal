@@ -23,12 +23,62 @@ final class WavesPayGlassesTests: XCTestCase {
     func testDrivingLockAndDurationClamps() {
         XCTAssertFalse(GlassesGuardrails.isVisualLocked(speedMps: 0))
         XCTAssertFalse(GlassesGuardrails.isVisualLocked(speedMps: 2.0))
+        XCTAssertTrue(GlassesGuardrails.isVisualLocked(speedMps: -1.0), "Invalid negative GPS speed must fail closed.")
+        XCTAssertTrue(GlassesGuardrails.isVisualLocked(speedMps: .nan), "NaN GPS speed must fail closed.")
         XCTAssertTrue(GlassesGuardrails.isVisualLocked(speedMps: 5.0))
+
+        let now = Date(timeIntervalSince1970: 1_798_050_000)
+        XCTAssertTrue(GlassesGuardrails.isVisualLocked(speedMps: nil, lastUpdatedAt: nil, now: now))
+        XCTAssertFalse(GlassesGuardrails.isVisualLocked(speedMps: 0.4, lastUpdatedAt: now.addingTimeInterval(-10), now: now))
+        XCTAssertTrue(GlassesGuardrails.isVisualLocked(speedMps: 0.4, lastUpdatedAt: now.addingTimeInterval(-60), now: now), "Stale stationary reading >45s must fail closed.")
+
+        // Moving / parked audio split (FL §316.304): silence while driving and right after GPS drop while moving.
+        XCTAssertTrue(GlassesGuardrails.isMovingForAudio(speedMps: 8.0, lastUpdatedAt: now, lastMovingAt: now, now: now))
+        XCTAssertTrue(GlassesGuardrails.isMovingForAudio(speedMps: nil, lastUpdatedAt: nil, lastMovingAt: now.addingTimeInterval(-20), now: now))
+        XCTAssertFalse(GlassesGuardrails.isMovingForAudio(speedMps: 0.0, lastUpdatedAt: now, lastMovingAt: now.addingTimeInterval(-20), now: now))
+        XCTAssertFalse(GlassesGuardrails.isMovingForAudio(speedMps: nil, lastUpdatedAt: nil, lastMovingAt: nil, now: now))
+
         XCTAssertEqual(GlassesGuardrails.clampedVoiceSeconds(120), 45)
         XCTAssertEqual(GlassesGuardrails.clampedVoiceSeconds(-3), 0)
         XCTAssertEqual(GlassesGuardrails.clampedClipSeconds(nil), 15)
         XCTAssertEqual(GlassesGuardrails.clampedClipSeconds(120), 120)
         XCTAssertEqual(GlassesGuardrails.clampedClipSeconds(999), 180)
+    }
+
+    func testAudioRouteGuardBlocksCarPlayAndEnforcesCommandAllowlist() {
+        let carDecision = GlassesAudioRouteGuard.evaluatePrivateSpeechRoute(
+            outputPorts: [.carAudio], glassesConnected: false, privateOnly: true
+        )
+        XCTAssertFalse(carDecision.allowed)
+        XCTAssertTrue(carDecision.reason?.contains("CarPlay") == true)
+
+        let speakerWhenGlassesOn = GlassesAudioRouteGuard.evaluatePrivateSpeechRoute(
+            outputPorts: [.builtInSpeaker], glassesConnected: true, privateOnly: true
+        )
+        XCTAssertFalse(speakerWhenGlassesOn.allowed)
+
+        let hfpOk = GlassesAudioRouteGuard.evaluatePrivateSpeechRoute(
+            outputPorts: [.bluetoothHFP], glassesConnected: true, privateOnly: true
+        )
+        XCTAssertTrue(hfpOk.allowed)
+        XCTAssertTrue(GlassesAudioRouteGuard.isUnexpectedVoiceRouteChange(.oldDeviceUnavailable))
+        XCTAssertTrue(GlassesAudioRouteGuard.isUnexpectedVoiceRouteChange(.newDeviceAvailable))
+        XCTAssertFalse(GlassesAudioRouteGuard.isUnexpectedVoiceRouteChange(.categoryChange))
+
+        // Tier 1 voice commands: allow the 5 approved commands, hard-refuse En Route, SMS, and dropped gate_code.
+        for ok in ["close_stop", "what_remains", "what_did_we_promise", "need_office_help", "next_stop"] {
+            XCTAssertEqual(GlassesGuardrails.sanitizedVoiceCommand(ok), ok)
+        }
+        for blocked in ["en_route", "send_sms", "gate_code", "complete_and_send", ""] {
+            XCTAssertNil(GlassesGuardrails.sanitizedVoiceCommand(blocked))
+        }
+
+        let bridge = GlassesBridge()
+        XCTAssertTrue(bridge.queueVoiceCommand("what_remains"))
+        XCTAssertEqual(bridge.consumePendingVoiceCommand(), "what_remains")
+        XCTAssertNil(bridge.consumePendingVoiceCommand())
+        XCTAssertFalse(bridge.queueVoiceCommand("en_route"))
+        XCTAssertTrue(NativeBridge.messageTypes.contains("glassesConsumeVoiceCommand"))
     }
 
     func testSilentVideoClipWriterHasZeroAudioTracks() async throws {
@@ -70,8 +120,12 @@ final class WavesPayGlassesTests: XCTestCase {
 
     func testDrivingLockBlocksNewCapturesAndSignOutCleansState() async throws {
         let bridge = GlassesBridge()
+        XCTAssertTrue(bridge.isVisualLocked, "Missing GPS speed must start locked (fail-closed).")
         bridge.applySpeed(8.0)
         XCTAssertTrue(bridge.isVisualLocked)
+        XCTAssertTrue(bridge.isMovingForAudio)
+        XCTAssertFalse(bridge.speak("Should stay silent while driving"), "FL §316.304: glasses must stay silent while moving.")
+        XCTAssertTrue(bridge.lastSpeechBlockReason?.contains("driving") == true)
         do {
             _ = try await bridge.capturePhoto()
             XCTFail("Expected capturePhoto to refuse while driving >5 mph.")
@@ -79,7 +133,13 @@ final class WavesPayGlassesTests: XCTestCase {
             XCTAssertTrue(error.localizedDescription.contains("driving"))
         }
         XCTAssertFalse(bridge.isCameraActive)
+        // Invalid GPS drop right after driving stays locked for both visual capture and audio.
+        bridge.applySpeed(-1.0)
+        XCTAssertTrue(bridge.isVisualLocked)
+        XCTAssertTrue(bridge.isMovingForAudio)
         bridge.applySpeed(0)
+        XCTAssertFalse(bridge.isVisualLocked)
+        XCTAssertFalse(bridge.isMovingForAudio)
         XCTAssertTrue(bridge.speak("Gate code 4829"))
         XCTAssertEqual(bridge.lastSpokenText, "Gate code 4829")
         bridge.signOut()
@@ -88,6 +148,7 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertFalse(bridge.isRecordingVoice)
         XCTAssertFalse(bridge.isTrackingSpeed)
         XCTAssertEqual(bridge.speedMps, 0)
+        XCTAssertTrue(bridge.isVisualLocked)
     }
 
     func testHandoffLockBlocksGlassesSpeechAndBridgePreservesCoreMessages() {
