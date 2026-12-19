@@ -124,7 +124,10 @@ function speakNativeAnswer({ text, token, speechTokenRef, speakingRef, nativeCle
     speakingRef.current = false;
     setSpeaking(false);
   };
-  const timer = setTimeout(done, estimateSpeechMs(text));
+  const timer = setTimeout(() => {
+    stopGlassesSpeech().catch(() => {});
+    done();
+  }, estimateSpeechMs(text));
   const unsub = subscribeGlassesEvents((ev) => {
     if (ev?.event === 'speechFinished') done();
   });
