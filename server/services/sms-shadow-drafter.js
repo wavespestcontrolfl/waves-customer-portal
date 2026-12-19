@@ -31,7 +31,7 @@ const GRATITUDE_CLASSIFY_SOURCES = new Set(['live_webhook', 'mac_late']);
 const { gateEnvValue, multiTechTextTimesLive, smsVoiceProfilePinVersion, smsPromptB1Live } = require('../config/feature-gates');
 const photoFact = require('./sms-photo-fact');
 const { phoneIdentityKey } = require('../utils/phone');
-const { renderCompanyFactsSection, renderSmsBankFactsSection } = require('./sms-company-facts');
+const { renderCompanyFactsSection, renderLivePaymentPolicySection, renderSmsBankFactsSection } = require('./sms-company-facts');
 const labelFactsLib = require('./sms-label-facts');
 const portalCancelFact = require('./sms-portal-cancel-fact');
 const { namedDayMatcherForThread } = require('./sms-open-times-intent');
@@ -275,8 +275,12 @@ const REAL_ANSWERS_VERSION_FAMILY = 'house_voice_v12_real_answers';
 // exception in DRAFT KINDS / B1 / BILLING & MONEY RULES (3 of 4 live unsafe drafts), add ABSTAIN for failed-charge/autopay
 // disputes and ban confirming unstated addresses/account settings as on file. No Company Fact line changed, so
 // COMPANY_FACTS_CURRENT_PROMPT_NUMBER stays 113 and prompt versions move to 117n / 118n (here) and 119n / 120n (B1).
+// 2026-12-19 owner ruling ("ok do your picks", Card #3): add live PAYMENT POLICY section (card surcharge derived from
+// stripe-pricing.CONFIGURED_COST_BPS + saved-card-to-Zelle policy gated on ZELLE_RECIPIENT) and narrow PAYMENT_MONEY_EXTRA_RULES
+// exception for general card-fee / saved-card-Zelle policy replies. Static COMPANY_FACTS is untouched so
+// COMPANY_FACTS_CURRENT_PROMPT_NUMBER stays 113; cumulative fact key moves n -> o and versions move to 121o / 122o / 123o / 124o.
 // sms-sealed-eval.versionSuffixTokens splits /^(\d+)/ off automatically.
-const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}117n`;
+const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}121o`;
 // NEXT OF SERIES (#6172, 2026-10-08): with GATE_SMS_OFFERS_SCHEDULER on, an unnamed
 // scheduling text from a customer whose upcoming visits are ONE recurring series gets
 // OPEN TIMES for the next one, where it used to get none. A behavior change, not a fact
@@ -286,7 +290,7 @@ const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}117n`;
 // stamps REAL_ANSWERS_PROMPT_VERSION. The two differ ONLY by that rule, and the two
 // behaviors never pool in graduation, exam, pathology or judge evidence whichever way the
 // gate moves. A prompt or facts revision moves BOTH numbers.
-const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}118n`;
+const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}122o`;
 // PROMPT B1 (owner 2026-10-24 "go b1" / "yes all", GATE_SMS_PROMPT_B1): the drafter stops stalling (a missed visit and a covered pest
 // re-service text get real times to offer) and stops false promises (no claimed sends, no promised office actions, the follow-up
 // wording promises only a reply, no name greeting mid-thread), and the latest finished visit's customer-safe notes and findings
@@ -294,8 +298,8 @@ const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}118n`;
 // cumulative fact key 'n' (the openings section is optional, like OPEN TIMES, so no new marker). 'house_voice_v12_real_answers120n'
 // is 32 chars, 39 with the six tags b c e l m v (+ separator), 40 with a patch letter — under PROMPT_VERSION_COLUMN_MAX (40), pinned by a test. The
 // effective version follows the gate (realAnswersBaseVersion), so B1 drafts never pool with the earlier cohorts.
-const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}119n`;
-const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}120n`;
+const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}123o`;
+const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}124o`;
 const SHADOW_STATUS = 'shadow';
 
 // ── DRAFT KINDS (owner 2026-11-25) ──
@@ -4804,10 +4808,10 @@ async function fetchVoiceProfileForDrafter({ dbi = db } = {}) {
 }
 
 const PAYMENT_MONEY_EXTRA_RULES = `
-- Payment-method questions ("how do I pay", "can I Zelle you", "do you take a card") are answerable RIGHT NOW — name the methods in the Payment options line (card or bank account through their pay link), and for ANYTHING about Zelle copy the Zelle sentence from "Payment status sentences" word for word; never write a Zelle contact, an amount, or a Zelle answer in your own words. Point them to portal.wavespestcontrol.com (or the pay link already in this thread when BILLING's Recent pay link line confirms a live pay link covering their open balance was delivered within 7 days); NEVER write that a teammate will text a pay link. When money is due, add {"type":"send_payment_link"} so staff handles the link — unless BILLING's Recent pay link line confirms a live pay link covering their open balance was already delivered in this thread, in which case omit {"type":"send_payment_link"}, EXCEPT still add {"type":"send_payment_link"} if the customer asks to send or resend the link, says they cannot find it, or says the link itself will not open.
+- Payment-method questions ("how do I pay", "can I Zelle you", "do you take a card") are answerable RIGHT NOW — name the methods in the Payment options line (card or bank account through their pay link), and for ANYTHING about Zelle copy the Zelle sentence from "Payment status sentences" word for word (narrow exception: ONLY for general card-fee questions or asking how to switch from a saved card to Zelle, copy the matching sentence from PAYMENT POLICY word for word even when Payment options restricts invoice-specific Zelle instructions); never write a Zelle contact, an amount, or a Zelle answer in your own words. Point them to portal.wavespestcontrol.com (or the pay link already in this thread when BILLING's Recent pay link line confirms a live pay link covering their open balance was delivered within 7 days); NEVER write that a teammate will text a pay link. When money is due, add {"type":"send_payment_link"} so staff handles the link — unless BILLING's Recent pay link line confirms a live pay link covering their open balance was already delivered in this thread, in which case omit {"type":"send_payment_link"}, EXCEPT still add {"type":"send_payment_link"} if the customer asks to send or resend the link, says they cannot find it, or says the link itself will not open.
 - For a failed charge, double charge, autopay error, or card/billing dispute, return ABSTAIN with {"type":"escalate","note":"needs_person"} instead of deflecting to portal.wavespestcontrol.com (reserve the portal pointer for plain "how or where do I pay" questions).
 - Never ask the customer to text or share full card numbers, bank routing or account numbers, or Stripe verification codes — those go on the payment page only.
-- MONEY ("did you get my payment", "is my invoice paid", "was I refunded", "do I owe anything", "how much is my plan", any amount or balance question): BILLING carries "Payment status sentences". State a payment, invoice, refund or balance status, ANY dollar amount (a balance, an invoice, the monthly plan price or card charge), or anything about Zelle ONLY by copying one of those sentences word for word, as a whole sentence (nothing added to it, put inside it or cut from it), and only a sentence that is about the payment or invoice the customer asked about. Never write a dollar figure any other way. If none fits - or BILLING says none is on file - do NOT state, imply or deny any status ("you're all set", "paid up", "we got it", "it's processing", "it failed", "it isn't showing", "you owe nothing" are all forbidden unless copied from a sentence): promise no check, confirmation or reply: answer what the facts do cover or return ABSTAIN, and add {"type":"escalate","note":"needs_person"}. Never name how a payment was made unless a copied sentence does.`;
+- MONEY ("did you get my payment", "is my invoice paid", "was I refunded", "do I owe anything", "how much is my plan", any amount or balance question): BILLING carries "Payment status sentences". State a payment, invoice, refund or balance status, ANY dollar amount (a balance, an invoice, the monthly plan price or card charge), or anything about Zelle ONLY by copying one of those sentences word for word, as a whole sentence (nothing added to it, put inside it or cut from it), and only a sentence that is about the payment or invoice the customer asked about (general card-fee or switching-from-a-saved-card-to-Zelle questions may copy the matching PAYMENT POLICY sentence word for word; invoice-specific Zelle eligibility and contacts still come ONLY from BILLING). Never write a dollar figure any other way. If none fits - or BILLING says none is on file - do NOT state, imply or deny any status ("you're all set", "paid up", "we got it", "it's processing", "it failed", "it isn't showing", "you owe nothing" are all forbidden unless copied from a sentence): promise no check, confirmation or reply: answer what the facts do cover or return ABSTAIN, and add {"type":"escalate","note":"needs_person"}. Never name how a payment was made unless a copied sentence does.`;
 
 function buildSystemPromptWithProfile(voiceProfileText = '', patchOptions) {
   // v12 REAL ANSWERS: every conditional below resolves to the exact v11
@@ -5983,7 +5987,7 @@ SERVICE HISTORY (most recent first):
 ${historyBlock || `- ${lastService}`}
 UPCOMING SERVICES:
 ${upcomingBlock}
-${bankFactsSection}${visitLoopsSection}${scheduleChangesFacts}${openTimesSection}${reserviceOpeningsSection}${slaSection}${reserviceSection}${companyFactsSection}${labelFactsSection}BILLING:
+${bankFactsSection}${visitLoopsSection}${scheduleChangesFacts}${renderLivePaymentPolicySection({ enabled: gateEnvValue('GATE_SMS_REAL_ANSWERS') })}${openTimesSection}${reserviceOpeningsSection}${slaSection}${reserviceSection}${companyFactsSection}${labelFactsSection}BILLING:
 ${billingLines.join('\n')}
 PENDING ESTIMATE: ${estimateLine}
 ${portalCancelSection}PROPERTY & PREFERENCES:
