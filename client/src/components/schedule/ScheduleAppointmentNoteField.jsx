@@ -1,0 +1,30 @@
+import { useEffect, useState } from 'react';
+
+export function initialEditableServiceNotes(service) {
+  if (!service || service.notesRedacted) return undefined;
+  return Object.prototype.hasOwnProperty.call(service, 'notes') ? (service.notes ?? '') : undefined;
+}
+
+export function useSyncedAppointmentNote(service) {
+  const rawNotes = service?.notes || '';
+  const redacted = Boolean(service?.notesRedacted);
+  const [note, setNote] = useState(rawNotes);
+  const [noteSavedAt, setNoteSavedAt] = useState(null);
+  useEffect(() => { setNote(rawNotes); setNoteSavedAt(null); }, [service?.id, rawNotes]);
+  const updateNote = (nextValue) => { setNote(nextValue); setNoteSavedAt(null); };
+  return { note, setNote, updateNote, noteSavedAt, setNoteSavedAt, noteDirty: !redacted && rawNotes !== note };
+}
+
+export function ScheduleAppointmentNoteField({
+  value, service, disabled = false, onChange, hintClassName = 'text-ink-tertiary mt-1', hintStyle, ...textareaProps
+}) {
+  const redacted = Boolean(service?.notesRedacted);
+  return (
+    <>
+      <textarea {...textareaProps} value={value ?? (service?.notes || '')}
+        onChange={(e) => { if (!redacted) onChange(e.target.value); }}
+        readOnly={redacted} disabled={Boolean(disabled) || redacted} />
+      {redacted && <div className={hintClassName} style={hintStyle}>Access codes in this note are hidden outside the visit window.</div>}
+    </>
+  );
+}
