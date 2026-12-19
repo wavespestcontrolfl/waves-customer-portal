@@ -35,10 +35,12 @@ function EmailActivityDisclosure({ mailbox }) {
     }
     return undefined;
   }, []);
-  const showMeta = !open && mailbox.stats && !mailbox.statsState.error;
+  const hasActivityError = Boolean(mailbox.statsState?.error || mailbox.digestState?.error);
+  const effectiveOpen = open || hasActivityError;
+  const showMeta = !effectiveOpen && mailbox.stats && !mailbox.statsState?.error;
   return (
     <details
-      open={open}
+      open={effectiveOpen}
       onToggle={(event) => setOpen(event.currentTarget.open)}
       className="group mb-5 rounded-md border-hairline border-zinc-200 bg-white"
     >

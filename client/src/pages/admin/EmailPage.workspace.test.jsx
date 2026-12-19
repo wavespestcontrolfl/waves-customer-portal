@@ -527,4 +527,25 @@ describe("Email workspace feedback and request ownership", () => {
       window.matchMedia = origMatchMedia;
     }
   });
+
+  it("auto-expands Email activity on phones when stats or daily digest fail to load", async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    overrides.set("/api/admin/email/stats", () => response({}, 503));
+    overrides.set("/api/admin/email/daily-digest", () => response({}, 503));
+    try {
+      mount();
+      await screen.findByText("Email counts are unavailable.");
+      await screen.findByText("Today's email activity is unavailable.");
+      const summary = screen.getByText("Email activity");
+      expect(summary.closest("details")).toHaveAttribute("open");
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
 });
