@@ -479,7 +479,7 @@ export default function InventoryPage() {
                 }}
                 variant="secondary"
                 className={cn(
-                  "flex-[1_1_120px] min-w-[120px] min-h-20 flex-col text-center",
+                  "flex-[1_1_120px] min-w-[120px] min-h-20 flex-col pt-3 pb-2.5 text-center",
                   s.tone === "alert" && "border-alert-fg",
                   s.tone === "warn" && "border-warn-fg",
                 )}
@@ -494,7 +494,7 @@ export default function InventoryPage() {
                   {/* null = the server could not read this count */}
                   {s.value ?? "—"}
                 </div>{" "}
-                <div className="text-ui-body text-ink-secondary mt-[2px]">
+                <div className="text-ui-body leading-tight text-ink-secondary mt-[2px] min-h-[2.25rem] flex items-start justify-center">
                   {s.label}
                 </div>{" "}
               </Button>

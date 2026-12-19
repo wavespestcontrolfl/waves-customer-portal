@@ -15,6 +15,10 @@ describe('DispatchBoardLayout pane tabs', () => {
     tabs.forEach((tab) => {
       expect(tab.className).toContain('text-14');
       expect(tab.className).not.toContain('text-12');
+      expect(tab.className).toContain('border-0');
+      expect(tab.className).toContain('border-b-2');
+      expect(tab.className).toContain('bg-transparent');
+      expect(tab.className).toContain('appearance-none');
     });
     expect(screen.getByRole('tab', { name: 'Map' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getByRole('tab', { name: 'Alerts' }));

@@ -4,6 +4,7 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
+  gap: 2px;
   font-size: 14px;
   margin: -6px 0 5px;
   background: var(--surface-primary);
@@ -18,7 +19,7 @@
   justify-content: center;
   min-height: 44px;
   min-width: 44px;
-  padding: 0 3px;
+  padding: 0 7px;
   border-radius: 10px;
   border: 0;
   background: transparent;
@@ -29,10 +30,17 @@
 }
 .phone-day-tools button:active { background: var(--waves-ice); }
 .phone-day-tools button[aria-expanded="true"],
-.admin-phone-days [role="option"][aria-selected="true"] {
+.admin-phone-days [role="option"][aria-selected="true"],
+html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-selected="true"].bg-zinc-900 {
   background: #065a8c;
   color: white;
   border-color: #065a8c;
+}
+html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-selected="true"].bg-zinc-900 .text-white {
+  color: white;
+}
+html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-selected="true"].bg-zinc-900 .bg-white {
+  background-color: white;
 }
 .admin-phone-days [role="option"] { border-radius: 10px; }
 .admin-phone-days [role="option"] > span:not([aria-hidden]) { color: inherit; }
