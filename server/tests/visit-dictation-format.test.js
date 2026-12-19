@@ -64,6 +64,9 @@ describe('visit-dictation-format', () => {
     const rateMorning = formatVisitNoteTranscript('Sprayed this morning at two gallons per acre.');
     expect(rateMorning.payload.text).toBe('Sprayed this morning at two gallons per acre.');
     expect(rateMorning.cleaned).toBe(false);
+
+    const doseThenTime = formatVisitNoteTranscript('Applied at 2.5 oz. Returning at 2.');
+    expect(doseThenTime.payload.suggestions).toBeUndefined();
   });
 
   test('loadVisitRecordName applies technicianCurrentVisitFilter for technician requests', async () => {

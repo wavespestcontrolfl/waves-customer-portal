@@ -26,4 +26,11 @@ describe('dictation-suggestions (tap-to-fix chips)', () => {
     const s = buildDictationSuggestions('At 1, at 2, at 3, at 4, at 5.');
     expect(s).toHaveLength(4);
   });
+
+  test('ignores fluid-ounce, mixed-fraction, and compound doses and suppresses ambiguous later occurrences', () => {
+    expect(buildDictationSuggestions('Mixed Taurus SC at 2 fl oz per gallon.')).toEqual([]);
+    expect(buildDictationSuggestions('Applied Bifen at 1 1/2 ounces around patio.')).toEqual([]);
+    expect(buildDictationSuggestions('Applied at 2.5 oz. Returning at 2.')).toEqual([]);
+    expect(buildDictationSuggestions('Applied at 2 oz. Returning at 2.')).toEqual([]);
+  });
 });
