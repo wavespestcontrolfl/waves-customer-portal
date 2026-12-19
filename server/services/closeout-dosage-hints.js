@@ -1,5 +1,5 @@
 const { isCommercialProperty, normalizePropertyType } = require('./pricing-engine/commercial-helpers');
-const { reviewedAreas, propertyServiceAreasEnabled } = require('./property-service-areas');
+const { reviewedAreas, savedEstimateSizing, propertyServiceAreasEnabled } = require('./property-service-areas');
 const { normalizedEstimateStreet, normalizedStampedStreet } = require('./estimate-property-linkage');
 const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('./service-report/visit-property-scope');
 const { resolveCatalogProductForName } = require('./completion-product-defaults');
@@ -98,8 +98,9 @@ function dimsFromEstimateData(raw) {
 }
 
 function dimsFromEstimateSizing(property) {
-  const measurements = parseJson(property?.service_area_measurements);
-  const sizing = measurements?.estimateSizing;
+  if (!property?.address_line1) return {};
+  const measurements = parseJson(property.service_area_measurements);
+  const sizing = measurements ? savedEstimateSizing({ ...property, service_area_measurements: measurements }) : null;
   if (!sizing || typeof sizing !== 'object') return {};
   return {
     homeSqFt: firstPos(sizing.homeSqFt, sizing.livingAreaSqFt),

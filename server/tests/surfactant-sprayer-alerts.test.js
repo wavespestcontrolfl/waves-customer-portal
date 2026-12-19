@@ -35,8 +35,10 @@ describe('sprayer-mismatch, SedgeHammer+, Bahia, and estimateSizing fallback ale
     expect(match('Blindside Herbicide')).toEqual([expect.stringMatching(/NOT labeled for Bahiagrass/i)]);
   });
 
-  test('loadCloseoutDosageHints falls back to property service_area_measurements.estimateSizing when no estimate row exists', async () => {
-    const fakeDb = (table) => {
+  test('loadCloseoutDosageHints uses estimateSizing only when service_area_measurements.addressKey matches the current property address', async () => {
+    const { addressKey } = require('../services/customer-properties');
+    const propBase = { id: 'p1', customer_id: 'c1', address_line1: '100 Main St', city: 'Bradenton', state: 'FL', zip: '34205' };
+    const makeDb = (storedAddressKey) => (table) => {
       const q = {
         where: () => q,
         whereNull: () => q,
@@ -47,13 +49,9 @@ describe('sprayer-mismatch, SedgeHammer+, Bahia, and estimateSizing fallback ale
           if (table === 'customers') return { id: 'c1', address_line1: '100 Main St', city: 'Bradenton', state: 'FL', zip: '34205' };
           if (table === 'customer_properties') {
             return {
-              id: 'p1',
-              customer_id: 'c1',
-              address_line1: '100 Main St',
-              city: 'Bradenton',
-              state: 'FL',
-              zip: '34205',
+              ...propBase,
               service_area_measurements: {
+                addressKey: storedAddressKey,
                 estimateSizing: { homeSqFt: 2200, turfSqFt: 4500, mosquitoSqFt: 5800 },
               },
             };
@@ -65,12 +63,12 @@ describe('sprayer-mismatch, SedgeHammer+, Bahia, and estimateSizing fallback ale
       return q;
     };
 
-    const hints = await loadCloseoutDosageHints(
-      fakeDb,
+    const matched = await loadCloseoutDosageHints(
+      makeDb(addressKey(propBase)),
       { id: 'svc-1', customer_id: 'c1', property_id: 'p1' },
       { deps: { getCachedLookup: async () => null } },
     );
-    expect(hints).toMatchObject({
+    expect(matched).toMatchObject({
       homeSqft: 2200,
       homeSqftSource: 'estimate_sizing',
       lawnSqft: 4500,
@@ -78,5 +76,90 @@ describe('sprayer-mismatch, SedgeHammer+, Bahia, and estimateSizing fallback ale
       mosquitoAreaSqft: 5800,
       mosquitoAreaEstimated: true,
     });
+
+    // Stale addressKey from a previous address must be rejected cleanly
+    const stale = await loadCloseoutDosageHints(
+      makeDb('old-address-key-mismatch'),
+      { id: 'svc-2', customer_id: 'c1', property_id: 'p1' },
+      { deps: { getCachedLookup: async () => null } },
+    );
+    expect(stale).toMatchObject({
+      homeSqft: null,
+      homeSqftSource: null,
+      lawnSqft: null,
+      mosquitoAreaSqft: null,
+    });
+  });
+
+  test('tech-mix-plan route and mix-coach tool wire rigId and sprayer_check into production callers', async () => {
+    const techMixPlanRouter = require('../routes/tech-mix-plan');
+    const mixPlan = require('../services/tech-mix-plan');
+    const { getMixCoach } = require('../services/intelligence-bar/mix-coach-tools');
+
+    const findHandler = (method, routePath) => {
+      const layer = techMixPlanRouter.stack.find((l) => l.route && l.route.path === routePath && l.route.methods[method]);
+      return layer.route.stack[layer.route.stack.length - 1].handle;
+    };
+    const makeRes = () => {
+      const out = { statusCode: 200, body: null };
+      out.status = (code) => { out.statusCode = code; return out; };
+      out.json = (payload) => { out.body = payload; return out; };
+      return out;
+    };
+
+    // POST /api/tech/mix-plan/calculate with kind: 'sprayer_check'
+    const calcHandler = findHandler('post', '/calculate');
+    const calcRes = makeRes();
+    calcHandler({
+      body: {
+        kind: 'sprayer_check',
+        rigId: 'tank_110_1',
+        products: [{ name: 'Ranger Pro Herbicide', category: 'herbicide' }],
+      },
+    }, calcRes);
+    expect(calcRes.statusCode).toBe(200);
+    expect(calcRes.body.kind).toBe('sprayer_check');
+    expect(calcRes.body.result.ok).toBe(false);
+    expect(calcRes.body.result.warnings).toEqual([expect.objectContaining({ code: 'non_selective_sprayer_mismatch' })]);
+
+    // GET /api/tech/mix-plan forwards rigId and getMixCoach forwards rig_id and speaks warnings
+    const spy = jest.spyOn(mixPlan, 'buildRouteMixPlan').mockResolvedValue({
+      date: '2026-12-19',
+      stopCount: 1,
+      counts: { lawn: 1, tree_shrub: 0, pest: 0 },
+      totalLawnSqft: 5000,
+      missingLawnSqftStops: 0,
+      estimatedRigLoads: {
+        tank_110_1: { gallons: 10, fullTanks: 0.1 },
+        flowzone_4_gal: { gallons: 0, fills: 0 },
+        bg_1_gal: { gallons: 0 },
+      },
+      routeWarnings: [],
+      mixSafety: null,
+      sprayerCompatibility: {
+        ok: false,
+        rigId: 'tank_110_1',
+        rigName: '110-gal Tank #1 (Lawn)',
+        warnings: [{ code: 'non_selective_sprayer_mismatch', severity: 'warning', message: 'Non-selective herbicide does not belong in 110-gal Tank #1 (Lawn).' }],
+      },
+    });
+    try {
+      const getHandler = findHandler('get', '/');
+      const routeRes = makeRes();
+      await getHandler({ technicianId: 'tech-1', query: { rigId: 'tank_110_1', productIds: 'p-ranger' } }, routeRes, (err) => { throw err; });
+      expect(routeRes.statusCode).toBe(200);
+      expect(spy).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ rigId: 'tank_110_1', productIds: ['p-ranger'] }));
+      expect(routeRes.body.sprayerCompatibility.warnings).toHaveLength(1);
+
+      const coach = await getMixCoach(
+        { calc: 'route_plan', rig_id: 'tank_110_1', product_ids: ['p-ranger'] },
+        { techId: '11111111-1111-4111-8111-111111111111', technician: true },
+      );
+      expect(spy).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ rigId: 'tank_110_1', productIds: ['p-ranger'] }));
+      expect(coach.sprayer_compatibility.warnings).toHaveLength(1);
+      expect(coach.speak).toMatch(/Non-selective herbicide does not belong/);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
