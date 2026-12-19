@@ -1701,10 +1701,10 @@ describe('restoreDepositCreditForVoidedInvoice — void returns consumed dollars
         },
         whereIn() { return this; },
         orderBy() { return this; },
-        // Returned updated_at DESC (d2 first!), yet voiding inv-1 MUST restore d1, leaving d2 on inv-2
+        // Returned updated_at DESC with real JS Date objects (Fri sorts before Mon as string!) — voiding inv-1 MUST restore Monday's d1
         select: async () => [
-          { id: 'd2', customer_id: 'cust-1', status: 'credited', credited_amount: '100.00', created_at: '2026-09-16T10:00:00Z' },
-          { id: 'd1', customer_id: 'cust-1', status: 'credited', credited_amount: '100.00', created_at: '2026-09-14T10:00:00Z' },
+          { id: 'd2', customer_id: 'cust-1', status: 'credited', credited_amount: '100.00', created_at: new Date('2026-09-18T10:00:00Z') }, // Fri
+          { id: 'd1', customer_id: 'cust-1', status: 'credited', credited_amount: '100.00', created_at: new Date('2026-09-14T10:00:00Z') }, // Mon
         ],
       };
     };

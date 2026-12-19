@@ -234,6 +234,10 @@ async function syncEmploymentPeriods(trx, rawOpts) {
   const explicitEnd = parsedEndedOn.provided ? parsedEndedOn.value : null;
 
   if (previousStatus === 'active') {
+    if (hireDateChanged) {
+      const open = await openPeriodOf(trx, technicianId);
+      if (open) await syncOpenPeriodHireDate(trx, technicianId, open, dateOnlyString(hireDate));
+    }
     const res = await closeActiveEmploymentPeriod(trx, {
       technicianId, hireDate, createdAt, endedOn: explicitEnd || today,
       explicitEndedOn: Boolean(explicitEnd), paidWeekMinimumLastDay, today,
@@ -244,14 +248,14 @@ async function syncEmploymentPeriods(trx, rawOpts) {
   }
 
   if (explicitEnd) {
-    await syncSingleClosedHireDate(trx, technicianId, hireDate, explicitEnd);
+    if (hireDateChanged) await syncSingleClosedHireDate(trx, technicianId, hireDate, explicitEnd);
     const res = await updateClosedEndDate(trx, { technicianId, hireDate, createdAt, endedOn: explicitEnd, today });
     if (res.error) failPeriod(res.error);
     await mirrorEmploymentEndedOn(trx, technicianId, res.employmentEndedOn, currentEmploymentEndedOn);
     return res;
   }
 
-  if (nextStatus === 'inactive') {
+  if (nextStatus === 'inactive' && hireDateChanged) {
     await syncSingleClosedHireDate(trx, technicianId, hireDate);
   }
 

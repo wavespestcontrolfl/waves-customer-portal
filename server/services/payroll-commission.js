@@ -516,30 +516,43 @@ function slicesForInvoice(ledger, invoiceId, cents) {
  * customer refunds, so the 12-month refund cutoff never preserves post-exit deposits). Dated on the day
  * the invoice applied the deposit, never before the sale.
  */
-function applicationPayment(estimateId, invoice, cents, ledger, sale, techState = null) {
-  const made = etDateOf(invoice.created_at);
-  const payDate = made > sale.accepted_on ? made : sale.accepted_on;
-  const backed = Boolean(ledger && ledger.applied > 0n && !VOIDED_INVOICE.includes(invoice.status));
-  if (!backed || cents <= 0n) {
-    return {
-      id: estimateId, status: 'paid', refund_amount: '0.00', refunded_surcharge_cents: 0,
-      base_cents: '0', payment_on: payDate, deposit_eligible: false,
-    };
-  }
+function sumEligibleDepositSlices(slices, made, techState) {
   let eligibleBase = 0n;
   let eligibleRefund = 0n;
-  for (const { deposit, sliceCents } of slicesForInvoice(ledger, invoice.id, cents)) {
+  let allocatedTotal = 0n;
+  for (const { deposit, sliceCents } of slices) {
+    allocatedTotal += sliceCents;
     if (techState && !isEmployedOnDate(techState, deposit.receivedOn || made)) continue;
     const sliceRefund = deposit.applied > 0n ? roundDiv(sliceCents * deposit.reversed, deposit.applied) : sliceCents;
     eligibleBase += sliceCents;
     eligibleRefund += sliceRefund;
   }
+  return { eligibleBase, eligibleRefund, allocatedTotal };
+}
+
+function applicationPayment(estimateId, invoice, cents, ledger, sale, techState = null) {
+  const made = etDateOf(invoice.created_at);
+  const payDate = made > sale.accepted_on ? made : sale.accepted_on;
+  const safeCents = cents > 0n ? cents : 0n;
+  const backed = Boolean(ledger && ledger.applied > 0n && !VOIDED_INVOICE.includes(invoice.status));
+  // Voided invoice or lost deposit backing stays a refund on full cents so the 12-month countedRefund cutoff
+  // continues to protect already-earned commissions against late voids; only employment ineligibility shrinks base_cents.
+  if (!backed || safeCents === 0n) {
+    return {
+      id: estimateId, status: 'paid', refund_amount: dollarsOf(safeCents), refunded_surcharge_cents: 0,
+      base_cents: safeCents.toString(), payment_on: payDate, deposit_eligible: false,
+    };
+  }
+  const { eligibleBase, eligibleRefund, allocatedTotal } = sumEligibleDepositSlices(slicesForInvoice(ledger, invoice.id, safeCents), made, techState);
+  const unbacked = safeCents > allocatedTotal ? safeCents - allocatedTotal : 0n;
+  const baseCents = eligibleBase + unbacked;
+  const refundCents = eligibleRefund + unbacked;
   return {
     id: estimateId,
     status: 'paid',
-    refund_amount: dollarsOf(eligibleRefund < eligibleBase ? eligibleRefund : eligibleBase),
+    refund_amount: dollarsOf(refundCents < baseCents ? refundCents : baseCents),
     refunded_surcharge_cents: 0,
-    base_cents: eligibleBase.toString(),
+    base_cents: baseCents.toString(),
     payment_on: payDate,
     deposit_eligible: eligibleBase > 0n,
   };

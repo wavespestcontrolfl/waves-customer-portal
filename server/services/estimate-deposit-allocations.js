@@ -5,7 +5,8 @@
  * Shared by estimate-deposits.js (void restoration) and payroll-commission.js (commission attribution)
  * so both paths always agree on which estimate_deposits row funded each invoice.
  */
-const { depositApplications } = require('./payment-refund-facts');
+const { COLLECTED_DEPOSITS, depositApplications } = require('./payment-refund-facts');
+const RESTORABLE_STATUSES = ['received', 'credited'];
 
 function reconstructLegacyDepositAllocations(depositRows, invoiceNeeds, recordedByInvoice = new Map()) {
   const byInvoice = new Map();
@@ -103,10 +104,15 @@ async function restoreRecordedAllocations(trx, invoiceId, estimateId, requestedC
   return restoredCents;
 }
 
+function timestampMs(value) {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? 0 : value.getTime();
+  const parsed = Date.parse(value || '');
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
 function compareCreatedAsc(a, b) {
-  const ca = String(a.created_at || '');
-  const cb = String(b.created_at || '');
-  if (ca !== cb) return ca < cb ? -1 : 1;
+  const diff = timestampMs(a.created_at) - timestampMs(b.created_at);
+  if (diff !== 0) return diff;
   return String(a.id).localeCompare(String(b.id));
 }
 
@@ -172,14 +178,16 @@ async function restoreLegacyDeposits(trx, invoice, estimateId, requestedCents) {
   }
   const rows = await trx('estimate_deposits')
     .where({ estimate_id: estimateId })
-    .whereIn('status', ['received', 'credited'])
+    .whereIn('status', COLLECTED_DEPOSITS)
     .orderBy('updated_at', 'desc')
     .select('id', 'customer_id', 'status', 'credited_amount', 'credited_invoice_id', 'created_at');
   const targeted = await resolveLegacyRestoreSlices(trx, invoice, estimateId, rows, reservedRows);
   const byId = new Map(rows.map((r) => [r.id, r]));
   const plan = targeted
-    ? targeted.map((s) => ({ row: byId.get(s.depositId), capCents: Number(s.sliceCents) })).filter((x) => x.row)
-    : rows.map((row) => ({ row, capCents: remainingCents }));
+    ? targeted
+      .map((s) => ({ row: byId.get(s.depositId), capCents: Number(s.sliceCents) }))
+      .filter((x) => x.row && RESTORABLE_STATUSES.includes(x.row.status))
+    : rows.filter((row) => RESTORABLE_STATUSES.includes(row.status)).map((row) => ({ row, capCents: remainingCents }));
   for (const { row, capCents } of plan) {
     if (remainingCents <= 0) break;
     const creditedCents = Math.round(Number(row.credited_amount || 0) * 100);

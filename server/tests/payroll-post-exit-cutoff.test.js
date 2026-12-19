@@ -243,5 +243,23 @@ describe('PR 1B Post-Exit Commission Cutoff & Employment Periods Guard Suite', (
       ],
     };
     expect(isEmployedOnDate(rehiredWithStaleLastDay, '2026-10-05')).toBe(true);
+
+    // Round 4 P0 #1: correcting exit date without hireDateChanged must NOT backdate a legacy rehire period
+    const legacyExitTrx = createPeriodTrx([{ technician_id: TECH_ID, started_on: '2026-10-01', ended_on: '2026-10-15' }]);
+    await syncEmploymentPeriods(legacyExitTrx, {
+      technicianId: TECH_ID, previousStatus: 'inactive', nextStatus: 'inactive',
+      hireDate: '2025-01-15', hireDateChanged: false,
+      parsedEndedOn: parseEmploymentEndedOnInput('2026-10-12'),
+    });
+    expect(legacyExitTrx.periods[0]).toMatchObject({ started_on: '2026-10-01', ended_on: '2026-10-12' });
+
+    // Round 4 P0 #2: simultaneous hire_date correction + offboarding applies new started_on before closing
+    const offboardHireTrx = createPeriodTrx([{ technician_id: TECH_ID, started_on: '2026-09-01', ended_on: null }]);
+    await syncEmploymentPeriods(offboardHireTrx, {
+      technicianId: TECH_ID, previousStatus: 'active', nextStatus: 'inactive',
+      hireDate: '2026-10-01', hireDateChanged: true,
+      parsedEndedOn: parseEmploymentEndedOnInput('2026-10-15'),
+    });
+    expect(offboardHireTrx.periods[0]).toMatchObject({ started_on: '2026-10-01', ended_on: '2026-10-15' });
   });
 });

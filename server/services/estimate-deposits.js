@@ -2044,15 +2044,21 @@ async function restoreDepositCreditForVoidedInvoice({ invoice, trx = db }) {
   const creditLines = items.filter((item) => item?.category === 'deposit_credit');
   let totalRequestedCents = 0;
   let totalRestoredCents = 0;
+  const requestedByEstimate = new Map();
   for (const line of creditLines) {
     const requestedCents = Math.abs(Math.round(Number(line.amount ?? line.unit_price ?? 0) * 100));
     if (!(requestedCents > 0)) continue;
     totalRequestedCents += requestedCents;
-    const estimateId = line.estimate_id || null;
-    if (!estimateId) continue; // unstamped line — counted in the shortfall alert below
+    if (!line.estimate_id) continue; // unstamped line — counted in the shortfall alert below
+    requestedByEstimate.set(line.estimate_id, (requestedByEstimate.get(line.estimate_id) || 0) + requestedCents);
+  }
+  for (const [estimateId, requestedCents] of requestedByEstimate) {
     await acquireEstimateDepositLedgerLock(trx, estimateId);
     const recorded = await restoreRecordedAllocations(trx, invoice?.id, estimateId, requestedCents);
-    totalRestoredCents += recorded !== null ? recorded : await restoreLegacyDeposits(trx, invoice, estimateId, requestedCents);
+    const restoredRecorded = recorded || 0;
+    const remaining = requestedCents - restoredRecorded;
+    const restoredLegacy = remaining > 0 ? await restoreLegacyDeposits(trx, invoice, estimateId, remaining) : 0;
+    totalRestoredCents += restoredRecorded + restoredLegacy;
   }
   if (totalRestoredCents < totalRequestedCents) {
     logger.error('[estimate-deposits] voided invoice deposit credit cannot be fully restored — void rolled back, manual reconciliation needed', {
