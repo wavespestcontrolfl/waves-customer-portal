@@ -1,3 +1,4 @@
+import MWDATCore
 import SwiftUI
 
 // Waves Admin: the staff portal pages fill the screen, and Tap to Pay runs in
@@ -5,6 +6,7 @@ import SwiftUI
 // presents PaymentSheet over whatever is on top, a portal popup included.
 struct RootView: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject private var glasses = GlassesBridge.shared
     @Environment(\.scenePhase) private var scenePhase
     // Hand-off mode still on at launch: the app was closed while a customer held
     // the phone. The portal web view is not created, so it shows nothing and
@@ -22,10 +24,51 @@ struct RootView: View {
                 .onChange(of: scenePhase) { phase in
                     if phase == .active { TerminalManager.shared.prepare() }
                 }
+                .sheet(item: $glasses.pendingWiFiAwarePairing) { pairing in
+                    GlassesWiFiAwarePairingSheet(handle: pairing.handle)
+                        .interactiveDismissDisabled()
+                }
                 #if DEBUG
                 .task { await PaymentPreview.show(in: app) }
                 #endif
         }
+    }
+}
+
+private struct GlassesWiFiAwarePairingSheet: View {
+    let handle: WiFiAwarePairingHandle
+    @State private var isPairing = false
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Text("Set up Meta Glasses Wi-Fi")
+                .font(.title3.bold())
+            Text("One-time Wi-Fi Aware setup. Enter this code when iOS asks:")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Text(handle.pairingCode)
+                .font(.system(size: 44, weight: .bold, design: .rounded))
+                .padding()
+                .frame(maxWidth: .infinity)
+                .background(Color(uiColor: .secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+            if isPairing {
+                ProgressView("Pairing glasses…")
+            } else {
+                Button("Continue") {
+                    isPairing = true
+                    handle.confirm()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                Button("Cancel", role: .destructive) {
+                    handle.cancel()
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(24)
     }
 }
 
