@@ -137,6 +137,35 @@ async function runNightlyGlSync({ now = new Date(), days = 45, conn = db } = {})
     conn,
   });
   const syncErrors = collectSyncErrors(sync);
+  const shifted = Array.isArray(sync?.shifted_entries) ? sync.shifted_entries : [];
+  if (shifted.length > 0) {
+    const dedupeKey = `gl-sync-shifted:${toDate}`;
+    try {
+      await raiseAdminAlert('tax', {
+        area: 'Billing',
+        action: `review ${shifted.length} shifted GL entr${shifted.length === 1 ? 'y' : 'ies'}`,
+        why: 'Late items hit a closed period and shifted into open books.',
+        severity: 'fyi',
+        link: '/admin/accounting?tab=journal',
+        subject: { type: 'check', id: dedupeKey },
+        doneWhen: 'shifted_gl_entries_reviewed',
+        who: 'person',
+      }, {
+        dedupeKey,
+        dedupeOpenOnly: false,
+        bellDefault: true,
+        fyiRow: true,
+        conn,
+        metadata: {
+          toDate,
+          shiftedCount: shifted.length,
+          shiftedEntries: shifted.slice(0, 20),
+        },
+      });
+    } catch (alertErr) {
+      if (!syncErrors.length) throw alertErr;
+    }
+  }
   if (syncErrors.length) {
     throw new Error(`Nightly GL sync failed with ${syncErrors.length} posting error(s): ${syncErrors.slice(0, 3).join('; ')}`);
   }
