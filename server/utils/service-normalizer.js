@@ -285,6 +285,20 @@ async function hasCompletedVisit(db, customerId) {
 }
 
 /**
+ * Batched twin of hasCompletedVisit for multi-stop day feeds: returns the Set
+ * of String(customer_id) that have at least one completed scheduled_services row.
+ */
+async function loadBatchHasCompletedVisit(db, customerIds) {
+  const ids = [...new Set((customerIds || []).filter(Boolean))];
+  if (!ids.length) return new Set();
+  const rows = await db('scheduled_services')
+    .whereIn('customer_id', ids)
+    .where({ status: 'completed' })
+    .distinct('customer_id');
+  return new Set((rows || []).map((r) => String(r.customer_id)));
+}
+
+/**
  * Determine if a customer is actually new: no completed service record and
  * no completed visit on the schedule.
  *
@@ -338,6 +352,7 @@ module.exports = {
   serviceColor,
   isNewCustomer,
   hasCompletedVisit,
+  loadBatchHasCompletedVisit,
   safeDate,
   safeDateLabel,
   SERVICE_TYPE_MAP,

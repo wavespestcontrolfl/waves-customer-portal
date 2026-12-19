@@ -344,7 +344,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                   const seq = ++searchSeq.current;
                   if (query.trim().length < 2) { setRelink((r) => (r ? { ...r, results: [] } : r)); return; }
                   try {
-                    const body = await adminFetch(`/admin/customers?search=${encodeURIComponent(query.trim())}&limit=8&suggest=1`);
+                    const body = await adminFetch(`/admin/customers?search=${encodeURIComponent(query.trim())}&limit=8&suggest=1&view=compact`);
                     if (seq !== searchSeq.current) return;
                     const results = Array.isArray(body?.customers) ? body.customers : Array.isArray(body) ? body : [];
                     setRelink((r) => (r ? { ...r, results } : r));

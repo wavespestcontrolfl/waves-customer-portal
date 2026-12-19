@@ -49,6 +49,25 @@ const TECH1_WATERFALL_DEFAULTS = {
   callbackValue: '139.75',
 };
 
+const WATERFALL_LEVEL_PRESETS = {
+  tech_1: TECH1_WATERFALL_DEFAULTS,
+  tech_2: { ...TECH1_WATERFALL_DEFAULTS, rate: '23', bar: '1000.00' },
+  lead: { ...TECH1_WATERFALL_DEFAULTS, rate: '23.5', bar: '978.72' },
+};
+
+const LEVEL_PRESET_BUTTONS = [
+  ['tech_1', 'Load Tech I Waterfall defaults'],
+  ['tech_2', 'Tech II (23%)'],
+  ['lead', 'Lead (23.5%)'],
+];
+
+function formatShiftSummary(preview) {
+  const isPerShift = preview.configured && preview.settings?.barType === 'per_shift';
+  return isPerShift && preview.barShifts != null && preview.barShifts < preview.shifts
+    ? `${preview.shifts} (${preview.barShifts}-shift bar max)`
+    : preview.shifts;
+}
+
 function parseOptionalField(text, hadCurrent, parser, maxValue = Infinity) {
   const trimmed = String(text || '').trim();
   if (!trimmed) return { ok: true, value: hadCurrent ? null : undefined };
@@ -117,19 +136,13 @@ function SettingsForm({ call, technicians, technicianId, weekStart, current, gen
   const ready = rateBps != null && rateBps <= 10000 && barCents != null && callbackCents != null && !waterfall.error;
   const who = (technicians || []).find(tech => tech.id === technicianId);
 
-  function loadTech1Defaults() {
-    setRate(TECH1_WATERFALL_DEFAULTS.rate);
-    setBarType(TECH1_WATERFALL_DEFAULTS.barType);
-    setBar(TECH1_WATERFALL_DEFAULTS.bar);
-    setTier1Cap(TECH1_WATERFALL_DEFAULTS.tier1Cap);
-    setTier2Rate(TECH1_WATERFALL_DEFAULTS.tier2Rate);
-    setTier2Cap(TECH1_WATERFALL_DEFAULTS.tier2Cap);
-    setTier3Rate(TECH1_WATERFALL_DEFAULTS.tier3Rate);
-    setSingleStopCap(TECH1_WATERFALL_DEFAULTS.singleStopCap);
-    setSingleStopExcessRate(TECH1_WATERFALL_DEFAULTS.singleStopExcessRate);
-    if (!String(callbackValue || '').trim()) setCallbackValue(TECH1_WATERFALL_DEFAULTS.callbackValue);
-    setError('');
-    setMessage('');
+  function loadLevelPreset(levelKey) {
+    const p = WATERFALL_LEVEL_PRESETS[levelKey] || TECH1_WATERFALL_DEFAULTS;
+    setRate(p.rate); setBarType(p.barType); setBar(p.bar);
+    setTier1Cap(p.tier1Cap); setTier2Rate(p.tier2Rate); setTier2Cap(p.tier2Cap); setTier3Rate(p.tier3Rate);
+    setSingleStopCap(p.singleStopCap); setSingleStopExcessRate(p.singleStopExcessRate);
+    if (!String(callbackValue || '').trim()) setCallbackValue(p.callbackValue);
+    setError(''); setMessage('');
   }
 
   async function save(event) {
@@ -207,7 +220,7 @@ function SettingsForm({ call, technicians, technicianId, weekStart, current, gen
     {waterfall.error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{waterfall.error}</p>}
     <div className="flex flex-wrap items-center gap-2">
       <Button type="submit" disabled={busy || !ready}>Save numbers</Button>
-      <Button type="button" variant="secondary" disabled={busy} onClick={loadTech1Defaults}>Load Tech I Waterfall defaults</Button>
+      {LEVEL_PRESET_BUTTONS.map(([k, lbl]) => <Button key={k} type="button" variant="secondary" disabled={busy} onClick={() => loadLevelPreset(k)}>{lbl}</Button>)}
       {message && <span role="status" className="text-ui-caption text-zinc-900">{message}</span>}
       {error && <span role="alert" className="text-ui-caption text-alert-fg">{error}</span>}
     </div>
@@ -493,7 +506,7 @@ export default function ProductionSharePanel({ call, technicians }) {
       {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
       {preview && <div className="grid gap-4">
         <dl className="m-0 grid gap-2 sm:grid-cols-2 lg:grid-cols-5" aria-label="Week summary">
-          <div><dt className="text-ui-caption text-ink-secondary">Shifts</dt><dd className="m-0 text-zinc-900">{preview.shifts}</dd></div>
+          <div><dt className="text-ui-caption text-ink-secondary">Shifts</dt><dd className="m-0 text-zinc-900">{formatShiftSummary(preview)}</dd></div>
           <div><dt className="text-ui-caption text-ink-secondary">Credited production</dt><dd className="m-0 text-zinc-900">{centsToDollars(preview.creditedCents)}</dd></div>
           <div><dt className="text-ui-caption text-ink-secondary">Bar</dt><dd className="m-0 text-zinc-900">{preview.configured ? centsToDollars(preview.barCents) : 'Not set'}</dd></div>
           <div><dt className="text-ui-caption text-ink-secondary">Above the bar</dt><dd className="m-0 text-zinc-900">{centsToDollars(preview.aboveBarCents)}</dd></div>

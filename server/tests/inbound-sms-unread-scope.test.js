@@ -17,7 +17,7 @@ jest.mock('../models/db', () => {
     return query;
   };
   db.raw = (sql, bindings) => {
-    if (typeof sql === 'string' && sql.includes('WITH canonical_sms AS MATERIALIZED')) {
+    if (typeof sql === 'string' && sql.includes('WITH canonical_inbound_raw AS MATERIALIZED')) {
       mockQueries.push({ sql, bindings, method: 'raw' });
       return Promise.resolve({ rows: mockCountRows });
     }

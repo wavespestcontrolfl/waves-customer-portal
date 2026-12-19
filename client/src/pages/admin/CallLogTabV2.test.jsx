@@ -469,4 +469,46 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
     expect(screen.getByText("Janet New")).toBeInTheDocument();
     expect(screen.queryByText("Jack Stale")).not.toBeInTheDocument();
   });
+
+  it("renders mobile filter pills and collapses phone analytics/dialer disclosures below 768px", async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    vi.stubGlobal("fetch", vi.fn(async (url) => ({
+      ok: true,
+      json: async () => String(url).includes("/ai/admin/calls")
+        ? {
+            calls: [
+              { id: "c-missed", direction: "inbound", from_phone: "+19415550111", first_name: "Missed Caller", answered_by: "missed", created_at: new Date().toISOString() },
+              { id: "c-ans", direction: "inbound", from_phone: "+19415550112", first_name: "Answered Caller", answered_by: "human", created_at: new Date().toISOString() },
+            ],
+            current_month: { start: "2026-12-01", total: 12, sources: [] },
+          }
+        : {},
+    })));
+    try {
+      render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+      expect(await screen.findByText("Missed Caller")).toBeInTheDocument();
+      const filterGroup = screen.getByRole("group", { name: "Filter recent calls" });
+      const missedPill = filterGroup.querySelectorAll("button")[1];
+      expect(missedPill).toHaveTextContent("Missed");
+      expect(missedPill).toHaveAttribute("aria-pressed", "false");
+      fireEvent.click(missedPill);
+      expect(missedPill).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByText("Missed Caller")).toBeInTheDocument();
+      expect(screen.queryByText("Answered Caller")).not.toBeInTheDocument();
+
+      // Phone disclosures start collapsed below 768px so Call History stays above the fold.
+      const analyticsSummary = screen.getByText("Call analytics & pipeline").closest("details");
+      const dialerSummary = screen.getAllByText("Make a Call")[0].closest("details");
+      expect(analyticsSummary).not.toHaveAttribute("open");
+      expect(dialerSummary).not.toHaveAttribute("open");
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
 });

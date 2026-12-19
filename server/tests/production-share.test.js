@@ -3,7 +3,7 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const { shareForWeek, jobPartCents, shiftDays, allocateCents, stopKeyOf, WATERFALL_DEFAULTS, WATERFALL_LEVELS } = require('../services/production-share');
+const { shareForWeek, jobPartCents, shiftDays, allocateCents, stopKeyOf, MAX_PER_SHIFT_BAR_SHIFTS, WATERFALL_DEFAULTS, WATERFALL_LEVELS } = require('../services/production-share');
 
 const perShift = { rateBps: 1500, barType: 'per_shift', barCents: 90000 };
 const weekly = { rateBps: 1500, barType: 'weekly', barCents: 270000 };
@@ -260,19 +260,36 @@ describe('shareForWeek waterfall plan (offer-letter.v3.md locked Nov 27)', () =>
     expect(stopKeyOf({ visit_id: null, packet_id: 'pkt-2' })).toBe('packet:pkt-2');
   });
 
-  it('Level caps: Tech I 22%, Tech II 23%, Senior 23.5%, Lead 24% cap (bar $958.33)', () => {
+  it('caps per-shift bar scaling at 4 stop-days so a Friday callback or makeup stop never penalizes a Mon-Thu week', () => {
+    expect(MAX_PER_SHIFT_BAR_SHIFTS).toBe(4);
+    const monThu = stopsTotaling(600000, 24);
+    const fourDay = shareForWeek({ credits: monThu, shifts: 4, settings: tech1 });
+    // Adding a $0 Friday own-callback makes shifts=5; bar and tier caps MUST stay at 4 days ($4,181.80, $5,000, $6,500).
+    const fiveDayZeroCallback = shareForWeek({ credits: [...monThu, 0], shifts: 5, settings: tech1 });
+    expect(fiveDayZeroCallback).toMatchObject({
+      shifts: 5,
+      barCents: fourDay.barCents,
+      tier1CapCents: fourDay.tier1CapCents,
+      tier2CapCents: fourDay.tier2CapCents,
+      shareCents: fourDay.shareCents,
+    });
+    // Adding a $100 paid Friday stop raises share by $15 (15% Tier 2) instead of slashing share by -$138.
+    const fiveDayPaidStop = shareForWeek({ credits: [...monThu, 10000], shifts: 5, settings: tech1 });
+    expect(fiveDayPaidStop.shareCents).toBe(fourDay.shareCents + 1500);
+  });
+
+  it('Level caps (Offer Letter v7): Tech I 22%, Tech II 23%, Lead 23.5% cap (no retired 24% level)', () => {
     expect(WATERFALL_LEVELS.tech_1).toMatchObject({ rateBps: 2200, barCents: 104545 });
     expect(WATERFALL_LEVELS.tech_2).toMatchObject({ rateBps: 2300, barCents: 100000 });
-    expect(WATERFALL_LEVELS.senior).toMatchObject({ rateBps: 2350, barCents: 97872 });
-    expect(WATERFALL_LEVELS.lead).toMatchObject({ rateBps: 2400, barCents: 95833 });
+    expect(WATERFALL_LEVELS.lead).toMatchObject({ rateBps: 2350, barCents: 97872 });
+    expect(WATERFALL_LEVELS).not.toHaveProperty('senior');
 
     // On a 4-day week at $5,500 credited ($5,000 fills Tier 1, $500 in Tier 2 at 15% = $75.00):
     const credits = stopsTotaling(550000, 22);
     const runLevel = (level) => shareForWeek({ credits, shifts: 4, settings: { barType: 'per_shift', ...level, ...WATERFALL_DEFAULTS } });
     expect(runLevel(WATERFALL_LEVELS.tech_1)).toMatchObject({ barCents: 418180, tier1ShareCents: 18000, tier2ShareCents: 7500, shareCents: 25500 });
     expect(runLevel(WATERFALL_LEVELS.tech_2)).toMatchObject({ barCents: 400000, tier1ShareCents: 23000, tier2ShareCents: 7500, shareCents: 30500 });
-    expect(runLevel(WATERFALL_LEVELS.senior)).toMatchObject({ barCents: 391488, tier1ShareCents: 25500, tier2ShareCents: 7500, shareCents: 33000 });
-    expect(runLevel(WATERFALL_LEVELS.lead)).toMatchObject({ barCents: 383332, tier1ShareCents: 28000, tier2ShareCents: 7500, shareCents: 35500 });
+    expect(runLevel(WATERFALL_LEVELS.lead)).toMatchObject({ barCents: 391488, tier1ShareCents: 25500, tier2ShareCents: 7500, shareCents: 33000 });
   });
 
   it('applies refund take-backs against pooled production first, then excess', () => {

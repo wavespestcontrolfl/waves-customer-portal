@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { Ban, Inbox, Mail, Plus, Send } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -16,6 +17,45 @@ const EMAIL_SECTIONS = [
   { key: "blocked", label: "Blocked", Icon: Ban },
 ];
 const NAV_GRID = { 2: "grid-cols-2", 3: "grid-cols-3" };
+
+function defaultDesktopExpanded() {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+  return window.matchMedia("(min-width: 768px)").matches;
+}
+
+function EmailActivityDisclosure({ mailbox }) {
+  const [open, setOpen] = useState(defaultDesktopExpanded);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return undefined;
+    const mq = window.matchMedia("(min-width: 768px)");
+    const onChange = (event) => { if (event.matches) setOpen(true); };
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", onChange);
+      return () => mq.removeEventListener("change", onChange);
+    }
+    return undefined;
+  }, []);
+  const hasActivityError = Boolean(mailbox.statsState?.error || mailbox.digestState?.error);
+  const effectiveOpen = open || hasActivityError;
+  const showMeta = !effectiveOpen && mailbox.stats && !mailbox.statsState?.error;
+  return (
+    <details
+      open={effectiveOpen}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      className="group mb-5 rounded-md border-hairline border-zinc-200 bg-white"
+    >
+      <summary className="u-focus-ring flex min-h-[44px] cursor-pointer items-center justify-between gap-2 px-4 py-3 text-14 font-medium">
+        <span>Email activity</span>
+        {showMeta && (
+          <span className="text-14 md:text-12 font-normal text-ink-secondary u-nums">
+            {mailbox.stats.unread ?? 0} unread · {mailbox.stats.today ?? 0} today
+          </span>
+        )}
+      </summary>
+      <div className="px-4 pb-1"><EmailSummary mailbox={mailbox} /></div>
+    </details>
+  );
+}
 
 // With Gmail disconnected, emails already scheduled stay reachable: Cancel
 // send and Back to draft need no Gmail. Composing and sending still do.
@@ -72,10 +112,7 @@ export default function EmailPage({ navigation, active }) {
         <ScheduledWhileDisconnected scheduled={scheduled} editor={editor} mailbox={mailbox} />
       </div> : <>
         {(hasDrafts || storageError) && <ActionFeedback error={storageError} className="mb-4">{recoveryNotice}</ActionFeedback>}
-        <details open className="group mb-5 rounded-md border-hairline border-zinc-200 bg-white">
-          <summary className="u-focus-ring min-h-11 cursor-pointer px-4 py-3 font-medium">Email activity</summary>
-          <div className="px-4 pb-1"><EmailSummary mailbox={mailbox} /></div>
-        </details>
+        <EmailActivityDisclosure mailbox={mailbox} />
         {{
           blocked: () => <BlockedSenders mailbox={mailbox} />,
           scheduled: () => <ScheduledEmails scheduled={scheduled} editor={editor} mailbox={mailbox} />,

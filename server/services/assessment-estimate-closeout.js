@@ -123,7 +123,17 @@ function assessmentEstimateCloseRefusal(visit, estimateSentAt, { today = etDateS
 // completed the visit — a visit completed by someone else must not be
 // finished through this quiet lane on its strength.
 const PARKED_STATUSES = ['side_effects_pending', 'side_effects_running'];
-const OWN_PARKED_ATTEMPT_SQL = "EXISTS (SELECT 1 FROM service_completion_attempts a WHERE a.service_id = s.id AND a.idempotency_key LIKE 'assessment-estimate:' || s.id::text || ':%' AND a.status IN ('side_effects_pending', 'side_effects_running') AND a.service_record_id IS NOT NULL)";
+
+// Parked completion attempts owned by this closeout, materialized once per
+// sweep so neither branch runs a correlated SubPlan or disables the open
+// branch's scheduled_date index via a top-level OR.
+function applyParkedAttemptsCte(qb) {
+  qb.distinct('a.service_id')
+    .from('service_completion_attempts as a')
+    .whereIn('a.status', PARKED_STATUSES)
+    .whereNotNull('a.service_record_id')
+    .whereRaw("a.idempotency_key LIKE 'assessment-estimate:' || a.service_id::text || ':%'");
+}
 
 // The key this closeout's parked attempt was claimed under, so a resume sends
 // the request that attempt committed (its key and its posture).
@@ -143,7 +153,8 @@ async function parkedKey(conn, visitId) {
 // otherwise be picked again every tick and starve the eligible visits behind
 // it). The JS rule re-decides each row on a fresh read, and the completion
 // decides once more under its row lock; this only chooses the page.
-function candidateVisits(conn, { today, now }) {
+function candidateVisits(conn, { today, now, limit = 25 }) {
+  const rowLimit = Math.trunc(Number(limit));
   const { LATEST_HANDOFF_SQL } = require('./call-commitments');
   const oldest = etDateString(new Date(now.getTime() - ASSESSMENT_WINDOW_DAYS * 86400000));
   const estimateSince = new Date(now.getTime() - ESTIMATE_WINDOW_DAYS * 86400000);
@@ -153,70 +164,91 @@ function candidateVisits(conn, { today, now }) {
   // suppressed send stamps while nothing goes out.
   const HANDOFF_SQL = `(${LATEST_HANDOFF_SQL})`;
   const HANDOFF_DAY_SQL = `((${LATEST_HANDOFF_SQL}) AT TIME ZONE 'America/New_York')::date`;
-  return conn('scheduled_services as s')
+  // Two disjoint branches inside one snapshot (UNION ALL over a materialized
+  // `parked` CTE) so Postgres uses the scheduled_date index for open
+  // assessments and drives parked resumes from service_completion_attempts
+  // without triggering a full scheduled_services scan + LLVM JIT compilation.
+  const openBranch = conn('scheduled_services as s')
     .leftJoin('services as svc', 'svc.id', 's.service_id')
-    .where((q) => q
-      .where((open) => scopeToAssessmentBookings(open, 's', 'svc')
-        .where('s.scheduled_date', '<=', today)
-        .where('s.scheduled_date', '>=', oldest)
-        .whereExists(function handedOffAfter() {
-          this.select(conn.raw('1')).from('estimates')
-            .whereRaw('estimates.customer_id = s.customer_id')
-            .whereRaw(`${HANDOFF_SQL} >= ?`, [estimateSince])
-            .whereNotExists(function closedAnother() {
-              this.select(conn.raw('1')).from('audit_log as used')
-                .where('used.action', AUDIT_PAIRED)
-                .whereRaw("used.resource_type = 'scheduled_services' AND used.metadata ->> 'estimateId' = estimates.id::text AND used.resource_id <> s.id");
-            })
-            // One estimate, one assessment (matchedAssessmentId): the
-            // estimate's explicit booking link when it has one; otherwise
-            // (legacy, unlinked) no newer assessment of this customer on or
-            // before the estimate's handoff day.
-            .whereRaw(`(estimates.estimate_data ->> 'scheduled_service_id' = s.id::text OR (estimates.estimate_data ->> 'scheduled_service_id' IS NULL AND NOT EXISTS (
-              SELECT 1 FROM scheduled_services s2 LEFT JOIN services svc2 ON svc2.id = s2.service_id
-              WHERE s2.customer_id = s.customer_id AND s2.id <> s.id
-                AND (s2.status IS NULL OR s2.status NOT IN (${DEAD_STATUSES.map(() => '?').join(', ')}))
-                AND s2.scheduled_date <= ${HANDOFF_DAY_SQL}
-                AND (s2.scheduled_date > s.scheduled_date OR (s2.scheduled_date = s.scheduled_date AND s2.id > s.id))
-                AND (LOWER(TRIM(s2.service_type)) = ? OR svc2.service_key = ? OR LOWER(TRIM(svc2.name)) = ?))))`,
-            [...DEAD_STATUSES, ASSESSMENT_DISPLAY_NAME.toLowerCase(), ASSESSMENT_SERVICE_KEY, ASSESSMENT_DISPLAY_NAME.toLowerCase()])
-            .where((rule) => rule
-              .where((started) => started.whereIn('s.status', STARTED_STATUSES)
-                .whereRaw(`${HANDOFF_DAY_SQL} >= s.scheduled_date`)
-                .whereRaw(`(COALESCE(s.arrived_at, s.en_route_at) IS NULL OR ${HANDOFF_SQL} > COALESCE(s.arrived_at, s.en_route_at))`))
-              .orWhere((unstarted) => unstarted
-                .where((live) => live.whereIn('s.status', UNSTARTED_STATUSES).orWhereNull('s.status'))
-                .whereRaw(`${HANDOFF_DAY_SQL} > s.scheduled_date`)));
-        })
-        // Money is a person's: no visit price, no prepayment, no linked
-        // invoice (a NULL invoice status is a live invoice).
-        .whereRaw('COALESCE(s.estimated_price, s.primary_line_price, 0) <= 0 AND COALESCE(s.prepaid_amount, 0) <= 0')
-        .whereNotExists(function linkedInvoice() {
-          this.select(conn.raw('1')).from('invoices as inv').whereRaw("inv.scheduled_service_id = s.id AND inv.status IS DISTINCT FROM 'void'");
-        })
-        .whereNotExists(function resting() {
-          this.select(conn.raw('1')).from('audit_log as al')
-            .whereRaw("al.resource_type = 'scheduled_services' AND al.resource_id = s.id")
-            .where('al.action', AUDIT_REFUSED)
-            .where('al.created_at', '>=', restSince)
-            // Only a refusal about the visit rests it. A failure (a thrown
-            // error, or a 5xx the completion returned) is an outage, retried
-            // on the very next tick (Codex r4 P2 #5903).
-            .whereRaw("COALESCE(al.metadata ->> 'code', '') <> 'error' AND COALESCE(NULLIF(al.metadata ->> 'status', '')::int, 0) < 500")
-            // …nor does a race with an edit between the completion's load and
-            // its lock: a fresh read of the now-settled visit decides on the
-            // next tick (Codex r7 P2 #5903).
-            .whereRaw(`COALESCE(al.metadata ->> 'code', '') NOT IN (${RACE_CODES.map(() => '?').join(', ')})`, RACE_CODES);
-        }))
-      // This closeout's own committed attempt, owed its post-commit work: it
-      // resumes from the state it froze, so no current eligibility applies —
-      // not the window, not the assessment identity (a later edit to the
-      // completed visit must not strand it, Codex r5 P2).
-      .orWhere((done) => done.where('s.status', 'completed').whereRaw(OWN_PARKED_ATTEMPT_SQL)))
-    // Open visits first: a resume that keeps failing must not take the
-    // slots of visits that can close.
-    .orderByRaw(`(${OWN_PARKED_ATTEMPT_SQL}) ASC, s.scheduled_date ASC, s.id ASC`)
-    .select('s.*', conn.raw(`${OWN_PARKED_ATTEMPT_SQL} as own_attempt_parked`));
+    .leftJoin('parked as p', 'p.service_id', 's.id')
+    .where((open) => scopeToAssessmentBookings(open, 's', 'svc')
+      .where('s.scheduled_date', '<=', today)
+      .where('s.scheduled_date', '>=', oldest)
+      .whereExists(function handedOffAfter() {
+        this.select(conn.raw('1')).from('estimates')
+          .whereRaw('estimates.customer_id = s.customer_id')
+          .whereRaw(`${HANDOFF_SQL} >= ?`, [estimateSince])
+          .whereNotExists(function closedAnother() {
+            this.select(conn.raw('1')).from('audit_log as used')
+              .where('used.action', AUDIT_PAIRED)
+              .whereRaw("used.resource_type = 'scheduled_services' AND used.metadata ->> 'estimateId' = estimates.id::text AND used.resource_id <> s.id");
+          })
+          // One estimate, one assessment (matchedAssessmentId): the
+          // estimate's explicit booking link when it has one; otherwise
+          // (legacy, unlinked) no newer assessment of this customer on or
+          // before the estimate's handoff day.
+          .whereRaw(`(estimates.estimate_data ->> 'scheduled_service_id' = s.id::text OR (estimates.estimate_data ->> 'scheduled_service_id' IS NULL AND NOT EXISTS (
+            SELECT 1 FROM scheduled_services s2 LEFT JOIN services svc2 ON svc2.id = s2.service_id
+            WHERE s2.customer_id = s.customer_id AND s2.id <> s.id
+              AND (s2.status IS NULL OR s2.status NOT IN (${DEAD_STATUSES.map(() => '?').join(', ')}))
+              AND s2.scheduled_date <= ${HANDOFF_DAY_SQL}
+              AND (s2.scheduled_date > s.scheduled_date OR (s2.scheduled_date = s.scheduled_date AND s2.id > s.id))
+              AND (LOWER(TRIM(s2.service_type)) = ? OR svc2.service_key = ? OR LOWER(TRIM(svc2.name)) = ?))))`,
+          [...DEAD_STATUSES, ASSESSMENT_DISPLAY_NAME.toLowerCase(), ASSESSMENT_SERVICE_KEY, ASSESSMENT_DISPLAY_NAME.toLowerCase()])
+          .where((rule) => rule
+            .where((started) => started.whereIn('s.status', STARTED_STATUSES)
+              .whereRaw(`${HANDOFF_DAY_SQL} >= s.scheduled_date`)
+              .whereRaw(`(COALESCE(s.arrived_at, s.en_route_at) IS NULL OR ${HANDOFF_SQL} > COALESCE(s.arrived_at, s.en_route_at))`))
+            .orWhere((unstarted) => unstarted
+              .where((live) => live.whereIn('s.status', UNSTARTED_STATUSES).orWhereNull('s.status'))
+              .whereRaw(`${HANDOFF_DAY_SQL} > s.scheduled_date`)));
+      })
+      // Money is a person's: no visit price, no prepayment, no linked
+      // invoice (a NULL invoice status is a live invoice).
+      .whereRaw('COALESCE(s.estimated_price, s.primary_line_price, 0) <= 0 AND COALESCE(s.prepaid_amount, 0) <= 0')
+      .whereNotExists(function linkedInvoice() {
+        this.select(conn.raw('1')).from('invoices as inv').whereRaw("inv.scheduled_service_id = s.id AND inv.status IS DISTINCT FROM 'void'");
+      })
+      .whereNotExists(function resting() {
+        this.select(conn.raw('1')).from('audit_log as al')
+          .whereRaw("al.resource_type = 'scheduled_services' AND al.resource_id = s.id")
+          .where('al.action', AUDIT_REFUSED)
+          .where('al.created_at', '>=', restSince)
+          // Only a refusal about the visit rests it. A failure (a thrown
+          // error, or a 5xx the completion returned) is an outage, retried
+          // on the very next tick (Codex r4 P2 #5903).
+          .whereRaw("COALESCE(al.metadata ->> 'code', '') <> 'error' AND COALESCE(NULLIF(al.metadata ->> 'status', '')::int, 0) < 500")
+          // …nor does a race with an edit between the completion's load and
+          // its lock: a fresh read of the now-settled visit decides on the
+          // next tick (Codex r7 P2 #5903).
+          .whereRaw(`COALESCE(al.metadata ->> 'code', '') NOT IN (${RACE_CODES.map(() => '?').join(', ')})`, RACE_CODES);
+      }))
+    .select('s.*', conn.raw('(p.service_id IS NOT NULL) as own_attempt_parked'))
+    .orderByRaw('(p.service_id IS NOT NULL) ASC, s.scheduled_date ASC, s.id ASC')
+    .limit(rowLimit);
+
+  // This closeout's own committed attempt, owed its post-commit work: it
+  // resumes from the state it froze, so no current eligibility applies —
+  // not the window, not the assessment identity (a later edit to the
+  // completed visit must not strand it, Codex r5 P2).
+  const parkedBranch = conn('parked as p')
+    .join('scheduled_services as s', 's.id', 'p.service_id')
+    .where('s.status', 'completed')
+    .select('s.*', conn.raw('true as own_attempt_parked'))
+    .orderBy('s.scheduled_date', 'asc')
+    .orderBy('s.id', 'asc')
+    .limit(rowLimit);
+
+  // Open visits first: a resume that keeps failing must not take the
+  // slots of visits that can close.
+  return conn
+    .withMaterialized('parked', applyParkedAttemptsCte)
+    .select('c.*')
+    .from(conn.queryBuilder().unionAll([openBranch, parkedBranch], true).as('c'))
+    .orderBy('c.own_attempt_parked', 'asc')
+    .orderBy('c.scheduled_date', 'asc')
+    .orderBy('c.id', 'asc')
+    .limit(rowLimit);
 }
 
 async function audit(action, { visitId, estimateId, code = null, status = null, error = null }) {
@@ -462,9 +494,11 @@ async function closeOne(conn, row, { today, now }) {
 async function closeAssessmentsWithSentEstimates({ conn = db, now = new Date(), today = etDateString(now), limit = 25 } = {}) {
   const none = { candidates: 0, closed: 0 };
   if (!gateLive()) return none;
+  const rowLimit = Math.trunc(Number(limit));
+  if (!Number.isFinite(rowLimit) || rowLimit <= 0) return none;
   let rows = [];
   try {
-    rows = await candidateVisits(conn, { today, now }).limit(limit);
+    rows = await candidateVisits(conn, { today, now, limit: rowLimit });
   } catch (err) {
     logger.error(`[assessment-estimate-closeout] candidate lookup failed: ${err.message}`);
     return none;

@@ -143,13 +143,21 @@ async function main() {
         await page.getByText(a.subject, { exact: false }).first().waitFor();
         if (!baseline) {
           const activity = page.locator('details').filter({ hasText: 'Email activity' });
+          assert.equal(await activity.evaluate((node) => Boolean(node.compareDocumentPosition(document.querySelector('[aria-label="Email inbox"]')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
+          if (width < 768) {
+            assert.equal(await activity.getAttribute('open'), null);
+            await activity.locator('summary').click();
+          }
           assert.equal(await activity.getAttribute('open'), '');
           assert.equal(await activity.getByText('Unread', { exact: true }).isVisible(), true);
-          assert.equal(await activity.evaluate((node) => Boolean(node.compareDocumentPosition(document.querySelector('[aria-label="Email inbox"]')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
           await page.locator('dl dd').first().waitFor();
           assert.equal(await page.locator('dl').evaluate((node) => [...node.children].every((card) =>
             Math.abs(card.querySelector('dt').getBoundingClientRect().left - card.querySelector('dd').getBoundingClientRect().left) < 1)),
           true, 'Summary values must align with their labels');
+          if (width < 768) {
+            await activity.locator('summary').click();
+            assert.equal(await activity.getAttribute('open'), null);
+          }
         }
         await shot(page, `inbox-${width}`);
         await page.getByText(a.subject, { exact: false }).first().click();

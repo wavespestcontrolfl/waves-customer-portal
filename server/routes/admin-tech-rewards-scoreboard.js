@@ -17,6 +17,7 @@ const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { requireFullAccess } = require('../services/intelligence-bar/ib-access');
 const scoreboard = require('../services/tech-rewards-scoreboard');
 const scoreboardV2 = require('../services/tech-scorecard-v2-scoreboard');
+const { MonthlyScorecardError, setMonthlySafetyCap } = require('../services/tech-scorecard-v2-monthly');
 const { setSeasonPrizeChoice } = require('../services/tech-rewards-pay-lines');
 const { PayrollError } = require('../services/payroll-w4');
 const truckPhotoCheck = require('../services/tech-truck-photo-check');
@@ -30,6 +31,11 @@ router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }
 function fail(res, err, what) {
   if (err instanceof scoreboard.ScoreboardError) return res.status(err.status).json({ error: err.message });
   if (err instanceof PayrollError) return res.status(err.status).json({ error: err.message });
+  if (err instanceof MonthlyScorecardError) {
+    const status = err.code === 'TECHNICIAN_NOT_FOUND' ? 404
+      : (err.code === 'MONTHLY_BONUS_ALREADY_PAID' ? 409 : 400);
+    return res.status(status).json({ error: err.message, code: err.code });
+  }
   if (err && err.statusCode) {
     return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
   }
@@ -72,9 +78,23 @@ router.put('/:technicianId/season-prize-choice', requireFullAccess, async (req, 
   } catch (err) { fail(res, err, 'save the busy-season prize choice'); }
 });
 
+router.put('/:technicianId/safety-cap', requireFullAccess, async (req, res) => {
+  try {
+    const result = await setMonthlySafetyCap({
+      technicianId: req.params.technicianId,
+      yearMonth: req.body?.month,
+      reason: req.body?.reason,
+      note: req.body?.note,
+      clear: req.body?.clear === true,
+      actorId: req.technicianId || null,
+    });
+    res.json(result);
+  } catch (err) { fail(res, err, 'update the monthly safety cap'); }
+});
+
 router.get('/:technicianId', async (req, res) => {
   try {
-    res.json({ scoreboard: await scoreboardV2.getScoreboardV2(req.params.technicianId, { month: req.query.month }) });
+    res.json({ scoreboard: await scoreboardV2.getScoreboardV2(req.params.technicianId, { month: req.query.month, includeAdminNotes: true }) });
   } catch (err) { fail(res, err, 'load the scoreboard'); }
 });
 

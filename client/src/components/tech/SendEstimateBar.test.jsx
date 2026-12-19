@@ -12,8 +12,8 @@ const SERVICE = { id: 'svc-10', customerId: 'cust-1', serviceType: 'Pest Control
 const PHOTO_ID = '11111111-2222-4333-8444-555555555555';
 
 let wrapUp;
-function Harness({ request, ...opts }) {
-  wrapUp = useWrapUp({ gate: true, service: SERVICE, request, base: '/admin/dispatch/svc-10', spotFlagEnabled: true, ...opts });
+function Harness({ request, service = SERVICE, ...opts }) {
+  wrapUp = useWrapUp({ gate: true, service, request, base: '/admin/dispatch/svc-10', spotFlagEnabled: true, ...opts });
   return <SendEstimateBar wrapUp={wrapUp} />;
 }
 
@@ -139,6 +139,33 @@ describe('SendEstimateBar', () => {
     resolveUpload2({ photoId: '33333333-2222-4333-8444-555555555555', photoUrl: 'https://signed.example/stale.jpg' });
     await Promise.resolve();
     expect(wrapUp.fields().fieldSpotFlag).toBeUndefined();
+  });
+
+  test('auto-expands pre-selected service from Visit Brief initialSpotFlag and clears if already owned', async () => {
+    setRole('admin');
+    const seededService = { ...SERVICE, initialSpotFlag: { serviceKey: 'lawn_care' } };
+    const { rerender } = render(
+      <Harness
+        request={makeRequest()}
+        service={seededService}
+        fieldFindingContext={{ ownedServiceKeys: ['pest_control'], hasGrassType: false, barEnabled: true }}
+      />,
+    );
+
+    // Auto-expanded with Lawn Care selected and photo button visible (zero prices)
+    expect(screen.getByRole('button', { name: 'Add yard photo (optional)' })).toBeTruthy();
+    expect(wrapUp.fields().fieldSpotFlag).toEqual({ serviceKey: 'lawn_care' });
+    expect(document.body.textContent).not.toMatch(/\$/);
+
+    // If customer already owns Lawn Care once context loads, auto-clears the prefill
+    rerender(
+      <Harness
+        request={makeRequest()}
+        service={seededService}
+        fieldFindingContext={{ ownedServiceKeys: ['pest_control', 'lawn_care'], hasGrassType: true, barEnabled: true }}
+      />,
+    );
+    await waitFor(() => expect(wrapUp.fields().fieldSpotFlag).toBeUndefined());
   });
 });
 

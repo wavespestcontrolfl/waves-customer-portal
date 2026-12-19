@@ -68,7 +68,7 @@ describe('AdminPageFinder customer lookup', () => {
 
     await act(async () => { vi.advanceTimersByTime(200); });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toBe('/api/admin/customers?search=Fixture&limit=5');
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/admin/customers?search=Fixture&limit=5&view=compact');
 
     const links = screen.getAllByRole('link', { name: /Fixture Alpha/ });
     expect(links).toHaveLength(2);

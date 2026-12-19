@@ -155,6 +155,86 @@ async function listChargeableAutopayMethods(customer, knex, { rethrow = false, n
   }
 }
 
+function isEligibleForCustomerWalk(method, achBlockedForCustomer, now, ignoreCardExpiry) {
+  return isChargeableAutopayMethod(method, now, { ignoreCardExpiry })
+    && !(achBlockedForCustomer && isBankMethodType(method.method_type));
+}
+
+function findEligiblePointerMethod(list, pointerId, achBlocked, now, ignoreCardExpiry) {
+  if (!pointerId) return null;
+  const pointerRow = list.find(
+    (m) => String(m.id) === String(pointerId) && m.processor === 'stripe' && m.autopay_enabled === true,
+  );
+  if (!pointerRow) return null;
+  const normalized = { ...pointerRow, is_default: true };
+  return isEligibleForCustomerWalk(normalized, achBlocked, now, ignoreCardExpiry) ? normalized : null;
+}
+
+// Pure walk over pre-fetched Stripe payment_methods rows for one customer
+// (already ordered updated_at DESC, id ASC). Shared with batched schedule reads
+// so they can never drift from the single-row authority.
+function selectChargeableAutopayMethodsFromRows(customer, rows, {
+  now = new Date(),
+  ignoreCardExpiry = false,
+  achStatus = customer?.ach_status,
+  pointerId = customer?.autopay_payment_method_id,
+} = {}) {
+  const achBlocked = Boolean(achStatus && achStatus !== 'active');
+  const list = Array.isArray(rows) ? rows : [];
+  const ordered = [];
+  const seen = new Set();
+  const pointerMethod = findEligiblePointerMethod(list, pointerId, achBlocked, now, ignoreCardExpiry);
+  if (pointerMethod) {
+    ordered.push(pointerMethod);
+    seen.add(String(pointerMethod.id));
+  }
+  for (const m of list) {
+    if (!seen.has(String(m.id)) && isEligibleForCustomerWalk(m, achBlocked, now, ignoreCardExpiry)) {
+      ordered.push(m);
+      seen.add(String(m.id));
+    }
+  }
+  return ordered;
+}
+
+// Batched Stripe payment-method read for multi-stop schedule feeds (returns
+// Map<String(customerId), rows[]> ordered updated_at DESC, id ASC). Deliberately
+// does NOT swallow DB errors so callers apply their own fail-safe defaults
+// (autopayActive -> false; wallet gap -> hasChargeableMethod = true).
+async function loadBatchStripePaymentMethods(knex, customerIds) {
+  const ids = [...new Set((customerIds || []).filter(Boolean))];
+  const map = new Map();
+  if (!ids.length) return map;
+  const rows = await knex('payment_methods')
+    .whereIn('customer_id', ids)
+    .where({ processor: 'stripe' })
+    .whereNotNull('stripe_payment_method_id')
+    .orderBy([{ column: 'updated_at', order: 'desc' }, { column: 'id', order: 'asc' }])
+    .select(
+      'id', 'customer_id', 'processor', 'method_type', 'stripe_payment_method_id',
+      'is_default', 'autopay_enabled', 'exp_month', 'exp_year', 'ach_status',
+    );
+  for (const row of rows || []) {
+    const key = String(row.customer_id);
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(row);
+  }
+  return map;
+}
+
+function customerOnAutopayFromMethods(customer, methods, options = {}) {
+  if (!customer?.id) return false;
+  if (customer.autopay_enabled === false) return false;
+  if (isPaused(customer, options.now)) return false;
+  const eligible = selectChargeableAutopayMethodsFromRows(customer, methods, { now: options.now });
+  const paymentMethod = eligible.length ? eligible[0] : null;
+  if (!isChargeableAutopayMethod(paymentMethod, options.now)) return false;
+  if (customer.ach_status && customer.ach_status !== 'active') {
+    return !isBankMethodType(paymentMethod.method_type);
+  }
+  return true;
+}
+
 async function customerOnAutopay(customer, options = {}) {
   const knex = options.db || defaultDb;
   if (!customer) return false;
@@ -348,6 +428,9 @@ function isUsableSavedMethod(method, customer = {}, now = new Date()) {
 
 module.exports = {
   customerOnAutopay,
+  customerOnAutopayFromMethods,
+  loadBatchStripePaymentMethods,
+  selectChargeableAutopayMethodsFromRows,
   isUsableSavedMethod,
   getChargeableAutopayMethod,
   getAutopaySelectedMethodIds,

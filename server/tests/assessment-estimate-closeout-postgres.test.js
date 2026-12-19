@@ -2,7 +2,7 @@
 process.env.GATE_ESTIMATE_SENT_CLOSES_ASSESSMENT = 'true';
 jest.mock('../models/db', () => {
   const db = (...args) => mockPg(...args);
-  for (const name of ['raw', 'transaction', 'queryBuilder', 'ref']) db[name] = (...args) => mockPg[name](...args);
+  for (const name of ['raw', 'transaction', 'queryBuilder', 'ref', 'withMaterialized']) db[name] = (...args) => mockPg[name](...args);
   for (const name of ['schema', 'fn']) Object.defineProperty(db, name, { get: () => mockPg[name] });
   return db;
 });
@@ -821,5 +821,46 @@ postgres('estimate sent ⇒ assessment closed (PostgreSQL, canonical completion)
     expect(await closeAssessmentsWithSentEstimates({ conn: mockPg })).toEqual({ candidates: 0, closed: 0 });
     expect((await row(oldSendVisit)).status).toBe('on_site');
     expect((await row(oldVisitId)).status).toBe('on_site');
+  });
+
+  test('materialized CTE + UNION ALL preserves open-first ordering, cross-branch parked date order, duplicate-attempt dedup, and non-positive limit guards', async () => {
+    // 1. Open unparked visit (must always be processed before any parked visit, even a newer date).
+    const openCust = await customer();
+    const openVisit = await visit(openCust, { day: TODAY });
+    await estimate(openCust);
+
+    // 2. Completed visit with TWO parked attempts (must appear once, never consume two limit slots).
+    const doneCust = await customer();
+    const doneParkedEarlier = await visit(doneCust, { status: 'completed', day: etDateString(addETDays(new Date(), -5)) });
+    const doneRecId = await recordFor(doneParkedEarlier);
+    await mockPg('service_completion_attempts').insert([
+      { id: randomUUID(), service_id: doneParkedEarlier, idempotency_key: `assessment-estimate:${doneParkedEarlier}:backfill`, status: 'side_effects_pending', request_hash: 'x', service_record_id: doneRecId },
+      { id: randomUUID(), service_id: doneParkedEarlier, idempotency_key: `assessment-estimate:${doneParkedEarlier}:retry`, status: 'side_effects_running', request_hash: 'y', service_record_id: doneRecId },
+    ]);
+
+    // 3. Open visit that also holds a parked attempt on a LATER date (must sort after completed parked on earlier date).
+    const openParkedCust = await customer();
+    const openParkedLater = await visit(openParkedCust, { day: YESTERDAY });
+    await estimate(openParkedCust);
+    await mockPg('service_completion_attempts').insert({
+      id: randomUUID(), service_id: openParkedLater,
+      idempotency_key: `assessment-estimate:${openParkedLater}:backfill`,
+      status: 'side_effects_pending', request_hash: 'z', service_record_id: await recordFor(openParkedLater),
+    });
+
+    // Non-positive and invalid limits return empty without touching any visit.
+    expect(await closeAssessmentsWithSentEstimates({ conn: mockPg, limit: 0 })).toEqual({ candidates: 0, closed: 0 });
+    expect(await closeAssessmentsWithSentEstimates({ conn: mockPg, limit: -3 })).toEqual({ candidates: 0, closed: 0 });
+    expect(await closeAssessmentsWithSentEstimates({ conn: mockPg, limit: Number.NaN })).toEqual({ candidates: 0, closed: 0 });
+    expect(Completion.completeScheduledService).not.toHaveBeenCalled();
+
+    // Limit 2 picks open unparked first, then the earlier-dated completed parked visit (deduped across 2 attempt rows),
+    // leaving the later-dated open parked visit for the next tick.
+    const firstTick = await closeAssessmentsWithSentEstimates({ conn: mockPg, limit: 2 });
+    expect(firstTick.candidates).toBe(2);
+    expect(Completion.completeScheduledService.mock.calls.map(([input]) => input.serviceId)).toEqual([
+      openVisit,
+      doneParkedEarlier,
+    ]);
   });
 });

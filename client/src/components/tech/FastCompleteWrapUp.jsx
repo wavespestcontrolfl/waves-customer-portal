@@ -63,10 +63,25 @@ function restoredSpotFlagFrom(draft) {
   };
 }
 
+function initialSpotFlagFrom(service) {
+  const fromUndo = restoredSpotFlagFrom(service?.restoredFromUndo);
+  if (fromUndo) return fromUndo;
+  const raw = service?.initialSpotFlag;
+  if (!raw || typeof raw !== 'object' || typeof raw.serviceKey !== 'string' || !raw.serviceKey.trim()) return null;
+  return {
+    serviceKey: raw.serviceKey.trim(),
+    observationKey: typeof raw.observationKey === 'string' ? raw.observationKey : '',
+    grassType: typeof raw.grassType === 'string' ? raw.grassType : '',
+    photoId: '',
+    photoUrl: '',
+    note: typeof raw.note === 'string' ? raw.note : '',
+  };
+}
+
 function initialWrapUpChoice(service) {
   const draft = service?.restoredFromUndo;
-  if (!draft || typeof draft !== 'object') return INITIAL_CHOICE;
-  const spotFlag = restoredSpotFlagFrom(draft);
+  const spotFlag = initialSpotFlagFrom(service);
+  if (!draft || typeof draft !== 'object') return spotFlag ? { ...INITIAL_CHOICE, spotFlag } : INITIAL_CHOICE;
   if (draft.autoGenerateReport !== true) return spotFlag ? { ...INITIAL_CHOICE, spotFlag } : INITIAL_CHOICE;
   return {
     ...INITIAL_CHOICE,
@@ -118,6 +133,15 @@ function makeFieldFindingPhotoUploader(serviceId, requestRef) {
   };
 }
 
+function useClearOwnedSpotFlag(choice, fieldFindingContext, setChoice) {
+  const spotFlagKey = choice?.spotFlag?.serviceKey;
+  const ownedKeyList = fieldFindingContext?.ownedServiceKeys;
+  useEffect(() => {
+    if (!spotFlagKey || spotFlagKey === 'other' || !Array.isArray(ownedKeyList) || !ownedKeyList.includes(spotFlagKey)) return;
+    setChoice((prev) => (prev.spotFlag?.serviceKey === spotFlagKey ? { ...prev, spotFlag: null } : prev));
+  }, [spotFlagKey, ownedKeyList, setChoice]);
+}
+
 function spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, service, requestRef, isAdmin }) {
   const roleAllowed = typeof fieldFindingContext?.barEnabled === 'boolean' ? fieldFindingContext.barEnabled : isAdmin;
   const spotFlagOn = spotFlagEnabled === true && reviewMarker !== true && roleAllowed;
@@ -139,7 +163,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   requestRef.current = request;
   const isAdmin = enabled && getAdminUser()?.role === 'admin';
   const { spotFlagOn, viewFields: spotFlagView } = spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, service, requestRef, isAdmin });
-  const [choice, setChoice] = useState(() => initialWrapUpChoice(service));
+  const [choice, setChoice] = useState(() => initialWrapUpChoice(service)); useClearOwnedSpotFlag(choice, fieldFindingContext, setChoice);
   const composer = useVisitFollowUpComposerState(); useRestoreComposerDraft(composer, service);
   const [notice, setNotice] = useState('');
   const [checking, setChecking] = useState(false);

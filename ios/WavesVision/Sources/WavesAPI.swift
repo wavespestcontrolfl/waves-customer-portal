@@ -47,6 +47,11 @@ struct VisionUser: Sendable {
     let role: String
 }
 
+struct VisionInstantAnswer: Sendable {
+    let lines: [String]
+    let visitId: String?
+}
+
 enum VisionAPIError: LocalizedError {
     case unauthorized, unconfirmedSend, badResponse, http(Int, String)
 
@@ -97,6 +102,10 @@ final class WavesAPI: @unchecked Sendable {
         return parseUser(obj["user"] as? [String: Any])
     }
 
+    func fetchCurrentUser() async throws -> VisionUser? {
+        parseUser(try await jsonRequest("GET", "/admin/auth/me"))
+    }
+
     func fetchTodayStops(etDate: String) async throws -> [VisionStop] {
         let obj = try await jsonRequest("GET", "/admin/dispatch/\(etDate)")
         let rows = (obj["services"] as? [[String: Any]]) ?? []
@@ -113,9 +122,9 @@ final class WavesAPI: @unchecked Sendable {
         return mapped.sorted { !ended.contains($0.status) && ended.contains($1.status) }
     }
 
-    func fetchInstantAnswer(kind: String) async throws -> [String] {
+    func fetchInstantAnswer(kind: String) async throws -> VisionInstantAnswer {
         let obj = try await jsonRequest("GET", "/tech/answers/\(kind)")
-        return (obj["lines"] as? [String]) ?? []
+        return VisionInstantAnswer(lines: (obj["lines"] as? [String]) ?? [], visitId: obj["visitId"] as? String)
     }
 
     // Visual-only access codes (never passed to AVSpeechSynthesizer).

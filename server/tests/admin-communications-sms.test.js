@@ -2761,7 +2761,7 @@ describe('admin communications SMS route', () => {
     })]);
     db.mockReturnValue(builder);
     db.raw.mockImplementation(async (sql) => (
-      typeof sql === 'string' && sql.includes('WITH canonical_sms AS MATERIALIZED')
+      typeof sql === 'string' && sql.includes('WITH canonical_inbound_raw AS MATERIALIZED')
         ? { rows: [{
           id: 'pending-message', source: 'canonical',
           peer: '9415550100', endpoint: '9415550190',
@@ -2793,7 +2793,7 @@ describe('admin communications SMS route', () => {
       db.mockReturnValue(builder);
       const question = { source: 'canonical', message_body: 'Please call me?', created_at: new Date('2026-12-17T15:00:00Z') };
       db.raw.mockImplementation(async (sql) => (
-        typeof sql === 'string' && sql.includes('WITH canonical_sms AS MATERIALIZED')
+        typeof sql === 'string' && sql.includes('WITH canonical_inbound_raw AS MATERIALIZED')
           ? { rows: [
             { ...question, id: 'a', peer: '9415550100', inbox_handled_at: question.created_at },
             { ...question, id: 'b', peer: '9415550101' },
@@ -2822,7 +2822,7 @@ describe('admin communications SMS route', () => {
     ]);
     db.mockReturnValue(builder);
     db.raw.mockImplementation(async (sql) => (
-      typeof sql === 'string' && sql.includes('WITH canonical_sms AS MATERIALIZED')
+      typeof sql === 'string' && sql.includes('WITH canonical_inbound_raw AS MATERIALIZED')
         ? { rows: [{
           id: 'pending-message', source: 'canonical',
           peer: '9415550100', endpoint: '9415550190',

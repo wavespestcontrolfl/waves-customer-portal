@@ -32,7 +32,7 @@
     {"id":"25109661cfaa503c480146cd","module":"WorkQueue.jsx","ui":{"file":"client/src/pages/admin/WorkQueue.jsx","line":44,"handler":"inline action"},"operation":{"method":"GET","endpoint":"/admin/leads/followup-queue","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"DnrBV4wy4qKsb9Mig_IIdm0qgXDE93heWhFHDxwj9eE","exception":{"review":"2026-12-15 focused Vitest and fixture browser checks","reason":"Read-only staff queue preview. No write or Intelligence Bar action."}},
     {"id":"50a470d411f695aad01832ee","module":"CustomerDocumentsSection.jsx","ui":{"file":"client/src/components/admin/CustomerDocumentsSection.jsx","line":343,"handler":"handleDeleteConfirm"},"operation":{"method":"DELETE","endpoint":"/admin/customers/:param/documents/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"NnGzsd7FIQVNIOc-rT2WafuvXifzLq3PV0zsLRtmg3s","evidence":["server/tests/customer-documents.test.js","client/src/components/admin/CustomerDocumentsSection.test.jsx"],"exception":{"review":"Customer document upload + dark-gated email UI (owner 2026-12-15 EMAIL TOO): source review plus backend route/service guard tests (PR #9474) and client RTL interaction tests.","reason":"Destructive admin-only deletion of an un-emailed manually uploaded document behind an explicit modal confirmation; backend enforces requireAdmin, manual-upload prefix, and un-emailed guard. Deliberately excluded from Intelligence Bar."}},
     {"id":"5163b1158e7ce2a4657275b9","module":"AdminCustomerFinder.jsx","ui":{"file":"client/src/components/admin/AdminCustomerFinder.jsx","line":82,"handler":"useCustomerSearch"},"operation":{"method":"GET","endpoint":"/admin/estimates","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"KU8utzW9QOy8fT9iJycsGlFTLdJkvwkuGB68n7BrV_0","exception":{"review":"2026-12-17 focused Vitest and fixture browser checks","reason":"Read-only staff search links to existing records. No Intelligence Bar action or parity claim."}},
-    {"id":"8e1fc2a764fd61516d096d7e","module":"AdminCustomerFinder.jsx","ui":{"file":"client/src/components/admin/AdminCustomerFinder.jsx","line":83,"handler":"useCustomerSearch"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"EoD1c2WybzZ861ZXMM1HyR3gzFZcg_XwnUIzGn9C0lY","exception":{"review":"2026-12-17 focused Vitest and fixture browser checks","reason":"Read-only staff search links to existing records. No Intelligence Bar action or parity claim."}},
+    {"id":"8e1fc2a764fd61516d096d7e","module":"AdminCustomerFinder.jsx","ui":{"file":"client/src/components/admin/AdminCustomerFinder.jsx","line":94,"handler":"useCustomerSearch"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"8Vvdza45a9ESN_GZ3f8a6QDGQMuZYCiVlFGF7CMvPIs","exception":{"review":"Step 4 compact customer autocomplete (owner 2026-12-18 speed/UI mandate): source review plus Postgres route tests and client Vitest suites.","reason":"Read-only customer autocomplete lookup using slim ?view=compact (same filters, ordering, propertyCount, and technician redaction); zero mutations and no Intelligence Bar parity claim."},"evidence":["server/tests/admin-customers-compact-view.test.js","client/src/utils/admin-fetch.test.js"]},
     {"id":"e5f3259d139b13e0a2bd20b9","module":"AdminCustomerFinder.jsx","ui":{"file":"client/src/components/admin/AdminCustomerFinder.jsx","line":80,"handler":"useCustomerSearch"},"operation":{"method":"GET","endpoint":"/admin/schedule/list","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"fkClu8okGUmMOApPpWewaLAfEfJGLZZ249AFi39R2bA","exception":{"review":"2026-12-17 focused Vitest and fixture browser checks","reason":"Read-only staff search links to existing records. No Intelligence Bar action or parity claim."}},
     {"id":"36adae00dcf972c255166962","module":"ConversationRecords.jsx","ui":{"file":"client/src/components/admin/ConversationRecords.jsx","line":15,"handler":"readVisit"},"operation":{"method":"GET","endpoint":"/admin/dispatch/jobs/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"AdJDUK6xE7Br-kl4XudaLAJ7MimrhbKHJVhzOv0JmFQ","exception":{"review":"2026-12-17 focused Vitest and fixture browser checks","reason":"Staff can inspect a single visit or quote from Messages. Read-only details provide no Intelligence Bar action or parity claim."}},
     {"id":"bd5639b4dce88c3904999cdf","module":"ConversationRecords.jsx","ui":{"file":"client/src/components/admin/ConversationRecords.jsx","line":31,"handler":"readQuote"},"operation":{"method":"GET","endpoint":"/admin/estimates","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"gGEpQePrk8z16FJeYlotBiauN5wnnWA6YjP5Ete9Uz4","exception":{"review":"2026-12-17 focused Vitest and fixture browser checks","reason":"Staff can inspect a single visit or quote from Messages. Read-only details provide no Intelligence Bar action or parity claim."}},
@@ -8244,26 +8244,7 @@
       "baselineFingerprint": "BNg-O_yOjg8v1cKUsxlBkucsAPZysfyTbVK_86Ks7Ms",
       "status": "unmapped"
     },
-    {
-      "id": "2f5ce0ea6bbbb79da4906df9",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/schedule/CreateAppointmentModal.jsx",
-        "line": 3073,
-        "handler": "CreateAppointmentModal"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/customers",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "opsZDFcXwCWVxuA6bYV398SPZj35fy0lE7NkA8HwFYk",
-      "exception": {
-        "review": "PR #6686, 2026-10-25; CreateAppointmentModal.phone-match client tests",
-        "reason": "Read-only customer search GET (the same list route doSearch uses) for the New customer block's typed phone; the client keeps exact ten-digit phone matches only and a tap selects one. No write; no Intelligence Bar parity is claimed."
-      }
-    },
+    {"id":"2f5ce0ea6bbbb79da4906df9","module":"shared admin","ui":{"file":"client/src/components/schedule/CreateAppointmentModal.jsx","line":3719,"handler":"CreateAppointmentModal"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TBPb6H5Zy_br8cI8SHbqi68SvRi9nEzB-YdzWQtWwjg","exception":{"review":"Step 4 compact customer autocomplete (owner 2026-12-18 speed/UI mandate): source review plus Postgres route tests and client Vitest suites.","reason":"Read-only customer autocomplete lookup using slim ?view=compact (same filters, ordering, propertyCount, and technician redaction); zero mutations and no Intelligence Bar parity claim."},"evidence":["server/tests/admin-customers-compact-view.test.js","client/src/utils/admin-fetch.test.js"]},
     {
       "id": "2f5f259732b24033a90ea3de",
       "module": "shared admin",
@@ -11991,26 +11972,7 @@
         "server/tests/intelligence-bar-write-gate-contract.test.js"
       ]
     },
-    {
-      "id": "477a4b42d80ff0c07d547323",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/schedule/CreateAppointmentModal.jsx",
-        "line": 2899,
-        "handler": "doSearch"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/customers",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "jOwQOntkr7kCg810cX7m6rWrUtCP4pF0Xps4cf0lPdA",
-      "exception": {
-        "review": "PR #6378, 2026-10-21; customer-search-fuzzy postgres + client tests",
-        "reason": "Read-only customer search GET; the only change is the suggest=1 query flag that asks for marked \"Did you mean\" rows. No write; no Intelligence Bar parity is claimed."
-      }
-    },
+    {"id":"477a4b42d80ff0c07d547323","module":"shared admin","ui":{"file":"client/src/components/schedule/CreateAppointmentModal.jsx","line":3638,"handler":"doSearch"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"qhpTKM-tnF4tBEC9j76ieCSbWeNCPgXa9YxO4nhaedU","exception":{"review":"Step 4 compact customer autocomplete (owner 2026-12-18 speed/UI mandate): source review plus Postgres route tests and client Vitest suites.","reason":"Read-only customer autocomplete lookup using slim ?view=compact (same filters, ordering, propertyCount, and technician redaction); zero mutations and no Intelligence Bar parity claim."},"evidence":["server/tests/admin-customers-compact-view.test.js","client/src/utils/admin-fetch.test.js"]},
     {
       "id": "4785a8aa8afc773c77c223e4",
       "module": "GBPManagement.jsx",
@@ -16086,27 +16048,7 @@
         "reason": "Admin-only read of repo-owned wiki/*.md ops rules; Intelligence Bar parity remains unsupported and unverified."
       }
     },
-    {
-      "id": "5e18b9d65c2de740630c9b99",
-      "module": "PrepGuideForm.jsx",
-      "ui": {
-        "file": "client/src/components/admin/PrepGuideForm.jsx",
-        "line": 61,
-        "handler": "PrepGuideForm"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/customers",
-        "resolution": "literal_or_template"
-      },
-      "baselineSource": "db70ae44141d4c53de97b40303e6dc63d20c1436",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "2yDcpVkwlxq3GpWscCj6a89hSxuCB6Abbsj7ccNqWLg",
-      "exception": {
-        "review": "PR #6378, 2026-10-21; customer-search-fuzzy postgres + client tests",
-        "reason": "read-only search with the suggest flag: the only change is the suggest=1 query flag that asks for marked \"Did you mean\" rows. No write; no Intelligence Bar parity is claimed."
-      }
-    },
+    {"id":"5e18b9d65c2de740630c9b99","module":"PrepGuideForm.jsx","ui":{"file":"client/src/components/admin/PrepGuideForm.jsx","line":88,"handler":"PrepGuideForm"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"baselineSource":"db70ae44141d4c53de97b40303e6dc63d20c1436","status":"reviewed_unmapped","reviewedFingerprint":"5FU5wFpG3FFluASLTJTg_WJ25ljQzWv4zQATmVGGK6Q","exception":{"review":"Step 4 compact customer autocomplete (owner 2026-12-18 speed/UI mandate): source review plus Postgres route tests and client Vitest suites.","reason":"Read-only customer autocomplete lookup using slim ?view=compact (same filters, ordering, propertyCount, and technician redaction); zero mutations and no Intelligence Bar parity claim."},"evidence":["server/tests/admin-customers-compact-view.test.js","client/src/utils/admin-fetch.test.js"]},
     {
       "id": "5e1b0a8f99f7360add5c13ad",
       "module": "TaxPage.jsx",
@@ -18825,28 +18767,7 @@
       "baselineFingerprint": "HWmwVIhtn8fEjN_vUXhmLzqvEA0xQBn-gl6cVQ7Y0qo",
       "status": "unmapped"
     },
-    {
-      "id": "6f3f651853c9ebf2cbf8dd5e",
-      "module": "email",
-      "ui": {
-        "file": "client/src/pages/admin/email/EmailComposer.jsx",
-        "line": 66,
-        "handler": "EmailComposer"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/customers",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "im745fZbqk7cSoq4SrADD8lhA--JYqoo7stvWpnb15k",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "A0LaIgY4c608v7ttAOOTQWGSJyc5n_B3goJ4VyzPpno",
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
-      "exception": {
-        "review": "Search Pack PR 2 (2026-12-02): adds &hasEmail=1 to the existing read-only EmailComposer recipient lookup",
-        "reason": "Read-only GET /admin/customers autocomplete now filters email-bearing customers server-side via hasEmail=1 instead of dropping rows after limit=8 client-side. No mutation or Intelligence Bar capability is added."
-      }
-    },
+    {"id":"6f3f651853c9ebf2cbf8dd5e","module":"email","ui":{"file":"client/src/pages/admin/email/EmailComposer.jsx","line":66,"handler":"EmailComposer"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"baselineFingerprint":"im745fZbqk7cSoq4SrADD8lhA--JYqoo7stvWpnb15k","status":"reviewed_unmapped","reviewedFingerprint":"DjW14cPmgVa7318lDjNxJ0UdQ5PhMcTlYDgag0Gn41Q","baselineSource":"801b4fbf303ece9fc58f7340f10b33a29b5cfcf2","exception":{"review":"Step 4 compact customer autocomplete (owner 2026-12-18 speed/UI mandate): source review plus Postgres route tests and client Vitest suites.","reason":"Read-only customer autocomplete lookup using slim ?view=compact (same filters, ordering, propertyCount, and technician redaction); zero mutations and no Intelligence Bar parity claim."},"evidence":["server/tests/admin-customers-compact-view.test.js","client/src/utils/admin-fetch.test.js"]},
     {
       "id": "6f4dc51489ef7a2770c9f836",
       "module": "SEOPage.jsx",
@@ -35104,26 +35025,7 @@
       "baselineFingerprint": "7AbTUiDA4CxT8h0uJAkTh00l_xQzyBZGzVx4KSOOhNM",
       "status": "unmapped"
     },
-    {
-      "id": "cf54f6c39035548a5aeb42cf",
-      "module": "CallIntelligencePanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/CallIntelligencePanel.jsx",
-        "line": 300,
-        "handler": "CallIntelligencePanel"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/customers",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "YS93IB9q_Bx8-dPQsrBAIB4eNELsFIyFt-nHPYisRFI",
-      "exception": {
-        "review": "PR #6378, 2026-10-21; customer-search-fuzzy postgres + client tests",
-        "reason": "read-only search with the suggest flag: the only change is the suggest=1 query flag that asks for marked \"Did you mean\" rows. No write; no Intelligence Bar parity is claimed."
-      }
-    },
+    {"id":"cf54f6c39035548a5aeb42cf","module":"CallIntelligencePanel.jsx","ui":{"file":"client/src/components/admin/CallIntelligencePanel.jsx","line":347,"handler":"CallIntelligencePanel"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"FvVcA_kx34dbHrbrvZFXcsC055ZMdIohmu5_4xF2e0c","exception":{"review":"Step 4 compact customer autocomplete (owner 2026-12-18 speed/UI mandate): source review plus Postgres route tests and client Vitest suites.","reason":"Read-only customer autocomplete lookup using slim ?view=compact (same filters, ordering, propertyCount, and technician redaction); zero mutations and no Intelligence Bar parity claim."},"evidence":["server/tests/admin-customers-compact-view.test.js","client/src/utils/admin-fetch.test.js"]},
     {
       "id": "cf6a855b6a839dbb39e6df67",
       "module": "PricingLogicPage.jsx",
@@ -38738,26 +38640,7 @@
       "baselineFingerprint": "HZaphVKo2ylzFhROFPnG9DlMir3J3MpkXNngx0bs9NA",
       "status": "unmapped"
     },
-    {
-      "id": "e39efb87a89af2a69fc90d80",
-      "module": "CustomerSameFamilySection.jsx",
-      "ui": {
-        "file": "client/src/components/admin/CustomerSameFamilySection.jsx",
-        "line": 102,
-        "handler": "CustomerSameFamilySection"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/customers",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "W3p9EfoU-cBgj1H9Yawl3aoWB6VBZe5xXPiazBg_GO8",
-      "exception": {
-        "review": "PR 1 multi-home family link, 2026-11-04; multi-home-family-postgres + route tests",
-        "reason": "Read-only customer search GET (the same list route doSearch uses) to pick the other profile for the Same family link. No write; no Intelligence Bar parity is claimed."
-      }
-    },
+    {"id":"e39efb87a89af2a69fc90d80","module":"CustomerSameFamilySection.jsx","ui":{"file":"client/src/components/admin/CustomerSameFamilySection.jsx","line":165,"handler":"CustomerSameFamilySection"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"Xz5KslmHZfslwlqjMF2nyg111WI8K_aOeFfYVt4Wlrs","exception":{"review":"Step 4 compact customer autocomplete (owner 2026-12-18 speed/UI mandate): source review plus Postgres route tests and client Vitest suites.","reason":"Read-only customer autocomplete lookup using slim ?view=compact (same filters, ordering, propertyCount, and technician redaction); zero mutations and no Intelligence Bar parity claim."},"evidence":["server/tests/admin-customers-compact-view.test.js","client/src/utils/admin-fetch.test.js"]},
     {
       "id": "e3b7aa0a834982a7d195e3ff",
       "module": "shared admin",

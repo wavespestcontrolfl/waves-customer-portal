@@ -3635,7 +3635,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     if (val.trim().length >= 2) {
       setCustomerLoading(true);
       try {
-        const r = await adminFetch(`/admin/customers?search=${encodeURIComponent(val)}&limit=8&suggest=1`);
+        const r = await adminFetch(`/admin/customers?search=${encodeURIComponent(val)}&limit=8&suggest=1&view=compact`);
         if (seq !== customerSearchSeqRef.current) return;
         setCustomerResults(r.customers || []);
       } catch {
@@ -3716,7 +3716,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       return undefined;
     }
     const timer = setTimeout(() => {
-      adminFetch(`/admin/customers?search=${typedPhoneDigits}&limit=500`)
+      adminFetch(`/admin/customers?search=${typedPhoneDigits}&limit=500&view=compact`)
         .then((r) => {
           if (seq !== phoneMatchSeqRef.current) return;
           const customers = (r.customers || []).filter((c) => quickAddPhoneDigits(c.phone) === typedPhoneDigits);
