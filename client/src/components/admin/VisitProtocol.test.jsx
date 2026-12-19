@@ -203,9 +203,10 @@ it('hides the product-checks button on non-chemical stops (hideTank + hideSprayC
 });
 
 it('links a stop procedure directly to its Protocols glance card on Today and Schedule', () => {
+  expect(protocolCardHref({ programKey: 'pest', visitNumber: 3 }, '/admin/today', '?visit=stop-42')).toBe('/admin/today/reference?visit=stop-42&program=pest&card=3');
   expect(protocolCardHref({ programKey: 'pest', visitNumber: 3 }, '/admin/today')).toBe('/admin/today/reference?program=pest&card=3');
-  expect(protocolCardHref({ programKey: 'pest', visitNumber: 3 }, '/admin/dispatch')).toBe('/admin/dispatch?tab=protocols&program=pest&card=3');
-  expect(protocolCardHref({ programKey: 'st_augustine', visitMonth: 'Apr' }, '/admin/today')).toBe('/admin/today/reference?program=st_augustine&month=Apr');
+  expect(protocolCardHref({ programKey: 'pest', visitNumber: 3 }, '/admin/dispatch', '?visit=stop-42')).toBe('/admin/dispatch?tab=protocols&program=pest&card=3');
+  expect(protocolCardHref({ programKey: 'st_augustine', visitMonth: 'Apr' }, '/admin/today', '?visit=stop-9')).toBe('/admin/today/reference?visit=stop-9&program=st_augustine&month=Apr');
   expect(protocolCardHref({ programKey: 'area_addon', visitNumber: 1 }, '/admin/today')).toBeNull();
 
   const linkedProc = { ...procedure, programKey: 'pest', visitNumber: 3 };

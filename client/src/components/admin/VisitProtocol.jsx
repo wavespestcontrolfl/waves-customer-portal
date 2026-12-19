@@ -79,12 +79,21 @@ const GLANCE_PROGRAMS = new Set([
   'cockroach', 'flea', 'bed_bug', 'bee_wasp', 'termite', 'mosquito_misting',
 ]);
 
-export function protocolCardHref(procedure, pathname = typeof window !== 'undefined' ? window.location.pathname : '') {
+export function protocolCardHref(
+  procedure,
+  pathname = typeof window !== 'undefined' ? window.location.pathname : '',
+  search = typeof window !== 'undefined' ? window.location.search : '',
+) {
   const key = procedure?.programKey;
   if (!key || !GLANCE_PROGRAMS.has(key)) return null;
   const params = new URLSearchParams();
   const inToday = /^\/admin\/today(?:\/|$)/.test(String(pathname || ''));
-  if (!inToday) params.set('tab', 'protocols');
+  if (inToday) {
+    const selectedVisit = new URLSearchParams(search || '').get('visit');
+    if (selectedVisit) params.set('visit', selectedVisit);
+  } else {
+    params.set('tab', 'protocols');
+  }
   params.set('program', key);
   if (procedure.visitMonth) params.set('month', String(procedure.visitMonth));
   else if (procedure.visitNumber != null) params.set('card', String(procedure.visitNumber));

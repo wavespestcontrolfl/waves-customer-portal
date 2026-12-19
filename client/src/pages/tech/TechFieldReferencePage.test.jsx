@@ -211,6 +211,21 @@ describe('TechFieldReferencePage', () => {
     expect(screen.getByRole('heading', { name: 'More results' })).toBeInTheDocument();
   });
 
+  it('keeps the shared search input working for More results even when the protocol catalog fails', async () => {
+    fetch.mockImplementation(async (url) => {
+      if (String(url).includes('/api/admin/protocols/programs')) return { ok: false, status: 503 };
+      return { ok: true, json: async () => SAMPLE_PAYLOAD };
+    });
+    renderPage();
+    expect(await screen.findByText('Demand CS')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/Could not load protocols/i);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search protocols' }), {
+      target: { value: 'german' },
+    });
+    expect(screen.getByText(/German Cockroach/)).toBeInTheDocument();
+    expect(screen.queryByText('Demand CS')).not.toBeInTheDocument();
+  });
+
   it('navigates back to Tools while preserving ?visit= context', async () => {
     renderPage('/admin/today/reference?visit=stop-99');
     await screen.findByText('Demand CS');
