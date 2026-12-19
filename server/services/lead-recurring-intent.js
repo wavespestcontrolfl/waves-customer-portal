@@ -48,7 +48,7 @@ const GENERAL_PEST_POSITIVE_LABELS = new Set([
 
 // Complex, specialty, multi-trade, or inspection-request cues that MUST keep
 // the free Waves Assessment consultation offer available (Fable 5.2 + Astra 6.3).
-const CONSULTATION_KEEP_CUE_RE = /\b(lawns?|turf|grass|weeds?|chinch|fungus|sod|trees?|shrubs?|ornamentals?|palms?|termites?|wdo|wood[\s-]?destroying|swarm(?:ers?|s|ing)?|wings?|flying\s+ants?|wood|mud\s+tubes?|tenting|fumigat\w*|rodents?|rats?|mice|mouse|attics?|exclus\w*|squirrels?|wildlife|mosquitoe?s?|mist(?:ing)?|german\s+(?:cock)?roach\w*|bed\s*bugs?|fleas?|ticks?|fire\s+ants?|bees?|wasps?|hornets?|yellow\s*jackets?|commercial|restaurants?|warehouses?|offices?|businesses?|hoa|condo\s+associations?|multi[\s-]?family|inspect(?:ions?|ors?|ing)?|assess(?:ments?|ing)?|come\s+look|not\s+sure|uncertain|unknown|infestat\w*)\b/i;
+const CONSULTATION_KEEP_CUE_RE = /\b(lawns?|turf|grass|weeds?|chinch|fungus|sod|trees?|shrubs?|ornamentals?|palms?|termites?|wdo|wood[\s-]?destroying|swarm(?:ers?|s|ing)?|wings?|flying\s+ants?|wood|mud\s+tubes?|tenting|fumigat\w*|rodents?|rats?|mice|mouse|attics?|exclus\w*|squirrels?|wildlife|mosquitoe?s?|mist(?:ing)?|german\s+(?:cock)?roach\w*|bed\s*bugs?|fleas?|ticks?|fire\s+ants?|bees?|wasps?|hornets?|yellow\s*jackets?|commercial|restaurants?|warehouses?|offices?|business(?:es)?|hoa|condo\s+associations?|multi[\s-]?family|inspect(?:ions?|ors?|ing)?|assess(?:ments?|ing)?|come\s+look|not\s+sure|unsure|uncertain|unknown|infestat\w*)\b/i;
 
 function parseEstimateDataObject(raw) {
   if (!raw) return null;
@@ -116,7 +116,7 @@ function hasCommercialOrProposalFlag(lead, estimate, data) {
   return Boolean(isCommercialEstimateData(data) || (data.proposal && typeof data.proposal === 'object'));
 }
 
-const EXTRACTED_DATA_TEXT_KEYS = ['pain_points', 'pest_types', 'pests', 'issues', 'notes', 'summary', 'service_requested', 'property_type'];
+const EXTRACTED_DATA_TEXT_KEYS = ['quiz', 'pain_points', 'pest_types', 'pests', 'issues', 'notes', 'summary', 'service_requested', 'property_type'];
 
 function flattenExtractedValues(val) {
   if (typeof val === 'string') return [val];

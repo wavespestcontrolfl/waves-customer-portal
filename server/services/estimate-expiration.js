@@ -43,9 +43,13 @@ function deliveryStateShowsHandoff(deliveryState) {
     && deliveryState.deliveredAt.some((ts) => Number.isFinite(Date.parse(ts)));
 }
 
+function rowShowsCustomerView(row) {
+  return Boolean(row && (row.viewed_at || row.last_viewed_at || Number(row.view_count) > 0));
+}
+
 function rowShowsDeliveryOrView(row) {
   if (!row) return false;
-  if (row.viewed_at || row.last_viewed_at || Number(row.view_count) > 0) return true;
+  if (rowShowsCustomerView(row)) return true;
   const data = parseEstimateDataObj(row.estimate_data);
   if (data && data.deliveryState && typeof data.deliveryState === 'object') {
     return deliveryStateShowsHandoff(data.deliveryState);
@@ -58,8 +62,11 @@ function rowShowsDeliveryOrView(row) {
 // True ONLY when the estimate had real customer delivery or view evidence before expiry
 // (Fable 5.2 + Astra 6.3, 2026-12-18): never-sent, never-viewed internal drafts still age
 // out cleanly for DB hygiene, but must not fire misleading "Customer walked away" office bells.
+// Evaluate deliveryState from the pre-update locked row (which carries estimate_data); the
+// post-update RETURNING row omits estimate_data and can only add real customer-view proof.
 function hadCustomerDeliveryOrView(preRow, postRow = null) {
-  return rowShowsDeliveryOrView(preRow) || rowShowsDeliveryOrView(postRow);
+  if (!preRow) return rowShowsDeliveryOrView(postRow);
+  return rowShowsDeliveryOrView(preRow) || rowShowsCustomerView(postRow);
 }
 
 // Every expiry flip also stamps WHY (estimator audit 2026-08-29 P0): the

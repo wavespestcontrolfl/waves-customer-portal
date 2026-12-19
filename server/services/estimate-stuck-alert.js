@@ -511,26 +511,14 @@ async function closeSettledStuckAlerts({ now = new Date(), conn = db } = {}) {
   }
 }
 
-function normalizePhoneDigits10(raw) {
-  const d = String(raw || '').replace(/\D/g, '');
-  return d.length >= 10 ? d.slice(-10) : '';
-}
-
-function normalizeEmailLower(raw) {
-  return String(raw || '').trim().toLowerCase();
-}
-
-function draftIdentityKey(row) {
-  if (row?.customer_id) return `c:${String(row.customer_id).toLowerCase()}`;
-  const phone10 = normalizePhoneDigits10(row?.customer_phone);
-  if (phone10) return `p:${phone10}`;
-  const email = normalizeEmailLower(row?.customer_email);
-  if (email) return `e:${email}`;
-  return `id:${row?.id}`;
-}
-
-const { sameProperty } = require('./estimate-draft-retire');
-const { bookingMatchesDraft } = require('./lead-estimate-auto-send');
+const {
+  buildSentByOwnerMap,
+  isSupersededBySamePropertySend,
+  isCustomerBookedAfterDraft,
+  isDuplicateDraftForSameOwnerAndProperty,
+  loadLaterSentEstimates,
+  loadBookedVisitsForDrafts,
+} = require('./lead-quote-sla-alarms');
 
 function parseEstData(raw) {
   if (!raw) return null;
@@ -567,61 +555,6 @@ function draftHasPrice(row) {
   return hasCommercialProposalPrice(row);
 }
 
-function verifiedHandoffMs(row) {
-  const data = parseEstData(row?.estimate_data);
-  const ds = data && typeof data.deliveryState === 'object' ? data.deliveryState : null;
-  if (ds) {
-    const firstMs = Date.parse(ds.firstDeliveredAt);
-    if (Number.isFinite(firstMs)) return firstMs;
-    const viewMs = Date.parse(row.viewed_at);
-    return Number.isFinite(viewMs) ? viewMs : NaN;
-  }
-  const ts = [row.sent_at, row.viewed_at].map((v) => (v ? Date.parse(v) : NaN)).filter(Number.isFinite);
-  if (ts.length) return Math.min(...ts);
-  return row.status === 'accepted' ? Date.parse(row.created_at) : NaN;
-}
-
-function sameDraftContact(draft, other) {
-  const custId = draft.customer_id ? String(draft.customer_id).toLowerCase() : null;
-  if (custId && other.customer_id && String(other.customer_id).toLowerCase() === custId) return true;
-  const phone10 = normalizePhoneDigits10(draft.customer_phone);
-  if (phone10 && normalizePhoneDigits10(other.customer_phone) === phone10) return true;
-  const email = normalizeEmailLower(draft.customer_email);
-  return Boolean(email && normalizeEmailLower(other.customer_email) === email);
-}
-
-function isSupersededDraft(draft, deliveredRows) {
-  const createdMs = Date.parse(draft.created_at);
-  if (!Number.isFinite(createdMs)) return false;
-  return deliveredRows.some((other) => {
-    if (!other || String(other.id) === String(draft.id)) return false;
-    // Only a NEWER quote (created after the draft) with a verified handoff after the draft
-    // for the SAME property supersedes it (mirrors lead-quote-sla-alarms.js).
-    const otherCreatedMs = Date.parse(other.created_at);
-    const handoffMs = verifiedHandoffMs(other);
-    if (!Number.isFinite(otherCreatedMs) || otherCreatedMs <= createdMs) return false;
-    if (!Number.isFinite(handoffMs) || handoffMs <= createdMs) return false;
-    if (!sameDraftContact(draft, other)) return false;
-    return sameProperty({
-      draft_property_id: draft.property_id || null,
-      draft_address: draft.address || '',
-      sent_property_id: other.property_id || null,
-      sent_address: other.address || '',
-    });
-  });
-}
-
-function isBookedAfterDraft(draft, bookedByCustomer) {
-  if (!draft?.customer_id || !(bookedByCustomer instanceof Map)) return false;
-  const createdMs = Date.parse(draft.created_at);
-  if (!Number.isFinite(createdMs)) return false;
-  const visits = bookedByCustomer.get(String(draft.customer_id)) || [];
-  return visits.some((v) => {
-    const bookedMs = Date.parse(v?.created_at);
-    return Number.isFinite(bookedMs) && bookedMs > createdMs && bookingMatchesDraft(v, draft);
-  });
-}
-
 function toActionableDraft(row, nowMs) {
   const ageMs = nowMs - new Date(row.created_at).getTime();
   return {
@@ -636,26 +569,28 @@ function toActionableDraft(row, nowMs) {
   };
 }
 
-function isActionableDraftCandidate(row, deliveredRows, seen, bookedByCustomer) {
+function isActionableDraftCandidate(row, sentByKey, kept, bookedByCustomer) {
   const phone = String(row?.customer_phone || '').trim();
   const email = String(row?.customer_email || '').trim();
   if (!phone && !email) return false;
   if (isInternalTestContact({ customerId: row?.customer_id, firstName: row?.customer_name, phone, email })) return false;
-  if (isBookedAfterDraft(row, bookedByCustomer)) return false;
-  if (isSupersededDraft(row, deliveredRows)) return false;
-  const key = `${draftIdentityKey(row)}|${String(row.property_id || row.address || '').trim().toLowerCase()}`;
-  if (seen.has(key)) return false;
-  seen.add(key);
-  return true;
+  const createdMs = Date.parse(row.created_at);
+  if (!Number.isFinite(createdMs)) return false;
+  if (isCustomerBookedAfterDraft(row, createdMs, bookedByCustomer)) return false;
+  if (isSupersededBySamePropertySend(row, createdMs, sentByKey)) return false;
+  return !kept.some((prev) => isDuplicateDraftForSameOwnerAndProperty(row, prev));
 }
 
 function filterActionableUnsentDrafts(rawDrafts, deliveredRows, now, bookedByCustomer = null) {
   const nowMs = now.getTime();
-  const seen = new Set();
+  const sentByKey = buildSentByOwnerMap(deliveredRows);
   const sorted = [...(rawDrafts || [])].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-  return sorted
-    .filter((row) => isActionableDraftCandidate(row, deliveredRows, seen, bookedByCustomer))
-    .map((row) => toActionableDraft(row, nowMs));
+  const kept = [];
+  for (const row of sorted) {
+    if (!isActionableDraftCandidate(row, sentByKey, kept, bookedByCustomer)) continue;
+    kept.push(row);
+  }
+  return kept.map((row) => toActionableDraft(row, nowMs));
 }
 
 function buildUnsentDraftWhy(items, overdueCount, needsPriceCount) {
@@ -710,27 +645,10 @@ async function closePriorUnsentDraftKeys(conn, now, keepKey, status, resolution)
  * Daily morning admin digest of genuinely actionable unsent estimate drafts
  * aged >=24h (flagging >=72h as overdue and $0 drafts as "needs price").
  * Skips synthetic/placeholder drafts, contactless rows, test customers,
- * duplicates per prospect, and drafts superseded by a newer sent/accepted quote.
+ * duplicates per prospect+property, booked visits, and drafts superseded
+ * by a newer verified quote handoff (shared helpers from lead-quote-sla-alarms.js).
  * Zero customer comms; closes prior day bells automatically when cleared.
  */
-async function loadBookedByCustomer(conn, rawDrafts, lookback) {
-  const customerIds = [...new Set((rawDrafts || []).map((r) => r.customer_id).filter(Boolean))];
-  if (!customerIds.length) return new Map();
-  const visits = await conn('scheduled_services')
-    .whereIn('customer_id', customerIds)
-    .where('created_at', '>=', lookback)
-    .whereNotIn('status', ['cancelled', 'skipped', 'rescheduled', 'no_show'])
-    .select('id', 'customer_id', 'property_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip', 'created_at');
-  const map = new Map();
-  for (const v of Array.isArray(visits) ? visits : []) {
-    const k = String(v.customer_id);
-    const list = map.get(k) || [];
-    list.push(v);
-    map.set(k, list);
-  }
-  return map;
-}
-
 async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = raiseAdminAlert } = {}) {
   const dateEt = etDateString(now);
   const dedupeKey = `${UNSENT_DRAFT_KEY_PREFIX}${dateEt}`;
@@ -759,17 +677,10 @@ async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = r
     return { dateEt, count: 0, overdueCount: 0, needsPriceCount: 0, outcome: 'clean', closed };
   }
 
-  const deliveredRows = await conn('estimates')
-    .whereNull('archived_at')
-    .where('created_at', '>=', lookback)
-    .where(function () {
-      this.whereNotNull('sent_at')
-        .orWhereNotNull('viewed_at')
-        .orWhereIn('status', ['sent', 'viewed', 'accepted']);
-    })
-    .select('id', 'customer_id', 'customer_phone', 'customer_email', 'property_id', 'address', 'estimate_data', 'created_at', 'sent_at', 'viewed_at', 'status');
-
-  const bookedByCustomer = await loadBookedByCustomer(conn, rawDrafts, lookback);
+  const [deliveredRows, bookedByCustomer] = await Promise.all([
+    loadLaterSentEstimates(conn, lookback, { requireCreatedAfter: false }),
+    loadBookedVisitsForDrafts(conn, rawDrafts),
+  ]);
   const items = filterActionableUnsentDrafts(rawDrafts, Array.isArray(deliveredRows) ? deliveredRows : [], now, bookedByCustomer);
   if (items.length === 0) {
     const closed = await closePriorUnsentDraftKeys(conn, now, null, 'cleared', 'Cleared — no aged unsent estimate drafts');

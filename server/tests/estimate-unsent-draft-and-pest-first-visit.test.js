@@ -33,8 +33,11 @@ const {
 
 function makeQuery(selectRows, updateRows = []) {
   const q = {};
-  const chain = () => q;
-  ['where', 'whereRaw', 'whereIn', 'whereNot', 'whereNotIn', 'whereNull', 'whereNotNull', 'orWhere', 'orWhereRaw', 'modify', 'forUpdate']
+  const chain = (...args) => {
+    if (typeof args[0] === 'function') args[0].call(q, q);
+    return q;
+  };
+  ['where', 'andWhere', 'whereRaw', 'whereIn', 'whereNot', 'whereNotIn', 'whereNull', 'whereNotNull', 'orWhere', 'orWhereRaw', 'orWhereIn', 'orWhereNotIn', 'orWhereNull', 'orWhereNotNull', 'modify', 'forUpdate', 'orderBy', 'limit']
     .forEach((m) => { q[m] = jest.fn(chain); });
   q.select = jest.fn(() => Promise.resolve(selectRows));
   q.first = jest.fn(() => Promise.resolve(selectRows[0] || null));
@@ -86,6 +89,32 @@ describe('PR 1A: estimate-expiration unsent-draft notification guard', () => {
     }));
   });
 
+  test('suppressed deliveryState send (sent_at set, no firstDeliveredAt, postRow lacks estimate_data) expires without firing walk-away bell', async () => {
+    const suppressedSend = {
+      id: 'd-suppressed', status: 'sent', customer_name: 'Suppressed Send',
+      sent_at: '2026-12-01T15:00:00Z', viewed_at: null, last_viewed_at: null, view_count: 0,
+      disposition: 'expired_unviewed',
+      estimate_data: { deliveryState: { firstDeliveredAt: null, lastDeliveredAt: null, failedChannels: ['sms', 'email'] } },
+    };
+    // Mirrors real UPDATE ... RETURNING flippedColumns (contains sent_at, omits estimate_data).
+    const postUpdateRow = {
+      id: 'd-suppressed', customer_name: 'Suppressed Send',
+      monthly_total: 40, annual_total: 480, onetime_total: 0,
+      disposition: 'expired_unviewed', sent_at: '2026-12-01T15:00:00Z',
+      viewed_at: null, last_viewed_at: null, view_count: 0,
+    };
+    const r1Sel = makeQuery([suppressedSend]);
+    const r1Row = makeQuery([suppressedSend], [postUpdateRow]);
+    const r2Sel = makeQuery([]);
+    const upcoming = makeQuery([]);
+    const queue = [r1Sel, r1Row, r1Row, r2Sel, upcoming];
+    db.mockImplementation(() => queue.shift());
+
+    const result = await runEstimateExpiration();
+    expect(result).toEqual({ aged: 1, dateExpired: 0 });
+    expect(triggerNotification).not.toHaveBeenCalled();
+  });
+
   test('hadCustomerDeliveryOrView distinguishes real delivery/view from pure unsent draft and suppressed deliveryState', () => {
     expect(hadCustomerDeliveryOrView({ status: 'draft', sent_at: null, viewed_at: null, view_count: 0 })).toBe(false);
     expect(hadCustomerDeliveryOrView({ status: 'draft', sent_at: '2026-12-10T00:00:00Z' })).toBe(true);
@@ -115,8 +144,8 @@ describe('PR 1A: runUnsentDraftAgingAlert morning digest', () => {
 
   test('filters duplicates, superseded drafts, contactless rows, and test customers; flags overdue and needs-price', () => {
     const drafts = [
-      { id: '1', customer_id: 'c1', customer_name: 'Jordan Rivera', customer_phone: '9415551111', service_interest: 'Quarterly Pest', annual_total: 420, onetime_total: 0, created_at: '2026-12-14T10:00:00Z' },
-      { id: '2', customer_id: 'c1', customer_name: 'Jordan Rivera', customer_phone: '9415551111', service_interest: 'Quarterly Pest', annual_total: 420, onetime_total: 0, created_at: '2026-12-16T10:00:00Z' },
+      { id: '1', customer_id: 'c1', customer_name: 'Jordan Rivera', customer_phone: '9415551111', address: '10 Oak St, Bradenton, FL 34211', service_interest: 'Quarterly Pest', annual_total: 420, onetime_total: 0, created_at: '2026-12-14T10:00:00Z' },
+      { id: '2', customer_id: null, customer_name: 'Jordan Rivera', customer_phone: '(941) 555-1111', address: '10 Oak Street, Bradenton, FL 34211', service_interest: 'Quarterly Pest', annual_total: 420, onetime_total: 0, created_at: '2026-12-16T10:00:00Z' },
       { id: '3', customer_id: 'c2', customer_name: 'Taylor Brooks', customer_phone: '9415552222', service_interest: 'Lawn Care', annual_total: 0, onetime_total: 0, created_at: '2026-12-17T08:00:00Z' },
       { id: '4', customer_id: 'c3', customer_name: 'Already Sent', customer_phone: '9415553333', address: '500 Bay Rd, Parrish, FL 34219', service_interest: 'Pest', annual_total: 400, onetime_total: 0, created_at: '2026-12-16T08:00:00Z' },
       { id: '5', customer_id: null, customer_name: 'No Contact', customer_phone: null, customer_email: null, service_interest: 'Pest', annual_total: 400, onetime_total: 0, created_at: '2026-12-15T08:00:00Z' },
@@ -125,24 +154,28 @@ describe('PR 1A: runUnsentDraftAgingAlert morning digest', () => {
       { id: '8', customer_id: 'c5', customer_name: 'Different Property', customer_phone: '9415555555', address: '200 Oak Rd, Parrish, FL 34219', service_interest: 'Pest', annual_total: 420, onetime_total: 0, created_at: '2026-12-16T08:00:00Z' },
       { id: '9', customer_id: 'c6', customer_name: 'Already Booked', customer_phone: '9415556666', address: '300 Pine St, Bradenton, FL 34211', service_interest: 'Pest', annual_total: 420, onetime_total: 0, created_at: '2026-12-16T08:00:00Z' },
       { id: '10', customer_id: 'c7', customer_name: 'Commercial Proposal', customer_phone: '9415557777', address: '400 Plaza Way, Sarasota, FL 34243', service_interest: 'Commercial Pest', annual_total: 0, monthly_total: 0, onetime_total: 0, estimate_data: { proposal: { buildings: [{ lineItems: [{ amount: 250 }] }] } }, created_at: '2026-12-16T09:00:00Z' },
+      { id: '11', customer_id: 'c8', customer_name: 'Unpublished Self Serve', customer_phone: '9415558888', address: '600 Palm Dr, Bradenton, FL 34211', service_interest: 'Pest', annual_total: 420, onetime_total: 0, created_at: '2026-12-16T07:00:00Z' },
     ];
     const delivered = [
-      // Newer sent estimate on same property supersedes c3's older draft ('4')
-      { id: 'sent-c3', customer_id: 'c3', customer_phone: '9415553333', address: '500 Bay Rd, Parrish, FL 34219', created_at: '2026-12-16T12:00:00Z', sent_at: '2026-12-16T12:05:00Z', status: 'sent' },
+      // Newer verified handoff on same property supersedes c3's older draft ('4')
+      { id: 'sent-c3', customer_id: 'c3', customer_phone: '9415553333', address: '500 Bay Rd, Parrish, FL 34219', created_at: '2026-12-16T12:00:00Z', sent_at: '2026-12-16T12:05:00Z', handed_off_at: '2026-12-16T12:05:00Z', status: 'sent' },
       // Older quote resent later MUST NOT suppress c4's newer follow-up draft ('7')
-      { id: 'older-sent-c4', customer_id: 'c4', customer_phone: '9415554444', address: '100 Main St, Bradenton, FL 34211', created_at: '2026-12-14T09:00:00Z', sent_at: '2026-12-17T09:05:00Z', status: 'sent' },
+      { id: 'older-sent-c4', customer_id: 'c4', customer_phone: '9415554444', address: '100 Main St, Bradenton, FL 34211', created_at: '2026-12-14T09:00:00Z', sent_at: '2026-12-17T09:05:00Z', handed_off_at: '2026-12-17T09:05:00Z', status: 'sent' },
       // Newer quote for a DIFFERENT property MUST NOT suppress c5's draft ('8')
-      { id: 'other-prop-c5', customer_id: 'c5', customer_phone: '9415555555', address: '999 Beach Blvd, Sarasota, FL 34231', created_at: '2026-12-16T12:00:00Z', sent_at: '2026-12-16T12:05:00Z', status: 'sent' },
+      { id: 'other-prop-c5', customer_id: 'c5', customer_phone: '9415555555', address: '999 Beach Blvd, Sarasota, FL 34231', created_at: '2026-12-16T12:00:00Z', sent_at: '2026-12-16T12:05:00Z', handed_off_at: '2026-12-16T12:05:00Z', status: 'sent' },
+      // Unpublished self-serve quote_wizard row stamps bare sent_at with NO verified handoff — MUST NOT suppress c8's draft ('11')
+      { id: 'wizard-c8', customer_id: 'c8', customer_phone: '9415558888', address: '600 Palm Dr, Bradenton, FL 34211', created_at: '2026-12-16T11:00:00Z', sent_at: '2026-12-16T11:00:00Z', status: 'sent', source: 'quote_wizard' },
     ];
     const bookedByCustomer = new Map([
       ['c6', [{ customer_id: 'c6', service_address_line1: '300 Pine St', service_address_city: 'Bradenton', service_address_zip: '34211', created_at: '2026-12-17T09:00:00Z' }]],
     ]);
 
     const out = filterActionableUnsentDrafts(drafts, delivered, now, bookedByCustomer);
-    expect(out.map((i) => i.id)).toEqual(['3', '7', '2', '10', '8']);
+    expect(out.map((i) => i.id)).toEqual(['3', '7', '2', '10', '8', '11']);
     expect(out.find((i) => i.id === '3')).toMatchObject({ needsPrice: true });
     expect(out.find((i) => i.id === '10')).toMatchObject({ needsPrice: false });
     expect(out.find((i) => i.id === '9')).toBeUndefined();
+    expect(out.find((i) => i.id === '1')).toBeUndefined();
   });
 
   test('raises one deduped daily bell validated through real composeAdminAlert and raiseAdminAlert', async () => {
@@ -214,6 +247,9 @@ describe('PR 1B: GATE_GENERAL_PEST_FIRST_VISIT_TREATS consultation suppression',
     expect(shouldSuppressGeneralPestConsultation({
       lead: { service_interest: 'Recurring Pest Control' },
     })).toBe(true);
+    expect(shouldSuppressGeneralPestConsultation({
+      lead: { service_interest: 'Recurring Pest Control', extracted_data: { quiz: { kind: 'pest', seeing: 'ants', property: 'house' } } },
+    })).toBe(true);
   });
 
   test('gate ON returns empty consultation email block for standard residential general pest', async () => {
@@ -258,6 +294,12 @@ describe('PR 1B: GATE_GENERAL_PEST_FIRST_VISIT_TREATS consultation suppression',
     ['Plural mosquitoes cue', { lead: { service_interest: 'Recurring Pest Control', transcript_summary: 'Heavy mosquitoes in the backyard' } }],
     ['Plural rodents cue', { lead: { service_interest: 'Recurring Pest Control', transcript_summary: 'Hearing rodents above the garage' } }],
     ['Specialty pain_points inside extracted_data', { lead: { service_interest: 'Quarterly Pest Control Service', extracted_data: { pain_points: ['wasp nest under eaves'] } } }],
+    ['Quiz seeing termites', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { quiz: { kind: 'pest', seeing: 'termites', property: 'house' } } } }],
+    ['Quiz seeing rodents', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { quiz: { kind: 'pest', seeing: 'rodents', property: 'house' } } } }],
+    ['Quiz seeing bedbugs', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { quiz: { kind: 'pest', seeing: 'bedbugs', property: 'house' } } } }],
+    ['Quiz seeing unsure', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { quiz: { kind: 'pest', seeing: 'unsure', property: 'house' } } } }],
+    ['Quiz commercial property business', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { quiz: { kind: 'pest', seeing: 'ants', property: 'business' } } } }],
+    ['Quiz lawn kind', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { quiz: { kind: 'lawn', seeing: 'bugs', property: 'house' } } } }],
     ['Inspection / come look request', { lead: { service_interest: 'Recurring Pest Control', notes: 'wants someone to come look first' } }],
     ['Missing / blank service_interest', { lead: { service_interest: '' } }],
     ['Multi-service estimate lineItems', { lead: { service_interest: 'Quarterly Pest Control Service' }, estimateData: { engineResult: { lineItems: [{ service: 'pest_control' }, { service: 'lawn_care' }] } } }],
