@@ -126,6 +126,41 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     expect(visitComposerProblem({ composerMeta: ANITA_META, willReview: false, ...state })).toBeNull();
   });
 
+  test('clearing Follow-up #1 while Follow-up #2 exists preserves both rows and timing during rewrite (Codex r1 P2)', () => {
+    let state;
+    function TwoFollowupHarness() {
+      state = useVisitFollowUpComposerState();
+      return <VisitFollowUpComposer meta={ANITA_META} state={state} willReview={false} />;
+    }
+    render(<TwoFollowupHarness />);
+    const firstBox = screen.getByLabelText('Follow-up 1 message');
+    fireEvent.focus(firstBox);
+    fireEvent.click(screen.getByRole('button', { name: '3d' }));
+    fireEvent.change(firstBox, { target: { value: 'Checking on the eaves.' } });
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add 2nd follow-up text/i }));
+    const secondBox = screen.getByLabelText('Follow-up 2 message');
+    fireEvent.change(secondBox, { target: { value: 'Checking on the patio.' } });
+
+    // Clear Follow-up #1 to rewrite it: must NOT delete row #1 or promote row #2 into #1's box.
+    fireEvent.change(firstBox, { target: { value: '' } });
+    expect(state.followups).toHaveLength(2);
+    expect(screen.getByLabelText('Follow-up 1 message').value).toBe('');
+    expect(screen.getByLabelText('Follow-up 2 message').value).toBe('Checking on the patio.');
+    fireEvent.change(firstBox, { target: { value: 'Checking on the garage.' } });
+    expect(state.followups.map((f) => ({ delayDays: f.delayDays, text: f.text }))).toEqual([
+      { delayDays: '3', text: 'Checking on the garage.' },
+      { delayDays: '7', text: 'Checking on the patio.' },
+    ]);
+
+    // Removing Follow-up #2 leaves only #1; clearing #1 and blurring drops the abandoned empty single row.
+    const removeBtns = screen.getAllByRole('button', { name: 'Remove' });
+    fireEvent.click(removeBtns[1]);
+    expect(state.followups).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText('Follow-up 1 message'), { target: { value: '' } });
+    fireEvent.blur(screen.getByLabelText('Follow-up 1 message'));
+    expect(state.followups).toEqual([]);
+  });
+
   test('blocks banned compliance wording inline and in visitComposerProblem', () => {
     render(<ComposerHarness meta={ANITA_META} willReview />);
     const noteBox = screen.getByPlaceholderText(/Swept the spider webs/i);

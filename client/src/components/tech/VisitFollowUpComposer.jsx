@@ -37,7 +37,6 @@ export function useVisitFollowUpComposerState() {
   const addFollowup = () => setFollowups((prev) => [...prev, { id: `fu-${Date.now()}-${prev.length}`, delayDays: '7', text: '' }]);
   const setFirstFollowup = (text, delayDays = '7') => setFollowups((prev) => {
     if (!prev.length) return text ? [{ id: 'fu-slot-0', delayDays: String(delayDays ?? '7'), text }] : [];
-    if (!text) return prev.slice(1);
     return [{ ...prev[0], text }, ...prev.slice(1)];
   });
   const updateFollowup = (id, patch) => setFollowups((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
@@ -304,7 +303,7 @@ function FollowUpPrimaryControls({ row, delayDays, text, meta, disabled, onDays,
   );
 }
 
-function FollowUpPrimaryBar({ row, meta, disabled, onText, onDays, onRemove }) {
+function FollowUpPrimaryBar({ row, extraCount = 0, meta, disabled, onText, onDays, onRemove }) {
   const textId = useId();
   const [active, setActive] = useState(false);
   const [draftDays, setDraftDays] = useState('7');
@@ -312,7 +311,11 @@ function FollowUpPrimaryBar({ row, meta, disabled, onText, onDays, onRemove }) {
   const text = row ? row.text : '';
   const expanded = Boolean(row || active);
   const handleDays = (val) => { setDraftDays(val); if (row) onDays(row.id, val); };
-  const handleBlur = (e) => { if (!e.currentTarget.contains(e.relatedTarget) && !row) setActive(false); };
+  const handleBlur = (e) => {
+    if (e.currentTarget.contains(e.relatedTarget)) return;
+    if (!row) { setActive(false); return; }
+    if (!row.text.trim() && extraCount === 0) { onRemove(row.id); setActive(false); }
+  };
 
   return (
     <div className="tech-followup-primary" onBlur={handleBlur}>
@@ -391,6 +394,7 @@ function FollowUpSectionCard({ meta, state, disabled }) {
       {showPrimaryBar ? (
         <FollowUpPrimaryBar
           row={primaryRow}
+          extraCount={extraRows.length}
           meta={meta}
           disabled={disabled}
           onText={state.setFirstFollowup}
