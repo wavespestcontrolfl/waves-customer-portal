@@ -490,15 +490,12 @@ function localitySnapshotHasStreetOrSubdivision(snap, callEx) {
   ].some(nonBlankText);
 }
 
-function heardLocalityRestatesOnFile(item) {
+function addressSnapshotRestatesOnFileLocality(item, snap) {
   const onFile = onFileAddress(item);
-  const payload = parseMaybeJson(item.payload) || {};
-  const snap = payload.heard_address;
   const callEx = parseMaybeJson(item.call_extraction);
   const ready = [
     onFile && onFile.address_line1,
     snap && typeof snap === 'object',
-    !payload.address_as_heard,
     callEx && typeof callEx === 'object',
   ].every(Boolean);
   if (!ready || localitySnapshotHasStreetOrSubdivision(snap, callEx)) return false;
@@ -514,6 +511,12 @@ function heardLocalityRestatesOnFile(item) {
     addressZip: onFile.zip ?? null,
     propertyCount: 1,
   });
+}
+
+function heardLocalityRestatesOnFile(item) {
+  const payload = parseMaybeJson(item.payload) || {};
+  if (payload.address_as_heard) return false;
+  return addressSnapshotRestatesOnFileLocality(item, payload.heard_address);
 }
 
 // The card's filing-time ask: scheduling_window on the scheduling-shaped
@@ -571,7 +574,8 @@ function requestedPlaces(item) {
 function requestedAddressIsOnFile(item) {
   const readings = requestedAddressReadings(item);
   if (!readings || additionalAddressReadings(item)?.length !== 0) return false;
-  return readings.every((r) => readingMatchesOnFile(item, r));
+  return readings.every((r) => readingMatchesOnFile(item, r))
+    || addressSnapshotRestatesOnFileLocality(item, requestAsk(item)?.requested_address);
 }
 
 // The address a booking is POSITIVELY at: its stamped service_address_*

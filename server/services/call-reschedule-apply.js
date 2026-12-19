@@ -201,15 +201,32 @@ async function pendingSmsOffer(conn, customerId, serviceId, now) {
   return (rows || []).find(offerOptions) || null;
 }
 
-function newerMoveForVisit(conn, visitId, after) {
-  return conn('reschedule_log').where({ scheduled_service_id: visitId }).where('created_at', '>', after).first('id');
+const NON_SPECIFIC_V2_CATEGORIES = new Set(['', 'other', 'unknown', 'none']);
+
+function newerMoveForVisit(conn, plan, settled) {
+  const visitId = plan.visitId;
+  const originalDate = plan.movedDate || (plan.from && plan.from.date) || null;
+  const q = conn('reschedule_log').where('created_at', '>', settled.created_at);
+  if (settled.customer_id && originalDate) {
+    q.where((qb) => qb.where({ scheduled_service_id: visitId }).orWhere({ customer_id: settled.customer_id, original_date: originalDate }));
+  } else {
+    q.where({ scheduled_service_id: visitId });
+  }
+  return q.first('id');
 }
 
-function matchesUnnamedMovedDateVisit(row, movedDate, primaryCategory) {
-  if (dateOnly(row.scheduled_date) !== movedDate) return false;
-  const askedLine = lineOfV2Category(primaryCategory);
-  if (!askedLine) return true;
+function unnamedCategoryAllowsVisit(row, primaryCategory) {
+  const raw = String(primaryCategory || '').trim().toLowerCase();
+  if (NON_SPECIFIC_V2_CATEGORIES.has(raw)) return true;
+  const askedLine = lineOfV2Category(raw);
+  if (!askedLine) return false;
   return lineOfServiceName(authoritativeServiceName(row)) === askedLine;
+}
+
+function selectUnnamedMovedDateCandidates(futureAtProperty, movedDate, primaryCategory) {
+  const onDay = futureAtProperty.filter((row) => dateOnly(row.scheduled_date) === movedDate);
+  if (onDay.length === 1 && !unnamedCategoryAllowsVisit(onDay[0], primaryCategory)) return [];
+  return onDay;
 }
 
 function resolveReschedulePropertyKey(v2, customer, knownKeys) {
@@ -353,7 +370,7 @@ function planRescheduleFromCall({ v2, call, customer, properties = [], candidate
     if (namedServices.size === 0 && !movedDate) return skip('service_needs_review');
     const upcoming = namedServices.size > 0
       ? futureAtProperty.filter((row) => serviceNameCandidates(authoritativeServiceName(row)).some((name) => namedServices.has(stripServiceSuffixes(name).toLowerCase())))
-      : futureAtProperty.filter((row) => matchesUnnamedMovedDateVisit(row, movedDate, serviceRequest.primary_service_category));
+      : selectUnnamedMovedDateCandidates(futureAtProperty, movedDate, serviceRequest.primary_service_category);
     if (!upcoming.length) return skip('service_needs_review');
     // Which visit the call moves: the one on the date the extraction grounded
     // as the appointment being moved (scheduling.moved_appointment_date).
@@ -416,6 +433,7 @@ function planRescheduleFromCall({ v2, call, customer, properties = [], candidate
     action: 'apply',
     propertyKey: targetKey,
     visitId: visit.id,
+    movedDate,
     dateMove: currentDate !== newDate,
     // A date move that shifts the series: every date move except a lawn rounds one-off (size rule,
     // owner 2026-10-31: 7 days or fewer inside the round moves only this visit).
@@ -792,7 +810,7 @@ async function applyCallReschedule({ conn, call, procGeneration = null, appointm
     if (plan.reason !== 'not_a_reschedule' && plan.reason !== 'no_v2_extraction') await stampSkipOnCards(conn, call.id, plan);
     return { outcome: 'skipped', reason: plan.reason, visitId: plan.visitId || null };
   }
-  if (await newerMoveForVisit(conn, plan.visitId, settled.created_at)) {
+  if (await newerMoveForVisit(conn, plan, settled)) {
     await stampSkipOnCards(conn, call.id, { reason: 'handled_after_call', visitId: plan.visitId });
     return { outcome: 'skipped', reason: 'handled_after_call', visitId: plan.visitId };
   }
@@ -823,7 +841,7 @@ async function applyCallReschedule({ conn, call, procGeneration = null, appointm
       .whereRaw("metadata->>'call_log_id' = ?", [String(call.id)]).first('id');
     if (applied) throw Object.assign(new Error('This call was already applied'), { code: 'CALL_RESCHEDULE_ALREADY_APPLIED' });
     const handled = await humanHandledRescheduleCard(trx, call.id);
-    const moved = await newerMoveForVisit(trx, plan.visitId, settled.created_at);
+    const moved = await newerMoveForVisit(trx, plan, settled);
     // Under the visit's OWN row lock: routes/schedule.js holds that lock while
     // it inserts the request, so locking here makes a portal submission either
     // visible to this check or forced to start after the move. Its transaction

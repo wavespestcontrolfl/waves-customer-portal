@@ -234,7 +234,7 @@ const COUNTY_FALLBACK_BLOCKED_STATUSES = new Set([
 ]);
 
 function predictionBlocksCountyFallback(av) {
-  if (!av || COUNTY_FALLBACK_BLOCKED_STATUSES.has(av.status)) return true;
+  if (!av || av.inServiceArea === false || COUNTY_FALLBACK_BLOCKED_STATUSES.has(av.status)) return true;
   const missing = Array.isArray(av.missingComponents) ? av.missingComponents : [];
   return missing.some((c) => /subpremise|unit/i.test(String(c)));
 }

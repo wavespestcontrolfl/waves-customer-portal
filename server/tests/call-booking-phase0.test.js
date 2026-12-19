@@ -19,7 +19,7 @@ const {
   isOpenProspectForOnFileAddressTrust,
 } = require('../services/call-recording-processor')._test;
 const { planRescheduleFromCall, applyCallReschedule } = require('../services/call-reschedule-apply');
-const { classifyTriageItem } = require('../services/triage-auto-resolve');
+const { classifyTriageItem, requestedAddressIsOnFile, bookingCoversRequest } = require('../services/triage-auto-resolve');
 
 const AV_MISSING = { status: 'missing_component', inServiceArea: true, county: 'Manatee County' };
 const AV_CLEAN = { status: 'validated_accept', inServiceArea: true, county: 'Manatee County' };
@@ -132,6 +132,12 @@ describe('Phase 0: single-property landmark locality restatement', () => {
     }],
     ['conflicting local CDP (Cortez) in raw_text', savedSingleHome, {
       property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: '34210 near the park in Cortez' } },
+    }],
+    ['explicit address negation near landmark', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: 'not the address on file, near the park in Bradenton' } },
+    }],
+    ['out-of-list city after "in" near landmark (Fort Myers)', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: 'near the park in Fort Myers' } },
     }],
     ['shared-phone ambiguous account', { ...savedSingleHome, sharedPhoneAmbiguous: true }, {}],
   ])('blocks on-file trust on %s', (_label, known, override) => {
@@ -277,6 +283,7 @@ describe('Phase 0: collapsed-whitespace County Parcel GIS match & recovery fallb
 
   test.each([
     ['api_unavailable verdict', ['11743 Samplerina Cove, Bradenton, FL 34211'], { status: 'api_unavailable', inServiceArea: null }],
+    ['out-of-service-area missing_component verdict', ['11743 Samplerina Cove, Miami, FL 33101'], { status: 'missing_component', inServiceArea: false }],
     ['missing subpremise verdict', ['11743 Samplerina Cove, Bradenton, FL 34211'], { status: 'missing_component', missingComponents: ['subpremise'], inServiceArea: true }],
     ['truncated prediction list (>3)', [
       '11743 Samplerina A, Bradenton, FL 34211',
@@ -303,34 +310,39 @@ describe('Phase 0: collapsed-whitespace County Parcel GIS match & recovery fallb
 });
 
 describe('Phase 0: live human after_hours_emergency fail-open guard', () => {
-  test('demotes after_hours_emergency on confirmed on-the-hour non-voicemail live calls when failOpen is on', () => {
+  const COMMIT_QUOTE = 'We will see you Sunday, December 20 at 5 PM.';
+  const COMMIT_TRANSCRIPT = `Agent: ${COMMIT_QUOTE}\nCaller: Thank you.`;
+  const CALL_AT = '2026-12-18T11:43:00Z';
+  const groundedEvidence = [{ field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: COMMIT_QUOTE }];
+  const trustedOpts = {
+    failOpen: true, callerAni: ANI, addressValidation: AV_CLEAN,
+    transcriptLabelsTrusted: true, transcript: COMMIT_TRANSCRIPT, callStartedAt: CALL_AT,
+  };
+
+  test('demotes after_hours_emergency on grounded confirmed on-the-hour live calls into failedOpenFlags and gateDemotedFlags', () => {
     const ex = makeConfirmedExtraction({
       triage_flags: ['after_hours_emergency'],
+      evidence: groundedEvidence,
       property: { service_address: { street_line_1: '100 Sample Oak Ave', city: 'Bradenton', state: 'FL', postal_code: '34210' } },
     });
-    const r = canAutoRoute(ex, { failOpen: true, callerAni: ANI, addressValidation: AV_CLEAN });
+    const r = canAutoRoute(ex, trustedOpts);
     expect(r.allowed).toBe(true);
     expect(r.failedOpenFlags).toContain('after_hours_emergency');
+    expect(r.gateDemotedFlags).toContain('after_hours_emergency');
   });
 
-  test('still blocks after_hours_emergency on voicemails, off-hour starts, or when failOpen is off', () => {
-    const vm = makeConfirmedExtraction({ meta: { is_voicemail: true }, triage_flags: ['after_hours_emergency'] });
-    expect(canAutoRoute(vm, { failOpen: true, callerAni: ANI, addressValidation: AV_CLEAN }).allowed).toBe(false);
-
-    const offHour = makeConfirmedExtraction({
+  test('still blocks after_hours_emergency on voicemails, off-hour starts, untrusted labels, ungrounded claims, or failOpen off', () => {
+    const ex = makeConfirmedExtraction({
       triage_flags: ['after_hours_emergency'],
-      scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-20T17:30:00-05:00' },
+      evidence: groundedEvidence,
+      property: { service_address: { street_line_1: '100 Sample Oak Ave', city: 'Bradenton', state: 'FL', postal_code: '34210' } },
     });
-    expect(canAutoRoute(offHour, { failOpen: true, callerAni: ANI, addressValidation: AV_CLEAN }).allowed).toBe(false);
-
-    const noFailOpen = makeConfirmedExtraction({ triage_flags: ['after_hours_emergency'] });
-    expect(canAutoRoute(noFailOpen, { failOpen: false, callerAni: ANI, addressValidation: AV_CLEAN }).allowed).toBe(false);
-
-    const uncommitted = makeConfirmedExtraction({
-      triage_flags: ['after_hours_emergency'],
-      scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-20T17:00:00-05:00', agent_committed_booking: false, caller_accepted_slot: false },
-    });
-    expect(canAutoRoute(uncommitted, { failOpen: true, callerAni: ANI, addressValidation: AV_CLEAN }).allowed).toBe(false);
+    expect(canAutoRoute({ ...ex, meta: { is_voicemail: true } }, trustedOpts).allowed).toBe(false);
+    expect(canAutoRoute(ex, { ...trustedOpts, transcriptLabelsTrusted: false }).allowed).toBe(false);
+    expect(canAutoRoute({ ...ex, evidence: [] }, trustedOpts).allowed).toBe(false);
+    expect(canAutoRoute(ex, { ...trustedOpts, failOpen: false }).allowed).toBe(false);
+    expect(canAutoRoute({ ...ex, scheduling: { ...ex.scheduling, confirmed_start_at: '2026-12-20T17:30:00-05:00' } }, trustedOpts).allowed).toBe(false);
+    expect(canAutoRoute({ ...ex, scheduling: { ...ex.scheduling, agent_committed_booking: false, caller_accepted_slot: false } }, trustedOpts).allowed).toBe(false);
   });
 });
 
@@ -410,6 +422,21 @@ describe('Phase 0: call-reschedule-apply sole-visit & per-visit newerMove fixes'
       appointmentCreated: false, now: NOW, transcriptLabelsTrusted: true, acceptedSlot: true,
     });
     expect(wrongLine).toMatchObject({ action: 'skip', reason: 'service_needs_review' });
+
+    const twoDifferentServicesSameDay = planRescheduleFromCall({
+      v2: baseV2({ service_request: { specific_service_name: null, primary_service_category: 'pest_general', secondary_categories: [] } }),
+      call, customer: baseCustomer(), properties: [],
+      candidates: [baseVisit({ id: 'v-pest' }), baseVisit({ id: 'v-lawn', service_id: 'svc-l', service_type: 'Lawn Care Service', catalog_service_name: 'Lawn Care Service' })],
+      appointmentCreated: false, now: NOW, transcriptLabelsTrusted: true, acceptedSlot: true,
+    });
+    expect(twoDifferentServicesSameDay).toMatchObject({ action: 'skip', reason: 'ambiguous_visit' });
+
+    const unclassifiableCat = planRescheduleFromCall({
+      v2: baseV2({ service_request: { specific_service_name: null, primary_service_category: 'inspection_only', secondary_categories: [] } }),
+      call, customer: baseCustomer(), properties: [], candidates: [baseVisit()],
+      appointmentCreated: false, now: NOW, transcriptLabelsTrusted: true, acceptedSlot: true,
+    });
+    expect(unclassifiableCat).toMatchObject({ action: 'skip', reason: 'service_needs_review' });
   });
 
   test('scopes newerMove strictly to target visitId (unrelated account visit move does not block)', async () => {
@@ -430,7 +457,18 @@ describe('Phase 0: call-reschedule-apply sole-visit & per-visit newerMove fixes'
     const conn = (table) => {
       const state = { table, where: [] };
       const q = {
-        where(...a) { state.where.push(a); if (table === 'reschedule_log') seenReschedWhere.push(a); return q; },
+        where(...a) {
+          state.where.push(a);
+          if (table === 'reschedule_log') {
+            if (typeof a[0] === 'function') a[0](q);
+            else seenReschedWhere.push(a);
+          }
+          return q;
+        },
+        orWhere(...a) {
+          if (table === 'reschedule_log') seenReschedWhere.push(a);
+          return q;
+        },
         whereIn() { return q; },
         whereNotIn() { return q; },
         whereNull() { state.nulled = true; return q; },
@@ -530,5 +568,62 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
 
     const noExtractionItem = { ...baseItem, call_extraction: null };
     expect(classifyTriageItem(noExtractionItem, ev)).toBeNull();
+  });
+
+  test('bookingCoversRequest recognizes landmark-only requested_address as on-file for sole-property booking evidence', () => {
+    const item = {
+      id: 'card-2',
+      call_log_id: 'call-2',
+      call_customer_id: 'cust-1',
+      reason_code: 'address_unverified',
+      category: 'address_review',
+      status: 'open',
+      created_at: '2026-12-18T15:00:00Z',
+      customer_deleted_at: null,
+      call_extraction: {
+        caller: { relationship_to_property: 'owner' },
+        triage_flags: ['address_unverified'],
+        property: { additional_properties: [], service_address: {} },
+      },
+      payload: {
+        scheduling_window: {
+          status: 'confirmed',
+          confirmed_start_at: '2026-12-20T17:00:00-05:00',
+          requested_service_intent: 'inspection_only',
+          requested_service_categories: ['inspection_only'],
+          requested_specific_service: 'Waves Assessment',
+          requested_address: {
+            city: 'Bradenton',
+            postal_code: '34210',
+            raw_text: '34210, right next to like the sample golf course',
+            street_line_1: null,
+            street_line_2: null,
+            additional_properties: 0,
+          },
+        },
+        on_file_address: {
+          address_line1: '100 Sample Oak Ave',
+          address_line2: null,
+          city: 'Bradenton',
+          zip: '34210',
+        },
+      },
+    };
+    expect(requestedAddressIsOnFile(item)).toBe(true);
+    const bookedVisit = {
+      id: 'v-99',
+      customer_id: 'cust-1',
+      source_call_log_id: null,
+      created_at: '2026-12-18T18:30:00Z',
+      scheduled_date: '2026-12-20',
+      window_start: '17:00:00',
+      status: 'confirmed',
+      service_type: 'Waves Assessment',
+      service_category_snapshot: 'inspection',
+      service_address_line1: '100 Sample Oak Ave',
+      service_address_city: 'Bradenton',
+      service_address_zip: '34210',
+    };
+    expect(bookingCoversRequest(item, [bookedVisit], { singleProperty: true, places: new Map(), handMade: true })).toBe(true);
   });
 });

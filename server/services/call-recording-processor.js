@@ -2665,18 +2665,18 @@ async function summarizePriorCall(contactPhone, currentCallId = null, conn = db,
   }
 }
 
-async function summarizeKnownCallerWithPropertyCount(customer) {
+async function summarizeKnownCallerWithPropertyCount(customer, callContactPhone = null) {
   const summary = summarizeKnownCaller(customer);
   if (!summary || !customer?.id) return summary;
   try {
-    const phoneDigits = String(customer.phone || '').replace(/\D/g, '').slice(-10);
-    if (phoneDigits.length === 10) {
-      const siblingRow = await db('customers')
-        .whereNull('deleted_at')
-        .whereNot('id', customer.id)
-        .whereRaw("right(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?", [phoneDigits])
-        .first('id');
-      if (siblingRow) summary.sharedPhoneAmbiguous = true;
+    const checkPhones = [...new Set([callContactPhone, customer.phone].filter(Boolean))];
+    const { knownCallerCustomers } = require('../utils/known-caller-phone');
+    for (const phoneToCheck of checkPhones) {
+      const matches = await knownCallerCustomers(db, phoneToCheck, ['id'], 2);
+      if (matches.some((r) => String(r.id) !== String(customer.id))) {
+        summary.sharedPhoneAmbiguous = true;
+        break;
+      }
     }
     const row = await db('customer_properties').where({ customer_id: customer.id, active: true }).count('* as n').first();
     const n = Number(row?.n);
@@ -3310,6 +3310,9 @@ function applyOnFileAddressVerdict(knownCaller, verdict, extraction = null) {
 // stored — a non-Florida state fails closed rather than being rewritten to
 // FL, or Google would accept a synthesized Florida address the proof
 // snapshot never carried (codex #4685 r2 P1).
+// Owner-approved Phase 0 expansion (2026-12-18 "go all"): confirmed single-property
+// residential open prospects beyond new_lead (~2–5 calls/mo; $0.00/mo incremental spend
+// within Google Maps Platform's existing $200/mo free credit tier; unconfirmed calls skipped).
 async function trustValidatedNewLeadAddress(knownCaller, { validate = validateAddress, extraction = null, failOpen = true, isFormAddress = onFileAddressIsFromWebForm } = {}) {
   if (!isOpenProspectForOnFileAddressTrust(knownCaller, extraction)) return knownCaller;
   if (knownCaller.onFileAddressVerdict !== undefined) return knownCaller;   // already judged this pass
@@ -3326,7 +3329,7 @@ async function trustValidatedNewLeadAddress(knownCaller, { validate = validateAd
   const rawState = String(knownCaller.addressState || '').trim();
   const storedState = rawState ? normalizeState(rawState) : '';
   if (rawState && storedState !== SERVICE_STATE) {
-    return applyOnFileAddressVerdict(knownCaller, { status: 'stored_state_outside_service_area', inServiceArea: false });
+    return applyOnFileAddressVerdict(knownCaller, { status: 'stored_state_outside_service_area', inServiceArea: false }, extraction);
   }
   const judgedState = storedState || SERVICE_STATE;
   const address = onFileAddressJudged(knownCaller, judgedState);
@@ -3338,7 +3341,7 @@ async function trustValidatedNewLeadAddress(knownCaller, { validate = validateAd
     verdict = await validate({ addressLines: lines, administrativeArea: SERVICE_STATE });
   } catch (err) {
     logger.warn(`[call-proc] on-file address validation skipped for new lead ${knownCaller.id}: ${err.message}`);
-    return applyOnFileAddressVerdict(knownCaller, { status: 'validator_error', inServiceArea: null, address });
+    return applyOnFileAddressVerdict(knownCaller, { status: 'validator_error', inServiceArea: null, address }, extraction);
   }
   // GATE_CALL_LEAD_FORM_ADDRESS_STREET_LEVEL: a confirmed booking on a web-form
   // lead's own typed address that Google resolved only to the street. Every
@@ -3348,7 +3351,7 @@ async function trustValidatedNewLeadAddress(knownCaller, { validate = validateAd
     if (evidence && await isFormAddress(knownCaller)) {
       return applyOnFileAddressVerdict(knownCaller, {
         status: STREET_LEVEL_FORM_STATUS, inServiceArea: true, address, streetLevel: evidence,
-      });
+      }, extraction);
     }
   }
   return applyOnFileAddressVerdict(knownCaller, { status: verdict?.status || null, inServiceArea: verdict?.inServiceArea ?? null, address }, extraction);
@@ -13629,7 +13632,7 @@ const CallRecordingProcessor = {
           ? await db('customers').where({ id: customerLinkOverride.customer_id }).whereNull('deleted_at').first()
           : null)
         : await findCustomerForCallContact(contactPhone, {});
-      knownCaller = await summarizeKnownCallerWithPropertyCount(knownCustomer);
+      knownCaller = await summarizeKnownCallerWithPropertyCount(knownCustomer, contactPhone);
       knownCallerLastNameOnFile = !!knownCustomer
         && !require('./call-commitments').isMissingName(knownCustomer.last_name);
     } catch (e) {

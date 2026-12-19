@@ -2751,10 +2751,12 @@ function canAutoRoute(extraction, opts = {}) {
   return result;
 }
 
-function isLiveHumanBookedAfterHours(extraction, startOnTheHour) {
+function isLiveHumanBookedAfterHours(extraction, startOnTheHour, opts) {
   const s = extraction?.scheduling;
-  return Boolean(startOnTheHour && extraction?.meta?.is_voicemail !== true
-    && s?.agent_committed_booking === true && s?.caller_accepted_slot === true);
+  if (!startOnTheHour || extraction?.meta?.is_voicemail === true) return false;
+  if (opts?.transcriptLabelsTrusted !== true) return false;
+  if (s?.agent_committed_booking !== true || s?.caller_accepted_slot !== true) return false;
+  return hasAgentCommittedEvidence(extraction, opts?.transcript, opts?.callStartedAt);
 }
 
 function canAutoRouteDecision(extraction, opts = {}, out = {}) {
@@ -2863,8 +2865,8 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
     // (restatesOnFileAddress compares it as a house-less street).
     unclearServiceOk = unclearServiceAssessmentApplies(extraction, opts, avPositivelyValidated);
     appointmentBlockingFlags = appointmentBlockingFlags.filter((f) => {
-      if ((f === 'caller_phone_missing' && aniPresent) || (f === 'after_hours_emergency' && isLiveHumanBookedAfterHours(extraction, startOnTheHour))) { failedOpenFlags.push(f); return false; }
-      if (f === 'low_extraction_confidence' && knownCustomerConfidenceTrusted) { failedOpenFlags.push(f); return false; }
+      if ((f === 'caller_phone_missing' && aniPresent) || (f === 'low_extraction_confidence' && knownCustomerConfidenceTrusted)) { failedOpenFlags.push(f); return false; }
+      if (f === 'after_hours_emergency' && isLiveHumanBookedAfterHours(extraction, startOnTheHour, opts)) { failedOpenFlags.push(f); gateDemotedFlags.push(f); return false; }
       if (FAIL_OPEN_KNOWN_CUSTOMER_ADDRESS_FLAGS.has(f) && knownCustomerHasAddress && !newAddressGiven) { failedOpenFlags.push(f); return false; }
       // GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT (owner-approved, 2026-09-30): the
       // service being unclear must not park a booking whose time and place are
@@ -3583,14 +3585,36 @@ function rawContainsConflictingSwflCity(raw, savedCity, savedZip, allowAlias) {
   return false;
 }
 
+const ADDRESS_NEGATION_RE = /\b(?:not|isn'?t|aren'?t|wasn'?t|weren'?t|wrong|different|no\s+longer)\b/i;
+const IN_PLACE_PHRASE_RE = /\bin\s+([a-z][a-z\s'-]{1,28}?)(?=\s*(?:,|\.|;|\b(?:fl|florida|near|next|close|right|by|around|behind|across|off|out|\d{5})\b|$))/gi;
+const GENERIC_IN_PLACE_WORDS = new Set([
+  'town', 'the', 'my', 'our', 'a', 'an', 'back', 'front', 'area', 'neighborhood',
+  'community', 'florida', 'fl', 'manatee', 'sarasota', 'charlotte', 'county',
+]);
+
+function rawContainsConflictingInPlace(raw, savedCity, savedZip, allowAlias) {
+  const text = String(raw || '').toLowerCase();
+  IN_PLACE_PHRASE_RE.lastIndex = 0;
+  let match;
+  while ((match = IN_PLACE_PHRASE_RE.exec(text)) !== null) {
+    const place = cityKey(match[1]);
+    if (!place || GENERIC_IN_PLACE_WORDS.has(place)) continue;
+    const firstWord = place.split(' ')[0];
+    if (firstWord === 'the' || firstWord === 'my' || firstWord === 'our' || firstWord === 'a' || firstWord === 'an') continue;
+    if (!localityCitiesAgree(place, savedCity, savedZip, allowAlias)) return true;
+  }
+  return false;
+}
+
 function rawIsSinglePropertyLandmarkLocality({ raw, sa, savedCity, savedZip, allowAlias, structured, units, hasPositiveLocality }) {
   if (!allowAlias || !raw || !hasPositiveLocality) return false;
   if (structured.length || units.length || String(sa.subdivision_or_community || '').trim()) return false;
-  if (!LANDMARK_PREPOSITION_RE.test(raw)) return false;
+  if (ADDRESS_NEGATION_RE.test(raw) || !LANDMARK_PREPOSITION_RE.test(raw)) return false;
   if (RAW_STREET_SUFFIX_RE.test(raw) || RAW_UNIT_TOKEN_RE.test(raw)) return false;
   const digitTokens = String(raw).match(/\d+(?:-\d{4})?/g) || [];
   if (digitTokens.some((tok) => !savedZip || tok.replace(/-\d{4}$/, '') !== savedZip)) return false;
-  return !rawContainsConflictingSwflCity(raw, savedCity, savedZip, allowAlias);
+  return !rawContainsConflictingSwflCity(raw, savedCity, savedZip, allowAlias)
+    && !rawContainsConflictingInPlace(raw, savedCity, savedZip, allowAlias);
 }
 
 function statesNewAddress(extraction, knownCustomer = null) {
