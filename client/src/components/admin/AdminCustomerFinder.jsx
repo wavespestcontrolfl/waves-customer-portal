@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Calendar, ChevronRight, FileText, User } from 'lucide-react';
@@ -118,7 +119,7 @@ export default function AdminCustomerFinder({ query, onSelect, recent, scope = '
     {status === 'loading' && <p role="status" className="px-2 py-1 text-14 text-zinc-500">Searching {noun}…</p>}
     {status === 'error' && <div role="alert" className="flex items-center justify-between gap-2 px-2 py-1 text-14 text-zinc-600">
       <span>Couldn’t search {noun}.</span>
-      <Button variant="ghost" className="shrink-0 !px-3" onClick={() => setRetryNonce((n) => n + 1)}>Retry</Button>
+      <Button variant="primary" className="min-h-11 shrink-0 !px-3" onClick={() => setRetryNonce((n) => n + 1)}>Retry</Button>
     </div>}
     {status === 'ready' && items.length === 0 && <p role="status" className="px-2 py-1 text-14 text-zinc-500">No matching {noun}.</p>}
     {status === 'ready' && items.length > 0 && <>
