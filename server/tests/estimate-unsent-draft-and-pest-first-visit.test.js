@@ -86,11 +86,27 @@ describe('PR 1A: estimate-expiration unsent-draft notification guard', () => {
     }));
   });
 
-  test('hadCustomerDeliveryOrView distinguishes sent/viewed from pure unsent draft', () => {
+  test('hadCustomerDeliveryOrView distinguishes real delivery/view from pure unsent draft and suppressed deliveryState', () => {
     expect(hadCustomerDeliveryOrView({ status: 'draft', sent_at: null, viewed_at: null, view_count: 0 })).toBe(false);
     expect(hadCustomerDeliveryOrView({ status: 'draft', sent_at: '2026-12-10T00:00:00Z' })).toBe(true);
     expect(hadCustomerDeliveryOrView({ status: 'draft', viewed_at: '2026-12-10T00:00:00Z' })).toBe(true);
     expect(hadCustomerDeliveryOrView({ status: 'sent', sent_at: null })).toBe(true);
+    // Delivery attempted by send path, but every channel was suppressed/failed and customer never viewed
+    expect(hadCustomerDeliveryOrView({
+      status: 'sent',
+      sent_at: '2026-12-10T00:00:00Z',
+      viewed_at: null,
+      view_count: 0,
+      estimate_data: { deliveryState: { firstDeliveredAt: null, lastDeliveredAt: null, failedChannels: ['sms', 'email'] } },
+    })).toBe(false);
+    // Real deliveryState handoff counts as reached
+    expect(hadCustomerDeliveryOrView({
+      status: 'sent',
+      sent_at: '2026-12-10T00:00:00Z',
+      viewed_at: null,
+      view_count: 0,
+      estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-10T00:01:00Z' } },
+    })).toBe(true);
   });
 });
 
@@ -102,25 +118,31 @@ describe('PR 1A: runUnsentDraftAgingAlert morning digest', () => {
       { id: '1', customer_id: 'c1', customer_name: 'Jordan Rivera', customer_phone: '9415551111', service_interest: 'Quarterly Pest', annual_total: 420, onetime_total: 0, created_at: '2026-12-14T10:00:00Z' },
       { id: '2', customer_id: 'c1', customer_name: 'Jordan Rivera', customer_phone: '9415551111', service_interest: 'Quarterly Pest', annual_total: 420, onetime_total: 0, created_at: '2026-12-16T10:00:00Z' },
       { id: '3', customer_id: 'c2', customer_name: 'Taylor Brooks', customer_phone: '9415552222', service_interest: 'Lawn Care', annual_total: 0, onetime_total: 0, created_at: '2026-12-17T08:00:00Z' },
-      { id: '4', customer_id: 'c3', customer_name: 'Already Sent', customer_phone: '9415553333', service_interest: 'Pest', annual_total: 400, onetime_total: 0, created_at: '2026-12-16T08:00:00Z' },
+      { id: '4', customer_id: 'c3', customer_name: 'Already Sent', customer_phone: '9415553333', address: '500 Bay Rd, Parrish, FL 34219', service_interest: 'Pest', annual_total: 400, onetime_total: 0, created_at: '2026-12-16T08:00:00Z' },
       { id: '5', customer_id: null, customer_name: 'No Contact', customer_phone: null, customer_email: null, service_interest: 'Pest', annual_total: 400, onetime_total: 0, created_at: '2026-12-15T08:00:00Z' },
       { id: '6', customer_id: 'c-test', customer_name: 'Shakedown Test', customer_phone: '9415553489', service_interest: 'Pest', annual_total: 400, onetime_total: 0, created_at: '2026-12-15T08:00:00Z' },
-      { id: '7', customer_id: 'c4', customer_name: 'Followup Revision', customer_phone: '9415554444', service_interest: 'Lawn Care', annual_total: 600, onetime_total: 0, created_at: '2026-12-16T14:00:00Z' },
+      { id: '7', customer_id: 'c4', customer_name: 'Followup Revision', customer_phone: '9415554444', address: '100 Main St, Bradenton, FL 34211', service_interest: 'Lawn Care', annual_total: 600, onetime_total: 0, created_at: '2026-12-16T14:00:00Z' },
+      { id: '8', customer_id: 'c5', customer_name: 'Different Property', customer_phone: '9415555555', address: '200 Oak Rd, Parrish, FL 34219', service_interest: 'Pest', annual_total: 420, onetime_total: 0, created_at: '2026-12-16T08:00:00Z' },
+      { id: '9', customer_id: 'c6', customer_name: 'Already Booked', customer_phone: '9415556666', address: '300 Pine St, Bradenton, FL 34211', service_interest: 'Pest', annual_total: 420, onetime_total: 0, created_at: '2026-12-16T08:00:00Z' },
+      { id: '10', customer_id: 'c7', customer_name: 'Commercial Proposal', customer_phone: '9415557777', address: '400 Plaza Way, Sarasota, FL 34243', service_interest: 'Commercial Pest', annual_total: 0, monthly_total: 0, onetime_total: 0, estimate_data: { proposal: { buildings: [{ lineItems: [{ amount: 250 }] }] } }, created_at: '2026-12-16T09:00:00Z' },
     ];
     const delivered = [
-      // Newer sent estimate supersedes c3's older draft ('4')
-      { id: 'sent-c3', customer_id: 'c3', customer_phone: '9415553333', created_at: '2026-12-16T12:00:00Z', sent_at: '2026-12-16T12:05:00Z', status: 'sent' },
-      // Older sent estimate MUST NOT suppress c4's newer follow-up draft ('7')
-      { id: 'older-sent-c4', customer_id: 'c4', customer_phone: '9415554444', created_at: '2026-12-14T09:00:00Z', sent_at: '2026-12-14T09:05:00Z', status: 'sent' },
+      // Newer sent estimate on same property supersedes c3's older draft ('4')
+      { id: 'sent-c3', customer_id: 'c3', customer_phone: '9415553333', address: '500 Bay Rd, Parrish, FL 34219', created_at: '2026-12-16T12:00:00Z', sent_at: '2026-12-16T12:05:00Z', status: 'sent' },
+      // Older quote resent later MUST NOT suppress c4's newer follow-up draft ('7')
+      { id: 'older-sent-c4', customer_id: 'c4', customer_phone: '9415554444', address: '100 Main St, Bradenton, FL 34211', created_at: '2026-12-14T09:00:00Z', sent_at: '2026-12-17T09:05:00Z', status: 'sent' },
+      // Newer quote for a DIFFERENT property MUST NOT suppress c5's draft ('8')
+      { id: 'other-prop-c5', customer_id: 'c5', customer_phone: '9415555555', address: '999 Beach Blvd, Sarasota, FL 34231', created_at: '2026-12-16T12:00:00Z', sent_at: '2026-12-16T12:05:00Z', status: 'sent' },
     ];
+    const bookedByCustomer = new Map([
+      ['c6', [{ customer_id: 'c6', service_address_line1: '300 Pine St', service_address_city: 'Bradenton', service_address_zip: '34211', created_at: '2026-12-17T09:00:00Z' }]],
+    ]);
 
-    const out = filterActionableUnsentDrafts(drafts, delivered, now);
-    expect(out).toHaveLength(3);
-    // Dedupes c1 keeping newest ('2'), keeps c4's newer follow-up ('7'), skips superseded c3, skips contactless & test customer
-    expect(out.map((i) => i.id)).toEqual(['3', '7', '2']);
-    expect(out[0]).toMatchObject({ id: '3', needsPrice: true, overdue: false });
-    expect(out[1]).toMatchObject({ id: '7', needsPrice: false, overdue: false });
-    expect(out[2]).toMatchObject({ id: '2', needsPrice: false, overdue: false });
+    const out = filterActionableUnsentDrafts(drafts, delivered, now, bookedByCustomer);
+    expect(out.map((i) => i.id)).toEqual(['3', '7', '2', '10', '8']);
+    expect(out.find((i) => i.id === '3')).toMatchObject({ needsPrice: true });
+    expect(out.find((i) => i.id === '10')).toMatchObject({ needsPrice: false });
+    expect(out.find((i) => i.id === '9')).toBeUndefined();
   });
 
   test('raises one deduped daily bell validated through real composeAdminAlert and raiseAdminAlert', async () => {
@@ -133,10 +155,12 @@ describe('PR 1A: runUnsentDraftAgingAlert morning digest', () => {
     };
     const qDrafts = makeQuery([draftRow]);
     const qDelivered = makeQuery([]);
+    const qBooked = makeQuery([]);
     const qOpenKeys = makeQuery([]);
     const conn = jest.fn()
       .mockReturnValueOnce(qDrafts)
       .mockReturnValueOnce(qDelivered)
+      .mockReturnValueOnce(qBooked)
       .mockReturnValueOnce(qOpenKeys);
     conn.raw = jest.fn((sql) => sql);
 
@@ -233,6 +257,7 @@ describe('PR 1B: GATE_GENERAL_PEST_FIRST_VISIT_TREATS consultation suppression',
     ['Plural swarmers cue', { lead: { service_interest: 'Recurring Pest Control', transcript_summary: 'Found swarmers around the patio light' } }],
     ['Plural mosquitoes cue', { lead: { service_interest: 'Recurring Pest Control', transcript_summary: 'Heavy mosquitoes in the backyard' } }],
     ['Plural rodents cue', { lead: { service_interest: 'Recurring Pest Control', transcript_summary: 'Hearing rodents above the garage' } }],
+    ['Specialty pain_points inside extracted_data', { lead: { service_interest: 'Quarterly Pest Control Service', extracted_data: { pain_points: ['wasp nest under eaves'] } } }],
     ['Inspection / come look request', { lead: { service_interest: 'Recurring Pest Control', notes: 'wants someone to come look first' } }],
     ['Missing / blank service_interest', { lead: { service_interest: '' } }],
     ['Multi-service estimate lineItems', { lead: { service_interest: 'Quarterly Pest Control Service' }, estimateData: { engineResult: { lineItems: [{ service: 'pest_control' }, { service: 'lawn_care' }] } } }],

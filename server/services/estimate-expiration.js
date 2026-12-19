@@ -24,11 +24,35 @@ const REPLY_CHECK_COLUMNS = [
   'archived_at', 'created_at', 'estimate_data', 'disposition', 'disposition_source', 'disposition_at',
 ];
 
+function parseEstimateDataObj(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  if (typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function deliveryStateShowsHandoff(deliveryState) {
+  if (Number.isFinite(Date.parse(deliveryState.firstDeliveredAt))) return true;
+  if (Number.isFinite(Date.parse(deliveryState.lastDeliveredAt))) return true;
+  return Array.isArray(deliveryState.deliveredAt)
+    && deliveryState.deliveredAt.some((ts) => Number.isFinite(Date.parse(ts)));
+}
+
 function rowShowsDeliveryOrView(row) {
   if (!row) return false;
+  if (row.viewed_at || row.last_viewed_at || Number(row.view_count) > 0) return true;
+  const data = parseEstimateDataObj(row.estimate_data);
+  if (data && data.deliveryState && typeof data.deliveryState === 'object') {
+    return deliveryStateShowsHandoff(data.deliveryState);
+  }
+  // Explicit legacy fallback for rows written before deliveryState existed.
   const st = String(row.status || '').trim().toLowerCase();
-  if (st === 'sent' || st === 'viewed') return true;
-  return Boolean(row.sent_at || row.viewed_at || row.last_viewed_at || Number(row.view_count) > 0);
+  return st === 'sent' || st === 'viewed' || Boolean(row.sent_at);
 }
 
 // True ONLY when the estimate had real customer delivery or view evidence before expiry

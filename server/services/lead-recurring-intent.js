@@ -116,11 +116,30 @@ function hasCommercialOrProposalFlag(lead, estimate, data) {
   return Boolean(isCommercialEstimateData(data) || (data.proposal && typeof data.proposal === 'object'));
 }
 
+const EXTRACTED_DATA_TEXT_KEYS = ['pain_points', 'pest_types', 'pests', 'issues', 'notes', 'summary', 'service_requested', 'property_type'];
+
+function flattenExtractedValues(val) {
+  if (typeof val === 'string') return [val];
+  if (Array.isArray(val)) return val.flatMap(flattenExtractedValues);
+  if (val && typeof val === 'object') return Object.values(val).flatMap(flattenExtractedValues);
+  return [];
+}
+
+function extractedLeadTextSnippets(lead) {
+  const data = parseEstimateDataObject(lead && lead.extracted_data);
+  if (!data) return [];
+  return EXTRACTED_DATA_TEXT_KEYS.flatMap((k) => flattenExtractedValues(data[k]));
+}
+
 function hasKeepCue(lead, estimate) {
   const l = lead || {};
   const e = estimate || {};
-  return [l.service_interest, l.transcript_summary, l.notes, e.service_interest, e.notes]
-    .some((v) => typeof v === 'string' && CONSULTATION_KEEP_CUE_RE.test(v));
+  const texts = [
+    l.service_interest, l.transcript_summary, l.notes,
+    e.service_interest, e.notes,
+    ...extractedLeadTextSnippets(l),
+  ];
+  return texts.some((v) => typeof v === 'string' && CONSULTATION_KEEP_CUE_RE.test(v));
 }
 
 function hasCompoundInterest(lead, estimate) {

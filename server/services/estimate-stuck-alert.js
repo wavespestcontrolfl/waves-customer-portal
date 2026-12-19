@@ -529,27 +529,96 @@ function draftIdentityKey(row) {
   return `id:${row?.id}`;
 }
 
+const { sameProperty } = require('./estimate-draft-retire');
+const { bookingMatchesDraft } = require('./lead-estimate-auto-send');
+
+function parseEstData(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  if (typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function lineHasPositiveAmount(line) {
+  if (!line || typeof line !== 'object') return false;
+  return [line.amount, line.price, line.total, line.annual, line.monthly, line.perVisit, line.unitPrice]
+    .some((v) => Number(v) > 0);
+}
+
+function hasCommercialProposalPrice(row) {
+  const proposal = parseEstData(row?.estimate_data)?.proposal;
+  if (!proposal || typeof proposal !== 'object') return false;
+  const buildingLines = (Array.isArray(proposal.buildings) ? proposal.buildings : [])
+    .flatMap((b) => (Array.isArray(b?.lineItems) ? b.lineItems : []));
+  const programLines = Array.isArray(proposal.programs) ? proposal.programs : [];
+  const corrective = Array.isArray(proposal.correctiveWork) ? proposal.correctiveWork : [];
+  return [...buildingLines, ...programLines, ...corrective].some(lineHasPositiveAmount);
+}
+
 function draftHasPrice(row) {
-  return Number(row?.annual_total || 0) > 0 || Number(row?.onetime_total || 0) > 0 || Number(row?.monthly_total || 0) > 0;
+  if (Number(row?.annual_total || 0) > 0 || Number(row?.onetime_total || 0) > 0 || Number(row?.monthly_total || 0) > 0) {
+    return true;
+  }
+  return hasCommercialProposalPrice(row);
+}
+
+function verifiedHandoffMs(row) {
+  const data = parseEstData(row?.estimate_data);
+  const ds = data && typeof data.deliveryState === 'object' ? data.deliveryState : null;
+  if (ds) {
+    const firstMs = Date.parse(ds.firstDeliveredAt);
+    if (Number.isFinite(firstMs)) return firstMs;
+    const viewMs = Date.parse(row.viewed_at);
+    return Number.isFinite(viewMs) ? viewMs : NaN;
+  }
+  const ts = [row.sent_at, row.viewed_at].map((v) => (v ? Date.parse(v) : NaN)).filter(Number.isFinite);
+  if (ts.length) return Math.min(...ts);
+  return row.status === 'accepted' ? Date.parse(row.created_at) : NaN;
+}
+
+function sameDraftContact(draft, other) {
+  const custId = draft.customer_id ? String(draft.customer_id).toLowerCase() : null;
+  if (custId && other.customer_id && String(other.customer_id).toLowerCase() === custId) return true;
+  const phone10 = normalizePhoneDigits10(draft.customer_phone);
+  if (phone10 && normalizePhoneDigits10(other.customer_phone) === phone10) return true;
+  const email = normalizeEmailLower(draft.customer_email);
+  return Boolean(email && normalizeEmailLower(other.customer_email) === email);
 }
 
 function isSupersededDraft(draft, deliveredRows) {
-  const createdMs = new Date(draft.created_at).getTime();
+  const createdMs = Date.parse(draft.created_at);
   if (!Number.isFinite(createdMs)) return false;
-  const custId = draft.customer_id ? String(draft.customer_id).toLowerCase() : null;
-  const phone10 = normalizePhoneDigits10(draft.customer_phone);
-  const email = normalizeEmailLower(draft.customer_email);
   return deliveredRows.some((other) => {
     if (!other || String(other.id) === String(draft.id)) return false;
-    const timestamps = [other.created_at, other.sent_at, other.viewed_at]
-      .map((v) => (v ? new Date(v).getTime() : NaN))
-      .filter(Number.isFinite);
-    const otherNewestMs = timestamps.length ? Math.max(...timestamps) : NaN;
-    if (!Number.isFinite(otherNewestMs) || otherNewestMs <= createdMs) return false;
-    if (custId && other.customer_id && String(other.customer_id).toLowerCase() === custId) return true;
-    if (phone10 && normalizePhoneDigits10(other.customer_phone) === phone10) return true;
-    if (email && normalizeEmailLower(other.customer_email) === email) return true;
-    return false;
+    // Only a NEWER quote (created after the draft) with a verified handoff after the draft
+    // for the SAME property supersedes it (mirrors lead-quote-sla-alarms.js).
+    const otherCreatedMs = Date.parse(other.created_at);
+    const handoffMs = verifiedHandoffMs(other);
+    if (!Number.isFinite(otherCreatedMs) || otherCreatedMs <= createdMs) return false;
+    if (!Number.isFinite(handoffMs) || handoffMs <= createdMs) return false;
+    if (!sameDraftContact(draft, other)) return false;
+    return sameProperty({
+      draft_property_id: draft.property_id || null,
+      draft_address: draft.address || '',
+      sent_property_id: other.property_id || null,
+      sent_address: other.address || '',
+    });
+  });
+}
+
+function isBookedAfterDraft(draft, bookedByCustomer) {
+  if (!draft?.customer_id || !(bookedByCustomer instanceof Map)) return false;
+  const createdMs = Date.parse(draft.created_at);
+  if (!Number.isFinite(createdMs)) return false;
+  const visits = bookedByCustomer.get(String(draft.customer_id)) || [];
+  return visits.some((v) => {
+    const bookedMs = Date.parse(v?.created_at);
+    return Number.isFinite(bookedMs) && bookedMs > createdMs && bookingMatchesDraft(v, draft);
   });
 }
 
@@ -567,24 +636,25 @@ function toActionableDraft(row, nowMs) {
   };
 }
 
-function isActionableDraftCandidate(row, deliveredRows, seen) {
+function isActionableDraftCandidate(row, deliveredRows, seen, bookedByCustomer) {
   const phone = String(row?.customer_phone || '').trim();
   const email = String(row?.customer_email || '').trim();
   if (!phone && !email) return false;
   if (isInternalTestContact({ customerId: row?.customer_id, firstName: row?.customer_name, phone, email })) return false;
+  if (isBookedAfterDraft(row, bookedByCustomer)) return false;
   if (isSupersededDraft(row, deliveredRows)) return false;
-  const key = draftIdentityKey(row);
+  const key = `${draftIdentityKey(row)}|${String(row.property_id || row.address || '').trim().toLowerCase()}`;
   if (seen.has(key)) return false;
   seen.add(key);
   return true;
 }
 
-function filterActionableUnsentDrafts(rawDrafts, deliveredRows, now) {
+function filterActionableUnsentDrafts(rawDrafts, deliveredRows, now, bookedByCustomer = null) {
   const nowMs = now.getTime();
   const seen = new Set();
   const sorted = [...(rawDrafts || [])].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   return sorted
-    .filter((row) => isActionableDraftCandidate(row, deliveredRows, seen))
+    .filter((row) => isActionableDraftCandidate(row, deliveredRows, seen, bookedByCustomer))
     .map((row) => toActionableDraft(row, nowMs));
 }
 
@@ -643,6 +713,24 @@ async function closePriorUnsentDraftKeys(conn, now, keepKey, status, resolution)
  * duplicates per prospect, and drafts superseded by a newer sent/accepted quote.
  * Zero customer comms; closes prior day bells automatically when cleared.
  */
+async function loadBookedByCustomer(conn, rawDrafts, lookback) {
+  const customerIds = [...new Set((rawDrafts || []).map((r) => r.customer_id).filter(Boolean))];
+  if (!customerIds.length) return new Map();
+  const visits = await conn('scheduled_services')
+    .whereIn('customer_id', customerIds)
+    .where('created_at', '>=', lookback)
+    .whereNotIn('status', ['cancelled', 'skipped', 'rescheduled', 'no_show'])
+    .select('id', 'customer_id', 'property_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip', 'created_at');
+  const map = new Map();
+  for (const v of Array.isArray(visits) ? visits : []) {
+    const k = String(v.customer_id);
+    const list = map.get(k) || [];
+    list.push(v);
+    map.set(k, list);
+  }
+  return map;
+}
+
 async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = raiseAdminAlert } = {}) {
   const dateEt = etDateString(now);
   const dedupeKey = `${UNSENT_DRAFT_KEY_PREFIX}${dateEt}`;
@@ -662,6 +750,7 @@ async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = r
     .where(function () { this.whereNull('source').orWhereNotIn('source', UNSENT_DRAFT_EXCLUDED_SOURCES); })
     .select(
       'id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email',
+      'property_id', 'address', 'estimate_data',
       'service_interest', 'monthly_total', 'annual_total', 'onetime_total', 'created_at', 'expires_at', 'source',
     );
 
@@ -672,19 +761,16 @@ async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = r
 
   const deliveredRows = await conn('estimates')
     .whereNull('archived_at')
-    .where(function () {
-      this.where('created_at', '>=', lookback)
-        .orWhere('sent_at', '>=', lookback)
-        .orWhere('viewed_at', '>=', lookback);
-    })
+    .where('created_at', '>=', lookback)
     .where(function () {
       this.whereNotNull('sent_at')
         .orWhereNotNull('viewed_at')
         .orWhereIn('status', ['sent', 'viewed', 'accepted']);
     })
-    .select('id', 'customer_id', 'customer_phone', 'customer_email', 'created_at', 'sent_at', 'viewed_at', 'status');
+    .select('id', 'customer_id', 'customer_phone', 'customer_email', 'property_id', 'address', 'estimate_data', 'created_at', 'sent_at', 'viewed_at', 'status');
 
-  const items = filterActionableUnsentDrafts(rawDrafts, Array.isArray(deliveredRows) ? deliveredRows : [], now);
+  const bookedByCustomer = await loadBookedByCustomer(conn, rawDrafts, lookback);
+  const items = filterActionableUnsentDrafts(rawDrafts, Array.isArray(deliveredRows) ? deliveredRows : [], now, bookedByCustomer);
   if (items.length === 0) {
     const closed = await closePriorUnsentDraftKeys(conn, now, null, 'cleared', 'Cleared — no aged unsent estimate drafts');
     return { dateEt, count: 0, overdueCount: 0, needsPriceCount: 0, outcome: 'clean', closed };
