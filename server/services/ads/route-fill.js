@@ -97,10 +97,10 @@ function routeLineOf(campaign) {
  * Otherwise preserves the 2-day route-areas decision.
  */
 function closedPestDecision({ daysCount, stops, staffedCapacity, hasCapacity, atCapacity, capacityMeta }) {
-  const timeFull = hasCapacity && staffedCapacity > 0 && !atCapacity;
-  const phase = staffedCapacity === 0 ? 'unscheduled' : (atCapacity ? 'floor' : (timeFull ? 'time_full' : 'unscheduled'));
-  const reason = timeFull
-    ? `Route rule: pest workdays time-full across next ${daysCount} workdays (${stops}/${staffedCapacity} weekly stops)`
+  const daysFull = hasCapacity && staffedCapacity > 0 && !atCapacity;
+  const phase = staffedCapacity === 0 ? 'unscheduled' : (atCapacity ? 'floor' : (daysFull ? 'capacity_full' : 'unscheduled'));
+  const reason = daysFull
+    ? `Route rule: all staffed pest workdays full across next ${daysCount} workdays (${stops}/${staffedCapacity} weekly stops)`
     : `Route rule: no staffed open pest workday across next ${daysCount} workdays (${stops}/${staffedCapacity} weekly stops)`;
   return {
     line: 'pest',

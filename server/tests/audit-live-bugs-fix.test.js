@@ -84,12 +84,26 @@ describe('audit-live-bugs fixes (owner 2026-12-19)', () => {
         summary: { branchStoreId: null },
       })).toBeNull();
     });
+
+    test('buildShadowAlertCopy maps snake_case skip codes to plain English so breaksAlertRules keeps the body', () => {
+      const copy = autoInventory.buildShadowAlertCopy({
+        clampedCount: 0,
+        liveMode: true,
+        queuedOrders: [],
+        skippedOrders: [{ reason: 'missing_supply_store' }],
+        orderCount: 1,
+        totalDollars: '0.00',
+        scorecard: { actualBaseBuys: 0 },
+      });
+      expect(copy.why).toContain('missing store');
+      expect(copy.why).not.toBe('Weekly inventory comparison logged.');
+    });
   });
 
-  describe('Bug #4: route-fill distinguishes time_full workdays from unscheduled workdays', () => {
+  describe('Bug #4: route-fill distinguishes capacity_full workdays from unscheduled workdays', () => {
     const routeFill = require('../services/ads/route-fill');
 
-    test('labels staffed days with 0 open minutes as time_full instead of unscheduled', () => {
+    test('labels staffed days that are full as capacity_full instead of unscheduled', () => {
       const dec = routeFill.decideLine({
         dates: ['2026-12-19', '2026-12-20'],
         lines: { pest: { zips: [], areas: [] } },
@@ -103,8 +117,8 @@ describe('audit-live-bugs fixes (owner 2026-12-19)', () => {
         },
       }, 'pest');
       expect(dec.budget_mode).toBe('stop');
-      expect(dec.phase).toBe('time_full');
-      expect(dec.reason).toContain('time-full');
+      expect(dec.phase).toBe('capacity_full');
+      expect(dec.reason).toContain('all staffed pest workdays full');
     });
 
     test('keeps unscheduled when staffed_capacity is 0', () => {

@@ -609,6 +609,15 @@ async function enqueueAutoInventoryOrder(conn, { spec, product, tech, demands = 
     return request ? { queued: true, requestId: request.id, containers: cappedContainers, unfilledContainers, estimatedSpendCents: cappedContainers * Math.max(0, Math.round(unitPriceCents)), productId: String(product.id), productName: product.name } : { skipped: 'concurrent_request' };
   });
 }
+const SKIP_REASON_LABELS = Object.freeze({
+  missing_supply_store: 'missing store',
+  unapproved_branch: 'unapproved branch',
+  open_request_exists: 'open request',
+  cap_exceeded: 'cap reached',
+  concurrent_request: 'already queued',
+});
+const formatSkipReason = (code) => SKIP_REASON_LABELS[code] || String(code || 'other').replace(/_/g, ' ');
+
 function buildShadowAlertCopy({ clampedCount, liveMode, queuedOrders, skippedOrders, orderCount, totalDollars, scorecard }) {
   const unfilledTotal = queuedOrders.reduce((s, q) => s + Number(q.unfilledContainers || 0), 0);
   const skippedCount = skippedOrders.length;
@@ -619,7 +628,7 @@ function buildShadowAlertCopy({ clampedCount, liveMode, queuedOrders, skippedOrd
     ? `4-wk hit ${scorecard.precededPct}% (${scorecard.precededCount}/${scorecard.actualBaseBuys}), zero orders placed.`
     : 'zero orders placed while shadow tracks receipts.';
   const unfilledNote = unfilledTotal > 0 ? ` (${unfilledTotal} bottle(s) trimmed by $200 cap)` : '';
-  const skipNote = skippedCount > 0 ? ` (${skippedCount} skipped: ${[...new Set(skippedOrders.map((s) => s.reason))].join(', ')})` : '';
+  const skipNote = skippedCount > 0 ? ` (${skippedCount} skipped: ${[...new Set(skippedOrders.map((s) => formatSkipReason(s.reason)))].join(', ')})` : '';
   const rawWhy = cutAtWord(liveMode
     ? `Queued ${queuedOrders.length} live SiteOne Will Call item(s) (~$${totalDollars})${unfilledNote}${skipNote} for 5:10 AM Mac dispatch.`
     : `Would order ${orderCount} item(s) (~$${totalDollars}); ${scorePart}`, MAX_WHY_CHARS);
@@ -720,4 +729,4 @@ async function runAutoInventoryShadowSweep({ conn = db, now = new Date(), notify
   if (recommendations.length > 0) try { await ringShadowAlert({ notify, runDate: input.today, recommendations, clampedCount, scorecard, liveMode, queuedOrders, skippedOrders }); } catch (err) { logger.error(`[auto-inventory-shadow] alert failed: ${err.message}`); }
   return { runDate: input.today, evaluated: recommendations.length, clampedCount, recommendations, scorecard, liveMode, queuedOrders, skippedOrders };
 }
-module.exports = { STREAM_BASE_PEST, STREAM_TERMITE_JOB, SOURCE_AUTO_INVENTORY, AUTO_INVENTORY_CAPS, TRACKED_BASE_SKUS, isTrackedBaseSku, maxContainersUnderPerOrderCap, splitAllocatedRestock, calibrateRate, evaluatePhysicsClamp, isTermiteJobReceipt, recommendShadowOrder, scoreShadowAgainstReceipts, buildObservedIntervalRates, expireStaleAutoInventoryRequests, enqueueAutoInventoryOrder, branchSkipReason, runAutoInventoryShadowSweep };
+module.exports = { STREAM_BASE_PEST, STREAM_TERMITE_JOB, SOURCE_AUTO_INVENTORY, AUTO_INVENTORY_CAPS, TRACKED_BASE_SKUS, isTrackedBaseSku, maxContainersUnderPerOrderCap, splitAllocatedRestock, calibrateRate, evaluatePhysicsClamp, isTermiteJobReceipt, recommendShadowOrder, scoreShadowAgainstReceipts, buildObservedIntervalRates, expireStaleAutoInventoryRequests, enqueueAutoInventoryOrder, branchSkipReason, buildShadowAlertCopy, runAutoInventoryShadowSweep };
