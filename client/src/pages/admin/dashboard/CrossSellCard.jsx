@@ -28,10 +28,10 @@ const SOURCE_LABELS = {
 };
 
 const TOOLTIP_STYLE = {
-  background: "#FFFFFF",
-  border: "0.5px solid #E4E4E7",
+  background: "var(--surface-primary)",
+  border: "0.5px solid var(--border-default)",
   borderRadius: 6,
-  color: "#18181B",
+  color: "var(--text-primary)",
   fontSize: 14,
   padding: "6px 10px",
 };

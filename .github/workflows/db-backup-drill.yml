@@ -48,9 +48,6 @@ env:
   # Sentinel tables the drill compares. Additions are cheap; keep the list to
   # tables whose loss would be unrecoverable from any other system.
   SENTINEL_TABLES: customers invoices payments scheduled_services service_records leads knex_migrations
-  R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
   AWS_DEFAULT_REGION: auto
   # R2 does not accept the CRC-based checksums newer aws-cli builds send by default.
   AWS_REQUEST_CHECKSUM_CALCULATION: when_required
@@ -58,6 +55,7 @@ env:
 
 jobs:
   backup-and-drill:
+    environment: db-backup
     runs-on: ubuntu-latest
     timeout-minutes: 90
     services:
@@ -78,6 +76,12 @@ jobs:
           --health-retries 20
     env:
       DRILL_URL: postgresql://drill:drill@localhost:5432/drill
+      # R2 credentials live in the main-only `db-backup` environment, so they
+      # must be bound inside the job (workflow-level `env` cannot read
+      # environment-scoped secrets).
+      R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -239,6 +243,7 @@ jobs:
     # A separate job: an inline `if: failure()` step never runs when the
     # drill job hits its timeout or its service container dies before the
     # steps start — precisely the hung-dump cases that matter most.
+    environment: db-backup
     needs: backup-and-drill
     if: ${{ always() && needs.backup-and-drill.result != 'success' }}
     runs-on: ubuntu-latest

@@ -129,7 +129,7 @@ afterAll(() => {
 // Helpers in services/intelligence-bar/ that are not tool modules. A new
 // non-tool helper added to the directory must be listed here explicitly —
 // otherwise the suite fails, which is the safe default.
-const NON_TOOL_FILES = new Set(['circuit-breaker.js', 'model-failure.js', 'estimate-detail.js', 'tool-events.js', 'write-gates.js', 'pending-actions.js', 'threads.js', 'authorization-contract.js', 'proposal-pins.js', 'action-registry.js', 'agent-estimate-policy.js', 'outcomes.js', 'task-context.js', 'tasks.js', 'tool-definition.js', 'scope-policy.js', 'pii-tools.js', 'ib-access.js', 'outside-write-pins.js', 'invoice-action-effects.js', 'owner-direct.js', 'price-read-back.js', 'rate-change.js', 'billing-mode-change.js', 'tier-upgrade-email.js', 'name-match.js', 'booking-service-match.js', 'tool-search.js', 'tool-additions.js', 'multi-card.js', 'ib-openai-backup.js', 'openai-tool-adapter.js', 'admin-write-snapshots.js', 'record-payment-fences.js', 'model-context.js', 'series-move.js', 'fast-mode.js', 'service-record-facts.js', 'safety-guards.js', 'lawn-field-tools.js']);
+const NON_TOOL_FILES = new Set(['circuit-breaker.js', 'model-failure.js', 'estimate-detail.js', 'tool-events.js', 'write-gates.js', 'pending-actions.js', 'threads.js', 'authorization-contract.js', 'proposal-pins.js', 'action-registry.js', 'agent-estimate-policy.js', 'outcomes.js', 'task-context.js', 'tasks.js', 'tool-definition.js', 'scope-policy.js', 'pii-tools.js', 'ib-access.js', 'outside-write-pins.js', 'invoice-action-effects.js', 'owner-direct.js', 'price-read-back.js', 'rate-change.js', 'billing-mode-change.js', 'tier-upgrade-email.js', 'name-match.js', 'booking-service-match.js', 'tool-search.js', 'tool-additions.js', 'multi-card.js', 'ib-openai-backup.js', 'openai-tool-adapter.js', 'admin-write-snapshots.js', 'record-payment-fences.js', 'model-context.js', 'series-move.js', 'fast-mode.js', 'service-record-facts.js', 'safety-guards.js', 'lawn-field-tools.js', 'mix-coach-tools.js']);
 
 function isToolShaped(entry) {
   return entry && typeof entry === 'object'
@@ -355,7 +355,7 @@ const READ_ONLY = [
   'query_stock', 'get_stock_movements', 'get_restock_queue',
   'get_revenue_overview', 'get_service_line_pnl', 'get_ad_attribution',
   'get_tech_revenue_performance', 'compare_revenue_periods', 'get_top_revenue_customers',
-  'get_my_route', 'get_stop_details', 'get_lawn_stop_context', 'get_service_history', 'get_product_info', 'get_protocol',
+  'get_my_route', 'get_stop_details', 'get_lawn_stop_context', 'get_mix_coach', 'get_service_history', 'get_product_info', 'get_protocol',
   'check_customer_status', 'search_knowledge_base', 'get_weather_conditions',
   'get_review_stats', 'get_unresponded_reviews', 'draft_review_reply', 'get_outreach_candidates',
   'search_reviews', 'get_review_trends', 'get_velocity_pipeline',

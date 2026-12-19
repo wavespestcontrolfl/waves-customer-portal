@@ -8,10 +8,10 @@ jest.mock('../services/autopay-eligibility', () => ({
   customerOnAutopayFromMethods: jest.fn(),
 }));
 
+const { effectivePoolConcurrency } = require('../utils/bounded-pool');
 const { loadBatchLastServices } = require('../utils/last-line-service');
 const autopayEligibility = require('../services/autopay-eligibility');
 const {
-  effectivePoolConcurrency,
   loadBatchPropertyPrefs,
   loadBatchStatusLogs,
   loadBatchDispatchInvoices,

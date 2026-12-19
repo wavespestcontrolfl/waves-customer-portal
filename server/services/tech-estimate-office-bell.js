@@ -104,4 +104,11 @@ const ringSendFailed = ({ estimate, technician }) => raise({
   detail: 'A technician tried to text this estimate from the phone and it did not go, or the app cannot tell if it went. Check the send history on the estimate before you send it.',
 });
 
-module.exports = { ringOfficeFirst, ringSendFailed, whoFor, techFirstName, KEY_PREFIX, DONE_WHEN, _private: { whyFor, detailFor } };
+const ringRaiseCoverageReview = ({ estimate, technician }) => raise({
+  estimate,
+  technician,
+  why: 'This raised estimate may match a current customer plan, so review coverage and pricing before sending.',
+  detail: 'A technician tried to send a raised estimate from the phone and a send-time active-plan check held it. Verify whether this customer already holds an active plan for the quoted service before sending (existing plans stay on the office 30-day notice).',
+});
+
+module.exports = { ringOfficeFirst, ringSendFailed, ringRaiseCoverageReview, whoFor, techFirstName, KEY_PREFIX, DONE_WHEN, _private: { whyFor, detailFor } };

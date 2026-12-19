@@ -67,5 +67,17 @@ describe('TeamTab Can create estimates', () => {
     setup(BASE_TECH);
     fireEvent.click(await screen.findByRole('button', { name: '+ Add Technician' }));
     expect(screen.queryByRole('checkbox', { name: /Can create estimates/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: /Can raise estimate prices/ })).not.toBeInTheDocument();
+  });
+
+  it('shows Can raise estimate prices on Edit, leaves it unsent when unknown, and sends boolean on toggle', async () => {
+    const puts = setup({ ...BASE_TECH, can_create_estimates: true, can_raise_estimate_prices: false });
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const box = screen.getByRole('checkbox', { name: /Can raise estimate prices/ });
+    expect(box).not.toBeChecked();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0].canRaiseEstimatePrices).toBe(true);
   });
 });

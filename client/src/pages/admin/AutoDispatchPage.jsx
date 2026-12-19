@@ -8,8 +8,8 @@ import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 
 // This embedded page keeps its Tier-2 inline style system.
 const D = {
-  bg: "#F4F4F5", card: "#FFFFFF", border: "#E4E4E7", heading: "#09090B",
-  text: "#27272A", muted: "#71717A", red: "#991B1B",
+  bg: "var(--surface-hover)", card: "var(--surface-primary)", border: "var(--border-default)", heading: "var(--text-primary)",
+  text: "var(--text-primary)", muted: "var(--text-secondary)", red: "#991B1B",
 };
 const panelStyle = { background: D.card, border: `1px solid ${D.border}`, borderRadius: 12, minWidth: 0, overflow: "hidden" };
 const sectionStyle = { padding: "12px 14px", borderBottom: `1px solid ${D.border}` };

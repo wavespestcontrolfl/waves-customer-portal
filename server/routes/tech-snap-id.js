@@ -65,6 +65,8 @@ router.post('/analyze', requireSnapIdGate, snapIdLimiter, async (req, res) => {
       image: body.image,
       mode: body.mode,
       note: body.note,
+      serviceType: typeof body.serviceType === 'string' ? body.serviceType.slice(0, 60) : '',
+      grassType: typeof body.grassType === 'string' ? body.grassType.slice(0, 60) : '',
     });
     if (!outcome.ok) {
       return res.status(outcome.status || 503).json({ error: outcome.error });

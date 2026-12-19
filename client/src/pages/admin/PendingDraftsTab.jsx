@@ -21,17 +21,17 @@ import { adminFetch } from "../../utils/admin-fetch";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 
 const D = {
-  bg: "#F4F4F5",
-  card: "#FFFFFF",
-  border: "#E4E4E7",
-  heading: "#09090B",
-  text: "#27272A",
-  muted: "#71717A",
+  bg: "var(--surface-hover)",
+  card: "var(--surface-primary)",
+  border: "var(--border-default)",
+  heading: "var(--text-primary)",
+  text: "var(--text-primary)",
+  muted: "var(--text-secondary)",
   green: "#15803D",
   amber: "#A16207",
   red: "#B91C1C",
   blue: "#1D4ED8",
-  zinc: "#3F3F46",
+  zinc: "var(--text-secondary)",
 };
 
 // Lane = which pipeline parked the draft. campaign_type is authoritative
@@ -159,9 +159,9 @@ function Bubble({ label, text, tone }) {
 
 function ActionButton({ children, onClick, disabled, tone }) {
   const palette = {
-    primary: { bg: D.heading, fg: "#FFFFFF", border: D.heading },
-    danger: { bg: "#FFFFFF", fg: D.red, border: "#FECACA" },
-    neutral: { bg: "#FFFFFF", fg: D.text, border: D.border },
+    primary: { bg: D.heading, fg: D.card, border: D.heading },
+    danger: { bg: D.card, fg: D.red, border: "#FECACA" },
+    neutral: { bg: D.card, fg: D.text, border: D.border },
   }[tone || "neutral"];
   return (
     <button
@@ -207,7 +207,7 @@ function DraftCard({ draft, busy, onApprove, onRevise, onReject, onRevisionState
 
       <div className="pending-draft-grid">
         {draft.inboundMessage && <Bubble label="Customer" text={draft.inboundMessage} />}
-        <Bubble label="Draft to send" text={draft.draftResponse} tone="#F0F9FF" />
+        <Bubble label="Draft to send" text={draft.draftResponse} tone="var(--surface-active)" />
       </div>
 
       {draft.contextSummary && (
@@ -222,7 +222,7 @@ function DraftCard({ draft, busy, onApprove, onRevise, onReject, onRevisionState
             rows={4}
             style={{
               width: "100%",
-              boxSizing: "border-box",
+              boxSizing: "border-box", background: D.card,
               border: `1px solid ${D.border}`,
               borderRadius: 8,
               padding: "8px 10px",
@@ -468,11 +468,11 @@ export default function PendingDraftsTab({ embedded = false }) {
         </span>
         {lanes.length > 1 && (
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginLeft: 8 }}>
-            <button type="button" onClick={() => setLaneFilter("all")} style={{ background: effectiveFilter === "all" ? D.heading : "#FFFFFF", color: effectiveFilter === "all" ? "#FFFFFF" : D.text, border: `1px solid ${D.border}`, borderRadius: 999, padding: "3px 10px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
+            <button type="button" onClick={() => setLaneFilter("all")} style={{ background: effectiveFilter === "all" ? D.heading : D.card, color: effectiveFilter === "all" ? D.card : D.text, border: `1px solid ${D.border}`, borderRadius: 999, padding: "3px 10px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
               All
             </button>
             {lanes.map(([lane, count]) => (
-              <button key={lane} type="button" onClick={() => setLaneFilter(lane)} style={{ background: effectiveFilter === lane ? D.heading : "#FFFFFF", color: effectiveFilter === lane ? "#FFFFFF" : D.text, border: `1px solid ${D.border}`, borderRadius: 999, padding: "3px 10px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
+              <button key={lane} type="button" onClick={() => setLaneFilter(lane)} style={{ background: effectiveFilter === lane ? D.heading : D.card, color: effectiveFilter === lane ? D.card : D.text, border: `1px solid ${D.border}`, borderRadius: 999, padding: "3px 10px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
                 {laneLabel(lane)} {count}
               </button>
             ))}
@@ -486,7 +486,7 @@ export default function PendingDraftsTab({ embedded = false }) {
       {error && (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, fontSize: 14, color: D.red }} role="alert">
           <span>{error}</span>
-          <button type="button" onClick={load} disabled={loading || busyId !== null} style={{ background: "#FFFFFF", color: D.red, border: `1px solid ${D.red}`, borderRadius: 8, padding: "5px 12px", fontSize: 13, fontWeight: 500, cursor: loading ? "default" : "pointer" }}>
+          <button type="button" onClick={load} disabled={loading || busyId !== null} style={{ background: D.card, color: D.red, border: `1px solid ${D.red}`, borderRadius: 8, padding: "5px 12px", fontSize: 13, fontWeight: 500, cursor: loading ? "default" : "pointer" }}>
             {loading ? "Retrying…" : "Retry"}
           </button>
         </div>
@@ -524,7 +524,7 @@ export default function PendingDraftsTab({ embedded = false }) {
           type="button"
           onClick={loadOlder}
           disabled={loadingMore || busyId !== null}
-          style={{ justifySelf: "start", background: "#FFFFFF", color: D.text, border: `1px solid ${D.border}`, borderRadius: 8, padding: "7px 14px", fontSize: 14, fontWeight: 500, cursor: loadingMore ? "default" : "pointer" }}
+          style={{ justifySelf: "start", background: D.card, color: D.text, border: `1px solid ${D.border}`, borderRadius: 8, padding: "7px 14px", fontSize: 14, fontWeight: 500, cursor: loadingMore ? "default" : "pointer" }}
         >
           {loadingMore ? "Loading older drafts" : "Load older drafts"}
         </button>

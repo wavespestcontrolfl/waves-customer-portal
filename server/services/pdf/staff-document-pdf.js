@@ -4,6 +4,38 @@ const { withDocumentPdfCapacity } = require('./estimate-doc-pdf');
 const { getLogoBuffer } = require('./brand-logo');
 const { PDF_COLORS: C, PDF_SPACE: S, PDF_TYPE: T } = require('./pdf-tokens');
 const { etDateString, formatETTime } = require('../../utils/datetime-et');
+const {
+  WAVES_ADDRESS_LINE,
+  WAVES_BRAND_NAME,
+  WAVES_BUSINESS_NAME,
+  WAVES_FL_LICENSE_LINE,
+  WAVES_SUPPORT_PHONE_DISPLAY,
+  WAVES_WEBSITE_HOST,
+} = require('../../constants/business');
+
+const FONT_SANS = '-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue","Liberation Sans",Arial,sans-serif';
+const FONT_MONO = 'ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono","Courier New",monospace';
+const CHROME_SANS = '-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica Neue,Liberation Sans,Arial,sans-serif';
+const CHROME_MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,Liberation Mono,Courier New,monospace';
+const PALETTE = Object.freeze({
+  ink: '#1E293B',
+  surface: '#F8FAFC',
+  border: '#CBD5E1',
+  hairline: '#E2E8F0',
+  slateMuted: '#64748B',
+  issuedBg: '#ECFDF5',
+  issuedBorder: '#A7F3D0',
+  issuedInk: '#065F46',
+  issuedDot: '#059669',
+  draftBg: '#FFFBEB',
+  draftBorder: '#FDE68A',
+  draftInk: '#92400E',
+  draftDot: '#D97706',
+  citeBorder: '#E7E0CE',
+  badgeBg: '#E6F4FB',
+  badgeBorder: '#BAE6FD',
+  badgeInk: '#065A8C',
+});
 
 function logoDataUri() {
   const buf = getLogoBuffer();
@@ -21,19 +53,19 @@ function documentKind(detail) {
 }
 
 function headerTemplate(title) {
-  return `<div style="box-sizing:border-box;width:100%;margin:0 .62in;padding:0 0 6px;border-bottom:2px solid ${C.navy};font-family:Arial,sans-serif;display:flex;justify-content:space-between;color:${C.navy}"><span style="font-size:${T.caption}pt;font-weight:700">Waves Pest Control</span><span style="max-width:68%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:${T.micro}pt;color:${C.muted}">Controlled staff document · ${escapeHtml(title)}</span></div>`;
+  return `<div style="box-sizing:border-box;width:100%;margin:0 .62in;padding:0 0 6px;border-bottom:1.5px solid ${C.navy};font-family:${CHROME_SANS};display:flex;align-items:baseline;justify-content:space-between;color:${C.navy}"><span style="font-size:9.5px;font-weight:700;letter-spacing:-0.01em">${escapeHtml(WAVES_BRAND_NAME)}</span><span style="max-width:72%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:8.5px;color:${C.muted}">Controlled staff document · ${escapeHtml(title)}</span></div>`;
 }
 
 function footerTemplate(version) {
   const versionNumber = escapeHtml(version.version_number ?? '—');
   const contentHash = escapeHtml(version.content_hash || 'DRAFT — no issued hash');
-  return `<div style="box-sizing:border-box;width:100%;margin:0 .62in;padding:7px 0 0;border-top:1px solid ${C.rule};font:${T.micro}pt/1.2 Arial,sans-serif;color:${C.muted};display:flex"><span style="width:23%;font-weight:700;color:${C.navy}">Waves Pest Control · v${versionNumber}</span><span style="min-width:0;width:57%;padding:0 8px;text-align:center;overflow-wrap:anywhere">SHA-256: ${contentHash}</span><span style="width:20%;text-align:right;white-space:nowrap">Page <span class="pageNumber"></span> of <span class="totalPages"></span></span></div>`;
+  return `<div style="box-sizing:border-box;width:100%;margin:0 .62in;padding:7px 0 0;border-top:1px solid ${C.rule};font:8.5px/1.25 ${CHROME_SANS};color:${C.muted};display:flex;align-items:baseline"><span style="width:24%;font-weight:700;color:${C.navy}">${escapeHtml(WAVES_BRAND_NAME)} · v${versionNumber}</span><span style="min-width:0;width:56%;padding:0 8px;text-align:center;font-family:${CHROME_MONO};font-size:7px;color:${PALETTE.slateMuted};overflow-wrap:anywhere">SHA-256: ${contentHash}</span><span style="width:20%;text-align:right;white-space:nowrap;font-weight:600;color:${C.navy}">Page <span class="pageNumber"></span> of <span class="totalPages"></span></span></div>`;
 }
 
 function clausesHtml(rendered) {
   return rendered.sections.map(section => {
     const citations = rendered.metadata.citations.filter(citation => citation.anchor === section.id).map(citation => `<div class="citation"><b>Reference</b><a href="${escapeHtml(citation.url)}">${escapeHtml(citation.label)}</a><span>${escapeHtml(citation.url)} · verified ${escapeHtml(citation.verified_on)} · review ${escapeHtml(citation.review_on)}</span></div>`).join('');
-    return `<section class="clause"><h2><i>${escapeHtml(section.number)}</i>${escapeHtml(section.title)}</h2><div class="copy">${section.html}</div>${citations}</section>`;
+    return `<section class="clause"><h2><i>${escapeHtml(section.number)}</i><span>${escapeHtml(section.title)}</span></h2><div class="copy">${section.html}</div>${citations}</section>`;
   }).join('');
 }
 
@@ -116,6 +148,128 @@ function documentTiming(detail, issued) {
   return 'Not scheduled';
 }
 
+function buildLayoutCss() {
+  return [
+    `*{box-sizing:border-box}html,body{margin:0;background:${C.white};-webkit-print-color-adjust:exact;print-color-adjust:exact}`,
+    `body{padding:0 0 0 14px;font:9.75pt/1.56 ${FONT_SANS};color:${PALETTE.ink};font-variant-numeric:tabular-nums}`,
+    `.accent{position:fixed;z-index:10;top:0;bottom:0;left:0;width:4px;background:linear-gradient(180deg,${C.navy} 0%,${C.blue} 38%,${C.blue} 100%)}`,
+    `.mast{margin-bottom:${S.lg}px;break-inside:avoid-page}`,
+    `.brand{display:flex;justify-content:space-between;align-items:center;gap:${S.md}px;padding-bottom:12px;border-bottom:1.5px solid ${C.rule};position:relative}`,
+    `.brand::after{content:"";position:absolute;left:0;bottom:-1.5px;width:88px;height:2.5px;background:${C.blue}}`,
+    `.brand-left{display:flex;align-items:center;gap:11px;min-width:0}`,
+    `.brand-logo{width:44px;height:44px;object-fit:contain;display:block;flex:none}`,
+    `.brand-name{display:block;font-size:14.5pt;font-weight:700;letter-spacing:-.02em;line-height:1.12;color:${C.navy}}`,
+    `.brand-legal{display:block;margin-top:2px;font-size:7.75pt;font-weight:500;color:${C.muted}}`,
+    `.brand-contact{text-align:right;font-size:7.75pt;line-height:1.4;color:${C.muted};flex:none}`,
+    `.brand-phone{display:block;font-size:9.25pt;font-weight:700;color:${C.navy}}`,
+    `.title-row{display:flex;justify-content:space-between;align-items:flex-start;gap:${S.md}px;padding:14px 0 12px}`,
+    `.title-copy{min-width:0;flex:1}`,
+    `.kind-tag{display:inline-block;margin-bottom:6px;padding:2px 8px;border-radius:4px;background:${PALETTE.badgeBg};border:1px solid ${PALETTE.badgeBorder};color:${PALETTE.badgeInk};font-size:7.5pt;font-weight:700;letter-spacing:.05em;text-transform:uppercase}`,
+    `h1{margin:0;color:${C.navy};font-size:19pt;font-weight:700;line-height:1.15;letter-spacing:-.025em}`,
+    `.status-pill{flex:none;display:inline-flex;align-items:center;gap:6px;margin-top:2px;padding:5px 10px;border-radius:999px;font-size:8pt;font-weight:700;line-height:1.2}`,
+    `.status-pill .dot{width:6px;height:6px;border-radius:999px;flex:none}`,
+    `.status-pill.issued{background:${PALETTE.issuedBg};border:1px solid ${PALETTE.issuedBorder};color:${PALETTE.issuedInk}}`,
+    `.status-pill.issued .dot{background:${PALETTE.issuedDot}}`,
+    `.status-pill.draft{background:${PALETTE.draftBg};border:1px solid ${PALETTE.draftBorder};color:${PALETTE.draftInk}}`,
+    `.status-pill.draft .dot{background:${PALETTE.draftDot}}`,
+    `.preview{margin-bottom:10px;padding:8px 12px;border:1px solid ${PALETTE.draftBorder};border-left:3.5px solid ${C.gold};border-radius:6px;background:${PALETTE.draftBg};color:${PALETTE.draftInk};font-size:8.75pt;font-weight:600}`,
+    `.meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid ${PALETTE.border};border-radius:7px;background:${PALETTE.surface};overflow:hidden}`,
+    `.meta>div{min-height:44px;padding:7px 11px;border-right:1px solid ${PALETTE.hairline};border-bottom:1px solid ${PALETTE.hairline};overflow-wrap:anywhere}`,
+    `.meta>div:nth-child(3n){border-right:0}`,
+    `.meta b,.grid b,.sign b,.citation b,.label{display:block;margin-bottom:2px;color:${PALETTE.slateMuted};font-size:7pt;font-weight:700;letter-spacing:.06em;text-transform:uppercase}`,
+    `.meta strong{display:block;color:${C.navy};font-size:8.75pt;font-weight:600;line-height:1.3}`,
+    `.meta .hash{grid-column:1/-1;min-height:0;padding:6px 11px;border:0;background:${C.white};border-top:1px solid ${PALETTE.hairline};display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}`,
+    `.meta .hash b{margin:0;flex:none}`,
+    `.meta .hash strong{font:400 7.25pt/1.3 ${FONT_MONO};color:${C.muted};word-break:break-all}`,
+  ].join('\n');
+}
+
+function buildContentCss() {
+  return [
+    `.clause{margin-bottom:16px;break-inside:auto}`,
+    `.clause h2{display:block;margin:0 0 10px;padding:0 0 6px;border-bottom:1.5px solid ${PALETTE.hairline};color:${C.navy};font-size:11.5pt;font-weight:700;letter-spacing:-.01em;line-height:1.35;break-inside:avoid-page;page-break-inside:avoid;break-after:avoid-page;page-break-after:avoid}`,
+    `.clause h2 i{display:inline-block;min-width:21px;height:20px;line-height:20px;padding:0 6px;margin-right:8px;vertical-align:1px;text-align:center;border-radius:5px;background:${C.navy};color:${C.white};font-size:8.25pt;font-weight:700;font-style:normal}`,
+    `.copy p,.copy ul,.copy ol{margin:0 0 9px}.copy p,.copy li{orphans:3;widows:3}`,
+    `.copy ul,.copy ol{padding-left:20px}.copy li{margin-bottom:4px}.copy ul li::marker{color:${C.blue};font-weight:700}.copy ol li::marker{color:${C.navy};font-weight:700}`,
+    `.copy strong{color:${C.navy};font-weight:600}`,
+    `.copy code{padding:1px 4px;border-radius:3px;background:${C.soft};color:${C.navy};font:8.5pt/1.3 ${FONT_MONO}}`,
+    `.copy .staff-table-wrap{margin:10px 0 14px;break-inside:auto}`,
+    `.copy table{width:100%;border-collapse:collapse;border:1px solid ${PALETTE.border};margin:10px 0 14px;font-size:8.75pt;line-height:1.45;font-variant-numeric:tabular-nums}`,
+    `.copy .staff-table-wrap table{margin:0}`,
+    `.copy thead{display:table-header-group}.copy tr{break-inside:avoid-page;page-break-inside:avoid}`,
+    `.copy th{padding:7px 10px;background:${C.navy};color:${C.white};text-align:left;font-size:8.25pt;font-weight:600;letter-spacing:.01em}`,
+    `.copy th strong,.copy th em,.copy th a{color:${C.white}}.copy th a{text-decoration-color:${C.headerSub}}.copy th code{background:rgba(255,255,255,.16);color:${C.white}}`,
+    `.copy td{padding:6.5px 10px;border-bottom:1px solid ${PALETTE.hairline};color:${PALETTE.ink};vertical-align:top}`,
+    `.copy tbody tr:nth-child(even) td{background:${PALETTE.surface}}`,
+    `.copy tbody tr:last-child td{border-bottom:0}`,
+    `a{color:${C.navy};text-decoration-color:${C.blue};text-underline-offset:2px}`,
+    `.citation{margin-top:10px;padding:8px 12px;border:1px solid ${PALETTE.citeBorder};border-left:3.5px solid ${C.gold};border-radius:6px;background:${C.warm};font-size:8.5pt;line-height:1.42;overflow-wrap:anywhere;break-inside:avoid-page}`,
+    `.citation a,.citation span{display:block}.citation a{font-weight:600}.citation span{margin-top:2px;color:${C.muted};font-size:7.75pt}`,
+    `.evidence{margin-top:20px;break-inside:auto}`,
+    `.evidence h2{margin:0 0 10px;padding:7px 12px;border:1px solid ${PALETTE.border};border-left:4px solid ${C.navy};border-radius:6px;background:${PALETTE.surface};color:${C.navy};font-size:${T.lead}pt;font-weight:700;line-height:1.3;break-after:avoid-page}`,
+    `.evidence.signature{padding:14px 16px;border:1px solid ${PALETTE.issuedBorder};border-left:4px solid ${C.green};border-radius:7px;background:${C.white};break-inside:avoid-page}`,
+    `.evidence.signature h2{margin:0 0 8px;padding:0 0 6px;border:0;border-bottom:1px solid ${PALETTE.issuedBorder};border-radius:0;background:transparent;color:${PALETTE.issuedInk}}`,
+    `.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid ${PALETTE.border};border-radius:6px;background:${PALETTE.surface};overflow:hidden;font-size:8.75pt;break-inside:avoid-page}`,
+    `.grid>div{min-height:44px;padding:7px 11px;border-right:1px solid ${PALETTE.hairline};border-bottom:1px solid ${PALETTE.hairline};overflow-wrap:anywhere;color:${C.navy}}`,
+    `.grid>div:nth-child(2n){border-right:0}.grid .wide{grid-column:1/-1;border-right:0;border-bottom:0;background:${C.white}}`,
+    `.mono{font-family:${FONT_MONO};font-size:7.75pt}.mono b{font-family:${FONT_SANS}}`,
+    `.checklist{margin-top:10px;border:1px solid ${PALETTE.border};border-radius:6px;padding:8px 12px;background:${C.white}}`,
+    `.checklist>div{padding:5px 0;border-bottom:1px solid ${PALETTE.hairline};font-size:8.75pt;break-inside:avoid-page}.checklist>div:last-child{border-bottom:0}`,
+    `.checklist code{color:${C.navy};font-family:${FONT_MONO};font-weight:600}`,
+    `.fields{border:1px solid ${PALETTE.border};border-radius:7px;overflow:hidden;background:${C.white}}`,
+    `.fields h2{margin:0;border:0;border-bottom:1px solid ${PALETTE.hairline};border-radius:0}`,
+    `.field{padding:10px 12px;border-bottom:1px solid ${PALETTE.hairline};break-inside:auto}.field:last-child{border-bottom:0}`,
+    `.field>b{display:block;color:${C.navy};font-size:8.75pt;font-weight:600;break-after:avoid-page}`,
+    `.field small{margin-left:6px;padding:1px 5px;border-radius:3px;background:${PALETTE.badgeBg};color:${PALETTE.badgeInk};font-size:6.75pt;font-weight:700;letter-spacing:.04em;text-transform:uppercase}`,
+    `.answer{min-height:24px;margin-top:5px;padding:6px 9px;border:1px solid ${PALETTE.hairline};border-radius:4px;background:${PALETTE.surface};font-size:9.5pt;line-height:1.45;overflow-wrap:anywhere;white-space:pre-wrap;orphans:3;widows:3}`,
+    `.answer.blank{min-height:30px;background:${C.white};border:0;border-bottom:1px solid ${PALETTE.border};border-radius:0;padding:5px 0}`,
+    `.signature p{margin:0 0 12px;color:${PALETTE.ink};font-size:9.25pt;orphans:3;widows:3}`,
+    `.sign{display:grid;grid-template-columns:1fr 1fr;gap:${S.lg}px;margin-bottom:12px;break-inside:avoid-page}`,
+    `.sign>div{min-height:46px;padding:6px 0;border-bottom:1.5px solid ${C.navy}}`,
+    `.sign strong{display:block;color:${C.navy};font-size:10.5pt;font-weight:700;line-height:1.35}`,
+  ].join('\n');
+}
+
+function mastheadHtml(detail, { issued, kind, timing, logoUri }) {
+  const { version, rendered } = detail;
+  const logoImg = logoUri ? `<img class="brand-logo" src="${logoUri}" alt="${escapeHtml(WAVES_BRAND_NAME)}" />` : '';
+  const statusClass = issued ? 'issued' : 'draft';
+  const statusLabel = issued ? 'Issued controlled copy' : 'Draft — not issued';
+  const documentKey = detail.document?.template_key
+    ? `<div><b>Document key</b><strong>${escapeHtml(detail.document.template_key)}</strong></div>`
+    : '<div><b>Controlled copy</b><strong>Internal staff record</strong></div>';
+  const previewBanner = !issued ? `<div class="preview">${escapeHtml(timing)}</div>` : '';
+  return [
+    `<header class="mast">`,
+    `<div class="brand">`,
+    `<div class="brand-left">${logoImg}<div><strong class="brand-name">${escapeHtml(WAVES_BRAND_NAME)}</strong><span class="brand-legal">${escapeHtml(WAVES_BUSINESS_NAME)} · ${escapeHtml(WAVES_FL_LICENSE_LINE)}</span></div></div>`,
+    `<div class="brand-contact"><strong class="brand-phone">${escapeHtml(WAVES_SUPPORT_PHONE_DISPLAY)}</strong><div>${escapeHtml(WAVES_WEBSITE_HOST)}</div><div>${escapeHtml(WAVES_ADDRESS_LINE)}</div></div>`,
+    `</div>`,
+    `<div class="title-row"><div class="title-copy"><div class="kind-tag">${escapeHtml(kind)}</div><h1>${escapeHtml(rendered.title)}</h1></div><div class="status-pill ${statusClass}"><span class="dot"></span><span>${statusLabel}</span></div></div>`,
+    previewBanner,
+    `<div class="meta">`,
+    `<div><b>Version</b><strong>v${escapeHtml(version.version_number)}</strong></div>`,
+    `<div><b>${issued ? 'Effective' : 'Preview'}</b><strong>${escapeHtml(timing)}</strong></div>`,
+    `<div><b>Next review</b><strong>${escapeHtml(rendered.metadata.review_on || 'Unscheduled')}</strong></div>`,
+    `<div><b>Document owner</b><strong>${escapeHtml(rendered.metadata.owner_role || 'Unassigned')}</strong></div>`,
+    `<div><b>Document type</b><strong>${escapeHtml(kind)}</strong></div>`,
+    documentKey,
+    `<div class="hash"><b>Content SHA-256</b><strong>${escapeHtml(version.content_hash || 'DRAFT — no issued hash')}</strong></div>`,
+    `</div></header>`,
+  ].join('');
+}
+
+function buildStaffDocumentHtml(detail, { acknowledgment = null, record = null } = {}) {
+  const { version, rendered } = detail;
+  const issued = Boolean(version.content_hash);
+  const kind = documentKind(detail);
+  const timing = documentTiming(detail, issued);
+  const logoUri = logoDataUri();
+  const header = mastheadHtml(detail, { issued, kind, timing, logoUri });
+  const body = `${clausesHtml(rendered)}${recordEvidenceHtml(record, rendered)}${fieldsHtml(rendered, record)}${signatureHtml(acknowledgment)}`;
+  return `<!doctype html><html><head><meta charset="utf-8"><style>\n${buildLayoutCss()}\n${buildContentCss()}\n</style></head><body><div class="accent"></div>${header}<main>${body}</main></body></html>`;
+}
+
 async function renderStaffDocumentPdf(detail, { acknowledgment = null, record = null } = {}) {
   const cacheKey = issuedPdfCacheKey(detail, { acknowledgment, record });
   if (cacheKey && issuedPdfCache.has(cacheKey)) {
@@ -140,28 +294,8 @@ async function renderStaffDocument(detail, { acknowledgment, record }) {
     // cause a request during a server-side render.
     await page.route('**/*', route => route.abort());
 
-    const issued = Boolean(version.content_hash);
-    const kind = documentKind(detail);
-    const timing = documentTiming(detail, issued);
-    const logoUri = logoDataUri();
-    const logoImg = logoUri ? `<img class="brand-logo" src="${logoUri}" alt="Waves Pest Control" />` : '';
-    const documentKey = detail.document?.template_key ? `<div><b>Document key</b><strong>${escapeHtml(detail.document.template_key)}</strong></div>` : '';
-    const clauses = clausesHtml(rendered);
-    const recordEvidence = recordEvidenceHtml(record, rendered);
-    const fields = fieldsHtml(rendered, record);
-    const signature = signatureHtml(acknowledgment);
-
-    await page.setContent(`<!doctype html><html><head><meta charset="utf-8"><style>
-*{box-sizing:border-box}html,body{margin:0;background:${C.white};-webkit-print-color-adjust:exact;print-color-adjust:exact}html{padding:0}body{padding:0 0 0 ${S.sm}px;font:${T.body}pt/1.5 Arial,sans-serif;color:${C.body}}.accent{position:fixed;z-index:10;top:0;bottom:0;left:0;width:5px;background:${C.blue}}
-.mast{margin-bottom:${S.lg}px;break-inside:avoid-page}.brand{display:flex;justify-content:space-between;align-items:center;gap:${S.sm}px;min-height:46px;padding-bottom:${S.sm}px;border-bottom:2px solid ${C.navy}}.brand-left{display:flex;align-items:center;gap:10px}.brand-logo{width:42px;height:42px;object-fit:contain;display:block}.brand strong{font-size:${T.h2}pt;color:${C.navy}}.brand span,.eyebrow,.label,.meta b,.grid b,.sign b,.citation b{display:block;color:${C.muted};font-size:${T.micro}pt;font-weight:700;letter-spacing:.55px;text-transform:uppercase}.brand span{letter-spacing:.8px}
-.title{display:grid;grid-template-columns:minmax(0,1fr) 138px;gap:${S.lg}px;align-items:end;padding:${S.md}px 0 ${S.sm}px}.eyebrow{margin-bottom:${S.xxs}px}h1{margin:0;color:${C.navy};font-size:${T.h1}pt;line-height:1.12}.status{min-height:38px;padding:4px 0 4px ${S.sm}px;border-left:3px solid ${C.gold};text-align:right}.status b{display:block;color:${C.muted};font-size:${T.micro}pt;letter-spacing:.7px;text-transform:uppercase}.status strong{display:block;margin-top:3px;color:${C.navy};font-size:${T.caption}pt}.preview{margin-bottom:${S.sm}px;padding:${S.xs}px ${S.sm}px;border-left:3px solid ${C.gold};background:${C.warm};color:${C.navy};font-size:${T.caption}pt;font-weight:700}
-.meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid ${C.rule};border-radius:3px;overflow:hidden}.meta>div{min-height:47px;padding:${S.xs}px ${S.sm}px;border-right:1px solid ${C.rule};border-bottom:1px solid ${C.rule};overflow-wrap:anywhere}.meta>div:nth-child(3n){border-right:0}.meta strong{color:${C.navy};font-size:${T.caption}pt;line-height:1.3}.meta .hash{grid-column:1/-1;min-height:0;border:0}.meta .hash strong{font:400 ${T.caption}pt/1.3 "Courier New",monospace}
-.clause{margin-bottom:${S.lg}px;break-inside:auto}h2{display:flex;gap:${S.xs}px;align-items:baseline;margin:0 0 ${S.sm}px;padding:7px ${S.sm}px;border-top:1px solid ${C.rule};border-bottom:1px solid ${C.rule};background:${C.soft};color:${C.navy};font-size:${T.lead}pt;line-height:1.3;break-after:avoid-page}h2 i{color:${C.blue};font-style:normal}.copy p,.copy ul,.copy ol,.copy table{margin:0 0 ${S.sm}px}.copy p,.copy li{orphans:3;widows:3}.copy ul,.copy ol{padding-left:${S.lg}px}.copy li{margin-bottom:${S.xxs}px}.copy strong{color:${C.navy}}.copy table{width:100%;border-collapse:collapse;font-size:${T.caption}pt;line-height:1.4;break-inside:avoid-page}.copy th{padding:6px 8px;border-bottom:2px solid ${C.navy};background:${C.soft};color:${C.navy};text-align:left;font-weight:700}.copy td{padding:6px 8px;border-bottom:1px solid ${C.rule};vertical-align:top}a{color:${C.navy};text-decoration-color:${C.gold};text-underline-offset:2px}
-.citation{margin-top:${S.sm}px;padding:${S.xs}px ${S.sm}px;border-left:3px solid ${C.gold};background:${C.warm};font-size:${T.caption}pt;line-height:1.4;overflow-wrap:anywhere;break-inside:avoid-page}.citation a,.citation span{display:block}.citation span{margin-top:3px;color:${C.muted}}
-.evidence{margin-top:${S.xl}px;break-inside:auto}.evidence h2{border-left:3px solid ${C.gold}}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid ${C.rule};border-radius:3px;overflow:hidden;font-size:${T.caption}pt;break-inside:avoid-page}.grid>div{min-height:48px;padding:${S.xs}px ${S.sm}px;border-right:1px solid ${C.rule};border-bottom:1px solid ${C.rule};overflow-wrap:anywhere}.grid>div:nth-child(2n){border-right:0}.grid .wide{grid-column:1/-1;border:0}.mono{font-family:"Courier New",monospace}.mono b{font-family:Arial,sans-serif}
-.checklist{margin-top:${S.sm}px}.checklist>div{padding:6px ${S.xs}px;border-bottom:1px solid ${C.rule};font-size:${T.caption}pt;break-inside:avoid-page}.checklist code{color:${C.navy};font-weight:700}.fields{border:1px solid ${C.rule};border-radius:3px}.fields h2{margin:0}.field{padding:${S.sm}px;border-bottom:1px solid ${C.rule};break-inside:auto}.field:last-child{border:0}.field>b{display:block;color:${C.navy};font-size:${T.caption}pt;break-after:avoid-page}.field small{margin-left:5px;color:${C.muted};font-size:${T.micro}pt;font-weight:400;letter-spacing:.4px;text-transform:uppercase}.answer{min-height:24px;padding:5px 0;border-bottom:1px solid ${C.rule};font-size:${T.body}pt;line-height:1.45;overflow-wrap:anywhere;white-space:pre-wrap;orphans:3;widows:3}.answer.blank{min-height:30px}
-.signature p{margin:0 0 ${S.md}px;color:${C.navy};orphans:3;widows:3}.sign{display:grid;grid-template-columns:1fr 1fr;gap:${S.lg}px;margin-bottom:${S.sm}px;break-inside:avoid-page}.sign>div{min-height:48px;padding:${S.xs}px 0;border-bottom:1px solid ${C.navy}}.sign strong{display:block;color:${C.navy};font-size:${T.caption}pt;line-height:1.35}
-</style></head><body><div class="accent"></div><header class="mast"><div class="brand"><div class="brand-left">${logoImg}<strong>Waves Pest Control</strong></div><span>Controlled staff document</span></div><div class="title"><div><div class="eyebrow">${escapeHtml(kind)}</div><h1>${escapeHtml(rendered.title)}</h1></div><div class="status"><b>Document status</b><strong>${issued ? 'Issued controlled copy' : 'Draft — not issued'}</strong></div></div>${!issued ? `<div class="preview">${escapeHtml(timing)}</div>` : ''}<div class="meta"><div><b>Version</b><strong>${escapeHtml(version.version_number)}</strong></div><div><b>${issued ? 'Effective' : 'Preview'}</b><strong>${escapeHtml(timing)}</strong></div><div><b>Next review</b><strong>${escapeHtml(rendered.metadata.review_on || 'Unscheduled')}</strong></div><div><b>Document owner</b><strong>${escapeHtml(rendered.metadata.owner_role || 'Unassigned')}</strong></div><div><b>Document type</b><strong>${escapeHtml(kind)}</strong></div>${documentKey}<div class="hash"><b>Content SHA-256</b><strong>${escapeHtml(version.content_hash || 'DRAFT — no issued hash')}</strong></div></div></header><main>${clauses}${recordEvidence}${fields}${signature}</main></body></html>`, { timeout: PDF_RENDER_TIMEOUT_MS });
+    const html = buildStaffDocumentHtml(detail, { acknowledgment, record });
+    await page.setContent(html, { timeout: PDF_RENDER_TIMEOUT_MS });
     return await page.pdf({
       format: 'Letter', printBackground: true, timeout: PDF_RENDER_TIMEOUT_MS,
       margin: { top: '0.78in', right: '0.62in', bottom: '0.78in', left: '0.62in' }, displayHeaderFooter: true,

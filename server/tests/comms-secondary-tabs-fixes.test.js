@@ -32,7 +32,7 @@ const adminCommsRouter = require('../routes/admin-communications');
 function makeChain(result = []) {
   const calls = [];
   const q = { _calls: calls };
-  for (const m of ['where', 'whereNot', 'whereRaw', 'orWhereNull', 'leftJoin', 'joinRaw', 'select', 'groupBy', 'orderBy', 'limit', 'update', 'count']) {
+  for (const m of ['where', 'whereIn', 'whereNot', 'whereRaw', 'orWhereNull', 'leftJoin', 'joinRaw', 'select', 'groupBy', 'orderBy', 'limit', 'update', 'count']) {
     q[m] = jest.fn((...args) => {
       calls.push([m, ...args]);
       return q;
@@ -41,6 +41,7 @@ function makeChain(result = []) {
   q.first = jest.fn(async () => (Array.isArray(result) ? result[0] : result));
   q.returning = jest.fn(async () => result);
   q.then = (resolve, reject) => Promise.resolve(result).then(resolve, reject);
+  q.catch = (reject) => Promise.resolve(result).catch(reject);
   return q;
 }
 
@@ -154,6 +155,7 @@ describe('GET /api/admin/communications/stats Eastern Time month start', () => {
     jest.setSystemTime(new Date('2026-12-01T02:00:00.000Z')); // Nov 30, 2026 9:00 PM EST
 
     const createdAtFilters = [];
+    db.raw = jest.fn((sql) => sql);
     db.mockImplementation(() => {
       const q = makeChain([{ count: '0', sent: '0' }]);
       const origWhere = q.where;

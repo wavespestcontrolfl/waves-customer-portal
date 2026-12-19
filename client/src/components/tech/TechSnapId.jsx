@@ -33,8 +33,64 @@ const DEFAULT_MODES = [
   { id: 'pest', label: 'Pest' },
   { id: 'weed_lawn', label: 'Weed / Lawn' },
   { id: 'label', label: 'Label' },
+  { id: 'epa_jug', label: 'Check Jug' },
   { id: 'gate_code', label: 'Gate Code' },
 ];
+
+const JUG_SERVICES = [
+  ['', 'Select service site...'],
+  ['lawn', 'Lawn Care'],
+  ['pest', 'General Pest'],
+  ['tree_shrub', 'Tree & Shrub'],
+  ['rodent', 'Rodent'],
+  ['termite', 'Termite'],
+  ['mosquito', 'Mosquito'],
+];
+
+const JUG_GRASSES = [
+  ['', 'Select grass type...'],
+  ['st_augustine', 'St. Augustine'],
+  ['bermuda', 'Bermuda'],
+  ['zoysia', 'Zoysia'],
+  ['bahia', 'Bahia'],
+];
+
+function buildAnalyzeBody({ mode, note, serviceType, grassType, part }) {
+  const payload = { mode, image: { data: part.data, mediaType: part.mediaType } };
+  const cleanNote = note.trim();
+  if (cleanNote) payload.note = cleanNote;
+  if (mode === 'epa_jug' && serviceType) {
+    payload.serviceType = serviceType;
+    if (serviceType === 'lawn' && grassType) payload.grassType = grassType;
+  }
+  return JSON.stringify(payload);
+}
+
+function JugContextSelectors({ serviceType, grassType, busy, onServiceChange, onGrassChange }) {
+  const selectStyle = {
+    flex: 1,
+    minWidth: 130,
+    padding: '8px 10px',
+    background: D.card,
+    border: `1px solid ${D.border}`,
+    borderRadius: 4,
+    color: D.text,
+    fontSize: 14,
+    fontFamily: FONT,
+  };
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+      <select aria-label="Service type for jug check" value={serviceType} disabled={busy} onChange={(e) => onServiceChange(e.target.value)} style={selectStyle}>
+        {JUG_SERVICES.map(([val, label]) => <option key={val || 'none'} value={val}>{label}</option>)}
+      </select>
+      {serviceType === 'lawn' && (
+        <select aria-label="Grass type for jug check" value={grassType} disabled={busy} onChange={(e) => onGrassChange(e.target.value)} style={selectStyle}>
+          {JUG_GRASSES.map(([val, label]) => <option key={val || 'none'} value={val}>{label}</option>)}
+        </select>
+      )}
+    </div>
+  );
+}
 
 const CONFIDENCE_STYLE = {
   high: { label: 'High', bg: '#1c1917', color: '#ffffff', border: '#1c1917' },
@@ -292,6 +348,7 @@ export default function TechSnapId({ techFetch }) {
   const [modes, setModes] = useState(DEFAULT_MODES);
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState('auto');
+  const [jugCtx, setJugCtx] = useState({ serviceType: '', grassType: '' });
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -339,6 +396,7 @@ export default function TechSnapId({ techFetch }) {
     setBusy(false);
     clearResultState();
     setNote('');
+    setJugCtx({ serviceType: '', grassType: '' });
     setOpen(false);
   };
 
@@ -369,11 +427,7 @@ export default function TechSnapId({ techFetch }) {
       setPreviewUrl(part.previewUrl);
       const data = await techFetch('/tech/snap-id/analyze', {
         method: 'POST',
-        body: JSON.stringify({
-          mode,
-          ...(note.trim() ? { note: note.trim() } : {}),
-          image: { data: part.data, mediaType: part.mediaType },
-        }),
+        body: buildAnalyzeBody({ mode, note, serviceType: jugCtx.serviceType, grassType: jugCtx.grassType, part }),
       });
       if (requestSeqRef.current !== seq) return;
       setResult(data.result || null);
@@ -472,27 +526,8 @@ export default function TechSnapId({ techFetch }) {
                 })}
               </div>
 
-              <input
-                type="text"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                maxLength={300}
-                disabled={busy}
-                aria-label="Optional photo note"
-                placeholder="e.g. found under kitchen sink"
-                style={{
-                  width: '100%',
-                  padding: '8px 10px',
-                  background: D.card,
-                  border: `1px solid ${D.border}`,
-                  borderRadius: 4,
-                  color: D.text,
-                  fontSize: 14,
-                  fontFamily: FONT,
-                  boxSizing: 'border-box',
-                  marginBottom: 8,
-                }}
-              />
+              {mode === 'epa_jug' && <JugContextSelectors serviceType={jugCtx.serviceType} grassType={jugCtx.grassType} busy={busy} onServiceChange={(s) => setJugCtx({ serviceType: s, grassType: s === 'lawn' ? jugCtx.grassType : '' })} onGrassChange={(g) => setJugCtx((p) => ({ ...p, grassType: g }))} />}
+              <input type="text" value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} disabled={busy} aria-label="Optional photo note" placeholder="e.g. found under kitchen sink" style={{ width: '100%', padding: '8px 10px', background: D.card, border: `1px solid ${D.border}`, borderRadius: 4, color: D.text, fontSize: 14, fontFamily: FONT, boxSizing: 'border-box', marginBottom: 8 }} />
 
               <input
                 ref={fileInputRef}

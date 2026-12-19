@@ -32,3 +32,52 @@ describe("directional .border-hairline divider rules", () => {
     expect(bottomRule[0]).toContain(":not(.border-b-2)");
   });
 });
+
+describe("zero-specificity admin preflight resets", () => {
+  const css = fs.readFileSync(path.resolve(HERE, "index.css"), "utf8");
+
+  test("resets class-styled admin buttons at zero specificity and excludes tech-field", () => {
+    const btnRule = css.match(/:where\(html\.admin-app,\s*\.admin-shell-v2\)\s*:where\(\s*button\[class\][^{]*\)\s*\{[^}]*\}/);
+    expect(btnRule).not.toBeNull();
+    expect(btnRule[0]).toContain(":not(.tech-field)");
+    expect(btnRule[0]).toContain(":not(.tech-field-portal)");
+    expect(btnRule[0]).toContain("appearance: none;");
+    expect(btnRule[0]).toContain("background-color: transparent;");
+    expect(btnRule[0]).toContain("border: 0;");
+  });
+
+  test("restores solid border-style with zero base width on admin Tailwind border utilities at zero specificity", () => {
+    const borderRule = css.match(/:where\(html\.admin-app,\s*\.admin-shell-v2\)\s*:where\(\s*:is\([\s\S]*?\)\s*\{[^}]*\}/);
+    expect(borderRule).not.toBeNull();
+    expect(borderRule[0]).toContain(".border-t");
+    expect(borderRule[0]).toContain(".border-b");
+    expect(borderRule[0]).toContain(".border-l");
+    expect(borderRule[0]).toContain(".border-r");
+    expect(borderRule[0]).toContain(":not(.tech-field)");
+    expect(borderRule[0]).toContain("border-width: 0;");
+    expect(borderRule[0]).toContain("border-style: solid;");
+    // Guard against accidentally placing :not(...) outside :where(...), which would raise specificity above Tailwind utilities.
+    const selector = borderRule[0].slice(0, borderRule[0].indexOf("{")).trim();
+    // Strip all balanced :where(...) groups; only whitespace should remain (strict (0, 0, 0) specificity).
+    let stripped = selector;
+    for (let i = 0; i < 4; i++) {
+      let out = "";
+      for (let pos = 0; pos < stripped.length; ) {
+        if (stripped.startsWith(":where(", pos)) {
+          let depth = 0;
+          let j = pos + ":where".length;
+          do {
+            if (stripped[j] === "(") depth++;
+            else if (stripped[j] === ")") depth--;
+            j++;
+          } while (j < stripped.length && depth > 0);
+          pos = j;
+        } else {
+          out += stripped[pos++];
+        }
+      }
+      stripped = out;
+    }
+    expect(stripped.trim()).toBe("");
+  });
+});

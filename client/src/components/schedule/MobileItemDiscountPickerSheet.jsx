@@ -104,8 +104,8 @@ export default function MobileItemDiscountPickerSheet({
       className="flex items-center gap-3 py-3 border-b border-hairline border-zinc-200 text-left w-full u-focus-ring disabled:opacity-60 disabled:cursor-not-allowed"
     >
       <div
-        className="flex items-center justify-center rounded-sm shrink-0 text-zinc-600"
-        style={{ width: 56, height: 56, background: '#FFFFFF', border: '1px solid #E4E4E7' }}
+        className="flex items-center justify-center rounded-sm shrink-0 bg-white border border-zinc-200 text-zinc-600"
+        style={{ width: 56, height: 56 }}
         aria-hidden
       >
         {icon}
@@ -175,7 +175,7 @@ export default function MobileItemDiscountPickerSheet({
                 onClick={() => handleCustomDiscount('dollar')}
                 className="flex items-center gap-3 py-3 border-b border-hairline border-zinc-200 cursor-pointer hover:bg-zinc-50 text-left u-focus-ring"
               >
-                <div className="flex items-center justify-center rounded-sm shrink-0 text-zinc-600" style={{ width: 56, height: 56, background: '#FFFFFF', border: '1px solid #E4E4E7' }} aria-hidden>
+                <div className="flex items-center justify-center rounded-sm shrink-0 bg-white border border-zinc-200 text-zinc-600" style={{ width: 56, height: 56 }} aria-hidden>
                   <Tag size={22} strokeWidth={1.75} />
                 </div>
                 <div className="flex-1 font-medium text-ink-primary" style={{ fontSize: 15 }}>Custom Discount</div>
@@ -186,7 +186,7 @@ export default function MobileItemDiscountPickerSheet({
                 onClick={() => handleCustomDiscount('percent')}
                 className="flex items-center gap-3 py-3 border-b border-hairline border-zinc-200 cursor-pointer hover:bg-zinc-50 text-left u-focus-ring"
               >
-                <div className="flex items-center justify-center rounded-sm shrink-0 text-zinc-600" style={{ width: 56, height: 56, background: '#FFFFFF', border: '1px solid #E4E4E7' }} aria-hidden>
+                <div className="flex items-center justify-center rounded-sm shrink-0 bg-white border border-zinc-200 text-zinc-600" style={{ width: 56, height: 56 }} aria-hidden>
                   <Tag size={22} strokeWidth={1.75} />
                 </div>
                 <div className="flex-1 font-medium text-ink-primary" style={{ fontSize: 15 }}>Custom Discount</div>
@@ -205,7 +205,7 @@ export default function MobileItemDiscountPickerSheet({
               onClick={() => onSelect?.({ kind: 'discount', discount: d })}
               className="flex items-center gap-3 py-3 border-b border-hairline border-zinc-200 cursor-pointer hover:bg-zinc-50 text-left u-focus-ring"
             >
-              <div className="flex items-center justify-center rounded-sm shrink-0 text-zinc-600" style={{ width: 56, height: 56, background: '#FFFFFF', border: '1px solid #E4E4E7' }} aria-hidden>
+              <div className="flex items-center justify-center rounded-sm shrink-0 bg-white border border-zinc-200 text-zinc-600" style={{ width: 56, height: 56 }} aria-hidden>
                 <Tag size={22} strokeWidth={1.75} />
               </div>
               <div className="flex-1 min-w-0 font-medium text-ink-primary truncate" style={{ fontSize: 15 }}>{d.name}</div>
