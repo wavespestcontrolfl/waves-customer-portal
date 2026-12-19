@@ -1603,7 +1603,7 @@ function OnboardingReadinessStrip({ tech, status, payrollAvailable, onOpenPayrol
             fontSize: 12,
             padding: "2px 6px",
             borderRadius: 4,
-            background: item.done ? `${D.green}18` : `${D.amber}18`,
+            background: item.done ? tint(D.green, 10) : tint(D.amber, 10),
             color: item.done ? D.green : D.amber,
             fontWeight: 500,
           }}
