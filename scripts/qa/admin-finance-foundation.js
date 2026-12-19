@@ -105,14 +105,7 @@ const bankRow = {
 };
 function fixtures(state) {
   return new Map([
-    [
-      "GET /api/admin/auth/me",
-      () => ({
-        id: "fixture-admin",
-        name: "Fixture operator",
-        role: state.role || "admin",
-      }),
-    ],
+    ["GET /api/admin/auth/me", () => ({ id: "fixture-admin", name: "Fixture operator", role: state.role || "admin" })],
     ["GET /api/admin/tax/shared-bills", () => ({ bills: [] })],
     [`GET /api/admin/tax/home-office/${new Date().getFullYear()}`, () => ({ row: null })],
     ["GET /api/admin/tax/bank-import/plaid/status", () => ({ configured: false, items: [], existingLabels: [] })],

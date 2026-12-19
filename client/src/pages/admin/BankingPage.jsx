@@ -1947,6 +1947,7 @@ export default function BankingPage() {
   // Server-side cron syncs Stripe at 8 AM and 8 PM ET (see scheduler.js).
   // Webhooks handle real-time payout updates. No manual sync button needed.
 
+  const balanceUnavailable = !balance || balanceError;
   const available = balance?.total_available ?? 0;
   const pending = balance?.total_pending ?? 0;
   const instantAvailable = balance?.total_instant_available ?? null;
@@ -1996,20 +1997,20 @@ export default function BankingPage() {
             {
               key: "available",
               label: "Available",
-              value: !balance || balanceError ? "—" : fmtM(available),
+              value: balanceUnavailable ? "—" : fmtM(available),
               sub: balanceError ? "Unavailable" : "Stripe",
             },
             {
               key: "pending",
               label: "Pending",
-              value: !balance || balanceError ? "—" : fmtM(pending),
+              value: balanceUnavailable ? "—" : fmtM(pending),
               sub: "Processing",
             },
             {
               key: "next",
               label: "Next payout",
               value:
-                !balance || balanceError
+                balanceUnavailable
                   ? "—"
                   : fmtM(balance?.next_payout?.amount),
               sub: balanceError
