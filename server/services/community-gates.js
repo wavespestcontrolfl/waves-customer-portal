@@ -160,9 +160,22 @@ function propScopeKey(prop) {
   const key = linkage.normalizedStampedStreet(prop.address_line1, prop.address_line2, prop.city, prop.zip);
   return key && !linkage.scopeKeyLacksLocality(key) ? key : null;
 }
-function matchPropertyByScope(scopeKey, directProp, custProps, customerId) {
-  if (directProp && (!customerId || directProp.customer_id === customerId) && propScopeKey(directProp) && sameResolvedProperty(scopeKey, propScopeKey(directProp))) return directProp;
-  const matches = (custProps || []).filter((p) => propScopeKey(p) && sameResolvedProperty(scopeKey, propScopeKey(p)));
+function stampMatchesProp(stamp, prop) {
+  const ref = { service_address_line1: prop.address_line1, service_address_line2: prop.address_line2, service_address_city: prop.city, service_address_zip: prop.zip };
+  const norm = inheritReferenceUnit(stamp, ref);
+  if (premiseStampConflicts(norm, ref)) return false;
+  const k = linkage.normalizedStampedStreet(norm.service_address_line1, norm.service_address_line2, norm.service_address_city, norm.service_address_zip);
+  const pKey = propScopeKey(prop);
+  return Boolean(k && pKey && !linkage.scopeKeyLacksLocality(k) && sameResolvedProperty(k, pKey));
+}
+function propMatchesVisitScope(v, scopeKey, prop) {
+  if (!prop) return false;
+  if (v.service_address_line1) return stampMatchesProp(v, prop);
+  return Boolean(propScopeKey(prop) && sameResolvedProperty(scopeKey, propScopeKey(prop)));
+}
+function matchPropertyByScope(v, scopeKey, directProp, custProps) {
+  if (directProp && (!v.customer_id || directProp.customer_id === v.customer_id) && propMatchesVisitScope(v, scopeKey, directProp)) return directProp;
+  const matches = (custProps || []).filter((p) => propMatchesVisitScope(v, scopeKey, p));
   return matches.length === 1 ? matches[0] : null;
 }
 
@@ -185,21 +198,13 @@ async function preloadScopeCaches(conn, visits) {
 
 function matchesEffectiveDest(v, prop) {
   if (!Object.prototype.hasOwnProperty.call(v, 'address_line1')) return true;
-  const dest = { service_address_line1: v.address_line1, service_address_line2: v.address_line2, service_address_city: v.city, service_address_zip: v.zip };
-  const ref = { service_address_line1: prop.address_line1, service_address_line2: prop.address_line2, service_address_city: prop.city, service_address_zip: prop.zip };
-  const norm = inheritReferenceUnit(dest, ref);
-  if (premiseStampConflicts(norm, ref)) return false;
-  const destKey = linkage.normalizedStampedStreet(norm.service_address_line1, norm.service_address_line2, norm.service_address_city, norm.service_address_zip);
-  const pKey = propScopeKey(prop);
-  return Boolean(destKey && pKey && !linkage.scopeKeyLacksLocality(destKey) && sameResolvedProperty(destKey, pKey));
+  return stampMatchesProp({ service_address_line1: v.address_line1, service_address_line2: v.address_line2, service_address_city: v.city, service_address_zip: v.zip }, prop);
 }
-
 const toHomeEntry = (p) => ({ propertyId: p.id, addressKey: p.address_key || addressKey(p) || null, neighborhoodId: p.neighborhood_id || null });
-
 function pickVisitProp(v, scope, propertyById, custProps) {
   let prop = null;
   if (scope.hasEvidence) {
-    if (scope.key) prop = matchPropertyByScope(scope.key, propertyById.get(v.property_id), custProps, v.customer_id);
+    if (scope.key) prop = matchPropertyByScope(v, scope.key, propertyById.get(v.property_id), custProps);
   } else if (custProps.length === 1) {
     prop = custProps[0];
   }

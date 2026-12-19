@@ -239,6 +239,18 @@ postgres('community gates postgres schema, guidance, and coverage', () => {
       address_line1: '200 Synthetic Blvd', address_line2: null, city: 'Bradenton', zip: '34211',
     };
     expect((await loadDayGateContext(trx, [sameBuildingNoUnit])).gateWaypointByVisit.get(visitId)).toEqual({ lat: 27.451, lng: -82.411 });
+    // Stamped visit omitting unit against Unit 4 property inherits unit and preserves codes, pin, and actions
+    const stampedNoUnit = {
+      ...sameBuildingNoUnit,
+      service_address_line1: '200 Synthetic Blvd', service_address_line2: null, service_address_city: 'Bradenton', service_address_zip: '34211',
+    };
+    const ctxStampedNoUnit = await loadDayGateContext(trx, [stampedNoUnit]);
+    expect(ctxStampedNoUnit.gateWaypointByVisit.get(visitId)).toEqual({ lat: 27.451, lng: -82.411 });
+    expect(ctxStampedNoUnit.neighborhoodGateByVisit.has(visitId)).toBe(true);
+    expect(ctxStampedNoUnit.gateActionVisits.has(visitId)).toBe(true);
+    // Explicit conflicting stamped unit rejects
+    const stampedConflict = { ...stampedNoUnit, service_address_line2: 'Unit 9', address_line2: 'Unit 9' };
+    expect((await loadDayGateContext(trx, [stampedConflict])).gateWaypointByVisit.has(visitId)).toBe(false);
     const conflictingUnit = { ...sameBuildingNoUnit, address_line2: 'Unit 9' };
     expect((await loadDayGateContext(trx, [conflictingUnit])).gateWaypointByVisit.has(visitId)).toBe(false);
     await trx('customer_properties').where({ id: propertyId }).update({ address_line2: null });
