@@ -824,7 +824,7 @@ export function useProductPicker({ products, waiting = null, waitingNote = null,
 // a phone or beside an extra action (`children`, e.g. "Check stock").
 // `reasonInButton` (the lawn sheet): a short reason is the disabled button's
 // own label instead of a line above it. `warnings`: lines that do not hold the button.
-export function CompleteFooter({ submission, missingReason, warn, warnings = [], label, onSubmit, coverProps, children, reasonInButton = false, isAction = false }) {
+export function CompleteFooter({ submission, missingReason, warn, warnings = [], statusStrip, label, onSubmit, coverProps, children, reasonInButton = false, isAction = false }) {
   return (
     <footer className="tech-visit-footer tech-visit-footer--stacked" {...coverProps}>
       {submission.error && <ActionFeedback error className="tech-visit-feedback tech-visit-error-banner">{submission.error}</ActionFeedback>}
@@ -833,6 +833,7 @@ export function CompleteFooter({ submission, missingReason, warn, warnings = [],
         <p className={cn('tech-visit-muted', warn && 'tech-visit-status--warn')} role="status">{missingReason}</p>
       )}
       {warnings.map((line) => <p key={line} className="tech-visit-status--warn" role="status">{line}</p>)}
+      {statusStrip}
       <div className="tech-visit-actions">
         {children}
         <Button
@@ -1157,23 +1158,9 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
 // line is spoken the way the visit note is (owner 2026-10-09): `serviceId`,
 // `onClip` (our own transcriber, where the sheet's note uses it),
 // `onPendingChange`, `error`.
-const QUICK_PICK_TIP_LIMIT = 4;
-
-function quickPickTipsOf(library, everyTip) {
-  const primary = (library?.groups || []).flatMap((group) => group.tips || []);
-  const source = primary.length ? primary : everyTip;
-  const seen = new Set();
-  const picks = [];
-  for (const tip of source) {
-    if (!tip?.id || seen.has(tip.id)) continue;
-    seen.add(tip.id);
-    picks.push(tip);
-    if (picks.length >= QUICK_PICK_TIP_LIMIT) break;
-  }
-  return picks;
-}
-
-function TipBrowsePanel({ library, quickPicks, query, q, results, quiet, locked, onQuery, onPick, placeholder = 'e.g. ants, porch light' }) {
+// Search-only before typing (owner rulings 2026-10-12 & 2026-12-19): no pre-listed
+// tip chips above the search box; section heading is "Tips".
+function TipBrowsePanel({ library, query, q, results, quiet, locked, onQuery, onPick, placeholder = 'e.g. ants, porch light' }) {
   const input = (
     <Input
       className="tech-visit-control"
@@ -1187,13 +1174,6 @@ function TipBrowsePanel({ library, quickPicks, query, q, results, quiet, locked,
   );
   return (
     <>
-      {quickPicks.length > 0 && !q && (
-        <div className="tech-visit-tile-grid" role="group" aria-label="Quick-pick tips">
-          {quickPicks.map((tip) => (
-            <Chip key={tip.id} disabled={locked} label={tip.label} pressed={false} onClick={() => onPick(tip.id)} />
-          ))}
-        </div>
-      )}
       {quiet ? <div className="ui-field tech-visit-field">{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
       <div className="tech-visit-tip-list">
         {results.map((tip) => (
@@ -1219,7 +1199,7 @@ function TipFooterControls({ picked, showWriteOwn, writingOwn, customTip, locked
   );
 }
 
-export function TipSection({ library, tipId, customTip, locked, onPick, onCustom, quiet = false, mic = null, allowCustom = true, quickPick = false, placeholder }) {
+export function TipSection({ library, tipId, customTip, locked, onPick, onCustom, quiet = false, mic = null, allowCustom = false, placeholder }) {
   const [query, setQuery] = useState('');
   const [writing, setWriting] = useState(false);
   const q = query.trim().toLowerCase();
@@ -1228,15 +1208,14 @@ export function TipSection({ library, tipId, customTip, locked, onPick, onCustom
     [library],
   );
   const picked = tipId ? everyTip.find((tip) => tip.id === tipId) : null;
-  const quickPicks = useMemo(() => (quickPick ? quickPickTipsOf(library, everyTip) : []), [quickPick, library, everyTip]);
   const results = q ? rankTechTips(everyTip, q) : [];
   const hasPick = Boolean(tipId || customTip.trim());
   const writingOwn = Boolean((allowCustom && writing) || customTip);
   const headNote = hasPick ? '1 picked' : (quiet ? '' : 'Pick 1 (optional)');
   return (
-    <section className="tech-visit-choice-section" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
+    <section className="tech-visit-choice-section" aria-label="Tips" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
       <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Tip for the customer</h3>
+        <h3 className="tech-visit-section-title">Tips</h3>
         {headNote && <span className="tech-visit-muted">{headNote}</span>}
       </div>
       {picked ? (
@@ -1244,7 +1223,7 @@ export function TipSection({ library, tipId, customTip, locked, onPick, onCustom
           <TipOption tip={picked} library={library} pressed locked={locked} onPick={onPick} fullCopy />
         </div>
       ) : (
-        <TipBrowsePanel library={library} quickPicks={quickPicks} query={query} q={q} results={results} quiet={quiet} locked={locked} onQuery={setQuery} onPick={onPick} placeholder={placeholder} />
+        <TipBrowsePanel library={library} query={query} q={q} results={results} quiet={quiet} locked={locked} onQuery={setQuery} onPick={onPick} placeholder={placeholder} />
       )}
       <TipFooterControls
         picked={picked}

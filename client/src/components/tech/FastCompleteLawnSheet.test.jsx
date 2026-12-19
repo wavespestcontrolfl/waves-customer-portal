@@ -1726,7 +1726,7 @@ describe('tips from your tech', () => {
     tips = lib(['Mow high', 'Dollarweed', 'Sedge']);
     await openSheet();
     await openLawnExtras();
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Treatment zone map', 'Customer', 'Tip for the customer']);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Treatment zone map', 'Customer', 'Tips']);
     fireEvent.change(await screen.findByLabelText('Search tips'), { target: { value: 'sedge' } });
     expect(screen.queryByRole('button', { name: /Mow high/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Sedge/ }));
@@ -1734,7 +1734,7 @@ describe('tips from your tech', () => {
     expect(completeCalls()[0].body.techTips).toEqual({ ids: ['tip-sedge'], custom: null });
   });
 
-  test('shows 1-tap quick-pick Lawn tips, hides Write your own, uses Lawn placeholders, and auto-pairs linked Waves blog post (owner 2026-12-18)', async () => {
+  test('shows search-only Tips (no pre-listed chips, no Write your own), uses Lawn placeholders, and auto-pairs linked Waves blog post on search pick (owner 2026-12-19)', async () => {
     const linkedPost = { id: 'post-mow', title: 'How High Should You Mow St. Augustine?', url: 'https://wavespestcontrol.com/lawn-care/mow-height/' };
     tips = { ...lib(['Mow high', 'Dollarweed', 'Chinch bugs']), blogPosts: { 'tip-mow-high': linkedPost } };
     blogAnswer = { available: true, posts: [linkedPost] };
@@ -1744,8 +1744,11 @@ describe('tips from your tech', () => {
     expect(searchBox.getAttribute('placeholder')).toBe('e.g. mowing height, watering');
     expect(screen.getByLabelText('Search the Waves blog').getAttribute('placeholder')).toBe('e.g. dollarweed');
     expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
-    // 1-tap quick-pick Lawn tips render immediately and auto-pair linked blog post on tap.
-    fireEvent.click(screen.getByRole('button', { name: 'Mow high' }));
+    expect(screen.queryByRole('group', { name: 'Quick-pick tips' })).toBeNull();
+    // Guard: zero tip chips render before typing in Search tips.
+    expect(screen.queryByRole('button', { name: /Mow high/ })).toBeNull();
+    fireEvent.change(searchBox, { target: { value: 'mow' } });
+    fireEvent.click(screen.getByRole('button', { name: /Mow high/ }));
     expect(await screen.findByText('Paired from tip')).toBeTruthy();
     expect(screen.getByText('How High Should You Mow St. Augustine?')).toBeTruthy();
     // Search still filters cleanly when tip is removed.
@@ -1807,7 +1810,7 @@ describe('tips from your tech', () => {
     tips = { available: false, groups: [] };
     await analyze();
     await waitFor(() => expect(screen.queryByRole('button', { name: /Mow high/ })).toBeNull());
-    expect(screen.queryByText('Tip for the customer')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Tips' })).toBeNull();
   });
 });
 
@@ -1815,14 +1818,14 @@ describe('the blog post for the customer', () => {
   test('is offered only while the server says it is available (GATE_REPORT_BLOG_POST), after the tips', async () => {
     await openSheet();
     await openLawnExtras();
-    expect(screen.queryByRole('heading', { name: 'Blog post for the customer' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Blog post' })).toBeNull();
     cleanup();
     tips = lib(['Mow high']);
     blogAnswer = { available: true, posts: [] };
     await openSheet();
     await openLawnExtras();
-    await screen.findByRole('heading', { name: 'Blog post for the customer' });
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Treatment zone map', 'Customer', 'Tip for the customer', 'Blog post for the customer']);
+    await screen.findByRole('heading', { name: 'Blog post' });
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Treatment zone map', 'Customer', 'Tips', 'Blog post']);
   });
 
   test('a failed availability read is no section', async () => {
@@ -1830,7 +1833,7 @@ describe('the blog post for the customer', () => {
     await openSheet();
     await analyze();
     await openLawnExtras();
-    expect(screen.queryByRole('heading', { name: 'Blog post for the customer' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Blog post' })).toBeNull();
   });
 
   test('searches the Waves blog, and the pick rides /complete as blogPostId', async () => {
@@ -1858,7 +1861,7 @@ describe('the blog post for the customer', () => {
     blogAnswer = { available: true, posts: [] };
     await openSheet();
     await openLawnExtras();
-    await screen.findByRole('heading', { name: 'Blog post for the customer' });
+    await screen.findByRole('heading', { name: 'Blog post' });
     await analyzeAndComplete();
     expect(completeCalls()[0].body).not.toHaveProperty('blogPostId');
   });
