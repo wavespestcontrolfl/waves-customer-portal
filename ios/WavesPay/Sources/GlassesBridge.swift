@@ -397,8 +397,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         let data = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
             pendingPhotoContinuation = cont
             photoTimeoutTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
-                self?.completePendingPhoto(.failure(NSError(domain: "WavesAdminGlasses", code: 16, userInfo: [NSLocalizedDescriptionKey: "Photo capture timed out."])))
+                do { try await Task.sleep(nanoseconds: 15_000_000_000) } catch { return }
+                guard let self, !Task.isCancelled, self.captureToken == token, self.generation == gen else { return }
+                self.completePendingPhoto(.failure(NSError(domain: "WavesAdminGlasses", code: 16, userInfo: [NSLocalizedDescriptionKey: "Photo capture timed out."])))
             }
             guard stream.capturePhoto(format: .jpeg) else {
                 completePendingPhoto(.failure(NSError(domain: "WavesAdminGlasses", code: 24, userInfo: [NSLocalizedDescriptionKey: "Glasses camera rejected photo shutter; try again."])))
@@ -688,12 +689,14 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             sessionState = .started
             return existing
         }
+        let targetSession = activeSession
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             sessionStartWaiters.append(cont)
             if sessionStartTimeoutTask == nil {
                 sessionStartTimeoutTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 12_000_000_000)
-                    self?.completeSessionStartWaiters(.failure(NSError(domain: "WavesAdminGlasses", code: 21, userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for Meta glasses session (wear glasses unfolded)."])))
+                    do { try await Task.sleep(nanoseconds: 12_000_000_000) } catch { return }
+                    guard let self, !Task.isCancelled, self.activeSession === targetSession else { return }
+                    self.completeSessionStartWaiters(.failure(NSError(domain: "WavesAdminGlasses", code: 21, userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for Meta glasses session (wear glasses unfolded)."])))
                 }
             }
         }
@@ -778,20 +781,25 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             let writerBox = clipWriterBox
             cameraTokens.append(camera.stream.videoFramePublisher.listen { writerBox.append($0.sampleBuffer) })
             cameraTokens.append(camera.stream.photoDataPublisher.listen { [weak self] p in
-                Task { @MainActor in self?.completePendingPhoto(.success(p.data)) }
+                Task { @MainActor in
+                    guard let self, self.activeCamera === camera else { return }
+                    self.completePendingPhoto(.success(p.data))
+                }
             })
             cameraTokens.append(camera.stream.errorPublisher.listen { [weak self] err in
                 Task { @MainActor in
+                    guard let self, self.activeCamera === camera else { return }
                     let msg = err.errorDescription ?? err.description
                     let nsErr = NSError(domain: "WavesAdminGlasses", code: 19, userInfo: [NSLocalizedDescriptionKey: msg])
-                    self?.completePendingStreamReady(.failure(nsErr))
-                    self?.completePendingPhoto(.failure(nsErr))
+                    self.completePendingStreamReady(.failure(nsErr))
+                    self.completePendingPhoto(.failure(nsErr))
                 }
             })
             cameraTokens.append(camera.stream.statePublisher.listen { [weak self] state in
                 Task { @MainActor in
-                    self?.streamState = state
-                    if state == .streaming { self?.completePendingStreamReady(.success(())) }
+                    guard let self, self.activeCamera === camera else { return }
+                    self.streamState = state
+                    if state == .streaming { self.completePendingStreamReady(.success(())) }
                 }
             })
             activeCamera = camera
@@ -809,8 +817,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
                 pendingStreamReadyContinuation = cont
                 streamReadyTimeoutTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 60_000_000_000)
-                    self?.completePendingStreamReady(.failure(NSError(domain: "WavesAdminGlasses", code: 27, userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for glasses camera stream (state: \(String(describing: self?.streamState)))."])))
+                    do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
+                    guard let self, !Task.isCancelled, self.activeCamera === camera else { return }
+                    self.completePendingStreamReady(.failure(NSError(domain: "WavesAdminGlasses", code: 27, userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for glasses camera stream (state: \(String(describing: self.streamState)))."])))
                 }
             }
         }
