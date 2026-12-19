@@ -1779,6 +1779,13 @@ async function syncStripeInvoiceGapPayments(conn, from, to, ctx) {
   }
 }
 
+function resolveMarkerSurchargeCents(marker, grossCents) {
+  const fromMarker = extractSurchargeCents(marker, grossCents);
+  if (fromMarker > 0 || !marker.invoice_id) return fromMarker;
+  const documented = Math.max(0, safeNonNegCents(marker.total) - billedInvoicePrincipalCents(marker));
+  return Math.min(grossCents, documented);
+}
+
 async function syncRefundedGapReceiptMarkers(conn, from, to, ctx) {
   const markers = await conn('payments as m')
     .leftJoin('invoices as gi', 'gi.stripe_payment_intent_id', 'm.stripe_payment_intent_id')
@@ -1798,6 +1805,7 @@ async function syncRefundedGapReceiptMarkers(conn, from, to, ctx) {
       'm.id', 'm.customer_id', 'm.amount', 'm.base_amount_cents', 'm.surcharge_amount_cents',
       'm.metadata', 'm.stripe_payment_intent_id', conn.raw('m.payment_date::text as payment_date'),
       'gi.id as invoice_id', 'gi.customer_id as invoice_customer_id', 'gi.service_type', 'gi.paid_at',
+      'gi.subtotal', 'gi.discount_amount', 'gi.tax_amount', 'gi.total', 'gi.line_items',
       'c.first_name', 'c.last_name', 'c.email', 'c.phone', 'c.property_type',
     );
 
@@ -1815,7 +1823,7 @@ async function syncRefundedGapReceiptMarkers(conn, from, to, ctx) {
       paymentDate,
       grossCents,
       feeCents: 0,
-      surchargeCents: extractSurchargeCents(m, grossCents),
+      surchargeCents: resolveMarkerSurchargeCents(m, grossCents),
       method: 'stripe',
       invoiceId: m.invoice_id || null,
       customerId,

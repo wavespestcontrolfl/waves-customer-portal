@@ -166,36 +166,38 @@ describe('stripe-gap-guard: off-Stripe settlement exclusions, partial payments, 
   });
 });
 
-describe('A/R integrity monitoring (dispute-aware overpayment & fail-loud unavailable check)', () => {
-  test('getArIntegritySummary includes dispute/dispute_reversal lines in credited_cents and flags negative A/R & overpayments', async () => {
-    const rawSelects = [];
-    let callIdx = 0;
+describe('A/R integrity monitoring (dispute-aware overpayment, recursive reversal chain & fail-loud unavailable check)', () => {
+  test('getArIntegritySummary resolves recursive reversal chains, checks invoice posting across all accounts, and flags negative A/R & overpayments', async () => {
+    const rawSqls = [];
     const makeChain = (table) => {
       const c = {
         join: () => c, leftJoin: () => c, where: () => c, whereNotNull: () => c,
         groupBy: () => c, havingRaw: () => c, orderByRaw: () => c,
         first: () => Promise.resolve(table === 'gl_accounts' ? { id: 'acct-1100' } : null),
-        select: (...args) => {
-          rawSelects.push(...args.map(String));
-          callIdx += 1;
-          if (callIdx === 1) {
-            return Promise.resolve([{ customer_id: 'cust-neg-1', balance_cents: '-11700' }]);
-          }
-          return Promise.resolve([
-            { invoice_ref: 'inv-overpaid', billed_cents: '11700', credited_cents: '23400', has_invoice_posting: true },
-            { invoice_ref: 'inv-fully-credited-unexpected-receipt', billed_cents: '0', credited_cents: '9500', has_invoice_posting: true },
-            { invoice_ref: 'inv-ok-after-dispute', billed_cents: '11700', credited_cents: '11700', has_invoice_posting: true },
-          ]);
-        },
+        select: () => Promise.resolve([{ customer_id: 'cust-neg-1', balance_cents: '-11700' }]),
       };
       return c;
     };
     const fakeConn = (table) => makeChain(table);
-    fakeConn.raw = (sql) => sql;
+    fakeConn.raw = (sql) => {
+      rawSqls.push(String(sql));
+      if (String(sql).includes('WITH RECURSIVE entry_roots')) {
+        return Promise.resolve({
+          rows: [
+            { invoice_ref: 'inv-overpaid', billed_cents: '11700', credited_cents: '23400', has_invoice_posting: true },
+            { invoice_ref: 'inv-fully-credited-unexpected-receipt', billed_cents: '0', credited_cents: '9500', has_invoice_posting: true },
+            { invoice_ref: 'inv-ok-after-reinstatement', billed_cents: '11700', credited_cents: '11700', has_invoice_posting: true },
+          ],
+        });
+      }
+      return sql;
+    };
 
     const summary = await getArIntegritySummary({ asOf: '2026-12-19', conn: fakeConn });
-    expect(rawSelects.join('\n')).toMatch(/'payment', 'dispute', 'dispute_reversal'/);
-    expect(rawSelects.join('\n')).toMatch(/EXISTS \(\s*SELECT 1 FROM gl_journal_entries ie/i);
+    const joined = rawSqls.join('\n');
+    expect(joined).toMatch(/WITH RECURSIVE entry_roots/i);
+    expect(joined).toMatch(/re\.root_source_type IN \('payment', 'dispute', 'dispute_reversal'\)/);
+    expect(joined).toMatch(/EXISTS \(\s*SELECT 1 FROM gl_journal_entries ie/i);
     expect(summary.negative_customer_ar).toEqual([{ customer_id: 'cust-neg-1', balance_cents: -11700 }]);
     expect(summary.overpaid_invoices).toEqual([
       { invoice_ref: 'inv-overpaid', billed_cents: 11700, credited_cents: 23400, overpayment_cents: 11700 },

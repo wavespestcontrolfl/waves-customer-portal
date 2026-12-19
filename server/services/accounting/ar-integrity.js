@@ -15,6 +15,46 @@ const { etDateString } = require('../../utils/datetime-et');
 const { SYSTEM_CODES } = require('./coa-seed');
 const { assertValidDate } = require('./ledger');
 
+const OVERPAID_INVOICES_SQL = `
+  WITH RECURSIVE entry_roots AS (
+    SELECT e.id, e.reverses_entry_id, e.source_type AS root_source_type, 0 AS depth
+    FROM gl_journal_entries e
+    WHERE e.status = 'posted' AND e.entry_date <= ?
+    UNION ALL
+    SELECT er.id, p.reverses_entry_id, p.source_type AS root_source_type, er.depth + 1
+    FROM entry_roots er
+    JOIN gl_journal_entries p ON p.id = er.reverses_entry_id
+    WHERE er.reverses_entry_id IS NOT NULL AND er.depth < 16
+  ),
+  resolved_entries AS (
+    SELECT DISTINCT ON (id) id, root_source_type
+    FROM entry_roots
+    ORDER BY id, depth DESC
+  )
+  SELECT
+    l.invoice_ref,
+    SUM(CASE WHEN re.root_source_type = 'invoice'
+      THEN l.debit_cents - l.credit_cents ELSE 0 END)::bigint AS billed_cents,
+    SUM(CASE WHEN re.root_source_type IN ('payment', 'dispute', 'dispute_reversal')
+      THEN l.credit_cents - l.debit_cents ELSE 0 END)::bigint AS credited_cents,
+    EXISTS (
+      SELECT 1 FROM gl_journal_entries ie
+      WHERE ie.status = 'posted'
+        AND ie.entry_date <= ?
+        AND ie.source_type = 'invoice'
+        AND ie.source_id = l.invoice_ref
+    ) AS has_invoice_posting
+  FROM gl_journal_lines l
+  JOIN gl_journal_entries e ON e.id = l.entry_id
+  JOIN resolved_entries re ON re.id = e.id
+  WHERE e.status = 'posted'
+    AND e.entry_date <= ?
+    AND l.account_id = ?
+    AND l.invoice_ref IS NOT NULL
+    AND l.invoice_ref <> ''
+  GROUP BY l.invoice_ref
+`;
+
 async function getArIntegritySummary({ asOf = null, conn = db } = {}) {
   const cutoff = asOf ? assertValidDate(asOf, 'asOf') : etDateString(new Date());
   const arAccount = await conn('gl_accounts').where({ code: SYSTEM_CODES.ACCOUNTS_RECEIVABLE }).first('id');
@@ -39,35 +79,7 @@ async function getArIntegritySummary({ asOf = null, conn = db } = {}) {
       .havingRaw('SUM(l.debit_cents - l.credit_cents) < 0')
       .orderByRaw('SUM(l.debit_cents - l.credit_cents) asc')
       .select('l.customer_id', conn.raw('SUM(l.debit_cents - l.credit_cents)::bigint as balance_cents')),
-    conn('gl_journal_lines as l')
-      .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
-      .leftJoin('gl_journal_entries as orig', 'orig.id', 'e.reverses_entry_id')
-      .where('e.status', 'posted')
-      .where('e.entry_date', '<=', cutoff)
-      .where('l.account_id', arAccount.id)
-      .whereNotNull('l.invoice_ref')
-      .where('l.invoice_ref', '<>', '')
-      .groupBy('l.invoice_ref')
-      .select(
-        'l.invoice_ref',
-        conn.raw(`SUM(CASE
-          WHEN e.source_type = 'invoice' OR (e.source_type = 'reversal' AND orig.source_type = 'invoice')
-          THEN l.debit_cents - l.credit_cents ELSE 0 END)::bigint as billed_cents`),
-        conn.raw(`SUM(CASE
-          WHEN e.source_type IN ('payment', 'dispute', 'dispute_reversal')
-            OR (e.source_type = 'reversal' AND orig.source_type IN ('payment', 'dispute', 'dispute_reversal'))
-          THEN l.credit_cents - l.debit_cents ELSE 0 END)::bigint as credited_cents`),
-        conn.raw(
-          `EXISTS (
-            SELECT 1 FROM gl_journal_entries ie
-            WHERE ie.status = 'posted'
-              AND ie.entry_date <= ?
-              AND ie.source_type = 'invoice'
-              AND ie.source_id = l.invoice_ref
-          ) as has_invoice_posting`,
-          [cutoff],
-        ),
-      ),
+    conn.raw(OVERPAID_INVOICES_SQL, [cutoff, cutoff, cutoff, arAccount.id]).then((res) => res?.rows || res || []),
   ]);
 
   const negativeCustomerAr = (negRows || []).map((r) => ({
