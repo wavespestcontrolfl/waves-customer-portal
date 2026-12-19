@@ -76,7 +76,7 @@ function isOutboundAnswer(message, line, inbound, latestInboundAt) {
   if (message?.direction !== "outbound" || businessLineKey(message) !== line) return false;
   if (message.responseIsAnswer === false) return false;
   const messageType = message.responseMessageType || message.messageType;
-  const isStaffConfirmation = STAFF_ACTION_CONFIRMATION_SMS_TYPES.has(messageType);
+  const isStaffConfirmation = STAFF_ACTION_CONFIRMATION_SMS_TYPES.has(messageType) && message.responseIsAnswer === true;
   if (!HUMAN_REPLY_TYPES.has(messageType) && !isStaffConfirmation) return false;
   if (!draftReplyMatches(message, messageType, inbound)) return false;
   if (!ANSWERED_STATUSES.has(message.responseStatus || message.status)) return false;

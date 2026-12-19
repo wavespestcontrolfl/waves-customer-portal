@@ -3638,6 +3638,8 @@ async function prepareProductDocsBeforeSend(estimate, sendMethod, productDocs, c
   }
 }
 
+const isManualEstimateSmsSend = (opts) => !opts?.movingAutoSend && !opts?.autoSend && !opts?.callerPreClaimed;
+
 async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaimToken) {
   if (!['sms', 'email', 'both'].includes(sendMethod)) {
     const err = new Error('Invalid sendMethod');
@@ -4096,7 +4098,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
             } : {}),
             ...fieldFindingPub.yardFindingSmsSendOverrides(db, estimate, options.liveYardFindingGuard),
             metadata: {
-              original_message_type: smsTemplateKey, staff_action_confirmation: !options.movingAutoSend && !options.autoSend && !options.callerPreClaimed,
+              original_message_type: smsTemplateKey, staff_action_confirmation: isManualEstimateSmsSend(options),
             },
           });
           if (!result.sent) {
