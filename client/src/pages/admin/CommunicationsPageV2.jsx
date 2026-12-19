@@ -617,30 +617,28 @@ function StatCardV2({ label, value, sub, active, alert, onClick }) {
       type="button"
       onClick={onClick}
       disabled={!clickable}
+      aria-pressed={clickable ? Boolean(active) : undefined}
       className={cn(
-        "flex-1 min-w-[140px] bg-white border-hairline rounded-md p-3.5 text-left",
-        "transition-colors",
-        clickable && "hover:bg-zinc-50 cursor-pointer",
-        active ? "border-zinc-900" : "border-zinc-200",
+        "min-h-[44px] inline-flex items-center gap-2 px-3 py-2 rounded-[10px] border text-left text-14 transition-colors",
+        clickable && "cursor-pointer",
         !clickable && "cursor-default",
+        active
+          ? "bg-[color:var(--waves-ice)] border-[color:var(--waves-ice-border)] text-[color:var(--waves-ocean)] font-semibold"
+          : alert
+            ? "bg-[color:var(--waves-tint-alert-bg)] border-[color:var(--waves-tint-alert-border)] text-ink-primary hover:bg-[color:var(--surface-hover)]"
+            : "bg-[color:var(--surface-primary)] border-[color:var(--border-default)] text-ink-secondary hover:bg-[color:var(--surface-hover)]",
       )}
     >
-      {" "}
-      <div className="flex items-center gap-1.5 mb-1">
-        {" "}
-        <span className="text-11 uppercase tracking-label text-ink-tertiary">
-          {label}
-        </span>{" "}
-      </div>{" "}
-      <div
+      <span className="min-w-0 break-words">{label}</span>
+      <span
         className={cn(
-          "text-22 font-medium u-nums",
-          alert ? "text-alert-fg" : "text-zinc-900",
+          "u-nums font-semibold shrink-0",
+          alert ? "text-alert-fg" : active ? "text-[color:var(--waves-ocean)]" : "text-ink-primary",
         )}
       >
         {value}
-      </div>
-      {sub && <div className="text-11 text-ink-tertiary mt-0.5">{sub}</div>}
+      </span>
+      {sub && <span className="text-14 text-ink-tertiary">{sub}</span>}
     </button>
   );
 }

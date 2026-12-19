@@ -2,6 +2,7 @@ import {
   useCustomerSms,
   openEstimateMessages,
 } from "../../components/admin/customer360/CustomerSmsPanel";
+import { CompactStatSummary, CompactStatItem } from "../../components/admin/CompactStatSummary";
 // client/src/pages/admin/EstimatesPageV2.jsx
 // Monochrome V2 of EstimatePage. Strict 1:1 on data, endpoints, behavior:
 //   - GET   /admin/estimates
@@ -1255,28 +1256,6 @@ function fmtDateTime(value) {
   }
 }
 
-// Stat card — label, big value, sub. Single alert accent reserved for
-// Follow-Up Overdue when >0. Conversion% no longer color-codes; the
-// number alone tells the story. Centered both axes per spec.
-function StatCard({ label, value, sub, alert }) {
-  return (
-    <Card className="flex-1 min-w-[140px] p-4 min-h-[104px] flex flex-col items-center justify-center text-center">
-      {" "}
-      <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-1">
-        {label}
-      </div>{" "}
-      <div
-        className={cn(
-          "text-22 font-medium u-nums",
-          alert ? "text-alert-fg" : "text-zinc-900",
-        )}
-      >
-        {value}
-      </div>
-      {sub && <div className="text-ui-body text-ink-tertiary mt-1">{sub}</div>}
-    </Card>
-  );
-}
 const WORK_QUEUE_GROUPS = [
   {
     label: "Work Queue",
@@ -1503,19 +1482,19 @@ function EstimatePricingAuditModal({
         {audit && (
           <div className="space-y-4">
             {" "}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+            <CompactStatSummary columns={4}>
               {" "}
-              <StatCard
+              <CompactStatItem
                 label="Annual + 1x Revenue"
                 value={fmtMoney(audit.totals.revenue)}
                 sub="stored estimate"
               />{" "}
-              <StatCard
+              <CompactStatItem
                 label="Inventory COGS"
                 value={fmtMoney(audit.totals.estimatedCost)}
                 sub="current products"
               />{" "}
-              <StatCard
+              <CompactStatItem
                 label="Gross Profit"
                 value={fmtMoney(audit.totals.grossProfit)}
                 sub={fmtPct(audit.totals.margin)}
@@ -1523,12 +1502,12 @@ function EstimatePricingAuditModal({
                   audit.totals.margin != null && audit.totals.margin < 0.35
                 }
               />{" "}
-              <StatCard
+              <CompactStatItem
                 label="WaveGuard"
                 value={audit.estimate.waveguardTier || "—"}
                 sub={audit.estimate.pricingVersion || "saved result"}
               />{" "}
-            </div>
+            </CompactStatSummary>
             {audit.snapshot && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 {" "}

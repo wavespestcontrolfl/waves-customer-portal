@@ -4,8 +4,9 @@ import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
 import {
   D, MONO, DAYS, TYPE_COLORS, tint,
   adminFetch, sCard, sBtn, sBadge, fmt, fmtHrs, fmtPct, errMessage,
-  effectivePayRate, paidMinutesOf, unpaidMinutesOf, MiniStat, StatCard, LoadFailedNotice, UtilRing,
+  effectivePayRate, paidMinutesOf, unpaidMinutesOf, MiniStat, LoadFailedNotice, UtilRing,
 } from "./staffShared";
+import { CompactStatSummary } from "../../../components/admin/CompactStatSummary";
 
 // =============================================================================
 // DASHBOARD TAB
@@ -251,45 +252,15 @@ export function DashboardTab({ showToast }) {
       >
         Today's Labor
       </div>{" "}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: isMobile
-            ? "repeat(2, 1fr)"
-            : `repeat(${isRestrictedViewer ? 1 : 5}, 1fr)`,
-          gap: 12,
-          marginBottom: 24,
-        }}
-      >
-        {" "}
-        <StatCard
-          label="Total Hours"
-          value={fmtHrs(todayPaidMin)}
-          color={D.teal}
-        />{" "}
-        {/* Labor cost implies a coworker wage: office-only. */}
-        {!isRestrictedViewer && (
-          <StatCard
-            label="Labor Cost"
-            value={fmt(todayLaborCost)}
-            color={D.amber}
-          />
-        )}{" "}
-        {/* Revenue / Jobs Done / Utilization all derive from fields the
-            server never sends a restricted (technician) viewer — hide
-            rather than render the 0-default as a real metric. */}
-        {!isRestrictedViewer && (
-          <>
-            <StatCard label="Revenue" value={fmt(todayRevenue)} color={D.green} />{" "}
-            <StatCard label="Jobs Done" value={todayJobs} color={D.purple} />{" "}
-            <StatCard
-              label="Utilization"
-              value={fmtPct(todayUtil)}
-              color={todayUtil >= 70 ? D.green : todayUtil >= 50 ? D.amber : D.red}
-            />{" "}
-          </>
-        )}
-      </div>
+      <CompactStatSummary className="mb-6" items={[
+        { label: "Total Hours", value: fmtHrs(todayPaidMin) },
+        /* Labor cost implies a coworker wage: office-only. */
+        !isRestrictedViewer && { label: "Labor Cost", value: fmt(todayLaborCost), tone: "warn" },
+        /* Revenue / Jobs Done / Utilization derive from office-only fields. */
+        !isRestrictedViewer && { label: "Revenue", value: fmt(todayRevenue), tone: "success" },
+        !isRestrictedViewer && { label: "Jobs Done", value: todayJobs },
+        !isRestrictedViewer && { label: "Utilization", value: fmtPct(todayUtil), tone: todayUtil >= 70 ? "success" : todayUtil >= 50 ? "warn" : "alert" },
+      ]} />
       {/* This Week Bar Chart */}
       <div
         style={{
