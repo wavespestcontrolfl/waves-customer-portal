@@ -4,6 +4,8 @@
  */
 const EPA_REG_RE = /\b(?:EPA\s*(?:Reg\.?\s*No\.?|Registration\s*(?:No\.?|#)?|#)?\s*[:#-]?\s*)(\d{2,6}-\d{1,6}(?:-\d{1,6})?)\b/i;
 const BARE_EPA_RE = /\b(\d{3,6}-\d{1,5}(?:-\d{1,5})?)\b/;
+const BAN_SENTENCE_RE = /(?:^|\b)(?:no\s+(?:celsius|atrazine|pgr|merit|iron\s+plus|kontos|zylam|polyzone|tekko)\b|not\s+labeled\s+for\b|ornamentals\s+only\b|prohibited\s+on\s+(?:home\s+)?lawns?\b|greenhouse\s+label\s+only\b)/i;
+const BRAND_PREFIXES = new Set(['lesco', 'quali', 'pro', 'bayer', 'basf', 'syngenta', 'atticus', 'fmc', 'ortho', 'scotts', 'envu', 'nufarm']);
 
 const LAWN_SUBKEYS = [
   ['augustine', 'st_augustine'], ['bermuda', 'bermuda'], ['zoysia', 'zoysia'], ['bahia', 'bahia'],
@@ -54,32 +56,54 @@ function extractEpaRegNumber(text) {
 const normalizeName = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const firstTwoWords = (value) => normalizeName(value).split(' ').slice(0, 2).join(' ');
 
+function primaryProductToken(value) {
+  const tokens = normalizeName(value).split(' ').filter(Boolean);
+  return tokens.find((t) => t.length >= 5 && !BRAND_PREFIXES.has(t)) || '';
+}
+
 function resolveProtocolEntry(protocols, serviceType, grassType) {
-  if (!protocols || typeof protocols !== 'object') return null;
-  const svc = String(serviceType || '').toLowerCase();
-  if (svc.includes('lawn') && protocols.lawn) {
-    const grass = String(grassType || '').toLowerCase();
-    const subKey = LAWN_SUBKEYS.find(([k]) => grass.includes(k))?.[1] || 'st_augustine';
-    return { isLawn: true, entry: protocols.lawn[subKey] };
+  if (!protocols || typeof protocols !== 'object' || !serviceType) return null;
+  const svc = String(serviceType).toLowerCase();
+  if (svc.includes('lawn')) {
+    if (!protocols.lawn || !grassType) return null;
+    const grass = String(grassType).toLowerCase();
+    const subKey = LAWN_SUBKEYS.find(([k]) => grass.includes(k))?.[1];
+    return subKey ? { isLawn: true, entry: protocols.lawn[subKey] } : null;
   }
   const key = SERVICE_KEYS.find(([k]) => svc.includes(k))?.[1] || 'pest';
   return { isLawn: false, entry: protocols[key] };
 }
 
-function collectVisitLines(visit, isLawn) {
-  if (isLawn) return [visit.primary, visit.secondary, visit.notes].filter(Boolean).map(String);
-  const mix = (visit.mixRates || []).map((m) => `${m.product || ''} ${m.epa || ''}`);
-  const defs = (visit.completionDefaultProducts || []).map((p) => (typeof p === 'string' ? p : (p?.name || '')));
-  return [...mix, ...defs];
+function splitBanSentences(rawLines) {
+  return rawLines
+    .flatMap((line) => String(line || '').split(/(?<=[.!?])\s+|\n+/))
+    .map((s) => s.trim())
+    .filter((s) => s && BAN_SENTENCE_RE.test(s));
 }
 
-function findProtocolProducts(protocols, { serviceType = '', grassType = '' }) {
+function collectAffirmativeVisitLines(visit, isLawn) {
+  if (isLawn) {
+    return [visit.primary, visit.secondary]
+      .flatMap((text) => String(text || '').split(/\n+/))
+      .map((s) => s.trim())
+      .filter((s) => s && !BAN_SENTENCE_RE.test(s));
+  }
+  const mix = (visit.mixRates || []).map((m) => `${m.product || ''} ${m.epa || ''}`);
+  const defs = (visit.completionDefaultProducts || []).map((p) => (typeof p === 'string' ? p : (p?.name || '')));
+  return [...mix, ...defs].filter((s) => s && !BAN_SENTENCE_RE.test(s));
+}
+
+function findProtocolContext(protocols, { serviceType = '', grassType = '' }) {
   const resolved = resolveProtocolEntry(protocols, serviceType, grassType);
   const entry = resolved?.entry;
-  if (!entry) return [];
-  const visitLines = (entry.visits || []).flatMap((v) => collectVisitLines(v, resolved.isLawn));
-  const notes = resolved.isLawn && Array.isArray(entry.notes) ? entry.notes.map(String) : [];
-  return [...visitLines, ...notes];
+  if (!entry) return { positiveLines: [], prohibitedLines: [] };
+  const visits = entry.visits || [];
+  const positiveLines = visits.flatMap((v) => collectAffirmativeVisitLines(v, resolved.isLawn));
+  const rawNoteSources = [
+    ...visits.map((v) => v.notes).filter(Boolean),
+    ...(Array.isArray(entry.notes) ? entry.notes : []),
+  ];
+  return { positiveLines, prohibitedLines: splitBanSentences(rawNoteSources) };
 }
 
 function findCatalogMatch(catalogProducts, epaReg, normProd) {
@@ -90,51 +114,94 @@ function findCatalogMatch(catalogProducts, epaReg, normProd) {
   }) || null;
 }
 
-function isProtocolMatched(protocolLines, epaReg, catalogName, normProd) {
-  const normBlob = normalizeName(protocolLines.join(' '));
-  const catPrefix = firstTwoWords(catalogName);
-  const prodPrefix = firstTwoWords(normProd);
-  return Boolean(
-    (epaReg && protocolLines.some((l) => l.includes(epaReg)))
-    || (catPrefix.length >= 4 && normBlob.includes(catPrefix))
-    || (prodPrefix.length >= 4 && normBlob.includes(prodPrefix)),
-  );
+function lineMatchesProduct(line, { epaReg, catPrefix, prodPrefix, token }) {
+  if (epaReg && line.includes(epaReg)) return true;
+  const norm = normalizeName(line);
+  if (catPrefix.length >= 4 && norm.includes(catPrefix)) return true;
+  if (prodPrefix.length >= 4 && norm.includes(prodPrefix)) return true;
+  return Boolean(token && new RegExp(`\\b${token}\\b`).test(norm));
 }
 
-function resolveWarningsAndStatus({ combined, serviceType, grassType, epaReg, catalogMatch, protocolMatched }) {
+function isPositivelyMatched(positiveLines, { epaReg, catPrefix, prodPrefix }) {
+  if (epaReg && positiveLines.some((l) => l.includes(epaReg))) return true;
+  const blob = normalizeName(positiveLines.join(' '));
+  return (catPrefix.length >= 4 && blob.includes(catPrefix))
+    || (prodPrefix.length >= 4 && blob.includes(prodPrefix));
+}
+
+function appendContextWarnings({ status, warnings, serviceType, grassType, epaReg, catalogMatch, protocolMatched }) {
+  const isLawn = String(serviceType || '').toLowerCase().includes('lawn');
+  if (!serviceType) {
+    warnings.push('Service and turf type were not selected. Pick the stop service and grass type to verify label compatibility before mixing.');
+    return status === 'mismatch' ? 'mismatch' : 'caution';
+  }
+  if (isLawn && !grassType) {
+    warnings.push('Grass type was not selected. Pick St. Augustine, Bermuda, Zoysia, or Bahia to verify lawn turf compatibility.');
+    return status === 'mismatch' ? 'mismatch' : 'caution';
+  }
+  if (!epaReg && !catalogMatch && status === 'unverified') {
+    warnings.push('EPA Registration Number was not clearly read. Check the physical jug label before mixing.');
+  } else if (!protocolMatched && status === 'matched') {
+    warnings.push(`Product is in the Waves catalog, but not listed on the standard ${serviceType} protocol. Confirm label site before mixing.`);
+    return 'caution';
+  }
+  return status;
+}
+
+function resolveWarningsAndStatus({ combined, serviceType, grassType, epaReg, catalogMatch, protocolMatched, prohibitedLine }) {
   const triggered = DETERMINISTIC_LABEL_WARNINGS.filter((r) => r.match.test(combined) && r.when({ serviceType, grassType }));
   const warnings = triggered.map((r) => r.warning);
   let status = protocolMatched || catalogMatch ? 'matched' : 'unverified';
-  if (triggered.some((r) => r.severity === 'mismatch')) status = 'mismatch';
-  else if (triggered.length) status = 'caution';
-
-  if (!epaReg && !catalogMatch && status === 'unverified') {
-    warnings.push('EPA Registration Number was not clearly read. Check the physical jug label before mixing.');
-  } else if (!protocolMatched && status === 'matched' && serviceType) {
+  if (prohibitedLine) {
+    status = 'mismatch';
+    warnings.unshift(`Protocol restriction for ${grassType || serviceType || 'this site'}: ${prohibitedLine}. Check physical jug label before mixing.`);
+  } else if (triggered.some((r) => r.severity === 'mismatch')) {
+    status = 'mismatch';
+  } else if (triggered.length) {
     status = 'caution';
-    warnings.push(`Product is in the Waves catalog, but not listed on the standard ${serviceType} protocol. Confirm label site before mixing.`);
   }
-  return { status, warnings };
+  const finalStatus = appendContextWarnings({ status, warnings, serviceType, grassType, epaReg, catalogMatch, protocolMatched });
+  return { status: finalStatus, warnings };
 }
 
-function evaluateEpaJugMatch({
-  extractedText = '', productName = '', serviceType = '', grassType = '', protocols = null, catalogProducts = [],
-} = {}) {
+function buildProductMatcher(epaReg, catalogName, productName, normProd) {
+  return {
+    epaReg,
+    catPrefix: firstTwoWords(catalogName),
+    prodPrefix: firstTwoWords(normProd),
+    token: primaryProductToken(catalogName || productName),
+  };
+}
+
+function normalizeJugInputs(opts) {
+  const input = opts || {};
+  return {
+    extractedText: input.extractedText || '',
+    productName: input.productName || '',
+    serviceType: input.serviceType || '',
+    grassType: input.grassType || '',
+    protocols: input.protocols || null,
+    catalogProducts: input.catalogProducts || [],
+  };
+}
+
+function evaluateEpaJugMatch(opts) {
+  const { extractedText, productName, serviceType, grassType, protocols, catalogProducts } = normalizeJugInputs(opts);
   const combined = `${productName} ${extractedText}`.trim();
   const epaReg = extractEpaRegNumber(combined);
   const normProd = normalizeName(productName || extractedText);
   const catalogMatch = findCatalogMatch(catalogProducts, epaReg, normProd);
-  const catalogName = (catalogMatch && (catalogMatch.name || catalogMatch.product_name)) || '';
-  const protocolLines = findProtocolProducts(protocols, { serviceType, grassType });
-  const protocolMatched = isProtocolMatched(protocolLines, epaReg, catalogName, normProd);
-  const { status, warnings } = resolveWarningsAndStatus({ combined, serviceType, grassType, epaReg, catalogMatch, protocolMatched });
+  const catalogName = catalogMatch ? (catalogMatch.name || catalogMatch.product_name || '') : '';
+  const { positiveLines, prohibitedLines } = findProtocolContext(protocols, { serviceType, grassType });
+  const matcher = buildProductMatcher(epaReg, catalogName, productName, normProd);
+  const prohibitedLine = prohibitedLines.find((line) => lineMatchesProduct(line, matcher)) || null;
+  const protocolMatched = !prohibitedLine && isPositivelyMatched(positiveLines, matcher);
+  const { status, warnings } = resolveWarningsAndStatus({
+    combined, serviceType, grassType, epaReg, catalogMatch, protocolMatched, prohibitedLine,
+  });
   const resolvedName = (catalogName || productName).trim() || null;
   return {
-    status,
-    epaReg,
-    matchedProduct: resolvedName,
-    protocolMatched,
-    warnings,
+    status, epaReg, matchedProduct: resolvedName, protocolMatched, warnings,
     draftProductFill: resolvedName ? { productName: resolvedName, epaReg, needsTechConfirm: true } : null,
   };
 }

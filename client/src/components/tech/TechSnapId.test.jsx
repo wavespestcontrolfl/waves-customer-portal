@@ -183,4 +183,30 @@ describe('TechSnapId', () => {
     expect(screen.getByRole('button', { name: /Take or Choose Photo/i })).toBeInTheDocument();
     expect(screen.queryByText('Ghost Ants')).not.toBeInTheDocument();
   });
+
+  it('sends selected serviceType and grassType when Check Jug mode is active', async () => {
+    const jugModes = [...MODES, { id: 'epa_jug', label: 'Check Jug' }];
+    const capturedBodies = [];
+    const techFetch = vi.fn((path, opts) => {
+      if (path === '/tech/snap-id') return Promise.resolve({ enabled: true, modes: jugModes });
+      if (path === '/tech/snap-id/analyze') {
+        capturedBodies.push(JSON.parse(opts.body));
+        return Promise.resolve({ ok: true, result: { ...SAMPLE_RESULT, mode: 'epa_jug', category: 'label', name: 'LESCO Manicure 6FL' } });
+      }
+      return Promise.reject(new Error(`Unexpected path ${path}`));
+    });
+
+    render(<TechSnapId techFetch={techFetch} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Identify/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check Jug' }));
+    fireEvent.change(screen.getByLabelText('Service type for jug check'), { target: { value: 'lawn' } });
+    fireEvent.change(screen.getByLabelText('Grass type for jug check'), { target: { value: 'st_augustine' } });
+    fireEvent.change(screen.getByLabelText('Choose photo to identify'), {
+      target: { files: [new File(['img'], 'jug.jpg', { type: 'image/jpeg' })] },
+    });
+
+    expect(await screen.findByText('LESCO Manicure 6FL')).toBeInTheDocument();
+    expect(capturedBodies).toHaveLength(1);
+    expect(capturedBodies[0]).toMatchObject({ mode: 'epa_jug', serviceType: 'lawn', grassType: 'st_augustine' });
+  });
 });

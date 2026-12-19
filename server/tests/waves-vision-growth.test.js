@@ -62,6 +62,42 @@ describe('epa-jug-guard deterministic protocol & turf checks', () => {
     expect(res.protocolMatched).toBe(true);
     expect(res.warnings).toHaveLength(0);
   });
+
+  test('flags Celsius WG as mismatch on Bahia lawn instead of matching prohibited note', () => {
+    const res = evaluateEpaJugMatch({
+      productName: 'Celsius WG',
+      extractedText: 'EPA Reg. No. 432-1507',
+      serviceType: 'lawn',
+      grassType: 'bahia',
+      protocols,
+      catalogProducts: [{ name: 'Celsius WG', epa_reg: '432-1507' }],
+    });
+    expect(res.status).toBe('mismatch');
+    expect(res.protocolMatched).toBe(false);
+    expect(res.warnings.join(' ')).toMatch(/No Celsius|not labeled for bahia/i);
+  });
+
+  test('warns when serviceType or lawn grassType is omitted instead of returning clean match', () => {
+    const noSite = evaluateEpaJugMatch({
+      productName: 'Celsius WG',
+      extractedText: 'EPA Reg. No. 432-1507',
+      protocols,
+      catalogProducts: [{ name: 'Celsius WG', epa_reg: '432-1507' }],
+    });
+    expect(noSite.status).toBe('caution');
+    expect(noSite.warnings.join(' ')).toMatch(/Service and turf type were not selected/i);
+
+    const noGrass = evaluateEpaJugMatch({
+      productName: 'Celsius WG',
+      extractedText: 'EPA Reg. No. 432-1507',
+      serviceType: 'lawn',
+      protocols,
+      catalogProducts: [{ name: 'Celsius WG', epa_reg: '432-1507' }],
+    });
+    expect(noGrass.status).toBe('caution');
+    expect(noGrass.protocolMatched).toBe(false);
+    expect(noGrass.warnings.join(' ')).toMatch(/Grass type was not selected/i);
+  });
 });
 
 describe('waves-vision-growth Phase 2-3 engines', () => {
@@ -99,6 +135,22 @@ describe('waves-vision-growth Phase 2-3 engines', () => {
     expect(manifest.sequences[0].frameCount).toBe(2);
   });
 
+  test('buildMatchedLawnProgressManifest honors explicit zone before caption keywords', () => {
+    const now = new Date('2027-06-15T12:00:00Z');
+    const manifest = buildMatchedLawnProgressManifest({
+      customerId: 'cust-100',
+      now,
+      photos: [
+        { id: 'b1', zone: 'back', capturedAt: '2027-01-10T14:00:00Z', caption: 'Brown patch in backyard' },
+        { id: 'b2', zone: 'back', capturedAt: '2027-04-12T14:00:00Z', caption: 'Rear lawn recovery' },
+      ],
+    });
+    expect(manifest.readyForReel).toBe(true);
+    expect(manifest.sequences).toHaveLength(1);
+    expect(manifest.sequences[0].zone).toBe('back');
+    expect(manifest.sequences[0].frameCount).toBe(2);
+  });
+
   test('parseBaitStationVoiceLog parses spoken rounds and applies later corrections', () => {
     const out = parseBaitStationVoiceLog(
       'Station 4 clean, station 7 half eaten replaced 2 blocks, station 12 missing, station 4 activity replaced 1 block',
@@ -116,5 +168,13 @@ describe('waves-vision-growth Phase 2-3 engines', () => {
       damagedCount: 0,
       totalBlocksReplaced: 3,
     });
+  });
+
+  test('parseBaitStationVoiceLog treats negated activity as clean instead of active', () => {
+    const out = parseBaitStationVoiceLog('Station 1 no activity, station 2 zero feeding, station 3 no activity replaced 1 block');
+    expect(out.stations.find((s) => s.stationNumber === 1)).toMatchObject({ status: 'clean', blocksReplaced: 0 });
+    expect(out.stations.find((s) => s.stationNumber === 2)).toMatchObject({ status: 'clean', blocksReplaced: 0 });
+    expect(out.stations.find((s) => s.stationNumber === 3)).toMatchObject({ status: 'activity', blocksReplaced: 1 });
+    expect(out.summary.activityCount).toBe(1);
   });
 });

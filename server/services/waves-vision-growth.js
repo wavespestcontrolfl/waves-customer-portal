@@ -67,9 +67,14 @@ const ZONE_RULES = [
   [/\b(side|east|west|north|south)\b/, 'side'],
 ];
 
+function matchZoneText(text) {
+  const lower = String(text || '').toLowerCase();
+  if (!lower.trim()) return null;
+  return ZONE_RULES.find(([re]) => re.test(lower))?.[1] || null;
+}
+
 function normalizeZoneAngle(photo) {
-  const raw = `${photo?.zone || ''} ${photo?.slot || ''} ${photo?.caption || ''}`.toLowerCase();
-  return ZONE_RULES.find(([re]) => re.test(raw))?.[1] || 'general';
+  return matchZoneText(photo?.zone) || matchZoneText(photo?.slot) || matchZoneText(photo?.caption) || 'general';
 }
 
 function toManifestFrame(photo, cutoffMs) {
@@ -114,6 +119,8 @@ const STATION_SPLIT_RE = /(?=\b(?:station|box|trap)\s*#?\s*\d+\b)/i;
 const STATION_HEAD_RE = /^\s*(?:station|box|trap)\s*#?\s*(\d+)\b[:,-]?\s*(.*)$/i;
 const BLOCKS_RE = /\b(?:replaced|added|put|refilled)\s+(\d+)\s*(?:blocks?|baits?|soft\s*baits?|packs?)?\b/i;
 
+const NEGATED_ACTIVITY_RE = /\b(?:no\s+(?:activity|feeding|droppings|signs|hits?|evidence)|zero\s+(?:activity|feeding|droppings))\b/;
+const REPLACED_RE = /\b(?:replaced|refilled|added)\b/;
 const STATION_STATUS_RULES = [
   [/\b(missing|gone|lost|removed)\b/, 'missing'],
   [/\b(damaged|broken|crushed|unlocked|wet|moldy)\b/, 'damaged'],
@@ -123,6 +130,7 @@ const STATION_STATUS_RULES = [
 
 function classifyStationStatus(body) {
   const lower = body.toLowerCase();
+  if (NEGATED_ACTIVITY_RE.test(lower) && !REPLACED_RE.test(lower)) return 'clean';
   return STATION_STATUS_RULES.find(([re]) => re.test(lower))?.[1] || 'checked';
 }
 
