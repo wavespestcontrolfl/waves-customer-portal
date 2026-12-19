@@ -29187,13 +29187,10 @@ router.post('/generate-report', async (req, res) => {
     const { buildReportCopyContext } = require('../services/service-report/report-copy-context');
     const {
       scheduledServiceId, lawnAssessmentId, customerName, serviceType, technicianName, serviceDate, arrivalTime,
-      serviceNotes, productsApplied, products,
+      serviceNotes: rawServiceNotes, productsApplied, products,
       areasServiced, actionsCompleted, observations, recommendations,
       customerInteraction, customerConcern, pestActivityRating, photoCount,
-      photoCaptions, photoSummary,
-      includeCustomerComms,
-      structuredFindings, companionFindings, typedActivityScore,
-      treeShrubReview,
+      photoCaptions, photoSummary, includeCustomerComms, structuredFindings, companionFindings, typedActivityScore, treeShrubReview,
       // The promise check: [{ id, mark, stillLeft? }] (visit-promises.js).
       promiseMarks,
       // "Write again" (Fast Complete): a fresh draft for the same inputs, so
@@ -29206,10 +29203,9 @@ router.post('/generate-report', async (req, res) => {
       // the Fast Complete sheet, [{ number, status }]; they stand over the note
       // (visit-station-facts.js stationChecksWriterLine).
       stationChecks,
-      // The "Next steps" chip picker was retired (owner ruling 2026-09-27) —
-      // a pre-deploy tab that still submits req.body.nextStepChips has it
-      // accepted and ignored; it is deliberately not destructured here.
+      // Retired "Next steps" chip picker (2026-09-27): ignored by design.
     } = req.body;
+    const { serviceNotes, extractedOfficeField } = require('../utils/closeout-voice-split').splitReportNotes(rawServiceNotes);
     // GATE_REPORT_WRITER_RULES, read once per request. It applies only to
     // writers in its scope (never lawn or tree/shrub/palm — owner
     // 2026-09-30, another lane owns them); see report-writer-rules.js.
@@ -30222,7 +30218,7 @@ Photos taken this visit: ${Number.isInteger(photoCount) ? photoCount : 0} (a cou
     const cached = fresh === true ? null : reportCopyCacheGet(cacheKey);
     // Under the writer rules a cached draft is screened again below before it
     // is served.
-    if (cached && !writerRulesOn) return res.json({ report: lowercaseGermanRoach(cached), cached: true, ...(photoGroundingUsed ? { photoGroundingUsed: true } : {}) });
+    if (cached && !writerRulesOn) return res.json({ report: lowercaseGermanRoach(cached), cached: true, ...(photoGroundingUsed ? { photoGroundingUsed: true } : {}), ...extractedOfficeField });
 
     // Output guard for trade names from THIS visit's own product records —
     // selected products, the free-text productsApplied names, and any typed
@@ -30325,7 +30321,7 @@ Photos taken this visit: ${Number.isInteger(photoCount) ? photoCount : 0} (a cou
     // The chip tapped off: a draft that still claims the sweep is never served.
     const sweepClaimRefused = (text) => sweepNotDone === true && reportClaimsSweep(text);
     if (cached && !screenTradeNames(cached) && !writerRulesScreen(cached) && !sweepClaimRefused(cached)) {
-      return res.json({ report: lowercaseGermanRoach(cached), cached: true, ...(photoGroundingUsed ? { photoGroundingUsed: true } : {}) });
+      return res.json({ report: lowercaseGermanRoach(cached), cached: true, ...(photoGroundingUsed ? { photoGroundingUsed: true } : {}), ...extractedOfficeField });
     }
     // The same wall-clock ceiling the provider chain keeps: the last-resort
     // copy's meaning check below is charged against it too.
@@ -30433,7 +30429,7 @@ Photos taken this visit: ${Number.isInteger(photoCount) ? photoCount : 0} (a cou
       // No photoGroundingUsed here (Codex #5145 r5): the deterministic
       // fallback is built from structured actions only and never reads the
       // photo captions, so the client must not treat captions as inputs to it.
-      return res.json({ report: lowercaseGermanRoach(fallbackReport), fallback: true, deterministic: true });
+      return res.json({ report: lowercaseGermanRoach(fallbackReport), fallback: true, deterministic: true, ...extractedOfficeField });
     }
 
     const { report } = generated;
@@ -30448,7 +30444,7 @@ Photos taken this visit: ${Number.isInteger(photoCount) ? photoCount : 0} (a cou
       ...contextSignals,
     });
     // "german cockroaches" with a small g (lowercaseGermanRoach), on every path.
-    res.json({ report: lowercaseGermanRoach(report), ...(photoGroundingUsed ? { photoGroundingUsed: true } : {}) });
+    res.json({ report: lowercaseGermanRoach(report), ...(photoGroundingUsed ? { photoGroundingUsed: true } : {}), ...extractedOfficeField });
   } catch (err) {
     logger.error('[generate-report] AI failed', {
       message: err.message,

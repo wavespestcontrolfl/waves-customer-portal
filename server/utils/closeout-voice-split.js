@@ -1,0 +1,336 @@
+'use strict';
+
+/**
+ * Deterministic ($0, 0ms) One-Breath Stop Closeout splitter and estimate-intent
+ * detector.
+ *
+ * Security & compliance invariants:
+ * - Explicit spoken/typed internal markers ("office note", "internal note",
+ *   "note to office", "dispatch note" — with or without colon) always route
+ *   their segment to `officeNote` and strip it from `customerNote`.
+ * - Bare "for the office" is NOT a marker (commercial stops say "sprayed for
+ *   the office kitchen").
+ * - Unmarked internal-looking topics (billing, loose dogs, access codes) raise
+ *   `internalChecks` instead of auto-moving unpunctuated clauses.
+ * - Estimate intent requires explicit request wording + a closed-catalog service
+ *   in the SAME sentence, ignores negated requests and re-service visits,
+ *   excludes `ownedServiceKeys`, and preserves FL WDO neutrality (no raw heard
+ *   text persisted as a termite note).
+ */
+
+const { COMPLETION_ACCESS_CODE_RE } = require('./../services/completion-access-code');
+
+const EXPLICIT_OFFICE_MARKER_RE = /(?:^|(?<=[\s.!?,;:-]))(?:(?:office|internal|dispatch)\s+notes?\s*[:\-–—]\s*|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch)\s*[:\-–—]\s*|(?:(?:office|internal|dispatch)\s+note|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch))(?:\s*[.,]\s*|\s+|$))/gi;
+const PROSE_BEFORE_OFFICE_RE = /\b(?:the|a|an|my|our|your|their|this|that|per|from|in|on|of|see|saw|read|check|checked|left|leave|leaving|previous|prior|last|old)\s*$/i;
+
+const UNMARKED_INTERNAL_RE = /\b(?:invoices?|invoiced|billing|card\s+on\s+file|balance|refunds?|disput\w*|didn'?t\s+pay|did\s+not\s+pay|refused\s+to\s+pay|gate\s+(?:was|is)\s+(?:locked|closed|shut)|locked\s+gate|lockbox|codebox|(?:loose|aggressive|barking|mean|unfriendly)\s+dogs?|dogs?\s+(?:was|were|is|got)\s+(?:loose|out|aggressive|barking)|could(?:n'?t|\s+not)\s+get\s+in)\b/i;
+
+const SENTENCE_SPLIT_RE = /(?<=[.!?])\s+|\n+/;
+
+const ESTIMATE_INTENT_RE = /\b(?:wants?\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|send\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote)|(?:estimate|quote)\s+(?:for|on)|needs?\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote)|asked\s+(?:for|about)\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|pricing\s+for|price\s+for|interested\s+in\s+(?:getting\s+|adding\s+)?(?:an?\s+)?(?:[a-z&]+\s+){0,2}(?:estimate|quote|service|treatment|plan|control|care))\b/i;
+
+const ESTIMATE_NEGATION_RE = /\b(?:does(?:n't|\s+not)\s+(?:want|need)|did(?:n't|\s+not)\s+(?:want|need|ask)|do(?:n't|\s+not)\s+(?:want|need|send|quote|estimate|add|create|stage)|no\s+(?:estimate|quote|pricing)|not\s+(?:interested|looking)|never\s+(?:send|quote|estimate)|declined|refused|skip\s+(?:the\s+)?(?:estimate|quote))\b/i;
+const LOCAL_SERVICE_NEGATION_RE = /\b(?:not|no|without|except|never|don't\s+need|do\s+not\s+need|already\s+have|skip)\s+(?:a\s+|an\s+|the\s+|any\s+|for\s+)?$/i;
+const NEGATED_CLAUSE_SPLIT_RE = /,\s*(?=(?:not|no|except|without|but\s+(?:not|no))\b)/i;
+
+const SERVICE_MATCHERS = Object.freeze([
+  { key: 'mosquito', label: 'Mosquito Control', observationKey: 'shaded_harborage', re: /\b(?:mosquito(?:es)?|misting|fogging)\b/i },
+  { key: 'lawn_care', label: 'Lawn Care', observationKey: 'stressed_turf', re: /\b(?:lawn\s*(?:care|service|treatment|fertiliz\w*|weeds?)?|turf|st\.?\s*augustine|zoysia|crabgrass|chinch\s*bugs?)\b/i },
+  { key: 'rodent', label: 'Rodent Control', observationKey: 'rodent_activity', re: /\b(?:rodents?|rats?|mice|mouse|bait\s*stations?|exclusion)\b/i },
+  { key: 'termite', label: 'Termite Control', observationKey: 'wood_moisture_check', re: /\b(?:termites?|wdo|swarmers?|mud\s*tubes?|sentricon|termidor)\b/i },
+  { key: 'tree_shrub', label: 'Tree & Shrub', observationKey: 'stressed_shrubs_palms', re: /\b(?:trees?\s*(?:&|and)\s*shrubs?|ornamentals?|palms?|shrubs?|hedges?|ficus)\b/i },
+  { key: 'pest_control', label: 'Pest Control', observationKey: 'exterior_insect_activity', re: /\b(?:general\s+pest|pest\s+control|interior\s+pest|quarterly\s+pest)\b/i },
+]);
+
+const WDO_NEUTRAL_KEYS = new Set(['termite', 'other']);
+const OFFICE_NOTE_MAX_CHARS = 800;
+
+function trimClause(str) {
+  return String(str || '')
+    .replace(/^[\s,;:-]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function findExplicitOfficeMarker(segment) {
+  EXPLICIT_OFFICE_MARKER_RE.lastIndex = 0;
+  let match = EXPLICIT_OFFICE_MARKER_RE.exec(segment);
+  while (match) {
+    const hasPunct = /[:\-–—]/.test(match[0]);
+    const before = segment.slice(0, match.index).trimEnd();
+    if (hasPunct || !PROSE_BEFORE_OFFICE_RE.test(before)) return match;
+    match = EXPLICIT_OFFICE_MARKER_RE.exec(segment);
+  }
+  return null;
+}
+
+function splitOfficeTailForResumedTreatment(officeClause) {
+  const sentences = officeClause.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  if (sentences.length < 2) return { office: officeClause, resumedCustomer: '' };
+  const resumeIdx = sentences.findIndex((s, i) => i > 0 && TREATMENT_RESUME_RE.test(s));
+  if (resumeIdx < 0) return { office: officeClause, resumedCustomer: '' };
+  return {
+    office: sentences.slice(0, resumeIdx).join(' ').trim(),
+    resumedCustomer: sentences.slice(resumeIdx).join(' ').trim(),
+  };
+}
+
+const TREATMENT_RESUME_RE = /^(?:also\s+|then\s+|next\s+|after\s+that\s+|i\s+|we\s+)?(?:applied|sprayed|treated|placed|baited|dusted|fogged|swept|broadcast|spot[- ]treated|put\s+down|used\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|ten|half|quarter|point|\.\d))\b/i;
+
+function splitSegmentByMarker(segment) {
+  let rest = String(segment || '').trim();
+  const customers = [];
+  const offices = [];
+  let matched = false;
+  let endsWithEmptyHeading = false;
+
+  while (rest) {
+    const match = findExplicitOfficeMarker(rest);
+    if (!match) {
+      customers.push(rest);
+      break;
+    }
+    matched = true;
+    const before = rest.slice(0, match.index).replace(/[\s,;:-]+$/, '').trim();
+    if (before) customers.push(before);
+    const after = trimClause(rest.slice(match.index + match[0].length));
+    if (!after) {
+      endsWithEmptyHeading = true;
+      break;
+    }
+    const { office, resumedCustomer } = splitOfficeTailForResumedTreatment(after);
+    if (office) offices.push(office);
+    rest = resumedCustomer;
+  }
+
+  return {
+    customer: customers.join(' ').trim(),
+    office: offices.join('\n').trim(),
+    matched,
+    endsWithEmptyHeading,
+  };
+}
+
+function findUnmarkedInternalChecks(customerText) {
+  if (!customerText) return [];
+  const checks = [];
+  const seen = new Set();
+  for (const rawSentence of customerText.split(SENTENCE_SPLIT_RE)) {
+    const sentence = rawSentence.trim();
+    if (!sentence) continue;
+    const isCode = COMPLETION_ACCESS_CODE_RE.test(sentence);
+    const isInternal = UNMARKED_INTERNAL_RE.test(sentence);
+    if (!isCode && !isInternal) continue;
+    const key = sentence.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    checks.push({
+      reason: isCode ? 'possible_access_code' : 'possible_office_note',
+      heard: sentence.slice(0, 140),
+      text: isCode
+        ? 'Check customer note: looks like a gate or access code (move to office note if internal).'
+        : 'Check customer note: sounds like an office/internal detail (move to office note if not for customer).',
+    });
+  }
+  return checks.slice(0, 3);
+}
+
+/**
+ * Splits explicit internal markers ("office note ...", "internal note ...")
+ * segment-by-segment into `officeNote` while keeping customer-safe segments in
+ * `customerNote` and flagging unmarked internal topics as `internalChecks`.
+ */
+function splitExplicitOfficeNote(rawNote) {
+  const text = String(rawNote || '').trim();
+  if (!text) return { customerNote: '', officeNote: '', hasExplicitMarker: false, internalChecks: [] };
+
+  const segments = text.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+  const customerParts = [];
+  const officeParts = [];
+  let hasExplicitMarker = false;
+  let pendingOfficeHeading = false;
+
+  for (const seg of segments) {
+    if (pendingOfficeHeading) {
+      officeParts.push(seg);
+      pendingOfficeHeading = false;
+      continue;
+    }
+    const part = splitSegmentByMarker(seg);
+    if (part.matched) {
+      hasExplicitMarker = true;
+      pendingOfficeHeading = part.endsWithEmptyHeading;
+    }
+    if (part.customer) customerParts.push(part.customer);
+    if (part.office) officeParts.push(part.office);
+  }
+
+  const customerNote = customerParts.join('\n').trim();
+  const officeNote = officeParts.join('\n').trim();
+  const internalChecks = findUnmarkedInternalChecks(customerNote);
+
+  return { customerNote, officeNote, hasExplicitMarker, internalChecks };
+}
+
+function matchSentenceServices(sentence, owned, seenKeys) {
+  const positiveClause = sentence.split(NEGATED_CLAUSE_SPLIT_RE)[0] || '';
+  const hits = [];
+  for (const svc of SERVICE_MATCHERS) {
+    if (owned.has(svc.key) || seenKeys.has(svc.key)) continue;
+    const match = svc.re.exec(positiveClause);
+    if (!match) continue;
+    const before = positiveClause.slice(Math.max(0, match.index - 32), match.index);
+    if (LOCAL_SERVICE_NEGATION_RE.test(before)) continue;
+    hits.push({ index: match.index, svc });
+  }
+  hits.sort((a, b) => a.index - b.index);
+  return hits.map(({ svc }) => {
+    seenKeys.add(svc.key);
+    const neutralOnly = WDO_NEUTRAL_KEYS.has(svc.key);
+    return {
+      serviceKey: svc.key,
+      label: svc.label,
+      observationKey: svc.observationKey,
+      heard: neutralOnly ? '' : sentence.slice(0, 140),
+      safeNote: '',
+    };
+  });
+}
+
+/**
+ * Detects explicit spoken estimate/quote requests against the closed
+ * SPOT_FLAG_CHOICES set, enforcing re-service exclusion, owned-service
+ * exclusion, negation checks, and FL WDO neutrality.
+ */
+function extractSpokenEstimateIntent(rawNote, { ownedServiceKeys = [], isReservice = false } = {}) {
+  const text = isReservice === true ? '' : String(rawNote || '').replace(/[\u2018\u2019]/g, "'").trim();
+  if (!text) return { primary: null, extras: [] };
+
+  const owned = new Set((Array.isArray(ownedServiceKeys) ? ownedServiceKeys : []).map((k) => String(k || '').trim()));
+  const matched = [];
+  const seenKeys = new Set();
+
+  for (const rawSentence of text.split(SENTENCE_SPLIT_RE)) {
+    const sentence = rawSentence.trim();
+    if (!sentence || !ESTIMATE_INTENT_RE.test(sentence) || ESTIMATE_NEGATION_RE.test(sentence)) continue;
+    matched.push(...matchSentenceServices(sentence, owned, seenKeys));
+  }
+
+  return matched.length ? { primary: matched[0], extras: matched.slice(1) } : { primary: null, extras: [] };
+}
+
+/** Merges explicit and extracted office notes, deduplicating exact normalized lines only. */
+function mergeOfficeNotes(existingNote, extractedNote) {
+  const lines = String(existingNote || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const incoming = String(extractedNote || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!incoming.length) return lines.join('\n');
+  const seen = new Set(lines.map((l) => l.toLowerCase()));
+  for (const line of incoming) {
+    const key = line.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      lines.push(line);
+    }
+  }
+  return lines.join('\n');
+}
+
+async function loadVisitEstimateScope(serviceId, req, knex) {
+  const empty = { ownedServiceKeys: [], isReservice: false, barAvailable: false };
+  try {
+    const { isTechnicianRequest, technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
+    const { isReService } = require('../services/re-service');
+    let q = knex('scheduled_services')
+      .leftJoin('services as s', 's.id', 'scheduled_services.service_id')
+      .where('scheduled_services.id', String(serviceId));
+    if (req && isTechnicianRequest(req)) q = technicianCurrentVisitFilter(req, q);
+    const svc = await q.first('scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.service_type', 'scheduled_services.is_callback', 's.service_key', 's.name as catalog_service_name');
+    if (!svc) return empty;
+    const reservice = svc.is_callback === true || isReService({ serviceKey: svc.service_key, serviceName: svc.catalog_service_name, serviceType: svc.service_type });
+    if (reservice || !svc.customer_id) return { ...empty, isReservice: reservice };
+    const handoff = require('../services/closeout-handoff');
+    const ctx = await handoff.handoffContextField(
+      knex,
+      { id: svc.id, customerId: svc.customer_id, serviceType: svc.service_type },
+      null,
+      { techRole: req?.techRole },
+    );
+    const ff = ctx?.fieldFindingContext || {};
+    return { ownedServiceKeys: ff.ownedServiceKeys || [], isReservice: false, barAvailable: ff.barEnabled === true };
+  } catch {
+    return empty;
+  }
+}
+
+/** Loads additive One-Breath closeout extras (office split + estimate intent) for /voice-fill/products. */
+async function buildCloseoutVoiceExtras({ serviceId, note, req, knex }) {
+  const split = splitExplicitOfficeNote(note);
+  const gates = require('../config/feature-gates');
+  if (!gates.oneBreathCloseoutAllowedForRole?.(req?.techRole)) return { split, extras: {} };
+  const scope = await loadVisitEstimateScope(serviceId, req, knex);
+  const rawIntent = extractSpokenEstimateIntent(note, scope);
+  const estimateIntent = { primary: rawIntent.primary, extras: rawIntent.extras, barAvailable: scope.barAvailable };
+  return {
+    split,
+    extras: {
+      officeNote: split.officeNote,
+      customerNote: split.customerNote,
+      internalChecks: split.internalChecks,
+      estimateIntent,
+    },
+  };
+}
+
+/** Strips explicit office/internal markers fail-closed from any customer-bound string. */
+function stripOfficeNoteForCustomer(value) {
+  return typeof value === 'string' ? splitExplicitOfficeNote(value).customerNote : value;
+}
+
+/** Splits report-generation serviceNotes into customer-safe text plus additive extractedOfficeField. */
+function splitReportNotes(rawServiceNotes) {
+  if (typeof rawServiceNotes !== 'string') return { serviceNotes: rawServiceNotes, extractedOfficeField: {} };
+  const split = splitExplicitOfficeNote(rawServiceNotes);
+  return {
+    serviceNotes: split.customerNote,
+    extractedOfficeField: split.officeNote ? { extractedOfficeNote: split.officeNote } : {},
+  };
+}
+
+/** Splits explicit office markers from completion notes without truncating extracted staff text. */
+function splitCompletionNotes(rawTechnicianNotes, rawOfficeNote) {
+  if (typeof rawTechnicianNotes !== 'string') return { technicianNotes: rawTechnicianNotes, officeNote: rawOfficeNote, hasSplitOfficeNote: false };
+  const split = splitExplicitOfficeNote(rawTechnicianNotes);
+  if (!split.hasExplicitMarker) return { technicianNotes: rawTechnicianNotes, officeNote: rawOfficeNote, hasSplitOfficeNote: false };
+  const cappedManual = typeof rawOfficeNote === 'string' ? rawOfficeNote.trim().slice(0, OFFICE_NOTE_MAX_CHARS) : '';
+  return {
+    technicianNotes: split.customerNote,
+    officeNote: mergeOfficeNotes(cappedManual, split.officeNote),
+    hasSplitOfficeNote: Boolean(split.officeNote),
+  };
+}
+
+/** Preserves full split office note text in staff-only internal_notes while keeping manual cap intact. */
+function resolveCompletionOfficeNote(officeNote, hasSplitOfficeNote, capManualFn) {
+  if (hasSplitOfficeNote && typeof officeNote === 'string') return officeNote.trim();
+  return capManualFn(officeNote);
+}
+
+/** Returns { oneBreathCloseout: true } when GATE_ONE_BREATH_CLOSEOUT permits this role, else {}. */
+function oneBreathContextField(techRole) {
+  const gates = require('../config/feature-gates');
+  return gates.oneBreathCloseoutAllowedForRole?.(techRole) ? { oneBreathCloseout: true } : {};
+}
+
+module.exports = {
+  splitExplicitOfficeNote,
+  stripOfficeNoteForCustomer,
+  splitReportNotes,
+  splitCompletionNotes,
+  resolveCompletionOfficeNote,
+  oneBreathContextField,
+  extractSpokenEstimateIntent,
+  mergeOfficeNotes,
+  buildCloseoutVoiceExtras,
+  EXPLICIT_OFFICE_MARKER_RE,
+  OFFICE_NOTE_MAX_CHARS,
+};

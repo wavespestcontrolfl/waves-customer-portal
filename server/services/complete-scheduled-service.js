@@ -3802,16 +3802,13 @@ async function completeScheduledService(completionInput, packetContext = null) {
     const {
       idempotencyKey: bodyIdempotencyKey,
       pricingReview = null,
-      technicianNotes,
-      // Voice fill's office note (GATE_FAST_COMPLETE_VOICE_FILL): staff-only,
-      // appended to scheduled_services.internal_notes below; never the report.
-      officeNote,
+      technicianNotes: rawTechnicianNotes,
+      // Staff-only office note (appended to internal_notes; never on customer report).
+      officeNote: rawOfficeNote,
       // The "Needs adjustment?" box under the next scheduled visit, with the id of
       // the visit the card showed: stored on THAT visit's staff note (see
       // services/next-visit-note.js), inside the completion transaction.
-      nextVisitAdjustmentNote,
-      nextVisitId,
-      fieldSpotFlag,
+      nextVisitAdjustmentNote, nextVisitId, fieldSpotFlag,
       customerConcernText,
       customerRecap,
       visitOutcome = 'completed',
@@ -3934,11 +3931,10 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // the check. Re-checked under the visit row lock, which a description
       // change takes too (service-photos.js lockStagedPhotoForChange).
       photoCaptionsSeen,
-      // The station ids the Fast Complete station sheet checked (GATE_STATION_FAST_COMPLETE) —
-      // OPTIONAL. Undefined (the full form, every other caller) skips the check.
-      // Re-checked under the visit row lock against the registry's active stations.
+      // Optional station roster seen on Fast Complete station sheet (re-checked under visit lock).
       stationRosterSeen,
     } = completionInput.body;
+    const { technicianNotes, officeNote, hasSplitOfficeNote } = require('../utils/closeout-voice-split').splitCompletionNotes(rawTechnicianNotes, rawOfficeNote);
     // First review ask (owner 2026-10-26): a never-asked customer's ask turned off
     // WITHOUT an off reason ("Complaint on site"; "Already left a review" under GATE_REVIEW_ALREADY_REVIEWED) stays on. Only a tech's explicit requestReview:false on a real,
     // completed, loud, non-re-service visit is looked at; system closeouts, backdated, incomplete, concern and
@@ -9860,7 +9856,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
         // later note never reads as this visit's. Never part of
         // technicianNotes, so the report writer and the code guard on
         // customer-visible text never see it.
-        const officeNoteText = officeNoteForCompletion(officeNote);
+        const officeNoteText = require('../utils/closeout-voice-split').resolveCompletionOfficeNote(officeNote, hasSplitOfficeNote, officeNoteForCompletion);
         if (officeNoteText) {
           await trx('scheduled_services').where({ id: svc.id }).update({
             internal_notes: trx.raw("concat_ws(E'\\n', nullif(internal_notes, ''), ?::text)", [`[Office note ${etDateString(completionEndedAt ? new Date(completionEndedAt) : new Date())}] ${officeNoteText}`]),
