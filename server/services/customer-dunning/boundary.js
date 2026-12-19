@@ -40,7 +40,7 @@ const logger = require('../logger');
 const { redactContact } = require('../../utils/redact-contact');
 const { resolveDunnableSet } = require('./balance-set');
 const collectionHold = require('../collections/collection-hold');
-const { customerOnAutopay } = require('../autopay-eligibility');
+const AutopayInvoiceHold = require('../autopay-invoice-hold');
 
 const SET_CHANGED = 'DUNNING_SET_CHANGED';
 const SCHEDULE_CHANGED = 'DUNNING_SCHEDULE_CHANGED';
@@ -92,6 +92,7 @@ const snapshotOf = (customerId, set, { scheduleId = null, claimStamp = null, ope
   digest: set.digest,
   totalCents: set.totalCents,
   anchorId: set.anchor ? set.anchor.id : null,
+  memberIds: (set.members || []).map((m) => String(m.invoice_id)),
 });
 
 function sameSet(live, snapshot) {
@@ -128,9 +129,9 @@ function check(snapshot) {
       const customer = await customerRow(snapshot.customerId, handle);
       if (isArchived(customer)) return customerDeletedRefusal();
       // The runner's autopay guard, fail closed, re-run at the last moment: an enrollment that went active
-      // while the message was being prepared must not be dunned (the next run autopay-holds the schedule).
+      // while the message was being prepared (or a non-declined member invoice) must not be dunned.
       // A lookup that cannot answer throws into the same retryable refusal below.
-      if (await customerOnAutopay(customer, { failClosed: true, now: new Date(), db: handle })) return autopayRefusal();
+      if (await AutopayInvoiceHold.autopayHoldsInvoiceSet(customer, snapshot.memberIds, { database: handle, now: new Date(), failClosed: true })) return autopayRefusal();
       // A collections hold (dispute, or the wrong-number / wrong-party fallback) committed after the policy
       // consult stops the notice here too: the WAIT outcome every rail reads as a hold, never a failure.
       // An operator's deliberate send skips a plain dispute hold only; a fallback hold still waits.

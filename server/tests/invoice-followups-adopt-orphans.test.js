@@ -244,6 +244,10 @@ function setupFullDb({
       const qq = { where: jest.fn(() => qq), count: jest.fn(() => qq), first: jest.fn(async () => { if (achReadError) throw achReadError; return { cnt: achFailureCount }; }) };
       return qq;
     }
+    if (table === 'stripe_invoice_charge_attempts') {
+      const qq = { where: jest.fn(() => qq), first: jest.fn(async () => undefined) };
+      return qq;
+    }
     throw new Error(`unexpected table in test: ${table}`);
   });
   return {

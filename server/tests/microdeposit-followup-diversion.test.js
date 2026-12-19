@@ -80,6 +80,7 @@ function setDbQueues(queues) {
   db.mockImplementation((table) => {
     const queue = tableQueues.get(table);
     if ((!queue || !queue.length) && table === 'customer_dunning_schedules') return chain({ result: [] });
+    if ((!queue || !queue.length) && table === 'stripe_invoice_charge_attempts') return chain({ first: undefined });
     if (!queue || !queue.length) throw new Error(`Unexpected db table ${table}`);
     return queue.shift();
   });
