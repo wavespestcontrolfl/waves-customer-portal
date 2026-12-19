@@ -40,8 +40,8 @@ const TRAILING_SEND_NOW_RE = /(?:^|[\s,.;:!?-]+)send\s+now[.!?]*\s*$/i;
 const PARA_BREAK_PHRASE_RE = /\s*[,.;:!?-]*\s*\b(?:new\s+paragraph|paragraph\s+break|next\s+paragraph|space\s+or\s+break|space\s+break)\b\s*(?:[,;:!?-]|\.(?!\d))*\s*/gi;
 // Bare "break" ONLY in command position: preceded by punctuation and followed by punctuation or end.
 const BARE_BREAK_CMD_RE = /([,.;:!?])\s*\bbreak\b\s*(?:(?:[,;:!?-]|\.(?!\d))+\s*|$)/gi;
-// Line break commands.
-const LINE_BREAK_PHRASE_RE = /\s*[,.;:!?-]*\s*\b(?:new\s+line|line\s+break)\b\s*(?:[,;:!?-]|\.(?!\d))*\s*/gi;
+// Line break commands (preserve sentence-ending punctuation before \n so sentence stops stay intact).
+const LINE_BREAK_PHRASE_RE = /\s*([.!?])?[,;:-]*\s*\b(?:new\s+line|line\s+break)\b\s*(?:[,;:!?-]|\.(?!\d))*\s*/gi;
 
 function extractVoiceCommands(rawText) {
   let text = String(rawText || '').trim();
@@ -74,10 +74,10 @@ function extractVoiceCommands(rawText) {
     return rest ? `${endPunct}\n\n` : endPunct;
   });
 
-  // 3. Spoken line breaks -> \n.
-  text = text.replace(LINE_BREAK_PHRASE_RE, () => {
+  // 3. Spoken line breaks -> \n (preserving any preceding sentence-ending punctuation).
+  text = text.replace(LINE_BREAK_PHRASE_RE, (_, endPunct) => {
     commands.breaks += 1;
-    return '\n';
+    return `${endPunct || ''}\n`;
   });
 
   // Clean up spacing around newlines and capitalize start of new paragraph.
@@ -111,7 +111,7 @@ const FRACTION_RULES = [
 
 const DECIMAL_DIGIT_TOKEN = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)';
 const NUM_WORD_PAT = '(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[-\\s](?:one|two|three|four|five|six|seven|eight|nine))?|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|two|three|four|five|six|seven|eight|nine)';
-const COMPOUND_NUM_PREFIX_RE = /(?:\bpoint(?:[\s,-]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine))*|\b(?:hundred|thousand)(?:[\s,]+and)?|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))[\s,-]*$/i;
+const COMPOUND_NUM_PREFIX_RE = /(?:\bpoint(?:[\s,-]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine))*|\b(?:hundred|thousand)(?:[\s,-]+and)?|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))[\s,-]*$/i;
 const POINT_NOUN_PREFIX_RE = /\b(?:entry|access|exit|pinch|low|high|focal|starting|check|bait|water|nesting|trouble|problem|weak|pressure|turning|vantage|melting|freezing|dew|this|that|a|an|the)\s*$/i;
 const BARE_DECIMAL_UNIT_RE = /^(?:percent|ounces?|oz|gallons?|gals?|pounds?|lbs?|grams?|ml|tsp)$/i;
 
@@ -247,7 +247,8 @@ const PROTECTED_NUM_RE = new RegExp(`${PROTECTED_NUM_ATOM}(?:\\s*(?:${PROTECTED_
 const NEGATION_RE = /\b(?:not|never|no|none|don't|doesn't|didn't|won't|can't|couldn't|shouldn't|isn't|aren't|wasn't|weren't)\b/gi;
 
 const SELF_CORRECTION_NO_RE = /\bno,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)\b/gi;
-const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`${PROTECTED_NUM_ATOM}(?:\\s*(?:${PROTECTED_UNIT_PAT})\\b)?\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually(?:,?\\s+(?:make\\s+that|let'?s\\s+do))?|scratch\\s+that)\\b(?=\\s*(?:,\\s*)?(?:\\$\\d|\\.?\\d))`, 'gi');
+const PROTECTED_TOKEN_WITH_UNIT = `${PROTECTED_NUM_ATOM}(?:\\s*(?:${PROTECTED_UNIT_PAT})\\b)?`;
+const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(${PROTECTED_TOKEN_WITH_UNIT})\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually(?:,?\\s+(?:make\\s+that|let'?s\\s+do))?|scratch\\s+that)\\b(?=\\s*(?:,\\s*)?(${PROTECTED_TOKEN_WITH_UNIT}))`, 'gi');
 
 const CANONICAL_PROTECTED_UNITS = {
   minute: 'min', minutes: 'min', min: 'min', mins: 'min',
@@ -283,6 +284,28 @@ function normalizeProtectedToken(tok) {
   return unit ? `${num} ${unit}` : num;
 }
 
+const TIME_PROTECTED_UNITS = new Set(['min', 'hr', 'sec', 'day', 'wk', 'mo', 'yr', 'am', 'pm']);
+const MEASURE_PROTECTED_UNITS = new Set(['gal', 'fl_oz', 'oz', 'lb', 'g', 'kg', 'mg', 'l', 'qt', 'pt', 'ml', 'tsp', 'tbsp', 'ft', 'in', 'sq_ft']);
+
+function protectedTokenFamily(rawTok) {
+  const norm = normalizeProtectedToken(rawTok);
+  if (norm.startsWith('$')) return 'money';
+  const spaceIdx = norm.indexOf(' ');
+  const unit = spaceIdx >= 0 ? norm.slice(spaceIdx + 1) : '';
+  if (!unit) return 'bare';
+  if (TIME_PROTECTED_UNITS.has(unit)) return 'time';
+  if (MEASURE_PROTECTED_UNITS.has(unit)) return 'measure';
+  return 'count';
+}
+
+function stripDiscardedCorrectedNums(text) {
+  return String(text || '').replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, (match, oldTok, newTok) => {
+    const f1 = protectedTokenFamily(oldTok);
+    const f2 = protectedTokenFamily(newTok);
+    return (f1 === f2 || f1 === 'bare' || f2 === 'bare') ? '' : match;
+  });
+}
+
 function extractProtectedNums(text) {
   return (String(text || '').match(PROTECTED_NUM_RE) || []).map(normalizeProtectedToken);
 }
@@ -305,7 +328,7 @@ function validateProtectedFacts(before, after) {
   const a = String(after || '');
   if (!a.trim()) return false;
 
-  const beforeNums = extractProtectedNums(b.replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, ''));
+  const beforeNums = extractProtectedNums(stripDiscardedCorrectedNums(b));
   const afterNums = extractProtectedNums(a);
   if (!numbersMatchProtected(beforeNums, afterNums)) return false;
 

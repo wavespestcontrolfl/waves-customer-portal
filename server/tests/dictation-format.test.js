@@ -55,6 +55,7 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(formatDictationNumbers('Used one hundred five ounces of mix.')).toBe('Used one hundred five ounces of mix.');
     expect(formatDictationNumbers('Used one hundred and five ounces of mix.')).toBe('Used one hundred and five ounces of mix.');
     expect(formatDictationNumbers('Used one hundred, and five ounces of mix.')).toBe('Used one hundred, and five ounces of mix.');
+    expect(formatDictationNumbers('Used one hundred-and-five ounces of mix.')).toBe('Used one hundred-and-five ounces of mix.');
     expect(formatDictationNumbers('Used one hundred and five and a half ounces of mix.')).toBe('Used one hundred and five and a half ounces of mix.');
     expect(formatDictationNumbers('See you tomorrow morning at seven thirty AM.')).toBe('See you tomorrow morning at seven thirty AM.');
     expect(formatDictationNumbers('See you tomorrow morning at seven thirty-five.')).toBe('See you tomorrow morning at seven thirty-five.');
@@ -88,6 +89,8 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('Used .25 ounces and 2 gallons, actually 3 gallons of water.', 'Used 0.25 oz and 3 gal of water.')).toBe(true);
     expect(validateProtectedFacts('I used 1 oz, actually 2.5 g of bait in the kitchen.', 'I used 2.5 kg of bait in the kitchen.')).toBe(false);
     expect(validateProtectedFacts('I used 1 oz, actually 2.5 g of bait in the kitchen.', 'I used 2.5 grams of bait in the kitchen.')).toBe(true);
+    expect(validateProtectedFacts('Applied 2 gallons, actually 3 hours ago, along the fence.', 'Applied 3 hours ago along the fence.')).toBe(false);
+    expect(validateProtectedFacts('Applied 2 gallons, actually 3 hours ago, along the fence.', 'Applied 2 gallons, 3 hours ago, along the fence.')).toBe(true);
     expect(validateProtectedFacts('I will arrive at 2pm, actually 3pm tomorrow.', 'I will arrive at 3 PM tomorrow.')).toBe(true);
     expect(validateProtectedFacts('I will arrive at 2 PM, actually 3 PM tomorrow.', 'I will arrive at 3 PM tomorrow.')).toBe(true);
     expect(validateProtectedFacts('Used 2 gallons, no waiting required outside.', 'Used product, no waiting required outside.')).toBe(false);

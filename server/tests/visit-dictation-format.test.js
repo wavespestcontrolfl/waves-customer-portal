@@ -106,6 +106,20 @@ describe('visit-dictation-format', () => {
       unclear: [],
     }, ctx, lineBreakDecimal.payload.text);
     expect(lineBreakWrong25.products[0].amount).toBeNull();
+
+    const hyphenHundred = formatVisitNoteTranscript('Applied one hundred-and-five ounces of Taurus SC.');
+    expect(hyphenHundred.payload.text).toBe('Applied one hundred-and-five ounces of Taurus SC.');
+    expect(validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'one hundred-and-five ounces of Taurus SC' }],
+      unclear: [],
+    }, ctx, hyphenHundred.payload.text).products[0].amount).toBeNull();
+
+    const lineBreakSentenceStop = formatVisitNoteTranscript('Used Taurus SC. New line two ounces left in bottle.');
+    expect(lineBreakSentenceStop.payload.text).toBe('Used Taurus SC.\n2 ounces left in bottle.');
+    expect(validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 2, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'Used Taurus SC' }],
+      unclear: [],
+    }, ctx, lineBreakSentenceStop.payload.text).products[0].amount).toBeNull();
   });
 
   test('loadVisitRecordName applies technicianCurrentVisitFilter for technician requests', async () => {
