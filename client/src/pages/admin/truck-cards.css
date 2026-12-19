@@ -85,18 +85,19 @@
   border-top-color: #c77c02;
 }
 
-@media print {
-  @page {
-    size: letter landscape;
-    margin: 0.3in;
-  }
+@page truck-cards-landscape {
+  size: letter landscape;
+  margin: 0.3in;
+}
 
+@media print {
   body:has(> .truck-cards-print-sheet) > :not(.truck-cards-print-sheet) {
     display: none !important;
   }
 
   body > .truck-cards-print-sheet {
     display: block !important;
+    page: truck-cards-landscape;
     color: #0e1a24;
     background: #ffffff;
   }

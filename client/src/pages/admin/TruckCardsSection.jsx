@@ -159,6 +159,16 @@ function TreeShrubSheet({ treeShrub, asOfDate }) {
                 <td>{p.kind}</td>
                 <td>
                   <strong>{p.summary}</strong>
+                  {Array.isArray(p.mixRates) && p.mixRates.length > 0 && (
+                    <div className="mt-0.5 text-11 text-zinc-800">
+                      {p.mixRates.map((m, idx) => (
+                        <div key={`mr-${idx}`}>
+                          <strong>Waves operational:</strong> {m.dose}
+                          {m.limit && <span className="text-amber-800"> · {m.limit}</span>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {Array.isArray(p.rates) && p.rates.length > 0 && (
                     <div className="mt-0.5 text-11 text-zinc-600">
                       {p.rates.map(([rate, target], idx) => <div key={idx}><strong>{rate}:</strong> {target}</div>)}
@@ -187,25 +197,36 @@ function InventoryMixSheet({ rows, mixRules, asOfDate }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
-              <tr key={r.id}>
-                <td>
-                  <strong>{r.name}</strong>
-                  {r.epa && <div className="text-11 text-zinc-500">EPA {r.epa}</div>}
-                  {r.warning && <div className="text-11 text-amber-800">{r.warning}</div>}
-                </td>
-                <td className="text-11">
-                  {r.sites.length > 0 ? r.sites.map((s, idx) => (
-                    <div key={idx}><strong>{s.siteLabel}:</strong> {s.rateLabel}</div>
-                  )) : r.primarySiteLabel}
-                </td>
-                <td><strong>{r.tank.gal1}</strong></td>
-                <td>{r.tank.gal4}</td>
-                <td>{r.tank.gal100}</td>
-                <td className="text-11 text-zinc-600">{r.mixingOrder ? r.mixingOrder.replace(/_/g, " ") : "—"}</td>
-                <td><Badge tone={stockTone(r.stock.status)}>{r.stock.label}</Badge></td>
-              </tr>
-            ))}
+            {rows.flatMap((r) => {
+              const entries = r.sites.length > 0
+                ? r.sites.map((s, idx) => ({
+                  key: `${r.id}-s-${idx}`,
+                  siteLabel: s.siteLabel,
+                  rateLabel: s.rateLabel,
+                  note: s.note,
+                  tank: s.tank || r.tank,
+                }))
+                : [{ key: `${r.id}-default`, siteLabel: r.primarySiteLabel, rateLabel: null, note: null, tank: r.tank }];
+              return entries.map((e) => (
+                <tr key={e.key}>
+                  <td>
+                    <strong>{r.name}</strong>
+                    {r.epa && <div className="text-11 text-zinc-500">EPA {r.epa}</div>}
+                    {r.warning && <div className="text-11 text-amber-800">{r.warning}</div>}
+                  </td>
+                  <td className="text-11">
+                    <strong>{e.siteLabel}</strong>
+                    {e.rateLabel && <div>{e.rateLabel}</div>}
+                    {e.note && <div className="text-zinc-500">{e.note}</div>}
+                  </td>
+                  <td><strong>{e.tank?.gal1 || "—"}</strong></td>
+                  <td>{e.tank?.gal4 || "—"}</td>
+                  <td>{e.tank?.gal100 || "—"}</td>
+                  <td className="text-11 text-zinc-600">{r.mixingOrder ? r.mixingOrder.replace(/_/g, " ") : "—"}</td>
+                  <td><Badge tone={stockTone(r.stock.status)}>{r.stock.label}</Badge></td>
+                </tr>
+              ));
+            })}
           </tbody>
         </table>
       </div>
