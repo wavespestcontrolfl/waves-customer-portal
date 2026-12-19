@@ -117,37 +117,22 @@ input[type="week"] {
   border-style: solid;
 }
 
-/* Directional hairline dividers: border-hairline sets 0.5px on all four sides,
-   so pairing it with border-t/b/l/r/x/y drew a 4-sided box instead of a single
-   divider. Zero only the non-requested sides so utilities like last:border-b-0
-   still take effect. */
-.border-t.border-hairline:not(.border-b):not(.border-l):not(.border-r) {
-  border-right-width: 0;
-  border-bottom-width: 0;
-  border-left-width: 0;
-}
-.border-b.border-hairline:not(.border-t):not(.border-l):not(.border-r) {
+/* Directional hairline dividers: when border-hairline is paired with a
+   directional border utility, zero only the edges that do NOT carry an
+   explicit directional width utility (border-{edge}, border-{edge}-2/4/8/[*],
+   or border-{x,y} / border-{x,y}-2/4/8/[*]). Leaves requested edges untouched
+   so first:/last:border-*-0 and border-l-2 overrides always win. */
+.border-hairline:where(.border-b, .border-l, .border-r, .border-x, .border-b-2, .border-l-2, .border-r-2, .border-x-2):not(.border-t):not(.border-t-2):not(.border-t-4):not(.border-t-8):not(.border-y):not(.border-y-2):not(.border-y-4):not(.border-y-8):not([class*="border-t-["]):not([class*="border-y-["]) {
   border-top-width: 0;
-  border-right-width: 0;
-  border-left-width: 0;
 }
-.border-l.border-hairline:not(.border-t):not(.border-b):not(.border-r) {
-  border-top-width: 0;
-  border-right-width: 0;
+.border-hairline:where(.border-t, .border-l, .border-r, .border-x, .border-t-2, .border-l-2, .border-r-2, .border-x-2):not(.border-b):not(.border-b-2):not(.border-b-4):not(.border-b-8):not(.border-y):not(.border-y-2):not(.border-y-4):not(.border-y-8):not([class*="border-b-["]):not([class*="border-y-["]) {
   border-bottom-width: 0;
 }
-.border-r.border-hairline:not(.border-t):not(.border-b):not(.border-l) {
-  border-top-width: 0;
-  border-bottom-width: 0;
+.border-hairline:where(.border-t, .border-b, .border-r, .border-y, .border-t-2, .border-b-2, .border-r-2, .border-y-2):not(.border-l):not(.border-l-2):not(.border-l-4):not(.border-l-8):not(.border-x):not(.border-x-2):not(.border-x-4):not(.border-x-8):not([class*="border-l-["]):not([class*="border-x-["]) {
   border-left-width: 0;
 }
-.border-y.border-hairline:not(.border-l):not(.border-r) {
+.border-hairline:where(.border-t, .border-b, .border-l, .border-y, .border-t-2, .border-b-2, .border-l-2, .border-y-2):not(.border-r):not(.border-r-2):not(.border-r-4):not(.border-r-8):not(.border-x):not(.border-x-2):not(.border-x-4):not(.border-x-8):not([class*="border-r-["]):not([class*="border-x-["]) {
   border-right-width: 0;
-  border-left-width: 0;
-}
-.border-x.border-hairline:not(.border-t):not(.border-b) {
-  border-top-width: 0;
-  border-bottom-width: 0;
 }
 
 /* Hide scrollbar on HorizontalScroll component */
