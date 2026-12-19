@@ -40,8 +40,8 @@ const TRAILING_SEND_NOW_RE = /(?:^|[\s,.;:!?-]+)send\s+now[.!?]*\s*$/i;
 const PARA_BREAK_PHRASE_RE = /\s*[,.;:!?-]*\s*\b(?:new\s+paragraph|paragraph\s+break|next\s+paragraph|space\s+or\s+break|space\s+break)\b\s*(?:[,;:!?-]|\.(?!\d))*\s*/gi;
 // Bare "break" ONLY in command position: preceded by punctuation and followed by punctuation or end.
 const BARE_BREAK_CMD_RE = /([,.;:!?])\s*\bbreak\b\s*(?:(?:[,;:!?-]|\.(?!\d))+\s*|$)/gi;
-// Line break commands (preserve sentence-ending punctuation on either side before \n so sentence stops stay intact).
-const LINE_BREAK_PHRASE_RE = /\s*([.;!?])?[,:-]*\s*\b(?:new\s+line|line\s+break)\b\s*([.;!?])?(?:[,:-]|\.(?!\d))*\s*/gi;
+// Line break commands (preserve sentence-ending punctuation on either side before \n; never eat a leading decimal dot like ".25").
+const LINE_BREAK_PHRASE_RE = /\s*([.;!?])?[,:-]*\s*\b(?:new\s+line|line\s+break)\b\s*(?:([;!?]|\.(?!\d))(?:[,:-]|\.(?!\d))*|[,:-]+)?\s*/gi;
 
 function extractVoiceCommands(rawText) {
   let text = String(rawText || '').trim();
@@ -75,11 +75,9 @@ function extractVoiceCommands(rawText) {
   });
 
   // 3. Spoken line breaks -> \n (preserving sentence-ending punctuation on either side, never eating leading decimals like ".25").
-  text = text.replace(LINE_BREAK_PHRASE_RE, (match, beforeStop, afterStop, offset, full) => {
+  text = text.replace(LINE_BREAK_PHRASE_RE, (_, beforeStop, afterStop) => {
     commands.breaks += 1;
-    const afterChar = afterStop === '.' && /^\d/.test(full.slice(offset + match.length)) ? '' : (afterStop || '');
-    const trailingDot = afterStop === '.' && !afterChar ? '.' : '';
-    return `${beforeStop || afterChar || ''}\n${trailingDot}`;
+    return `${beforeStop || afterStop || ''}\n`;
   });
 
   // Clean up spacing around newlines and capitalize start of new paragraph.
@@ -286,21 +284,27 @@ function normalizeProtectedToken(tok) {
   return unit ? `${num} ${unit}` : num;
 }
 
-const TIME_PROTECTED_UNITS = new Set(['min', 'hr', 'sec', 'day', 'wk', 'mo', 'yr', 'am', 'pm']);
-const MEASURE_PROTECTED_UNITS = new Set(['gal', 'fl_oz', 'oz', 'lb', 'g', 'kg', 'mg', 'l', 'qt', 'pt', 'ml', 'tsp', 'tbsp', 'ft', 'in', 'sq_ft']);
+const DURATION_PROTECTED_UNITS = new Set(['min', 'hr', 'sec', 'day', 'wk', 'mo', 'yr']);
+const CLOCK_PROTECTED_UNITS = new Set(['am', 'pm']);
+const DOSE_PROTECTED_UNITS = new Set(['gal', 'fl_oz', 'oz', 'lb', 'g', 'kg', 'mg', 'l', 'qt', 'pt', 'ml', 'tsp', 'tbsp']);
+const DISTANCE_PROTECTED_UNITS = new Set(['ft', 'in']);
+const AREA_PROTECTED_UNITS = new Set(['sq_ft']);
 
 function protectedTokenFamily(rawTok) {
   const norm = normalizeProtectedToken(rawTok);
   if (norm.startsWith('$')) return 'money';
   if (norm.endsWith('%')) return 'percent';
   if (/[#*]/.test(norm)) return 'code';
-  if (/^\d+:\d+/.test(norm)) return 'time';
+  if (/^\d+:\d+/.test(norm)) return 'clock';
   const spaceIdx = norm.indexOf(' ');
   const unit = spaceIdx >= 0 ? norm.slice(spaceIdx + 1) : '';
   if (!unit) return 'bare';
-  if (TIME_PROTECTED_UNITS.has(unit)) return 'time';
-  if (MEASURE_PROTECTED_UNITS.has(unit)) return 'measure';
-  return 'count';
+  if (CLOCK_PROTECTED_UNITS.has(unit)) return 'clock';
+  if (DURATION_PROTECTED_UNITS.has(unit)) return 'duration';
+  if (DOSE_PROTECTED_UNITS.has(unit)) return 'dose';
+  if (DISTANCE_PROTECTED_UNITS.has(unit)) return 'distance';
+  if (AREA_PROTECTED_UNITS.has(unit)) return 'area';
+  return `count:${unit}`;
 }
 
 function stripDiscardedCorrectedNums(text) {
