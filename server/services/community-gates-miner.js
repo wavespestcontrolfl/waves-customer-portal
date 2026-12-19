@@ -325,11 +325,13 @@ function windowForLeg(group, idx, allTrips) {
   const leg = group[idx];
   const prev = idx > 0 ? group[idx - 1] : null;
   const next = idx + 1 < group.length ? group[idx + 1] : null;
+  const shortFromPrev = Boolean(prev && prev.rootId === leg.rootId && prev.depMs && leg.arrMs - prev.depMs <= 15 * 60000);
+  const shortToNext = Boolean(next && next.rootId === leg.rootId && leg.depMs && next.arrMs - leg.depMs <= 15 * 60000);
   const inStart = Math.max(prev?.depMs || leg.arrMs - 15 * 60000, leg.arrMs - 15 * 60000);
-  const inPts = prev && prev.rootId === leg.rootId ? [] : pointsInWindow(allTrips, leg.imei, inStart, leg.arrMs);
+  const inPts = pointsInWindow(allTrips, leg.imei, inStart, leg.arrMs);
   const outEnd = next ? Math.min(next.arrMs, (leg.depMs || leg.arrMs) + 15 * 60000) : (leg.depMs || leg.arrMs) + 15 * 60000;
-  const outPts = leg.depMs && !(next && next.rootId === leg.rootId) ? pointsInWindow(allTrips, leg.imei, leg.depMs, outEnd) : [];
-  return { leg, inPts, outPts };
+  const outPts = leg.depMs ? pointsInWindow(allTrips, leg.imei, leg.depMs, outEnd) : [];
+  return { leg, inPts, outPts, shortFromPrev, shortToNext };
 }
 
 function buildLegWindows(legs, allTrips) {
@@ -359,17 +361,20 @@ function recordInboundTrack(agg, leg, inPts, ent) {
 
 function analyzeCommunities(legWindows, classifierFor, targetRootId) {
   const byRoot = new Map();
-  for (const { leg, inPts, outPts } of legWindows) {
+  for (const { leg, inPts, outPts, shortFromPrev, shortToNext } of legWindows) {
     if (targetRootId && leg.rootId !== targetRootId) continue;
     const isPublic = classifierFor(leg.rootId);
     let agg = byRoot.get(leg.rootId);
     if (!agg) { agg = { rootId: leg.rootId, name: leg.rootName, entryEvents: [], exitEvents: [], tracksByProp: new Map() }; byRoot.set(leg.rootId, agg); }
-    const ent = pickCorridorEvent(inPts, leg.homeLat, leg.homeLng, isPublic, 'entry');
+    // Suppress only when the van stayed inside the same community (<=15m gap and no public road crossed).
+    const stayedIn = shortFromPrev && !inPts.some((p) => isPublic(p.lat, p.lng));
+    const ent = stayedIn ? null : pickCorridorEvent(inPts, leg.homeLat, leg.homeLng, isPublic, 'entry');
     if (ent) {
       agg.entryEvents.push({ ...ent, serviceDate: leg.serviceDate, ms: leg.arrMs });
       recordInboundTrack(agg, leg, inPts, ent);
     }
-    const ex = pickCorridorEvent(outPts, leg.homeLat, leg.homeLng, isPublic, 'exit');
+    const staysIn = shortToNext && !outPts.some((p) => isPublic(p.lat, p.lng));
+    const ex = staysIn ? null : pickCorridorEvent(outPts, leg.homeLat, leg.homeLng, isPublic, 'exit');
     if (ex) agg.exitEvents.push({ ...ex, serviceDate: leg.serviceDate, ms: leg.depMs || leg.arrMs });
   }
   return [...byRoot.values()].map((agg) => ({
@@ -414,7 +419,12 @@ async function persistCommunityPlan(trx, plan, stats) {
       const patch = protectedGate
         ? { observed_days: Math.max(Number(match.observed_days || 0), c.observedDays), median_dwell_sec: match.median_dwell_sec ?? c.medianDwellSec, last_observed_at: c.lastObservedAt, updated_at: trx.fn.now() }
         : { lat: c.lat, lng: c.lng, entry_ok: c.entryOk, exit_ok: c.exitOk, access_kind: c.accessKind, approach_bearing: c.approachBearing, observed_days: Math.max(Number(match.observed_days || 0), c.observedDays), median_dwell_sec: c.medianDwellSec, last_observed_at: c.lastObservedAt, updated_at: trx.fn.now() };
+      const prevLat = Number(match.lat); const prevLng = Number(match.lng);
       const [upd] = await trx('community_gates').where({ id: match.id }).update(patch).returning('*');
+      if (!protectedGate && haversineMeters(prevLat, prevLng, Number(upd.lat), Number(upd.lng)) > TRACK_GATE_MATCH_M) {
+        await trx('property_gate_tracks').where({ entry_gate_id: match.id }).update({ entry_gate_id: null, updated_at: trx.fn.now() });
+        await trx('property_gate_tracks').where({ exit_gate_id: match.id }).update({ exit_gate_id: null, updated_at: trx.fn.now() });
+      }
       Object.assign(match, upd); stats.gatesUpdated += 1;
     } else {
       const [ins] = await trx('community_gates').insert({

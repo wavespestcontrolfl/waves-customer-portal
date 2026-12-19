@@ -175,5 +175,21 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
     await trx('community_gates').where({ id: gate.id }).update({ lat: 27.4516, lng: -82.411 });
     const movedGateRun = await mineCommunityGates(trx, { dryRun: false, lookbackDays: 30, neighborhoodId: nb.id });
     expect(movedGateRun.tracksSaved).toBe(0);
+
+    // When mining itself shifts an existing Bouncie gate >50m (within 75m merge radius), stale track gate refs are cleared
+    const [otherProp] = await trx('customer_properties').insert({
+      id: randomUUID(), customer_id: customerId, label: 'Other', occupancy_type: 'owner_occupied', is_primary: false,
+      address_line1: '305 Synthetic Way', city: 'Bradenton', zip: '34211', active: true, address_key: randomUUID(),
+      latitude: 27.457, longitude: -82.417, neighborhood_id: nb.id, neighborhood_source: 'office',
+    }).returning('id');
+    await trx('community_gates').where({ id: gate.id }).update({ source: 'bouncie', status: 'observed', lat: 27.4516, lng: -82.411 });
+    await trx('property_gate_tracks').insert({
+      property_id: otherProp.id, address_key: randomUUID(), entry_gate_id: gate.id, exit_gate_id: gate.id,
+      inside_track: JSON.stringify([[27.4516, -82.411], [27.457, -82.417]]), track_source: 'office',
+    });
+    await mineCommunityGates(trx, { dryRun: false, lookbackDays: 30, neighborhoodId: nb.id });
+    const clearedTrack = await trx('property_gate_tracks').where({ property_id: otherProp.id }).first('*');
+    expect(clearedTrack.entry_gate_id).toBeNull();
+    expect(clearedTrack.exit_gate_id).toBeNull();
   });
 });
