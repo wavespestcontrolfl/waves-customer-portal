@@ -201,6 +201,21 @@ async function pendingSmsOffer(conn, customerId, serviceId, now) {
   return (rows || []).find(offerOptions) || null;
 }
 
+function newerMoveForVisit(conn, visitId, after) {
+  return conn('reschedule_log').where({ scheduled_service_id: visitId }).where('created_at', '>', after).first('id');
+}
+
+function resolveReschedulePropertyKey(v2, customer, knownKeys) {
+  const knownCustomerForAddress = knownKeys.size === 1
+    ? { hasAddress: Boolean(customer.address_line1), addressLine1: customer.address_line1 || null, addressLine2: customer.address_line2 || null, addressCity: customer.city || null, addressZip: customer.zip || null, propertyCount: 1 }
+    : null;
+  const stated = v2.property?.service_address || {};
+  if (!statesNewAddress(v2, knownCustomerForAddress)) return knownKeys.size === 1 ? [...knownKeys][0] : null;
+  return stated.street_line_1
+    ? addressKey({ address_line1: stated.street_line_1, address_line2: stated.street_line_2, city: stated.city, zip: stated.postal_code })
+    : null;
+}
+
 function openPortalRequest(conn, customerId, serviceId) {
   return conn('service_requests')
     .where({ customer_id: customerId, category: 'schedule_change' })
@@ -302,11 +317,7 @@ function planRescheduleFromCall({ v2, call, customer, properties = [], candidate
     const saved = properties.filter((p) => p.active !== false);
     const primaryKey = customer.address_line1 ? addressKey(customer) : null;
     const knownKeys = new Set([primaryKey, ...saved.map((p) => addressKey(p))].filter(Boolean));
-    const stated = v2.property?.service_address || {};
-    targetKey = statesNewAddress(v2)
-      ? (stated.street_line_1 ? addressKey({ address_line1: stated.street_line_1, address_line2: stated.street_line_2,
-        city: stated.city, zip: stated.postal_code }) : null)
-      : (knownKeys.size === 1 ? [...knownKeys][0] : null);
+    targetKey = resolveReschedulePropertyKey(v2, customer, knownKeys);
     if (!targetKey || !knownKeys.has(targetKey)) return skip('property_needs_review');
     const atProperty = candidates.filter((row) => {
       if (row.property_id) return saved.some((p) => String(p.id) === String(row.property_id) && addressKey(p) === targetKey);
@@ -323,17 +334,19 @@ function planRescheduleFromCall({ v2, call, customer, properties = [], candidate
     // A visit with no service identity to weigh (its catalog row gone, or the
     // placeholder) may be the one the caller means, whatever the call names.
     if (atProperty.some((row) => !authoritativeServiceName(row))) return skip('service_needs_review');
-    // Only visits of the service the call names. Coarse categories cannot
-    // tell programs apart, so a call naming no service, or one the customer
-    // does not have, stays in review. A row that names a catalog service is
-    // matched on THAT catalog name only: a repoint leaves
-    // scheduled_services.service_type stale, so the label alone can name the
-    // requested program while the row now belongs to a different one.
+    // Only visits of the service the call names — OR, when the caller omitted
+    // the service name AND grounded the exact moved appointment date ("move
+    // Thursday Dec 10 to 8 AM"), the sole live visit on that date at the
+    // property (after the unresolved/placeholder check above). Unnamed calls
+    // without a grounded movedDate stay in service_needs_review.
     const namedServices = new Set(serviceNameCandidates(serviceRequest.specific_service_name)
       .map((name) => stripServiceSuffixes(name).toLowerCase()));
     const today = etDateString(now);
-    const upcoming = atProperty.filter((row) => dateOnly(row.scheduled_date) >= today
-      && serviceNameCandidates(authoritativeServiceName(row)).some((name) => namedServices.has(stripServiceSuffixes(name).toLowerCase())));
+    const futureAtProperty = atProperty.filter((row) => dateOnly(row.scheduled_date) >= today);
+    if (namedServices.size === 0 && !movedDate) return skip('service_needs_review');
+    const upcoming = namedServices.size > 0
+      ? futureAtProperty.filter((row) => serviceNameCandidates(authoritativeServiceName(row)).some((name) => namedServices.has(stripServiceSuffixes(name).toLowerCase())))
+      : futureAtProperty.filter((row) => dateOnly(row.scheduled_date) === movedDate);
     if (!upcoming.length) return skip('service_needs_review');
     // Which visit the call moves: the one on the date the extraction grounded
     // as the appointment being moved (scheduling.moved_appointment_date).
@@ -764,10 +777,6 @@ async function applyCallReschedule({ conn, call, procGeneration = null, appointm
   // move last Tuesday would stand this path down for a week. Rows with no
   // options are exactly the ones reschedule-sms skips (its modern rain-out
   // rows ask for no reply).
-  const newerMove = (trx) => trx('reschedule_log')
-    .whereIn('scheduled_service_id', trx('scheduled_services').where({ customer_id: settled.customer_id }).select('id'))
-    .where('created_at', '>', settled.created_at).first('id');
-  if (await newerMove(conn)) return { outcome: 'skipped', reason: 'handled_after_call' };
   const customer = await conn('customers').where({ id: settled.customer_id }).first();
   const properties = await conn('customer_properties').where({ customer_id: settled.customer_id, active: true }).select('*');
   const candidates = await loadCandidates(conn, settled.customer_id, now);
@@ -775,6 +784,10 @@ async function applyCallReschedule({ conn, call, procGeneration = null, appointm
   if (plan.action === 'skip') {
     if (plan.reason !== 'not_a_reschedule' && plan.reason !== 'no_v2_extraction') await stampSkipOnCards(conn, call.id, plan);
     return { outcome: 'skipped', reason: plan.reason, visitId: plan.visitId || null };
+  }
+  if (await newerMoveForVisit(conn, plan.visitId, settled.created_at)) {
+    await stampSkipOnCards(conn, call.id, { reason: 'handled_after_call', visitId: plan.visitId });
+    return { outcome: 'skipped', reason: 'handled_after_call', visitId: plan.visitId };
   }
   const visit = candidates.find((r) => r.id === plan.visitId);
   if (await openPortalRequest(conn, settled.customer_id, plan.visitId)) {
@@ -803,7 +816,7 @@ async function applyCallReschedule({ conn, call, procGeneration = null, appointm
       .whereRaw("metadata->>'call_log_id' = ?", [String(call.id)]).first('id');
     if (applied) throw Object.assign(new Error('This call was already applied'), { code: 'CALL_RESCHEDULE_ALREADY_APPLIED' });
     const handled = await humanHandledRescheduleCard(trx, call.id);
-    const moved = await newerMove(trx);
+    const moved = await newerMoveForVisit(trx, plan.visitId, settled.created_at);
     // Under the visit's OWN row lock: routes/schedule.js holds that lock while
     // it inserts the request, so locking here makes a portal submission either
     // visible to this check or forced to start after the move. Its transaction

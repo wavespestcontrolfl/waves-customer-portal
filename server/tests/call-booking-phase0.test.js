@@ -1,0 +1,471 @@
+'use strict';
+
+jest.mock('../services/appointment-reminders', () => ({ handleReschedule: jest.fn().mockResolvedValue({}) }));
+jest.mock('../services/dispatch-assignment', () => ({ emitDispatchJobUpdate: jest.fn().mockResolvedValue({}) }));
+
+const prevTrustedLabelsGate = process.env.GATE_CALL_AGENT_COMMIT_TRUSTED_LABELS;
+process.env.GATE_CALL_AGENT_COMMIT_TRUSTED_LABELS = 'true';
+afterAll(() => {
+  if (prevTrustedLabelsGate === undefined) delete process.env.GATE_CALL_AGENT_COMMIT_TRUSTED_LABELS;
+  else process.env.GATE_CALL_AGENT_COMMIT_TRUSTED_LABELS = prevTrustedLabelsGate;
+});
+
+const { canAutoRoute, statesNewAddress } = require('../services/call-triage-flags');
+const { resolveAddressViaCountyGis, _private: resolverPrivate } = require('../services/address-validation/shared-resolver');
+const { recoverStreetAddress } = require('../services/address-validation/recovery');
+const {
+  trustValidatedNewLeadAddress,
+  applyOnFileAddressVerdict,
+  isOpenProspectForOnFileAddressTrust,
+} = require('../services/call-recording-processor')._test;
+const { planRescheduleFromCall, applyCallReschedule } = require('../services/call-reschedule-apply');
+const { classifyTriageItem } = require('../services/triage-auto-resolve');
+
+const AV_MISSING = { status: 'missing_component', inServiceArea: true, county: 'Manatee County' };
+const AV_CLEAN = { status: 'validated_accept', inServiceArea: true, county: 'Manatee County' };
+const ANI = '+19415550199';
+
+function makeConfirmedExtraction(overrides = {}) {
+  return {
+    meta: { is_voicemail: false },
+    caller: { relationship_to_property: 'owner' },
+    confidence: { overall: 0.92 },
+    triage_flags: ['address_unverifiable'],
+    scheduling: {
+      status: 'confirmed',
+      confirmed_start_at: '2026-12-20T17:00:00-05:00',
+      agent_committed_booking: true,
+      caller_accepted_slot: true,
+    },
+    property: {
+      property_type: 'single_family',
+      service_address: {
+        street_line_1: null,
+        street_line_2: null,
+        city: 'Bradenton',
+        state: 'FL',
+        postal_code: '34210',
+        raw_text: '34210, right next to like the sample golf course',
+      },
+    },
+    consent: {},
+    ...overrides,
+  };
+}
+
+describe('Phase 0: single-property landmark locality restatement', () => {
+  const prevResolver = process.env.GATE_SHARED_ADDRESS_RESOLVER;
+  beforeEach(() => { process.env.GATE_SHARED_ADDRESS_RESOLVER = 'live'; });
+  afterAll(() => {
+    if (prevResolver === undefined) delete process.env.GATE_SHARED_ADDRESS_RESOLVER;
+    else process.env.GATE_SHARED_ADDRESS_RESOLVER = prevResolver;
+  });
+
+  const savedSingleHome = {
+    id: 'cust-1',
+    hasAddress: true,
+    addressTrusted: true,
+    addressOnly: true,
+    addressLine1: '100 Sample Oak Ave',
+    addressLine2: null,
+    addressCity: 'Bradenton',
+    addressState: 'FL',
+    addressZip: '34210',
+    propertyCount: 1,
+  };
+
+  test('accepts agreeing ZIP + landmark commentary for a single-property known caller and allows booking', () => {
+    const ex = makeConfirmedExtraction();
+    expect(statesNewAddress(ex, savedSingleHome)).toBe(false);
+    const r = canAutoRoute(ex, {
+      failOpen: true,
+      callerAni: ANI,
+      knownCustomer: savedSingleHome,
+      addressValidation: AV_MISSING,
+    });
+    expect(r.allowed).toBe(true);
+    expect(r.usesOnFileAddress).toBe(true);
+  });
+
+  test('accepts agreeing SWFL alias city + "out in" phrase for a single-property known caller', () => {
+    const lwrHome = { ...savedSingleHome, addressZip: '34211' };
+    const ex = makeConfirmedExtraction({
+      property: {
+        property_type: 'single_family',
+        service_address: {
+          street_line_1: null,
+          city: 'Lakewood Ranch',
+          state: 'FL',
+          postal_code: null,
+          raw_text: "I'm out in Lakewood Ranch",
+        },
+      },
+    });
+    expect(statesNewAddress(ex, lwrHome)).toBe(false);
+  });
+
+  test.each([
+    ['multi-property account', { ...savedSingleHome, propertyCount: 2 }, {}],
+    ['realtor caller', savedSingleHome, { caller: { relationship_to_property: 'realtor' } }],
+    ['property manager caller', savedSingleHome, { caller: { relationship_to_property: 'property_manager' } }],
+    ['landlord caller', savedSingleHome, { caller: { relationship_to_property: 'landlord' } }],
+    ['conflicting ZIP in raw_text', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: '34203, right next to the golf course' } },
+    }],
+    ['conflicting SWFL town in raw_text', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: '34210, right next to Sarasota airport' } },
+    }],
+    ['street name with suffix in raw_text', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: '34210, near Maple Oak Rd' } },
+    }],
+    ['house number in raw_text', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: '4500 near the golf course 34210' } },
+    }],
+    ['unit cue in raw_text', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: 'Unit 4B near the golf course 34210' } },
+    }],
+    ['relocation / other-home cue', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: 'moving to a new house near the golf course 34210' } },
+    }],
+  ])('blocks on-file trust on %s', (_label, known, override) => {
+    const ex = makeConfirmedExtraction(override);
+    expect(statesNewAddress(ex, known)).toBe(true);
+  });
+});
+
+describe('Phase 0: open-prospect on-file address trust across both live and replay seams', () => {
+  const prevResolver = process.env.GATE_SHARED_ADDRESS_RESOLVER;
+  beforeEach(() => { process.env.GATE_SHARED_ADDRESS_RESOLVER = 'live'; });
+  afterAll(() => {
+    if (prevResolver === undefined) delete process.env.GATE_SHARED_ADDRESS_RESOLVER;
+    else process.env.GATE_SHARED_ADDRESS_RESOLVER = prevResolver;
+  });
+
+  function makeProspect(overrides = {}) {
+    return {
+      id: 'cust-prospect',
+      pipelineStage: 'estimate_sent',
+      addressTrusted: false,
+      addressOnly: false,
+      hasAddress: true,
+      addressLine1: '100 Sample Oak Ave',
+      addressLine2: null,
+      addressCity: 'Bradenton',
+      addressState: 'FL',
+      addressZip: '34210',
+      propertyCount: 1,
+      ...overrides,
+    };
+  }
+
+  test('validates and trusts single-property open prospects beyond new_lead in BOTH live and replay', async () => {
+    const ex = makeConfirmedExtraction();
+    const prospect = makeProspect({ pipelineStage: 'estimate_sent' });
+    expect(isOpenProspectForOnFileAddressTrust(prospect, ex)).toBe(true);
+    const out = await trustValidatedNewLeadAddress(prospect, {
+      extraction: ex,
+      failOpen: true,
+      validate: async () => ({ status: 'validated_accept', inServiceArea: true }),
+    });
+    expect(out.addressTrusted).toBe(true);
+    expect(out.addressOnly).toBe(true);
+    expect(out.onFileAddressVerdict?.status).toBe('validated_accept');
+
+    // Replay path applies the persisted verdict identically
+    const replayed = applyOnFileAddressVerdict(makeProspect({ pipelineStage: 'estimate_sent' }), out.onFileAddressVerdict, ex);
+    expect(replayed.addressTrusted).toBe(true);
+    expect(replayed.addressOnly).toBe(true);
+  });
+
+  test.each([
+    ['multi-property open prospect', { pipelineStage: 'estimate_sent', propertyCount: 2 }, {}],
+    ['unknown propertyCount open prospect', { pipelineStage: 'follow_up', propertyCount: null }, {}],
+    ['lost terminal stage', { pipelineStage: 'lost', propertyCount: 1 }, {}],
+    ['churned terminal stage', { pipelineStage: 'churned', propertyCount: 1 }, {}],
+    ['realtor caller on open prospect', { pipelineStage: 'contacted', propertyCount: 1 }, { caller: { relationship_to_property: 'realtor' } }],
+    ['commercial property on open prospect', { pipelineStage: 'contacted', propertyCount: 1 }, { property: { property_type: 'commercial', service_address: {} } }],
+  ])('refuses open-prospect on-file trust for %s', async (_label, prospectOverride, exOverride) => {
+    const prospect = makeProspect(prospectOverride);
+    const ex = makeConfirmedExtraction(exOverride);
+    expect(isOpenProspectForOnFileAddressTrust(prospect, ex)).toBe(false);
+    const validate = jest.fn();
+    const out = await trustValidatedNewLeadAddress(prospect, { extraction: ex, failOpen: true, validate });
+    expect(out.addressTrusted).toBe(false);
+    expect(validate).not.toHaveBeenCalled();
+  });
+});
+
+describe('Phase 0: collapsed-whitespace County Parcel GIS match & recovery fallback', () => {
+  beforeEach(() => {
+    resolverPrivate.memo.clear();
+    resolverPrivate.inFlight.clear();
+  });
+
+  test('resolves 1-space ASR street splits against a unique county parcel', async () => {
+    const parcel = {
+      parcelId: 'P-SPLIT-1',
+      county: 'Manatee',
+      situsAddress: '11743 SAMPLERINA CV',
+      situsCity: 'BRADENTON',
+      situsZip: '34211',
+    };
+    const out = await resolveAddressViaCountyGis({
+      street: '11743 Sample Rina Cv',
+      city: 'Lakewood Ranch',
+      state: 'FL',
+      zip: '34211',
+      lookupParcels: async (_c, { streetWord }) => (streetWord === 'SAMPLR' || streetWord === 'SAMPLE' ? [parcel] : []),
+    });
+    expect(out.status).toBe('resolved');
+    expect(out.matchType).toBe('exact_county_parcel');
+    expect(out.resolved.street_line_1).toBe('11743 SAMPLERINA CV');
+  });
+
+  test('falls back to collapsed streetWord when first split token is short ("La Costa" -> "LACOSTA")', async () => {
+    const parcel = {
+      parcelId: 'P-SPLIT-2',
+      county: 'Manatee',
+      situsAddress: '500 LACOSTA DR',
+      situsCity: 'BRADENTON',
+      situsZip: '34211',
+    };
+    const seenWords = [];
+    const out = await resolveAddressViaCountyGis({
+      street: '500 La Costa Dr',
+      city: 'Bradenton',
+      state: 'FL',
+      zip: '34211',
+      lookupParcels: async (_c, { streetWord }) => {
+        seenWords.push(streetWord);
+        return streetWord === 'LACOST' ? [parcel] : [];
+      },
+    });
+    expect(seenWords).toContain('LACOST');
+    expect(out.status).toBe('resolved');
+    expect(out.resolved.street_line_1).toBe('500 LACOSTA DR');
+  });
+
+  test('recoverStreetAddress falls back to County Parcel GIS when Places predictions fail AV (PREMISE_PROXIMITY)', async () => {
+    const out = await recoverStreetAddress({
+      extracted: { address_line1: '11743 Sample Rina Cv', city: 'Lakewood Ranch', state: 'FL', zip: '34211' },
+      avStatus: 'missing_component',
+      deps: {
+        resolverMode: 'live',
+        autocomplete: async () => ['11743 Samplerina Cove, Bradenton, FL 34211'],
+        validate: async () => ({ status: 'missing_component', granularity: 'PREMISE_PROXIMITY', inServiceArea: true }),
+        phonetic: async () => [],
+        resolveCountyGis: async () => ({
+          status: 'resolved',
+          matchType: 'exact_county_parcel',
+          resolved: { street_line_1: '11743 SAMPLERINA CV', city: 'BRADENTON', state: 'FL', postal_code: '34211', county: 'Manatee' },
+        }),
+      },
+    });
+    expect(out.method).toBe('county_parcel_gis');
+    expect(out.recovered).toEqual({ address_line1: '11743 SAMPLERINA CV', city: 'BRADENTON', state: 'FL', zip: '34211' });
+  });
+});
+
+describe('Phase 0: live human after_hours_emergency fail-open guard', () => {
+  test('demotes after_hours_emergency on confirmed on-the-hour non-voicemail live calls when failOpen is on', () => {
+    const ex = makeConfirmedExtraction({
+      triage_flags: ['after_hours_emergency'],
+      property: { service_address: { street_line_1: '100 Sample Oak Ave', city: 'Bradenton', state: 'FL', postal_code: '34210' } },
+    });
+    const r = canAutoRoute(ex, { failOpen: true, callerAni: ANI, addressValidation: AV_CLEAN });
+    expect(r.allowed).toBe(true);
+    expect(r.failedOpenFlags).toContain('after_hours_emergency');
+  });
+
+  test('still blocks after_hours_emergency on voicemails, off-hour starts, or when failOpen is off', () => {
+    const vm = makeConfirmedExtraction({ meta: { is_voicemail: true }, triage_flags: ['after_hours_emergency'] });
+    expect(canAutoRoute(vm, { failOpen: true, callerAni: ANI, addressValidation: AV_CLEAN }).allowed).toBe(false);
+
+    const offHour = makeConfirmedExtraction({
+      triage_flags: ['after_hours_emergency'],
+      scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-20T17:30:00-05:00' },
+    });
+    expect(canAutoRoute(offHour, { failOpen: true, callerAni: ANI, addressValidation: AV_CLEAN }).allowed).toBe(false);
+
+    const noFailOpen = makeConfirmedExtraction({ triage_flags: ['after_hours_emergency'] });
+    expect(canAutoRoute(noFailOpen, { failOpen: false, callerAni: ANI, addressValidation: AV_CLEAN }).allowed).toBe(false);
+  });
+});
+
+describe('Phase 0: call-reschedule-apply sole-visit & per-visit newerMove fixes', () => {
+  const NOW = new Date('2026-12-07T21:30:00Z');
+  const baseVisit = (overrides = {}) => ({
+    id: 'v-1',
+    customer_id: 'c-1',
+    service_id: 'svc-q',
+    service_type: 'Quarterly Pest Control Service',
+    catalog_service_name: 'Quarterly Pest Control Service',
+    scheduled_date: '2026-12-10',
+    window_start: '10:00:00',
+    window_end: '11:00:00',
+    status: 'confirmed',
+    source_action: null,
+    visit_id: null,
+    ...overrides,
+  });
+  const baseCustomer = () => ({
+    id: 'c-1',
+    phone: '+19415550123',
+    address_line1: '100 Sample Oak Ave',
+    city: 'Bradenton',
+    state: 'FL',
+    zip: '34210',
+  });
+  const baseTranscript = [
+    'Caller: Can we move Thursday to 8 a.m.?',
+    'Agent: Yes, we will switch Thursday to 8 a.m.',
+    'Caller: Perfect, thank you.',
+  ].join('\n');
+  const baseV2 = (overrides = {}) => ({
+    meta: { is_spam: false, is_voicemail: false },
+    confidence: { scheduling_window: 0.95 },
+    scheduling: {
+      status: 'reschedule_requested',
+      agent_committed_booking: true,
+      caller_accepted_slot: true,
+      definite_commitment: true,
+      confirmed_start_at: '2026-12-10T08:00:00-05:00',
+      agreed_slot_words: { day: 'Thursday', hour: '8', period: 'a.m.' },
+      relative_date_used: false,
+      moved_appointment_date: '2026-12-10',
+      moved_appointment_words: 'Thursday',
+      moved_appointment_relative_date_used: false,
+    },
+    evidence: [
+      { field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: 'Yes, we will switch Thursday to 8 a.m.' },
+      { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: 'Can we move Thursday to 8 a.m.?' },
+      { field_path: '/scheduling/confirmed_start_at', speaker: 'agent', quote: 'Yes, we will switch Thursday to 8 a.m.' },
+      { field_path: '/scheduling/moved_appointment_date', speaker: 'caller', quote: 'Can we move Thursday to 8 a.m.?' },
+    ],
+    service_request: { specific_service_name: null, secondary_categories: [] },
+    property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: 'Bradenton' } },
+    ...overrides,
+  });
+
+  test('matches sole unambiguous upcoming visit when specific_service_name is omitted, and fails closed when 2 visits exist', () => {
+    const call = { id: 'call-1', customer_id: 'c-1', direction: 'inbound', from_phone: '+19415550123', created_at: new Date('2026-12-07T21:26:00Z'), transcription: baseTranscript };
+    const single = planRescheduleFromCall({
+      v2: baseV2(), call, customer: baseCustomer(), properties: [], candidates: [baseVisit()],
+      appointmentCreated: false, now: NOW, transcriptLabelsTrusted: true, acceptedSlot: true,
+    });
+    expect(single.action).toBe('apply');
+    expect(single.visitId).toBe('v-1');
+
+    const two = planRescheduleFromCall({
+      v2: baseV2(), call, customer: baseCustomer(), properties: [], candidates: [baseVisit({ id: 'v-1' }), baseVisit({ id: 'v-2' })],
+      appointmentCreated: false, now: NOW, transcriptLabelsTrusted: true, acceptedSlot: true,
+    });
+    expect(two).toMatchObject({ action: 'skip', reason: 'ambiguous_visit' });
+  });
+
+  test('scopes newerMove strictly to target visitId (unrelated account visit move does not block)', async () => {
+    const writes = { updates: [], inserts: [] };
+    const seenReschedWhere = [];
+    const callRow = {
+      id: 'call-1',
+      customer_id: 'c-1',
+      direction: 'inbound',
+      from_phone: '+19415550123',
+      created_at: new Date('2026-12-07T21:26:00Z'),
+      transcription: baseTranscript,
+      processing_generation: 1,
+      processing_token: null,
+      v2_extraction_status: 'valid',
+      ai_extraction_enriched: baseV2(),
+    };
+    const conn = (table) => {
+      const state = { table, where: [] };
+      const q = {
+        where(...a) { state.where.push(a); if (table === 'reschedule_log') seenReschedWhere.push(a); return q; },
+        whereIn() { return q; },
+        whereNotIn() { return q; },
+        whereNull() { state.nulled = true; return q; },
+        leftJoin() { return q; },
+        whereRaw() { return q; },
+        orderBy() { return q; },
+        count() { state.counted = true; return q; },
+        forUpdate() { return q; },
+        forShare() { return q; },
+        modify(fn) { fn(q); return q; },
+        select() { return q; },
+        update(arg) { state.updateArg = arg; writes.updates.push({ table, arg }); return q; },
+        returning() { return Promise.resolve([{ id: 'card-1' }]); },
+        insert(row) { writes.inserts.push({ table, row }); return Promise.resolve([{ id: 'act-1' }]); },
+        first() {
+          if (table === 'call_log') return Promise.resolve(callRow);
+          if (table === 'customers') return Promise.resolve(baseCustomer());
+          if (table === 'triage_items') return Promise.resolve(state.counted ? { n: 0 } : undefined);
+          if (table === 'reschedule_log') {
+            const forOtherVisit = state.where.some((w) => w[0]?.scheduled_service_id === 'v-other');
+            return Promise.resolve(forOtherVisit ? { id: 'rl-other' } : undefined);
+          }
+          return Promise.resolve(undefined);
+        },
+        then(res, rej) {
+          if (table === 'scheduled_services' && state.updateArg == null) return Promise.resolve([baseVisit()]).then(res, rej);
+          if (state.updateArg != null) return Promise.resolve(1).then(res, rej);
+          return Promise.resolve([]).then(res, rej);
+        },
+      };
+      return q;
+    };
+    conn.raw = (sql, bindings) => ({ sql, bindings });
+    conn.transaction = async (fn) => fn(conn);
+    const rebooker = {
+      reschedule: jest.fn(async (_id, _date, _win, _reason, _by, opts) => {
+        await opts.moveGuard({ trx: conn, service: baseVisit() });
+        return { success: true };
+      }),
+    };
+    const res = await applyCallReschedule({ conn, call: callRow, procGeneration: 1, now: NOW, rebooker });
+    expect(res.outcome).toBe('applied');
+    expect(seenReschedWhere.some((w) => w[0]?.scheduled_service_id === 'v-1')).toBe(true);
+  });
+});
+
+describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified card after matching booking', () => {
+  const prevResolver = process.env.GATE_SHARED_ADDRESS_RESOLVER;
+  beforeEach(() => { process.env.GATE_SHARED_ADDRESS_RESOLVER = 'live'; });
+  afterAll(() => {
+    if (prevResolver === undefined) delete process.env.GATE_SHARED_ADDRESS_RESOLVER;
+    else process.env.GATE_SHARED_ADDRESS_RESOLVER = prevResolver;
+  });
+
+  test('resolves confirmed address_unverified card once staff booked matching visit at sole account address', () => {
+    const item = {
+      id: 'card-1',
+      reason_code: 'address_unverified',
+      category: 'address_review',
+      status: 'open',
+      customer_deleted_at: null,
+      payload: {
+        scheduling_status: 'confirmed',
+        heard_address: {
+          city: 'Bradenton',
+          postal_code: '34210',
+          raw_text: '34210, right next to like the sample golf course',
+          street_line_1: null,
+          street_line_2: null,
+        },
+        on_file_address: {
+          address_line1: '100 Sample Oak Ave',
+          address_line2: null,
+          city: 'Bradenton',
+          zip: '34210',
+        },
+      },
+    };
+    const decided = classifyTriageItem(item, {
+      evidence: new Map([['card-1', {
+        staff_booked_at_account_address: true,
+        booking_after_card: true,
+      }]]),
+    });
+    expect(decided).toMatchObject({ action: 'resolve', rule: 'staff_booked_at_account_address' });
+  });
+});

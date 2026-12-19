@@ -480,6 +480,26 @@ function readingMatchesOnFile(item, reading) {
     && localityMatches(item, reading) && heardUnitMatches(item, reading);
 }
 
+const nonBlankText = (v) => typeof v === 'string' && v.trim().length > 0;
+
+function heardLocalityRestatesOnFile(item) {
+  const onFile = onFileAddress(item);
+  const payload = parseMaybeJson(item.payload);
+  const snap = payload?.heard_address;
+  if (!onFile?.address_line1 || !snap || typeof snap !== 'object' || payload.address_as_heard) return false;
+  if (nonBlankText(snap.street_line_1) || nonBlankText(snap.street_line_2)) return false;
+  if (![snap.city, snap.postal_code, snap.raw_text].some(nonBlankText)) return false;
+  const { statesNewAddress } = require('./call-triage-flags');
+  return !statesNewAddress({ property: { service_address: snap } }, {
+    hasAddress: true,
+    addressLine1: onFile.address_line1,
+    addressLine2: onFile.address_line2 ?? null,
+    addressCity: onFile.city ?? null,
+    addressZip: onFile.zip ?? null,
+    propertyCount: 1,
+  });
+}
+
 // The card's filing-time ask: scheduling_window on the scheduling-shaped
 // cards, quote_scope on quote_promised — the same snapshot under two keys.
 function requestAsk(item) {
@@ -1247,13 +1267,14 @@ const CLASSIFY_RULES = [
       && !item.customer_deleted_at && heardAddressMatchesOnFile(item) && !cardConfirmedUnbooked(item, ev) },
   // A person booked the account's only address after the card. Same
   // provenance guards as the completed-visit rule: the call must have
-  // named no address, or named exactly the one on file (a heard address
-  // that differs is the very thing the card holds for validation), and a
-  // confirmed call still needs a booking matching its ask.
+  // named no address, named the one on file, or restated only the matching
+  // single-property locality/landmark, and a confirmed call still needs a
+  // booking matching its ask.
   { rule: 'staff_booked_at_account_address', action: 'resolve',
     when: (item, ev) => ADDRESS_MOOT_CODES.has(item.reason_code) && ev?.staff_booked_at_account_address === true
       && !item.customer_deleted_at && !cardConfirmedUnbooked(item, ev)
       && (heardAddressMatchesOnFile(item)
+        || heardLocalityRestatesOnFile(item)
         || (!hasNewAddressEvidence(item.payload) && !callSuppliedAddress(item.call_extraction, item.call_extraction_v1))) },
   // The house-number disagreement answers itself when the record's street
   // now carries the number the caller stated (an operator or the correction

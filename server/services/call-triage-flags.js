@@ -2825,6 +2825,7 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
   // GATE_CALL_COMMERCIAL_DICTATED_BOOKING's), gate-agnostic: the processor
   // demotes an already-open blocking card for each on a reprocess, whichever
   // gate waived it (codex #5377 r4 P1). Empty with every gate off.
+  const startOnTheHour = confirmedStartOnTheHour(extraction.scheduling?.confirmed_start_at);
   const gateDemotedFlags = [];
   if (opts.failOpen && confirmedWithStart) {
     const aniPresent = String(opts.callerAni || '').replace(/\D/g, '').length >= 10;
@@ -2856,7 +2857,7 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
     // (restatesOnFileAddress compares it as a house-less street).
     unclearServiceOk = unclearServiceAssessmentApplies(extraction, opts, avPositivelyValidated);
     appointmentBlockingFlags = appointmentBlockingFlags.filter((f) => {
-      if (f === 'caller_phone_missing' && aniPresent) { failedOpenFlags.push(f); return false; }
+      if ((f === 'caller_phone_missing' && aniPresent) || (f === 'after_hours_emergency' && startOnTheHour && extraction.meta?.is_voicemail !== true)) { failedOpenFlags.push(f); return false; }
       if (f === 'low_extraction_confidence' && knownCustomerConfidenceTrusted) { failedOpenFlags.push(f); return false; }
       if (FAIL_OPEN_KNOWN_CUSTOMER_ADDRESS_FLAGS.has(f) && knownCustomerHasAddress && !newAddressGiven) { failedOpenFlags.push(f); return false; }
       // GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT (owner-approved, 2026-09-30): the
@@ -2873,8 +2874,6 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
       return true;
     });
   }
-
-  const startOnTheHour = confirmedStartOnTheHour(extraction.scheduling?.confirmed_start_at);
 
   // caller_not_authorized now fires only for an EXPLICIT third party
   // (isExplicitlyNonOwner) — an 'unknown' relationship never raises it and a
@@ -3530,13 +3529,50 @@ const NEW_ADDRESS_FIELDS = [
  * conflicting street, city or ZIP is a new address and holds for review.
  */
 const OTHER_HOME_CUE_RE = /\b(?:new\s+(?:house|home|place|property)|moved|moving|rental|renting|my\s+(?:mom|mother|dad|father|daughter|son|brother|sister|grandmother|grandfather)'?s)\b/i;
+const THIRD_PARTY_ONFILE_BLOCK_ROLES = new Set([
+  'realtor', 'real_estate_agent', 'listing_agent', 'property_manager', 'landlord',
+]);
+const LANDMARK_PREPOSITION_RE = /\b(?:near|next\s+to|close\s+to|right\s+by|by\s+the|around\s+the|behind|across\s+from|off\s+of|off\s+the|out\s+in|side\s+of\s+town|golf\s+course|country\s+club)\b/i;
+const RAW_STREET_SUFFIX_RE = /\b(?:st|street|rd|road|ave|avenue|dr|drive|ln|lane|ct|court|blvd|boulevard|cir|circle|way|pl|place|trl|trail|ter|terrace|pkwy|parkway|cv|cove|loop|pass|run|hwy|highway|sr|cr)\b/i;
+const RAW_UNIT_TOKEN_RE = /\b(?:apt|apartment|unit|ste|suite|bldg|building|lot|spc|space|trlr|rm|room)\b|#/i;
 
 function blocksOnFileTrust(extraction, sa, knownCustomer) {
   if (!sharedAddressResolverLive()) return false;
   if (Number(knownCustomer?.propertyCount) > 1) return true;
+  const role = String(extraction?.caller?.relationship_to_property || '').trim().toLowerCase();
+  if (THIRD_PARTY_ONFILE_BLOCK_ROLES.has(role)) return true;
   if (Array.isArray(extraction?.property?.additional_properties) && extraction.property.additional_properties.length > 0) return true;
   if (isMultiHouseAddress(sa.street_line_1) || isMultiHouseAddress(sa.raw_text)) return true;
   return Boolean(sa.raw_text && OTHER_HOME_CUE_RE.test(String(sa.raw_text)));
+}
+
+const SWFL_CITY_NAMES = [
+  'bradenton', 'lakewood ranch', 'parrish', 'palmetto', 'ellenton', 'sarasota',
+  'venice', 'nokomis', 'osprey', 'englewood', 'north port', 'port charlotte',
+  'punta gorda', 'anna maria', 'holmes beach', 'longboat key', 'siesta key',
+  'myakka city', 'palmer ranch', 'university park', 'rotunda', 'rotonda west',
+  'babcock ranch', 'ruskin', 'apollo beach', 'sun city center', 'wimauma',
+];
+
+function rawContainsConflictingSwflCity(raw, savedCity, savedZip, allowAlias) {
+  const padded = ` ${cityKey(raw)} `;
+  if (padded === '  ') return false;
+  for (const name of SWFL_CITY_NAMES) {
+    if (!padded.includes(` ${name} `)) continue;
+    const agrees = name === savedCity || (allowAlias && swflCitiesCorroborate(name, savedCity, savedZip));
+    if (!agrees) return true;
+  }
+  return false;
+}
+
+function rawIsSinglePropertyLandmarkLocality({ raw, sa, savedCity, savedZip, allowAlias, structured, units, hasPositiveLocality }) {
+  if (!allowAlias || !raw || !hasPositiveLocality) return false;
+  if (structured.length || units.length || String(sa.subdivision_or_community || '').trim()) return false;
+  if (!LANDMARK_PREPOSITION_RE.test(raw)) return false;
+  if (RAW_STREET_SUFFIX_RE.test(raw) || RAW_UNIT_TOKEN_RE.test(raw)) return false;
+  const digitTokens = String(raw).match(/\d+(?:-\d{4})?/g) || [];
+  if (digitTokens.some((tok) => !savedZip || tok.replace(/-\d{4}$/, '') !== savedZip)) return false;
+  return !rawContainsConflictingSwflCity(raw, savedCity, savedZip, allowAlias);
 }
 
 function statesNewAddress(extraction, knownCustomer = null) {
@@ -3693,6 +3729,10 @@ function canTrustSinglePropertyAlias(saved) {
   return sharedAddressResolverLive() && Number(saved?.propertyCount) === 1;
 }
 
+function localityCitiesAgree(spoken, savedCity, savedZip, allowAlias) {
+  return Boolean(spoken && savedCity) && (spoken === savedCity || (allowAlias && swflCitiesCorroborate(spoken, savedCity, savedZip)));
+}
+
 function restatesOnFileAddress(sa, knownCustomer) {
   const saved = knownCustomer || {};
   const onFile = splitStreetLineUnit(saved.addressLine1);
@@ -3716,28 +3756,29 @@ function restatesOnFileAddress(sa, knownCustomer) {
   const savedCity = cityKey(saved.addressCity);
   const savedZip = zip5Of(saved.addressZip);
   const allowAlias = canTrustSinglePropertyAlias(saved);
-  const citiesAgree = (spoken, onFileCity) => spoken === onFileCity || (allowAlias && swflCitiesCorroborate(spoken, onFileCity, savedZip));
+  const cityAgrees = (value) => localityCitiesAgree(value, savedCity, savedZip, allowAlias);
   const comparisons = [
-    ...cities.map(value => [citiesAgree(value, savedCity) ? savedCity : value, savedCity]),
+    ...cities.map(value => [cityAgrees(value) ? savedCity : value, savedCity]),
     ...zips.map(value => [value, savedZip]),
     ...states.map(value => [value, 'FL']), ...units.map(value => [unitKey(value), savedUnit]),
   ];
   if (comparisons.some(([value, expected]) => value && value !== expected)) return false;
 
-  const rawIsLocality = raw === savedZip || rawIsPureLocalityPhrase(raw, savedCity, savedZip, allowAlias);
-  const acknowledgment = /^(?:yes|(?:the )?same (?:place|address|as before|as always))\.?$/i.test(raw);
   const rawCity = cityKey(parsedCity);
+  const rawCityAgrees = cityAgrees(rawCity);
+  const hasPositiveLocality = [cities.some(cityAgrees), Boolean(savedZip) && zips.includes(savedZip), rawCityAgrees].some(Boolean);
+  const rawIsLocality = [
+    raw === savedZip,
+    rawIsPureLocalityPhrase(raw, savedCity, savedZip, allowAlias),
+    rawIsSinglePropertyLandmarkLocality({ raw, sa, savedCity, savedZip, allowAlias, structured, units, hasPositiveLocality }),
+  ].some(Boolean);
+  const acknowledgment = /^(?:yes|(?:the )?same (?:place|address|as before|as always))\.?$/i.test(raw);
   const cityUnitLine = String(normalizeUnitLine(parsed.city) || '').toLowerCase();
   const cityIsUnit = Boolean(cityUnitLine) && rawUnits.some((unit) => {
     const line = String(normalizeUnitLine(unit) || '').toLowerCase();
     return line === cityUnitLine || line.endsWith(` ${cityUnitLine}`);
   });
-  const tailAgrees = [!rawCity, rawCity === savedCity, cityIsUnit].some(Boolean);
-  const hasPositiveLocality = Boolean(
-    (savedCity && cities.some((c) => c === savedCity))
-    || (savedZip && zips.some((z) => z === savedZip))
-    || (savedCity && rawCity === savedCity),
-  );
+  const tailAgrees = [!rawCity, rawCityAgrees, cityIsUnit].some(Boolean);
   const { agree, streetEvidenceCount, communityMatchesSavedCity } = restatesStreetEvidence({
     sa, structured, parsed, raw, rawIsLocality, acknowledgment, tailAgrees, hasPositiveLocality, rawAddress, savedCity, savedZip, savedUnit, onFile,
   });

@@ -138,17 +138,19 @@ describe('routing accepts the extraction the contract produces for the bare-hour
 });
 
 describe('version stamps', () => {
-  test('prompt v38 and decision v2-1.53.0 are current while preserving v2-1.52.0 history', () => {
+  test('prompt v38 and decision v2-1.54.0 are current while preserving v2-1.53.0 history', () => {
     expect(PROMPT_VERSION).toBe('v38');
     expect(PROMPT_HASH).toMatch(/^v38-[a-f0-9]{12}$/);
-    expect(V2_DECISION_VERSION).toBe('v2-1.53.0');
+    expect(V2_DECISION_VERSION).toBe('v2-1.54.0');
     expect(V2_DECISION_VERSIONS).toContain('v2-1.50.0');
     expect(V2_DECISION_VERSIONS).toContain('v2-1.51.0');
     expect(V2_DECISION_VERSIONS).toContain('v2-1.52.0');
     expect(V2_DECISION_VERSIONS).toContain('v2-1.53.0');
+    expect(V2_DECISION_VERSIONS).toContain('v2-1.54.0');
     expect(V2_DECISION_VERSIONS.indexOf('v2-1.50.0')).toBeGreaterThan(V2_DECISION_VERSIONS.indexOf('v2-1.49.0'));
     expect(V2_DECISION_VERSIONS.indexOf('v2-1.51.0')).toBeGreaterThan(V2_DECISION_VERSIONS.indexOf('v2-1.50.0'));
     expect(V2_DECISION_VERSIONS.indexOf('v2-1.52.0')).toBeGreaterThan(V2_DECISION_VERSIONS.indexOf('v2-1.51.0'));
     expect(V2_DECISION_VERSIONS.indexOf('v2-1.53.0')).toBeGreaterThan(V2_DECISION_VERSIONS.indexOf('v2-1.52.0'));
+    expect(V2_DECISION_VERSIONS.indexOf('v2-1.54.0')).toBeGreaterThan(V2_DECISION_VERSIONS.indexOf('v2-1.53.0'));
   });
 });

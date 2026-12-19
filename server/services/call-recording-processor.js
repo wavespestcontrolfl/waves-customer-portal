@@ -2669,6 +2669,18 @@ async function summarizeKnownCallerWithPropertyCount(customer) {
   const summary = summarizeKnownCaller(customer);
   if (!summary || !customer?.id) return summary;
   try {
+    const phoneDigits = String(customer.phone || '').replace(/\D/g, '').slice(-10);
+    if (phoneDigits.length === 10) {
+      const siblingRow = await db('customers')
+        .whereNull('deleted_at')
+        .whereNot('id', customer.id)
+        .whereRaw("right(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?", [phoneDigits])
+        .first('id');
+      if (siblingRow) {
+        summary.propertyCount = null;
+        return summary;
+      }
+    }
     const row = await db('customer_properties').where({ customer_id: customer.id, active: true }).count('* as n').first();
     const n = Number(row?.n);
     if (Number.isFinite(n) && n > 0) {
@@ -3237,7 +3249,31 @@ function dateOnlyISO(v) {
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   return String(v).slice(0, 10);
 }
-function applyOnFileAddressVerdict(knownCaller, verdict) {
+const OPEN_PROSPECT_ONFILE_EXCLUDED_ROLES = new Set([
+  'realtor', 'real_estate_agent', 'listing_agent', 'property_manager', 'landlord',
+]);
+
+const lowerTrim = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+
+// Shared eligibility for server-validated addressOnly trust across live AND
+// replay passes (owner 2026-12-18 "go all", Phase 0): new_lead keeps its
+// existing contract; other open prospect stages (contacted, quoted, follow_up,
+// etc.) qualify only when single-property residential (excluding realtors,
+// landlords, property managers, commercial/HOA, and multi-property phones).
+function isOpenProspectForOnFileAddressTrust(knownCaller, extraction = null) {
+  if (!knownCaller || knownCaller.addressTrusted) return false;
+  const stage = lowerTrim(knownCaller.pipelineStage);
+  if (!LEAD_PIPELINE_STAGES.has(stage)) return false;
+  if (stage === 'new_lead') return true;
+  const role = lowerTrim(extraction?.caller?.relationship_to_property);
+  const propType = lowerTrim(extraction?.property?.property_type);
+  return Number(knownCaller.propertyCount) === 1
+    && !OPEN_PROSPECT_ONFILE_EXCLUDED_ROLES.has(role)
+    && propType !== 'commercial'
+    && extraction?.property?.hoa_common_area_service !== true;
+}
+
+function applyOnFileAddressVerdict(knownCaller, verdict, extraction = null) {
   if (!knownCaller) return knownCaller;
   const status = verdict?.status || null;
   knownCaller.onFileAddressVerdict = status
@@ -3248,7 +3284,7 @@ function applyOnFileAddressVerdict(knownCaller, verdict) {
       ...(status === STREET_LEVEL_FORM_STATUS && verdict?.streetLevel ? { streetLevel: verdict.streetLevel } : {}),
     }
     : null;
-  if (knownCaller.addressTrusted || knownCaller.pipelineStage !== 'new_lead') return knownCaller;
+  if (!isOpenProspectForOnFileAddressTrust(knownCaller, extraction)) return knownCaller;
   if (status === STREET_LEVEL_FORM_STATUS) return applyStreetLevelFormVerdict(knownCaller, verdict);
   if (!(status === 'validated_accept' && verdict?.inServiceArea === true)) return knownCaller;
   // A verdict carries the address it judged; the record must still match it.
@@ -3261,7 +3297,7 @@ function applyOnFileAddressVerdict(knownCaller, verdict) {
   return knownCaller;
 }
 
-// Runs the validation for a new lead, once per pass and only when routing
+// Runs the validation for an open prospect, once per pass and only when routing
 // can use the on-file lane (codex #4685 r2 P2): the call is not stating an
 // address of its own (that address takes the normal validation path), and
 // the record's street + ZIP are on file. The STORED state is validated as
@@ -3269,7 +3305,7 @@ function applyOnFileAddressVerdict(knownCaller, verdict) {
 // FL, or Google would accept a synthesized Florida address the proof
 // snapshot never carried (codex #4685 r2 P1).
 async function trustValidatedNewLeadAddress(knownCaller, { validate = validateAddress, extraction = null, failOpen = true, isFormAddress = onFileAddressIsFromWebForm } = {}) {
-  if (!knownCaller || knownCaller.addressTrusted || knownCaller.pipelineStage !== 'new_lead') return knownCaller;
+  if (!isOpenProspectForOnFileAddressTrust(knownCaller, extraction)) return knownCaller;
   if (knownCaller.onFileAddressVerdict !== undefined) return knownCaller;   // already judged this pass
   const line1 = String(knownCaller.addressLine1 || '').trim();
   const zip = String(knownCaller.addressZip || '').trim();
@@ -3309,7 +3345,7 @@ async function trustValidatedNewLeadAddress(knownCaller, { validate = validateAd
       });
     }
   }
-  return applyOnFileAddressVerdict(knownCaller, { status: verdict?.status || null, inServiceArea: verdict?.inServiceArea ?? null, address });
+  return applyOnFileAddressVerdict(knownCaller, { status: verdict?.status || null, inServiceArea: verdict?.inServiceArea ?? null, address }, extraction);
 }
 
 // The fail-open routing input for a known caller: null unless their on-file
@@ -3423,10 +3459,11 @@ function knownCallerPropertyCountForAudit(knownCaller) {
 
 function applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict, propertyCount }) {
   if (!knownCaller) return;
-  const verdict = onFileAddressVerdict !== undefined ? onFileAddressVerdict : persistedOnFileAddressVerdict(call);
-  applyOnFileAddressVerdict(knownCaller, verdict);
   const replayCount = propertyCount !== undefined ? propertyCount : persistedKnownCallerPropertyCount(call);
   if (Number.isFinite(replayCount) && replayCount > 0) knownCaller.propertyCount = replayCount;
+  const verdict = onFileAddressVerdict !== undefined ? onFileAddressVerdict : persistedOnFileAddressVerdict(call);
+  const extraction = parseJsonObjectSafe(call?.ai_extraction_enriched);
+  applyOnFileAddressVerdict(knownCaller, verdict, extraction);
 }
 
 function buildFailOpenRoutingContext({
@@ -27827,6 +27864,7 @@ CallRecordingProcessor._test = {
   knownCallerAuditStamp,
   failOpenKnownCustomer,
   trustValidatedNewLeadAddress,
+  isOpenProspectForOnFileAddressTrust,
   applyOnFileAddressVerdict,
   onFileAddressIsFromWebForm,
   streetLevelMatch,
