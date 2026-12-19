@@ -269,8 +269,8 @@ const QUIET_AGE_CODES = new Set([
   // Address read-back notes. The replay and readiness scripts read
   // address_recovered with NO status filter, so a dismissal changes nothing.
   'address_recovered', 'address_readback',
-  // Commercial, HOA, complaint, area and competing-quote notes.
-  'prior_complaint_unresolved', 'commercial_requires_quote',
+  // HOA, area and competing-quote notes (prior_complaint_unresolved and
+  // commercial_requires_quote stay permanent human holds — owner 2026-12-19).
   'hoa_common_area_requires_approval', 'out_of_service_area',
   'competing_quotes_active',
   // Voicemail marker.
@@ -1338,6 +1338,11 @@ function classifyTriageItem(item, ctx, { now = new Date() } = {}) {
 async function runTriageAutoResolve({ now = new Date() } = {}) {
   const { isEnabled } = require('../config/feature-gates');
   const { runExclusive } = require('../utils/cron-lock');
+  if (!isEnabled('triageAutoResolve')) {
+    // With the master gate off, the sweep still re-closes the moot cards a
+    // reprocess filed again after a standing callback-spam verdict, that rule only.
+    return runExclusive('triage-auto-resolve', () => sweep({ now, only: 'callback_spam' }));
+  }
   return runExclusive('triage-auto-resolve', async () => {
     // Owner 2026-12-19: expire unapplied spoken call-field suggestions after 14 days
     // during the nightly triage sweep (never auto-applies spoken fields to customers).
@@ -1347,11 +1352,6 @@ async function runTriageAutoResolve({ now = new Date() } = {}) {
       if (expired > 0) logger.info(`[triage-sweep] expired ${expired} stale customer_field_candidates (>14d)`);
     } catch (err) {
       logger.warn(`[triage-sweep] stale customer_field_candidates expiry skipped: ${err.message}`);
-    }
-    if (!isEnabled('triageAutoResolve')) {
-      // With the master gate off, the sweep still re-closes the moot cards a
-      // reprocess filed again after a standing callback-spam verdict, that rule only.
-      return sweep({ now, only: 'callback_spam' });
     }
     return sweep({ now });
   });

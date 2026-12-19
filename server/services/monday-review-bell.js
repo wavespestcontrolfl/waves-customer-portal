@@ -352,16 +352,28 @@ function holdCandidate(kind, who, anchor, dateLabel) {
 // Selects only short labels + First L. names + dates (never free-text or gate codes).
 async function loadHumanHolds({ database = db, now = new Date() } = {}) {
   const rows = await database('triage_items as t')
-    .leftJoin('customers as c', 'c.id', 't.related_customer_id')
+    .leftJoin('call_log as cl', 'cl.id', 't.call_log_id')
+    .leftJoin('sms_log as sl', 'sl.id', 't.sms_log_id')
+    .leftJoin('customers as c_call', 'c_call.id', 'cl.customer_id')
+    .leftJoin('customers as c_sms', 'c_sms.id', 'sl.customer_id')
+    .leftJoin('customers as c_rel', 'c_rel.id', 't.related_customer_id')
     .where('t.status', 'open')
     .whereIn('t.reason_code', HUMAN_HOLD_REASONS)
     .orderBy('t.created_at', 'asc')
     .orderBy('t.id', 'asc')
-    .select('t.id', 't.reason_code', 't.severity', 't.created_at', 'c.first_name', 'c.last_name');
-  const triageHolds = (rows || []).filter((r) => !(r.reason_code === 'commercial_requires_quote' && r.severity === 'advisory'));
+    .select(
+      't.id', 't.reason_code', 't.severity', 't.created_at',
+      'c_call.first_name as call_first_name', 'c_call.last_name as call_last_name',
+      'c_sms.first_name as sms_first_name', 'c_sms.last_name as sms_last_name',
+      'c_rel.first_name as rel_first_name', 'c_rel.last_name as rel_last_name',
+    );
+  const triageHolds = (rows || []).filter((r) => r.severity !== 'advisory');
   const unpinnedVisits = await loadUnpinnedUpcomingBookedVisits(database, now);
+  const holdWho = (r) => shortHoldName(r.call_first_name, r.call_last_name)
+    || shortHoldName(r.sms_first_name, r.sms_last_name)
+    || shortHoldName(r.rel_first_name, r.rel_last_name);
   const candidates = [
-    ...triageHolds.map((r) => holdCandidate(r.reason_code, shortHoldName(r.first_name, r.last_name), r.created_at, shortDate(r.created_at))),
+    ...triageHolds.map((r) => holdCandidate(r.reason_code, holdWho(r), r.created_at, shortDate(r.created_at))),
     ...unpinnedVisits.map((v) => {
       const ymd = dateOnlyString(v.scheduledDate);
       const anchor = v.createdAt || (ymd ? `${ymd}T12:00:00Z` : null);
@@ -369,7 +381,7 @@ async function loadHumanHolds({ database = db, now = new Date() } = {}) {
     }),
   ].filter(Boolean).sort((a, b) => a.ts - b.ts);
   const oldest = candidates.length ? (({ ts: _ts, ...rest }) => rest)(candidates[0]) : null;
-  const link = oldest?.kind === 'unpinned_booked_visit' ? '/admin/dispatch?tab=schedule' : '/admin/communications';
+  const link = oldest?.kind === 'unpinned_booked_visit' ? '/admin/dispatch?tab=schedule' : '/admin/communications#tab=triage';
   return { count: triageHolds.length + unpinnedVisits.length, oldest, link };
 }
 
@@ -378,7 +390,7 @@ function humanHoldsList(humanHolds) {
   const o = humanHolds.oldest;
   const meta = [o?.date, o?.who].filter(Boolean).join(', ');
   const oldestText = o ? ` Oldest unhandled hold: ${o.label}${meta ? ` (${meta})` : ''}.` : '';
-  const link = humanHolds.link || '/admin/communications';
+  const link = humanHolds.link || '/admin/communications#tab=triage';
   return [{
     key: 'humanHolds',
     count: humanHolds.count,

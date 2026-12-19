@@ -544,6 +544,7 @@ describe('fail-closed allowlist — cards other code reads as state are NEVER sw
   // 2026-11-09 reader audit in triage-auto-resolve.js).
   const stateCodes = [
     'cancellation_request', 'after_hours_emergency',
+    'prior_complaint_unresolved', 'commercial_requires_quote',
     'auto_booking_skipped_after_approval', 'existing_appointment_same_date',
     'ambiguous_existing_appointment', 'outbound_booking_review',
     'attached_booking_followup_unbooked', 'on_file_house_number_conflict',

@@ -123,8 +123,10 @@ describe('one alert for a busy week', () => {
     process.env.GATE_GEOCODE_REVIEW = 'true';
     try {
       const triageRows = [
-        { id: 't-adv', reason_code: 'commercial_requires_quote', severity: 'advisory', created_at: '2026-10-01T12:00:00Z', first_name: 'Skip', last_name: 'Advisory' },
-        { id: 't-can', reason_code: 'cancellation_request', severity: 'blocking', created_at: '2026-10-28T15:00:00Z', first_name: 'Jordan', last_name: 'Lee', summary: 'Gate code #4829 secret' },
+        { id: 't-adv', reason_code: 'commercial_requires_quote', severity: 'advisory', created_at: '2026-10-01T12:00:00Z', call_first_name: 'Skip', call_last_name: 'Advisory' },
+        { id: 't-emg-adv', reason_code: 'after_hours_emergency', severity: 'advisory', created_at: '2026-10-02T12:00:00Z', call_first_name: 'Booked', call_last_name: 'Emergency' },
+        // Ordinary call card: related_customer_id is null, customer comes from call_log join.
+        { id: 't-can', reason_code: 'cancellation_request', severity: 'blocking', created_at: '2026-10-28T15:00:00Z', call_first_name: 'Jordan', call_last_name: 'Lee', rel_first_name: null, rel_last_name: null, summary: 'Gate code #4829 secret' },
       ];
       const fakeDb = jest.fn(() => {
         const ch = {
@@ -153,7 +155,7 @@ describe('one alert for a busy week', () => {
       expect(holds).toEqual({
         count: 2,
         oldest: { kind: 'cancellation_request', label: 'Cancellation request', who: 'Jordan L.', date: 'Oct 28' },
-        link: '/admin/communications',
+        link: '/admin/communications#tab=triage',
       });
 
       const out = await review.runMondayReview({
@@ -165,7 +167,7 @@ describe('one alert for a busy week', () => {
       expect(body).toBe('Waiting for you: 2 human holds.');
       expect(opts.detail).toContain('Oldest unhandled hold: Cancellation request (Oct 28, Jordan L.).');
       expect(opts.detail).not.toContain('#4829');
-      expect(opts.link).toBe('/admin/communications');
+      expect(opts.link).toBe('/admin/communications#tab=triage');
     } finally {
       if (prevGate === undefined) delete process.env.GATE_GEOCODE_REVIEW;
       else process.env.GATE_GEOCODE_REVIEW = prevGate;
