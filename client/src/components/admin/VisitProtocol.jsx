@@ -83,18 +83,21 @@ export function protocolCardHref(
   procedure,
   pathname = typeof window !== 'undefined' ? window.location.pathname : '',
   search = typeof window !== 'undefined' ? window.location.search : '',
+  serviceKey = null,
 ) {
-  const key = procedure?.programKey;
-  if (!key || !GLANCE_PROGRAMS.has(key)) return null;
+  if (!procedure) return null;
+  const key = procedure.programKey;
+  if (!serviceKey && !GLANCE_PROGRAMS.has(key)) return null;
   const params = new URLSearchParams();
-  const inToday = /^\/admin\/today(?:\/|$)/.test(String(pathname || ''));
+  const inToday = /^\/admin\/today(?:\/|$)/.test(pathname);
   if (inToday) {
-    const selectedVisit = new URLSearchParams(search || '').get('visit');
+    const selectedVisit = new URLSearchParams(search).get('visit');
     if (selectedVisit) params.set('visit', selectedVisit);
   } else {
     params.set('tab', 'protocols');
   }
-  params.set('program', key);
+  if (serviceKey) params.set('serviceKey', serviceKey);
+  else params.set('program', key);
   if (procedure.visitMonth) params.set('month', String(procedure.visitMonth));
   else if (procedure.visitNumber != null) params.set('card', String(procedure.visitNumber));
   return `${inToday ? '/admin/today/reference' : '/admin/dispatch'}?${params.toString()}`;
@@ -102,7 +105,7 @@ export function protocolCardHref(
 
 export default function VisitProtocol({ card, D, onJobCard }) {
   const [sheet, setSheet] = useState(null);
-  const lines = [{ name: card.strip?.program || 'Booked service', procedure: card.protocol.procedure, note: card.lineNote }, ...card.protocol.addons];
+  const lines = [{ name: card.strip?.program || 'Booked service', procedure: card.protocol.procedure, serviceKey: card.protocol.serviceKey, note: card.lineNote }, ...card.protocol.addons];
   const hideProductChecksButton = Boolean(card.hideTank && card.hideSprayCheck && !(Array.isArray(card.products) && card.products.length > 0));
   return <div style={{ fontSize: 14, lineHeight: 1.6, color: D.heading, overflowWrap: 'anywhere' }}>
     {!hideProductChecksButton && (
@@ -113,7 +116,7 @@ export default function VisitProtocol({ card, D, onJobCard }) {
       {card.planBlocks.map((block, i) => <p key={i}>{block.message}</p>)}
     </div>}
     {lines.map((line, i) => {
-      const cardHref = protocolCardHref(line.procedure);
+      const cardHref = line.procedure && protocolCardHref(line.procedure, undefined, undefined, line.serviceKey);
       return <section key={i} style={{ borderBottom: `1px solid ${D.border}`, padding: '20px 0' }}>
         <p style={{ color: D.muted }}>{line.name}</p>
         {line.procedure ? <>
@@ -123,7 +126,7 @@ export default function VisitProtocol({ card, D, onJobCard }) {
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
             {cardHref && (
               <a href={cardHref} style={{ display: 'inline-flex', alignItems: 'center', minHeight: 48, padding: '8px 16px', borderRadius: 4, background: '#065A8C', color: '#FFFFFF', fontWeight: 700, textDecoration: 'none' }}>
-                Open protocol card
+                {line.serviceKey ? 'Open service SOP' : 'Open protocol card'}
               </a>
             )}
             <button type="button" onClick={() => setSheet(line.procedure)} style={{ minHeight: 48, padding: '8px 16px', borderRadius: 4, background: D.heading, color: D.white, border: `1px solid ${D.heading}` }}>Read SOP</button>
