@@ -665,6 +665,7 @@ function sharedSlotFit(placement, overlaps, sharedCtx) {
     maxConsecutiveSharedHours: MAX_CONSECUTIVE_SHARED_HOURS,
     targetHour: Math.floor(hhmmToMin(w.start) / 60),
     allowEqualHourPermutations: true,
+    preserveExistingOrder: true,
     candidateId: candidateStop.id,
   });
   return verdict.fits ? { fits: true, routeOrderIds: buildCoVisitRouteOrderIds(verdict, dayStopList, candidateStop.id) } : null;

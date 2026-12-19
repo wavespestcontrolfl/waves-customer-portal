@@ -157,6 +157,30 @@ function rescheduleRowMatchesSlot(latest, service) {
   return Boolean(curDate && curStart && toDateStr(latest.new_date) === curDate && logStart === curStart);
 }
 
+async function wasAutoPlacementReassigned(db, service, latest) {
+  if (latest.created_at) {
+    const manualAssign = await db('audit_log')
+      .where({
+        resource_type: 'scheduled_service',
+        resource_id: String(service.id),
+        action: 'dispatch.technician_assigned',
+      })
+      .where('created_at', '>', latest.created_at)
+      .first('id');
+    if (manualAssign) return true;
+  }
+  if (String(latest.initiated_by) === 'auto_dispatch' && service.technician_id) {
+    const audit = await db('auto_dispatch_audit_logs')
+      .where({ scheduled_service_id: service.id, action: 'changed' })
+      .orderBy('created_at', 'desc')
+      .first('new_technician_id');
+    if (audit?.new_technician_id && String(audit.new_technician_id) !== String(service.technician_id)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function isDistanceCapAlertOnly(db, service, nowDate = new Date()) {
   try {
     const { etDateString } = require('../../utils/datetime-et');
@@ -165,9 +189,10 @@ async function isDistanceCapAlertOnly(db, service, nowDate = new Date()) {
       .where({ scheduled_service_id: service.id })
       .whereNotNull('new_date')
       .orderBy('created_at', 'desc')
-      .first('initiated_by', 'new_date', 'new_window');
+      .first('initiated_by', 'new_date', 'new_window', 'created_at');
     if (!latest?.initiated_by || !AUTO_PLACED_INITIATORS.has(String(latest.initiated_by))) return true;
-    return !rescheduleRowMatchesSlot(latest, service);
+    if (!rescheduleRowMatchesSlot(latest, service)) return true;
+    return await wasAutoPlacementReassigned(db, service, latest);
   } catch {
     return true;
   }

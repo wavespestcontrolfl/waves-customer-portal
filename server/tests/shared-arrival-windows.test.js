@@ -1098,38 +1098,54 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       expect(filterVerifiedDoubleBookedPairs({ pairs, stops })).toEqual([{ ids: ['pm1', 'pm2'], minutes: 60 }]);
     });
 
-    it('keeps distance-cap violations alertOnly on Night 1 and for office/customer-placed stops, while auto-placed stops after Night 1 remain movable', async () => {
+    it('keeps distance-cap violations alertOnly on Night 1 and for office/customer-placed or reassigned stops, while auto-placed stops after Night 1 remain movable', async () => {
       const { _internals: conflictInternals } = require('../services/auto-dispatch/current-conflict');
       const { mustMove } = require('../services/auto-dispatch/move-rules');
-      const makeMockDb = (row) => () => ({
-        where: () => ({
-          whereNotNull: () => ({
-            orderBy: () => ({
-              first: async () => row,
+      const makeMockDb = (rescheduleRow, { auditRow = null, manualAssignRow = null } = {}) => (table) => {
+        if (table === 'audit_log') {
+          return { where: () => ({ where: () => ({ first: async () => manualAssignRow }) }) };
+        }
+        if (table === 'auto_dispatch_audit_logs') {
+          return { where: () => ({ orderBy: () => ({ first: async () => auditRow }) }) };
+        }
+        return {
+          where: () => ({
+            whereNotNull: () => ({
+              orderBy: () => ({
+                first: async () => rescheduleRow,
+              }),
             }),
           }),
-        }),
-      });
-      const svc = { id: 'svc-1', scheduled_date: '2026-12-22', window_start: '10:00:00' };
-      const matchAuto = { initiated_by: 'auto_dispatch', new_date: '2026-12-22', new_window: '10:00-11:00' };
-      const matchReplan = { initiated_by: 'day_replan', new_date: '2026-12-22', new_window: '10:00:00-11:00:00' };
-      const staleAuto = { initiated_by: 'auto_dispatch', new_date: '2026-12-22', new_window: '09:00-10:00' };
+        };
+      };
+      const svc = { id: 'svc-1', technician_id: 'tech-a', scheduled_date: '2026-12-22', window_start: '10:00:00' };
+      const t1 = new Date('2026-12-20T09:10:00Z');
+      const matchAuto = { initiated_by: 'auto_dispatch', new_date: '2026-12-22', new_window: '10:00-11:00', created_at: t1 };
+      const matchReplan = { initiated_by: 'day_replan', new_date: '2026-12-22', new_window: '10:00:00-11:00:00', created_at: t1 };
+      const staleAuto = { initiated_by: 'auto_dispatch', new_date: '2026-12-22', new_window: '09:00-10:00', created_at: t1 };
       // First night (2026-12-20 ET) is report-only even for auto_dispatch-placed visits
       expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb(matchAuto), svc, new Date('2026-12-20T09:10:00Z'),
+        makeMockDb(matchAuto, { auditRow: { new_technician_id: 'tech-a' } }), svc, new Date('2026-12-20T09:10:00Z'),
       )).toBe(true);
       // After Night 1 (2026-12-21 ET): matching auto_dispatch / day_replan -> NOT alertOnly; stale/admin/null -> alertOnly
       expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb(matchAuto), svc, new Date('2026-12-21T09:10:00Z'),
+        makeMockDb(matchAuto, { auditRow: { new_technician_id: 'tech-a' } }), svc, new Date('2026-12-21T09:10:00Z'),
       )).toBe(false);
       expect(await conflictInternals.isDistanceCapAlertOnly(
         makeMockDb(matchReplan), svc, new Date('2026-12-21T09:10:00Z'),
       )).toBe(false);
+      // Manual technician reassignment invalidates automatic placement provenance (both via audit_log and audit technician mismatch)
+      expect(await conflictInternals.isDistanceCapAlertOnly(
+        makeMockDb(matchAuto, { auditRow: { new_technician_id: 'tech-b' } }), svc, new Date('2026-12-21T09:10:00Z'),
+      )).toBe(true);
+      expect(await conflictInternals.isDistanceCapAlertOnly(
+        makeMockDb(matchReplan, { manualAssignRow: { id: 'audit-1' } }), svc, new Date('2026-12-21T09:10:00Z'),
+      )).toBe(true);
       expect(await conflictInternals.isDistanceCapAlertOnly(
         makeMockDb(staleAuto), svc, new Date('2026-12-21T09:10:00Z'),
       )).toBe(true);
       expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb({ initiated_by: 'admin', new_date: '2026-12-22', new_window: '10:00-11:00' }), svc, new Date('2026-12-21T09:10:00Z'),
+        makeMockDb({ initiated_by: 'admin', new_date: '2026-12-22', new_window: '10:00-11:00', created_at: t1 }), svc, new Date('2026-12-21T09:10:00Z'),
       )).toBe(true);
       expect(await conflictInternals.isDistanceCapAlertOnly(
         makeMockDb(null), svc, new Date('2026-12-21T09:10:00Z'),
@@ -1137,6 +1153,25 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       // move-rules mustMove ignores alertOnly overlaps so customer/office stops are never forced off their hour
       expect(mustMove(svc, { conflict: { kind: 'overlap', date: '2026-12-22', with: ['x'], alertOnly: true } })).toBe(false);
       expect(mustMove(svc, { conflict: { kind: 'overlap', date: '2026-12-22', with: ['x'] } })).toBe(true);
+    });
+
+    it('preserves existing shared-hour stop order when preserveExistingOrder is true', () => {
+      // Existing 09:00 pair ordered [far, near] relative to HQ; swapping would save travel,
+      // but preserveExistingOrder must retain [far, near] while still permitting candidate swaps at 11:00.
+      const far = makeStop('s-far', '09:00', { lat: 27.495, lng: -82.46, est: 25, routeOrder: 1 });
+      const near = makeStop('s-near', '09:00', { lat: 27.495, lng: -82.50, est: 25, routeOrder: 2 });
+      const h11 = makeStop('s-11', '11:00', { lat: 27.495, lng: -82.47, est: 25, routeOrder: 3 });
+      const cand = makeStop('s-cand', '11:00', { lat: 27.495, lng: -82.49, est: 25, routeOrder: null });
+      const verdict = routeFitsSharedHour({
+        stops: [far, near, h11, cand],
+        origin: { lat: 27.495, lng: -82.52 },
+        departureMin: 8 * 60,
+        allowEqualHourPermutations: true,
+        preserveExistingOrder: true,
+        candidateId: cand.id,
+      });
+      expect(verdict.fits).toBe(true);
+      expect(verdict.order.indexOf('s-far')).toBeLessThan(verdict.order.indexOf('s-near'));
     });
 
     it('never clears a 2-hour job overlapping a later-hour stop in current-conflict', async () => {

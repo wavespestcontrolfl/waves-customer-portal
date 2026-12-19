@@ -369,14 +369,21 @@ function arrivalsKeepMargin(sim, seq, marginMin = ARRIVAL_MARGIN_MIN) {
   });
 }
 
+function physicalStopHasId(ps, idKey) {
+  return ps.rows.some((r) => String(r.id) === idKey);
+}
+
 /** Generate up to MAX_SHARED_PERMUTATIONS sequences by swapping pairs of equal-start physical stops. */
-function candidateSequences(physicalStops, allowEqualHourPermutations) {
+function candidateSequences(physicalStops, allowEqualHourPermutations, preserveExistingCandidateId = null) {
   const base = physicalStops.flatMap((ps) => ps.rows);
   if (!allowEqualHourPermutations) return [base];
+  const candKey = preserveExistingCandidateId != null ? String(preserveExistingCandidateId) : null;
   const swapIndexes = [];
   for (let i = 0; i < physicalStops.length - 1; i += 1) {
     if (physicalStops[i].startMin != null && physicalStops[i].startMin === physicalStops[i + 1].startMin) {
-      swapIndexes.push(i);
+      if (candKey == null || physicalStopHasId(physicalStops[i], candKey) || physicalStopHasId(physicalStops[i + 1], candKey)) {
+        swapIndexes.push(i);
+      }
       i += 1;
     }
   }
@@ -471,7 +478,8 @@ function pickBestSharedSequence(physical, sharedHours, cfg) {
   };
   let best = null;
   let lastFail = 'arrival_margin_exceeded';
-  for (const seq of candidateSequences(physical, cfg.allowEqualHourPermutations === true)) {
+  const preserveCandId = cfg.preserveExistingOrder === true ? (cfg.candidateId ?? null) : null;
+  for (const seq of candidateSequences(physical, cfg.allowEqualHourPermutations === true, preserveCandId)) {
     const verdict = evaluateSharedSequence(seq, simOpts);
     if (!verdict.ok) { lastFail = verdict.reason; continue; }
     if (!best || verdict.sim.travelMin < best.sim.travelMin) best = verdict;
