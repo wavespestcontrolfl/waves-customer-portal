@@ -109,6 +109,7 @@ describe('admin communications voice route', () => {
     process.env.ADAM_PHONE = '+19415993489';
     mockCallCreate.mockRejectedValue(new Error('Twilio voice unavailable'));
     db.mockImplementation((table) => {
+      if (table === 'technicians') return query({ result: null });
       if (table === 'customers') return query({ result: [] });
       if (table === 'call_log') return query({ returning: [{ id: 'call-log-1' }] });
       throw new Error(`Unexpected table ${table}`);
@@ -202,6 +203,7 @@ describe('admin communications voice route', () => {
 
     async function callFor(customerRow) {
       db.mockImplementation((table) => {
+        if (table === 'technicians') return query({ result: null });
         if (table === 'customers') return query({ result: customerRow ? [customerRow] : [] });
         if (table === 'call_log') return query({ returning: [{ id: 'call-log-1' }] });
         throw new Error(`Unexpected table ${table}`);
@@ -241,6 +243,7 @@ describe('admin communications voice route', () => {
     test('gate on: a service-contact number sent with customerIdHint calls from that customer\'s home line', async () => {
       homeLineLive.mockReturnValue(true);
       db.mockImplementation((table) => {
+        if (table === 'technicians') return query({ result: null });
         if (table === 'customers') return query({ result: { ...parrishCustomer, phone: '+15550000001', service_contact_phone: '+15551234567' } });
         if (table === 'call_log') return query({ returning: [{ id: 'call-log-1' }] });
         throw new Error(`Unexpected table ${table}`);
@@ -259,6 +262,7 @@ describe('admin communications voice route', () => {
 
     test('customerId with a number the customer is not known by is refused', async () => {
       db.mockImplementation((table) => {
+        if (table === 'technicians') return query({ result: null });
         if (table === 'customers') return query({ result: { ...parrishCustomer, phone: '+15550000001' } });
         throw new Error(`Unexpected table ${table}`);
       });
@@ -317,6 +321,7 @@ describe('admin communications voice route', () => {
     test('customerIdHint (Leads): linked when the number is that customer\'s', async () => {
       homeLineLive.mockReturnValue(true);
       db.mockImplementation((table) => {
+        if (table === 'technicians') return query({ result: null });
         if (table === 'customers') return query({ result: { ...parrishCustomer, phone: '+15550000001', secondary_phone: '+15551234567' } });
         if (table === 'call_log') return query({ returning: [{ id: 'call-log-1' }] });
         throw new Error(`Unexpected table ${table}`);
@@ -337,6 +342,7 @@ describe('admin communications voice route', () => {
       homeLineLive.mockReturnValue(true);
       let customerReads = 0;
       db.mockImplementation((table) => {
+        if (table === 'technicians') return query({ result: null });
         // 1st read: the hinted customer (other number); 2nd: the phone-only lookup (none).
         if (table === 'customers') return query({ result: customerReads++ === 0 ? { ...parrishCustomer, phone: '+15550000001' } : [] });
         if (table === 'call_log') return query({ returning: [{ id: 'call-log-1' }] });
