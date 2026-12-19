@@ -474,6 +474,7 @@ router.post('/', async (req, res) => {
         payload: stringifyBounciePayload(payload),
         dedupe_key: dedupeKey,
         processed: false,
+        webhook_verified: Boolean(verify.verifiedEnforced),
       })
       .onConflict('dedupe_key')
       .ignore()

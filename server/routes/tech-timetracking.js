@@ -1,11 +1,15 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
+const logger = require('../services/logger');
 const timeTracking = require('../services/time-tracking');
 const timesheetApproval = require('../services/timesheet-approval');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { etDateString, addETDays, parseETDateTime, etWeekStart } = require('../utils/datetime-et');
 const { STAFF_WORK_DATE_SQL, staffWorkDate } = require('../utils/staff-time-work-date');
+const crypto = require('node:crypto');
+const { recordAuditEvent } = require('../services/audit-log');
+const { raiseAdminAlert, breaksAlertRules } = require('../services/admin-alert-compose');
 const { validDateOnly } = require('../utils/date-only');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -509,6 +513,131 @@ router.post('/sign-week', async (req, res, next) => {
     res.json({ success: true, ...payload });
   } catch (err) {
     if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
+const SUBMISSION_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+function formatShortWorkDate(workDate) {
+  return SHORT_DATE_FMT.format(new Date(`${workDate}T12:00:00Z`));
+}
+
+function buildMissedTimeAlertWhy({ minutes, note, shortDate }) {
+  const prefix = minutes ? `+${minutes} min: ` : '';
+  const cleaned = `${prefix}${note}`.replace(/[\r\n]+/g, ' ').replace(/!/g, '').replace(/[.!?]+(?=\s+\S)/g, ';').trim();
+  const candidate = cleaned.length > 106 ? `${cleaned.slice(0, 103).trimEnd()}...` : cleaned;
+  if (candidate && !breaksAlertRules(candidate)) return candidate;
+  const minText = minutes ? `${minutes} extra min ` : 'Extra time ';
+  return `${minText}reported for ${shortDate}; open Entries to review.`;
+}
+
+function parseOptionalMissedMinutes(rawMinutes) {
+  if (rawMinutes === undefined || rawMinutes === null || rawMinutes === '') return { minutes: null };
+  const minutes = Number(rawMinutes);
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 480) {
+    return { error: 'minutes must be a whole number between 1 and 480' };
+  }
+  return { minutes };
+}
+
+function parseMissedTimeReportBody(body) {
+  const note = String(body?.note || '').trim();
+  if (note.length < 3 || note.length > 300) {
+    return { error: 'Enter a short note (3 to 300 characters) describing the extra time worked.' };
+  }
+  const workDate = body?.workDate ? String(body.workDate).trim() : staffWorkDate(new Date());
+  if (!validDateOnly(workDate)) return { error: 'workDate must be a valid YYYY-MM-DD date' };
+  const submissionId = body?.submissionId != null ? String(body.submissionId).trim() : '';
+  if (submissionId && !SUBMISSION_ID_RE.test(submissionId)) {
+    return { error: 'submissionId must be 8 to 64 letters, numbers, dashes, or underscores' };
+  }
+  const parsedMin = parseOptionalMissedMinutes(body?.minutes);
+  if (parsedMin.error) return { error: parsedMin.error };
+  return { note, workDate, minutes: parsedMin.minutes, submissionId: submissionId || null };
+}
+
+function missedTimeDedupeKey(technicianId, { workDate, minutes, note, submissionId }) {
+  if (submissionId) return `missed-time:${technicianId}:${submissionId}`;
+  const digest = crypto.createHash('sha256').update(`${workDate}|${minutes ?? ''}|${note.toLowerCase()}`).digest('hex').slice(0, 16);
+  return `missed-time:${technicianId}:${workDate}:${digest}`;
+}
+
+function existingMissedTimeMatches(meta, { workDate, minutes, note }) {
+  const parsed = typeof meta === 'string' ? JSON.parse(meta) : (meta || {});
+  return parsed.work_date === workDate
+    && (parsed.minutes ?? null) === (minutes ?? null)
+    && parsed.note === note;
+}
+
+// ---------------------------------------------------------------------------
+// POST /report-missed-time — logged in-app request when a technician worked
+// past an automatic clock-out (fueling, supplies, notes). Deduplicates retries
+// (409 on conflicting payload reuse) and writes audit + admin bell atomically.
+// ---------------------------------------------------------------------------
+router.post('/report-missed-time', async (req, res, next) => {
+  try {
+    const parsed = parseMissedTimeReportBody(req.body);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const { note, workDate, minutes } = parsed;
+
+    const tech = await db('technicians').where({ id: req.technicianId }).first('id', 'name');
+    const first = String(tech?.name || 'Technician').trim().split(/\s+/)[0].slice(0, 20) || 'Technician';
+    const shortDate = formatShortWorkDate(workDate);
+    const dedupeKey = missedTimeDedupeKey(req.technicianId, parsed);
+    const why = buildMissedTimeAlertWhy({ minutes, note, shortDate });
+    const detail = `${first} (${shortDate}${minutes ? `, +${minutes} min` : ''}): ${note}`;
+    const recordedAt = new Date();
+
+    const outcome = await db.transaction(async (trx) => {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [dedupeKey]);
+      const existing = await trx('audit_log')
+        .where({ action: 'payroll.missed_time_reported', resource_type: 'technicians', resource_id: req.technicianId })
+        .whereRaw("metadata->>'dedupe_key' = ?", [dedupeKey])
+        .first('id', 'metadata');
+      if (existing) {
+        return existingMissedTimeMatches(existing.metadata, parsed) ? 'deduped' : 'conflict';
+      }
+
+      await recordAuditEvent({
+        trx,
+        critical: true,
+        actor_type: req.techRole === 'admin' ? 'admin' : 'technician',
+        actor_id: req.technicianId,
+        action: 'payroll.missed_time_reported',
+        resource_type: 'technicians',
+        resource_id: req.technicianId,
+        metadata: { work_date: workDate, minutes, note, dedupe_key: dedupeKey },
+      });
+      const alert = await raiseAdminAlert('payroll', {
+        area: 'Billing',
+        action: `review ${first}'s missed time (${shortDate})`,
+        why,
+        severity: 'needs-you',
+        link: '/admin/timetracking?tab=entries',
+        subject: { type: 'check', id: dedupeKey },
+        doneWhen: 'missed_time_reviewed',
+        who: 'person',
+      }, { trx, dedupeKey, bellDefault: true, detail, metadata: { technicianId: req.technicianId, workDate, minutes, note } });
+      if (!alert || !alert.id) {
+        const failErr = new Error('Office alert could not be recorded.');
+        failErr.statusCode = 503;
+        throw failErr;
+      }
+      return 'created';
+    });
+
+    if (outcome === 'conflict') {
+      return res.status(409).json({ error: 'That submission was already recorded with different details. Please resend as a new report.' });
+    }
+    const deduped = outcome === 'deduped';
+    return res.status(deduped ? 200 : 201).json({ ok: true, deduped, workDate, minutes, recordedAt: recordedAt.toISOString() });
+  } catch (err) {
+    if (err.statusCode === 503) {
+      logger.error('[tech-timetracking] missed-time alert did not persist');
+      return res.status(503).json({ error: 'Could not notify the office right now. Please try again or contact admin.' });
+    }
     next(err);
   }
 });
