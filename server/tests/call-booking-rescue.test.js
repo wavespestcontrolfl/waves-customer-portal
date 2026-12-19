@@ -43,12 +43,12 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
   test('fires 3 minutes after call end, persists confirmed_minutes, and skips calls under 3m or already alerted', async () => {
     const raised = [];
     const deps = {
-      wd: { liveDecision: () => null },
+      wd: { liveDecision: () => null, classifyOpenBookingMiss: () => ({ verdict: 'still_missed', closes: [] }) },
       callHoldReason: () => 'the address is not confirmed',
       heldWaitStart: (c) => new Date(c.ended_at),
       extractConfirmedSlot: () => ({ dateET: '2026-12-20', minutes: 17 * 60, service: 'Waves Assessment', name: 'Alex Sample' }),
       clearingRow: () => false,
-      alreadyAlerted: jest.fn(async (key) => key === `${RESCUE_BOOKING_PREFIX}call-already`),
+      alreadyAlerted: jest.fn(async (key) => key === `${RESCUE_BOOKING_PREFIX}call-already` || key === 'agreed-one-time-job:call-onetime'),
       spokenSlot,
       raiseAdminAlert: jest.fn(async (_cat, spec, opts) => {
         raised.push({ spec, opts });
@@ -57,9 +57,11 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
     };
 
     const calls = [
-      { id: 'call-fresh', created_at: '2026-12-18T16:06:00Z', ended_at: '2026-12-18T16:08:00Z', ai_extraction_enriched: {} },
-      { id: 'call-due', created_at: '2026-12-18T16:04:00Z', ended_at: '2026-12-18T16:06:00Z', ai_extraction_enriched: {} },
-      { id: 'call-already', created_at: '2026-12-18T16:03:00Z', ended_at: '2026-12-18T16:05:00Z', ai_extraction_enriched: {} },
+      { id: 'call-fresh', processing_status: 'processed', created_at: '2026-12-18T16:06:00Z', ended_at: '2026-12-18T16:08:00Z', ai_extraction_enriched: {} },
+      { id: 'call-due', processing_status: 'processed', created_at: '2026-12-18T16:04:00Z', ended_at: '2026-12-18T16:06:00Z', ai_extraction_enriched: {} },
+      { id: 'call-already', processing_status: 'processed', created_at: '2026-12-18T16:03:00Z', ended_at: '2026-12-18T16:05:00Z', ai_extraction_enriched: {} },
+      { id: 'call-onetime', processing_status: 'processed', created_at: '2026-12-18T16:03:00Z', ended_at: '2026-12-18T16:05:00Z', ai_extraction_enriched: {} },
+      { id: 'call-vm', processing_status: 'voicemail', answered_by: 'voicemail', created_at: '2026-12-18T16:03:00Z', ended_at: '2026-12-18T16:05:00Z', ai_extraction_enriched: { meta: { is_voicemail: true } } },
     ];
 
     const count = await runHeldBookingRescuePass({ calls, bookedRows: [], namesakes: new Map(), now: NOW, budget: 6, deps });
@@ -141,20 +143,21 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
       };
       const callRow = { id: 'call-1', customer_id: 'cust-1', metadata: {}, ai_extraction_enriched: null };
 
-      // Unrelated same-day visit (rowClearsSlot = false) must NOT close the rescue alert
+      // Unrelated same-day visit (classifyOpenBookingMiss still_missed) must NOT close the rescue alert
       const wdUnmatched = {
         extractConfirmedSlot: () => null,
         loadNamesakeAccounts: async () => ({ namesakes: new Map() }),
         loadBookingRows: async () => [{ id: 'v-unrelated', customer_id: 'cust-1', scheduled_date: '2026-12-20', window_start: '08:00:00' }],
-        rowCarriesCall: () => false,
-        rowClearsSlot: () => false,
-        namesakeRowClearsSlot: () => false,
+        classifyOpenBookingMiss: () => ({ verdict: 'still_missed', closes: [] }),
       };
       expect(await closeResolvedCallBookingRescues({ db: makeDb([openRow], [callRow]), now: NOW, wd: wdUnmatched })).toBe(0);
       expect(updates).toHaveLength(0);
 
-      // Matching booked slot closes cleanly without touching nonexistent notifications.updated_at
-      const wdMatched = { ...wdUnmatched, rowClearsSlot: () => true };
+      // Matching booked slot (or booked_other_day/done_other_day) closes cleanly without writing updated_at
+      const wdMatched = {
+        ...wdUnmatched,
+        classifyOpenBookingMiss: () => ({ verdict: 'booked', closes: [{ ids: ['n-1'], resolution: 'Appointment booked on schedule' }] }),
+      };
       expect(await closeResolvedCallBookingRescues({ db: makeDb([openRow], [callRow]), now: NOW, wd: wdMatched })).toBe(1);
       expect(updates).toHaveLength(1);
       expect(updates[0].payload).not.toHaveProperty('updated_at');

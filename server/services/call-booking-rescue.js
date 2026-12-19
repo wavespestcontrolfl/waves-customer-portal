@@ -24,6 +24,9 @@ const { etDateString, parseETDateTime, formatETTime } = require('../utils/dateti
 const { callEndedAt } = require('../utils/call-timeline');
 const { runExclusive } = require('../utils/cron-lock');
 
+const { isRealConversation } = require('./call-held-visits');
+const { AGREED_ONE_TIME_JOB_ALERT_PREFIX } = require('./call-one-time-job');
+
 const OFFICE_RESCUE_GRACE_MINUTES = 3;
 const RESCUE_LOOKBACK_HOURS = 48;
 const RESCUE_BOOKING_PREFIX = 'call-booking-rescue:';
@@ -160,20 +163,21 @@ async function loadBookingCloseEvidence(db, bookingRows, wd) {
   return { callMap, bookedRows, namesakes };
 }
 
-function resolveBookingRow(row, { callMap, bookedRows, namesakes }, todayET, wd) {
+function resolveBookingRow(row, { callMap, bookedRows, namesakes }, now, wd) {
   const call = callMap.get(String(row.call_log_id));
   const meta = parseJson(call && call.metadata);
   if (meta && meta.held_visit_dismissed) return 'Dismissed on Dispatch: not booking';
   const slot = call ? slotFromNotificationRow(row, call, wd) : null;
   if (call && slot) {
-    const sameName = namesakes.get(call.id);
-    const cleared = bookedRows.some((b) => (
-      wd.rowCarriesCall(b, call)
-      || (Boolean(call.customer_id) && b.customer_id === call.customer_id && wd.rowClearsSlot(b, call, slot))
-      || (Boolean(sameName) && sameName.has(b.customer_id) && wd.namesakeRowClearsSlot(b, call, slot))
-    ));
-    if (cleared) return 'Appointment booked on schedule';
+    const cls = wd.classifyOpenBookingMiss(call, slot, bookedRows, [{ id: row.id, created_at: row.created_at || now }], {
+      now,
+      namesakes: namesakes.get(call.id),
+    });
+    if (cls.verdict !== 'still_missed') {
+      return (cls.closes[0] && cls.closes[0].resolution) || 'Appointment booked or closed';
+    }
   }
+  const todayET = etDateString(now);
   if (row.confirmed_date_et && row.confirmed_date_et < todayET) return 'Agreed day has passed';
   return null;
 }
@@ -181,10 +185,10 @@ function resolveBookingRow(row, { callMap, bookedRows, namesakes }, todayET, wd)
 async function closeDraftRescueRows(db, draftRows) {
   let closed = 0;
   for (const row of draftRows) {
-    const est = row.estimate_id ? await db('estimates').where({ id: row.estimate_id }).first('status') : null;
+    const est = row.estimate_id ? await db('estimates').where({ id: row.estimate_id }).first('status', 'archived_at') : null;
     const status = String((est && est.status) || '').toLowerCase();
-    if (est && OPEN_DRAFT_STATUSES.includes(status)) continue;
-    if (Number(await closeNotificationRow(db, row.id, 'Draft estimate was sent, accepted, or closed')) > 0) closed += 1;
+    if (est && !est.archived_at && OPEN_DRAFT_STATUSES.includes(status)) continue;
+    if (Number(await closeNotificationRow(db, row.id, 'Draft estimate was sent, retired, or closed')) > 0) closed += 1;
   }
   return closed;
 }
@@ -199,6 +203,7 @@ async function closeResolvedCallBookingRescues({ db = defaultDb, now = new Date(
       .orWhereRaw("metadata->>'dedupeKey' LIKE ?", [`${RESCUE_DRAFT_PREFIX}%`]))
     .select(
       'id',
+      'created_at',
       db.raw("metadata->>'dedupeKey' AS dedupe_key"),
       db.raw("metadata->>'call_log_id' AS call_log_id"),
       db.raw("metadata->>'estimate_id' AS estimate_id"),
@@ -213,9 +218,8 @@ async function closeResolvedCallBookingRescues({ db = defaultDb, now = new Date(
   let closed = await closeDraftRescueRows(db, draftRows);
   if (!bookingRows.length) return closed;
   const bookingEvidence = await loadBookingCloseEvidence(db, bookingRows, watchdog);
-  const todayET = etDateString(now);
   for (const row of bookingRows) {
-    const resolution = resolveBookingRow(row, bookingEvidence, todayET, watchdog);
+    const resolution = resolveBookingRow(row, bookingEvidence, now, watchdog);
     if (resolution && Number(await closeNotificationRow(db, row.id, resolution)) > 0) closed += 1;
   }
   return closed;
@@ -240,10 +244,12 @@ function selectDueHeldRescueCandidates(calls, now, deps) {
   const due = [];
   for (const call of calls) {
     if (parseJson(call && call.metadata)?.voice_relay_sandbox === true) continue;
+    if (call.processing_status && call.processing_status !== 'processed') continue;
     const holdReason = deps.callHoldReason(call);
+    if (!holdReason) continue;
     const extraction = parseJson(call.ai_extraction_enriched);
+    if (!extraction || !isRealConversation(call, extraction)) continue;
     const commercial = isCommercialHeld(call, extraction, deps.wd);
-    if (!holdReason && !commercial) continue;
     const createdAt = call.created_at ? new Date(call.created_at) : null;
     if (!createdAt || deps.heldWaitStart(call, createdAt) > cutoff) continue;
     const slot = deps.extractConfirmedSlot(extraction);
@@ -266,11 +272,17 @@ async function loadHeldRescueEvidence(due, bookedRows, namesakes, deps) {
   return { bookedRows: effectiveBookedRows || [], namesakes: safeNamesakes };
 }
 
-async function shouldSkipHeldRescue(call, slot, bookedRows, sameName, dedupeKey, deps) {
-  if (deps.clearingRow(call, slot, bookedRows, sameName)) return true;
+async function shouldSkipHeldRescue(call, slot, bookedRows, sameName, dedupeKey, now, deps) {
+  if (deps.wd && typeof deps.wd.classifyOpenBookingMiss === 'function') {
+    const cls = deps.wd.classifyOpenBookingMiss(call, slot, bookedRows, [], { now, namesakes: sameName });
+    if (cls.verdict !== 'still_missed') return true;
+  } else if (deps.clearingRow(call, slot, bookedRows, sameName)) {
+    return true;
+  }
   if (typeof deps.isCallHumanClosed === 'function' && await deps.isCallHumanClosed(call.id)) return true;
   if (await deps.alreadyAlerted(dedupeKey)) return true;
-  return Boolean(await deps.alreadyAlerted(`call-booking-miss:${call.id}`));
+  if (await deps.alreadyAlerted(`call-booking-miss:${call.id}`)) return true;
+  return Boolean(await deps.alreadyAlerted(`${AGREED_ONE_TIME_JOB_ALERT_PREFIX}${call.id}`));
 }
 
 async function runHeldBookingRescuePass({ calls, bookedRows = null, namesakes = null, now, budget, deps }) {
@@ -281,7 +293,7 @@ async function runHeldBookingRescuePass({ calls, bookedRows = null, namesakes = 
   for (const { call, slot, holdReason, commercial } of due) {
     if (alerted >= budget) break;
     const dedupeKey = `${RESCUE_BOOKING_PREFIX}${call.id}`;
-    if (await shouldSkipHeldRescue(call, slot, loaded.bookedRows, loaded.namesakes.get(call.id), dedupeKey, deps)) continue;
+    if (await shouldSkipHeldRescue(call, slot, loaded.bookedRows, loaded.namesakes.get(call.id), dedupeKey, now, deps)) continue;
     const spec = buildHeldRescueSpec(call, slot, { commercial, holdReason, spokenSlot: deps.spokenSlot });
     alerted += await raiseRescueAlert({
       spec,
@@ -348,6 +360,7 @@ async function runThirdPartyDraftRescuePass({ db = defaultDb, now = new Date(), 
         call_log_id: row.id,
         customer_id: row.customer_id || null,
         estimate_id: row.estimate_id,
+        estimateId: row.estimate_id,
         rescue_tier: 'office_3m',
       },
       raiseAlert: deps.raiseAdminAlert,
@@ -385,50 +398,56 @@ function defaultSpokenSlot(dateET, minutes) {
 
 async function runCallBookingRescueWatchdog({ db = defaultDb, now = new Date() } = {}) {
   return runExclusive('call-booking-rescue-watchdog', async () => {
-    const wd = require('./call-booking-miss-watchdog');
-    const windowStart = new Date(now.getTime() - RESCUE_LOOKBACK_HOURS * 3600 * 1000);
-    const scanned = await db('call_log')
-      .modify((q) => whereNotSandboxCall(q))
-      .where('created_at', '>=', windowStart)
-      .where({ v2_extraction_status: 'valid' })
-      .whereRaw("processing_status IS NOT NULL AND processing_status <> 'processing'")
-      .whereNotNull('ai_extraction_enriched')
-      .select(
-        'id', 'twilio_call_sid', 'recording_sid', 'customer_id', 'direction', 'created_at',
-        'from_phone', 'to_phone', 'ai_extraction_enriched', 'processing_status',
-        'processing_started_at', db.raw(wd.LIVE_DECISION_SELECT), 'metadata',
-        'duration_seconds', 'recording_duration_seconds', 'bridged_at',
-        db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"),
+    try {
+      const wd = require('./call-booking-miss-watchdog');
+      const windowStart = new Date(now.getTime() - RESCUE_LOOKBACK_HOURS * 3600 * 1000);
+      const scanned = await db('call_log')
+        .modify((q) => whereNotSandboxCall(q))
+        .where('created_at', '>=', windowStart)
+        .where({ v2_extraction_status: 'valid', processing_status: 'processed' })
+        .whereNotNull('ai_extraction_enriched')
+        .select(
+          'id', 'twilio_call_sid', 'recording_sid', 'customer_id', 'direction', 'answered_by', 'created_at',
+          'from_phone', 'to_phone', 'ai_extraction_enriched', 'processing_status',
+          'processing_started_at', db.raw(wd.LIVE_DECISION_SELECT), 'metadata',
+          'duration_seconds', 'recording_duration_seconds', 'bridged_at',
+          db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"),
+        );
+      const calls = (scanned || []).filter((c) => !c.held_visit_dismissed_at);
+      const alreadyAlerted = async (dedupeKey) => Boolean(
+        await db('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey]).first('id'),
       );
-    const calls = (scanned || []).filter((c) => !c.held_visit_dismissed_at);
-    const alreadyAlerted = async (dedupeKey) => Boolean(
-      await db('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey]).first('id'),
-    );
-    const clearingRow = (call, slot, bookedRows, sameName) => (bookedRows || []).some((row) => (
-      wd.rowCarriesCall(row, call)
-      || (Boolean(call.customer_id) && row.customer_id === call.customer_id && wd.rowClearsSlot(row, call, slot))
-      || (Boolean(sameName) && sameName.has(row.customer_id) && wd.namesakeRowClearsSlot(row, call, slot))
-    ));
-    return runCallBookingRescuePass({
-      db,
-      calls,
-      now,
-      deps: {
-        wd,
-        callHoldReason: (call) => wd.decisionHoldReason(wd.liveDecision(call)),
-        heldWaitStart: rescueWaitStart,
-        extractConfirmedSlot: wd.extractConfirmedSlot,
-        clearingRow,
-        loadNamesakeAccounts: wd.loadNamesakeAccounts,
-        loadBookingRows: wd.loadBookingRows,
-        alreadyAlerted,
-        spokenSlot: defaultSpokenSlot,
-        raiseAdminAlert,
-        isCallHumanClosed: async (callId) => wd.officeClosedCall(
-          await db('triage_items').where({ call_log_id: callId }).select('id', 'reason_code', 'created_at', 'status', 'resolution_source', 'resolution_rule'),
-        ),
-      },
-    });
+      const clearingRow = (call, slot, bookedRows, sameName) => (bookedRows || []).some((row) => (
+        wd.rowCarriesCall(row, call)
+        || (Boolean(call.customer_id) && row.customer_id === call.customer_id && wd.rowClearsSlot(row, call, slot))
+        || (Boolean(sameName) && sameName.has(row.customer_id) && wd.namesakeRowClearsSlot(row, call, slot))
+      ));
+      return await runCallBookingRescuePass({
+        db,
+        calls,
+        now,
+        deps: {
+          wd,
+          callHoldReason: (call) => wd.decisionHoldReason(wd.liveDecision(call)),
+          heldWaitStart: rescueWaitStart,
+          extractConfirmedSlot: wd.extractConfirmedSlot,
+          clearingRow,
+          loadNamesakeAccounts: wd.loadNamesakeAccounts,
+          loadBookingRows: wd.loadBookingRows,
+          alreadyAlerted,
+          spokenSlot: defaultSpokenSlot,
+          raiseAdminAlert,
+          isCallHumanClosed: async (callId) => wd.officeClosedCall(
+            await db('triage_items').where({ call_log_id: callId }).select('id', 'reason_code', 'created_at', 'status', 'resolution_source', 'resolution_rule'),
+          ),
+        },
+      });
+    } catch (err) {
+      // Never leak bound customer names from Knex errors into job-health or logs.
+      const safeErr = new Error(`call-booking-rescue failed (${err?.code || err?.name || 'error'})`);
+      safeErr.code = err?.code || 'RESCUE_ERROR';
+      throw safeErr;
+    }
   });
 }
 

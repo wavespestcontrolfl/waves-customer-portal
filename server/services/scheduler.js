@@ -1608,7 +1608,7 @@ function initScheduledJobs() {
         logger.info(`[call-booking-rescue] alerted=${result.alerted} closed=${result.closed}`);
       }
     } catch (err) {
-      logger.error(`[call-booking-rescue] tick failed: ${err.message}`);
+      logger.error(`[call-booking-rescue] tick failed (${err?.code || err?.name || 'error'})`);
     }
   }, { timezone: 'America/New_York' });
 
