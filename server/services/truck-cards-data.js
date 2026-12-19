@@ -113,12 +113,29 @@ function buildLawnCalendar() {
   }));
 }
 
+const TANK_TABLE_RE = /(\d+(?:\.\d+)?)\s*gal(?:lon)?s?\s*(?:tank|rig|sprayer|mix)?[^:.;]*:\s*(\d+(?:\.\d+)?)\s*(fl\s*oz|oz|g|ml|lb|lbs)\b/ig;
+
+function tankTableOverride(text, targetGal) {
+  const str = String(text || '');
+  TANK_TABLE_RE.lastIndex = 0;
+  let m;
+  while ((m = TANK_TABLE_RE.exec(str)) !== null) {
+    if (Math.abs(Number(m[1]) - targetGal) < 1e-6 && Number(m[2]) > 0) {
+      return { amount: Number(m[2]), unit: m[3].replace(/\s+/g, ' ').toLowerCase() };
+    }
+  }
+  return null;
+}
+
 function formatProgramMixItem(item, label) {
   const name = String(item.product || '').trim();
   const pg = item.perGallon;
   const allowMl = INJECTION_RE.test(name);
   const where = item.where || '';
-  const gal100 = pg && !/inside/i.test(where) ? formatMeasure(Number(pg.amount) * 100, pg.unit, { allowMl }) : 'Inside / spot';
+  const ov4 = tankTableOverride(item.sprayVolume, 4);
+  const ov100 = tankTableOverride(item.sprayVolume, 100);
+  const gal4 = ov4 ? formatMeasure(ov4.amount, ov4.unit, { allowMl }) : (pg ? formatMeasure(Number(pg.amount) * 4, pg.unit, { allowMl }) : '—');
+  const gal100 = /inside/i.test(where) ? 'Inside / spot' : (ov100 ? formatMeasure(ov100.amount, ov100.unit, { allowMl }) : (pg ? formatMeasure(Number(pg.amount) * 100, pg.unit, { allowMl }) : '—'));
   return {
     program: label,
     product: name,
@@ -126,7 +143,7 @@ function formatProgramMixItem(item, label) {
     epa: item.epa || null,
     where,
     perGal: pg ? formatMeasure(pg.amount, pg.unit, { allowMl }) : (item.dose || '—'),
-    gal4: pg ? formatMeasure(Number(pg.amount) * 4, pg.unit, { allowMl }) : '—',
+    gal4,
     gal100,
     sprayVolume: item.sprayVolume || '',
     limit: item.limit || '',
@@ -155,10 +172,14 @@ function extractProgramMixRows(programKey, label) {
 function buildTreeShrubGuide() {
   const products = Object.values(tsFieldGuide?.products || {}).map((p) => {
     const limitsList = Array.isArray(p.limits) ? p.limits.filter(Boolean) : [];
+    const rates = Array.isArray(p.rates) ? p.rates : [];
+    const mixRates = Array.isArray(p.mixRates) ? p.mixRates : [];
     return {
       name: p.name,
       kind: p.kind,
-      summary: p.summary,
+      summary: p.summary || rates[0]?.[0] || mixRates[0]?.dose || '',
+      rates,
+      mixRates,
       targets: p.targets,
       apply: p.apply,
       limitsList,

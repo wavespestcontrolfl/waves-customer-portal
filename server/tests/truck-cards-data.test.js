@@ -66,6 +66,14 @@ describe('truck-cards-data service', () => {
     expect(taurus.sprayVolume).toMatch(/160 linear ft/i);
     expect(taurus.limit).toMatch(/year/i);
 
+    const termite = extractProgramMixRows('termite', 'Termite');
+    const termidor = termite.find((r) => /Termidor/i.test(r.product));
+    expect(termidor.gal100).toBe('78 fl oz');
+
+    const mainspring = guide.products.find((p) => /Mainspring/i.test(p.name));
+    expect(mainspring.rates.length).toBeGreaterThan(0);
+    expect(mainspring.summary).toBeTruthy();
+
     const origGate = process.env.GATE_LAWN_V13;
     process.env.GATE_LAWN_V13 = 'false';
     try {
