@@ -94,5 +94,9 @@ describe('product-use-rates and All-Inventory Mix Calculator', () => {
     // Explicitly requested unknown siteKey must be rejected rather than silently substituting defaultSite
     const badSite = calculateProductMix({ product: zylam, siteKey: 'shrub_typo', shrubHeightFt: 8 });
     expect(badSite.error).toMatch(/Unknown use site "shrub_typo"/i);
+
+    // Custom rate below site.rateMin emits a below-minimum warning
+    const lowRate = calculateProductMix({ product: zylam, customRate: 0.1, shrubHeightFt: 8 });
+    expect(lowRate.warnings.some((w) => /below the site label minimum/i.test(w))).toBe(true);
   });
 });

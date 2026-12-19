@@ -127,6 +127,21 @@ function resolveProductUseSites(product, { serviceLine = null } = {}) {
   return { sites: annotated, defaultSite, rateNote };
 }
 
+function rateBoundsWarnings(site, rate) {
+  const numRate = Number(rate);
+  if (!Number.isFinite(numRate)) return [];
+  const out = [];
+  const minRate = Number(site.rateMin) || 0;
+  if (minRate > 0 && numRate < minRate - 1e-6) {
+    out.push(`Entered rate (${rate} ${site.unit}) is below the site label minimum (${minRate} ${site.unit}).`);
+  }
+  const maxRate = Number(site.rateMax) || 0;
+  if (maxRate > 0 && numRate > maxRate + 1e-6) {
+    out.push(`Entered rate (${rate} ${site.unit}) exceeds the site label maximum (${maxRate} ${site.unit}).`);
+  }
+  return out;
+}
+
 function siteContextWarnings(site, { serviceLine, carrierGalPer1000, rate }) {
   if (!site) return [];
   const out = [];
@@ -138,11 +153,7 @@ function siteContextWarnings(site, { serviceLine, carrierGalPer1000, rate }) {
   if (minCarrier > 0 && Number(carrierGalPer1000) > 0 && Number(carrierGalPer1000) < minCarrier) {
     out.push(`Label requires at least ${minCarrier} gal/1,000 sq ft for ${site.siteLabel}.`);
   }
-  const maxRate = Number(site.rateMax) || 0;
-  if (maxRate > 0 && Number(rate) > maxRate + 1e-6) {
-    out.push(`Entered rate (${rate} ${site.unit}) exceeds the site label maximum (${maxRate} ${site.unit}).`);
-  }
-  return out;
+  return [...out, ...rateBoundsWarnings(site, rate)];
 }
 
 function collectWarnings(product, site, ctx) {
