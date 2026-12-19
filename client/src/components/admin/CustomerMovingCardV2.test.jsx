@@ -23,6 +23,7 @@ vi.mock('../../lib/adminFetch', () => ({
 }));
 
 import { adminFetch } from '../../lib/adminFetch';
+import { UiSurface } from '../ui';
 import CustomerMovingCardV2, { applyPreviewLines, movePauseText, moveStatusText, textHref } from './CustomerMovingCardV2';
 
 const CUSTOMER = '3f2b8c4e-9d1a-4f6b-8e2c-5a7d9b1c3e5f';
@@ -320,5 +321,29 @@ describe('CustomerMovingCardV2', () => {
     // A refusal with no steps shows no list.
     expect(screen.queryByTestId('apply-move-action-steps')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Apply move' })).toBeNull();
+  });
+
+  it('action links match sibling Button density inside UiSurface and drop browser underlines', async () => {
+    const submitted = { status: 'submitted', typed_address: '12 Example Way', move_out_date: '2026-11-15', submitted_at: '2026-11-03T15:00:00Z' };
+    state.list = {
+      estimateEnabled: true,
+      text: { phone: '+19415550100', hasTexts: true },
+      moves: [
+        { ...submitted, id: 'move-start', new_home: { action: 'start', estimateId: null, reason: null } },
+        { ...submitted, id: 'move-open', new_home: { action: 'open', estimateId: 'est-9', reason: null } },
+      ],
+    };
+    render(
+      <UiSurface density="comfortable">
+        <CustomerMovingCardV2 customerId={CUSTOMER} />
+      </UiSurface>,
+    );
+    const textLink = await screen.findByRole('link', { name: 'Text moving link' });
+    const startLink = screen.getByRole('link', { name: 'Estimate for new home' });
+    const openLink = screen.getByRole('link', { name: 'Open new-home estimate' });
+    for (const link of [textLink, startLink, openLink]) {
+      expect(link).toHaveClass('ui-action', 'ui-control-comfortable', 'no-underline');
+      expect(link).not.toHaveClass('uppercase');
+    }
   });
 });
