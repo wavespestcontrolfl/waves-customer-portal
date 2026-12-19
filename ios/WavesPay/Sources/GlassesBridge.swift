@@ -132,6 +132,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     private enum CapturePhase { case idle, preparingPhoto, capturingPhoto, preparingClip, recordingClip }
     private var capturePhase: CapturePhase = .idle
+    private var captureToken = 0
+    private var isSessionAuthorized = false
 
     private(set) var isSDKConfigured = false
     private(set) var isConnected = false
@@ -327,6 +329,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     func resumePassiveListenersIfConnected() {
+        isSessionAuthorized = true
         guard !HandoffLock.shared.isActive else { return }
         if isSDKConfigured && devicesTask == nil { observeDevices() }
         guard isConnected, let id = selectedDeviceId ?? Wearables.shared.devices.first else { return }
@@ -352,10 +355,14 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
         let gen = generation
         try validateCaptureAllowed(gen: gen, label: "Photo capture")
+        captureToken += 1
+        let token = captureToken
         capturePhase = .preparingPhoto
         defer {
-            if capturePhase == .preparingPhoto || capturePhase == .capturingPhoto { capturePhase = .idle }
-            stopCameraSession()
+            if token == captureToken && gen == generation {
+                if capturePhase == .preparingPhoto || capturePhase == .capturingPhoto { capturePhase = .idle }
+                stopCameraSession()
+            }
         }
         startSpeedTracking()
         try await ensureCameraPermission()
@@ -387,10 +394,12 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         let gen = generation
         try validateCaptureAllowed(gen: gen, label: "Video capture")
         let limit = GlassesGuardrails.clampedClipSeconds(maxSeconds)
+        captureToken += 1
+        let token = captureToken
         capturePhase = .preparingClip
         var started = false
         defer {
-            if !started {
+            if !started && token == captureToken && gen == generation {
                 if capturePhase == .preparingClip { capturePhase = .idle }
                 stopCameraSession()
             }
@@ -460,7 +469,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
         let gen = generation
         isPreparingVoice = true
-        defer { isPreparingVoice = false }
+        defer { if gen == generation { isPreparingVoice = false } }
         guard await ensureMicrophonePermission() else {
             throw NSError(domain: "WavesAdminGlasses", code: 22, userInfo: [NSLocalizedDescriptionKey: "Microphone access is required for glasses voice notes. Enable it in iPhone Settings."])
         }
@@ -503,7 +512,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     func signOut() {
-        generation += 1
+        isSessionAuthorized = false
         pauseForHandoff()
         tearDownPassiveListeners()
         activeSession?.stop()
@@ -535,7 +544,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
                 batteryPercent = chosen.batteryLevel.flatMap { $0 > 0 ? $0 : nil }
                 thermalStatus = String(describing: chosen.thermalLevel)
                 if hadPrevious && changed { stopCameraSession(); tearDownPassiveListeners(); activeSession?.stop(); activeSession = nil }
-                if isConnected {
+                if isConnected && isSessionAuthorized && !HandoffLock.shared.isActive {
                     startSpeedTracking()
                     attachPassiveTriggers(deviceId: chosen.identifier)
                 } else {
