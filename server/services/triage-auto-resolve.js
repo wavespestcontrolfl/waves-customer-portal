@@ -493,10 +493,13 @@ function localitySnapshotHasStreetOrSubdivision(snap, callEx) {
 function addressSnapshotRestatesOnFileLocality(item, snap) {
   const onFile = onFileAddress(item);
   const callEx = parseMaybeJson(item.call_extraction);
+  const callAiVal = parseMaybeJson(item.call_ai_validation) || {};
   const ready = [
-    onFile && onFile.address_line1,
-    snap && typeof snap === 'object',
-    callEx && typeof callEx === 'object',
+    Boolean(onFile && onFile.address_line1),
+    Boolean(snap && typeof snap === 'object'),
+    Boolean(callEx && typeof callEx === 'object'),
+    callAiVal.known_caller_shared_phone !== true,
+    !(Number.isFinite(callAiVal.known_caller_property_count) && callAiVal.known_caller_property_count > 1),
   ].every(Boolean);
   if (!ready || localitySnapshotHasStreetOrSubdivision(snap, callEx)) return false;
   const flags = Array.isArray(callEx.triage_flags) ? callEx.triage_flags : [];
@@ -1415,6 +1418,7 @@ function loadCandidateItems(conn, itemIds = null, callIds = null) {
       'cl.created_at as call_created_at',
       'cl.ai_extraction_enriched as call_extraction',
       'cl.ai_extraction as call_extraction_v1',
+      'cl.ai_validation as call_ai_validation',
       // Evidence-rule inputs: the call's identity for the estimate linkage
       // (call-commitments' resolveFulfillment reads these) and the caller's
       // number for the phone-slot check.

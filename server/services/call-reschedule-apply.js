@@ -202,11 +202,15 @@ async function pendingSmsOffer(conn, customerId, serviceId, now) {
 }
 
 const NON_SPECIFIC_V2_CATEGORIES = new Set(['', 'other', 'unknown', 'none']);
+const ONE_TO_ONE_RECURRING_CATEGORIES = new Set(['pest_general', 'mosquito', 'lawn_care']);
 
 function newerMoveForVisit(conn, plan, settled) {
+  const q = conn('reschedule_log').where('created_at', '>', settled.created_at);
+  if (plan.seriesMove && settled.customer_id) {
+    return q.where({ customer_id: settled.customer_id }).first('id');
+  }
   const visitId = plan.visitId;
   const originalDate = plan.movedDate || (plan.from && plan.from.date) || null;
-  const q = conn('reschedule_log').where('created_at', '>', settled.created_at);
   if (settled.customer_id && originalDate) {
     q.where((qb) => qb.where({ scheduled_service_id: visitId }).orWhere({ customer_id: settled.customer_id, original_date: originalDate }));
   } else {
@@ -218,9 +222,9 @@ function newerMoveForVisit(conn, plan, settled) {
 function unnamedCategoryAllowsVisit(row, primaryCategory) {
   const raw = String(primaryCategory || '').trim().toLowerCase();
   if (NON_SPECIFIC_V2_CATEGORIES.has(raw)) return true;
+  if (!ONE_TO_ONE_RECURRING_CATEGORIES.has(raw)) return false;
   const askedLine = lineOfV2Category(raw);
-  if (!askedLine) return false;
-  return lineOfServiceName(authoritativeServiceName(row)) === askedLine;
+  return Boolean(askedLine) && lineOfServiceName(authoritativeServiceName(row)) === askedLine;
 }
 
 function selectUnnamedMovedDateCandidates(futureAtProperty, movedDate, primaryCategory) {
@@ -229,12 +233,30 @@ function selectUnnamedMovedDateCandidates(futureAtProperty, movedDate, primaryCa
   return onDay;
 }
 
-function resolveReschedulePropertyKey(v2, customer, knownKeys) {
-  const knownCustomerForAddress = knownKeys.size === 1
-    ? { hasAddress: Boolean(customer.address_line1), addressLine1: customer.address_line1 || null, addressLine2: customer.address_line2 || null, addressCity: customer.city || null, addressZip: customer.zip || null, propertyCount: 1 }
+function callSharedPhoneAmbiguous(call) {
+  const raw = call && call.ai_validation;
+  if (!raw) return false;
+  if (typeof raw === 'string') {
+    try { return JSON.parse(raw)?.known_caller_shared_phone === true; } catch { return false; }
+  }
+  return raw.known_caller_shared_phone === true;
+}
+
+function resolveReschedulePropertyKey(v2, customer, knownKeys, call = null) {
+  const single = knownKeys.size === 1;
+  const knownCustomerForAddress = single
+    ? {
+      hasAddress: Boolean(customer.address_line1),
+      addressLine1: customer.address_line1 ?? null,
+      addressLine2: customer.address_line2 ?? null,
+      addressCity: customer.city ?? null,
+      addressZip: customer.zip ?? null,
+      propertyCount: 1,
+      sharedPhoneAmbiguous: callSharedPhoneAmbiguous(call),
+    }
     : null;
-  const stated = v2.property?.service_address || {};
-  if (!statesNewAddress(v2, knownCustomerForAddress)) return knownKeys.size === 1 ? [...knownKeys][0] : null;
+  if (!statesNewAddress(v2, knownCustomerForAddress)) return single ? [...knownKeys][0] : null;
+  const stated = (v2.property && v2.property.service_address) || {};
   return stated.street_line_1
     ? addressKey({ address_line1: stated.street_line_1, address_line2: stated.street_line_2, city: stated.city, zip: stated.postal_code })
     : null;
@@ -341,7 +363,7 @@ function planRescheduleFromCall({ v2, call, customer, properties = [], candidate
     const saved = properties.filter((p) => p.active !== false);
     const primaryKey = customer.address_line1 ? addressKey(customer) : null;
     const knownKeys = new Set([primaryKey, ...saved.map((p) => addressKey(p))].filter(Boolean));
-    targetKey = resolveReschedulePropertyKey(v2, customer, knownKeys);
+    targetKey = resolveReschedulePropertyKey(v2, customer, knownKeys, call);
     if (!targetKey || !knownKeys.has(targetKey)) return skip('property_needs_review');
     const atProperty = candidates.filter((row) => {
       if (row.property_id) return saved.some((p) => String(p.id) === String(row.property_id) && addressKey(p) === targetKey);

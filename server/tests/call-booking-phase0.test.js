@@ -139,6 +139,12 @@ describe('Phase 0: single-property landmark locality restatement', () => {
     ['out-of-list city after "in" near landmark (Fort Myers)', savedSingleHome, {
       property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: 'near the park in Fort Myers' } },
     }],
+    ['contradictory city prefix before landmark (Fort Myers near ...)', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: 'Fort Myers near the golf course' } },
+    }],
+    ['contradictory street prefix before landmark (I live on Maple near ...)', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: 'I live on Maple near the golf course' } },
+    }],
     ['shared-phone ambiguous account', { ...savedSingleHome, sharedPhoneAmbiguous: true }, {}],
   ])('blocks on-file trust on %s', (_label, known, override) => {
     const ex = makeConfirmedExtraction(override);
@@ -315,7 +321,7 @@ describe('Phase 0: live human after_hours_emergency fail-open guard', () => {
   const CALL_AT = '2026-12-18T11:43:00Z';
   const groundedEvidence = [{ field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: COMMIT_QUOTE }];
   const trustedOpts = {
-    failOpen: true, callerAni: ANI, addressValidation: AV_CLEAN,
+    failOpen: true, agentCommitFailOpen: true, callerAni: ANI, addressValidation: AV_CLEAN,
     transcriptLabelsTrusted: true, transcript: COMMIT_TRANSCRIPT, callStartedAt: CALL_AT,
   };
 
@@ -331,13 +337,14 @@ describe('Phase 0: live human after_hours_emergency fail-open guard', () => {
     expect(r.gateDemotedFlags).toContain('after_hours_emergency');
   });
 
-  test('still blocks after_hours_emergency on voicemails, off-hour starts, untrusted labels, ungrounded claims, or failOpen off', () => {
+  test('still blocks after_hours_emergency on voicemails, off-hour starts, outbound/disabled commit gate, untrusted labels, ungrounded claims, or failOpen off', () => {
     const ex = makeConfirmedExtraction({
       triage_flags: ['after_hours_emergency'],
       evidence: groundedEvidence,
       property: { service_address: { street_line_1: '100 Sample Oak Ave', city: 'Bradenton', state: 'FL', postal_code: '34210' } },
     });
     expect(canAutoRoute({ ...ex, meta: { is_voicemail: true } }, trustedOpts).allowed).toBe(false);
+    expect(canAutoRoute(ex, { ...trustedOpts, agentCommitFailOpen: false }).allowed).toBe(false);
     expect(canAutoRoute(ex, { ...trustedOpts, transcriptLabelsTrusted: false }).allowed).toBe(false);
     expect(canAutoRoute({ ...ex, evidence: [] }, trustedOpts).allowed).toBe(false);
     expect(canAutoRoute(ex, { ...trustedOpts, failOpen: false }).allowed).toBe(false);
@@ -437,6 +444,20 @@ describe('Phase 0: call-reschedule-apply sole-visit & per-visit newerMove fixes'
       appointmentCreated: false, now: NOW, transcriptLabelsTrusted: true, acceptedSlot: true,
     });
     expect(unclassifiableCat).toMatchObject({ action: 'skip', reason: 'service_needs_review' });
+
+    const specialtyCat = planRescheduleFromCall({
+      v2: baseV2({ service_request: { specific_service_name: null, primary_service_category: 'bed_bug', secondary_categories: [] } }),
+      call, customer: baseCustomer(), properties: [], candidates: [baseVisit()],
+      appointmentCreated: false, now: NOW, transcriptLabelsTrusted: true, acceptedSlot: true,
+    });
+    expect(specialtyCat).toMatchObject({ action: 'skip', reason: 'service_needs_review' });
+
+    const sharedPhoneCall = { ...call, ai_validation: { known_caller_shared_phone: true } };
+    const sharedBlocked = planRescheduleFromCall({
+      v2: baseV2(), call: sharedPhoneCall, customer: baseCustomer(), properties: [], candidates: [baseVisit()],
+      appointmentCreated: false, now: NOW, transcriptLabelsTrusted: true, acceptedSlot: true,
+    });
+    expect(sharedBlocked).toMatchObject({ action: 'skip', reason: 'property_needs_review' });
   });
 
   test('scopes newerMove strictly to target visitId (unrelated account visit move does not block)', async () => {
@@ -568,6 +589,11 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
 
     const noExtractionItem = { ...baseItem, call_extraction: null };
     expect(classifyTriageItem(noExtractionItem, ev)).toBeNull();
+
+    const sharedPhoneItem = { ...baseItem, call_ai_validation: { known_caller_shared_phone: true } };
+    expect(classifyTriageItem(sharedPhoneItem, ev)).toBeNull();
+
+    expect(typeof require('../utils/known-caller-phone').knownCallerCustomers).toBe('function');
   });
 
   test('bookingCoversRequest recognizes landmark-only requested_address as on-file for sole-property booking evidence', () => {

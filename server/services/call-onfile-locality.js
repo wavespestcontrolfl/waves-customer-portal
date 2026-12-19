@@ -44,13 +44,13 @@ function localityCitiesAgree(spoken, savedCity, savedZip, allowAlias) {
 }
 
 function blocksOnFileTrust(extraction, sa, knownCustomer, isMultiHouseAddress) {
-  if (!sharedAddressResolverLive()) return false;
   const known = knownCustomer || {};
+  if (known.sharedPhoneAmbiguous === true) return true;
+  if (!sharedAddressResolverLive()) return false;
   const ex = extraction || {};
   const role = String((ex.caller && ex.caller.relationship_to_property) || '').trim().toLowerCase();
   const extraProps = ex.property && ex.property.additional_properties;
   return [
-    known.sharedPhoneAmbiguous === true,
     Number(known.propertyCount) > 1,
     THIRD_PARTY_ONFILE_BLOCK_ROLES.has(role),
     Array.isArray(extraProps) && extraProps.length > 0,
@@ -78,15 +78,36 @@ function rawContainsConflictingInPlace(raw, savedCity, savedZip, allowAlias) {
   return false;
 }
 
+const PREFIX_FILLER_RE = /\b(?:i'?m|we'?re|it'?s|this\s+is|located|over|right|just|like|in|at|on|the|area|zip|code|fl|florida)\b/gi;
+
+function landmarkPrefixIsPureAgreeingLocality(prefix, savedCity, savedZip, allowAlias) {
+  const cleaned = String(prefix || '')
+    .replace(PREFIX_FILLER_RE, ' ')
+    .replace(/[^a-z0-9\s]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return true;
+  const withoutZip = savedZip ? cleaned.replace(new RegExp(`\\b${savedZip}(?:\\s+\\d{4})?\\b`, 'g'), ' ').trim() : cleaned;
+  if (!withoutZip) return true;
+  return localityCitiesAgree(cityKey(withoutZip), savedCity, savedZip, allowAlias);
+}
+
 function rawIsSinglePropertyLandmarkLocality({ raw, sa, savedCity, savedZip, allowAlias, structured, units, hasPositiveLocality }) {
-  if (!allowAlias || !raw || !hasPositiveLocality) return false;
-  if (structured.length || units.length || String(sa.subdivision_or_community || '').trim()) return false;
-  if (ADDRESS_NEGATION_RE.test(raw) || !LANDMARK_PREPOSITION_RE.test(raw)) return false;
-  if (RAW_STREET_SUFFIX_RE.test(raw) || RAW_UNIT_TOKEN_RE.test(raw)) return false;
-  const digitTokens = String(raw).match(/\d+(?:-\d{4})?/g) || [];
-  if (digitTokens.some((tok) => !savedZip || tok.replace(/-\d{4}$/, '') !== savedZip)) return false;
-  return !rawContainsConflictingSwflCity(raw, savedCity, savedZip, allowAlias)
-    && !rawContainsConflictingInPlace(raw, savedCity, savedZip, allowAlias);
+  const landmarkMatch = allowAlias && raw && hasPositiveLocality ? LANDMARK_PREPOSITION_RE.exec(raw) : null;
+  if (!landmarkMatch) return false;
+  const disqualifiers = [
+    structured.length > 0,
+    units.length > 0,
+    Boolean(String(sa.subdivision_or_community || '').trim()),
+    ADDRESS_NEGATION_RE.test(raw),
+    !landmarkPrefixIsPureAgreeingLocality(raw.slice(0, landmarkMatch.index), savedCity, savedZip, allowAlias),
+    RAW_STREET_SUFFIX_RE.test(raw),
+    RAW_UNIT_TOKEN_RE.test(raw),
+    (String(raw).match(/\d+(?:-\d{4})?/g) || []).some((tok) => !savedZip || tok.replace(/-\d{4}$/, '') !== savedZip),
+    rawContainsConflictingSwflCity(raw, savedCity, savedZip, allowAlias),
+    rawContainsConflictingInPlace(raw, savedCity, savedZip, allowAlias),
+  ];
+  return !disqualifiers.some(Boolean);
 }
 
 module.exports = {

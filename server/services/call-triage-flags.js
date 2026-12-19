@@ -2752,11 +2752,18 @@ function canAutoRoute(extraction, opts = {}) {
 }
 
 function isLiveHumanBookedAfterHours(extraction, startOnTheHour, opts) {
-  const s = extraction?.scheduling;
-  if (!startOnTheHour || extraction?.meta?.is_voicemail === true) return false;
-  if (opts?.transcriptLabelsTrusted !== true) return false;
-  if (s?.agent_committed_booking !== true || s?.caller_accepted_slot !== true) return false;
-  return hasAgentCommittedEvidence(extraction, opts?.transcript, opts?.callStartedAt);
+  const s = (extraction && extraction.scheduling) || {};
+  const meta = (extraction && extraction.meta) || {};
+  const o = opts || {};
+  const ok = [
+    Boolean(startOnTheHour),
+    meta.is_voicemail !== true,
+    o.agentCommitFailOpen === true,
+    o.transcriptLabelsTrusted === true,
+    s.agent_committed_booking === true,
+    s.caller_accepted_slot === true,
+  ].every(Boolean);
+  return ok && hasAgentCommittedEvidence(extraction, o.transcript, o.callStartedAt);
 }
 
 function canAutoRouteDecision(extraction, opts = {}, out = {}) {
