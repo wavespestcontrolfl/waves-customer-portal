@@ -7407,6 +7407,18 @@ async function recordBadPairOverrideIfNeeded({ req, serviceId, newDate, newWindo
   }
 }
 
+async function applySeriesMoveEffectsWithAudit(args) {
+  const effects = await applySeriesMoveEffects(args);
+  await recordBadPairOverrideIfNeeded({
+    req: args.req,
+    serviceId: args.serviceId,
+    newDate: args.newDate,
+    newWindow: args.newWindow,
+    technicianId: args.result?.technicianId || null,
+  });
+  return effects;
+}
+
 async function moveVisitForStaffWithAudit({ req, serviceId, newDate, newWindow, reasonCode, reasonText, notifyCustomer, operationKey, body, actor }) {
   const moved = await moveVisitForStaff({ serviceId, newDate, newWindow, reasonCode, reasonText, notifyCustomer, operationKey, body, actor });
   if (moved.status === 200) {
@@ -7511,7 +7523,7 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
           : {}),
         qualityDates,
       });
-      const effects = await applySeriesMoveEffects({
+      const effects = await applySeriesMoveEffectsWithAudit({ req,
         result,
         serviceId: req.params.serviceId,
         newDate,

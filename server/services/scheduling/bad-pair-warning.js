@@ -62,10 +62,22 @@ function hasExclusiveOverlap(inHour, candidate, techId) {
   return inHour.some((ps) => !ps.shareable || ps.rows.some((r) => isExclusiveRow(r, techId)));
 }
 
+function orderStopsForCoVisitCollapse(stops) {
+  return stops.slice().sort((a, b) => {
+    const sa = parseHHMM(a.window_start) ?? 9999;
+    const sb = parseHHMM(b.window_start) ?? 9999;
+    if (sa !== sb) return sa - sb;
+    const ca = String(a.customer_id || '');
+    const cb = String(b.customer_id || '');
+    if (ca !== cb) return ca.localeCompare(cb);
+    return String(a.property_id || '').localeCompare(String(b.property_id || ''));
+  });
+}
+
 function evaluateBadPairWarning({ stops = [], candidate = null, hour = null, techId = null, maxPairMiles = MAX_PAIR_MILES } = {}) {
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) return null;
   const scoped = techId == null ? stops : stops.filter((s) => s.technician_id == null || String(s.technician_id) === String(techId));
-  const inHour = sharedWindows.collapsePhysicalStops(scoped)
+  const inHour = sharedWindows.collapsePhysicalStops(orderStopsForCoVisitCollapse(scoped))
     .filter((ps) => ps.hours.includes(hour) && (!candidate || !isSamePremiseMatch(ps.lead, candidate)));
   if (!inHour.length) return null;
 
@@ -137,6 +149,12 @@ async function loadCandidateForBadPair(conn, target) {
   return pin ? { ...base, lat: pin.latitude, lng: pin.longitude } : base;
 }
 
+function candidateOccupiedHours(candidate, startMin) {
+  const collapsed = sharedWindows.collapsePhysicalStops([candidate]);
+  const hours = collapsed[0]?.hours;
+  return Array.isArray(hours) && hours.length ? hours : [Math.floor(startMin / 60)];
+}
+
 async function checkBadPairWarning(conn, target) {
   if (!conn || !target?.date || !target?.windowStart) return null;
   const startMin = parseHHMM(target.windowStart);
@@ -160,9 +178,13 @@ async function checkBadPairWarning(conn, target) {
         'customers.address_line1 as customer_address_line1', 'customers.city as customer_city', 'customers.zip as customer_zip',
         ...guardedCoordSelects(conn),
       ],
-    }).whereRaw(bookedVisitOrLiveHold('scheduled_services'));
+    }).where(bookedVisitOrLiveHold);
     const activeStops = (stops || []).filter((s) => !excluded.has(String(s.id)) && s.window_start);
-    return evaluateBadPairWarning({ stops: activeStops, candidate, hour: Math.floor(startMin / 60), techId });
+    for (const hour of candidateOccupiedHours(candidate, startMin)) {
+      const warning = evaluateBadPairWarning({ stops: activeStops, candidate, hour, techId });
+      if (warning) return warning;
+    }
+    return null;
   } catch {
     return null;
   }
