@@ -44,8 +44,8 @@ function CallStatusLines({ callAction }) {
   );
 }
 
-export function CustomerCallAction({ callAction }) {
-  if (!callAction?.canCall) return null;
+export function CustomerCallAction({ callAction, hidden = false }) {
+  if (hidden || !callAction?.canCall) return null;
   return (
     <div className="mt-2">
       <button type="button" data-testid="detail-waves-call-btn" onClick={callAction.onCall} disabled={callAction.busy}

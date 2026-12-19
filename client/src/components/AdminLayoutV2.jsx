@@ -325,6 +325,30 @@ function PendingAlertBanner({ path, onOpen, onDismiss }) {
   );
 }
 
+function usePendingAlertBanner({ sessionReady, fieldBusy, location, navigate }) {
+  const dictationPending = useDictationPending();
+  const [pendingAlertPath, setPendingAlertPath] = useState(null);
+  useEffect(() => {
+    if (!sessionReady) setPendingAlertPath(null);
+  }, [sessionReady]);
+  useEffect(() => onInAppAlertTap((path) => {
+    if (fieldBusy || dictationPending || isDictationRecordingActive()) {
+      setPendingAlertPath(path);
+      return;
+    }
+    if (!confirmLeaveIfGuarded()) return;
+    setPendingAlertPath(null);
+    navigate(mergeAlertTapPath(location, path));
+  }), [navigate, fieldBusy, dictationPending, location]);
+  const open = () => {
+    if (fieldBusy || dictationPending || isDictationRecordingActive() || !confirmLeaveIfGuarded()) return;
+    const next = mergeAlertTapPath(location, pendingAlertPath);
+    setPendingAlertPath(null);
+    navigate(next);
+  };
+  return { path: pendingAlertPath, open, dismiss: () => setPendingAlertPath(null) };
+}
+
 export default function AdminLayoutV2() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -335,9 +359,7 @@ export default function AdminLayoutV2() {
   // shell disables its own links; the admin shell's sidebar, tab bar, palette
   // and sign-out must hold too, or they navigate away mid-action (pre-push
   // Codex P1 on the Today page).
-  const fieldLock = useTechNavigationLock();
-  const fieldBusy = Boolean(fieldLock?.navigationBusy);
-  const dictationPending = useDictationPending();
+  const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const holdWhileFieldBusy = (event) => {
     if (!fieldBusy) return;
     event.preventDefault();
@@ -400,25 +422,7 @@ export default function AdminLayoutV2() {
       stopSaveCard();
     };
   }, [sessionReady, user?.role]);
-
-  const [pendingAlertPath, setPendingAlertPath] = useState(null);
-  useEffect(() => {
-    if (!sessionReady) setPendingAlertPath(null);
-  }, [sessionReady]);
-
-  // Waves Admin: a tapped alert opens its page through the router, so the
-  // unsaved-changes prompt and the field visit lock still apply. If the staff
-  // member is mid-closeout or dictating, hold 1 pending banner instead of
-  // dropping the tap or unmounting active work.
-  useEffect(() => onInAppAlertTap((path) => {
-    if (fieldBusy || dictationPending || isDictationRecordingActive()) {
-      setPendingAlertPath(path);
-      return;
-    }
-    if (!confirmLeaveIfGuarded()) return;
-    setPendingAlertPath(null);
-    navigate(mergeAlertTapPath(location, path));
-  }), [navigate, fieldBusy, dictationPending, location]);
+  const pendingAlert = usePendingAlertBanner({ sessionReady, fieldBusy, location, navigate });
 
   // Role scoping on deep links: the sidebar/More page hide adminOnly
   // destinations from non-admin roles, but a typed URL bypasses nav.
@@ -463,7 +467,7 @@ export default function AdminLayoutV2() {
     // own guardLink/guardHistory nor any other page's in-app draft guard.
     // Ask the shared registry (client/src/lib/navigation-guard.js) first.
     if (!confirmLeaveIfGuarded()) return;
-    setPendingAlertPath(null);
+    pendingAlert.dismiss();
     // Server logout (clears HttpOnly MFA device cookie + disconnects live
     // sockets), browser Web Push unsubscribe, and iOS push release all need
     // the bearer token BEFORE localStorage is cleared.
@@ -625,16 +629,7 @@ export default function AdminLayoutV2() {
       >
         {canRenderRoute ? (
           <>
-            <PendingAlertBanner
-              path={pendingAlertPath}
-              onOpen={() => {
-                if (fieldBusy || dictationPending || isDictationRecordingActive() || !confirmLeaveIfGuarded()) return;
-                const next = mergeAlertTapPath(location, pendingAlertPath);
-                setPendingAlertPath(null);
-                navigate(next);
-              }}
-              onDismiss={() => setPendingAlertPath(null)}
-            />
+            <PendingAlertBanner path={pendingAlert.path} onOpen={pendingAlert.open} onDismiss={pendingAlert.dismiss} />
             <WorkspaceOutlet isMobile={isMobile} user={user} unreadConversations={unreadConversations} needsReplyConversations={needsReply} phoneTitle={phoneTitle} />
           </>
         ) : (

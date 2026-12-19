@@ -2,7 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { buildScheduleMessageTarget } from '../../components/schedule/customerMessageHref';
-import { findStopMember, findTrackingNoticeForVisit, resolveAlertVisitTarget, serviceWindowLabel } from './routeStops';
+import MobileAppointmentDetailSheet from '../../components/schedule/MobileAppointmentDetailSheet';
+import { findStopMember, findTrackingNoticeForVisit, isStoredVisitGroupService, resolveAlertVisitTarget, serviceWindowLabel } from './routeStops';
 
 function alertSummaryMeta(service, notice) {
   const p = notice?.payload || {};
@@ -164,5 +165,108 @@ export function TodayEnRouteFeedbackToast({ enRouteState, customerName, hidden, 
         </button>
       )}
     </div>
+  );
+}
+
+export function buildCloseActiveDetailSheet({ detailService, alertVisitId, clearPinnedAlert, setDetailService, closeAlertVisit }) {
+  return () => {
+    clearPinnedAlert();
+    if (detailService && alertVisitId && String(detailService.id) === String(alertVisitId)) closeAlertVisit();
+    if (detailService) setDetailService(null);
+    else if (alertVisitId) closeAlertVisit();
+  };
+}
+
+export function isEnRouteShownInVisit({ selectedVisit, section, loading, scheduleError, selectedTargetService, enRouteState, visitActionService }) {
+  return Boolean(
+    selectedVisit && section === 'today' && !loading && !scheduleError
+    && String(visitActionService(selectedVisit, selectedTargetService)?.id) === String(enRouteState.serviceId)
+  );
+}
+
+export function computeArrivalAlertView({
+  alertVisitId, detailService, pinnedAlertService, stops, trackingFeed, alertFeedPending,
+  todayET, loading, scheduleError, routeNotice, routePending,
+}) {
+  const routeLive = !loading && !scheduleError && !routeNotice;
+  const feedLive = trackingFeed.loaded && !trackingFeed.error;
+  const alertTarget = alertVisitId
+    ? resolveAlertVisitTarget(alertVisitId, { stops, notices: trackingFeed.notices, todayET, routeLive, feedLive: feedLive && !alertFeedPending, pending: routePending, feedError: trackingFeed.error })
+    : null;
+  const sheet = resolveActiveAlertSheet({
+    detailService, pinnedAlertService, alertTarget, stops, notices: trackingFeed.notices, todayET, routeLive, feedLive, routePending,
+  });
+  return { routeLive, feedLive, alertTarget, ...sheet };
+}
+
+export function RainOutResultBanner({ message }) {
+  if (!message) return null;
+  return (
+    <div style={{
+      position: 'fixed', bottom: 16, left: 16, right: 16, zIndex: 1100,
+      padding: '10px 14px', borderRadius: 6, fontSize: 14, fontWeight: 500,
+      background: '#f5f5f4', border: '1px solid #1c1917', color: '#1c1917',
+    }}>
+      {message}
+    </div>
+  );
+}
+
+export function ArrivalAlertSheets({
+  detailService, pinnedAlertService, alertVisitId, alertTarget, activeSheetService, activeSheetStop,
+  activeArrivalAlert, callBridge, isAdminRole, visitHold, loading, alertFeedPending, trackingFeed,
+  scheduleError, fastSheetBehindDetails, onCloseAlert, onCloseDetail, onActiveFlowChange,
+  onRetry, onOpenDispatch, onCloseFastSheets, onFetchSchedule, onCompleteService,
+  onOpenDispatchDetails, onMessage,
+}) {
+  const showReadOnly = !detailService && !pinnedAlertService && alertVisitId && alertTarget && alertTarget.status !== 'ready';
+  const notesLoaded = Boolean(activeSheetService && Object.prototype.hasOwnProperty.call(activeSheetService, 'notes') && activeSheetService.notes !== undefined);
+  const refreshAfterChange = () => { onCloseFastSheets(); onCloseDetail(); onFetchSchedule(); };
+  return (
+    <>
+      {showReadOnly && (
+        <ReadOnlyAlertVisitSheet
+          target={alertTarget}
+          isAdminRole={isAdminRole}
+          loading={loading || alertFeedPending || (!trackingFeed.loaded && !trackingFeed.error)}
+          feedError={trackingFeed.error || Boolean(scheduleError)}
+          onClose={onCloseAlert}
+          onRetry={onRetry}
+          onDismissNotice={trackingFeed.dismiss}
+          onOpenDispatch={onOpenDispatch}
+        />
+      )}
+      {activeSheetService && (
+        <MobileAppointmentDetailSheet
+          key={`detail:${activeSheetService.id}`}
+          service={activeSheetService}
+          onClose={onCloseDetail}
+          adminActions={isAdminRole}
+          visitHold={visitHold}
+          isStoredVisitGroup={isStoredVisitGroupService(activeSheetStop, activeSheetService)}
+          notesEditable={notesLoaded}
+          onActiveFlowChange={onActiveFlowChange}
+          arrivalAlert={activeArrivalAlert}
+          callAction={callBridge.forService(activeSheetService)}
+          onHoldChanged={refreshAfterChange}
+          onCancelled={refreshAfterChange}
+          onRescheduled={() => { onCloseFastSheets(); onFetchSchedule(); }}
+          onBillingChanged={refreshAfterChange}
+          onAccessChanged={async () => {
+            const rows = await onFetchSchedule();
+            return (rows || []).find((r) => String(r.id) === String(activeSheetService.id)) || null;
+          }}
+          onCompleteService={(svc) => {
+            onCloseDetail();
+            if (!fastSheetBehindDetails) onCompleteService(svc);
+          }}
+          onEdit={onOpenDispatchDetails}
+          onMessage={(svc) => { onCloseFastSheets(); onMessage(svc); }}
+          onReviewCheckout={onOpenDispatchDetails}
+          onTreatmentPlan={onOpenDispatchDetails}
+          onBookNext={onOpenDispatchDetails}
+        />
+      )}
+    </>
   );
 }
