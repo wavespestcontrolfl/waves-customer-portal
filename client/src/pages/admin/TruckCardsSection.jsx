@@ -185,6 +185,26 @@ function TreeShrubSheet({ treeShrub, asOfDate }) {
   );
 }
 
+const BASIS_LABELS = {
+  per_1000: "per 1,000 sq ft",
+  per_gallon: "per gal",
+  pct_tank_volume: "% of tank volume",
+  per_100_bed: "per 100 sq ft bed",
+  per_dbh_in: "per in DBH",
+  per_shrub_ft: "per ft height",
+  direct: "direct",
+};
+
+function siteBasisText(site) {
+  const basis = BASIS_LABELS[site.basis] || "";
+  const carrier = Number(site.carrierGalPer1000);
+  if (site.basis === "per_1000" && carrier > 0) {
+    const cov100 = Math.round(100000 / carrier).toLocaleString("en-US");
+    return `${basis} · ${carrier} gal/1k (100 gal covers ${cov100} sq ft)`;
+  }
+  return basis;
+}
+
 function InventoryMixSheet({ rows, mixRules, asOfDate }) {
   return (
     <section className="truck-card-sheet" data-testid="truck-card-inventory">
@@ -202,7 +222,7 @@ function InventoryMixSheet({ rows, mixRules, asOfDate }) {
                 ? r.sites.map((s, idx) => ({
                   key: `${r.id}-s-${idx}`,
                   siteLabel: s.siteLabel,
-                  rateLabel: s.rateLabel,
+                  rateLabel: [s.rateLabel, siteBasisText(s)].filter(Boolean).join(" · "),
                   note: s.note,
                   tank: s.tank || r.tank,
                 }))

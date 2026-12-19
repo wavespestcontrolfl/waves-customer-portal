@@ -44,8 +44,8 @@ const SAMPLE_PAYLOAD = {
       epa: "53883-418",
       primarySiteLabel: "Lawn broadcast",
       sites: [
-        { siteLabel: "Lawn broadcast (2 gal/1k)", rateLabel: "3 fl oz", tank: { gal1: "1.5 fl oz", gal4: "6 fl oz", gal100: "150 fl oz" } },
-        { siteLabel: "Lawn handheld spot (5 gal/1k)", rateLabel: "3 fl oz", tank: { gal1: "0.6 fl oz", gal4: "2.4 fl oz", gal100: "60 fl oz" } },
+        { siteLabel: "Lawn broadcast (2 gal/1k)", rateLabel: "3 fl oz", basis: "per_1000", carrierGalPer1000: 2, tank: { gal1: "1.5 fl oz", gal4: "6 fl oz", gal100: "150 fl oz" } },
+        { siteLabel: "Lawn handheld spot (5 gal/1k)", rateLabel: "3 fl oz", basis: "per_1000", carrierGalPer1000: 5, tank: { gal1: "0.6 fl oz", gal4: "2.4 fl oz", gal100: "60 fl oz" } },
       ],
       tank: { gal1: "1.5 fl oz", gal4: "6 fl oz", gal100: "150 fl oz" },
       mixingOrder: "liquid_flowable_sc",
@@ -78,6 +78,7 @@ describe("TruckCardsSection", () => {
     expect(screen.getAllByText(/Never more than 1¼ lb per 100 sq ft/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/2\.4 fl oz/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/6 fl oz/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/50,000 sq ft/i).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByLabelText(/In stock only/i));
     expect(screen.queryByText(/Zero Stock Granular/i)).toBeNull();
