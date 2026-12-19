@@ -364,13 +364,17 @@
     border: 1px solid var(--waves-ice-border);
     color: var(--waves-ocean);
   }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
+  /* Outrank the generic dark zinc utilities even on a hovered disabled button. */
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
     background-color: var(--waves-gold);
     border-color: var(--waves-gold-border);
     color: var(--waves-gold-ink);
   }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
     background-color: var(--waves-gold-hover);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]):active:not(:disabled) {
+    background-color: var(--waves-gold-active);
   }
 }
 
