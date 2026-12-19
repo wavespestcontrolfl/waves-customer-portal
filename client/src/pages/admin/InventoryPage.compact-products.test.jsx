@@ -228,6 +228,7 @@ describe('Inventory compact layout and products controls', () => {
       mount('tab=products', 'admin');
       await screen.findByText('Synthetic barrier concentrate');
       const nav = screen.getByRole('navigation', { name: 'Inventory section' });
+      expect(screen.getByRole('heading', { name: 'Inventory' })).toHaveClass('sr-only', 'md:not-sr-only');
       expect(nav).toHaveClass('inv-section-strip', 'u-scroll-strip');
       const productsBtn = screen.getByRole('button', { name: 'Products' });
       const pricesBtn = screen.getByRole('button', { name: 'Prices' });
@@ -276,7 +277,6 @@ describe('Inventory compact layout and products controls', () => {
     try {
       mount('tab=products', 'admin');
       await screen.findByText('Synthetic barrier concentrate');
-      fireEvent.click(screen.getByText('Inventory'));
       expect(screen.getByRole('button', { name: 'Product usage' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Protocols' })).not.toBeInTheDocument();
     } finally {

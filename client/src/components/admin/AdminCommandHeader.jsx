@@ -110,6 +110,7 @@ const HEADER_DEFAULTS = {
   navGridClassName: "grid-cols-2 lg:grid-cols-4",
   secondarySections: [],
   secondaryNavGridClassName: "grid-cols-2 lg:grid-cols-4",
+  hideSectionPicker: false,
   headingLevel: 1,
   sticky: true,
   variant: "workspace",
@@ -123,11 +124,28 @@ function withHeaderDefaults(rawProps) {
   return merged;
 }
 
-function usePhoneHeadingClass(title, headingLevel, subtitle, hasSections) {
+const PHONE_TITLE_ALIASES = {
+  Recovery: "Billing recovery",
+  Social: "Social media",
+  "Gate codes": "Neighborhood gate codes",
+  Matching: "Price match",
+};
+
+function usePhoneHeadingClass(title, headingLevel, subtitle) {
   const phoneTitle = useContext(AdminMobileTitleContext);
-  return phoneTitle && phoneTitle === title && headingLevel === 1 && !subtitle && hasSections
+  if (!phoneTitle || !title || headingLevel !== 1 || subtitle) return "";
+  return phoneTitle === title || PHONE_TITLE_ALIASES[phoneTitle] === title
     ? "waves-repeat-heading"
     : "";
+}
+
+// Put primary actions first for phones and keyboard users. Desktop places them on the right.
+function orderHeaderActions(actions, action) {
+  const resolved = actions?.length ? actions : [action].filter(Boolean);
+  return [
+    ...resolved.filter((item) => !item.variant || item.variant === "primary"),
+    ...resolved.filter((item) => item.variant && item.variant !== "primary"),
+  ];
 }
 
 export default function AdminCommandHeader(rawProps) {
@@ -155,26 +173,23 @@ export default function AdminCommandHeader(rawProps) {
     className,
     headingLevel,
     sticky,
-    variant,
+    variant, hideSectionPicker,
   } = withHeaderDefaults(rawProps);
   const density = useUiDensity();
   const presentation = PRESENTATIONS[variant];
-  const resolvedActions = actions?.length ? actions : [action].filter(Boolean);
-  // Primary first in reading/focus order and on mobile; the desktop row
-  // places it at the far right, with supporting actions beside it.
-  const orderedActions = [
-    ...resolvedActions.filter((item) => !item.variant || item.variant === "primary"),
-    ...resolvedActions.filter((item) => item.variant && item.variant !== "primary"),
-  ];
+  const orderedActions = orderHeaderActions(actions, action);
   const Heading = headingLevel === 2 ? "h2" : "h1";
-  const hasSections = Boolean(sections.length + overflowSections.length);
+  const sectionCount = sections.length + overflowSections.length;
+  const hasSections = sectionCount > 0;
   const hasSecondary = secondarySections.length > 0;
   const [overflowOpen, setOverflowOpen] = useState(false);
   const overflowTriggerRef = useRef(null);
   const overflowMenuRef = useRef(null);
   useDismissMenu(overflowOpen, setOverflowOpen, overflowTriggerRef, overflowMenuRef);
 
-  const phoneHeadingClass = usePhoneHeadingClass(title, headingLevel, subtitle, hasSections);
+  const phoneHeadingClass = usePhoneHeadingClass(title, headingLevel, subtitle);
+  const controlCount = orderedActions.length + sectionCount + secondarySections.length;
+  if (phoneHeadingClass && controlCount === 0) return <h1 className="sr-only">{title}</h1>;
 
   const renderSections = (list, active, onChange) =>
     list.map(({ key, label, Icon: SectionIcon, className: sectionClassName }) => {
@@ -246,7 +261,7 @@ export default function AdminCommandHeader(rawProps) {
             {subtitle && <p className="m-0 mt-1 text-14 font-normal text-ink-secondary">{subtitle}</p>}
             </div>
           </div>
-          {resolvedActions.length > 0 && (
+          {orderedActions.length > 0 && (
             <div className="ui-command-actions">
               {orderedActions.map((item) => {
                 const ActionIcon = item.icon;
@@ -275,7 +290,7 @@ export default function AdminCommandHeader(rawProps) {
         </div>
         {hasSections && (
           <AdminSectionNav
-            workspace={variant === "workspace"}
+            workspace={variant === "workspace"} hideSectionPicker={hideSectionPicker}
             label={ariaLabel || `${title} section`}
             className={cn(presentation.nav, navGridClassName)}
             active={activeKey}
@@ -296,7 +311,7 @@ export default function AdminCommandHeader(rawProps) {
         )}
         {hasSecondary && (
           <AdminSectionNav
-            workspace={variant === "workspace"}
+            workspace={variant === "workspace"} hideSectionPicker={hideSectionPicker}
             active={secondaryActiveKey}
             items={secondarySections}
             onChange={onSecondaryChange}

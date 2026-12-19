@@ -14,6 +14,7 @@ const { MONTHLY_LANE_SQL } = require('./billing-lane');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { loadOwnerExceptionBrief } = require('./owner-exception-brief');
 const { findRecentSpendWriteBreaches } = require('./spend-write-guard');
+const { listParkedZelleReviewSummary } = require('./zelle-parked-review');
 
 const MATT_WATCH_START = '2027-01-04';
 const MATT_WATCH_SOLO_UNTIL = '2027-01-18';
@@ -27,6 +28,12 @@ const shortName = (first, last) => {
 };
 
 const fmtUsd = (n) => `$${Math.round(Number(n || 0)).toLocaleString('en-US')}`;
+const fmtUsdCents = (c) => `$${(Number(c || 0) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const shortPayerName = (raw) => {
+  const parts = String(raw || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'Unknown payer';
+  return parts.length === 1 ? parts[0] : shortName(parts[0], parts[parts.length - 1]);
+};
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const etDayOffset = (nowDate, n) => etDateString(addETDays(nowDate, n));
 const ymd = (v) => toDateStr(v) || '';
@@ -377,6 +384,66 @@ async function checkPaymentsAndQuotes(conn, nowDate) {
   return { items };
 }
 
+function formatParkedZelleDetail(row) {
+  const hint = row.recentPaidZelle;
+  if (hint?.ambiguous) return 'Multiple matching accounts with recent Zelle payments — check Invoices';
+  if (hint?.multiple_parked_notices) return `${hint.competing_parked_count || 2} competing parked transfers — check all in Invoices`;
+  if (hint) {
+    const bal = hint.open_balance_complete && hint.open_balance_cents != null
+      ? fmtUsdCents(hint.open_balance_cents)
+      : 'unavailable';
+    const invWord = hint.invoice_count === 1 ? '1 inv' : `${hint.invoice_count} invs`;
+    return `Recent unlinked Zelle paid (${invWord}, ${fmtUsdCents(hint.total_paid_cents)}); open balance ${bal}`;
+  }
+  if (row.openCandidateCount > 0) {
+    return `${row.openCandidateCount} open candidate invoice${row.openCandidateCount === 1 ? '' : 's'} — review in Invoices`;
+  }
+  return 'No matching open invoice — check account before ignoring';
+}
+
+async function checkParkedZelleNotices(conn, nowDate, listSummary = listParkedZelleReviewSummary) {
+  const summary = await listSummary({ now: nowDate.getTime(), database: conn, limit: 50 });
+  const items = summary.actionable.map((row) => {
+    const amt = row.amountCents != null ? fmtUsdCents(row.amountCents) : 'amount unknown';
+    return {
+      key: `parked-zelle:${row.id}`,
+      bucket: 'office',
+      title: `Parked Zelle: ${shortPayerName(row.payerName)} · ${amt} (${row.daysParked}d parked)`,
+      detail: formatParkedZelleDetail(row),
+      dollarImpact: row.amountCents != null ? row.amountCents / 100 : 0,
+      urgent48h: true,
+      link: '/admin/invoices',
+    };
+  });
+  if (summary.actionableTruncated && summary.actionableTotal > summary.actionable.length) {
+    const extra = summary.actionableTotal - summary.actionable.length;
+    items.push({
+      key: `parked-zelle:overflow:${extra}`,
+      bucket: 'office',
+      title: `${extra} more parked Zelle transfer${extra === 1 ? '' : 's'} waiting in Invoices`,
+      detail: 'Open Invoices to review all remaining parked Zelle transfers',
+      dollarImpact: 0,
+      urgent48h: true,
+      link: '/admin/invoices',
+    });
+  }
+  if (!summary.complete) {
+    items.push({
+      key: 'parked-zelle:scan-truncated',
+      bucket: 'adam',
+      title: 'Parked Zelle audit scan hit safety cap',
+      detail: 'Open Invoices directly — additional parked transfers may not be listed',
+      dollarImpact: 0,
+      urgent48h: true,
+      link: '/admin/invoices',
+    });
+  }
+  return {
+    items,
+    meta: { totalParked: summary.totalParked, silentUnlinkedCount: summary.silentUnlinkedCount },
+  };
+}
+
 function mapBriefHoldsAndPromises(brief) {
   const items = [];
   for (const c of (brief?.urgentCalls || []).slice(0, 5)) {
@@ -705,6 +772,7 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
     await runCheck('churn_and_pins', 'Churned live state & 72h map pins', () => checkChurnAndPins(conn, nowDate)),
     await runCheck('yesterday_closeout', 'Yesterday closeout & billing', () => checkYesterdayCloseout(conn, nowDate)),
     await runCheck('payments_and_quotes', 'Payments & unsent quote drafts', () => checkPaymentsAndQuotes(conn, nowDate)),
+    await runCheck('parked_zelle_review', 'Parked Zelle payments to review', () => checkParkedZelleNotices(conn, nowDate)),
     await runCheck('holds_promises_comms', 'Holds, promises & text safety', () => {
       if (briefErr) throw Object.assign(new Error('brief_failed'), { code: briefErr });
       return checkHoldsPromisesComms(conn, nowDate, brief);
@@ -726,5 +794,5 @@ module.exports = {
   MATT_WATCH_END,
   shortName,
   runMorningOpsChecks,
-  _private: { runCheck, checkMattLaunchWatch, checkFridaySupplies },
+  _private: { runCheck, checkMattLaunchWatch, checkFridaySupplies, checkParkedZelleNotices, shortPayerName },
 };

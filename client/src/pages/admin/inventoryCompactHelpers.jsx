@@ -93,7 +93,7 @@ export function InventorySectionHeader({ visibleTabs, tab, leafLabel, onSelectTa
   return (
     <header className="inv-header">
       <div className="inv-header-top">
-        <h1 className="inv-header-title">Inventory</h1>
+        <h1 className="inv-header-title sr-only md:not-sr-only">Inventory</h1>
         {tab === "products" && isAdminRole && (
           <Button type="button" variant="primary" onClick={onAddProduct} className="inv-add-btn">
             <Plus size={15} aria-hidden="true" /> Add Product
