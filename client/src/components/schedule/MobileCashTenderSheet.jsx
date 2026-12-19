@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Cash tender with numpad — Square-style per IMG_3862. The amount field
 // defaults to the invoice total via placeholder; numpad taps build a
 // cents-based amount that overrides on submit. Tender fires the existing
@@ -5,6 +6,8 @@
 // mints the invoice before this sheet opens, so cash needs to settle that
 // invoice instead of writing only a scheduled-service prepaid marker.
 
+import { useAdminPortalShellClass } from '../tech/fieldPortal';
+import { Button } from '../ui/Button';
 import useModalFocus from '../../hooks/useModalFocus';
 import { ArrowLeft, Delete } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -36,6 +39,7 @@ export default function MobileCashTenderSheet({
   const [recorded, setRecorded] = useState(null);
   const finish = () => { onRecorded?.(recorded); onClose?.(); };
   const back = recorded ? finish : onClose;
+  const shellClass = useAdminPortalShellClass();
   const dialogRef = useModalFocus(true, () => { if (!saving) back?.(); });
 
   const placeholderText = `$${Number(amount || 0).toFixed(2)}`;
@@ -117,27 +121,25 @@ export default function MobileCashTenderSheet({
 
   return (
     <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Cash payment"
-      className={`fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white flex flex-col ${desktopVisible ? '' : 'md:hidden'}`}>
+      className={`${shellClass} fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}>
       <div
         className="flex items-center px-3 border-b border-hairline border-zinc-200"
         style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
-        <button
-          type="button"
+        <Button density="touch" variant="ghost" className="w-12 !px-0"
           onClick={back}
           disabled={saving} aria-label="Back"
-          className="flex items-center justify-center h-11 w-11 u-focus-ring text-zinc-900"
         >
           <ArrowLeft size={22} strokeWidth={2} />
-        </button>
+        </Button>
         <div className="flex-1 text-center font-medium text-zinc-900" style={{ fontSize: 16 }}>
           {placeholderText} Cash
         </div>
-        <div className="w-11" />
+        <div className="w-12" />
       </div>
 
       {/* Amount + Tender card */}
-      <div className="px-4 pt-4" style={{ maxWidth: 560, width: '100%', alignSelf: 'center' }}>
+      <div className="mx-auto max-w-[560px] px-4 pt-4">
         <div
           className="border border-hairline border-zinc-200 rounded-sm"
           style={{
@@ -157,92 +159,37 @@ export default function MobileCashTenderSheet({
             </span>
           )}
         </div>
-        <button
-          type="button"
+        <Button density="touch" className="mt-4 w-full !min-h-12"
           onClick={recorded ? finish : handleTender}
           disabled={saving}
-          className="w-full u-focus-ring disabled:opacity-60"
-          style={{
-            marginTop: 0,
-            padding: '18px 24px',
-            fontSize: 18,
-            fontWeight: 500,
-            background: '#111111',
-            color: '#FFFFFF',
-            border: 'none',
-          }}
         >
           {recorded ? 'Done' : saving ? 'Recording…' : 'Tender'}
-        </button>
+        </Button>
         {recorded && (
-          <div className="text-zinc-900" style={{ fontSize: 15, marginTop: 12, textAlign: 'center' }}>
+          <div className="text-zinc-900" style={{ fontSize: 16, marginTop: 12, textAlign: 'center' }}>
             Payment recorded. No receipt went out for this payment.
           </div>
         )}
         {error && (
-          <div className="text-alert-fg" style={{ fontSize: 13, marginTop: 10, textAlign: 'center' }}>
+          <div className="text-alert-fg" style={{ fontSize: 14, marginTop: 10, textAlign: 'center' }}>
             {error}
           </div>
         )}
       </div>
 
-      {/* Spacer — numpad hugs the bottom */}
-      <div className="flex-1" />
-
-      {/* Numpad */}
-      <fieldset disabled={saving || !!recorded}
-        className="grid grid-cols-3 border-t border-hairline border-zinc-200"
-        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0)' }}
+      <fieldset
+        disabled={saving || !!recorded}
+        className="mx-auto grid w-full min-w-0 border-0 max-w-[560px] grid-cols-3 gap-2 px-4 pt-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))] disabled:opacity-50"
       >
-        {['1','2','3','4','5','6','7','8','9'].map((d) => (
-          <button
-            key={d}
-            type="button"
-            onClick={() => pressDigit(d)}
-            className="u-focus-ring"
-            style={keyStyle}
-          >
+        {['1','2','3','4','5','6','7','8','9','00','0'].map((d) => (
+          <Button key={d} density="touch" variant="ghost" className="!min-h-12 !text-[22px] u-nums" onClick={() => pressDigit(d)}>
             {d}
-          </button>
+          </Button>
         ))}
-        <button
-          type="button"
-          onClick={() => pressDigit('00')}
-          className="u-focus-ring"
-          style={{ ...keyStyle, background: '#E5E5E5' }}
-        >
-          00
-        </button>
-        <button
-          type="button"
-          onClick={() => pressDigit('0')}
-          className="u-focus-ring"
-          style={keyStyle}
-        >
-          0
-        </button>
-        <button
-          type="button"
-          onClick={pressBackspace}
-          aria-label="Backspace"
-          className="u-focus-ring flex items-center justify-center"
-          style={{ ...keyStyle, background: '#E5E5E5' }}
-        >
+        <Button density="touch" variant="ghost" onClick={pressBackspace} aria-label="Backspace">
           <Delete size={22} strokeWidth={1.75} />
-        </button>
+        </Button>
       </fieldset>
     </div>
   );
 }
-
-const keyStyle = {
-  height: 68,
-  fontSize: 24,
-  fontWeight: 500,
-  color: '#111111',
-  background: '#FFFFFF',
-  border: 'none',
-  borderRight: '1px solid #E5E5E5',
-  borderBottom: '1px solid #E5E5E5',
-  cursor: 'pointer',
-};

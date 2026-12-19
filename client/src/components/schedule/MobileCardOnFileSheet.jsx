@@ -1,9 +1,6 @@
-// Card on File tender — Square-style per IMG_3863 but with no Square
-// branded copy. Full-screen sheet opened from MobilePaymentSheet's
-// "Card on File" row. Loads the customer's saved Stripe payment methods,
-// renders one row per card (brand badge + "VISA 9710") with an inline
-// Charge button, and fires /admin/invoices/:id/charge-card on tap.
-
+// admin-ui-standard: v1
+// Both checkout and the invoice dialog keep the quoted total visible while charging.
+import { useAdminPortalShellClass } from "../tech/fieldPortal";
 import useModalFocus from "../../hooks/useModalFocus";
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -24,24 +21,7 @@ import {
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
-function brandStyle(brand) {
-  const b = (brand || "").toLowerCase();
-  if (b === "visa") return { bg: "#FFFFFF", fg: "#1A1F71", border: "#E5E5E5" };
-  if (b === "mastercard")
-    return { bg: "#FFFFFF", fg: "#EB001B", border: "#E5E5E5" };
-  if (b === "amex" || b === "american express")
-    return { bg: "#FFFFFF", fg: "#2E77BC", border: "#E5E5E5" };
-  if (b === "discover")
-    return { bg: "#FFFFFF", fg: "#F68121", border: "#E5E5E5" };
-  return { bg: "#FFFFFF", fg: "#111111", border: "#E5E5E5" };
-}
-
 const isSavedCard = (c) => String(c?.method_type || "").toLowerCase() === "card";
-
-function brandLabel(c) {
-  const b = (c.brand || "Card").toString();
-  return b.toUpperCase();
-}
 
 function cardTitle(c) {
   if (c.method_type === "ach") {
@@ -93,14 +73,9 @@ function LegacyCardLoadState({ loading, readError, cardsCount, onRetry }) {
     return (
       <div role="alert" className="text-center" style={{ fontSize: 14, padding: "24px 0" }}>
         <div className="text-alert-fg">{readError}</div>
-        <button
-          type="button"
-          onClick={onRetry}
-          className="mt-3 rounded-full bg-zinc-900 text-white font-medium u-focus-ring"
-          style={{ padding: "10px 20px", fontSize: 14 }}
-        >
+        <Button density="touch" onClick={onRetry} className="mt-3 w-full !min-h-12">
           Retry
-        </button>
+        </Button>
       </div>
     );
   }
@@ -125,6 +100,7 @@ export default function MobileCardOnFileSheet({
   onClose,
   onChargeSuccess,
 }) {
+  const shellClass = useAdminPortalShellClass();
   const migrated = presentation === "admin";
   const chargingRef = useRef(false);
   const [cards, setCards] = useState([]);
@@ -358,13 +334,13 @@ export default function MobileCardOnFileSheet({
                       {cardTitle(card)}
                     </span>
                     {quotes[card.id] && (
-                      <span className="block text-ui-caption text-ink-secondary">
+                      <span className="block text-ui-body text-ink-secondary break-words">
                         {quoteAmountLabel(quotes[card.id])}
                       </span>
                     )}
                   </div>
                   <Button
-                    variant="secondary"
+                    variant="primary" className="w-full sm:w-auto"
                     onClick={() => handleCharge(card)}
                     disabled={
                       chargeBlocked || chargingId !== null || holdUnknown
@@ -386,7 +362,7 @@ export default function MobileCardOnFileSheet({
         </DialogBody>
         <DialogFooter>
           <Button
-            variant="secondary"
+            variant="ghost" className="w-full"
             onClick={onClose}
             disabled={chargePending}
           >
@@ -400,36 +376,29 @@ export default function MobileCardOnFileSheet({
   return (
     <div
       ref={dialogRef} role="dialog" aria-modal="true" aria-label="Charge card on file"
-      className={`fixed inset-0 ${stackedOverSheet ? "z-[1025]" : "z-[115]"} bg-white overflow-y-auto ${desktopVisible ? "" : "md:hidden"}`}
+      className={`${shellClass} fixed inset-0 ${stackedOverSheet ? "z-[1025]" : "z-[115]"} bg-white overflow-y-auto ${desktopVisible ? "" : "md:hidden"}`}
     >
       {/* Header — back button left, customer name centered. */}
       <div
         className="sticky top-0 bg-white flex items-center px-3 border-b border-hairline border-zinc-200"
         style={{
-          height: "calc(64px + env(safe-area-inset-top, 0px))",
+          minHeight: "calc(64px + env(safe-area-inset-top, 0px))",
           paddingTop: "env(safe-area-inset-top, 0px)",
         }}
       >
-        <button
-          type="button"
-          onClick={onClose}
-          disabled={chargePending}
-          aria-label="Back"
-          className="flex items-center justify-center h-11 w-11 rounded-full u-focus-ring text-zinc-900 disabled:opacity-40"
-          style={{ background: "#F4F4F5" }}
-        >
+        <Button density="touch" variant="ghost" className="w-12 !px-0" onClick={onClose} disabled={chargePending} aria-label="Back">
           <ArrowLeft size={20} strokeWidth={2} />
-        </button>
+        </Button>
         <div
-          className="flex-1 text-center font-medium text-zinc-900"
+          className="min-w-0 flex-1 break-words text-center font-medium text-zinc-900"
           style={{ fontSize: 18 }}
         >
           {resolvedName}
         </div>
-        <div className="w-11" />
+        <div className="w-12" />
       </div>
 
-      <div className="px-4 pt-6 pb-10 mx-auto" style={{ maxWidth: 560 }}>
+      <div className="px-4 pt-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))] mx-auto" style={{ maxWidth: 560 }}>
         <CollectionHoldStatus hold={collectionHold} variant="charge" />
         <LegacyCardLoadState
           loading={loading}
@@ -439,90 +408,31 @@ export default function MobileCardOnFileSheet({
         />
         {!loading &&
           cards.map((c) => {
-            const style = brandStyle(c.brand);
             const isCharging = chargingId === c.id;
             const anotherCharging =
               chargeBlocked ||
               holdUnknown ||
               (chargingId && chargingId !== c.id);
             return (
-              <div
-                key={c.id}
-                className="flex items-center justify-between"
-                style={{
-                  padding: "12px 0",
-                  borderBottom: "1px solid transparent",
-                }}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span
-                    aria-hidden
-                    className="inline-flex items-center justify-center"
-                    style={{
-                      width: 52,
-                      height: 34,
-                      borderRadius: 6,
-                      background: style.bg,
-                      border: `1px solid ${style.border}`,
-                      color: style.fg,
-                      fontSize: 11,
-                      fontWeight: 500,
-                      letterSpacing: 0.3,
-                      flexShrink: 0,
-                    }}
-                  >
-                    {brandLabel(c)}
-                  </span>
-                  <div className="min-w-0">
-                    <span
-                      className="font-medium text-zinc-900 truncate block"
-                      style={{ fontSize: 18 }}
-                    >
-                      {cardTitle(c)}
-                    </span>
-                    {quotes[c.id] && (
-                      // Codex round-2 P2: this used to `truncate` (single
-                      // line, ellipsized) — on a narrow screen the total at
-                      // the END of the string (base + fee = TOTAL) was the
-                      // part that got cut off, hiding the one number that
-                      // matters most. Let it wrap instead so the total is
-                      // always fully visible.
-                      <span
-                        className="text-ink-secondary block whitespace-normal break-words"
-                        // 14px: the repo's readable-text floor (Codex
-                        // round-3 P2) — this is the exact amount that
-                        // will move, read by field staff on a phone.
-                        style={{ fontSize: 14 }}
-                      >
-                        {quoteAmountLabel(quotes[c.id])}
-                      </span>
-                    )}
+              <div key={c.id} className="space-y-2 border-b border-zinc-200 py-3 break-words">
+                <div className="font-medium text-zinc-900 text-[18px]">{cardTitle(c)}</div>
+                {quotes[c.id] && (
+                  <div className="text-ink-secondary whitespace-normal break-words" style={{ fontSize: 14 }}>
+                    {quoteAmountLabel(quotes[c.id])}
                   </div>
-                </div>
-                <button
-                  type="button"
+                )}
+                <Button
+                  density="touch"
+                  className="w-full !min-h-12"
                   onClick={() => handleCharge(c)}
                   disabled={isCharging || anotherCharging}
-                  className="u-focus-ring"
-                  style={{
-                    padding: "12px 24px",
-                    fontSize: 16,
-                    fontWeight: 500,
-                    borderRadius: 999,
-                    background:
-                      isCharging || anotherCharging ? "#E5E5E5" : "#111111",
-                    color:
-                      isCharging || anotherCharging ? "#A3A3A3" : "#FFFFFF",
-                    border: "none",
-                    flexShrink: 0,
-                  }}
                 >
                   {chargeBlocked
                     ? "Do not retry"
                     : isCharging
                       ? "Charging…"
                       : "Charge"}
-                </button>
+                </Button>
               </div>
             );
           })}
@@ -530,7 +440,7 @@ export default function MobileCardOnFileSheet({
           <div
             role="alert"
             className="text-alert-fg"
-            style={{ fontSize: 13, marginTop: 12, textAlign: "center" }}
+            style={{ fontSize: 14, marginTop: 12, textAlign: "center" }}
           >
             {error}
           </div>
