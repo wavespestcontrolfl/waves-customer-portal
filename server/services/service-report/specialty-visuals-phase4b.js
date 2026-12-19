@@ -8,11 +8,13 @@
  *   2. stinging_insects (honoring FL Rule 5E-14.151 / #8977 honey bee referral vs wasps)
  *   3. fire_ants
  *   4. palm_injection
- *   5. termite_liquid_foam (Bora-Care / liquid / foam / trenching; excludes WDO & Pre-Slab)
+ *   5. termite_liquid_foam (liquid / foam / trenching; excludes WDO, Pre-Slab & Bora-Care which owns boraCareSummary)
  *   6. non_wdo_inspection (pest_inspection, rodent_inspection, non-WDO termite_inspection)
  *   7. one_time_and_event (mosquito_event, one-time spray, callback; excludes recurring V2)
  *   8. lawn_specialty_addons (aeration, topdress, fungicide, turf pest rescue, pre-emergent, foliar)
  */
+
+const { isBoraCareReportVisit } = require('./boracare-report');
 
 const TICK_RE = /\b(?:tick_control|ticks?)\b/i;
 const STINGING_RE = /\b(?:bee_wasp(?:_removal|_followup)?|yellow[\s_-]*jackets?|bald[\s_-]*faced[\s_-]*hornets?|paper[\s_-]*wasps?|wasps?|hornets?|honey[\s_-]*bees?|carpenter[\s_-]*bees?|mud[\s_-]*daubers?|stinging[\s_-]*insects?|comb[\s_-]*(?:out|removal))\b/i;
@@ -545,7 +547,9 @@ const PHASE4B_FAMILY_RULES = [
     family: 'termite_liquid_foam',
     types: ['termite_treatment'],
     re: TERMITE_LIQUID_FOAM_RE,
-    guard: (data) => !data?.termiteReportV2 || data.termiteReportV2.source === 'companion',
+    guard: (data, service) => (!data?.termiteReportV2 || data.termiteReportV2.source === 'companion')
+      && !data?.boraCareSummary
+      && !isBoraCareReportVisit({ data, service }),
   },
   {
     family: 'one_time_and_event',
@@ -560,8 +564,8 @@ const PHASE4B_FAMILY_RULES = [
   },
 ];
 
-function ruleMatches(rule, { sig, types, data }) {
-  if (rule.guard && !rule.guard(data)) return false;
+function ruleMatches(rule, { sig, types, data, service }) {
+  if (rule.guard && !rule.guard(data, service)) return false;
   if (rule.types?.some((t) => types.has(t))) return true;
   if (rule.extra && rule.extra(data)) return true;
   return Boolean(rule.re?.test(sig));
@@ -570,7 +574,7 @@ function ruleMatches(rule, { sig, types, data }) {
 function detectPhase4BFamily(data, service, reports, combinedServiceSignature) {
   const sig = combinedServiceSignature(data, service);
   const types = new Set(reports.map((r) => r?.type).filter(Boolean));
-  const hit = PHASE4B_FAMILY_RULES.find((rule) => ruleMatches(rule, { sig, types, data }));
+  const hit = PHASE4B_FAMILY_RULES.find((rule) => ruleMatches(rule, { sig, types, data, service }));
   return hit ? hit.family : null;
 }
 

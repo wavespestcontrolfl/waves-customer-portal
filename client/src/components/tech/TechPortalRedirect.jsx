@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { isNativeApp } from '../../native/platform';
 import { getAdminAuthToken } from '../../lib/adminAuth';
-import AddToHomeScreenHint from './AddToHomeScreenHint';
 import { FIELD_BOOKMARK_META } from '../../lib/adminBookmarkMeta';
 import { ADMIN_FONT, AUTH, authPrimaryButton } from '../admin/adminAuthStyles';
 
@@ -57,17 +56,16 @@ export default function TechPortalRedirect() {
   useFieldInstallIdentity(signedOutLanding);
   if (isNativeApp()) return <Navigate to="/" replace />;
   const target = `${techToTodayPath(pathname)}${search}${hash}`;
-  // Signed out: stay on this field-branded page (the server renders the
-  // Field Tools manifest for /tech) so a new technician can Add to Home
-  // Screen before signing in, as the retired /tech shell allowed (Codex
-  // #5573 r10). The installed app starts at /admin/today.
+  // Signed out: keep this lightweight landing page so /tech bookmarks and
+  // deep links hand off cleanly to /admin/login?next=/admin/today... without
+  // an inline Safari install banner (phone setup lives in the technician
+  // onboarding runbook, owner 2026-12-19).
   if (signedOutLanding) {
     return (
       // Standalone PWA under viewport-fit=cover: clear the notch / status bar
       // like the retired shell did (Codex #5573 r14).
       <div style={{ minHeight: '100vh', padding: 24, paddingTop: 'calc(24px + env(safe-area-inset-top, 0px))', background: AUTH.page, color: AUTH.text, fontFamily: ADMIN_FONT }}>
-        <h1 style={{ fontSize: 24, fontWeight: 500, fontFamily: ADMIN_FONT, color: AUTH.text, margin: '8px 0 16px' }}>Waves Field Tools</h1>
-        <AddToHomeScreenHint />
+        <h1 style={{ fontSize: 24, fontWeight: 500, fontFamily: ADMIN_FONT, color: AUTH.text, margin: '8px 0 16px' }}>Waves Admin</h1>
         <Link to={`/admin/login?next=${encodeURIComponent(target)}`} style={{ ...authPrimaryButton(false), display: 'inline-flex', width: 'auto', marginTop: 0, padding: '10px 20px', fontSize: 16, textDecoration: 'none' }}>
           Sign in
         </Link>

@@ -62,8 +62,18 @@ const ENGAGEMENT_OUTBOUND_TYPES = [
 const LEAD_SELECT_COLS = Object.freeze([
   'id', 'first_name', 'phone', 'email', 'customer_id', 'estimate_id',
   'converted_at', 'is_commercial', 'is_residential', 'status', 'deleted_at', 'created_at',
-  'twilio_call_sid', 'twilio_message_sid', 'lead_type',
+  'twilio_call_sid', 'twilio_message_sid', 'lead_type', 'extracted_data',
 ]);
+
+function isAiCallerRelayLead(lead) {
+  const raw = lead?.extracted_data;
+  if (!raw) return false;
+  if (typeof raw === 'object') return raw.ai_caller_relay === true;
+  if (typeof raw === 'string') {
+    try { return JSON.parse(raw)?.ai_caller_relay === true; } catch { return false; }
+  }
+  return false;
+}
 
 function firstNameOrDefault(lead) {
   const raw = String(lead?.first_name || '').trim().split(/\s+/)[0] || '';
@@ -86,7 +96,7 @@ function isWithinSendHoursET(now = new Date()) {
 
 function isEligibleUnquotedLeadRow(lead) {
   if (!lead || lead.deleted_at || lead.is_commercial === true || lead.is_residential === false) return false;
-  if (lead.converted_at || lead.estimate_id) return false;
+  if (lead.converted_at || lead.estimate_id || isAiCallerRelayLead(lead)) return false;
   if (!UNQUOTED_OPEN_STATUSES.includes(lead.status)) return false;
   return Boolean(String(lead.phone || '').trim()) && !String(lead.email || '').trim();
 }
@@ -523,6 +533,7 @@ async function fetchPhoneDripLeadPage(dbh, { cutoffOldest, cutoffNewest, cursor,
     .whereRaw('COALESCE(is_residential, true) = true')
     .whereRaw("NULLIF(TRIM(COALESCE(phone, '')), '') IS NOT NULL")
     .whereRaw("NULLIF(TRIM(COALESCE(email, '')), '') IS NULL")
+    .whereRaw("COALESCE(extracted_data->>'ai_caller_relay', '') <> 'true'")
     .where('created_at', '>=', cutoffOldest)
     .where('created_at', '<=', cutoffNewest)
     .whereNotExists(function step2OrRescueDone() {

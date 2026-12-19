@@ -54,6 +54,87 @@ function finiteOrNull(value) {
   return Number.isFinite(n) ? n : null;
 }
 
+function nonBlank(value) {
+  const trimmed = String(value ?? '').trim();
+  return trimmed || null;
+}
+
+function formatSiteAddress(row, prefix = '') {
+  if (!row) return null;
+  const line1 = nonBlank(row[`${prefix}address_line1`]);
+  const line2 = nonBlank(row[`${prefix}address_line2`]);
+  const street = [line1, line2].filter(Boolean).join(' ') || null;
+  const parts = [
+    street,
+    nonBlank(row[`${prefix}city`]),
+    nonBlank(row[`${prefix}state`]),
+    nonBlank(row[`${prefix}zip`]),
+  ].filter(Boolean);
+  return parts.length ? parts.join(', ') : null;
+}
+
+function resolveSnapshotProductName(row) {
+  return nonBlank(row?.product_name_snapshot)
+    || nonBlank(row?.sp_product_name)
+    || nonBlank(row?.product_name);
+}
+
+function resolveSnapshotSiteAddress(row) {
+  const frozen = nonBlank(row?.site_address_snapshot);
+  if (frozen) return frozen;
+  // When pah.property_id is frozen on the ledger row, never fall through to
+  // the current scheduled property or customer primary address if that property
+  // row was deleted — misattributing an application to another property violates
+  // FDACS site integrity.
+  if (row?.property_id) return formatSiteAddress(row, 'pah_') || '';
+  return formatSiteAddress(row, 'ss_') || formatSiteAddress(row, '') || '';
+}
+
+async function detectSnapshotColumns(k) {
+  if (!k?.schema?.hasColumn) return { hasName: false, hasAddr: false, cache: new Map() };
+  try {
+    const [hasName, hasAddr] = await Promise.all([
+      k.schema.hasColumn('property_application_history', 'product_name_snapshot'),
+      k.schema.hasColumn('property_application_history', 'site_address_snapshot'),
+    ]);
+    return { hasName: Boolean(hasName), hasAddr: Boolean(hasAddr), cache: new Map() };
+  } catch {
+    return { hasName: false, hasAddr: false, cache: new Map() };
+  }
+}
+
+async function loadSiteAddressSnapshot(k, { propertyId, customerId, cache }) {
+  const key = `${propertyId || ''}:${customerId || ''}`;
+  if (cache.has(key)) return cache.get(key);
+  let resolved = null;
+  if (propertyId) {
+    const prop = await savepointRead(k, (kk) => kk('customer_properties')
+      .where({ id: propertyId })
+      .first('address_line1', 'address_line2', 'city', 'state', 'zip')).catch(() => null);
+    resolved = formatSiteAddress(prop);
+  }
+  if (!resolved && !propertyId && customerId) {
+    const cust = await savepointRead(k, (kk) => kk('customers')
+      .where({ id: customerId })
+      .first('address_line1', 'address_line2', 'city', 'state', 'zip')).catch(() => null);
+    resolved = formatSiteAddress(cust);
+  }
+  cache.set(key, resolved);
+  return resolved;
+}
+
+async function buildSnapshotFields(k, snapshotCols, { sp, catalog, propertyId, customerId }) {
+  const fields = {};
+  if (snapshotCols.hasName) fields.product_name_snapshot = nonBlank(sp.product_name) || nonBlank(catalog?.name);
+  if (snapshotCols.hasAddr) fields.site_address_snapshot = await loadSiteAddressSnapshot(k, { propertyId, customerId, cache: snapshotCols.cache });
+  return fields;
+}
+
+function quantityFieldsFor(sp) {
+  const quantityApplied = finiteOrNull(sp.total_amount);
+  return { quantity_applied: quantityApplied, quantity_unit: quantityApplied != null ? nonBlank(sp.amount_unit) : null };
+}
+
 // "Partly cloudy 84F 71% RH" — fits the varchar(30) column. NULL when the
 // capture has nothing useful; never a guessed value.
 function weatherSummaryLabel(conditions) {
@@ -347,31 +428,15 @@ const ComplianceService = {
       return placedLookup;
     };
 
-    // Rows already ledgered for this record. New-style rows are identified
-    // by service_product_id; legacy rows (NULL there) by catalog product.
-    const existingRows = await k('property_application_history')
-      .where({ service_record_id: serviceRecordId })
-      .select('service_product_id', 'product_id');
-    // The add-on a product row belongs to rides the ledger (migration 20261010210000): a host row and an add-on row of the
-    // SAME product on one record are two applications and two ledger rows. Asked once, only when a row carries a tag.
+    const existingRows = await k('property_application_history').where({ service_record_id: serviceRecordId }).select('service_product_id', 'product_id');
     let ledgerKeepsAddOn = false;
     if (products.some((sp) => sp.area_addon_key)) {
       try { ledgerKeepsAddOn = !!(await k.schema.hasColumn('property_application_history', 'area_addon_key')); } catch { ledgerKeepsAddOn = false; }
     }
-    const ledgeredServiceProductIds = new Set(
-      existingRows.map((r) => r.service_product_id).filter(Boolean)
-    );
-    const legacyLedgeredProductIds = new Set(
-      existingRows.filter((r) => !r.service_product_id).map((r) => r.product_id).filter(Boolean)
-    );
-    // A legacy row with NO catalog product can't be tied to a specific
-    // service_products row. When one exists, skip products that also resolve
-    // to no catalog product — a duplicate in a state-auditable ledger
-    // (inflating limit counts) is worse than leaving the legacy row as the
-    // record of that application.
-    const hasUnidentifiedLegacyRow = existingRows.some(
-      (r) => !r.service_product_id && !r.product_id
-    );
+    const snapshotCols = await detectSnapshotColumns(k);
+    const ledgeredServiceProductIds = new Set(existingRows.map((r) => r.service_product_id).filter(Boolean));
+    const legacyLedgeredProductIds = new Set(existingRows.filter((r) => !r.service_product_id).map((r) => r.product_id).filter(Boolean));
+    const hasUnidentifiedLegacyRow = existingRows.some((r) => !r.service_product_id && !r.product_id);
 
     // Weather at application time — captured on the service_record by the
     // completion route (fetchApplicationConditions → FAWN / Open-Meteo).
@@ -393,22 +458,19 @@ const ComplianceService = {
       if (productId && legacyLedgeredProductIds.has(productId)) continue;
       if (!productId && hasUnidentifiedLegacyRow) continue;
 
+      const resolvedPropertyId = sp.treated_place && !treatedPropertyId ? await placedProperty() : treatedPropertyId;
+      const snapshotFields = await buildSnapshotFields(k, snapshotCols, { sp, catalog, propertyId: resolvedPropertyId, customerId: sr.customer_id });
+
       const record = {
         customer_id: sr.customer_id,
         service_record_id: serviceRecordId,
         service_product_id: sp.id,
-        property_id: sp.treated_place && !treatedPropertyId ? await placedProperty() : treatedPropertyId,
+        property_id: resolvedPropertyId,
         product_id: productId,
         technician_id: sr.technician_id,
         application_date: sr.service_date || etDateString(),
-        // Quantity actually applied lives in total_amount/amount_unit on
-        // service_products. The old writer read the nonexistent
-        // sp.quantity_applied and fell back to the application RATE —
-        // conflating rate with quantity in the DACS export, which reports
-        // both fields separately. No rate fallback: an absent quantity
-        // stays NULL rather than misreporting the rate as a total.
-        quantity_applied: finiteOrNull(sp.total_amount),
-        quantity_unit: sp.total_amount != null ? (sp.amount_unit || sp.rate_unit || null) : null,
+        // Quantity actually applied lives in total_amount/amount_unit on service_products (no rate_unit fallback).
+        ...quantityFieldsFor(sp),
         application_rate: sp.application_rate || null,
         rate_unit: sp.rate_unit || null,
         active_ingredient: catalog?.active_ingredient || sp.active_ingredient || null,
@@ -432,6 +494,7 @@ const ComplianceService = {
         // the product record carries one (the completion writes it while the gate is live), so every other row inserts as before.
         ...require('./lawn-trouble-areas').ledgerPlace(sp),
         ...(ledgerKeepsAddOn && sp.area_addon_key ? { area_addon_key: sp.area_addon_key } : {}),
+        ...snapshotFields,
       };
 
       // Catch-all DO NOTHING (no conflict target): a race can conflict on
@@ -460,15 +523,23 @@ const ComplianceService = {
   async getApplications({ startDate, endDate, technicianId, customerId, productName, limit = 50, offset = 0 } = {}) {
     let query = db('property_application_history as pah')
       .leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id')
+      .leftJoin('service_products as sp', 'pah.service_product_id', 'sp.id')
       .leftJoin('customers as c', 'pah.customer_id', 'c.id')
       .leftJoin('technicians as t', 'pah.technician_id', 't.id')
+      .leftJoin('service_records as sr', 'pah.service_record_id', 'sr.id')
+      .leftJoin('scheduled_services as ss', 'sr.scheduled_service_id', 'ss.id')
+      .leftJoin('customer_properties as cp_pah', 'pah.property_id', 'cp_pah.id')
+      .leftJoin('customer_properties as cp_ss', 'ss.property_id', 'cp_ss.id')
       // Retracted rows (recap deselection corrections) are excluded from
       // all compliance reporting — the row survives for audit only.
       .whereNull('pah.retracted_at')
       .select(
         'pah.*',
         'pc.name as product_name',
-        'c.first_name', 'c.last_name', 'c.address_line1', 'c.city', 'c.zip',
+        'sp.product_name as sp_product_name',
+        'cp_pah.address_line1 as pah_address_line1', 'cp_pah.address_line2 as pah_address_line2', 'cp_pah.city as pah_city', 'cp_pah.state as pah_state', 'cp_pah.zip as pah_zip',
+        'cp_ss.address_line1 as ss_address_line1', 'cp_ss.address_line2 as ss_address_line2', 'cp_ss.city as ss_city', 'cp_ss.state as ss_state', 'cp_ss.zip as ss_zip',
+        'c.first_name', 'c.last_name', 'c.address_line1', 'c.address_line2', 'c.city', 'c.state', 'c.zip',
         't.name as tech_name'
       );
 
@@ -476,7 +547,14 @@ const ComplianceService = {
     if (endDate) query = query.where('pah.application_date', '<=', endDate);
     if (technicianId) query = query.where('pah.technician_id', technicianId);
     if (customerId) query = query.where('pah.customer_id', customerId);
-    if (productName) query = query.where('pc.name', 'ilike', `%${productName}%`);
+    if (productName) {
+      const pattern = `%${productName}%`;
+      query = query.where(function matchProductName() {
+        this.where('pah.product_name_snapshot', 'ilike', pattern)
+          .orWhere('sp.product_name', 'ilike', pattern)
+          .orWhere('pc.name', 'ilike', pattern);
+      });
+    }
 
     // Count
     const countQuery = query.clone().clearSelect().clearOrder().count('* as count').first();
@@ -488,7 +566,7 @@ const ComplianceService = {
       applications: rows.map(r => ({
         id: r.id,
         applicationDate: r.application_date,
-        productName: r.product_name || 'Unknown',
+        productName: resolveSnapshotProductName(r) || 'Unknown',
         activeIngredient: r.active_ingredient,
         moaGroup: r.moa_group,
         epaRegNumber: r.epa_registration_number,
@@ -502,9 +580,13 @@ const ComplianceService = {
         applicatorLicense: r.applicator_license,
         customerName: r.first_name ? `${r.first_name} ${r.last_name}` : null,
         customerId: r.customer_id,
-        address: r.address_line1,
-        city: r.city,
-        zip: r.zip,
+        address: r.property_id
+          ? ([nonBlank(r.pah_address_line1), nonBlank(r.pah_address_line2)].filter(Boolean).join(' ') || null)
+          : ([nonBlank(r.ss_address_line1), nonBlank(r.ss_address_line2)].filter(Boolean).join(' ')
+            || [nonBlank(r.address_line1), nonBlank(r.address_line2)].filter(Boolean).join(' ') || null),
+        city: r.property_id ? nonBlank(r.pah_city) : (nonBlank(r.ss_city) || r.city),
+        zip: r.property_id ? nonBlank(r.pah_zip) : (nonBlank(r.ss_zip) || r.zip),
+        siteAddress: resolveSnapshotSiteAddress(r) || null,
         techName: r.tech_name,
         notes: r.notes,
       })),
@@ -523,10 +605,14 @@ const ComplianceService = {
 
     const rows = await db('property_application_history as pah')
       .leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id')
+      .leftJoin('service_products as sp', 'pah.service_product_id', 'sp.id')
       .leftJoin('customers as c', 'pah.customer_id', 'c.id')
       .leftJoin('technicians as t', 'pah.technician_id', 't.id')
       // The visit's saved weather, for the wind record columns.
       .leftJoin('service_records as sr', 'pah.service_record_id', 'sr.id')
+      .leftJoin('scheduled_services as ss', 'sr.scheduled_service_id', 'ss.id')
+      .leftJoin('customer_properties as cp_pah', 'pah.property_id', 'cp_pah.id')
+      .leftJoin('customer_properties as cp_ss', 'ss.property_id', 'cp_ss.id')
       .where('pah.application_date', '>=', start)
       .where('pah.application_date', '<=', end)
       // Retracted rows (recap deselection corrections) never reach the
@@ -535,26 +621,30 @@ const ComplianceService = {
       .select(
         'pah.*',
         'pc.name as product_name',
-        'c.first_name', 'c.last_name', 'c.address_line1', 'c.city', 'c.state', 'c.zip',
+        'sp.product_name as sp_product_name',
+        'cp_pah.address_line1 as pah_address_line1', 'cp_pah.address_line2 as pah_address_line2', 'cp_pah.city as pah_city', 'cp_pah.state as pah_state', 'cp_pah.zip as pah_zip',
+        'cp_ss.address_line1 as ss_address_line1', 'cp_ss.address_line2 as ss_address_line2', 'cp_ss.city as ss_city', 'cp_ss.state as ss_state', 'cp_ss.zip as ss_zip',
+        'c.first_name', 'c.last_name', 'c.address_line1', 'c.address_line2', 'c.city', 'c.state', 'c.zip',
         't.name as tech_name', 't.fl_applicator_license as tech_license',
         'sr.conditions as sr_conditions'
       )
       .orderBy('pah.application_date', 'asc');
 
     const totalApplications = rows.length;
-    const uniqueProducts = [...new Set(rows.map(r => r.product_name).filter(Boolean))];
+    const resolvedNames = rows.map(resolveSnapshotProductName);
+    const uniqueProducts = [...new Set(resolvedNames.filter(Boolean))];
     const restrictedUseCount = rows.filter(r => r.restricted_use).length;
 
     return {
       dateRange: { start, end },
       summary: { totalApplications, uniqueProducts: uniqueProducts.length, restrictedUseCount },
-      applications: rows.map(r => ({
+      applications: rows.map((r, idx) => ({
         date: r.application_date,
         applicatorName: r.tech_name,
         applicatorLicense: r.applicator_license || r.tech_license,
         customerName: r.first_name ? `${r.first_name} ${r.last_name}` : '',
-        siteAddress: [r.address_line1, r.city, r.state, r.zip].filter(Boolean).join(', '),
-        productName: r.product_name,
+        siteAddress: resolveSnapshotSiteAddress(r),
+        productName: resolvedNames[idx],
         epaRegNumber: r.epa_registration_number,
         activeIngredient: r.active_ingredient,
         applicationRate: r.application_rate,

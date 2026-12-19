@@ -709,8 +709,16 @@ describe('MobileDispatchList gate codes', () => {
   });
 });
 
-describe('MobileDispatchList planned arrival display (shared arrival windows parity)', () => {
-  it('shows planned arrival alongside the 2-hour window when plannedArrivalMin is present, and keeps stored window otherwise', () => {
+describe('MobileDispatchList booked window display (no guessed planned arrival times)', () => {
+  it('shows only the booked window even when plannedArrivalMin is present', () => {
+    const earlyBoraCare = {
+      ...SERVICE,
+      id: 'svc-early-1',
+      customerName: 'Early Stop',
+      windowStart: '07:00',
+      windowEnd: '10:00',
+      plannedArrivalMin: 7 * 60 + 54,
+    };
     const sharedSecond = {
       ...SERVICE,
       id: 'svc-shared-2',
@@ -732,12 +740,15 @@ describe('MobileDispatchList planned arrival display (shared arrival windows par
       <MobileDispatchList
         mode="day"
         date="2026-07-15"
-        services={[plainDone, sharedSecond]}
+        services={[earlyBoraCare, plainDone, sharedSecond]}
         technicians={[]}
       />,
     );
-    expect(screen.getByText('~9:50 AM · 9:00–11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('7:00–10:00 AM')).toBeInTheDocument();
     expect(screen.getByText('8:00–9:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('9:00–10:00 AM')).toBeInTheDocument();
+    expect(screen.queryByText(/~7:54 AM/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/~9:50 AM/)).not.toBeInTheDocument();
   });
 });
 

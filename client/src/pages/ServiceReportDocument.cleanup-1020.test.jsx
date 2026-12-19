@@ -7,7 +7,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import ServiceReportDocument from './ServiceReportDocument';
-import { rateWithBasis, techTextBeyondSummary, isTroubleSpotPhoto, sameSentence } from './serviceReportCleanup';
+import { formatApplicationRate, formatApplicationTotal, rateWithBasis, techTextBeyondSummary, isTroubleSpotPhoto, sameSentence } from './serviceReportCleanup';
 
 afterEach(() => cleanup());
 
@@ -66,6 +66,15 @@ describe('rate basis (item 5)', () => {
     const t = text(data({ applications: [app({ areaUnit: null, areaValue: null })] }));
     expect(t).toContain('4.04 lb');
     expect(t).not.toContain('per 1,000 sq ft');
+  });
+
+  it('formats shared web/PDF rate and total strings without raw fl_oz underscores', () => {
+    expect(formatApplicationRate({ rate: '0.625', rateUnit: 'fl_oz/gal' })).toBe('0.625 fl oz per gal');
+    expect(formatApplicationRate({ rate: '4.500', rateUnit: 'lb', areaUnit: 'sqft' })).toBe('4.5 lb per 1,000 sq ft');
+    expect(formatApplicationRate({ rate: '2.0', rateUnit: 'lb/palm' })).toBe('2 lb per palm');
+    expect(formatApplicationRate({ rate: '1', rateUnit: 'fl_oz' })).toBe('1 fl oz');
+    expect(formatApplicationTotal({ totalAmount: '2.500', amountUnit: 'fl_oz' })).toBe('2.5 fl oz');
+    expect(formatApplicationTotal({ totalAmount: null, amountUnit: 'fl_oz' })).toBeNull();
   });
 });
 

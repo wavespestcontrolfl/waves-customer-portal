@@ -15,7 +15,9 @@ const { parseHHMM } = require('./window-rules');
 const { plannedWorkMinutes } = require('./planning-minutes');
 const { loadTechStartPoints, homeFromMap } = require('./tech-start-point');
 const { normalizeRampMinutes, rampFromMap, annotateStopsWithRamp } = require('./tech-ramp');
-const { sharedArrivalWindowsLive, filterVerifiedDoubleBookedPairs } = require('./shared-arrival-windows');
+const {
+  sharedArrivalWindowsLive, filterVerifiedDoubleBookedPairs, annotateStopsForTechRole,
+} = require('./shared-arrival-windows');
 
 function resolveDoubleBookedVisits(stops, simulation, { origin, departureMin, RouteOptimizer } = {}) {
   const pairs = doubleBookedPairs(stops);
@@ -373,7 +375,7 @@ async function getScheduleQualityMeasurements(input = {}, conn = require('../../
   }
   const candidate = input.candidate_service_id
     ? await require('./gap-candidates').loadGapCandidate(input.candidate_service_id, conn) : null;
-  const techs = await applyAssignable(conn('technicians')).select('technicians.id', 'technicians.name', 'technicians.ramp_extra_minutes');
+  const techs = await applyAssignable(conn('technicians')).select('technicians.id', 'technicians.name', 'technicians.role', 'technicians.ramp_extra_minutes');
   // Every tech's start point in one query (none with the gate off); a tech
   // without one is measured from the office. Coordinates stay out of results.
   const techHomes = await loadTechStartPoints(conn, techs.map(tech => tech.id));
@@ -390,7 +392,7 @@ async function getScheduleQualityMeasurements(input = {}, conn = require('../../
     const unallocated = stops.filter(stop => !techs.some(tech => tech.id === stop.technician_id));
     const closed = blackouts.dates.has(date);
     const byTech = techs.map(tech => {
-      const techStops = stops.filter(stop => stop.technician_id === tech.id);
+      const techStops = annotateStopsForTechRole(stops.filter(stop => stop.technician_id === tech.id), tech.role);
       const home = homeFromMap(techHomes, tech.id);
       const quality = measureDayQuality(RouteOptimizer, techStops, {
         departureMinutes, targetReturnMinutes, breakMinutes, future: date > today,

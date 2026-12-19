@@ -54,6 +54,13 @@ function planningTableLive() {
 // The legacy default charge. A stored estimate above it is a real long job
 // (e.g. pest + termite bait at 120) and is never planned shorter.
 const LEGACY_DEFAULT_MINUTES = 60;
+// Owner 2026-12-19 ('adam 33'): Adam's own truck averages 33m pest / 32m lawn on
+// 90-day Bouncie GPS. Applied ONLY when callers opt in via `admin_truck_plan: true`
+// (role === 'admin' nightly packing & audit lateness checks); hired techs (Matt)
+// stay at 25/20 + Month-1 ramp, and customer prices / 2-hour windows stay unchanged.
+const ADMIN_TRUCK_PEST_MINUTES = 33;
+const ADMIN_TRUCK_LAWN_MINUTES = 32;
+const ADMIN_PEST_KINDS = new Set(['quarterlyPest', 'biMonthlyPest', 'monthlyPest']);
 
 const CADENCE = /quarterly|monthly|weekly|annual|every \d+ (weeks?|months?)|every other month/;
 const ONE_TIME = /one[- ]?time/;
@@ -75,7 +82,13 @@ const ROACH_RULES = [
   [/roach/, 'cockroach', 'cockroachFollowUp'],
 ];
 
-function pestMinutes(stop, name, { sizing = null, newVisit = false } = {}) {
+function withAdminTruckFloor(stop, resolved, floor, eligible = true) {
+  return stop.admin_truck_plan === true && eligible ? Math.max(resolved, floor) : resolved;
+}
+
+function pestMinutes(stop, name, opts) {
+  const sizing = opts?.sizing ?? null;
+  const newVisit = opts?.newVisit === true;
   const roach = ROACH_RULES.find(([re]) => re.test(name));
   if (roach) return PLANNING_MINUTES[isSecondStopFollowUp(stop) ? roach[2] : roach[1]];
   if (/vehicle|web sweep/.test(name)) return PLANNING_MINUTES.smallPestJob;
@@ -85,7 +98,8 @@ function pestMinutes(stop, name, { sizing = null, newVisit = false } = {}) {
   else if (/bi-?monthly|every other month|every 2 months/.test(name)) kind = 'biMonthlyPest';
   else if (/monthly/.test(name)) kind = 'monthlyPest';
   const base = kind === 'quarterlyPest' ? PLANNING_MINUTES.recurringPest : PLANNING_MINUTES[kind];
-  return sizedServiceMinutes(kind, sizing, { plan: true, newVisit }) ?? base;
+  const resolved = sizedServiceMinutes(kind, sizing, { plan: true, newVisit }) ?? base;
+  return withAdminTruckFloor(stop, resolved, ADMIN_TRUCK_PEST_MINUTES, !newVisit && ADMIN_PEST_KINDS.has(kind));
 }
 
 function rodentTermiteMinutes(name, { sizing = null, newVisit = false } = {}) {
@@ -137,15 +151,19 @@ function mistingMaintenanceMinutes(stop, name) {
   return null;
 }
 
-function lawnTableMinutes(stop, name, { sizing = null, newVisit = false } = {}) {
+function lawnTableMinutes(stop, name, opts) {
+  const sizing = opts?.sizing ?? null;
+  const newVisit = opts?.newVisit === true;
   if (LAWN_SPOT.test(name) && !/fertiliz/.test(name)) return PLANNING_MINUTES.lawnSpot;
   if (!newVisit && !isRecurring(stop, name)) {
-    return sizedServiceMinutes('lawnRound', sizing, { plan: true }) ?? PLANNING_MINUTES.lawnRound;
+    const round = sizedServiceMinutes('lawnRound', sizing, { plan: true }) ?? PLANNING_MINUTES.lawnRound;
+    return withAdminTruckFloor(stop, round, ADMIN_TRUCK_LAWN_MINUTES);
   }
   const monthly = !newVisit && /^(?!.*\bbi[- ]?monthly\b).*\bmonthly\b/.test(name);
   const kind = monthly ? 'monthlyLawn' : 'recurringLawn';
   const base = PLANNING_MINUTES[kind] + (newVisit ? 5 : 0);
-  return sizedServiceMinutes(kind, sizing, { plan: true, newVisit }) ?? base;
+  const resolved = sizedServiceMinutes(kind, sizing, { plan: true, newVisit }) ?? base;
+  return withAdminTruckFloor(stop, resolved, ADMIN_TRUCK_LAWN_MINUTES, !newVisit);
 }
 
 function callbackTableMinutes(stop, name) {

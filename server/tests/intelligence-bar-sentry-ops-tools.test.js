@@ -91,9 +91,10 @@ describe('intelligence bar Sentry ops tools', () => {
     const calledUrl = String(global.fetch.mock.calls[0][0]);
     expect(calledUrl).toContain('sort=freq');
     expect(calledUrl).toContain('is%3Aunresolved');
+    expect(decodeURIComponent(calledUrl)).toContain('!level:info');
   });
 
-  test('get_sentry_new_issues queries by age', async () => {
+  test('get_sentry_new_issues queries by age and excludes info-level breadcrumbs', async () => {
     process.env.SENTRY_API_TOKEN = 'sentry-token';
     global.fetch.mockResolvedValueOnce(jsonResponse([]));
 
@@ -102,6 +103,7 @@ describe('intelligence bar Sentry ops tools', () => {
     expect(result.first_seen_within_hours).toBe(12);
     const calledUrl = decodeURIComponent(String(global.fetch.mock.calls[0][0]));
     expect(calledUrl).toContain('age:-12h');
+    expect(calledUrl).toContain('!level:info');
   });
 
   test('get_sentry_issue_detail returns exception summary with capped frames', async () => {

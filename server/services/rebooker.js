@@ -372,9 +372,17 @@ async function tryClearCoVisitRebookerClash(trx, {
   return verdict.fits === true ? { blocked: false, cleared: true, routeOrder: verdict.order || null } : null;
 }
 
-async function resolveSharedArrivalRebookerClash({
-  trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, excludeServiceIds, occupancyClash, sharedHourAllowed, coVisitSameHourAllowed = false,
-}) {
+function autoPackSharedOpts(initiatedBy, windowStart, parseHHMM, maxConsecutive) {
+  if (!isNightWriter(initiatedBy)) return {};
+  const startMin = parseHHMM(windowStart);
+  return { maxConsecutiveSharedHours: maxConsecutive, targetHour: startMin == null ? null : Math.floor(startMin / 60) };
+}
+
+async function resolveSharedArrivalRebookerClash(opts) {
+  const {
+    trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, excludeServiceIds, occupancyClash, sharedHourAllowed,
+  } = opts;
+  const coVisitSameHourAllowed = opts.coVisitSameHourAllowed === true;
   const NOOP = { blocked: false, cleared: false, routeOrder: null };
   if (!sharedHourAllowed && !coVisitSameHourAllowed) return NOOP;
   const hasClash = Array.isArray(occupancyClash) && occupancyClash.length > 0;
@@ -383,7 +391,7 @@ async function resolveSharedArrivalRebookerClash({
   const needsLateReturnCheck = sharedHourAllowed && !hasClash && ((endMin != null && endMin > SHARED_LATE_HOUR_START_MIN) || techShiftHoursLive());
   if (!hasClash && !needsLateReturnCheck) return NOOP;
   const {
-    isHardConflictRow, canShareHour, verifyTechDaySharedHours, verifyNonOverlappingReturnCutoff,
+    MAX_CONSECUTIVE_SHARED_HOURS, isHardConflictRow, canShareHour, verifyTechDaySharedHours, verifyNonOverlappingReturnCutoff,
   } = require('./scheduling/shared-arrival-windows');
   if (hasClash && occupancyClash.some((c) => isHardConflictRow(c, keptTechId))) return NOOP;
   const { coords, candidateStop } = await loadSharedCandidateStop(trx, {
@@ -412,6 +420,7 @@ async function resolveSharedArrivalRebookerClash({
     excludeServiceIds,
     enforceReturnBySix: true,
     allowEqualHourPermutations: true,
+    ...autoPackSharedOpts(opts.initiatedBy, updates?.window_start, parseHHMM, MAX_CONSECUTIVE_SHARED_HOURS),
   });
   return {
     blocked: false,
@@ -2899,7 +2908,7 @@ class SmartRebooker {
         assertConflictSnapshot(snapshot, options);
         const sharedCheck = await resolveSharedArrivalRebookerClash({
           trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd,
-          excludeServiceIds: probeExcludeIds, occupancyClash, sharedHourAllowed, coVisitSameHourAllowed,
+          excludeServiceIds: probeExcludeIds, occupancyClash, sharedHourAllowed, coVisitSameHourAllowed, initiatedBy,
         });
         sharedRouteOrder = sharedCheck.routeOrder;
         if (shouldRejectOccupancy(occupancyClash, sharedCheck)) {

@@ -6,21 +6,30 @@ description: Use for ANY UI work on any portal surface — which style system a 
 # Waves portal design systems
 
 Authoritative specs (this skill is the map, those are the law):
-- `docs/design/waves-portal-ui-redesign-spec.md` — full monochrome admin spec
+- `docs/design/DECISIONS.md` — architectural decisions log + full PR history;
+  append new entries at bottom, never edit old ones (see **2026-12-15** and
+  **2026-12-19 Waves Admin V2 unification** entries)
+- `client/src/styles/admin-waves.css` + `client/src/styles/admin-dark.css` +
+  `client/src/styles/ui-workspace.css` — canonical Waves Admin V2 light & dark tokens
+- `docs/design/waves-portal-ui-redesign-spec.md` — historical layout/density
+  baseline (monochrome/light-only/radius rules superseded for `/admin/*` on 2026-12-19)
 - `docs/design/waves-customer-facing-design-brief.md` — customer-surface warm
   tone (do NOT apply the admin spec to customer surfaces)
-- `docs/design/DECISIONS.md` — architectural decisions log + full PR history;
-  append new entries at bottom, never edit old ones
 
 ## The two style systems (never mix in one component)
 
-**Tier 1 V2 (now-default admin)** — `import { Button, Badge, Card, ... }
-from 'components/ui'`. 13 primitives in `client/src/components/ui/`.
-Tailwind tokens in `client/tailwind.config.js`: zinc ramp, alert red, type
-scale 11–28, `border-hairline`, letterSpacing `label`/`tight`/`display`.
-`darkMode: false`; `fontWeight` restricted to 400/500 — do not add weight
-600/700. Reference page at `/admin/_design-system` (dev-gated; excluded
-from robots.txt).
+**Tier 1 V2 (now-default admin — Waves Admin V2)** — `import { Button, Badge, Card, UiSurface, ... }
+from 'components/ui'`. 13 primitives in `client/src/components/ui/` wrapped in
+`<UiSurface density="comfortable|compact|touch">` so labels, badges, tables,
+and controls stay at the 14px readability floor and 44–48px touch targets.
+Styling comes from semantic Waves Admin CSS variables in `admin-waves.css` and
+`admin-dark.css` (`--surface-*`, `--border-*`, `--text-*`, `--waves-navy`,
+`--waves-ocean`, `--waves-ice`, `--waves-gold` / `--waves-gold-ink`) scoped to
+`.admin-shell-v2` and `html.admin-app[data-admin-theme="dark"]`.
+Tailwind keeps `darkMode: false` (never write Tailwind `dark:` utilities — they
+compile to nothing; use semantic CSS tokens and `admin-waves.css` classes).
+Weights 400/500/600/700 are allowed for meaningful hierarchy. Reference page at
+`/admin/_design-system` (dev-gated; excluded from robots.txt).
 
 **Legacy / V1 / Tier 2** — inline styles + the `D` dark palette:
 
@@ -69,13 +78,18 @@ calling any export here dead. The
 `export default function ...Page()` component is gone from each — do not
 resurrect it, and do not delete these files as "dead code".
 
-## Rules for Tier 1 V2 work
+## Rules for Tier 1 V2 work (updated 2026-12-19)
 
 - Visual-refresh PRs are **strict 1:1** on data, endpoints, metrics, and
   behavior. Content changes and visual changes never share a PR.
-- Use `components/ui` primitives + Tailwind zinc ramp + `border-hairline`
-  chrome.
-- `alert-fg` (red) is reserved for genuine alerts only — never decoration.
+- **Waves Admin V2 palette across all new and refreshed `/admin/*` screens:**
+  - Use `components/ui` primitives inside `<UiSurface density="comfortable">` (or `touch` for field-heavy panels) and semantic tokens from `admin-waves.css` (`--waves-navy`, `--waves-ocean`, `--waves-ice`, `--surface-*`, `--text-*`, `--border-*`).
+  - Use **Waves blues** for navigation, active selections, progress fills, and section emphasis; `14px` rounded cards (`Card` / `ui-card`).
+  - Reserve **Waves yellow (`#FFD700`) with dark-blue (`#04395E`) text** strictly for ONE primary action button (`ui-btn-primary`) per screen — never promote secondary or destructive/risky controls to yellow.
+  - **No hardcoded light hexes** (`bg-[#F4F4F5]`, `text-[#111827]`, inline `color: '#...'`) and **no dark-unsafe SVG fills/strokes** (`fill-zinc-900`, `stroke="#e4e4e7"`) — use `currentColor` and CSS variables so light & dark mode both pass AA contrast (`admin-waves-theme-guard.test.js`).
+  - Keep Dec 1 restraints: clean hierarchy, no pill clutter, no decorative icons/emojis, `alert-fg` (red) reserved strictly for genuine alerts/warnings.
+  - **Shared `.tech-field` surfaces** (Today, Field Protocols, Win Card): preserve high-contrast outdoor legibility (`--tf-*` / `--tfx-*`, near-black safety/mix ink in light mode, crisp white in dark mode), 48px touch targets, and zero customer prices for technicians.
+  - **Legacy bug-fix rule:** small bug fixes on untouched legacy/older screens keep that screen's existing style (no drive-by full restyles inside unrelated bug-fix PRs).
 
 **Exception — Customers V2 status indicators (`/admin/customers` Directory
 + Customer 360):** colored decoration is intentional on the customers
@@ -93,7 +107,7 @@ tabs and buttons, green positive tags and cream page background are
 owner-directed brand theming (#2021, 2026-06-22). Keep them. The 14px
 floor still applies there.
 
-Other admin surfaces follow strict zinc + alert-fg-for-alerts-only rules.
+Other new and refreshed admin surfaces follow the unified Waves Admin V2 rules above (`DECISIONS.md` 2026-12-19).
 
 ## Feature flags
 
@@ -135,8 +149,9 @@ Anton / Luckiest Guy / Baloo there. Full decisions:
   exact coverage lives in `scripts/check-portal-brand.js`, not here. It is
   necessary but not sufficient: 14px is legal by design, so it cannot judge
   the primary-prose rule above, and a pass is NOT proof of compliance.
-- Never apply customer-facing brand styling (Luckiest Guy / Baloo 2 / gold
-  pill / mascot) inside `/admin/*` — admin stays monochrome.
+- Never apply customer-facing marketing/Liquid Glass styling (Luckiest Guy /
+  Baloo 2 / frosted customer cards / mascot banners) inside `/admin/*` — staff
+  admin uses Waves Admin V2 (`admin-waves.css`), not customer Liquid Glass.
 - **iOS PWA safe areas:** `viewport-fit=cover` is global in the standalone
   PWA, so ANY new `top:0` fixed/sticky header or full-screen overlay (admin,
   customer, or tech) must pad with

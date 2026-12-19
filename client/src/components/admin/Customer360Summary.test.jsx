@@ -95,8 +95,8 @@ describe("Customer360Summary access notes", () => {
   });
 });
 
-describe("Customer360Summary arrival window display", () => {
-  it("shows planned arrival beside the 2-hour arrival window when planned_arrival_min is present", () => {
+describe("Customer360Summary booked window display", () => {
+  it("shows only the booked window even when planned_arrival_min is present", () => {
     renderSummary({
       isAdmin: true,
       upcoming: [{
@@ -111,24 +111,25 @@ describe("Customer360Summary arrival window display", () => {
       }],
     });
 
-    expect(screen.getByText(/Planned ~9:50 AM · 9:00–11:00 AM window/)).toBeInTheDocument();
+    expect(screen.getByText(/December 5 · 9:00–10:00 AM/)).toBeInTheDocument();
+    expect(screen.queryByText(/Planned ~9:50 AM/)).not.toBeInTheDocument();
   });
 
-  it("shows the 2-hour arrival window when planned arrival is absent", () => {
+  it("shows the full booked window for multi-hour jobs when planned arrival is absent", () => {
     renderSummary({
       isAdmin: true,
       upcoming: [{
         id: "svc-2",
-        service_type: "Quarterly Pest Control Service",
-        scheduled_date: "2026-12-05",
-        window_start: "14:00:00",
-        window_end: "15:00:00",
+        service_type: "Bora-Care Wood Treatment Service",
+        scheduled_date: "2026-12-19",
+        window_start: "07:00:00",
+        window_end: "10:00:00",
         technician_name: "Adam",
         status: "confirmed",
       }],
     });
 
-    expect(screen.getByText(/2:00–4:00 PM arrival window/)).toBeInTheDocument();
+    expect(screen.getByText(/December 19 · 7:00–10:00 AM/)).toBeInTheDocument();
   });
 });
 

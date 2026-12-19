@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_CLOSEOUT_SKIP_CARD_CHARGE=true (owner 2026-12-19 "ok do your picks", Fable 5.2 advised, <$1/mo occasional unpaid-invoice reminder SMS, dark by default: enables the per-visit "Don't charge saved card" 3-way closeout choice [Check / Cash (admin-only) / Zelle later] in Fast Complete & SchedulePage and records structured_notes.cardChargeSkippedAtCloseout so completion rails, completion-balance-sweep, and stripe.js chargeInvoiceWithSavedCard never auto-charge that visit's saved card while preserving admin operatorOverride undo; active estimate_card_holds hide the option and refuse 409; Checkout -> Send Invoice also marks invoice_already_sent so follow-up saves/sweeps never surprise-charge. Readers always honor already-stored skip facts even if the gate is flipped off. Read at call time via closeoutSkipCardChargeLive(), strict 'true'. Off = UI hidden, API refuses skipCardCharge 400, zero extra schedule queries. Owner-flip only. Kill = unset.)
  *   GATE_GENERAL_PEST_FIRST_VISIT_TREATS=true (owner 2026-12-18 "ok do tehse", Fable 5.2 + Astra 6.3 advised, $0/mo, dark by default: suppresses the free-consultation / Waves Assessment offer on estimate pages, gone-quiet estimate emails, and new-lead emails ONLY when positive structured/service evidence identifies standard residential general pest with zero lawn, tree & shrub, termite/WDO/swarmer/wood, rodent/exclusion, mosquito, German roach/bed bug/flea/bee/wasp, commercial, or inspection-request cues — keeping free Waves Assessments intact for every complex/non-general-pest inquiry. Read at call time via generalPestFirstVisitTreatsLive(), strict 'true'. Off = byte-identical consultation offers. Owner-flip only. Kill = unset.)
  *   GATE_CALL_MISSED_INSTANT_SMS=true (owner 2026-12-18 "go all", est. Twilio SMS share of $0.11-$0.24/day / $3.16-$7.20/mo across Phase 2a, dark by default: 1-min unsigned "Waves" SMS on missed inbound calls / lead voicemails deduped against GATE_MISSED_CALL_TEXT_BACK & voicemail_sms_claims, under caller-local + ET quiet hours, 2/24h cap, STOP/past-decline vetoes & 1 open question; owner flips after $0 60d replay. Kill: unset.)
  *   GATE_CALL_PRICE_LINK_SMS=true (owner 2026-12-18 "go all", est. Twilio SMS share of $0.11-$0.24/day / $3.16-$7.20/mo across Phase 2a, dark by default: unsigned "Waves" residential price link SMS when caller asks for a quote under Phase 2a quiet-hours/cap/STOP/past-decline guards; owner flips after $0 60d replay. Kill: unset.)
@@ -10089,3 +10090,14 @@ function callAddressClarifySmsLive(env = process.env) {
 }
 // GATE_CALL_ADDRESS_CLARIFY_SMS reader, on its own line so gate PRs never conflict.
 module.exports.callAddressClarifySmsLive = callAddressClarifySmsLive;
+
+// GATE_CLOSEOUT_SKIP_CARD_CHARGE read at CALL time (owner 2026-12-19 "ok do your picks", Fable 5.2 advised, DARK by default).
+// Strict 'true'. Gates ONLY the writer/UI for the per-visit "Don't charge saved card" closeout choice (check / cash [admin-only] / Zelle later)
+// and Checkout->Invoice auto-skip; readers (completion rails, stripe.js, balance sweep, autopay-invoice-hold, report-only-payment-alert) ALWAYS
+// honor any already-stored cardChargeSkippedAtCloseout fact even if flipped back off. Charge-lane gate + skipped Zelle invoices receive normal
+// unpaid reminders (<$1/mo SMS) — owner-flip only. Kill = unset.
+function closeoutSkipCardChargeLive(env = process.env) {
+  return env.GATE_CLOSEOUT_SKIP_CARD_CHARGE === 'true';
+}
+// GATE_CLOSEOUT_SKIP_CARD_CHARGE reader, on its own line so gate PRs never conflict.
+module.exports.closeoutSkipCardChargeLive = closeoutSkipCardChargeLive;

@@ -210,6 +210,21 @@ async function withdrawPayerOwnedInvoice(packet, database) {
 }
 
 /** One automatic collection decision for the saved visit, using the invoice rail. */
+async function collectAutopayForVisitCompletion(database, { visit, invoice, packet, customer, method }) {
+  const { customerOnAutopay } = require('./autopay-eligibility');
+  const closeoutSkip = await require('./closeout-card-skip').handleVisitCompletionCloseoutSkip(database, invoice, visit);
+  if (closeoutSkip.skipped) return { charged: false, reason: closeoutSkip.reason };
+  if (method && await customerOnAutopay(customer, { db: database, failClosed: true })
+    && !await require('./bill-by-invoice').billByInvoiceInvoice(database, invoice)) {
+    await require('./stripe').chargeInvoiceWithSavedCard(invoice.id, method.id, {
+      requireAutopayForCustomerId: customer.id, requireVisitCompletionPacketId: packet.id,
+      refuseWhenDunningStopped: true, deferReceiptDelivery: true,
+    });
+    return { charged: true, reason: null };
+  }
+  return { charged: false, reason: null };
+}
+
 async function collectVisitCompletionInvoice(packetId, database = db) {
   const packet = await database('visit_completion_packets').where({ id: packetId }).first();
   if (!packet) throw new Error('Visit completion packet not found');
@@ -283,7 +298,7 @@ async function collectVisitCompletionInvoice(packetId, database = db) {
     // still settle zero through the same locked, non-cash invoice authority.
     terminalReason = previous.last_error;
   }
-  const { customerOnAutopay, getChargeableAutopayMethod } = require('./autopay-eligibility');
+  const { getChargeableAutopayMethod } = require('./autopay-eligibility');
   let outcome = 'suppressed';
   let reason = 'payment_needed';
   try {
@@ -333,20 +348,9 @@ async function collectVisitCompletionInvoice(packetId, database = db) {
       // (owner 2026-10-30, bill-by-invoice.js): Auto Pay never collects it, so
       // it lands like a customer with no method. A failed read throws into the
       // catch below: a retry, nothing charged.
-      if (method && await customerOnAutopay(customer, { db: database, failClosed: true })
-        && !await require('./bill-by-invoice').billByInvoiceInvoice(database, invoice)) {
-        await require('./stripe').chargeInvoiceWithSavedCard(invoice.id, method.id, {
-          requireAutopayForCustomerId: customer.id, requireVisitCompletionPacketId: packet.id,
-          refuseWhenDunningStopped: true,
-          // The combined-visit summary text may carry this receipt's link
-          // (visit-completion-summary.js): the receipt job waits, as it does
-          // for the completion text's own combined receipt, until the coordinator
-          // has decided. Its email still sends.
-          deferReceiptDelivery: true,
-        });
-        outcome = 'sent';
-        reason = null;
-      }
+      const autopayResult = await collectAutopayForVisitCompletion(database, { visit, invoice, packet, customer, method });
+      if (autopayResult.charged) { outcome = 'sent'; reason = null; }
+      else if (autopayResult.reason) reason = autopayResult.reason;
     }
   } catch (err) {
     const verdict = classifyVisitPaymentError(err);
@@ -387,6 +391,12 @@ function classifyVisitPaymentError(err) {
     // Retryable and non-durable: no billing_hold, no office_required; the
     // next attempt after the office releases the hold charges normally.
     return { outcome: 'retry', reason: 'payment_pending', billingHold: false };
+  }
+  if (err?.code === 'CARD_CHARGE_SKIPPED_AT_CLOSEOUT') {
+    if (err.skipReason === 'check' || err.skipReason === 'cash') {
+      return { outcome: undefined, reason: 'office_required', billingHold: true };
+    }
+    return { outcome: undefined, reason: 'payment_needed', billingHold: false };
   }
   if (['VISIT_PAYMENT_REVIEW_REQUIRED', 'INVOICE_COLLECTION_STOPPED'].includes(err.code)) {
     return { outcome: undefined, reason: 'office_required', billingHold: true };

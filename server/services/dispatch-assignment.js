@@ -411,7 +411,7 @@ async function assignDispatchJob({ jobId, technicianId, actorId, emit = true, tr
     // (noticeSnapshot) moves the visit off the row's slot (Codex #5783/#5786).
     previous: noticePrevious || (Object.keys(overrides).length ? rowSnapshot : null),
   });
-
+  recordTechnicianAssignmentAudit({ jobId, fromTechId, newTechId, actorId, trx });
   // Work days (GATE_TECH_WORK_DAYS): an office assignment or board drag onto a
   // day the technician does not work is allowed; the result carries one plain
   // warning line for the route to return. Gate off: no read, no `warnings` key.
@@ -436,12 +436,8 @@ async function assignDispatchJob({ jobId, technicianId, actorId, emit = true, tr
     const { commitPromiseOf } = require('../utils/trx-commit-promise');
     const commitPromise = commitPromiseOf(trx);
     if (commitPromise) {
-      commitPromise.then(emitUpdate).catch((err) => {
-        logger.error(`[dispatch-assignment] transaction failed before broadcast for ${jobId}: ${err.message}`);
-      });
-    } else {
-      await emitUpdate();
-    }
+      commitPromise.then(emitUpdate).catch((err) => logger.error(`[dispatch-assignment] transaction failed before broadcast for ${jobId}: ${err.message}`));
+    } else await emitUpdate();
   }
 
   // Visit-group seam (visit-group-scope.md §2, rev-5 item 6): the visit
@@ -488,6 +484,18 @@ async function assignDispatchJob({ jobId, technicianId, actorId, emit = true, tr
     // (assignScheduleJobs' series siblings). Gate off: [] and no key.
     ...(capabilityLines.length ? { capabilityWarnings: capabilityLines } : {}),
   };
+}
+
+function recordTechnicianAssignmentAudit({ jobId, fromTechId, newTechId, actorId, trx }) {
+  const write = () => require('./audit-log').auditDispatchTechnicianAssigned({
+    actor_id: actorId || null,
+    service_id: jobId,
+    from_technician_id: fromTechId || null,
+    to_technician_id: newTechId || null,
+  });
+  const commitPromise = require('../utils/trx-commit-promise').commitPromiseOf(trx);
+  if (commitPromise) commitPromise.then(write).catch(() => {});
+  else void write();
 }
 
 module.exports = {

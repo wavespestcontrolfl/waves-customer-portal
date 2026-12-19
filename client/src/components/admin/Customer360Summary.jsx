@@ -3,7 +3,7 @@ import { AlertCircle, Calendar, ClipboardCheck, FileText, History, KeyRound, Mes
 import { appointmentUrl, canRescheduleVisit } from "../schedule/visitActions";
 import { buttonStyles, Button } from "../ui";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
-import { formatWindowWithPlanned } from "../../lib/arrivalWindowDisplay";
+import { formatTimeWindow } from "../schedule/timeWindow";
 
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const date = (value) => formatETDateOnly(value, { month: "long", day: "numeric" });
@@ -65,11 +65,7 @@ function bookingUrl(id) {
 function NextAppointment({ isAdmin, customer, upcoming, instructions, onViewServices }) {
   const next = upcoming[0];
   if (!next) return <section className="c360-next-service"><h2><Calendar size={15} aria-hidden="true" />Next appointment</h2><p>No upcoming appointment.</p>{isAdmin && customer.id && <Link className={buttonStyles({ variant: "secondary", density: "comfortable" })} to={bookingUrl(customer.id)}>Book appointment</Link>}</section>;
-  const windowLabel = formatWindowWithPlanned({
-    windowStart: next.window_start,
-    windowEnd: next.window_end,
-    plannedArrivalMin: next.planned_arrival_min ?? next.plannedArrivalMin ?? null,
-  });
+  const windowLabel = formatTimeWindow(next.window_start, next.window_end);
   const appointmentHref = appointmentUrl(next.id, next.scheduled_date);
   return <section className="c360-next-service"><h2><Calendar size={15} aria-hidden="true" />Next appointment</h2>
     <h3>{next.service_type || "Service"}</h3>

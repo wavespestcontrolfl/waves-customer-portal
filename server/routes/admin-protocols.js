@@ -64,6 +64,7 @@ const bermudaRemoval = require('../services/lawn-bermuda-removal');
 const roundsCatchUp = require('../services/lawn-rounds-catchup');
 const { tankReferenceAcrossTanks, tanksDiffer, sprayerTestWarning } = require('../services/lawn-tank-reference');
 const { spreaderForLine } = require('../services/spreader-settings');
+const { buildTruckCardsPayload } = require('../services/truck-cards-data');
 
 // Only a spreader card (not a hand-shaker bait, a sprayed product or a SKIP line) gets a spreader number.
 const spreaderForTankLine = (product, line, amounts) => (amounts?.application === 'spreader' && amounts.applicator === 'spreader'
@@ -2280,6 +2281,14 @@ router.get('/job-card/:serviceId', async (req, res, next) => {
     if (err.statusCode === 503) return res.status(503).json({ error: err.message });
     next(err);
   }
+});
+
+// GET /api/admin/protocols/truck-cards — Live printable truck cards from catalog + spreader + protocols (zero pricing)
+router.get('/truck-cards', async (req, res, next) => {
+  try {
+    const payload = await buildTruckCardsPayload();
+    res.json(payload);
+  } catch (err) { next(err); }
 });
 
 function catalogLinksForRow(row) {
