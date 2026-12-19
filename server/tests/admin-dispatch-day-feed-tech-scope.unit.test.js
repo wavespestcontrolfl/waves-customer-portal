@@ -53,6 +53,9 @@ jest.mock('../services/time-tracking', () => ({ adminEditEntry: jest.fn(async ()
 // paths — none of them is the subject of the finding.
 jest.mock('../utils/last-line-service', () => ({
   loadLastServices: jest.fn(async () => ({ lastService: null, lastLineService: null })),
+  loadBatchLastServices: jest.fn(async () => ({
+    resolve: jest.fn(async () => ({ lastService: null, lastLineService: null })),
+  })),
   loadRecentLineServices: jest.fn(async () => []),
 }));
 jest.mock('../services/autopay-eligibility', () => ({
