@@ -24,6 +24,7 @@ const { deliverOpsDigest } = require('./ops-digest');
 const { retireIfClean } = require('./ops-digest-fall-off');
 const { resolveCompletionProfileForScheduledService } = require('./service-completion-profiles');
 const { etDateString, formatETDayDate, formatETTime } = require('../utils/datetime-et');
+const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
 const OPS_KEY = 'ops-integrity-daily-check';
 // Explicit end date (owner 2026-11-26 rule): covers Q1 2027 annual-prepay completions
@@ -174,6 +175,7 @@ async function readRelayBotAniEstimates(knex, since) {
     .whereIn('e.status', ['draft', 'sent', 'viewed'])
     .whereNull('e.archived_at')
     .where('e.created_at', '>=', since)
+    .modify((q) => whereNotSandboxCall(q, 'cl.source'))
     .whereRaw("cl.metadata->'ai_caller_relay'->>'detected' = 'true'")
     .whereRaw("COALESCE(cl.direction, 'inbound') NOT LIKE 'outbound%'")
     .whereRaw("LENGTH(regexp_replace(COALESCE(cl.from_phone, ''), '\\D', '', 'g')) >= 10")
@@ -194,6 +196,7 @@ async function readRelayLinkedCustomers(knex, since) {
     .whereNull('cu.deleted_at')
     .whereNull('cu.stripe_customer_id')
     .where('cl.created_at', '>=', since)
+    .modify((q) => whereNotSandboxCall(q, 'cl.source'))
     .where((q) => q
       .whereRaw("cl.metadata->'ai_caller_relay'->>'detected' = 'true'")
       .orWhere((mismatch) => mismatch

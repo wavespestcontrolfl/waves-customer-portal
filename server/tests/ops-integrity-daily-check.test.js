@@ -25,6 +25,7 @@ function makeKnex({ prepayRows = [], projectPages = [[]], tfCustomers = [], tfEs
       whereNotIn: jest.fn(() => chain),
       whereRaw: jest.fn(() => chain),
       orWhere: jest.fn(() => chain),
+      modify: jest.fn((fn) => { fn(chain); return chain; }),
       orderBy: jest.fn(() => chain),
       limit: jest.fn(() => chain),
       offset: jest.fn((n) => {
