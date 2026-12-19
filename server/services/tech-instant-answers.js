@@ -19,6 +19,7 @@ const { deterministicVisitFacts } = require('./previsit-brief');
 const { redactAccessCodes } = require('./context-aggregator');
 const { liveStops } = require('./visit-tech-relay');
 const { readHomeNote } = require('./home-note');
+const { buildCallbackPhotoAnchor } = require('./waves-vision-field');
 
 // The tech day plan order: dispatch.js jobs, stops-ahead.js and
 // visit-tech-relay.js sort the same way (route_order, window start, created).
@@ -30,6 +31,7 @@ const INSTANT_ANSWER_KINDS = {
   access_notes: 'Access notes',
   last_treatment: 'Last treatment',
   departure_check: 'Departure check',
+  callback_anchor: 'Callback photo check',
 };
 
 // At the stop: the operational status says on_site, or the tracker says
@@ -234,6 +236,10 @@ async function stopAnswer(conn, kind, stop) {
   }
   if (kind === 'departure_check') {
     return { title: INSTANT_ANSWER_KINDS.departure_check, lines: await departureCheckLines(conn, stop) };
+  }
+  if (kind === 'callback_anchor') {
+    const anchor = await buildCallbackPhotoAnchor(conn, stop);
+    return { title: INSTANT_ANSWER_KINDS.callback_anchor, lines: anchor.lines };
   }
   const facts = await deterministicVisitFacts(stop, conn);
   return {
