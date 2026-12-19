@@ -47,7 +47,6 @@ import {
   useEstimateSend,
 } from "../../components/admin/EstimateSendDialog";
 import CustomerEstimatesPanel from "./CustomerEstimatesPanel";
-import AcceptedUnscheduledBanner from "../../components/admin/AcceptedUnscheduledBanner";
 import ServiceOutlineComposerModal from "../../components/admin/ServiceOutlineComposerModal";
 import WinLossSlicesCard from "./WinLossSlicesCard";
 import SourcePerformanceCard from "./SourcePerformanceCard";
@@ -122,7 +121,6 @@ const CreateAppointmentModal = lazyPanel(
   { dialog: "New appointment" },
 );
 import EstimateSoldByRow from "../../components/admin/EstimateSoldByRow";
-import EstimateSecondLookPanel from "../../components/admin/EstimateSecondLookPanel";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -275,25 +273,20 @@ const V3_CHIPS = [
     label: "Archived",
   },
 ];
-// The call-list & scheduling filters, added to whichever chip set is showing (V3_CHIPS
+// The call-list filters, added to whichever chip set is showing (V3_CHIPS
 // when estimates_v2_status_pills is on, PIPELINE_AND_RISK_FILTERS otherwise).
 const CALL_LIST_CHIPS = [
   { key: "call_today", label: "Call today" },
   { key: "awaiting_approval", label: "Awaiting approval" },
-  { key: "needs_scheduling", label: "Needs visit" },
   { key: "pick_reason", label: "Pick reason" },
 ];
 const CALL_LIST_MATCHERS = {
   call_today: (e) => isCallTodayEstimate(e),
   awaiting_approval: (e) => isAwaitingApprovalEstimate(e),
-  needs_scheduling: (e) => !e.archivedAt && e.status === "accepted" && e.needsScheduling === true,
   pick_reason: (e) => isPickReasonEstimate(e),
 };
 function readLinkedEstimateFilter(searchParams) {
   if (searchParams.get("view") === "call_today") return "call_today";
-  if (searchParams.get("view") === "needs_scheduling" || searchParams.get("filter") === "needs_scheduling") {
-    return "needs_scheduling";
-  }
   if (searchParams.get("filter") === "awaiting_approval") return "awaiting_approval";
   if (searchParams.get("filter") === "drafts") return "drafts";
   return null;
@@ -1354,21 +1347,10 @@ function PipelineCommandHeader({
   activeTab,
   onTabChange,
   onNewLead,
-  showSecondLook,
-  onToggleSecondLook,
 }) {
   if (activeTab === "new") return null;
   const sections = TABS.filter((item) => item.key !== "new");
   const actions = [
-    activeTab === "estimates"
-      ? {
-          key: "second-look",
-          label: showSecondLook ? "Back to estimates" : "Second-Look",
-          icon: RotateCw,
-          onClick: onToggleSecondLook,
-          variant: showSecondLook ? "primary" : "secondary",
-        }
-      : null,
     {
       key: "create-estimate",
       label: "Create estimate",
@@ -2906,7 +2888,6 @@ function EstimatePipelineViewV2({
           <ViewErrorNote message={callOutcomesUnreadNote(estimates, filter)} className="mb-2" />
           {/* Estimates list */}
           <AwaitingApprovalFilterButton estimates={estimates} filter={filter} setFilter={setFilter} setPage={paging.setPage} />
-          <AcceptedUnscheduledBanner estimates={estimates} filter={filter} onSelectFilter={setFilter} />
           <DraftsTriageBanner filter={filter} rows={filtered} />
           {filtered.length === 0 ? (
             <div className="p-10 text-center text-ui-body text-ink-secondary">
@@ -5124,7 +5105,6 @@ function EstimatesMobileListView({
         message={callOutcomesUnreadNote(estimates, filter)}
         className="mb-3"
       />
-      <AcceptedUnscheduledBanner estimates={estimates} filter={filter} onSelectFilter={setFilter} />
       <DraftsTriageBanner filter={filter} rows={flat} />
       </div>
       {/* List */}
@@ -5364,9 +5344,6 @@ function EstimatesWorkspace() {
   const [activeTab, setActiveTab] = useState(
     hasPrefill ? "new" : initialTab || "leads",
   );
-  const [showSecondLook, setShowSecondLook] = useState(
-    () => searchParams.get("secondLook") === "1",
-  );
 
   // Usage beacon for the tab that actually RENDERS. The URL only SEEDS
   // this state (prefill/estimateId deep links resolve to a tab and the
@@ -5394,10 +5371,9 @@ function EstimatesWorkspace() {
 
   // A same-route action can supply new builder details without remounting the workspace.
   useEffect(() => {
-    const secondLookParam = searchParams.get("secondLook") === "1";
     const justStrippedEstimateId = strippedEstimateIdRef.current;
     strippedEstimateIdRef.current = false;
-    if (!hasIncoming && !initialTab && !secondLookParam) {
+    if (!hasIncoming && !initialTab) {
       if (!justStrippedEstimateId) setActiveTab("leads");
       return;
     }
@@ -5406,19 +5382,13 @@ function EstimatesWorkspace() {
     if (linkedFilterParam && !hasTabParam) {
       strippedEstimateIdRef.current = true;
     }
-    if (secondLookParam) {
-      setShowSecondLook(true);
-    }
     // Keep editor identity in the URL so refresh reopens the saved draft.
-    // Notification highlights and Second-Look jump remain one-shot; selectTab clears editor keys.
-    if (estimateId || secondLookParam) {
+    // Notification highlights remain one-shot; selectTab clears editor keys.
+    if (estimateId) {
       strippedEstimateIdRef.current = true;
       const next = new URLSearchParams(searchParams);
-      if (estimateId) {
-        setDeepLink((prev) => ({ id: estimateId, token: prev.token + 1 }));
-        next.delete("estimateId");
-      }
-      if (secondLookParam) next.delete("secondLook");
+      setDeepLink((prev) => ({ id: estimateId, token: prev.token + 1 }));
+      next.delete("estimateId");
       setSearchParams(next, {
         replace: true,
       });
@@ -5462,11 +5432,9 @@ function EstimatesWorkspace() {
   const selectTab = useCallback(
     (key) => {
       setNewLeadRequest(0);
-      setShowSecondLook(false);
       setActiveTab(key);
       const next = new URLSearchParams(searchParams);
       PREFILL_PARAM_KEYS.forEach((k) => next.delete(k));
-      next.delete("secondLook");
       if (key === "leads") next.delete("tab");
       else next.set("tab", key);
       setSearchParams(next, {
@@ -5485,8 +5453,6 @@ function EstimatesWorkspace() {
         activeTab={activeTab}
         onTabChange={selectTab}
         onNewLead={() => setNewLeadRequest((value) => value + 1)}
-        showSecondLook={showSecondLook}
-        onToggleSecondLook={() => setShowSecondLook((prev) => !prev)}
       />
       {/* Unmount immediately on prefill. Otherwise the queue consumes the builder's
           leadId as a legacy notification before the tab effect can run. */}
@@ -5494,9 +5460,7 @@ function EstimatesWorkspace() {
         <LeadsSection newLeadRequest={newLeadRequest} />
       )}
       {activeTab === "estimates" &&
-        (showSecondLook ? (
-          <EstimateSecondLookPanel onClose={() => setShowSecondLook(false)} />
-        ) : isMobile ? (
+        (isMobile ? (
           <EstimatesMobileListView
             deepLinkEstimateId={deepLink.id}
             deepLinkToken={deepLink.token}
