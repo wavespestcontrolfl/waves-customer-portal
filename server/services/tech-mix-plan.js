@@ -12,7 +12,7 @@
  */
 const { etDateString, validCalendarDate } = require('../utils/datetime-et');
 const { liveStops } = require('./visit-tech-relay');
-const { spreaderSetting, spreaderCatalog } = require('./spreader-settings');
+const { spreaderSetting, spreaderCatalog, bagWeightForProduct } = require('./spreader-settings');
 const mixRules = require('./product-mix-rules');
 const protocols = require('../config/protocols.json');
 
@@ -181,16 +181,17 @@ function calculatePartialTopOff(params = {}) {
 }
 
 /**
- * Lawn granular spreader calculator: whole 50-lb bags + LESCO rotary setting.
+ * Lawn granular spreader calculator: real net bag weights (3-50 lb), whole bags, leftover lb + LESCO rotary setting.
  */
-function calculateLawnSpreader({ totalSqft = 0, productName = 'LESCO 10-0-22', rateLbPer1000 = 0, bagWeightLb = 50 } = {}) {
+function calculateLawnSpreader({ totalSqft = 0, productName = 'LESCO 10-0-22', rateLbPer1000 = 0, bagWeightLb = null } = {}) {
   const sqft = positiveNum(totalSqft);
   const rate = positiveNum(rateLbPer1000);
-  const bagLb = positiveNum(bagWeightLb) || 50;
+  const bagLb = positiveNum(bagWeightLb) || bagWeightForProduct(productName);
   if (!sqft || !rate) return { error: 'Enter total lawn sq ft and lb per 1,000 sq ft.' };
 
   const totalLb = round((sqft / 1000) * rate, 2);
   const wholeBags = Math.ceil(totalLb / bagLb);
+  const leftoverLb = round(wholeBags * bagLb - totalLb, 2);
   const setting = spreaderSetting({ names: [productName], lbPer1000: rate });
 
   return {
@@ -200,6 +201,7 @@ function calculateLawnSpreader({ totalSqft = 0, productName = 'LESCO 10-0-22', r
     totalLb,
     bagWeightLb: bagLb,
     wholeBags,
+    leftoverLb,
     spreader: setting,
   };
 }
