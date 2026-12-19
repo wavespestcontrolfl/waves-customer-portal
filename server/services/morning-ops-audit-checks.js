@@ -10,6 +10,8 @@ const { etDateString, addETDays, etParts } = require('../utils/datetime-et');
 const { toDateStr } = require('./auto-dispatch/dates');
 const { resolveGeo } = require('./auto-dispatch/geo');
 const { ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX, CONSULTATION_SERVICE_TYPE_SQL_REGEX } = require('./no-cost-visit-types');
+const { MONTHLY_LANE_SQL } = require('./billing-lane');
+const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { loadOwnerExceptionBrief } = require('./owner-exception-brief');
 const { findRecentSpendWriteBreaches } = require('./spend-write-guard');
 
@@ -26,7 +28,7 @@ const shortName = (first, last) => {
 
 const fmtUsd = (n) => `$${Math.round(Number(n || 0)).toLocaleString('en-US')}`;
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-const addDaysStr = (nowDate, n) => etDateString(addETDays(nowDate, n));
+const etDayOffset = (nowDate, n) => etDateString(addETDays(nowDate, n));
 const ymd = (v) => toDateStr(v) || '';
 const isSoon = (dt, d2) => Boolean(dt && dt <= d2);
 const idHash = (ids) => crypto.createHash('sha1').update(String(ids || '')).digest('hex').slice(0, 10);
@@ -56,9 +58,9 @@ async function runCheck(key, label, fn) {
 
 async function checkUpcomingPrices(conn, nowDate, brief) {
   const today = etDateString(nowDate);
-  const d2 = addDaysStr(nowDate, 2);
-  const d7 = addDaysStr(nowDate, 7);
-  const d30 = addDaysStr(nowDate, 30);
+  const d2 = etDayOffset(nowDate, 2);
+  const d7 = etDayOffset(nowDate, 7);
+  const d30 = etDayOffset(nowDate, 30);
   const items = [];
   const ps = brief?.priceSummary || {};
   if (ps.totalCount > 0) {
@@ -130,8 +132,8 @@ async function checkUpcomingPrices(conn, nowDate, brief) {
 
 async function checkUpcomingIntervals(conn, nowDate) {
   const today = etDateString(nowDate);
-  const d2 = addDaysStr(nowDate, 2);
-  const d7 = addDaysStr(nowDate, 7);
+  const d2 = etDayOffset(nowDate, 2);
+  const d7 = etDayOffset(nowDate, 7);
   const items = [];
   const dupRes = await conn.raw(`
     SELECT ss.customer_id, ss.scheduled_date, LOWER(COALESCE(ss.service_type, '')) AS st,
@@ -194,8 +196,8 @@ async function checkUpcomingIntervals(conn, nowDate) {
 
 async function checkChurnAndPins(conn, nowDate) {
   const today = etDateString(nowDate);
-  const d2 = addDaysStr(nowDate, 2);
-  const d3 = addDaysStr(nowDate, 3);
+  const d2 = etDayOffset(nowDate, 2);
+  const d3 = etDayOffset(nowDate, 3);
   const items = [];
   const churnRes = await conn.raw(`
     SELECT ss.id, ss.scheduled_date, c.first_name, c.last_name
@@ -249,7 +251,7 @@ async function checkChurnAndPins(conn, nowDate) {
 
 async function checkYesterdayCloseout(conn, nowDate) {
   const today = etDateString(nowDate);
-  const yesterday = addDaysStr(nowDate, -1);
+  const yesterday = etDayOffset(nowDate, -1);
   const items = [];
   const openRes = await conn.raw(`
     SELECT ss.id, ss.status, ss.estimated_price, c.first_name, c.last_name
@@ -281,7 +283,7 @@ async function checkYesterdayCloseout(conn, nowDate) {
       AND COALESCE(ss.estimated_price, 0) > 0 AND COALESCE(ss.is_callback, false) = false
       AND COALESCE(ss.followup_included, false) = false AND ss.prepaid_at IS NULL
       AND ss.annual_prepay_term_id IS NULL AND COALESCE(ss.prepaid_amount, 0) <= 0
-      AND NOT (COALESCE(LOWER(c.billing_mode), '') IN ('monthly', 'monthly_membership') AND COALESCE(c.monthly_rate, 0) > 0 AND (ss.recurring_parent_id IS NOT NULL OR COALESCE(ss.is_recurring, false) = true))
+      AND NOT (${MONTHLY_LANE_SQL} AND (ss.recurring_parent_id IS NOT NULL OR COALESCE(ss.is_recurring, false) = true))
       AND NOT (COALESCE(ss.service_type, '') ~* ?)
       AND NOT EXISTS (SELECT 1 FROM visit_billing_dispositions vbd
         WHERE vbd.scheduled_service_id = ss.id
@@ -485,11 +487,12 @@ async function checkAdsAndLeads(conn, nowDate) {
       link: '/admin/ads',
     });
   }
-  const callsRes = await conn.raw(`
-    SELECT COUNT(*)::int AS cnt FROM call_log
-    WHERE direction = 'inbound' AND created_at >= ?
-  `, [since48h]);
-  if (num(callsRes?.rows?.[0]?.cnt) === 0) {
+  const callsRow = await conn('call_log')
+    .where({ direction: 'inbound' })
+    .where('created_at', '>=', since48h)
+    .modify((q) => whereNotSandboxCall(q))
+    .count({ cnt: 'id' }).first();
+  if (num(callsRow?.cnt) === 0) {
     items.push({
       key: `lead-call-silence:${etDateString(nowDate)}`,
       bucket: 'adam',
