@@ -1449,7 +1449,11 @@ async function productionCallFacts({ call, contactPhone, bookableServices, CRP, 
   };
 }
 
-function candidateRouteContext(CRP, { call, linkedCustomer, contactPhone, bookableServices, currentExtraction, transcriptForExtraction, baseCurrentOptions, conflictCheck }) {
+function routeCurrentCandidate(CRP, {
+  call, linkedCustomer, contactPhone, bookableServices, currentExtraction, transcriptForExtraction,
+  failOpenContext, contextFor, conflictCheck, helpers, storedAvForCurrent, priorV2Valid, priorV2,
+}) {
+  const baseCurrentOptions = transcriptForExtraction === call.transcription ? failOpenContext : contextFor(transcriptForExtraction).options;
   const ctx = CRP.buildFailOpenRoutingContext({
     call, customer: linkedCustomer, contactPhone, extraction: currentExtraction,
     failOpenEnabled: process.env.GATE_CALL_FAIL_OPEN_BOOKING === 'true',
@@ -1457,10 +1461,14 @@ function candidateRouteContext(CRP, { call, linkedCustomer, contactPhone, bookab
     bookableServices,
     ...(transcriptForExtraction !== call.transcription ? { transcript: transcriptForExtraction, extracted: null } : {}),
   });
-  return {
-    options: { ...baseCurrentOptions, knownCustomer: ctx.options.knownCustomer },
-    conflict: { ...conflictCheck, knownCaller: ctx.knownCaller, transcription: transcriptForExtraction },
-  };
+  return routeForV2(
+    currentExtraction,
+    contactPhone,
+    helpers,
+    avVerdictForExtraction(storedAvForCurrent, priorV2Valid ? priorV2 : null, currentExtraction, helpers),
+    { ...baseCurrentOptions, knownCustomer: ctx.options.knownCustomer },
+    { ...conflictCheck, knownCaller: ctx.knownCaller, transcription: transcriptForExtraction },
+  );
 }
 
 async function replayCall(call, context) {
@@ -1617,16 +1625,10 @@ async function replayCall(call, context) {
     }))
     ? storedAvUnwaived : storedAv;
   const currentRoute = currentExtraction
-    ? (() => {
-      const c = candidateRouteContext(CRP, {
-        call, linkedCustomer, contactPhone, bookableServices, currentExtraction, transcriptForExtraction,
-        baseCurrentOptions: transcriptForExtraction === call.transcription ? failOpenContext : contextFor(transcriptForExtraction).options,
-        conflictCheck,
-      });
-      return routeForV2(currentExtraction, contactPhone, helpers,
-        avVerdictForExtraction(storedAvForCurrent, priorV2Valid ? priorV2 : null, currentExtraction, helpers),
-        c.options, c.conflict);
-    })()
+    ? routeCurrentCandidate(CRP, {
+      call, linkedCustomer, contactPhone, bookableServices, currentExtraction, transcriptForExtraction,
+      failOpenContext, contextFor, conflictCheck, helpers, storedAvForCurrent, priorV2Valid, priorV2,
+    })
     : { allowed: false, reason: current.status, flags: [] };
 
   const legacyFieldVariances = currentFlat ? compareFlatFields(legacyFlat, currentFlat, includeValues) : [];

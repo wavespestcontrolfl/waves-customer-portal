@@ -868,21 +868,10 @@ function heardAddressSnapshot(extraction) {
   return { street_line_1: sa.street_line_1 ?? null, street_line_2: sa.street_line_2 ?? null, city: sa.city ?? null, postal_code: sa.postal_code ?? null, raw_text: sa.raw_text ?? null };
 }
 
+const { buildLocalityContextFromExtraction } = require('./call-onfile-locality');
+
 function localityContextSnapshot(extraction, onFileAddress) {
-  const prop = extraction?.property || {};
-  const caller = extraction?.caller || {};
-  const sa = prop.service_address || {};
-  const extra = Array.isArray(prop.additional_properties) ? prop.additional_properties : [];
-  const flags = Array.isArray(extraction?.triage_flags) ? extraction.triage_flags : [];
-  return {
-    caller_role: caller.relationship_to_property ?? null,
-    subdivision_or_community: sa.subdivision_or_community ?? null,
-    service_address_occupancy: prop.service_address_occupancy ?? null,
-    service_address_is_primary_residence: prop.service_address_is_primary_residence ?? null,
-    additional_properties_count: extra.length,
-    triage_flags: flags,
-    shared_phone_ambiguous: onFileAddress?.shared_phone_ambiguous ?? null,
-  };
+  return buildLocalityContextFromExtraction(extraction, onFileAddress?.shared_phone_ambiguous ?? null);
 }
 
 const LOCALITY_CONTEXT_FLAGS = new Set([

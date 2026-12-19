@@ -203,26 +203,31 @@ function parseMaybeJson(v) {
   try { return JSON.parse(v); } catch { return null; }
 }
 
+const orNull = (v) => (v == null ? null : v);
+
+function buildLocalityContextFromExtraction(callEx, sharedPhoneAmbiguous = null) {
+  const ex = callEx || {};
+  const prop = ex.property || {};
+  const sa = prop.service_address || {};
+  const caller = ex.caller || {};
+  return {
+    caller_role: orNull(caller.relationship_to_property),
+    state: orNull(sa.state),
+    subdivision_or_community: orNull(sa.subdivision_or_community),
+    service_address_occupancy: orNull(prop.service_address_occupancy),
+    service_address_is_primary_residence: orNull(prop.service_address_is_primary_residence),
+    additional_properties_count: Array.isArray(prop.additional_properties) ? prop.additional_properties.length : 0,
+    triage_flags: Array.isArray(ex.triage_flags) ? ex.triage_flags : [],
+    shared_phone_ambiguous: orNull(sharedPhoneAmbiguous),
+  };
+}
+
 function filingLocalityContext(item, callEx) {
   const payload = parseMaybeJson(item.payload) || {};
   if (payload.locality_context && typeof payload.locality_context === 'object') {
     return { ctx: payload.locality_context, fromSnapshot: true };
   }
-  const ex = callEx || {};
-  const prop = ex.property || {};
-  const extra = Array.isArray(prop.additional_properties) ? prop.additional_properties : [];
-  return {
-    fromSnapshot: false,
-    ctx: {
-      caller_role: ex.caller?.relationship_to_property ?? null,
-      subdivision_or_community: prop.service_address?.subdivision_or_community ?? null,
-      service_address_occupancy: prop.service_address_occupancy ?? null,
-      service_address_is_primary_residence: prop.service_address_is_primary_residence ?? null,
-      additional_properties_count: extra.length,
-      triage_flags: Array.isArray(ex.triage_flags) ? ex.triage_flags : [],
-      shared_phone_ambiguous: null,
-    },
-  };
+  return { fromSnapshot: false, ctx: buildLocalityContextFromExtraction(callEx, null) };
 }
 
 function callReprocessedAfterCard(aiVal, item) {
@@ -236,7 +241,11 @@ function buildSyntheticLocalityExtraction(snap, ctx) {
     caller: { relationship_to_property: ctx.caller_role },
     triage_flags: ctx.triage_flags,
     property: {
-      service_address: { ...snap, subdivision_or_community: ctx.subdivision_or_community },
+      service_address: {
+        ...snap,
+        state: snap.state ?? ctx.state ?? null,
+        subdivision_or_community: ctx.subdivision_or_community,
+      },
       service_address_occupancy: ctx.service_address_occupancy,
       service_address_is_primary_residence: ctx.service_address_is_primary_residence,
       additional_properties: ctx.additional_properties_count > 0 ? [{}] : [],
@@ -286,5 +295,6 @@ module.exports = {
   blocksOnFileTrust,
   rawIsSinglePropertyLandmarkLocality,
   isOpenProspectForOnFileAddressTrust,
+  buildLocalityContextFromExtraction,
   addressSnapshotRestatesOnFileLocality,
 };

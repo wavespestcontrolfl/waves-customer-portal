@@ -3473,6 +3473,28 @@ function auditAgentCommitOptions({ call, gates, transcript, failOpenEnabled }) {
   };
 }
 
+function isHumanAnsweredCall(call) {
+  return Boolean(call && call.answered_by === 'human');
+}
+
+function onFileAddressFromKnownCaller(knownCaller) {
+  if (!knownCaller) return null;
+  const shared = typeof knownCaller.sharedPhoneAmbiguous === 'boolean' ? knownCaller.sharedPhoneAmbiguous : null;
+  return {
+    address_line1: knownCaller.addressLine1,
+    address_line2: knownCaller.addressLine2,
+    city: knownCaller.addressCity,
+    zip: knownCaller.addressZip,
+    shared_phone_ambiguous: shared,
+  };
+}
+
+function canonicalOnFileAddress(canonical, knownCaller) {
+  if (!canonical) return null;
+  const shared = typeof knownCaller?.sharedPhoneAmbiguous === 'boolean' ? knownCaller.sharedPhoneAmbiguous : null;
+  return { ...canonical, shared_phone_ambiguous: shared };
+}
+
 function buildFailOpenRoutingContext({
   call = {}, customer = null, contactPhone = null, failOpenEnabled = false, onFileAddressVerdict = undefined,
   propertyCount = undefined, extraction,
@@ -13635,18 +13657,7 @@ const CallRecordingProcessor = {
     // instead of the customer's current columns. Reassigned to the
     // CANONICAL customer's row once Step 3 resolves it (below), so the
     // cards filed after that point carry the right property too.
-    const knownCallerSharedPhone = typeof knownCaller?.sharedPhoneAmbiguous === 'boolean'
-      ? knownCaller.sharedPhoneAmbiguous
-      : null;
-    let onFileAddress = knownCaller
-      ? {
-        address_line1: knownCaller.addressLine1,
-        address_line2: knownCaller.addressLine2,
-        city: knownCaller.addressCity,
-        zip: knownCaller.addressZip,
-        shared_phone_ambiguous: knownCallerSharedPhone,
-      }
-      : null;
+    let onFileAddress = onFileAddressFromKnownCaller(knownCaller);
     // Every card this pass files is created after this instant — the
     // canonical re-stamp after Step 3 below is scoped to them.
     const cardsFiledSince = new Date();
@@ -15172,7 +15183,7 @@ const CallRecordingProcessor = {
             // could ground as a Waves commitment. Revisit when outbound speaker
             // identity is deterministic.
             agentCommitFailOpen: isEnabled('callAgentCommitBooking') && !isOutboundCall(call),
-            answeredByHuman: call?.answered_by === 'human',
+            answeredByHuman: isHumanAnsweredCall(call),
             // Grounds the agent-commitment evidence quote against the labeled
             // source transcript — evidence objects are untrusted model output.
             transcript: transcription,
@@ -16862,9 +16873,7 @@ const CallRecordingProcessor = {
         const canonical = createdCustomerFromCall
           ? null
           : await db('customers').where({ id: customerId }).first('address_line1', 'address_line2', 'city', 'zip');
-        onFileAddress = canonical
-          ? { ...canonical, shared_phone_ambiguous: knownCallerSharedPhone }
-          : null;
+        onFileAddress = canonicalOnFileAddress(canonical, knownCaller);
         await db('triage_items')
           .where({ call_log_id: call.id, status: 'open' })
           .where('created_at', '>=', cardsFiledSince)
@@ -26206,7 +26215,7 @@ const CallRecordingProcessor = {
           knownCustomer: failOpenKnownCustomer(knownCaller),
           // Inbound-only, mirroring the enforce lane (codex #4912 r1 P1).
           agentCommitFailOpen: isEnabled('callAgentCommitBooking') && !isOutboundCall(call),
-          answeredByHuman: call?.answered_by === 'human',
+          answeredByHuman: isHumanAnsweredCall(call),
           transcript: transcription,
           transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'),
           // Inbound-only and behind the agent-commit gate, mirroring the

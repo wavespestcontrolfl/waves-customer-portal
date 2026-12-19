@@ -832,6 +832,25 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
     expect(unsharedPayload.locality_context.shared_phone_ambiguous).toBe(false);
     expect(requestedAddressIsOnFile({ ...item, payload: unsharedPayload }, { singleProperty: true })).toBe(true);
 
+    // Conflicting filing-time state (Venice, CA vs Venice, FL on-file) must NEVER resolve as on-file
+    const wrongStateFiled = buildTriageItem({
+      callLogId: 'call-wrong-state',
+      flag: 'address_unverified',
+      extraction: {
+        caller: { relationship_to_property: 'owner' },
+        triage_flags: ['address_unverified'],
+        scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-20T17:00:00-05:00' },
+        property: {
+          additional_properties: [],
+          service_address: { city: 'Venice', state: 'CA', raw_text: 'Venice' },
+        },
+      },
+      onFileAddress: { address_line1: '100 Sample Oak Ave', city: 'Venice', zip: '34285', shared_phone_ambiguous: false },
+    });
+    const wrongStatePayload = JSON.parse(wrongStateFiled.payload);
+    expect(wrongStatePayload.locality_context.state).toBe('CA');
+    expect(requestedAddressIsOnFile({ ...item, payload: wrongStatePayload }, { singleProperty: true })).toBe(false);
+
     const snapshottedPmItem = {
       ...item,
       payload: {
