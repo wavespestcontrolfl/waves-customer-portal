@@ -89,11 +89,11 @@ describe("AdminInvoicesPage Zelle notice candidates", () => {
     expect(noticeMemoLine({ source: "capitalone_zelle", memo: null, email_subject: "Someone sent you money with Zelle" })).toBe("Email: Someone sent you money with Zelle");
   });
 
-  it("replaces stale open-match badges and empty copy once live filtering removes all disqualified candidates", () => {
-    expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 2 }, 0)).toBe("Saved matches no longer qualify");
-    expect(noticeEffectiveReasonLabel({ park_reason: "multiple_matches", stale_candidates_filtered: 1 }, 0)).toBe("Saved matches no longer qualify");
-    expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 1 }, 1)).toBe("Amount matches, name does not");
-    expect(noticeEffectiveReasonLabel({ park_reason: "stale_notice", stale_candidates_filtered: 2 }, 0)).toBe("Too old to record on its own");
+  it("replaces stale open-match badges and empty copy once live filtering removes all disqualified exact candidates", () => {
+    expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 2 }, [])).toBe("Saved matches no longer qualify");
+    expect(noticeEffectiveReasonLabel({ park_reason: "multiple_matches", stale_candidates_filtered: 1 }, [near])).toBe("Saved matches no longer qualify");
+    expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 1 }, [exact])).toBe("Amount matches, name does not");
+    expect(noticeEffectiveReasonLabel({ park_reason: "stale_notice", stale_candidates_filtered: 2 }, [])).toBe("Too old to record on its own");
     expect(noticeEmptyCandidatesText({ stale_candidates_filtered: 2 })).toContain("no longer qualify for Apply");
     expect(noticeEmptyCandidatesText({ stale_candidates_filtered: 0 })).toContain("No candidate invoices");
   });

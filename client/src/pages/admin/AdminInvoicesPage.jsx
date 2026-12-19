@@ -1419,8 +1419,11 @@ export function noticeEmailTag(n = {}) {
 const STALE_EMPTY_REASON_OVERRIDES = new Set(["name_mismatch", "multiple_matches"]);
 const formatUsdCents = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
 
-export function noticeEffectiveReasonLabel(n = {}, liveCandidateCount = 0) {
-  if (liveCandidateCount === 0 && Number(n?.stale_candidates_filtered) > 0 && STALE_EMPTY_REASON_OVERRIDES.has(n?.park_reason)) {
+export function noticeEffectiveReasonLabel(n = {}, liveCandidates = []) {
+  const hasExact = Array.isArray(liveCandidates)
+    ? liveCandidates.some((c) => c?.exact_amount)
+    : Number(liveCandidates) > 0;
+  if (!hasExact && Number(n?.stale_candidates_filtered) > 0 && STALE_EMPTY_REASON_OVERRIDES.has(n?.park_reason)) {
     return "Saved matches no longer qualify";
   }
   return NOTICE_REASON_LABELS[n.park_reason] || n.park_reason || "Needs review";
@@ -1687,7 +1690,7 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
                 }}
               >
                 <Badge className="max-w-full whitespace-normal" tone={alert ? "alert" : "neutral"}>
-                  {noticeEffectiveReasonLabel(n, ordered.length)}
+                  {noticeEffectiveReasonLabel(n, ordered)}
                 </Badge>
                 {n.apply_error && <span style={{ marginLeft: 8 }} className="text-ui-body text-alert-fg">{n.apply_error}</span>}
               </div>

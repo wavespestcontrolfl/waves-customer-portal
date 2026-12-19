@@ -122,7 +122,7 @@ async function loadUnlinkedPaidZelleInvoices(minEtDay, maxEtDay, { database = db
       this.select(database.raw('1')).from('payments as p')
         .whereRaw("p.metadata::jsonb ->> 'invoice_id' = i.id::text")
         .whereIn('p.status', ['paid', 'refunded', 'processing'])
-        .whereRaw("(p.metadata::jsonb ->> 'partial_payment' = 'true' OR p.metadata::jsonb ->> 'completes_part_payments' = 'true' OR CASE WHEN p.metadata::jsonb ? 'method' THEN LOWER(COALESCE(p.metadata::jsonb ->> 'method', '')) <> 'zelle' ELSE (p.description IS NOT NULL AND LOWER(p.description) NOT LIKE '%zelle%') END)");
+        .whereRaw("(p.metadata::jsonb ->> 'partial_payment' = 'true' OR p.metadata::jsonb ->> 'completes_part_payments' = 'true' OR CASE WHEN p.metadata::jsonb ->> 'method' IS NOT NULL THEN LOWER(p.metadata::jsonb ->> 'method') <> 'zelle' ELSE (p.description IS NOT NULL AND LOWER(p.description) NOT LIKE '%zelle%') END)");
     })
     .orderBy([{ column: 'i.paid_at', order: 'desc' }, { column: 'i.id', order: 'asc' }])
     .select(
@@ -172,11 +172,12 @@ function matchRecentPaidCustomer(notice, paidRows, windowDays) {
   ));
   if (!inWindow.length) return null;
 
-  const fullByCust = groupByCustomer(inWindow.filter((r) => payerNameCorroborates(payerName, {
+  const fullMatches = inWindow.filter((r) => payerNameCorroborates(payerName, {
     first_name: r.customer_first_name, last_name: r.customer_last_name,
-  })));
+  }));
+  const fullByCust = groupByCustomer(fullMatches);
   if (fullByCust.size === 1) return { matchKind: 'full_name', ambiguous: false, ...[...fullByCust.values()][0] };
-  if (fullByCust.size > 1) return { matchKind: 'full_name', ambiguous: true, customerCount: fullByCust.size };
+  if (fullByCust.size > 1) return { matchKind: 'full_name', ambiguous: true, customerCount: fullByCust.size, invoices: fullMatches };
 
   const lastByCust = groupByCustomer(inWindow.filter((r) => payerLastNameMatches(payerName, {
     first_name: r.customer_first_name, last_name: r.customer_last_name,
@@ -232,7 +233,7 @@ function buildCompetingByInvoice(pageNotices, pageMatches, extraParked, paidRows
     const nid = noticeId != null ? String(noticeId) : null;
     if (nid && seenNotices.has(nid)) return;
     if (nid) seenNotices.add(nid);
-    if (!m || m.ambiguous || !Array.isArray(m.invoices)) return;
+    if (!m || !Array.isArray(m.invoices)) return;
     for (const inv of m.invoices) {
       const iid = String(inv.id);
       if (!noticesByInvoice.has(iid)) noticesByInvoice.set(iid, new Set());
@@ -306,7 +307,9 @@ async function enrichParkedNotices(notices, { database = db, windowDays = RECENT
 
 function isSilentPersonalParkedNotice(notice) {
   return notice?.source === 'plaid_zelle' && SILENT_PERSONAL_REASONS.has(notice?.park_reason)
-    && (!Array.isArray(notice?.candidates) || notice.candidates.length === 0) && !notice?.recent_paid_zelle;
+    && (!Array.isArray(notice?.candidates) || notice.candidates.length === 0)
+    && Number(notice?.stale_candidates_filtered || 0) === 0
+    && !notice?.recent_paid_zelle;
 }
 function daysParkedSince(createdAt, nowMs) {
   const ts = createdAt ? new Date(createdAt).getTime() : NaN;

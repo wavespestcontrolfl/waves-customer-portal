@@ -345,6 +345,34 @@ describe('enrichParkedNotices & listParkedZelleReviewSummary', () => {
     ]);
   });
 
+  test('ambiguous notice still contributes to competing-invoice count for another uniquely matched notice, and filtered stale no_match notices stay actionable', async () => {
+    // Two Pat Smiths have unlinked invoices (UUID_1 on Nov 21, UUID_2 on Nov 20).
+    // Notice A (Pat Smith, Nov 21) is ambiguous across both; Notice B (Sam Smith, Nov 21,
+    // matching UUID_1 only because UUID_2 is a different surname) uniquely matches UUID_1
+    // and must see competing_parked_count=2 because Notice A could also explain UUID_1.
+    selectsByTable['invoices as i'] = [[
+      paidInvoiceRow({ id: UUID_1, customer_id: 'cust-1', customer_first_name: 'Pat', customer_last_name: 'Smith', paid_et_day: '2026-11-21', total: '250.00' }),
+      paidInvoiceRow({ id: UUID_2, customer_id: 'cust-2', customer_first_name: 'Pat', customer_last_name: 'Smith', paid_et_day: '2026-11-21', total: '300.00' }),
+    ]];
+    const out = await attachRecentPaidZelleHints([
+      parkedNotice({ id: 'n-ambig', payer_name: 'Pat Smith', amount_cents: 35000 }),
+      parkedNotice({ id: 'n-unique', payer_name: 'Pat Smith', amount_cents: 25000 }),
+    ], { database: makeDbMock() });
+    expect(out[0].recent_paid_zelle).toMatchObject({ ambiguous: true });
+    expect(out[1].recent_paid_zelle).toMatchObject({ ambiguous: false, multiple_parked_notices: true, competing_parked_count: 2 });
+
+    // A no_match notice whose saved near-amount candidate was filtered out stays actionable.
+    selectsByTable.inbound_payment_notices = [[
+      parkedNotice({
+        id: 'n-had-lead', park_reason: 'no_match', payer_name: 'Unknown Sender', amount_cents: 25000,
+        candidates: [{ invoice_id: UUID_1, invoice_number: 'WPC-2026-0042', exact_amount: false }],
+      }),
+    ]];
+    const summary = await listParkedZelleReviewSummary({ database: makeDbMock() });
+    expect(summary.silentUnlinkedCount).toBe(0);
+    expect(summary.actionable.map((a) => a.id)).toEqual(['n-had-lead']);
+  });
+
   test('listParkedZelleReviewSummary fails closed on hint lookup error and reports scanTruncated when page bound is hit', async () => {
     const failingDb = makeDbMock();
     selectsByTable.inbound_payment_notices = [[
