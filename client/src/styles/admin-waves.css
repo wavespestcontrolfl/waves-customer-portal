@@ -392,23 +392,27 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
    available to assistive technology and put actions above or alongside tabs. */
 @media (max-width: 767px) {
   .admin-shell-v2 .ui-workspace-command .waves-repeat-heading { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; }
-  .admin-shell-v2 .ui-workspace-command:not([data-workspace="Schedule"], [data-workspace="Customers"]) .waves-repeat-heading:has(.ui-command-actions):not(:last-child) { padding-bottom: 10px; }
+  .admin-shell-v2 .ui-workspace-command:not([data-workspace="Customers"]) .waves-repeat-heading:has(.ui-command-actions):not(:last-child) { padding-bottom: 10px; }
   .admin-shell-v2 .waves-repeat-heading .ui-command-action { flex: 1 0 auto; }
   .admin-shell-v2 .ui-workspace-command .waves-repeat-heading .ui-command-title,
-  .admin-shell-v2 .ui-workspace-command:is([data-workspace="Schedule"], [data-workspace="Communications"], [data-workspace="Customers"], [data-workspace="Menu"], [data-workspace="Pipeline"]) .ui-command-title,
-  .admin-shell-v2 [data-workspace="Schedule"].ui-workspace-command .ui-command-action:has(svg) span {
+  .admin-shell-v2 .ui-workspace-command:is([data-workspace="Schedule"], [data-workspace="Communications"], [data-workspace="Customers"], [data-workspace="Menu"], [data-workspace="Pipeline"]) .ui-command-title {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
   .admin-shell-v2 :is([data-workspace="Menu"], [data-workspace="Communications"]) .ui-workspace-command-heading:not(:has(.ui-command-actions)) { padding-block: 0; }
-  .admin-shell-v2 .ui-workspace-command:is([data-workspace="Schedule"], [data-workspace="Customers"]) {
+  .admin-shell-v2 .ui-workspace-command[data-workspace="Customers"] {
     display: flex; gap: 8px; align-items: center;
   }
-  .admin-shell-v2 .ui-workspace-command:is([data-workspace="Schedule"], [data-workspace="Customers"]) .ui-command-heading {
+  .admin-shell-v2 .ui-workspace-command[data-workspace="Customers"] .ui-command-heading {
     display: flex; order: 1; padding: 0; flex-shrink: 0;
   }
-  .admin-shell-v2 .ui-workspace-command[data-workspace="Schedule"] .ui-command-action { width: 44px; }
-  .admin-shell-v2 .ui-workspace-command[data-workspace="Schedule"] .ui-command-action > svg { width: 21px; height: 21px; }
+  .admin-shell-v2 .ui-workspace-command[data-workspace="Schedule"] .ui-command-heading {
+    display: flex; flex-wrap: wrap; gap: 8px; padding: 0;
+  }
+  .admin-shell-v2 .ui-workspace-command[data-workspace="Schedule"] .ui-command-heading:has(.ui-command-actions):not(:last-child) {
+    padding-bottom: 10px;
+  }
+  .admin-shell-v2 .ui-workspace-command[data-workspace="Schedule"] .ui-command-action { flex: 1 0 auto; }
   .admin-shell-v2 .ui-workspace-command[data-workspace="Pipeline"] .ui-command-heading {
     display: flex; gap: 8px; padding: 0 0 10px; flex-wrap: wrap;
   }
