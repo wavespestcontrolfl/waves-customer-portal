@@ -554,9 +554,9 @@ function tokenize(text) {
   let prevEnd = 0;
   for (const m of src.matchAll(TOKEN_RE)) {
     const gap = src.slice(prevEnd, m.index);
-    breaks.push(/[.,;:!?\n]/.test(gap) || m[0] === 'but' || m[0] === 'then');
+    breaks.push(/[.,;:!?]/.test(gap) || m[0] === 'but' || m[0] === 'then');
     // A sentence or clause stop (never a comma: "Taurus, four ounces" is one breath).
-    stops.push(/[.;!?\n]/.test(gap));
+    stops.push(/[.;!?]/.test(gap));
     tokens.push(m[0]);
     prevEnd = m.index + m[0].length;
   }
@@ -743,27 +743,19 @@ const isRate = (tokens, end) => perRate(tokens, end)
   || (tokens[end] === 'for' && readSpokenNumber(tokens, end + 1) && RATE_BASES.has(tokens[readSpokenNumber(tokens, end + 1).next]))
   || (['for', 'to'].includes(tokens[end]) && ['every', 'each', 'the', 'a', 'an'].includes(tokens[end + 1]) && RATE_BASES.has(tokens[end + 2]));
 
-function nextClauseStop(stops, start, total) {
-  for (let k = start + 1; k < total; k += 1) {
-    if (stops[k]) return k;
-  }
-  return total;
-}
-
 function quantitiesIn(text) {
   const { tokens, breaks, stops } = tokenize(text);
   const found = [];
   for (let i = 0; i < tokens.length;) {
-    const clauseTokens = tokens.slice(0, nextClauseStop(stops, i, tokens.length));
-    const number = readSpokenNumber(clauseTokens, i);
+    const number = readSpokenNumber(tokens, i);
     if (!number) { i += 1; continue; }
-    const { unit, length, skipped } = readUnitAfter(clauseTokens, number.next);
+    const { unit, length, skipped } = readUnitAfter(tokens, number.next);
     const end = number.next + skipped + length;
-    const nameAt = clauseTokens[end] === 'of' ? end + (clauseTokens[end + 1] === 'the' ? 2 : 1) : null;
+    const nameAt = tokens[end] === 'of' ? end + (tokens[end + 1] === 'the' ? 2 : 1) : null;
     // "three or four", "three to four", "between three and four": a range, so
     // neither number is the one that was meant.
-    const joiner = clauseTokens[end] === 'or' || clauseTokens[end] === 'to' || clauseTokens[end] === 'through' || clauseTokens[end] === 'thru' || (clauseTokens[end] === 'and' && clauseTokens[i - 1] === 'between');
-    found.push({ value: number.value, unit, start: i, end, nameAt, carrier: isCarrierVolume(tokens, i, end, unit, stops), retracted: isRetracted(tokens, breaks, i, end, stops) || isRate(clauseTokens, end), orNext: joiner && readSpokenNumber(clauseTokens, end + 1) !== null });
+    const joiner = tokens[end] === 'or' || tokens[end] === 'to' || tokens[end] === 'through' || tokens[end] === 'thru' || (tokens[end] === 'and' && tokens[i - 1] === 'between');
+    found.push({ value: number.value, unit, start: i, end, nameAt, carrier: isCarrierVolume(tokens, i, end, unit, stops), retracted: isRetracted(tokens, breaks, i, end, stops) || isRate(tokens, end), orNext: joiner && readSpokenNumber(tokens, end + 1) !== null });
     i = Math.max(end, i + 1);
   }
   // "three or four": neither number is the one that was meant. "four ounces of

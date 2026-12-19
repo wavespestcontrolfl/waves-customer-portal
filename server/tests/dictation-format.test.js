@@ -53,6 +53,7 @@ describe('dictation-format (deterministic $0 layer)', () => {
   test('formats gate codes with leading zeros, decimals, fractions, times, and units without guessing AM/PM', () => {
     expect(formatDictationNumbers('Treated zone 2\npoint five ounces of Taurus SC.')).toBe('Treated zone 2\n0.5 ounces of Taurus SC.');
     expect(formatDictationNumbers('Sprayed this morning at two gallons per acre.')).toBe('Sprayed this morning at 2 gallons per acre.');
+    expect(formatDictationNumbers('Used Taurus SC this morning at two point five fluid ounces.')).toBe('Used Taurus SC this morning at two point five fluid ounces.');
     expect(formatDictationNumbers('Checked back this morning after two hours.')).toBe('Checked back this morning after 2 hours.');
     expect(formatDictationNumbers('Gate code zero zero four seven')).toBe('Gate code 0047');
     expect(formatDictationNumbers('Gate code zero four five pound')).toBe('Gate code 045#');
@@ -117,6 +118,14 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('Applied 2 gallons, actually 3 ounces for each gallon along the fence.', 'Applied 3 ounces for each gallon along the fence.')).toBe(false);
     expect(validateProtectedFacts('Applied 2 gallons, actually 3 ounces in every gallon along the fence.', 'Applied 3 ounces in every gallon along the fence.')).toBe(false);
     expect(validateProtectedFacts('Applied 2 gallons, actually 3 ounces for 1 gallon along the fence.', 'Applied 3 ounces for 1 gallon along the fence.')).toBe(false);
+    expect(validateProtectedFacts('Apply 2 ounces per gallon around the foundation.', 'Apply 2 ounces per acre around the foundation.')).toBe(false);
+    expect(validateProtectedFacts('Apply 2 ounces per gallon around the foundation.', 'Apply 2 ounces around the foundation.')).toBe(false);
+    expect(validateProtectedFacts('Apply 2 ounces per gallon around the foundation.', 'Apply 2 oz per gal around the foundation.')).toBe(true);
+    // Linear O(n) check: repeated spoken pairs must never trigger exponential backtracking.
+    const repeatedPairs = `${'twenty one '.repeat(30)}around the perimeter.`;
+    const t0 = Date.now();
+    expect(validateProtectedFacts(repeatedPairs, repeatedPairs)).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(200);
     expect(validateProtectedFacts('Applied one hundred and five ounces of Taurus SC.', 'Applied five ounces of Taurus SC.')).toBe(false);
     expect(validateProtectedFacts('Applied one hundred and five ounces of Taurus SC.', 'Applied one hundred and five gallons of Taurus SC.')).toBe(false);
     expect(validateProtectedFacts('Applied one hundred and five ounces and 3 gallons.', 'Applied 3 gallons and one hundred and five ounces.')).toBe(false);

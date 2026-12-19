@@ -177,10 +177,10 @@ function formatDictationNumbersLine(line) {
     },
   );
 
-  // 5. Clock times with explicit AM/PM context (NEVER invent AM/PM when unstated or followed by a measurement/duration unit)
+  // 5. Clock times with explicit AM/PM context (NEVER invent AM/PM when unstated or followed by a measurement/duration/compound-number word)
   const hourPat = '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)';
   const minPat = '(?:fifteen|thirty|forty[-\\s]five|forty|ten|twenty[-\\s]five|twenty|fifty|oh\\s+five|o\\s+five)';
-  const notUnitTrail = `(?!\\s+(?:${PROTECTED_UNIT_PAT}|acres?|percent|%)\\b)`;
+  const notUnitTrail = `(?!\\s+(?:point|hundred|thousand|half|quarter|third|and\\s+a\\s+half|${PROTECTED_UNIT_PAT}|acres?|percent|%)\\b)`;
 
   // "morning at seven [thirty]" / "afternoon at two [thirty]" / "evening at six"
   const compoundMinTrail = `(?![-\\s]+(?:one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|fifty|a\\.?m\\.?|p\\.?m\\.?|o'clock))${notUnitTrail}`;
@@ -253,16 +253,19 @@ function normalizeSmsPunctuation(text) {
 }
 
 const PROTECTED_UNIT_PAT = `fl\\.?\\s*oz|fluid\\s+ounces?|sq\\.?\\s*ft|square\\s+feet|tablespoons?|tbsp|teaspoons?|tsp|kilograms?|kg|milligrams?|mg|grams?|g|liters?|litres?|quarts?|qt|pints?|pt|ml|am|pm|${UNIT_NOUNS}`;
-const UNCONVERTED_SPOKEN_QTY_ATOM = `(?:\\b(?:(?:one|${NUM_WORD_PAT})[\\s-]+)?(?:hundred|thousand)(?:[\\s,-]+(?:and[\\s,-]+)?(?:one|${NUM_WORD_PAT}))*(?:[\\s-]+and[\\s-]+a[\\s-]+half)?\\b|\\b(?:(?:zero|one|${NUM_WORD_PAT})[\\s-]+)?point[\\s-]+${DECIMAL_DIGIT_TOKEN}(?:[\\s-]+${DECIMAL_DIGIT_TOKEN})*\\b)`;
-const PROTECTED_NUM_ATOM = `(?:\\$\\d[\\d,]*(?:\\.\\d+)?|(?<!\\d)\\.\\d+%?|\\b\\d+(?:[.:/]\\d+)*%?#?\\*?|${UNCONVERTED_SPOKEN_QTY_ATOM})`;
-const PROTECTED_NUM_RE = new RegExp(`${PROTECTED_NUM_ATOM}(?:\\s*(?:${PROTECTED_UNIT_PAT})\\b)?`, 'gi');
-const PROTECTED_NORM_RE = new RegExp(`^(${PROTECTED_NUM_ATOM})(?:\\s*(.+))?$`, 'i');
+const RATE_DENOM_UNIT_PAT = `(?:${PROTECTED_UNIT_PAT}|acres?|1,?000|thousand)`;
+const RATE_DENOM_PAT = `(?:\\s*/\\s*${RATE_DENOM_UNIT_PAT}\\b|\\s+(?:per|for|in|to|an?|each|every)\\s+(?:(?:each|every|one|an?|\\d[\\d,]*)\\s+)?${RATE_DENOM_UNIT_PAT}\\b)`;
+const PROTECTED_NUM_ATOM = '(?:\\$\\d[\\d,]*(?:\\.\\d+)?|(?<!\\d)\\.\\d+%?|\\b\\d+(?:[.:/]\\d+)*%?#?\\*?)';
+const PROTECTED_TOKEN_WITH_UNIT = `${PROTECTED_NUM_ATOM}(?:\\s*(?:${PROTECTED_UNIT_PAT})\\b)?`;
+const PROTECTED_NUM_RE = new RegExp(`${PROTECTED_TOKEN_WITH_UNIT}(?:${RATE_DENOM_PAT})?`, 'gi');
+const PROTECTED_NORM_RE = new RegExp(`^(${PROTECTED_NUM_ATOM})(?:\\s*(${PROTECTED_UNIT_PAT}))?(?:\\s*(?:/|(?:per|for|in|to|an?|each|every)\\s+(?:(?:each|every|one|an?|\\d[\\d,]*)\\s+)?)(${RATE_DENOM_UNIT_PAT}))?$`, 'i');
 const NEGATION_RE = /\b(?:not|never|no|none|don't|doesn't|didn't|won't|can't|couldn't|shouldn't|isn't|aren't|wasn't|weren't)\b/gi;
 
 const SELF_CORRECTION_NO_RE = /\bno,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)\b/gi;
-const PROTECTED_TOKEN_WITH_UNIT = `${PROTECTED_NUM_ATOM}(?:\\s*(?:${PROTECTED_UNIT_PAT})\\b)?`;
-const RATE_DENOM_LOOKAHEAD = `(?!\\s*(?:/|(?:per|for|in|to|an?|each|every)\\s+(?:(?:each|every|one|an?|\\d[\\d,]*)\\s+)?(?:${PROTECTED_UNIT_PAT}|acres?|1,?000|thousand)\\b))`;
+const RATE_DENOM_LOOKAHEAD = `(?!${RATE_DENOM_PAT})`;
 const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(${PROTECTED_TOKEN_WITH_UNIT})${RATE_DENOM_LOOKAHEAD}\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually(?:,?\\s+(?:make\\s+that|let'?s\\s+do))?|scratch\\s+that)\\b(?=\\s*(?:,\\s*)?(${PROTECTED_TOKEN_WITH_UNIT})${RATE_DENOM_LOOKAHEAD})`, 'gi');
+const COMPOUND_SPOKEN_PRESENT_RE = /\b(?:hundred|thousand)\b|\bpoint\s+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/i;
+const FLAT_SPOKEN_FACT_RE = new RegExp(`\\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|point|half|quarter|third|acres?|${PROTECTED_UNIT_PAT})\\b|\\b\\d+(?:\\.\\d+)?\\b`, 'gi');
 
 const CANONICAL_PROTECTED_UNITS = {
   minute: 'min', minutes: 'min', min: 'min', mins: 'min',
@@ -286,22 +289,29 @@ const CANONICAL_PROTECTED_UNITS = {
   quart: 'qt', quarts: 'qt', qt: 'qt', pint: 'pt', pints: 'pt', pt: 'pt',
   ml: 'ml', tsp: 'tsp', teaspoon: 'tsp', teaspoons: 'tsp',
   tbsp: 'tbsp', tablespoon: 'tbsp', tablespoons: 'tbsp',
+  acre: 'acre', acres: 'acre',
   am: 'am', pm: 'pm',
 };
 
+function canonicalUnit(raw) {
+  const key = raw ? raw.toLowerCase().replace(/\s+/g, ' ').trim() : '';
+  if (!key) return '';
+  if (key === '1,000' || key === '1000' || key === 'thousand') return '1000';
+  return CANONICAL_PROTECTED_UNITS[key] || key;
+}
+
 function parseProtectedToken(tok) {
   const m = PROTECTED_NORM_RE.exec(String(tok || '').trim());
-  if (!m) return { num: String(tok || '').toLowerCase(), unit: '' };
-  let num = m[1].toLowerCase().replace(/[\s,-]+/g, ' ').trim();
+  if (!m) return { num: String(tok || '').toLowerCase(), unit: '', denom: '' };
+  let num = m[1].toLowerCase().trim();
   if (num.startsWith('.')) num = `0${num}`;
-  const unitKey = m[2] ? m[2].toLowerCase().replace(/\s+/g, ' ').trim() : '';
-  const unit = unitKey ? (CANONICAL_PROTECTED_UNITS[unitKey] || unitKey) : '';
-  return { num, unit };
+  return { num, unit: canonicalUnit(m[2]), denom: canonicalUnit(m[3]) };
 }
 
 function normalizeProtectedToken(tok) {
-  const { num, unit } = parseProtectedToken(tok);
-  return unit ? `${num} ${unit}` : num;
+  const { num, unit, denom } = parseProtectedToken(tok);
+  const base = unit ? `${num} ${unit}` : num;
+  return denom ? `${base}/${denom}` : base;
 }
 
 const DURATION_PROTECTED_UNITS = new Set(['min', 'hr', 'sec', 'day', 'wk', 'mo', 'yr']);
@@ -343,15 +353,38 @@ function numbersMatchProtected(beforeNums, afterNums) {
   return afterNums.length === beforeNums.length && beforeNums.every((tok, i) => tok === afterNums[i]);
 }
 
+function extractFlatSpokenFacts(text) {
+  return (String(text || '').match(FLAT_SPOKEN_FACT_RE) || []).map((t) => canonicalUnit(t) || t.toLowerCase());
+}
+
 function validateProtectedFacts(before, after) {
   const b = String(before || '');
   const a = String(after || '');
   if (!a.trim()) return false;
   if (!numbersMatchProtected(extractProtectedNums(stripDiscardedCorrectedNums(b)), extractProtectedNums(a))) return false;
+  if (COMPOUND_SPOKEN_PRESENT_RE.test(b) && !numbersMatchProtected(extractFlatSpokenFacts(b), extractFlatSpokenFacts(a))) return false;
   return countFactualNegations(a) >= countFactualNegations(b);
 }
 
+/** Formats only dose-safe gate codes + explicit paragraph breaks for visit notes (leaves spoken quantities/times raw for product parsing). */
+function formatVisitNoteSafe(rawText) {
+  let text = String(rawText || '').trim();
+  if (!text) return '';
+  text = text.replace(PARA_BREAK_PHRASE_RE, (match, offset, full) => {
+    const prev = full.slice(0, offset).trimEnd();
+    const needsPeriod = prev.length > 0 && !/[.!?\n]$/.test(prev);
+    return `${needsPeriod ? '.' : ''}\n\n`;
+  });
+  const codeToken = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|pound|hash|star|asterisk)';
+  text = text.replace(
+    new RegExp(`\\b((?:gate|door|garage|lockbox|keypad|access|security|alarm|pin)\\s+code(?:\\s+is)?\\s+)(${codeToken}(?:[\\s-]+${codeToken}){2,7})\\b`, 'gi'),
+    (_, prefix, seq) => `${prefix}${seq.toLowerCase().split(/[\s-]+/).map((w) => DIGIT_WORDS[w] ?? '').join('')}`,
+  );
+  return text.replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n\n([a-z])/g, (_, ch) => `\n\n${ch.toUpperCase()}`).trim();
+}
+
 function formatDictationDeterministic(rawText, { channel = 'general' } = {}) {
+  if (channel === 'tech_note') return { text: formatVisitNoteSafe(rawText), commands: { sendNow: false, breaks: 0 } };
   const { text: afterCmds, commands } = extractVoiceCommands(rawText);
   let text = formatDictationNumbers(afterCmds);
   if (channel === 'sms') text = normalizeSmsPunctuation(text);

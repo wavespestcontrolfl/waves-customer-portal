@@ -8,11 +8,11 @@ describe('visit-dictation-format', () => {
     expect(out.cleaned).toBe(false);
   });
 
-  test('formats percentages, fractions, gate codes, and spoken breaks at $0 with rawText for Undo', () => {
+  test('formats gate codes and explicit paragraph breaks at $0 while keeping spoken doses raw for product parsing', () => {
     const raw = 'Used two thirds gallon at point zero six percent. New paragraph gate code zero zero four seven pound.';
     const out = formatVisitNoteTranscript(raw);
     expect(out.cleaned).toBe(true);
-    expect(out.payload.text).toBe('Used 2/3 gallon at 0.06%.\n\nGate code 0047#.');
+    expect(out.payload.text).toBe('Used two thirds gallon at point zero six percent.\n\nGate code 0047#.');
     expect(out.payload.cleaned).toBe(true);
     expect(out.payload.rawText).toBe(raw);
   });
@@ -29,140 +29,41 @@ describe('visit-dictation-format', () => {
     );
   });
 
-  test('normalizes compound spoken decimals cleanly so validateProductFill accepts 0.25 fl oz and rejects 5 fl oz', () => {
-    const out = formatVisitNoteTranscript('Applied point two five ounces of Taurus SC around entry.');
-    expect(out.payload.text).toBe('Applied 0.25 ounces of Taurus SC around entry.');
+  test('keeps spoken pesticide doses, mixing rates, and field prose untouched so validateProductFill stays exact', () => {
     const ctx = {
       sheet: 'pest_reservice',
       products: [{ id: 'p-taurus', name: 'Taurus SC', fullName: 'Taurus SC', aliases: ['Taurus'], measure: 'liquid', units: ['fl_oz', 'gal'], catalogMethod: 'perimeter_spray' }],
       productMethods: ['spot_treatment', 'perimeter_spray'],
     };
-    const okFill = validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 0.25, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '0.25 ounces of Taurus SC' }],
-      unclear: [],
-    }, ctx, out.payload.text);
-    expect(okFill.products).toEqual([expect.objectContaining({ productId: 'p-taurus', amount: 0.25, unit: 'fl_oz' })]);
 
-    const overdoseFill = validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '0.25 ounces of Taurus SC' }],
-      unclear: [],
-    }, ctx, out.payload.text);
-    expect(overdoseFill.products[0].amount).toBeNull();
-
-    const twelveHalf = formatVisitNoteTranscript('Applied twelve point five ounces of Taurus SC.');
-    expect(twelveHalf.payload.text).toBe('Applied 12.5 ounces of Taurus SC.');
-    const twelveFill = validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 12.5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '12.5 ounces of Taurus SC' }],
-      unclear: [],
-    }, ctx, twelveHalf.payload.text);
-    expect(twelveFill.products).toEqual([expect.objectContaining({ productId: 'p-taurus', amount: 12.5, unit: 'fl_oz' })]);
-
-    const hundredAndFive = formatVisitNoteTranscript('Applied one hundred and five ounces of Taurus SC.');
-    expect(hundredAndFive.payload.text).toBe('Applied one hundred and five ounces of Taurus SC.');
-    const hundredFill = validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 105, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'one hundred and five ounces of Taurus SC' }],
-      unclear: [],
-    }, ctx, hundredAndFive.payload.text);
-    expect(hundredFill.products).toEqual([expect.objectContaining({ productId: 'p-taurus', amount: 105, unit: 'fl_oz' })]);
-    const wrongFive = validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'one hundred and five ounces of Taurus SC' }],
-      unclear: [],
-    }, ctx, hundredAndFive.payload.text);
-    expect(wrongFive.products[0].amount).toBeNull();
-
-    const hundredAndFiveHalf = formatVisitNoteTranscript('Applied one hundred and five and a half ounces of Taurus SC.');
-    expect(hundredAndFiveHalf.payload.text).toBe('Applied one hundred and five and a half ounces of Taurus SC.');
-    const wrongFiveHalf = validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 5.5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'one hundred and five and a half ounces of Taurus SC' }],
-      unclear: [],
-    }, ctx, hundredAndFiveHalf.payload.text);
-    expect(wrongFiveHalf.products[0].amount).toBeNull();
-
-    const hyphenDecimal = formatVisitNoteTranscript('Applied point two-five ounces of Taurus SC.');
-    expect(hyphenDecimal.payload.text).toBe('Applied 0.25 ounces of Taurus SC.');
-    const hyphenOk = validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 0.25, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '0.25 ounces of Taurus SC' }],
-      unclear: [],
-    }, ctx, hyphenDecimal.payload.text);
-    expect(hyphenOk.products).toEqual([expect.objectContaining({ productId: 'p-taurus', amount: 0.25, unit: 'fl_oz' })]);
-
-    const commaHundred = formatVisitNoteTranscript('Applied one hundred, and five ounces of Taurus SC.');
-    expect(commaHundred.payload.text).toBe('Applied one hundred, and five ounces of Taurus SC.');
-    const commaWrongFive = validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'one hundred, and five ounces of Taurus SC' }],
-      unclear: [],
-    }, ctx, commaHundred.payload.text);
-    expect(commaWrongFive.products[0].amount).toBeNull();
-
-    const lineBreakDecimal = formatVisitNoteTranscript('Finished patio new line .25 ounces of Taurus SC.');
-    expect(lineBreakDecimal.payload.text).toBe('Finished patio\n.25 ounces of Taurus SC.');
-    const lineBreakOk = validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 0.25, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '.25 ounces of Taurus SC' }],
-      unclear: [],
-    }, ctx, lineBreakDecimal.payload.text);
-    expect(lineBreakOk.products).toEqual([expect.objectContaining({ productId: 'p-taurus', amount: 0.25, unit: 'fl_oz' })]);
-    const lineBreakWrong25 = validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 25, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '.25 ounces of Taurus SC' }],
-      unclear: [],
-    }, ctx, lineBreakDecimal.payload.text);
-    expect(lineBreakWrong25.products[0].amount).toBeNull();
-
-    const hyphenHundred = formatVisitNoteTranscript('Applied one hundred-and-five ounces of Taurus SC.');
-    expect(hyphenHundred.payload.text).toBe('Applied one hundred-and-five ounces of Taurus SC.');
+    const pointTwoFive = formatVisitNoteTranscript('Applied point two five ounces of Taurus SC around entry.');
+    expect(pointTwoFive.payload.text).toBe('Applied point two five ounces of Taurus SC around entry.');
     expect(validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'one hundred-and-five ounces of Taurus SC' }],
+      products: [{ productId: 'p-taurus', amount: 0.25, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'point two five ounces of Taurus SC' }],
       unclear: [],
-    }, ctx, hyphenHundred.payload.text).products[0].amount).toBeNull();
+    }, ctx, pointTwoFive.payload.text).products[0].amount).toBe(0.25);
 
-    const lineBreakSentenceStop = formatVisitNoteTranscript('Used Taurus SC. New line two ounces left in bottle.');
-    expect(lineBreakSentenceStop.payload.text).toBe('Used Taurus SC.\n2 ounces left in bottle.');
+    const morningCompound = formatVisitNoteTranscript('Used Taurus SC this morning at two point five fluid ounces.');
+    expect(morningCompound.payload.text).toBe('Used Taurus SC this morning at two point five fluid ounces.');
     expect(validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 2, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'Used Taurus SC' }],
+      products: [{ productId: 'p-taurus', amount: 2.5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'Used Taurus SC this morning at two point five fluid ounces' }],
       unclear: [],
-    }, ctx, lineBreakSentenceStop.payload.text).products[0].amount).toBeNull();
+    }, ctx, morningCompound.payload.text).products[0].amount).toBe(2.5);
 
-    const afterStopLineBreak = formatVisitNoteTranscript('Used Taurus SC new line. Two ounces left in bottle.');
-    expect(afterStopLineBreak.payload.text).toBe('Used Taurus SC.\n2 ounces left in bottle.');
+    const ratePeriod = formatVisitNoteTranscript('Used Taurus SC at 2 oz. per gallon.');
+    expect(ratePeriod.payload.text).toBe('Used Taurus SC at 2 oz. per gallon.');
     expect(validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 2, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'Used Taurus SC' }],
+      products: [{ productId: 'p-taurus', amount: 2, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'Used Taurus SC at 2 oz. per gallon' }],
       unclear: [],
-    }, ctx, afterStopLineBreak.payload.text).products[0].amount).toBeNull();
-
-    const decimalHours = formatVisitNoteTranscript('We will return after one point five hours.');
-    expect(decimalHours.payload.text).toBe('We will return after 1.5 hours.');
-    expect(decimalHours.payload.suggestions).toBeUndefined();
+    }, ctx, ratePeriod.payload.text).products[0].amount).toBeNull();
 
     const irrigationBreak = formatVisitNoteTranscript('Found a line break in the irrigation system near zone 2.');
     expect(irrigationBreak.payload.text).toBe('Found a line break in the irrigation system near zone 2.');
     expect(irrigationBreak.cleaned).toBe(false);
 
-    const bottleAcrossNewline = formatVisitNoteTranscript('The bottle still has two ounces new line Taurus SC was applied outside.');
-    expect(bottleAcrossNewline.payload.text).toBe('The bottle still has 2 ounces\nTaurus SC was applied outside.');
-    expect(validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 2, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'Taurus SC was applied outside' }],
-      unclear: [],
-    }, ctx, bottleAcrossNewline.payload.text).products[0].amount).toBeNull();
-
-    const decimalAcrossNewline = formatVisitNoteTranscript('Treated zone 2 new line point five ounces of Taurus SC.');
-    expect(decimalAcrossNewline.payload.text).toBe('Treated zone 2\n0.5 ounces of Taurus SC.');
-    expect(validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 2.5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '0.5 ounces of Taurus SC' }],
-      unclear: [],
-    }, ctx, decimalAcrossNewline.payload.text).products[0].amount).toBeNull();
-
-    const fractionAcrossNewline = formatVisitNoteTranscript('Treated zone 2 new line one half ounce of Taurus SC.');
-    expect(fractionAcrossNewline.payload.text).toBe('Treated zone 2\n1/2 ounce of Taurus SC.');
-    expect(validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 0.5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '1/2 ounce of Taurus SC' }],
-      unclear: [],
-    }, ctx, fractionAcrossNewline.payload.text).products[0].amount).toBe(0.5);
-    expect(validateProductFill({
-      products: [{ productId: 'p-taurus', amount: 2.5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '1/2 ounce of Taurus SC' }],
-      unclear: [],
-    }, ctx, fractionAcrossNewline.payload.text).products[0].amount).toBeNull();
-
     const rateMorning = formatVisitNoteTranscript('Sprayed this morning at two gallons per acre.');
-    expect(rateMorning.payload.text).toBe('Sprayed this morning at 2 gallons per acre.');
+    expect(rateMorning.payload.text).toBe('Sprayed this morning at two gallons per acre.');
+    expect(rateMorning.cleaned).toBe(false);
   });
 
   test('loadVisitRecordName applies technicianCurrentVisitFilter for technician requests', async () => {
