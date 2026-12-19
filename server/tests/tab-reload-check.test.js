@@ -20,6 +20,7 @@ jest.mock('../services/ops-digest', () => ({
 // Only for the route's list of names (routes/admin-usage.js).
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (_req, _res, next) => next(),
+  requireAdmin: (_req, _res, next) => next(),
   requireTechOrAdmin: (_req, _res, next) => next(),
 }));
 
