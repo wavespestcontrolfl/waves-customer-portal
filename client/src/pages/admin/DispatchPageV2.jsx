@@ -87,6 +87,7 @@ import { accessSheetFields } from "../../lib/schedule-access";
 import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBannerV2";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
 import ForgottenMoneyStrip from "./ForgottenMoneyStrip";
+import GateCoverageBanner from "../../components/dispatch/GateCoverageBanner";
 import OnHoldStrip from "./OnHoldStrip";
 import CalendarRemindersStrip, { EditReminderModal, patchCalendarReminder } from "../../components/schedule/CalendarRemindersStrip";
 import { computeDispatchInlineIds, mergeScheduleFeedReminders } from "../../components/schedule/inlineReminders";
@@ -2174,8 +2175,7 @@ export default function DispatchPageV2({
         </div>,
         document.body,
       )}
-
-      <ForgottenMoneyStrip enabled={verifiedRole === "admin"} refreshKey={scheduleRefreshKey} />
+      <ForgottenMoneyStrip enabled={verifiedRole === "admin"} refreshKey={scheduleRefreshKey} /><GateCoverageBanner enabled={verifiedRole === "admin"} refreshKey={scheduleRefreshKey} />
       {viewMode === "day" && verifiedRole === "admin" && <RecurringAlertsBannerV2 />}
 
       {/* Non-board tabs — V2 monochrome panels (Revenue/Protocols). */}
