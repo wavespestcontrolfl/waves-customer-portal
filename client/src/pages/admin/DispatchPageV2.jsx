@@ -492,7 +492,7 @@ function DispatchDateControls({ phoneDay, inlineToday, date, dateHeader, setDate
       {children}
     </PhoneScheduleDay>
   );
-  const arrow = "w-11 h-11 md:w-8 md:h-8 rounded-sm border-hairline border-solid border-zinc-300 bg-white text-zinc-700 text-14 u-focus-ring hover:bg-zinc-50 inline-flex items-center justify-center flex-shrink-0";
+  const arrow = "min-w-11 h-11 px-3 md:min-w-8 md:h-8 md:px-2.5 rounded-sm border-hairline border-solid border-zinc-300 bg-white text-zinc-700 text-14 u-focus-ring hover:bg-zinc-50 inline-flex items-center justify-center flex-shrink-0";
   return (
     <>
       <div className="flex justify-center items-center gap-1.5 mb-4 flex-wrap">
