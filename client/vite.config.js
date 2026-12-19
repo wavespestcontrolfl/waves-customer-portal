@@ -3,7 +3,23 @@ import react from '@vitejs/plugin-react';
 import { fieldViewAssetsPlugin, adminCoreBuildAssetsPlugin } from './src/lib/fieldViewAssets.js';
 import { customerBuildAssetsPlugin } from './src/lib/customerBuildAssets.js';
 import { stylesheetRetryPlugin } from './src/lib/stylesheetRetry.js';
-import { matchVendorChunk } from './src/lib/vendorChunks.js';
+
+// Stable entry-vendor chunk boundary: isolates core React + React Router into
+// an immutable vendor-react chunk so routine deploys shrink the busted entry
+// bundle by ~54% (~431 KB -> ~199 KB) without grouping native Capacitor plugins
+// (which customerBuildAssets.js detects by node_modules facadeModuleId) or lazy
+// chart/map/socket libraries.
+export const VENDOR_CHUNK_RULES = Object.freeze([
+  ['vendor-react', /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom|@remix-run)[\\/]/],
+]);
+
+export function matchVendorChunk(id) {
+  if (!id || !id.includes('node_modules')) return undefined;
+  for (const [name, pattern] of VENDOR_CHUNK_RULES) {
+    if (pattern.test(id)) return name;
+  }
+  return undefined;
+}
 import { createRequire } from 'node:module';
 const devContext = createRequire(import.meta.url)('../scripts/dev/context.js');
 const coverageFloorFiles = createRequire(import.meta.url)('./coverage-floor-files.json');

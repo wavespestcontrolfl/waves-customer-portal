@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchVendorChunk } from './vendorChunks';
+import { matchVendorChunk } from '../../vite.config';
 
 describe('matchVendorChunk', () => {
   it('groups core React and React Router packages into vendor-react', () => {
