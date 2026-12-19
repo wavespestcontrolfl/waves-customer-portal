@@ -232,12 +232,12 @@ function searchEntryMatches(cache, catalogItems, needle) {
   return hits.slice(0, 12);
 }
 
-function SearchBox({ query, onChange, hits, dismissed, onPick }) {
+function SearchBox({ query, onChange, hits, dismissed, showResults = true, onPick }) {
   return (
     <div>
       <label htmlFor="protocol-glance-search" className="sr-only">Search protocols</label>
       <input id="protocol-glance-search" type="search" aria-label="Search protocols" value={query} onChange={(e) => onChange(e.target.value)} placeholder="Search services, visits, or products..." className="min-h-[48px] w-full rounded-[4px] border border-solid border-[#D4D4D8] bg-white px-3 text-[16px] text-[#111827] box-border" />
-      {query.trim() && !dismissed && (
+      {showResults && query.trim() && !dismissed && (
         <div className="mt-2 space-y-1" role="region" aria-label="Protocol search results">
           {!hits.length ? <div className="rounded-[4px] bg-[#F4F4F5] p-3 text-[#52525B]">No matching protocol cards.</div> : hits.map((hit, i) => (
             <button key={`${hit.key}-${hit.visitIdx}-${i}`} type="button" onClick={() => onPick(hit)} className="flex min-h-[48px] w-full flex-col items-start justify-center rounded-[4px] border-0 bg-[#F4F4F5] px-3 py-2 text-left text-[#111827] cursor-pointer">
@@ -421,15 +421,7 @@ function resolveDeepLink({ searchParams, initialProgram, initialVisit, initialMo
   };
 }
 
-export default function ProtocolGlancePanel({ searchParams = null, initialProgram = null, initialVisit = null, initialMonth = null, query: controlledQuery, onQueryChange = null }) {
-  const [internalQuery, setInternalQuery] = useState("");
-  const [searchDismissed, setSearchDismissed] = useState(false);
-  const query = controlledQuery !== undefined ? controlledQuery : internalQuery;
-  const updateQuery = (next) => { setSearchDismissed(false); if (onQueryChange) onQueryChange(next); else setInternalQuery(next); };
-  const deepLink = resolveDeepLink({ searchParams, initialProgram, initialVisit, initialMonth });
-  const state = useProtocolCatalog({ ...deepLink, query });
-  const trackData = state.selectedKey ? state.programCache.get(state.selectedKey) : null;
-  const searchHits = useMemo(() => (query.trim() && !searchDismissed ? searchEntryMatches(state.programCache, state.catalogItems, query.trim().toLowerCase()) : []), [query, searchDismissed, state.programCache, state.catalogItems]);
+function CatalogBody({ state, trackData }) {
   if (state.loadingCatalog) return <div className="p-6 text-[14px] text-[#52525B]">Loading</div>;
   if (state.catalogError) {
     return (
@@ -440,14 +432,30 @@ export default function ProtocolGlancePanel({ searchParams = null, initialProgra
     );
   }
   return (
-    <div className="space-y-4 font-sans text-[14px] text-[#111827]">
-      <SearchBox query={query} onChange={updateQuery} hits={searchHits} dismissed={searchDismissed} onPick={(hit) => { setSearchDismissed(true); state.loadProgramKey(hit.key, { isLawn: state.lawnKeySet.has(hit.key), targetVisitIdx: hit.monthNum ? null : hit.visitIdx, targetMonth: hit.monthNum }); }} />
+    <>
       <div className="flex flex-nowrap gap-1.5 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible" role="group" aria-label="Services">
         {state.catalogItems.map((item) => <button key={item.key} type="button" aria-pressed={item.key === state.selectedKey} onClick={() => state.loadProgramKey(item.key, { isLawn: item.isLawn })} className={`${BTN(item.key === state.selectedKey)} whitespace-nowrap`}>{programDisplayName(item.name, item.key)}</button>)}
       </div>
       {state.programError && <div role="alert" className="rounded-[4px] bg-[#FBEDEC] p-3 font-bold text-[#C8312F]">Could not load protocol: {state.programError}</div>}
       {state.loadingProgram && <div className="rounded-[4px] bg-[#F4F4F5] p-4 text-[#52525B]">Loading</div>}
       {!state.loadingProgram && trackData && <GlanceCardFrame selectedKey={state.selectedKey} trackData={trackData} isLawnTrack={state.lawnKeySet.has(state.selectedKey)} selectedMonth={state.selectedMonth} selectedVisitIdx={state.selectedVisitIdx} onSelectMonth={state.setSelectedMonth} onSelectVisit={state.setSelectedVisitIdx} />}
+    </>
+  );
+}
+
+export default function ProtocolGlancePanel({ searchParams = null, initialProgram = null, initialVisit = null, initialMonth = null, query: controlledQuery, onQueryChange = null }) {
+  const [internalQuery, setInternalQuery] = useState("");
+  const [searchDismissed, setSearchDismissed] = useState(false);
+  const query = controlledQuery !== undefined ? controlledQuery : internalQuery;
+  const updateQuery = (next) => { setSearchDismissed(false); if (onQueryChange) onQueryChange(next); else setInternalQuery(next); };
+  const deepLink = resolveDeepLink({ searchParams, initialProgram, initialVisit, initialMonth });
+  const state = useProtocolCatalog({ ...deepLink, query });
+  const trackData = state.selectedKey ? state.programCache.get(state.selectedKey) : null;
+  const searchHits = useMemo(() => (query.trim() && !searchDismissed ? searchEntryMatches(state.programCache, state.catalogItems, query.trim().toLowerCase()) : []), [query, searchDismissed, state.programCache, state.catalogItems]);
+  return (
+    <div className="space-y-4 font-sans text-[14px] text-[#111827]">
+      <SearchBox query={query} onChange={updateQuery} hits={searchHits} dismissed={searchDismissed} showResults={!state.loadingCatalog && !state.catalogError} onPick={(hit) => { setSearchDismissed(true); state.loadProgramKey(hit.key, { isLawn: state.lawnKeySet.has(hit.key), targetVisitIdx: hit.monthNum ? null : hit.visitIdx, targetMonth: hit.monthNum }); }} />
+      <CatalogBody state={state} trackData={trackData} />
     </div>
   );
 }
