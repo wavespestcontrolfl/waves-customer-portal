@@ -95,12 +95,33 @@ function normalizeRoute(req) {
   return combined.length > 1 ? combined.replace(/\/+$/, '') : combined || '/';
 }
 
-function shouldExposeTiming(req, statusCode) {
+function resolveRoute(req, store) {
+  return store?.hasMatchedRoute ? store.matchedRoute : normalizeRoute(req);
+}
+
+function shouldExposeTiming(req, statusCode, route = normalizeRoute(req)) {
   if (!req || !req.technicianId) return false;
   if (statusCode === 404) return false;
-  const route = normalizeRoute(req);
   if (!route || AUTH_ROUTE_RE.test(route)) return false;
   return true;
+}
+
+function attachRouteTracker(req, store) {
+  let currentRoute = req.route;
+  if (currentRoute) {
+    store.hasMatchedRoute = true;
+    store.matchedRoute = normalizeRoute(req);
+  }
+  Object.defineProperty(req, 'route', {
+    configurable: true,
+    enumerable: true,
+    get() { return currentRoute; },
+    set(value) {
+      currentRoute = value;
+      store.hasMatchedRoute = Boolean(value);
+      store.matchedRoute = value ? normalizeRoute(req) : null;
+    },
+  });
 }
 
 function formatServerTiming(totalMs, dbMs, queries) {
@@ -184,7 +205,10 @@ function adminTimingMiddleware(req, res, next) {
     dbMs: 0,
     uids: new Set(),
     finalized: false,
+    hasMatchedRoute: false,
+    matchedRoute: null,
   };
+  attachRouteTracker(req, store);
 
   const origWriteHead = res.writeHead;
   res.writeHead = function wrappedWriteHead(...args) {
@@ -194,7 +218,7 @@ function adminTimingMiddleware(req, res, next) {
         ? args[args.length - 1]
         : null;
       if (
-        shouldExposeTiming(req, statusCode)
+        shouldExposeTiming(req, statusCode, resolveRoute(req, store))
         && !res.headersSent
         && !res.getHeader('Server-Timing')
         && !headersObjectHasServerTiming(explicitHeaders)
@@ -213,11 +237,11 @@ function adminTimingMiddleware(req, res, next) {
     store.finalized = true;
     releaseInflightUids(store);
     const status = res.statusCode;
-    if (!completed || !shouldExposeTiming(req, status)) return;
+    const route = resolveRoute(req, store);
+    if (!completed || !shouldExposeTiming(req, status, route)) return;
     const totalMs = round1(Number(process.hrtime.bigint() - store.startNs) / 1e6);
     const dbMs = round1(store.dbMs);
     const queries = store.queryCount;
-    const route = normalizeRoute(req);
     const method = String(req.method || 'GET').toUpperCase();
     pushSample({ method, route, status, totalMs, dbMs, queries, at: Date.now() });
     if (totalMs >= SLOW_REQUEST_MS || queries >= SLOW_QUERY_COUNT) {

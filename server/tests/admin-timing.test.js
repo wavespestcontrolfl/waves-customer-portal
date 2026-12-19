@@ -338,4 +338,54 @@ describe('adminTimingMiddleware', () => {
       await srv.close();
     }
   });
+
+  test('preserves mounted router path when next(err) unwinds to app error handler', async () => {
+    const srv = await startApp((app) => {
+      const customersRouter = express.Router();
+      customersRouter.get('/', (req, _res, next) => {
+        req.technicianId = 'admin-1';
+        next(new Error('customers-boom'));
+      });
+      const invoicesRouter = express.Router();
+      invoicesRouter.get('/', (req, _res, next) => {
+        req.technicianId = 'admin-1';
+        next(new Error('invoices-boom'));
+      });
+      const docsRouter = express.Router({ mergeParams: true });
+      docsRouter.get('/', (req, _res, next) => {
+        req.technicianId = 'admin-1';
+        next(new Error('docs-boom'));
+      });
+
+      app.use('/api/admin/customers', customersRouter);
+      app.use('/api/admin/invoices', invoicesRouter);
+      app.use('/api/admin/customers/:customerId/documents', docsRouter);
+      app.use((err, _req, res, _next) => {
+        res.status(500).json({ error: err.message });
+      });
+    });
+
+    try {
+      const custId = '33333333-3333-4333-8333-333333333333';
+      const [r1, r2, r3] = await Promise.all([
+        fetch(`${srv.baseUrl}/api/admin/customers`),
+        fetch(`${srv.baseUrl}/api/admin/invoices`),
+        fetch(`${srv.baseUrl}/api/admin/customers/${custId}/documents`),
+      ]);
+      expect(r1.status).toBe(500);
+      expect(r2.status).toBe(500);
+      expect(r3.status).toBe(500);
+      expect(r1.headers.get('server-timing')).toMatch(/^total;dur=/);
+
+      const routes = getTimingSummary().routes.map((r) => r.route).sort();
+      expect(routes).toEqual([
+        '/api/admin/customers',
+        '/api/admin/customers/:customerId/documents',
+        '/api/admin/invoices',
+      ]);
+      expect(JSON.stringify(getTimingSummary())).not.toContain(custId);
+    } finally {
+      await srv.close();
+    }
+  });
 });
