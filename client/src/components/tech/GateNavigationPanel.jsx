@@ -179,13 +179,14 @@ function useActiveTrackRecorder(visitId, entryGateId, exitGateId, onNotice) {
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-      onNotice(`Saved inside path (${body.pointCount || pointsRef.current.length} points).`);
+      pointsRef.current = []; setCount(0);
+      onNotice(`Saved inside path (${body.pointCount || 0} points).`);
     } catch (err) {
       setError(err.message || 'Could not save inside path');
     } finally { setSaving(false); }
   };
 
-  return { recording, saving, count, error, start, finish };
+  return { recording, saving, count, hasPending: !recording && count >= 2, error, start, finish };
 }
 
 function GateActionButtons({ entryHref, houseHref, canSpeak, speaking, onToggleSpeak, hasTrack, showTrack, onToggleTrack }) {
@@ -261,14 +262,16 @@ function useGateBriefSpeaker(briefText) {
 function GateFooterRow({ visitId, entryGateId, hasTrack, showReport, onToggleReport, recorder }) {
   if (!visitId) return null;
   const showRecorder = Boolean(entryGateId) && !hasTrack;
+  const canSave = recorder.recording || recorder.hasPending;
+  const recLabel = recorder.recording ? `Save inside path (${recorder.count} pts)` : recorder.hasPending ? `Retry save path (${recorder.count} pts)` : 'Record inside path';
   return (
     <div className="mt-2 flex flex-wrap items-center gap-3 border-0 border-t border-solid border-zinc-200 pt-2">
       <button type="button" onClick={onToggleReport} className="border-0 bg-transparent p-0 text-14 font-medium text-zinc-900 underline cursor-pointer">
         {showReport ? 'Close report' : 'Report gate issue'}
       </button>
       {showRecorder && (
-        <button type="button" disabled={recorder.saving} onClick={recorder.recording ? recorder.finish : recorder.start} className="border-0 bg-transparent p-0 text-14 font-medium text-zinc-900 underline cursor-pointer">
-          {recorder.recording ? `Save inside path (${recorder.count} pts)` : 'Record inside path'}
+        <button type="button" disabled={recorder.saving} onClick={canSave ? recorder.finish : recorder.start} className="border-0 bg-transparent p-0 text-14 font-medium text-zinc-900 underline cursor-pointer">
+          {recLabel}
         </button>
       )}
     </div>

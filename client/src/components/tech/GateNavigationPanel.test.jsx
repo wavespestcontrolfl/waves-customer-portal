@@ -145,18 +145,22 @@ describe('GateNavigationPanel', () => {
         clearWatch,
       },
     });
-    mockAdminFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ pointCount: 40 }) });
+    mockAdminFetch
+      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ error: 'Offline' }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ pointCount: 40 }) });
 
     const noTrackSvc = { ...GATED_SERVICE, gateGuidance: { ...GATED_SERVICE.gateGuidance, insideTrack: [] } };
     const { rerender } = render(<GateNavigationPanel service={noTrackSvc} />);
     fireEvent.click(screen.getByRole('button', { name: 'Record inside path' }));
     for (let i = 0; i < 520; i += 1) watchCb({ coords: { latitude: 27.45 + i * 0.00001, longitude: -82.41 } });
     fireEvent.click(screen.getByRole('button', { name: /Save inside path/i }));
+    expect(await screen.findByText('Offline')).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('button', { name: /Retry save path \(520 pts\)/i }));
     await waitFor(() => {
-      const call = mockAdminFetch.mock.calls.find(([p]) => p.endsWith('/track'));
-      expect(call).toBeTruthy();
-      expect(JSON.parse(call[1].body).points.length).toBeLessThanOrEqual(450);
+      const calls = mockAdminFetch.mock.calls.filter(([p]) => p.endsWith('/track'));
+      expect(calls.length).toBe(2);
+      expect(JSON.parse(calls[1][1].body).points.length).toBeLessThanOrEqual(450);
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Record inside path' }));

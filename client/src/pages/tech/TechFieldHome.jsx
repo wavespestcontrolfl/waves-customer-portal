@@ -28,9 +28,9 @@ function stopOpenBalanceAmount(stop) {
 function isSameCommunityAsPrevious(stops, stop) {
   const nbId = stop?.primary?.gateGuidance?.neighborhoodId;
   if (!nbId || !Array.isArray(stops)) return false;
-  const idx = stops.findIndex((s) => s.key === stop.key);
-  if (idx <= 0) return false;
-  return stops[idx - 1]?.primary?.gateGuidance?.neighborhoodId === nbId;
+  const visited = stops.filter((s) => s.key !== stop.key && s.services.some((r) => r.status === 'completed' || r.status === 'on_site'));
+  const last = visited[visited.length - 1];
+  return Boolean(last && last.primary?.gateGuidance?.neighborhoodId === nbId);
 }
 
 function StopNavigationAction({ service, sameCommunity }) {
