@@ -126,8 +126,12 @@ async function openSelfPayInvoicesByIds(invoiceIds, { database = db } = {}) {
       'customers.first_name as customer_first_name', 'customers.last_name as customer_last_name',
     );
   const out = [];
+  let resolveErr = null;
+  const onResolveFailure = (err) => { if (!resolveErr) resolveErr = err || new Error('Payer lookup failed'); };
   for (const row of rows) {
-    if (await rowIsSelfPayDue(row.customer_id, row, { database })) out.push(row);
+    const ok = await rowIsSelfPayDue(row.customer_id, row, { database, onResolveFailure });
+    if (resolveErr) throw resolveErr;
+    if (ok) out.push(row);
   }
   return out;
 }

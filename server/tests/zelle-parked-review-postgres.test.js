@@ -133,36 +133,75 @@ postgres('zelle-parked-review against migrated PostgreSQL', () => {
     expect(filtered.stale_candidates_filtered).toBe(4);
   });
 
-  test('excludes paid Zelle invoices already linked to an applied or auto_applied notice so a second transfer is never falsely reassured', async () => {
+  test('excludes paid Zelle invoices linked to applied/auto_applied/processing notices and mixed-tender part-paid invoices', async () => {
     const cust = await seedCustomer('Pat', 'Synthlinked');
     const linkedInv = await seedInvoice(cust.id, {
-      total: '250.00',
-      status: 'paid',
-      payment_method: 'zelle',
-      paid_at: parseETDateTime('2026-11-21T18:00'),
+      total: '250.00', status: 'paid', payment_method: 'zelle', paid_at: parseETDateTime('2026-11-21T18:00'),
     });
-    // First transfer already settled this invoice.
-    await trx('inbound_payment_notices').insert({
-      plaid_transaction_id: `ptx-linked-${randomUUID()}`,
-      source: 'plaid_zelle',
-      payer_name: 'Pat Synthlinked',
-      payer_name_norm: 'patsynthlinked',
-      amount_cents: 25000,
-      received_at: parseETDateTime('2026-11-21T00:00'),
-      status: 'auto_applied',
-      matched_invoice_id: linkedInv.id,
-      matched_customer_id: cust.id,
-      applied_at: new Date('2026-11-21T23:05:00Z'),
-      claim_token: randomUUID(),
+    const processingInv = await seedInvoice(cust.id, {
+      total: '250.00', status: 'paid', payment_method: 'zelle', paid_at: parseETDateTime('2026-11-21T18:10'),
     });
+    const mixedInv = await seedInvoice(cust.id, {
+      total: '250.00', status: 'paid', payment_method: 'zelle', paid_at: parseETDateTime('2026-11-21T18:20'),
+    });
+    await trx('inbound_payment_notices').insert([
+      {
+        plaid_transaction_id: `ptx-linked-${randomUUID()}`, source: 'plaid_zelle',
+        payer_name: 'Pat Synthlinked', payer_name_norm: 'patsynthlinked', amount_cents: 25000,
+        received_at: parseETDateTime('2026-11-21T00:00'), status: 'auto_applied',
+        matched_invoice_id: linkedInv.id, matched_customer_id: cust.id,
+        applied_at: new Date('2026-11-21T23:05:00Z'), claim_token: randomUUID(),
+      },
+      {
+        plaid_transaction_id: `ptx-proc-${randomUUID()}`, source: 'plaid_zelle',
+        payer_name: 'Pat Synthlinked', payer_name_norm: 'patsynthlinked', amount_cents: 25000,
+        received_at: parseETDateTime('2026-11-21T00:00'), status: 'processing',
+        matched_invoice_id: processingInv.id, matched_customer_id: cust.id, claim_token: randomUUID(),
+      },
+    ]);
+    await trx('payments').insert([
+      {
+        customer_id: cust.id, amount: '100.00', status: 'paid', payment_date: '2026-11-20',
+        description: `Invoice ${mixedInv.invoice_number} — cash (part payment)`,
+        metadata: JSON.stringify({ invoice_id: mixedInv.id, partial_payment: true }),
+      },
+      {
+        customer_id: cust.id, amount: '150.00', status: 'paid', payment_date: '2026-11-21',
+        description: `Invoice ${mixedInv.invoice_number} — zelle`,
+        metadata: JSON.stringify({ invoice_id: mixedInv.id, completes_part_payments: true, amount_paid_before: 100 }),
+      },
+    ]);
     const secondParked = await seedParkedNotice({
-      payer_name: 'Pat Synthlinked',
-      payer_name_norm: 'patsynthlinked',
-      amount_cents: 25000,
+      payer_name: 'Pat Synthlinked', payer_name_norm: 'patsynthlinked', amount_cents: 25000,
     });
 
     const [enriched] = await parkedReview.attachRecentPaidZelleHints([secondParked], { database: trx });
     expect(enriched.recent_paid_zelle).toBeNull();
+  });
+
+  test('filterLiveNoticeCandidates refreshes customer identity/name-match from live rows and throws on payer-lookup outages', async () => {
+    const cust = await seedCustomer('Jordan', 'Synthmerged');
+    const openInv = await seedInvoice(cust.id, { total: '350.00', status: 'viewed' });
+    const notice = await seedParkedNotice({
+      payer_name: 'Pat Synthold',
+      candidates: [{
+        invoice_id: openInv.id, invoice_number: openInv.invoice_number,
+        customer_id: randomUUID(), customer_name: 'Pat Synthold',
+        amount_due_cents: 35000, exact_amount: true, name_match: true, last_name_match: true,
+      }],
+    });
+    const [filtered] = await parkedReview.filterLiveNoticeCandidates([notice], { database: trx });
+    expect(filtered.candidates[0]).toMatchObject({
+      customer_id: cust.id, customer_name: 'Jordan Synthmerged', name_match: false, last_name_match: false,
+    });
+
+    const PayerService = require('../services/payer');
+    const spy = jest.spyOn(PayerService, 'resolveForInvoice').mockRejectedValueOnce(new Error('payer lookup outage'));
+    try {
+      await expect(parkedReview.filterLiveNoticeCandidates([notice], { database: trx })).rejects.toThrow('payer lookup outage');
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test('attaches factual unlinked Zelle hint with live open balance inside ±7 ET days, and excludes 8-day-old and non-Zelle invoices', async () => {
@@ -253,5 +292,10 @@ postgres('zelle-parked-review against migrated PostgreSQL', () => {
     expect(ours[1].recentPaidZelle).toMatchObject({ multiple_parked_notices: true, competing_parked_count: 2 });
     expect(summary.silentUnlinkedCount).toBeGreaterThanOrEqual(1);
     expect(summary.actionable.some((a) => a.payerName === 'Personal Noncustomer')).toBe(false);
+
+    // Passing ONLY the older notice to attachRecentPaidZelleHints still detects
+    // the competing parked notice across pages via loadCompetingParkedWindow.
+    const [singlePage] = await parkedReview.attachRecentPaidZelleHints([older], { database: trx });
+    expect(singlePage.recent_paid_zelle).toMatchObject({ multiple_parked_notices: true, competing_parked_count: 2 });
   });
 });

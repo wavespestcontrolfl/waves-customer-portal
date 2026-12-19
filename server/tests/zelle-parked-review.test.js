@@ -98,13 +98,15 @@ describe('zelle-parked-review constants & candidate parsing', () => {
 describe('filterLiveNoticeCandidates (fail-closed)', () => {
   test('drops closed/voided/out-of-tolerance candidates, refreshes exact_amount from integer cents, and preserves non-parked audit snapshots', async () => {
     OpenBalance.openSelfPayInvoicesByIds.mockResolvedValueOnce([
-      { id: UUID_1, invoice_number: 'WPC-2026-0001', status: 'viewed', total: '350.00', credit_applied: '0.00', amount_paid: '0.00' },
-      { id: UUID_3, invoice_number: 'WPC-2026-0003', status: 'sent', total: '360.00', credit_applied: '0.00', amount_paid: '0.00' },
+      { id: UUID_1, invoice_number: 'WPC-2026-0001', status: 'viewed', customer_id: 'cust-mercer', customer_first_name: 'Alex', customer_last_name: 'Mercer', service_date: '2026-11-20', total: '350.00', credit_applied: '0.00', amount_paid: '0.00' },
+      { id: UUID_3, invoice_number: 'WPC-2026-0003', status: 'sent', customer_id: 'cust-lee', customer_first_name: 'Jordan', customer_last_name: 'Lee', total: '360.00', credit_applied: '0.00', amount_paid: '0.00' },
     ]);
     const rows = [
       parkedNotice({
+        payer_name: 'Pat Doe',
         candidates: [
-          { invoice_id: UUID_1, invoice_number: 'WPC-2026-0001', customer_name: 'Alex Mercer', amount_due_cents: 35000, exact_amount: false },
+          // Stored snapshot had stale customer_name + name_match=true from before a customer merge.
+          { invoice_id: UUID_1, invoice_number: 'WPC-2026-0001', customer_id: 'cust-old', customer_name: 'Pat Doe', amount_due_cents: 35000, exact_amount: false, name_match: true, last_name_match: true },
           { invoice_id: UUID_2, invoice_number: 'WPC-2026-0002', customer_name: 'Sam Roe', amount_due_cents: 35000, exact_amount: true },
           { invoice_id: UUID_3, invoice_number: 'WPC-2026-0003', customer_name: 'Jordan Lee', amount_due_cents: 35000, exact_amount: true },
         ],
@@ -119,7 +121,17 @@ describe('filterLiveNoticeCandidates (fail-closed)', () => {
     const out = await filterLiveNoticeCandidates(rows, { database: db });
     expect(OpenBalance.openSelfPayInvoicesByIds).toHaveBeenCalledWith([UUID_1, UUID_2, UUID_3], { database: db });
     expect(out[0].candidates).toEqual([
-      expect.objectContaining({ invoice_id: UUID_1, amount_due_cents: 35000, exact_amount: true, status: 'viewed' }),
+      expect.objectContaining({
+        invoice_id: UUID_1,
+        customer_id: 'cust-mercer',
+        customer_name: 'Alex Mercer',
+        service_date: '2026-11-20',
+        amount_due_cents: 35000,
+        exact_amount: true,
+        name_match: false,
+        last_name_match: false,
+        status: 'viewed',
+      }),
     ]);
     expect(out[0].stale_candidates_filtered).toBe(2);
     // Applied historical notice is untouched.
@@ -194,6 +206,16 @@ describe('attachRecentPaidZelleHints', () => {
     expect(edgeOut.recent_paid_zelle).toBeNull();
   });
 
+  test('flags competing parked transfers across pages even when only one notice is in the current display page', async () => {
+    selectsByTable['invoices as i'] = [[paidInvoiceRow()]];
+    selectsByTable['inbound_payment_notices as cpn'] = [[
+      parkedNotice({ id: 'notice-1' }),
+      parkedNotice({ id: 'notice-page2', received_at: '2026-11-22T05:00:00.000Z' }),
+    ]];
+    const [out] = await attachRecentPaidZelleHints([parkedNotice({ id: 'notice-1' })], { database: makeDbMock() });
+    expect(out.recent_paid_zelle).toMatchObject({ multiple_parked_notices: true, competing_parked_count: 2 });
+  });
+
   test('flags competing parked transfers for the same customer instead of reassuring both', async () => {
     selectsByTable['invoices as i'] = [[paidInvoiceRow()]];
     const out = await attachRecentPaidZelleHints([
@@ -264,22 +286,24 @@ describe('enrichParkedNotices & listParkedZelleReviewSummary', () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('recent paid Zelle hint lookup failed'));
   });
 
-  test('listParkedZelleReviewSummary separates actionable rows oldest-first from anonymous personal no_match transfers', async () => {
+  test('listParkedZelleReviewSummary classifies full parked set before applying display limit so older silent personal transfers never crowd out actionable rows', async () => {
     const now = new Date('2026-12-19T10:00:00.000Z').getTime();
     const mockDb = makeDbMock();
     selectsByTable.inbound_payment_notices = [[
-      parkedNotice({ id: 'n-personal', park_reason: 'no_match', payer_name: 'Family Member', amount_cents: 5000, candidates: [], created_at: '2026-12-01T10:00:00.000Z' }),
+      parkedNotice({ id: 'n-personal-1', park_reason: 'no_match', payer_name: 'Family One', amount_cents: 5000, candidates: [], created_at: '2026-12-01T10:00:00.000Z' }),
+      parkedNotice({ id: 'n-personal-2', park_reason: 'no_match', payer_name: 'Family Two', amount_cents: 6000, candidates: [], created_at: '2026-12-01T11:00:00.000Z' }),
       parkedNotice({ id: 'n-stale', park_reason: 'stale_notice', payer_name: 'Pat Doe', amount_cents: 35000, candidates: [], created_at: '2026-12-02T10:00:00.000Z' }),
       parkedNotice({ id: 'n-tip-nomatch', park_reason: 'no_match', payer_name: 'Pat Doe', amount_cents: 35000, candidates: [], created_at: '2026-12-15T10:00:00.000Z' }),
     ]];
     selectsByTable['invoices as i'] = [[paidInvoiceRow()]];
 
-    const summary = await listParkedZelleReviewSummary({ now, database: mockDb });
-    expect(summary.totalParked).toBe(3);
-    expect(summary.silentUnlinkedCount).toBe(1);
+    const summary = await listParkedZelleReviewSummary({ now, database: mockDb, limit: 1 });
+    expect(summary.totalParked).toBe(4);
+    expect(summary.silentUnlinkedCount).toBe(2);
+    expect(summary.actionableTotal).toBe(2);
+    expect(summary.actionableTruncated).toBe(true);
     expect(summary.actionable.map((a) => ({ id: a.id, daysParked: a.daysParked, hasHint: Boolean(a.recentPaidZelle) }))).toEqual([
       { id: 'n-stale', daysParked: 17, hasHint: true },
-      { id: 'n-tip-nomatch', daysParked: 4, hasHint: true },
     ]);
   });
 });

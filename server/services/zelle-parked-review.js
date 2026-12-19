@@ -1,13 +1,15 @@
 /**
  * Read-only review helpers for parked Zelle payment notices (zero mutations, zero customer comms):
  *   1. filterLiveNoticeCandidates (fail-closed): drops stored candidates whose invoice is no longer
- *      an open whole-balance self-pay invoice, sharing open-balance's predicate with POST /apply.
+ *      an open whole-balance self-pay invoice (sharing open-balance's predicate with POST /apply),
+ *      propagating payer-resolve failures instead of falsely reporting zero matches, and rebuilding
+ *      customer identity and name-match flags from live rows.
  *   2. attachRecentPaidZelleHints (advisory): surfaces factual evidence when the same payer (or
- *      unique household surname) recently had unlinked Zelle-paid invoice(s) inside ±7 ET days,
- *      excluding invoices already linked to applied/auto_applied notices, plus live open balance
- *      and competing-parked-transfer warnings. Never auto-ignores money or guesses "tip".
- *   3. listParkedZelleReviewSummary: oldest-first actionable rows for the 5:30 AM Morning Ops
- *      audit email, keeping unlinked personal checking transfers as an anonymous count.
+ *      unique household surname) recently had unlinked whole-Zelle paid invoice(s) inside ±7 ET
+ *      days — excluding linked/processing notice claims and partial/mixed-tender invoices — plus
+ *      live open balance and cross-page competing-transfer warnings. Never auto-ignores money.
+ *   3. listParkedZelleReviewSummary: classifies the full parked set before applying any display
+ *      limit so silent personal checking transfers can never crowd out actionable rows.
  */
 const db = require('../models/db');
 const logger = require('./logger');
@@ -19,6 +21,8 @@ const { etDateString, addETDays } = require('../utils/datetime-et');
 const RECENT_PAID_ZELLE_WINDOW_DAYS = 7;
 const NEAR_AMOUNT_TOLERANCE_CENTS = 500;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const PARKED_SCAN_PAGE_SIZE = 500;
+const MAX_PARKED_SCAN_PAGES = 20;
 const SILENT_PERSONAL_REASONS = new Set(['no_match', 'parse_failed']);
 
 function parseStoredCandidates(raw) {
@@ -50,6 +54,24 @@ function formatCustomerName(row) {
   return [row.customer_first_name, row.customer_last_name].filter(Boolean).join(' ') || 'Customer';
 }
 
+function buildLiveCandidate(cand, live, notice, dueCents, noticeCents) {
+  const cust = { first_name: live.customer_first_name, last_name: live.customer_last_name };
+  const hasLiveCustomer = live.customer_id != null || live.customer_first_name || live.customer_last_name;
+  return {
+    ...cand,
+    invoice_id: live.id || cand.invoice_id,
+    invoice_number: live.invoice_number || cand.invoice_number,
+    status: live.status,
+    service_date: live.service_date ?? cand.service_date ?? null,
+    customer_id: live.customer_id ?? cand.customer_id,
+    customer_name: hasLiveCustomer ? formatCustomerName(live) : (cand.customer_name || '—'),
+    amount_due_cents: dueCents,
+    exact_amount: noticeCents != null && dueCents === noticeCents,
+    name_match: hasLiveCustomer ? payerNameCorroborates(notice.payer_name, cust) : Boolean(cand.name_match),
+    last_name_match: hasLiveCustomer ? payerLastNameMatches(notice.payer_name, cust) : Boolean(cand.last_name_match),
+  };
+}
+
 function filterNoticeCandidatesFromMap(notice, stored, liveById, toleranceCents) {
   const noticeCents = toNoticeCents(notice.amount_cents);
   const liveCandidates = [];
@@ -59,16 +81,13 @@ function filterNoticeCandidatesFromMap(notice, stored, liveById, toleranceCents)
     const dueCents = Math.round(invoiceAmountDue(live) * 100);
     if (dueCents <= 0) continue;
     if (noticeCents != null && Math.abs(dueCents - noticeCents) > toleranceCents) continue;
-    liveCandidates.push({
-      ...cand, invoice_number: live.invoice_number || cand.invoice_number, status: live.status,
-      amount_due_cents: dueCents, exact_amount: noticeCents != null && dueCents === noticeCents,
-    });
+    liveCandidates.push(buildLiveCandidate(cand, live, notice, dueCents, noticeCents));
   }
   return { ...notice, candidates: liveCandidates, stale_candidates_filtered: Math.max(0, stored.length - liveCandidates.length) };
 }
 
-// Fail-closed: DB errors propagate so GET never serves unverified stale/void options.
-// Non-parked historical rows (`?status=all`) keep their stored audit snapshot untouched.
+// Fail-closed: DB or payer-lookup errors propagate so GET never serves unverified
+// stale/void options or falsely claims zero open matches during an outage.
 async function filterLiveNoticeCandidates(notices, { database = db, toleranceCents = NEAR_AMOUNT_TOLERANCE_CENTS } = {}) {
   const list = Array.isArray(notices) ? notices : [];
   const parsedByIndex = list.map((n) => parseStoredCandidates(n?.candidates));
@@ -83,8 +102,9 @@ async function filterLiveNoticeCandidates(notices, { database = db, toleranceCen
     : { ...notice, candidates: parsedByIndex[idx] }));
 }
 
-// Batched read of paid Zelle invoices in [minEtDay, maxEtDay] NOT already linked to an
-// applied/auto_applied Zelle notice (so a second real transfer is never falsely reassured).
+// Batched read of whole-Zelle paid invoices in [minEtDay, maxEtDay] NOT linked to an
+// applied, auto_applied, or in-flight processing notice, and NOT settled via partial or
+// mixed-tender payments (whose final Zelle payment was only a remainder).
 async function loadUnlinkedPaidZelleInvoices(minEtDay, maxEtDay, { database = db } = {}) {
   const rows = await database('invoices as i')
     .join('customers as c', 'c.id', 'i.customer_id')
@@ -92,9 +112,15 @@ async function loadUnlinkedPaidZelleInvoices(minEtDay, maxEtDay, { database = db
     .whereRaw("LOWER(COALESCE(i.payment_method, '')) = 'zelle'")
     .whereNotNull('i.paid_at')
     .whereRaw("(i.paid_at AT TIME ZONE 'America/New_York')::date BETWEEN ?::date AND ?::date", [minEtDay, maxEtDay])
-    .whereNotExists(function noAppliedNoticeLink() {
+    .whereNotExists(function noClaimedOrAppliedNoticeLink() {
       this.select(database.raw('1')).from('inbound_payment_notices as ipn')
-        .whereRaw('ipn.matched_invoice_id = i.id').whereIn('ipn.status', ['applied', 'auto_applied']);
+        .whereRaw('ipn.matched_invoice_id = i.id').whereIn('ipn.status', ['applied', 'auto_applied', 'processing']);
+    })
+    .whereNotExists(function noMixedOrPartialPayment() {
+      this.select(database.raw('1')).from('payments as p')
+        .whereRaw("p.metadata::jsonb ->> 'invoice_id' = i.id::text")
+        .whereIn('p.status', ['paid', 'refunded', 'processing'])
+        .whereRaw("(p.metadata::jsonb ->> 'partial_payment' = 'true' OR p.metadata::jsonb ->> 'completes_part_payments' = 'true' OR (p.description IS NOT NULL AND LOWER(p.description) NOT LIKE '%zelle%'))");
     })
     .orderBy([{ column: 'i.paid_at', order: 'desc' }, { column: 'i.id', order: 'asc' }])
     .select(
@@ -107,6 +133,18 @@ async function loadUnlinkedPaidZelleInvoices(minEtDay, maxEtDay, { database = db
     paid_cents: Math.round(invoiceAmountDue(row) * 100),
     paid_et_day: parseEtCalendarDay(row.paid_et_day || row.paid_at),
   })).filter((row) => row.paid_cents > 0 && row.paid_et_day);
+}
+
+// Loads all parked notices inside [minEtDay, maxEtDay] so competing-transfer counts
+// stay accurate even when the caller paginated the display list (`?limit=50`).
+async function loadCompetingParkedWindow(minEtDay, maxEtDay, { database = db } = {}) {
+  return database('inbound_payment_notices as cpn')
+    .where('cpn.status', 'parked')
+    .whereNotNull('cpn.payer_name')
+    .whereNotNull('cpn.amount_cents')
+    .whereNotNull('cpn.received_at')
+    .whereRaw("(cpn.received_at AT TIME ZONE 'America/New_York')::date BETWEEN ?::date AND ?::date", [minEtDay, maxEtDay])
+    .select('cpn.id', 'cpn.status', 'cpn.payer_name', 'cpn.amount_cents', 'cpn.received_at');
 }
 
 function groupByCustomer(rows) {
@@ -185,31 +223,43 @@ function collectNoticeEtDays(list) {
   return days.sort();
 }
 
-function countMatchesByCustomer(matchedList) {
+function buildCompetingCounts(pageNotices, pageMatches, extraParked, paidRows, windowDays) {
+  const seenIds = new Set();
   const counts = new Map();
-  for (const m of matchedList) {
+  const add = (id, m) => {
+    const key = id != null ? String(id) : null;
+    if (key && seenIds.has(key)) return;
+    if (key) seenIds.add(key);
     if (m && !m.ambiguous && m.customerId) counts.set(m.customerId, (counts.get(m.customerId) || 0) + 1);
+  };
+  pageNotices.forEach((n, idx) => { if (n?.status === 'parked') add(n.id, pageMatches[idx]); });
+  for (const extra of extraParked) {
+    if (extra?.id != null && seenIds.has(String(extra.id))) continue;
+    add(extra.id, matchRecentPaidCustomer(extra, paidRows, windowDays));
   }
   return counts;
 }
 
-async function attachRecentPaidZelleHints(notices, { database = db, windowDays = RECENT_PAID_ZELLE_WINDOW_DAYS } = {}) {
+async function attachRecentPaidZelleHints(notices, { database = db, windowDays = RECENT_PAID_ZELLE_WINDOW_DAYS, allParkedNotices = null } = {}) {
   const list = Array.isArray(notices) ? notices : [];
   const days = collectNoticeEtDays(list);
   if (!days.length) return list.map((n) => (n?.status === 'parked' ? { ...n, recent_paid_zelle: null } : n));
 
-  const paidRows = await loadUnlinkedPaidZelleInvoices(
-    shiftCalendarDay(days[0], -windowDays),
-    shiftCalendarDay(days[days.length - 1], windowDays),
-    { database },
-  );
+  const minPaidDay = shiftCalendarDay(days[0], -windowDays);
+  const maxPaidDay = shiftCalendarDay(days[days.length - 1], windowDays);
+  const paidRows = await loadUnlinkedPaidZelleInvoices(minPaidDay, maxPaidDay, { database });
+  const extraParked = Array.isArray(allParkedNotices)
+    ? allParkedNotices
+    : await loadCompetingParkedWindow(shiftCalendarDay(minPaidDay, -windowDays), shiftCalendarDay(maxPaidDay, windowDays), { database });
   const matchedPerIndex = list.map((n) => (n?.status === 'parked' ? matchRecentPaidCustomer(n, paidRows, windowDays) : null));
-  const competingByCustomer = countMatchesByCustomer(matchedPerIndex);
-  const openBalanceByCustomer = new Map();
-  for (const customerId of competingByCustomer.keys()) {
-    openBalanceByCustomer.set(customerId, await fetchOpenBalanceSafe(customerId, database));
-  }
+  const competingByCustomer = buildCompetingCounts(list, matchedPerIndex, extraParked, paidRows, windowDays);
 
+  const openBalanceByCustomer = new Map();
+  for (const m of matchedPerIndex) {
+    if (m && !m.ambiguous && m.customerId && !openBalanceByCustomer.has(m.customerId)) {
+      openBalanceByCustomer.set(m.customerId, await fetchOpenBalanceSafe(m.customerId, database));
+    }
+  }
   return list.map((notice, idx) => {
     if (notice?.status !== 'parked') return notice;
     const matched = matchedPerIndex[idx];
@@ -222,10 +272,10 @@ async function attachRecentPaidZelleHints(notices, { database = db, windowDays =
 
 // Entry point for GET /admin/invoices/payment-notices: candidate filtering is fail-closed;
 // recent paid Zelle hints are advisory and degrade cleanly to null on lookup errors.
-async function enrichParkedNotices(notices, { database = db, windowDays = RECENT_PAID_ZELLE_WINDOW_DAYS } = {}) {
+async function enrichParkedNotices(notices, { database = db, windowDays = RECENT_PAID_ZELLE_WINDOW_DAYS, allParkedNotices = null } = {}) {
   const filtered = await filterLiveNoticeCandidates(notices, { database });
   try {
-    return await attachRecentPaidZelleHints(filtered, { database, windowDays });
+    return await attachRecentPaidZelleHints(filtered, { database, windowDays, allParkedNotices });
   } catch (err) {
     logger.warn(`[zelle-parked-review] recent paid Zelle hint lookup failed — returning filtered notices without hints: ${err.message}`);
     return filtered.map((n) => (n?.status === 'parked' ? { ...n, recent_paid_zelle: null } : n));
@@ -240,7 +290,6 @@ function daysParkedSince(createdAt, nowMs) {
   const ts = createdAt ? new Date(createdAt).getTime() : NaN;
   return !Number.isFinite(ts) || ts >= nowMs ? 0 : Math.floor((nowMs - ts) / DAY_MS);
 }
-
 function formatActionableReviewRow(row, nowMs) {
   return {
     id: row.id, source: row.source, payerName: row.payer_name || null, amountCents: toNoticeCents(row.amount_cents),
@@ -251,16 +300,31 @@ function formatActionableReviewRow(row, nowMs) {
   };
 }
 
+async function loadAllParkedNotices(database) {
+  const all = [];
+  let cursor = null;
+  for (let page = 0; page < MAX_PARKED_SCAN_PAGES; page += 1) {
+    const query = database('inbound_payment_notices')
+      .where({ status: 'parked' })
+      .orderBy([{ column: 'created_at', order: 'asc' }, { column: 'id', order: 'asc' }])
+      .limit(PARKED_SCAN_PAGE_SIZE);
+    if (cursor) query.whereRaw('(created_at, id) > (?::timestamptz, ?::uuid)', [cursor.createdAt, cursor.id]);
+    const batch = await query.select('*', database.raw('created_at::text as cursor_created_at'));
+    all.push(...batch);
+    if (batch.length < PARKED_SCAN_PAGE_SIZE) break;
+    const last = batch[batch.length - 1];
+    cursor = { createdAt: last.cursor_created_at || last.created_at, id: last.id };
+  }
+  return all;
+}
+
 // Canonical read-only summary for the 5:30 AM Morning Ops & Money Audit email:
-// oldest-first actionable rows, keeping personal checking transfers anonymous.
+// classifies the FULL parked set before applying the display limit so older
+// personal checking transfers can never crowd out newer actionable notices.
 async function listParkedZelleReviewSummary({ now = Date.now(), database = db, limit = 100 } = {}) {
   const safeLimit = Math.min(Math.max(1, Number(limit) || 100), 250);
-  const rows = await database('inbound_payment_notices')
-    .where({ status: 'parked' })
-    .orderBy([{ column: 'created_at', order: 'asc' }, { column: 'id', order: 'asc' }])
-    .limit(safeLimit)
-    .select('*');
-  const enriched = await enrichParkedNotices(rows, { database });
+  const allParked = await loadAllParkedNotices(database);
+  const enriched = await enrichParkedNotices(allParked, { database, allParkedNotices: allParked });
   const nowMs = Number.isFinite(Number(now)) ? Number(now) : Date.now();
   const actionable = [];
   let silentUnlinkedCount = 0;
@@ -268,7 +332,13 @@ async function listParkedZelleReviewSummary({ now = Date.now(), database = db, l
     if (isSilentPersonalParkedNotice(row)) silentUnlinkedCount += 1;
     else actionable.push(formatActionableReviewRow(row, nowMs));
   }
-  return { totalParked: enriched.length, actionable, silentUnlinkedCount };
+  return {
+    totalParked: enriched.length,
+    actionableTotal: actionable.length,
+    actionableTruncated: actionable.length > safeLimit,
+    actionable: actionable.slice(0, safeLimit),
+    silentUnlinkedCount,
+  };
 }
 
 module.exports = {
