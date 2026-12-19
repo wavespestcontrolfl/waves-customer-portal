@@ -334,6 +334,37 @@ const editableRow = e => ({
                 });
 // Tag, truck and holder on one line; empty when the row carries none.
 const custodyLine = e => [e.asset_tag, e.assigned_vehicle_name && `Truck: ${e.assigned_vehicle_name}`, e.assigned_to && `Holder: ${e.assigned_tech_name}`].filter(Boolean).join(" · ");
+function formatSpecValue(value) {
+  if (value == null) return "";
+  if (Array.isArray(value)) {
+    return value.map(formatSpecValue).filter(Boolean).join(", ");
+  }
+  if (typeof value === "object") {
+    return Object.entries(value)
+      .map(([k, v]) => {
+        const text = formatSpecValue(v);
+        return text ? `${k.replace(/_/g, " ")}: ${text}` : "";
+      })
+      .filter(Boolean)
+      .join(", ");
+  }
+  return String(value).trim();
+}
+function parseSpecEntries(specs) {
+  if (!specs) return [];
+  let parsed = specs;
+  if (typeof specs === "string") {
+    try {
+      parsed = JSON.parse(specs);
+    } catch {
+      return [];
+    }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+  return Object.entries(parsed)
+    .map(([k, v]) => [k, k.replace(/_/g, " "), formatSpecValue(v)])
+    .filter(([, , text]) => text !== "");
+}
 function EquipmentTab({
   showToast,
   editing,
@@ -497,6 +528,7 @@ function EquipmentTab({
         {visibleItems.map(e => {
         const hoursLeft = e.next_service_hours ? e.next_service_hours - (e.current_hours || 0) : null;
         const needsService = hoursLeft !== null && hoursLeft <= 10;
+        const specEntries = parseSpecEntries(e.specs);
         return <Card key={e.id} style={{
           marginBottom: 0,
           borderLeft: `3px solid ${STATUS_COLORS[e.status] || EQ.muted}`
@@ -574,14 +606,9 @@ function EquipmentTab({
                     </span>
                   </div>)}
               </div>
-              {e.specs && <div style={{
-            display: "flex",
-            gap: 4,
-            flexWrap: "wrap",
-            marginTop: 8
-          }}>
-                  {Object.entries(typeof e.specs === "string" ? JSON.parse(e.specs) : e.specs).map(([k, v]) => <Badge key={k} tone="neutral">
-                      {k.replace(/_/g, " ")}: {v}
+              {specEntries.length > 0 && <div className="mt-2 flex flex-wrap gap-1">
+                  {specEntries.map(([key, label, value]) => <Badge key={key} tone="neutral" className="max-w-full whitespace-normal [overflow-wrap:anywhere]">
+                      {label}: {value}
                     </Badge>)}
                 </div>}
               {needsService && <div style={{
