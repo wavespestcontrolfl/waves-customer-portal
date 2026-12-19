@@ -100,47 +100,88 @@ function buildPremiseRecord(customerId, propertyId, line1, line2, city, zip) {
 
 async function readVisitPremise(k, serviceId) {
   if (!serviceId) return null;
-  const row = await k('scheduled_services')
-    .where({ id: serviceId })
-    .first('property_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip')
-    .catch(() => null);
-  return row || null;
+  try {
+    return (await k('scheduled_services')
+      .where({ id: serviceId })
+      .first('property_id', 'source_estimate_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip')) || null;
+  } catch { return null; }
 }
 
 async function readPropertyPremise(k, customerId, propId) {
   if (!propId) return null;
-  const prop = await k('customer_properties')
-    .where({ id: propId, customer_id: customerId })
-    .first('address_line1', 'address_line2', 'city', 'zip')
-    .catch(() => null);
-  return prop?.address_line1 ? { propertyId: propId, line1: prop.address_line1, line2: prop.address_line2, city: prop.city, zip: prop.zip } : null;
+  try {
+    const prop = await k('customer_properties')
+      .where({ id: propId, customer_id: customerId })
+      .first('address_line1', 'address_line2', 'city', 'zip');
+    return prop?.address_line1 ? { propertyId: propId, line1: prop.address_line1, line2: prop.address_line2, city: prop.city, zip: prop.zip } : null;
+  } catch { return null; }
+}
+
+async function readEstimatePremise(k, customerId, estimateId) {
+  if (!estimateId) return null;
+  try {
+    const est = await k('estimates').where({ id: estimateId, customer_id: customerId }).first('address');
+    if (!est?.address) return null;
+    const { parseDisplayAddress } = require('./lead-address-unverified');
+    const p = parseDisplayAddress(est.address);
+    return p.line1 ? { propertyId: null, line1: p.line1, line2: p.unit || null, city: p.city || null, zip: p.zip || null } : null;
+  } catch { return null; }
+}
+
+async function readSinglePropertyFallback(k, customer) {
+  try {
+    const props = await k('customer_properties').where({ customer_id: customer.id, active: true })
+      .limit(2).select('id', 'address_line1', 'address_line2', 'city', 'zip');
+    if (!Array.isArray(props) || props.length > 1) return null;
+    if (props.length === 1 && props[0]?.address_line1) {
+      const p = props[0];
+      return { propertyId: p.id || null, line1: p.address_line1, line2: p.address_line2, city: p.city, zip: p.zip };
+    }
+    return { propertyId: null, line1: customer.address_line1, line2: customer.address_line2, city: customer.city, zip: customer.zip };
+  } catch { return null; }
+}
+
+function visitRowPremise(visit, completed) {
+  const sa = completed?.serviceAddress;
+  if (sa?.line1) return { propertyId: completed.propertyId || null, line1: sa.line1, line2: sa.line2, city: sa.city, zip: sa.zip };
+  if (!visit?.service_address_line1) return null;
+  return {
+    propertyId: visit.property_id || completed?.propertyId || null,
+    line1: visit.service_address_line1,
+    line2: visit.service_address_line2,
+    city: visit.service_address_city,
+    zip: visit.service_address_zip,
+  };
+}
+
+function pickPremiseIds(visit, completed) {
+  return {
+    propId: visit?.property_id || completed?.propertyId || null,
+    estId: visit?.source_estimate_id || completed?.sourceEstimateId || null,
+  };
 }
 
 async function loadVisitAddressSource(k, customer, completed) {
-  const sa = completed?.serviceAddress;
-  if (sa?.line1) {
-    return { propertyId: completed.propertyId || null, line1: sa.line1, line2: sa.line2, city: sa.city, zip: sa.zip };
-  }
-  const visit = await readVisitPremise(k, completed?.id);
-  const propId = visit?.property_id || completed?.propertyId || null;
-  if (visit?.service_address_line1) {
-    return { propertyId: propId, line1: visit.service_address_line1, line2: visit.service_address_line2, city: visit.service_address_city, zip: visit.service_address_zip };
-  }
-  const prop = await readPropertyPremise(k, customer.id, propId);
-  if (prop) return prop;
-  return { propertyId: propId, line1: customer.address_line1, line2: customer.address_line2, city: customer.city, zip: customer.zip };
+  const visit = completed?.serviceAddress?.line1 ? null : await readVisitPremise(k, completed?.id);
+  const direct = visitRowPremise(visit, completed);
+  if (direct) return direct;
+  const { propId, estId } = pickPremiseIds(visit, completed);
+  if (propId) return readPropertyPremise(k, customer.id, propId);
+  return estId ? readEstimatePremise(k, customer.id, estId) : readSinglePropertyFallback(k, customer);
+}
+
+function leadAddressFields(premise, customer) {
+  return {
+    address: premise?.address || customer.address_line1 || null,
+    city: premise?.city || customer.city || null,
+    zip: premise?.zip || customer.zip || null,
+  };
 }
 
 async function resolveSpotFlagPremise(k, customer, completed) {
   const src = await loadVisitAddressSource(k, customer, completed);
-  return buildPremiseRecord(
-    customer.id,
-    src.propertyId,
-    src.line1,
-    src.line2,
-    src.city || customer.city,
-    src.zip || customer.zip,
-  );
+  if (!src || !src.line1) return null;
+  return buildPremiseRecord(customer.id, src.propertyId, src.line1, src.line2, src.city || customer.city, src.zip || customer.zip);
 }
 
 function buildSpotFlagActivityRow({ leadId, actorName, clean, completed, extras }) {
@@ -171,10 +212,11 @@ async function writeSpotFlagLead(k, { completed, clean, actor }) {
   const firstName = String(customer.first_name || '').trim() || 'Customer';
   const lastName = String(customer.last_name || '').trim();
   const isCommercial = isCommercialProperty({ propertyType: customer.property_type });
+  const loc = leadAddressFields(premise, customer);
   const [inserted] = await k('leads').insert({
     customer_id: customer.id, first_name: firstName, last_name: lastName,
-    phone: customer.phone || null, email: customer.email || null, address: premise.address || null,
-    city: premise.city || null, zip: premise.zip || null, lead_type: 'tech_spot_flag', service_interest: clean.label,
+    phone: customer.phone || null, email: customer.email || null, address: loc.address,
+    city: loc.city, zip: loc.zip, lead_type: 'tech_spot_flag', service_interest: clean.label,
     urgency: 'normal', is_residential: !isCommercial, is_commercial: isCommercial,
     first_contact_at: new Date(), first_contact_channel: 'field_spot_flag', status: 'new',
   }).returning('id');
@@ -187,7 +229,7 @@ async function writeSpotFlagLead(k, { completed, clean, actor }) {
 
   return {
     status: 'created', leadId, customerId: customer.id, customerName: [firstName, lastName].filter(Boolean).join(' '),
-    phone: customer.phone || null, area: premise.city || null, zip: premise.zip || null,
+    phone: customer.phone || null, area: loc.city, zip: loc.zip,
     serviceKey: clean.serviceKey, service: clean.label, note: clean.note, spottedBy: actorName, ...extras,
   };
 }

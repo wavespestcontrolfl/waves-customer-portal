@@ -1729,7 +1729,9 @@ function weekFigures({ frozen, recordedNone, stops, week, settings, days }) {
     applied: { takeBacks: Array.isArray(frozen.takeBacks) ? frozen.takeBacks : [], refundTakeBackCents: num0(frozen.refundTakeBackCents) },
     result: {
       creditedCents: Number(frozen.creditedCents), barCents: Number(frozen.barCents), aboveBarCents: Number(frozen.aboveBarCents), shareCents: Number(frozen.shareCents),
-      shifts: Number(frozen.shifts), configured: true,
+      shifts: Number(frozen.shifts),
+      ...(frozen.barShifts == null ? {} : { barShifts: Number(frozen.barShifts) }),
+      configured: true,
       ...(frozen.pooledCreditedCents == null ? {} : { pooledCreditedCents: Number(frozen.pooledCreditedCents) }),
       ...(frozen.tier1CapCents == null ? {} : {
         tier1CapCents: Number(frozen.tier1CapCents),

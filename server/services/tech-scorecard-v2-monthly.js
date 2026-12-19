@@ -157,29 +157,35 @@ function requireValidMonthWindow(yearMonth) {
   }
 }
 
+function nextYearMonth(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+}
+
 async function assertNoSettledRewardsAffected(trx, technicianId, yearMonth) {
+  const { techRewardsSourceId } = require('./payroll-pay-lines');
+  const next1 = nextYearMonth(yearMonth);
+  const next2 = nextYearMonth(next1);
+  // Gold streak only reads the 2 preceding months, so changing yearMonth can only affect yearMonth, next1, or next2.
+  const affectedMonths = [yearMonth, next1, next2];
+  const monthlySourceIds = affectedMonths.map((ym) => techRewardsSourceId('monthly_score_bonus', technicianId, ym));
   const paidMonthlyRows = await trx('payroll_pay_lines')
     .where({ technician_id: technicianId, kind: 'monthly_score_bonus', status: 'paid' })
+    .whereIn('source_id', monthlySourceIds)
     .select('source_id');
-  const monthlyPrefix = `monthly_score_bonus:${technicianId}:`;
-  const blockedMonths = (paidMonthlyRows || [])
-    .map((r) => String(r.source_id || ''))
-    .filter((sid) => sid.startsWith(monthlyPrefix))
-    .map((sid) => sid.slice(monthlyPrefix.length))
-    .filter((ym) => ym >= yearMonth)
-    .sort();
-  if (blockedMonths.length) {
-    const target = blockedMonths[0];
-    const reason = target === yearMonth
+  const paidSet = new Set((paidMonthlyRows || []).map((r) => String(r.source_id || '')));
+  const blockedMonth = affectedMonths.find((ym) => paidSet.has(techRewardsSourceId('monthly_score_bonus', technicianId, ym)));
+  if (blockedMonth) {
+    const reason = blockedMonth === yearMonth
       ? `The monthly score bonus for ${yearMonth} is already paid.`
-      : `Changing ${yearMonth} can affect the already-paid monthly score bonus for ${target} (Gold streak).`;
+      : `Changing ${yearMonth} can affect the already-paid monthly score bonus for ${blockedMonth} (Gold streak).`;
     fail('MONTHLY_BONUS_ALREADY_PAID', `${reason} Void or reconcile that pay run first.`);
   }
   const monthNum = Number(yearMonth.slice(5, 7));
   if (monthNum >= 3 && monthNum <= 8) {
     const year = yearMonth.slice(0, 4);
     const paidSeason = await trx('payroll_pay_lines')
-      .where({ technician_id: technicianId, kind: 'season_top_prize', source_id: `season_top_prize:${technicianId}:${year}`, status: 'paid' })
+      .where({ technician_id: technicianId, kind: 'season_top_prize', source_id: techRewardsSourceId('season_top_prize', technicianId, year), status: 'paid' })
       .first('id');
     if (paidSeason) {
       fail('MONTHLY_BONUS_ALREADY_PAID', `The ${year} busy-season top prize is already paid. Void or reconcile that pay run first.`);

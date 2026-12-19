@@ -932,9 +932,15 @@ postgres('commission sold by', () => {
   });
 
   describe('field_spot_flag auto-fill and recheck', () => {
-    it('credits the active W-2 technician for a yard-finding spot flag at the same property and drops credit if address or customer changes', async () => {
+    it('credits the active W-2 technician for a completed-visit spot flag with immutable premise and drops credit if address changes', async () => {
       const t = await tech('Sample Spotter');
       const c = await customer();
+      const [visitRow] = await trx('scheduled_services').insert({
+        customer_id: c, technician_id: t, service_type: 'Pest Control',
+        scheduled_date: '2026-10-10', status: 'completed', completed_at: new Date(Date.now() - HOUR),
+        service_address_line1: '1 Sample St', service_address_city: 'Bradenton', service_address_zip: '34202',
+      }).returning('id');
+      const visitId = visitRow.id || visitRow;
       const [leadRow] = await trx('leads').insert({
         customer_id: c, first_name: 'Sample', lead_type: 'tech_spot_flag',
         first_contact_channel: 'field_spot_flag', status: 'new',
@@ -945,7 +951,13 @@ postgres('commission sold by', () => {
       await trx('lead_activities').insert({
         lead_id: leadId, activity_type: 'created', performed_by: 'Sample Spotter',
         description: 'Field spot & flag: Mosquito Control',
-        metadata: JSON.stringify({ source: 'field_spot_flag', technicianId: t, serviceKey: 'mosquito' }),
+        metadata: JSON.stringify({
+          source: 'field_spot_flag',
+          technicianId: t,
+          serviceId: visitId,
+          serviceKey: 'mosquito',
+          premise: { customer_id: c, address: '1 Sample St', unit: null, city: 'Bradenton', zip: '34202' },
+        }),
       });
       const estId = await estimate({ customer_id: c });
       await trx('leads').where({ id: leadId }).update({ estimate_id: estId });
@@ -953,7 +965,8 @@ postgres('commission sold by', () => {
       const filled = await autoFillSoldBy(trx, await estimateRow(estId));
       expect(filled).toMatchObject({ sold_by_technician_id: t, sold_by_source: 'flag', sold_by_lead_id: leadId });
 
-      // Re-saving at the same property preserves the spot-flag credit.
+      // Editing mutable leads.address alone never breaks or preserves credit: immutable premise governs.
+      await trx('leads').where({ id: leadId }).update({ address: '99 Other Ave' });
       const kept = await autoFillSoldBy(trx, await estimateRow(estId));
       expect(kept).toMatchObject({ sold_by_technician_id: t, sold_by_source: 'flag', sold_by_lead_id: leadId });
 

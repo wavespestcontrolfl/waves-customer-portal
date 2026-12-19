@@ -62,7 +62,8 @@ const LEVEL_PRESET_BUTTONS = [
 ];
 
 function formatShiftSummary(preview) {
-  return preview.barShifts != null && preview.barShifts < preview.shifts
+  const isPerShift = preview.configured && preview.settings?.barType === 'per_shift';
+  return isPerShift && preview.barShifts != null && preview.barShifts < preview.shifts
     ? `${preview.shifts} (${preview.barShifts}-shift bar max)`
     : preview.shifts;
 }

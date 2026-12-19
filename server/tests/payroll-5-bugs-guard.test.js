@@ -95,13 +95,18 @@ describe('PR 1A Payroll & Scorecard Guard Suite', () => {
     })).rejects.toMatchObject({ name: 'MonthlyScorecardError', code: 'INVALID_MONTH' });
   });
 
-  test('GUARD 4 (Retroactive safety-cap streak protection): blocks clearing or editing March when April monthly bonus or busy-season top prize is already paid', async () => {
+  test('GUARD 4 (Retroactive safety-cap streak protection): blocks clearing or editing March when April monthly bonus or busy-season top prize is already paid, while allowing unrelated later paid months', async () => {
     const makeConn = (paidMonthlyRows, paidSeasonRow = null) => {
       const fn = jest.fn((table) => {
         let kindFilter = null;
+        let sourceFilter = null;
         const chain = {
           where(arg) {
             if (arg && typeof arg === 'object' && arg.kind) kindFilter = arg.kind;
+            return proxy;
+          },
+          whereIn(col, vals) {
+            if (col === 'source_id') sourceFilter = new Set(vals);
             return proxy;
           },
           first: jest.fn(async () => {
@@ -110,7 +115,9 @@ describe('PR 1A Payroll & Scorecard Guard Suite', () => {
             return null;
           }),
           select: jest.fn(async () => {
-            if (table === 'payroll_pay_lines' && kindFilter === 'monthly_score_bonus') return paidMonthlyRows;
+            if (table === 'payroll_pay_lines' && kindFilter === 'monthly_score_bonus') {
+              return sourceFilter ? paidMonthlyRows.filter((r) => sourceFilter.has(r.source_id)) : paidMonthlyRows;
+            }
             return [];
           }),
         };
@@ -122,13 +129,21 @@ describe('PR 1A Payroll & Scorecard Guard Suite', () => {
       return fn;
     };
 
-    // April monthly score bonus already paid -> clearing March must fail closed (would alter April 3-month Gold streak)
+    // April monthly score bonus already paid -> clearing March must fail closed (within 2-month Gold streak window)
     const laterPaidConn = makeConn([{ source_id: `monthly_score_bonus:${TECH_ID}:2027-04` }]);
     await expect(setMonthlySafetyCap({
       technicianId: TECH_ID,
       yearMonth: '2027-03',
       clear: true,
     }, laterPaidConn)).rejects.toMatchObject({ name: 'MonthlyScorecardError', code: 'MONTHLY_BONUS_ALREADY_PAID' });
+
+    // Unrelated paid bonus 4 months later (July) must NOT block clearing March (outside 2-month streak window)
+    const unrelatedPaidConn = makeConn([{ source_id: `monthly_score_bonus:${TECH_ID}:2027-07` }]);
+    await expect(setMonthlySafetyCap({
+      technicianId: TECH_ID,
+      yearMonth: '2027-03',
+      clear: true,
+    }, unrelatedPaidConn)).resolves.toEqual({ active: false, safetyCap: null });
 
     // Busy-season top prize (Mar-Aug) already paid -> modifying May must fail closed
     const seasonPaidConn = makeConn([], { id: 'paid-season-line' });

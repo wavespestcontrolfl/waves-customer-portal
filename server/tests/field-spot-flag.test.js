@@ -17,7 +17,7 @@ const {
 const pricingEngine = require('../services/pricing-engine');
 const { breaksAlertRules } = require('../services/admin-alert-compose');
 
-function createFakeKnex({ customer = null, existingLead = null, visitDupLead = null, insertError = null } = {}) {
+function createFakeKnex({ customer = null, existingLead = null, visitDupLead = null, insertError = null, properties = [] } = {}) {
   const inserts = [];
 
   function tableChain(table) {
@@ -27,6 +27,8 @@ function createFakeKnex({ customer = null, existingLead = null, visitDupLead = n
       whereNull: jest.fn(() => chain),
       whereIn: jest.fn(() => chain),
       whereRaw: jest.fn(() => chain),
+      limit: jest.fn(() => chain),
+      select: jest.fn(async () => (table === 'customer_properties' ? (properties || []) : [])),
       first: jest.fn(async () => {
         if (table === 'customers') return customer;
         if (table === 'leads') return existingLead;

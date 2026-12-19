@@ -196,41 +196,34 @@ function parseSpotPremise(raw) {
   }
 }
 
-function spotPremiseFields(flag) {
-  const premise = parseSpotPremise(flag.spot_premise);
-  if (premise) {
-    return { customerId: premise.customer_id, addr: premise.address, unit: premise.unit, city: premise.city, zip: premise.zip };
-  }
-  return { customerId: flag.customer_id, addr: flag.address, unit: null, city: flag.city, zip: flag.zip };
-}
-
-// Verifies that a yard-finding spot flag belongs to the same customer AND same visited premise as the estimate.
-// Prefers the immutable visited premise stored in lead_activities.metadata.premise so secondary properties,
-// unit numbers, and later edits to leads.address never misattribute commission credit.
+// Verifies that a yard-finding spot flag carries an immutable visited premise (lead_activities.metadata.premise)
+// matching the same customer AND same visited address/unit as the estimate. Never trusts mutable leads.address;
+// legacy rows without an immutable premise stay for manual office attribution.
 function spotFlagProvesPremise(flag, estimate) {
   if (!flag || !estimate?.customer_id || !estimate?.address) return false;
-  const fields = spotPremiseFields(flag);
-  if (String(fields.customerId || '') !== String(estimate.customer_id) || !fields.addr) return false;
+  const premise = parseSpotPremise(flag.spot_premise);
+  if (!premise || String(premise.customer_id || '') !== String(estimate.customer_id)) return false;
   const { parseDisplayAddress, flagCoversAddress } = require('./lead-address-unverified');
   const { unitKey } = require('./customer-property-address-keys');
   const place = parseDisplayAddress(estimate.address);
-  const proved = parseDisplayAddress(fields.addr);
-  if (unitKey(fields.unit || proved.unit) !== unitKey(place.unit)) return false;
+  const proved = parseDisplayAddress(premise.address);
+  if (unitKey(premise.unit || proved.unit) !== unitKey(place.unit)) return false;
   return flagCoversAddress(
-    { address_line1: proved.line1, city: fields.city || proved.city, zip: fields.zip || proved.zip },
+    { address_line1: proved.line1, city: premise.city || proved.city, zip: premise.zip || proved.zip },
     { line1: place.line1, city: place.city, state: place.state, zip: place.zip },
   );
 }
 
 // Matches a closeout yard-finding lead (`lead_type='tech_spot_flag'`, `first_contact_channel='field_spot_flag'`)
-// when the office or auto-draft builds an estimate from it. Bound to the same customer, property address,
-// and linked estimate; one flag credits one estimate; only an active W-2 technician earns credit.
+// backed by a completed visit assigned to the active W-2 technician and an immutable visited premise.
+// One flag credits one estimate; unverified or ambiguous flags stay for manual office attribution.
 async function findMatchingSpotFlag(trx, estimate, now) {
   if (!estimate?.customer_id || !estimate?.address) return null;
   const since = new Date(now.getTime() - FLAG_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
   const rows = await trx('leads')
     .join('lead_activities as la', 'la.lead_id', 'leads.id')
     .joinRaw("JOIN technicians ON technicians.id::text = la.metadata->>'technicianId'")
+    .joinRaw("JOIN scheduled_services as ss ON ss.id::text = la.metadata->>'serviceId'")
     .where('leads.lead_type', 'tech_spot_flag')
     .where('leads.first_contact_channel', 'field_spot_flag')
     .where('leads.estimate_id', estimate.id)
@@ -240,6 +233,10 @@ async function findMatchingSpotFlag(trx, estimate, now) {
     .where('leads.created_at', '<=', now)
     .where('la.activity_type', 'created')
     .whereRaw("la.metadata->>'source' = 'field_spot_flag'")
+    .whereRaw("la.metadata->'premise' IS NOT NULL")
+    .where('ss.customer_id', estimate.customer_id)
+    .whereRaw('ss.technician_id = technicians.id')
+    .where('ss.status', 'completed')
     .where('technicians.employment_type', 'w2')
     .where('technicians.active', true)
     .whereNotExists(function creditedElsewhere() {
@@ -252,7 +249,7 @@ async function findMatchingSpotFlag(trx, estimate, now) {
     .orderBy('leads.id', 'desc')
     .forUpdate('leads')
     .skipLocked()
-    .select('leads.id as lead_id', 'technicians.id as technician_id', 'leads.customer_id', 'leads.address', 'leads.city', 'leads.zip',
+    .select('leads.id as lead_id', 'technicians.id as technician_id',
       trx.raw("la.metadata->'premise' as spot_premise"));
   return rows.find((row) => spotFlagProvesPremise(row, estimate)) || null;
 }
@@ -365,11 +362,15 @@ async function recheckFlagCredit(trx, estimate) {
   const isSpotFlag = flag && flag.lead_type === 'tech_spot_flag' && flag.first_contact_channel === 'field_spot_flag';
   let spotPremise = null;
   if (isSpotFlag) {
-    const act = await trx('lead_activities')
-      .where({ lead_id: estimate.sold_by_lead_id, activity_type: 'created' })
-      .whereRaw("metadata->>'source' = 'field_spot_flag'")
-      .orderBy('created_at', 'desc')
-      .first(trx.raw("metadata->'premise' as spot_premise"));
+    const act = await trx('lead_activities as la')
+      .joinRaw("JOIN scheduled_services as ss ON ss.id::text = la.metadata->>'serviceId'")
+      .where({ 'la.lead_id': estimate.sold_by_lead_id, 'la.activity_type': 'created' })
+      .whereRaw("la.metadata->>'source' = 'field_spot_flag'")
+      .where('ss.customer_id', estimate.customer_id)
+      .where('ss.technician_id', estimate.sold_by_technician_id)
+      .where('ss.status', 'completed')
+      .orderBy('la.created_at', 'desc')
+      .first(trx.raw("la.metadata->'premise' as spot_premise"));
     spotPremise = act?.spot_premise || null;
   }
   const premiseValid = isSpotFlag
