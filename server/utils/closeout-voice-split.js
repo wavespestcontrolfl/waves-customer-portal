@@ -20,7 +20,7 @@
 
 const { COMPLETION_ACCESS_CODE_RE } = require('./../services/completion-access-code');
 
-const EXPLICIT_OFFICE_MARKER_RE = /(?:^|(?<=[\s.!?,;:-]))(?:(?:office|internal|dispatch)\s+notes?\s*[:\-–—]\s*|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch)\s*[:\-–—]\s*|(?:(?:office|internal|dispatch)\s+note|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch))(?:\s*[.,]\s*|\s+|$))/gi;
+const EXPLICIT_OFFICE_MARKER_RE = /(?:^|(?<=[\s.!?,;:-]))(?:(?:office|internal|dispatch)\s*(?:notes?\s*[:\-–—]|:\s*)\s*|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch)\s*[:\-–—]\s*|tell\s+(?:the\s+)?(?:office|dispatch)(?:\s+that\b|\s*[:,\-–—]\s*|\s+)|(?:(?:office|internal|dispatch)\s+note|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch))(?:\s*[.,]\s*|\s+|$))/gi;
 const PROSE_BEFORE_OFFICE_RE = /\b(?:the|a|an|my|our|your|their|this|that|per|from|in|on|of|see|saw|read|check|checked|left|leave|leaving|previous|prior|last|old)\s*$/i;
 
 const UNMARKED_INTERNAL_RE = /\b(?:invoices?|invoiced|billing|card\s+on\s+file|balance|refunds?|disput\w*|didn'?t\s+pay|did\s+not\s+pay|refused\s+to\s+pay|gate\s+(?:was|is)\s+(?:locked|closed|shut)|locked\s+gate|lockbox|codebox|(?:loose|aggressive|barking|mean|unfriendly)\s+dogs?|dogs?\s+(?:was|were|is|got)\s+(?:loose|out|aggressive|barking)|could(?:n'?t|\s+not)\s+get\s+in)\b/i;
@@ -76,6 +76,7 @@ function splitOfficeTailForResumedTreatment(officeClause) {
 }
 
 const TREATMENT_RESUME_RE = /^(?:also\s+|then\s+|next\s+|after\s+that\s+|i\s+|we\s+)?(?:applied|sprayed|treated|placed|baited|dusted|fogged|swept|broadcast|spot[- ]treated|put\s+down|used\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|ten|half|quarter|point|\.\d))\b/i;
+const CUSTOMER_SECTION_HEADING_RE = /^(?:what\s+we\s+(?:did|found)|next\s+steps|recommendations|observations|\[(?:protocol|found|next)\])/i;
 
 function splitSegmentByMarker(segment) {
   let rest = String(segment || '').trim();
@@ -107,7 +108,7 @@ function splitSegmentByMarker(segment) {
     customer: customers.join(' ').trim(),
     office: offices.join('\n').trim(),
     matched,
-    endsWithEmptyHeading,
+    endsInOffice: endsWithEmptyHeading || (matched && !customers.length && Boolean(offices.length)) || (matched && !rest),
   };
 }
 
@@ -135,6 +136,17 @@ function findUnmarkedInternalChecks(customerText) {
   return checks.slice(0, 3);
 }
 
+function consumeOfficeContinuation(seg, officeParts) {
+  const nested = splitSegmentByMarker(seg);
+  if (!nested.matched) {
+    officeParts.push(seg);
+    return true;
+  }
+  if (nested.customer) officeParts.push(nested.customer);
+  if (nested.office) officeParts.push(nested.office);
+  return nested.endsInOffice;
+}
+
 /**
  * Splits explicit internal markers ("office note ...", "internal note ...")
  * segment-by-segment into `officeNote` while keeping customer-safe segments in
@@ -148,18 +160,18 @@ function splitExplicitOfficeNote(rawNote) {
   const customerParts = [];
   const officeParts = [];
   let hasExplicitMarker = false;
-  let pendingOfficeHeading = false;
+  let inOfficeBlock = false;
 
   for (const seg of segments) {
-    if (pendingOfficeHeading) {
-      officeParts.push(seg);
-      pendingOfficeHeading = false;
+    if (inOfficeBlock && !TREATMENT_RESUME_RE.test(seg) && !CUSTOMER_SECTION_HEADING_RE.test(seg)) {
+      inOfficeBlock = consumeOfficeContinuation(seg, officeParts);
       continue;
     }
+    inOfficeBlock = false;
     const part = splitSegmentByMarker(seg);
     if (part.matched) {
       hasExplicitMarker = true;
-      pendingOfficeHeading = part.endsWithEmptyHeading;
+      inOfficeBlock = part.endsInOffice;
     }
     if (part.customer) customerParts.push(part.customer);
     if (part.office) officeParts.push(part.office);
@@ -172,8 +184,9 @@ function splitExplicitOfficeNote(rawNote) {
   return { customerNote, officeNote, hasExplicitMarker, internalChecks };
 }
 
-function matchSentenceServices(sentence, owned, seenKeys) {
-  const positiveClause = sentence.split(NEGATED_CLAUSE_SPLIT_RE)[0] || '';
+function matchSentenceServices(sentence, intentIndex, owned, seenKeys) {
+  const requestedText = sentence.slice(Math.max(0, intentIndex));
+  const positiveClause = requestedText.split(NEGATED_CLAUSE_SPLIT_RE)[0] || '';
   const hits = [];
   for (const svc of SERVICE_MATCHERS) {
     if (owned.has(svc.key) || seenKeys.has(svc.key)) continue;
@@ -212,8 +225,10 @@ function extractSpokenEstimateIntent(rawNote, { ownedServiceKeys = [], isReservi
 
   for (const rawSentence of text.split(SENTENCE_SPLIT_RE)) {
     const sentence = rawSentence.trim();
-    if (!sentence || !ESTIMATE_INTENT_RE.test(sentence) || ESTIMATE_NEGATION_RE.test(sentence)) continue;
-    matched.push(...matchSentenceServices(sentence, owned, seenKeys));
+    if (!sentence || ESTIMATE_NEGATION_RE.test(sentence)) continue;
+    const intentMatch = ESTIMATE_INTENT_RE.exec(sentence);
+    if (!intentMatch) continue;
+    matched.push(...matchSentenceServices(sentence, intentMatch.index, owned, seenKeys));
   }
 
   return matched.length ? { primary: matched[0], extras: matched.slice(1) } : { primary: null, extras: [] };
@@ -236,7 +251,7 @@ function mergeOfficeNotes(existingNote, extractedNote) {
 }
 
 async function loadVisitEstimateScope(serviceId, req, knex) {
-  const empty = { ownedServiceKeys: [], isReservice: false, barAvailable: false };
+  const ineligible = { eligible: false, ownedServiceKeys: [], isReservice: false, barAvailable: false };
   try {
     const { isTechnicianRequest, technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
     const { isReService } = require('../services/re-service');
@@ -245,9 +260,9 @@ async function loadVisitEstimateScope(serviceId, req, knex) {
       .where('scheduled_services.id', String(serviceId));
     if (req && isTechnicianRequest(req)) q = technicianCurrentVisitFilter(req, q);
     const svc = await q.first('scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.service_type', 'scheduled_services.is_callback', 's.service_key', 's.name as catalog_service_name');
-    if (!svc) return empty;
+    if (!svc) return ineligible;
     const reservice = svc.is_callback === true || isReService({ serviceKey: svc.service_key, serviceName: svc.catalog_service_name, serviceType: svc.service_type });
-    if (reservice || !svc.customer_id) return { ...empty, isReservice: reservice };
+    if (reservice || !svc.customer_id) return { ...ineligible, isReservice: reservice };
     const handoff = require('../services/closeout-handoff');
     const ctx = await handoff.handoffContextField(
       knex,
@@ -255,10 +270,11 @@ async function loadVisitEstimateScope(serviceId, req, knex) {
       null,
       { techRole: req?.techRole },
     );
-    const ff = ctx?.fieldFindingContext || {};
-    return { ownedServiceKeys: ff.ownedServiceKeys || [], isReservice: false, barAvailable: ff.barEnabled === true };
+    const ff = ctx?.fieldFindingContext;
+    if (!ff || !Array.isArray(ff.ownedServiceKeys)) return ineligible;
+    return { eligible: true, ownedServiceKeys: ff.ownedServiceKeys, isReservice: false, barAvailable: ff.barEnabled === true };
   } catch {
-    return empty;
+    return ineligible;
   }
 }
 
@@ -268,7 +284,7 @@ async function buildCloseoutVoiceExtras({ serviceId, note, req, knex }) {
   const gates = require('../config/feature-gates');
   if (!gates.oneBreathCloseoutAllowedForRole?.(req?.techRole)) return { split, extras: {} };
   const scope = await loadVisitEstimateScope(serviceId, req, knex);
-  const rawIntent = extractSpokenEstimateIntent(note, scope);
+  const rawIntent = scope.eligible ? extractSpokenEstimateIntent(note, scope) : { primary: null, extras: [] };
   const estimateIntent = { primary: rawIntent.primary, extras: rawIntent.extras, barAvailable: scope.barAvailable };
   return {
     split,
@@ -297,15 +313,20 @@ function splitReportNotes(rawServiceNotes) {
 }
 
 /** Splits explicit office markers from completion notes without truncating extracted staff text. */
-function splitCompletionNotes(rawTechnicianNotes, rawOfficeNote) {
-  if (typeof rawTechnicianNotes !== 'string') return { technicianNotes: rawTechnicianNotes, officeNote: rawOfficeNote, hasSplitOfficeNote: false };
-  const split = splitExplicitOfficeNote(rawTechnicianNotes);
-  if (!split.hasExplicitMarker) return { technicianNotes: rawTechnicianNotes, officeNote: rawOfficeNote, hasSplitOfficeNote: false };
+function splitCompletionNotes(rawTechnicianNotes, rawOfficeNote, rawExtractedOfficeNote = '') {
+  const extracted = typeof rawExtractedOfficeNote === 'string' ? rawExtractedOfficeNote.trim() : '';
+  const split = typeof rawTechnicianNotes === 'string'
+    ? splitExplicitOfficeNote(rawTechnicianNotes)
+    : { hasExplicitMarker: false, customerNote: rawTechnicianNotes, officeNote: '' };
+  const splitOffice = mergeOfficeNotes(extracted, split.hasExplicitMarker ? split.officeNote : '');
+  if (!split.hasExplicitMarker && !splitOffice) {
+    return { technicianNotes: rawTechnicianNotes, officeNote: rawOfficeNote, hasSplitOfficeNote: false };
+  }
   const cappedManual = typeof rawOfficeNote === 'string' ? rawOfficeNote.trim().slice(0, OFFICE_NOTE_MAX_CHARS) : '';
   return {
-    technicianNotes: split.customerNote,
-    officeNote: mergeOfficeNotes(cappedManual, split.officeNote),
-    hasSplitOfficeNote: Boolean(split.officeNote),
+    technicianNotes: split.hasExplicitMarker ? split.customerNote : rawTechnicianNotes,
+    officeNote: mergeOfficeNotes(cappedManual, splitOffice),
+    hasSplitOfficeNote: Boolean(splitOffice),
   };
 }
 

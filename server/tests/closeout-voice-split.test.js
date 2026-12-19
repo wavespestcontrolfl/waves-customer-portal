@@ -222,4 +222,83 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
     expect(mergeOfficeNotes('No dogs loose', 'dogs loose')).toBe('No dogs loose\ndogs loose');
     expect(mergeOfficeNotes('Gate code 0047#', 'dogs loose')).toBe('Gate code 0047#\ndogs loose');
   });
+
+  test('keeps multiline office continuations out of technicianReportCustomerCopy so internal lines never leak', () => {
+    const { technicianReportCustomerCopy } = require('../services/service-report/technician-report-copy');
+    const raw = [
+      'WHAT WE DID',
+      'Treated exterior foundation and swept eaves.',
+      '',
+      'WHAT WE FOUND',
+      'Office note: Call first.',
+      'Card declined. Send to collections.',
+    ].join('\n');
+    const split = splitExplicitOfficeNote(raw);
+    expect(split.officeNote).toBe('Call first.\nCard declined. Send to collections.');
+    expect(split.customerNote).not.toMatch(/call first|card declined|collections/i);
+    expect(technicianReportCustomerCopy(split.customerNote)).toBeNull();
+  });
+
+  test('recognizes Office:, Dispatch:, and tell the office markers while ignoring commercial "for the office"', () => {
+    expect(splitExplicitOfficeNote('Treated lanai. Office: dog loose in back.').officeNote).toBe('dog loose in back.');
+    expect(splitExplicitOfficeNote('Treated patio. Dispatch: reschedule afternoon window.').officeNote).toBe('reschedule afternoon window.');
+    expect(splitExplicitOfficeNote('Sprayed eaves. Tell the office that the gate latch sticks.').officeNote).toBe('the gate latch sticks.');
+    const commercial = splitExplicitOfficeNote('Treated baseboards for the office kitchen.');
+    expect(commercial.hasExplicitMarker).toBe(false);
+    expect(commercial.officeNote).toBe('');
+  });
+
+  test('matches estimate intent only in the requested clause and fails closed when scope lookup omits fieldFindingContext', async () => {
+    const scoped = extractSpokenEstimateIntent('Treated the lawn, customer wants a quote for mosquito control.');
+    expect(scoped.primary?.serviceKey).toBe('mosquito');
+    expect(scoped.extras).toEqual([]);
+
+    const handoff = require('../services/closeout-handoff');
+    const prev = process.env.GATE_ONE_BREATH_CLOSEOUT;
+    process.env.GATE_ONE_BREATH_CLOSEOUT = 'pilot';
+    const spy = jest.spyOn(handoff, 'handoffContextField').mockResolvedValue({});
+    try {
+      const knex = jest.fn(() => ({
+        leftJoin: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        first: jest.fn().mockResolvedValue({ id: 'svc-3', customer_id: 'cust-1', service_type: 'Pest Control', is_callback: false }),
+      }));
+      const missingCtx = await buildCloseoutVoiceExtras({
+        serviceId: 'svc-3',
+        note: 'Customer wants a quote for mosquito control.',
+        req: { techRole: 'admin' },
+        knex,
+      });
+      expect(missingCtx.extras.estimateIntent.primary).toBeNull();
+      expect(missingCtx.extras.estimateIntent.barAvailable).toBe(false);
+
+      const failingKnex = jest.fn(() => ({
+        leftJoin: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        first: jest.fn().mockRejectedValue(new Error('db read failed')),
+      }));
+      const failedLookup = await buildCloseoutVoiceExtras({
+        serviceId: 'svc-3',
+        note: 'Customer wants a quote for mosquito control.',
+        req: { techRole: 'admin' },
+        knex: failingKnex,
+      });
+      expect(failedLookup.extras.estimateIntent.primary).toBeNull();
+    } finally {
+      spy.mockRestore();
+      if (prev === undefined) delete process.env.GATE_ONE_BREATH_CLOSEOUT;
+      else process.env.GATE_ONE_BREATH_CLOSEOUT = prev;
+    }
+  });
+
+  test('preserves rawExtractedOfficeNote >800 chars through splitCompletionNotes without truncating', () => {
+    const longExtracted = `Gate code 0047. ${'X'.repeat(795)}`;
+    expect(longExtracted.length).toBeGreaterThan(800);
+    const split = splitCompletionNotes('WHAT WE DID\nTreated perimeter.', 'Manual note.', longExtracted);
+    expect(split.hasSplitOfficeNote).toBe(true);
+    const saved = resolveCompletionOfficeNote(split.officeNote, split.hasSplitOfficeNote, (v) => String(v || '').slice(0, 800));
+    expect(saved).toContain('Manual note.');
+    expect(saved).toContain(longExtracted);
+    expect(saved.length).toBeGreaterThan(800);
+  });
 });

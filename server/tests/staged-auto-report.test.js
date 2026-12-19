@@ -779,4 +779,45 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
       else process.env.GATE_REPORT_OWN_NOTE = prevOwnNote;
     }
   });
+
+  test('carries extractedOfficeNote through both AI and deterministic staged auto-reports', async () => {
+    delete process.env.GATE_REPORT_OWN_NOTE;
+    const svc = { id: 'svc-office-carry', customer_id: 'cust-1', service_type: 'Pest Control', scheduled_date: '2026-12-19', technician_id: 'tech-1' };
+    const knex = makeStagedKnex({ service: svc });
+    const readVoiceFactsFn = jest.fn().mockResolvedValue({ status: 'read', areas: ['Exterior'], pests: [], spray: 'perimeter' });
+
+    const aiRes = await prepareStagedAutoReport({
+      knex,
+      scheduledServiceId: 'svc-office-carry',
+      body: {
+        visitOutcome: 'completed',
+        autoGenerateReport: true,
+        autoReportContext: { rawNote: 'Treated exterior perimeter around home and swept webs. Office note: two large dogs loose.' },
+      },
+      actor: { technicianId: 'tech-1' },
+      readVoiceFactsFn,
+      generateReportFn: (_req, res) => res.json({
+        report: 'WHAT WE DID\nTreated exterior perimeter.\n\nWHAT WE FOUND\nSwept eaves.',
+        extractedOfficeNote: 'two large dogs loose.',
+      }),
+    });
+    expect(aiRes.ok).toBe(true);
+    expect(aiRes.body.extractedOfficeNote).toBe('two large dogs loose.');
+
+    const detRes = await prepareStagedAutoReport({
+      knex,
+      scheduledServiceId: 'svc-office-carry',
+      body: {
+        visitOutcome: 'completed',
+        autoGenerateReport: true,
+        autoReportContext: { rawNote: 'Office note: gate locked.' },
+      },
+      actor: { technicianId: 'tech-1' },
+      readVoiceFactsFn,
+      buildDeterministicFn: () => 'Completed the scheduled pest control visit.',
+      screenFallbackFn: async () => true,
+    });
+    expect(detRes.ok).toBe(true);
+    expect(detRes.body.extractedOfficeNote).toBe('gate locked.');
+  });
 });

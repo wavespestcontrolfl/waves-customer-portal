@@ -284,7 +284,10 @@ function normalizeWriterOutcome(res, serviceId) {
   const status = Number(res?.status) || 0;
   const body = res?.body || {};
   const text = typeof body.report === 'string' ? body.report.trim() : '';
-  if (status >= 200 && status < 300 && text) return { ok: true, text };
+  const extractedOfficeNote = typeof body.extractedOfficeNote === 'string' ? body.extractedOfficeNote.trim() : '';
+  if (status >= 200 && status < 300 && text) {
+    return { ok: true, text, ...(extractedOfficeNote ? { extractedOfficeNote } : {}) };
+  }
   logger.warn(`[staged-auto-report] AI writer refused or unavailable (${status || 'err'}) for ${serviceId}`);
   return {
     ok: false,
@@ -341,6 +344,9 @@ async function generateAutoReportBody({
     return { ok: true, body: { ...nextBody, technicianNotes: rawNote, reportNote: { source: cleaned.source, text: cleaned.text } } };
   }
 
+  const { splitExplicitOfficeNote, mergeOfficeNotes } = require('../utils/closeout-voice-split');
+  const rawExtractedOffice = splitExplicitOfficeNote(rawNote).officeNote;
+
   // Full note OR captioned photos (owner 2026-12-18 "do your picks" — photos ai):
   // delegate to canonical /generate-report (which already owns its AI call,
   // wording screens, and screened deterministic fallback). Never bypass its
@@ -348,7 +354,8 @@ async function generateAutoReportBody({
   if (hasFullNote || hasPhotoCaptions) {
     const draft = await tryAiWriterDraft({ svc, actor, nextBody, autoCtx, rawNote, areas, actions, observations, generateReportFn });
     if (!draft.ok) return draft;
-    return { ok: true, body: { ...nextBody, technicianNotes: draft.text, reportDraftBase: draft.text } };
+    const carriedOffice = mergeOfficeNotes(nextBody.extractedOfficeNote, draft.extractedOfficeNote || rawExtractedOffice);
+    return { ok: true, body: { ...nextBody, technicianNotes: draft.text, reportDraftBase: draft.text, ...(carriedOffice ? { extractedOfficeNote: carriedOffice } : {}) } };
   }
 
   const screened = await buildScreenedDeterministicSummary({
@@ -362,7 +369,8 @@ async function generateAutoReportBody({
       code: 'auto_report_screen_failed',
     };
   }
-  return { ok: true, body: { ...nextBody, technicianNotes: screened.text, reportDraftBase: screened.text } };
+  const deterministicOffice = mergeOfficeNotes(nextBody.extractedOfficeNote, rawExtractedOffice);
+  return { ok: true, body: { ...nextBody, technicianNotes: screened.text, reportDraftBase: screened.text, ...(deterministicOffice ? { extractedOfficeNote: deterministicOffice } : {}) } };
 }
 
 const DEFAULT_PREPARE_DEPS = {

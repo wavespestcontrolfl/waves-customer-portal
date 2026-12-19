@@ -857,7 +857,7 @@ function adminFetch(path, options = {}) {
 }
 
 const extractedOfficeText = (v) => (typeof v === "string" ? v.trim() : "");
-const extractedOfficeBodyField = (v) => (extractedOfficeText(v) ? { officeNote: extractedOfficeText(v) } : {});
+const extractedOfficeBodyField = (v) => (extractedOfficeText(v) ? { extractedOfficeNote: extractedOfficeText(v) } : {});
 
 async function generateAiReport(payload) {
   const r = await fetch(`${API_BASE}/admin/schedule/generate-report`, {

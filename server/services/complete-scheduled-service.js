@@ -3804,7 +3804,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       pricingReview = null,
       technicianNotes: rawTechnicianNotes,
       // Staff-only office note (appended to internal_notes; never on customer report).
-      officeNote: rawOfficeNote,
+      officeNote: rawOfficeNote, extractedOfficeNote: rawExtractedOfficeNote,
       // The "Needs adjustment?" box under the next scheduled visit, with the id of
       // the visit the card showed: stored on THAT visit's staff note (see
       // services/next-visit-note.js), inside the completion transaction.
@@ -3934,7 +3934,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // Optional station roster seen on Fast Complete station sheet (re-checked under visit lock).
       stationRosterSeen,
     } = completionInput.body;
-    const { technicianNotes, officeNote, hasSplitOfficeNote } = require('../utils/closeout-voice-split').splitCompletionNotes(rawTechnicianNotes, rawOfficeNote);
+    const { technicianNotes, officeNote, hasSplitOfficeNote } = require('../utils/closeout-voice-split').splitCompletionNotes(rawTechnicianNotes, rawOfficeNote, rawExtractedOfficeNote);
     // First review ask (owner 2026-10-26): a never-asked customer's ask turned off
     // WITHOUT an off reason ("Complaint on site"; "Already left a review" under GATE_REVIEW_ALREADY_REVIEWED) stays on. Only a tech's explicit requestReview:false on a real,
     // completed, loud, non-re-service visit is looked at; system closeouts, backdated, incomplete, concern and
