@@ -84,23 +84,35 @@ function SiteInputs({ site, inputMode, state, setState }) {
   );
 }
 
-function collectUiWarnings(product, site, rate, serviceLine) {
+function rateBoundWarnings(site, rate, carrier) {
+  const out = [];
+  const numRate = Number(rate);
+  if (site?.rateMin > 0 && Number.isFinite(numRate) && numRate < Number(site.rateMin) - 1e-6) {
+    out.push(`Rate (${rate} ${site.unit}) is below site minimum (${site.rateMin} ${site.unit}).`);
+  }
+  if (site?.rateMax > 0 && Number.isFinite(numRate) && numRate > Number(site.rateMax) + 1e-6) {
+    out.push(`Rate (${rate} ${site.unit}) exceeds site maximum (${site.rateMax} ${site.unit}).`);
+  }
+  if (site?.carrierGalPer1000 > 0 && Number(carrier) > 0 && Number(carrier) < Number(site.carrierGalPer1000)) {
+    out.push(`Label requires at least ${site.carrierGalPer1000} gal/1,000 sq ft for ${site.siteLabel}.`);
+  }
+  return out;
+}
+
+function collectUiWarnings(product, site, rate, serviceLine, carrier) {
   const warnings = [];
   if (product?.burnOrSiteWarning) warnings.push(product.burnOrSiteWarning);
   if (product?.labelVerified === false) warnings.push('Unverified catalog label — verify rate on the container before mixing.');
   if (serviceLine && site?.serviceLines?.length && !site.serviceLines.includes(serviceLine)) {
     warnings.push(`Use site (${site.siteLabel}) is outside this visit's ${serviceLine.replace('_', ' ')} service line.`);
   }
-  if (site?.rateMax > 0 && Number(rate) > Number(site.rateMax) + 1e-6) {
-    warnings.push(`Rate (${rate} ${site.unit}) exceeds site maximum (${site.rateMax} ${site.unit}).`);
-  }
-  return warnings;
+  return [...warnings, ...rateBoundWarnings(site, rate, carrier)];
 }
 
-function MixResultBanner({ result, site, rate, product, serviceLine }) {
+function MixResultBanner({ result, site, rate, product, serviceLine, carrier }) {
   if (!result) return null;
   if (result.error) return <p className="tf-alert tf-error">{result.error}</p>;
-  const warnings = collectUiWarnings(product, site, rate, serviceLine);
+  const warnings = collectUiWarnings(product, site, rate, serviceLine, carrier);
   return (
     <div className="tf-stack">
       <div className="tf-alert">
@@ -175,7 +187,7 @@ function ProductSiteCalculator({ product, sites, site, setSiteKey, rate, setRate
         <input type="number" step="0.001" className="tf-input" value={rate} onChange={(e) => setRate(e.target.value)} />
       </label>
       <SiteInputs site={site} inputMode={inputMode} state={inputs} setState={setInputs} />
-      <MixResultBanner result={result} site={site} rate={rate} product={product} serviceLine={serviceLine} />
+      <MixResultBanner result={result} site={site} rate={rate} product={product} serviceLine={serviceLine} carrier={inputs.carrier} />
       {site.note && <p className="tf-muted">{site.note}</p>}
     </div>
   );
@@ -195,7 +207,7 @@ export default function TechProductMixTab({ serviceLine = null }) {
     return [...list].sort((a, b) => Number(Boolean(b.inStock)) - Number(Boolean(a.inStock)) || a.name.localeCompare(b.name));
   }, [products, query]);
 
-  const product = useMemo(() => products.find((p) => p.id === selectedId) || filtered[0] || null, [products, filtered, selectedId]);
+  const product = useMemo(() => filtered.find((p) => p.id === selectedId) || filtered[0] || null, [filtered, selectedId]);
   const sites = product?.useSiteRates || [];
   const site = useMemo(() => sites.find((s) => s.site === siteKey) || product?.defaultSite || sites[0] || null, [sites, siteKey, product]);
 

@@ -107,5 +107,10 @@ describe('TechMixCalcDrawer All-Inventory Mix & real bag-weight spreader', () =>
     expect(screen.getByText(/Add 1\.28 fl oz/i)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '100-gal Rig' }));
     expect(screen.getByText(/Add 32 fl oz/i)).toBeTruthy();
+
+    // Searching for another product after selecting must resolve against filtered options, not stale selection
+    fireEvent.change(screen.getByLabelText(/Search chemical/i), { target: { value: 'does-not-exist-xyz' } });
+    expect(screen.queryByText(/Add 32 fl oz/i)).toBeNull();
+    expect(screen.getByText(/No matching products/i)).toBeTruthy();
   });
 });
