@@ -1,0 +1,182 @@
+/* Shared by Payers, Recovery, Banking and Taxes inside the admin shell. */
+.money-page {
+  --money-gap: 16px;
+  --money-inset: 18px;
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.money-header, .money-title, .money-header-right, .money-card-head, .money-row,
+.money-row-actions, .money-payers-tools, .money-payer-row, .money-visit-row,
+.money-payer-head, .money-visit-actions, .money-payout-actions, .money-inline-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.money-header, .money-card-head, .money-row, .money-inline-error { justify-content: space-between; }
+.money-header { min-height: 44px; margin-bottom: var(--money-gap); }
+.money-title, .money-row-main, .money-identity, .money-visit-identity { min-width: 0; overflow-wrap: anywhere; }
+.money-title-icon {
+  display: grid; place-items: center; flex: none; width: 34px; height: 34px;
+  border-radius: 10px; background: var(--waves-ocean); color: var(--surface-primary);
+}
+.money-h1, .money-card-title, .money-visit-price, .money-visit-customer, .money-payer-name {
+  margin: 0; color: var(--waves-navy); font-size: 16px; line-height: 1.35; font-weight: 500;
+}
+.money-h1 { font-size: 22px; }
+.money-link-action, .money-link-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 44px; padding: 0 4px; border-radius: 8px; color: var(--waves-ocean);
+  font-size: 14px; font-weight: 500; text-decoration: none; cursor: pointer;
+}
+.money-link-btn:disabled { opacity: .5; cursor: not-allowed; }
+.money-link-action:hover, .money-link-btn:hover:not(:disabled), .money-stat-button:hover,
+.money-advisor-card:hover { background: var(--surface-hover); }
+.money-nav-shell, .money-stats, .money-card, .money-advisor-card {
+  margin-bottom: var(--money-gap); border: 1px solid var(--border-default); border-radius: 14px;
+  background: var(--surface-primary); box-shadow: var(--waves-shadow-panel); overflow: hidden;
+}
+
+/* Each tab row scrolls independently, with its current tab in view. */
+.money-nav-bar { display: flex; padding: 0 8px; }
+.money-nav, .money-subnav { display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.money-nav-tab, .money-subnav-tab {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 6px; padding: 0 12px;
+  min-height: 46px; white-space: nowrap; font-size: 14px; font-weight: 500; color: var(--text-secondary); cursor: pointer;
+}
+.money-nav-tab:hover, .money-subnav-tab:hover { color: var(--waves-navy); }
+.money-nav-tab[aria-current="page"] { color: var(--waves-ocean); box-shadow: inset 0 -3px currentColor; }
+.money-subnav { padding: 4px 10px; border-top: 1px solid var(--border-subtle); }
+.money-subnav-tab[aria-current="page"] { background: var(--waves-ice); border-radius: 9px; color: var(--waves-ocean); }
+.money-stat-button:focus-visible { outline: 2px solid var(--waves-ocean); outline-offset: -3px; }
+
+/* Summary and detail rows */
+.money-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.money-stat { min-width: 0; padding: 16px var(--money-inset); text-align: left; color: var(--text-secondary); container-type: inline-size; }
+.money-stat + .money-stat { border-left: 1px solid var(--border-default); }
+.money-stat-button { display: block; width: 100%; cursor: pointer; }
+:where(.money-stat-value) {
+  display: block; margin: 5px 0; font-size: 22px; line-height: 1.25; font-weight: 500;
+  letter-spacing: -.02em; color: var(--waves-navy); overflow-wrap: anywhere;
+}
+.money-stat-value-long { font-size: clamp(14px, 14cqi, 22px); }
+.money-stat-sub-link { color: var(--waves-ocean); font-weight: 500; }
+.money-card-head { min-height: 50px; padding: 4px var(--money-inset); }
+.money-card-meta, .money-payer-terms, .money-subline, .money-help { color: var(--text-secondary); }
+.money-card-meta { text-align: right; }
+.money-card-section-pad, .money-row, .money-payer-row, .money-visit-row, .money-warn {
+  padding: 12px var(--money-inset); border-top: 1px solid var(--border-subtle);
+}
+.money-row-main, .money-identity, .money-visit-identity { flex: 1 1 auto; }
+.money-row-label, :where(.money-row-value) { color: var(--waves-navy); font-weight: 500; }
+.money-row-value, .money-visit-price { white-space: nowrap; }
+.money-row-total { background: var(--surface-hover); font-weight: 500; }
+.money-row-actions, .money-header-right { flex: none; }
+.money-help { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 var(--money-gap); }
+.money-help svg { flex: none; margin-top: 2px; }
+.money-status-active, .money-pill-soon, .money-pill-overdue {
+  display: inline-flex; padding: 2px 8px; border-radius: 6px; font-weight: 500; white-space: nowrap;
+}
+.money-status-active { color: var(--waves-tint-success-ink); background: var(--waves-tint-success-bg); }
+.money-warn, .money-pill-soon { color: var(--waves-tint-warn-ink); background: var(--waves-tint-warn-bg); }
+.money-pill-overdue, .money-inline-error { background: var(--waves-tint-alert-bg); }
+
+/* Payers */
+.money-payers-tools { margin-bottom: var(--money-gap); }
+.money-search-wrap { position: relative; display: flex; align-items: center; flex: auto; min-width: 0; }
+.money-search-icon { position: absolute; left: 12px; color: var(--text-tertiary); pointer-events: none; }
+.money-search-wrap .money-search-input { padding-left: 38px; }
+.money-search-input::placeholder { color: var(--text-secondary); }
+.money-payer-head { flex-wrap: wrap; gap: 4px 8px; }
+.money-payer-name { min-height: 44px; text-align: left; overflow-wrap: anywhere; }
+.money-payer-name:hover { color: var(--waves-ocean); text-decoration: underline; text-underline-offset: 2px; }
+.money-payer-terms { flex: 0 0 28%; }
+.money-payer-row { padding-block: 6px 10px; }
+
+/* Recovery */
+.money-page .money-window-select { width: auto; color: var(--waves-ocean); font-weight: 500; }
+.money-visit-table, .money-visit-table > tbody { display: block; width: 100%; }
+.money-visit-actions-cell { flex: none; }
+.money-visit-actions, .money-payout-actions, .money-inline-error { flex-wrap: wrap; }
+.money-visit-price { margin-right: 4%; }
+
+/* Banking and Taxes */
+.money-payout-actions { justify-content: flex-end; gap: 10px; margin-bottom: var(--money-gap); }
+.money-inline-error {
+  padding: 12px 16px; margin-bottom: var(--money-gap); border-radius: 10px;
+  border: 1px solid var(--waves-tint-alert-border);
+}
+.money-advisor-card { display: block; width: 100%; text-align: left; padding: 14px var(--money-inset); }
+@media (min-width: 841px) {
+  .money-tax-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--money-gap); align-items: start; }
+  .money-tax-overview > .money-stats { grid-row: 1; grid-column: 1 / -1; }
+  .money-tax-overview > .money-advisor-card { grid-column: 1 / -1; }
+}
+@media (max-width: 840px) {
+  .money-nav-bar { padding: 0; }
+  .money-nav-tab, .money-subnav-tab { padding-inline: 10px; }
+  .money-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .money-stat:nth-child(3) { border-left: 0; }
+  .money-stat:nth-child(n + 3) { border-top: 1px solid var(--border-default); }
+}
+@media (max-width: 767px) {
+  .money-page { --money-gap: 12px; --money-inset: 14px; }
+  .money-h1 { font-size: 18px; }
+  .money-repeat-title .money-title {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .money-repeat-title:not(:has(.money-header-right)) { min-height: 0; margin-bottom: 0; }
+  .money-repeat-title .money-header-right { flex: 1; }
+  .money-repeat-title .money-header-right > *, .money-repeat-title .money-window-select { display: flex; width: 100%; }
+  .money-title { gap: 8px; }
+  .money-title-icon { width: 28px; height: 28px; border-radius: 8px; }
+  .money-payers-tools { flex-wrap: wrap; gap: 4px 8px; }
+  .money-search-wrap { flex-basis: 100%; }
+  .money-payers-tools .money-payers-unpaid {
+    margin-left: auto; padding-inline: 4px; border-color: transparent; background: transparent; color: var(--waves-ocean);
+  }
+  .money-card-head { min-height: 46px; }
+  .money-payer-row { display: block; }
+  .money-payer-terms { margin: 2px 0 4px; }
+  .money-payer-row .money-row-actions { justify-content: space-between; }
+  .money-visit-row { flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
+  .money-visit-price { margin-right: 0; }
+  .money-visit-actions-cell { flex-basis: 100%; }
+  .money-visit-actions { justify-content: space-between; gap: 4px; }
+  .money-visit-actions .money-link-btn { padding-inline: 0; }
+  .money-visit-actions .ui-action { padding-inline: 9px; gap: 4px; }
+  .money-stat { padding: 12px 13px; }
+  .money-stat-value { margin: 2px 0; }
+  .money-payout-actions > .ui-control { flex: 1 1 0; }
+}
+@media (max-width: 374px) {
+  .money-page { --money-inset: 10px; }
+  .money-visit-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .money-visit-actions > .money-visit-primary-action { grid-column: 1 / -1; }
+  .money-stat { padding: 10px 8px; }
+  .money-header { gap: 6px; }
+  .money-title-icon { display: none; }
+}
+
+.money-page .banking-payouts-records .ui-table-cell[data-label]::before { color: var(--text-secondary); }
+.money-page .banking-payout-row { cursor: pointer; }
+.money-page .banking-payout-row:hover, .money-page .banking-payout-row[data-expanded="true"] { background: var(--surface-hover); }
+
+/* Small screens keep amount, date, status and arrival visible before expansion. */
+@media (max-width: 767px) {
+  .money-page .banking-payouts-records .banking-payout-row[data-expanded="false"] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "date amount" "arrival status"; align-items: center;
+    gap: 0 6px; padding: 4px var(--money-inset) 12px;
+  }
+  .money-page .banking-payouts-records .banking-payout-row[data-expanded="false"]
+    > :is(.banking-payout-transactions, .banking-payout-fees, .banking-payout-reconciled) { display: none; }
+  .money-page .banking-payouts-records .banking-payout-row[data-expanded="false"]
+    > .banking-payout-amount { font-size: 16px; align-items: end; }
+  .money-page .banking-payouts-records .banking-payout-row[data-expanded="false"]
+    > .banking-payout-amount::before { content: none; }
+  .money-page .banking-payouts-records .banking-payout-row[data-expanded="false"]
+    > .banking-payout-arrival { flex-direction: row; gap: 4px; color: var(--text-secondary); }
+  .money-page .banking-payouts-records .banking-payout-row[data-expanded="false"] > .banking-payout-status { align-items: end; }
+}

@@ -296,6 +296,47 @@ describe("Admin billing failure and draft boundaries", () => {
     ]);
   });
 
+  it("opens the existing aging dialog from Unpaid statements and the detail sheet from each row's Statements action", async () => {
+    const fetch = vi.fn(async (url) => {
+      if (url.includes("/admin/payers/ar-aging")) {
+        return response({
+          statement_count: 1,
+          outstanding_total: 240,
+          past_due_total: 100,
+          oldest_days_past_due: 20,
+          buckets: {
+            current: { amount: 140, count: 1 },
+            b1_15: { amount: 0, count: 0 },
+            b16_30: { amount: 100, count: 1 },
+            b31_45: { amount: 0, count: 0 },
+            b45_plus: { amount: 0, count: 0 },
+          },
+          by_terms: {},
+          payers: [],
+        });
+      }
+      if (url.endsWith("/statements")) return response({ statements: [] });
+      if (url.endsWith("/ar")) return response(ar);
+      if (url.includes("/admin/payers?")) return response({ payers: [{ ...payer, company_name: "Example Co", ap_email: "ap@example.com", requires_po: true }] });
+      return response({});
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<MemoryRouter><PayersPage /></MemoryRouter>);
+    await screen.findByRole("button", { name: payer.display_name });
+    expect(screen.getByText("Example Co")).toBeInTheDocument();
+    expect(screen.getByText("ap@example.com")).toBeInTheDocument();
+    expect(screen.getByText("Net 30 · PO required")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Unpaid statements" }));
+    const arDialog = within(await screen.findByRole("dialog", { name: "Payer AR aging" }));
+    expect(await arDialog.findByText("45+ days")).toBeInTheDocument();
+    fireEvent.click(arDialog.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Payer AR aging" })).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: `Statements for ${payer.display_name}` }));
+    expect(await screen.findByRole("heading", { name: payer.display_name })).toBeInTheDocument();
+  });
+
   it("reports failed payer AR as unavailable, while a successful zero-count response is empty", async () => {
     const fetch = vi.fn().mockResolvedValueOnce(response({ error: "AR unavailable" }, 503)).mockResolvedValue(response({ statement_count: 0, payers: [] }));
     vi.stubGlobal("fetch", fetch);

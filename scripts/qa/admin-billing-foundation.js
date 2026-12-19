@@ -33,6 +33,8 @@ function fixtures(state) {
     ['GET /api/admin/communications/unread-count', () => ({ count: 0, conversations: 0 })],
     ['POST /api/admin/usage/track', () => ({ ok: true })],
     ['GET /api/admin/billing-recovery/leaks', () => ({ summary: { leak_dollars: state.emptyRecovery ? 0 : 240, review_dollars: 120, leak_visits: state.emptyRecovery ? 0 : 2, leak_customers: state.emptyRecovery ? 0 : 2, review_visits: 1 }, leaks: state.emptyRecovery ? [] : [visit, { ...visit, scheduled_service_id: 'status-only-example', customer: 'Jordan Example', leak_kind: 'completed_no_service_record', billable: false }], needs_review: [{ ...visit, scheduled_service_id: 'review-example', customer: 'Casey Example', monthly_rate: 40, billing_mode: 'per_application' }] })],
+    ['GET /api/tech/dictation/availability', () => ({ available: false })],
+    ['GET /api/admin/billing-recovery/unsent-drafts', () => ({ drafts: [], summary: { count: 0, total: 0 } })],
     ['GET /api/admin/billing-recovery/aging', () => ({ total_outstanding: 240, total_overdue: 240, invoice_count: 1, aging: { current: 0, days_30: 240, days_60: 0, days_90_plus: 0 }, top_balances: [{ invoice_id: 'invoice-example', customer: 'Avery Example', status: 'overdue', due_date: '2026-09-01', amount: 240 }] })],
     ['GET /api/admin/billing-recovery/at-risk-mrr', () => ({ atRisk: 40, count: 1, accounts: [{ id: 'customer-example', firstName: 'Casey', lastName: 'Example', monthlyRate: 40, causes: ['service_paused', 'overdue'] }] })],
     ['POST /api/admin/billing-recovery/visit-example/dismiss', () => ({ ok: true })],
@@ -195,7 +197,7 @@ async function payerWorkflow(page, server, state, report, name) {
   await page.getByRole('button', { name: payerName, exact: true }).waitFor();
   await screenshot(page, report, `${name}-payers`);
   await page.getByLabel('Search payers').fill('no match');
-  await page.getByText(/No payers yet/).waitFor();
+  await page.getByText('No payers match your search.').waitFor();
   await page.getByLabel('Search payers').fill('');
   await page.getByRole('button', { name: payerName, exact: true }).waitFor();
   await page.getByLabel('Show inactive').check();
@@ -247,8 +249,10 @@ async function payerWorkflow(page, server, state, report, name) {
   await sheet.waitFor({ state: 'hidden' });
   assert.equal(await opener.evaluate((node) => document.activeElement === node), true, 'Statement focus return');
 
+  await checkStatementsShortcut(page, sheet);
+
   state.failures.add('GET /api/admin/payers/ar-aging');
-  const agingOpener = page.getByRole('button', { name: 'AR aging', exact: true });
+  const agingOpener = page.getByRole('button', { name: 'Unpaid statements', exact: true });
   await agingOpener.click();
   const aging = page.getByRole('dialog', { name: 'Payer AR aging', exact: true });
   await aging.getByText('Synthetic request failed. Try again.', { exact: true }).waitFor();
@@ -295,7 +299,7 @@ async function matrix(page, server, state) {
     await sheet.getByRole('button', { name: 'Record offline payment' }).click();
     await geometry(page, state, 'Statement payment draft');
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'AR aging', exact: true }).click();
+    await page.getByRole('button', { name: 'Unpaid statements', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: payerName, exact: true }).waitFor();
     await geometry(page, state, 'Payer AR aging');
     await page.keyboard.press('Escape');
@@ -341,3 +345,12 @@ async function main() {
 }
 
 main().catch((error) => { process.stderr.write(`${error.stack}\n`); process.exitCode = 1; });
+
+async function checkStatementsShortcut(page, sheet) {
+  const statements = page.getByRole('button', { name: /^Statements\b/i });
+  await statements.click();
+  await sheet.getByRole('button', { name: /S-71/ }).waitFor();
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'hidden' });
+  assert.equal(await statements.evaluate((node) => document.activeElement === node), true, 'Statements button focus return');
+}
