@@ -133,7 +133,7 @@ function applyGapAnswerToSheet(prompt, heard, { onUpdateRow, latestRef, setGapNo
 export function useOneBreathCloseout(opts) {
   const { serviceId, note = '', setNote, setForm, productVoice, activeRows = [], needsProduct = false, hasAmountFn, onUpdateRow, wrapUp, dictationPending = false, defaultMethod = 'perimeter_spray', restoredFromUndo } = opts;
   const enabled = resolveEnabled(opts);
-  const initialOffice = restoredOfficeNoteOf(restoredFromUndo);
+  const initialOffice = String(opts.initialOfficeNote || '').trim() || restoredOfficeNoteOf(restoredFromUndo);
   const updateNote = useCallback((v) => {
     if (typeof setNote === 'function') setNote(v);
     else if (typeof setForm === 'function') setForm((prev) => ({ ...prev, note: v }));
