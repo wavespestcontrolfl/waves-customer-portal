@@ -39,6 +39,7 @@ const {
   readCommission,
   readCommissionRecordedThrough,
 } = require('./tech-rewards-scoreboard');
+const { readLeanV3ForScoreboard } = require('./tech-scoreboard-v3-daily');
 const { etDateString } = require('../utils/datetime-et');
 const { STAFF_TIME_ZONE } = require('../utils/staff-time-work-date');
 
@@ -453,6 +454,7 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today, 
   const commission = await readCommission(conn, technicianId, today);
   const commissionRecordedThrough = await readCommissionRecordedThrough(conn, technicianId);
   const effectiveMonthlyCents = paidMonthlyCents != null ? paidMonthlyCents : estimatedMonthlyBonusCents;
+  const leanV3 = await readLeanV3ForScoreboard(conn, technicianId, { targetMonth, currentMonth, today, monthlyRaw, getMonth });
 
   return {
     version: 2,
@@ -491,6 +493,7 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today, 
       unpaidCents: commission.unpaidCents,
       recordedThrough: commissionRecordedThrough || null,
     },
+    leanV3,
   };
 }
 
