@@ -1703,7 +1703,7 @@ export default function TechHomePage({ section = 'today' }) {
 
       {activeSheetService && (
         <MobileAppointmentDetailSheet
-          key={activeSheetService.id}
+          key={`detail:${activeSheetService.id}`}
           service={activeSheetService}
           onClose={closeActiveDetailSheet}
           // Office-only controls stay hidden for a technician login: the
