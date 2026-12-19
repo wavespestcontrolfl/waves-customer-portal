@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { X, CheckCircle2, ClipboardList } from 'lucide-react';
 import { Button, Sheet, SheetBody, SheetFooter, SheetHeader } from '../ui';
+import { useAdminPortalShellClass, useFieldPortalClass } from '../tech/fieldPortal';
 import { CompletionPanel } from '../../pages/admin/SchedulePage';
 import { putVisitCompletionDraft } from '../../lib/completion-resume-store';
 import { useCloseoutLoad, useCloseoutSend } from '../../hooks/useVisitCloseout';
@@ -57,6 +58,7 @@ function CloseoutNotes({ visit, packet, state, result, prepared, total, busy, on
 }
 
 export default function VisitCloseoutSheet({ visitId, products, operatorId, onClose, onSaved }) {
+  const sheetClassName = [useAdminPortalShellClass(), useFieldPortalClass(), 'waves-visit-closeout-sheet'].filter(Boolean).join(' ');
   const scope = operatorScope(operatorId);
   const load = useCloseoutLoad(visitId, scope);
   const [editing, setEditing] = useState(null);
@@ -90,7 +92,7 @@ export default function VisitCloseoutSheet({ visitId, products, operatorId, onCl
   };
 
   return (
-    <Sheet open onClose={closeIfIdle} width="lg" ariaLabel="Close out visit">
+    <Sheet open onClose={closeIfIdle} width="lg" ariaLabel="Close out visit" className={sheetClassName}>
       <SheetHeader>
         <div>
           <h2 className="text-xl font-medium text-zinc-900">{finished ? 'Visit recorded' : 'Close out visit'}</h2>
