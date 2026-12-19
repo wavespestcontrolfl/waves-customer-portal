@@ -375,11 +375,11 @@
 .admin-shell-v2 [role="toolbar"] .ui-btn-primary { border-radius: 0; border-width: 0; }
 .admin-shell-v2 .ui-control:is(button, a):not(.ui-btn-primary, .tech-field *) { border-radius: 9px; }
 
-/* The fixed bar already names the five phone workspaces. Keep their headings
-   available to assistive technology and put actions alongside section tabs. */
+/* The fixed bar already names the active phone screen. Keep repeated headings
+   available to assistive technology and put actions above or alongside tabs. */
 @media (max-width: 767px) {
   .admin-shell-v2 .ui-workspace-command .waves-repeat-heading { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; }
-  .admin-shell-v2 .ui-workspace-command:not([data-workspace="Schedule"], [data-workspace="Customers"]) .waves-repeat-heading:has(.ui-command-actions) { padding-bottom: 10px; }
+  .admin-shell-v2 .ui-workspace-command:not([data-workspace="Schedule"], [data-workspace="Customers"]) .waves-repeat-heading:has(.ui-command-actions):not(:last-child) { padding-bottom: 10px; }
   .admin-shell-v2 .waves-repeat-heading .ui-command-action { flex: 1 0 auto; }
   .admin-shell-v2 .ui-workspace-command .waves-repeat-heading .ui-command-title,
   .admin-shell-v2 .ui-workspace-command:is([data-workspace="Schedule"], [data-workspace="Communications"], [data-workspace="Customers"], [data-workspace="Menu"], [data-workspace="Pipeline"]) .ui-command-title,
