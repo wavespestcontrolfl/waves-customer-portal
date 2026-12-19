@@ -95,9 +95,105 @@ const claimable = (trx, id) => trx('estimates')
 // One transaction: lock his tool row and the estimate, run every refusal against the stored row, then claim the draft for
 // the send (draft to sending) and, for a new person, store the confirmation time with the claim. `ctx.row` is set as soon
 // as the row is read, so the caller can tell the office about a refusal.
+const PROSPECT_OWNER_PHONE_LIMIT = 10;
+const PROSPECT_REVIEW_CODES = new Set(['active_service_raise_blocked', 'active_plan_unverified']);
+
+function addressZip5(address) {
+  const trailing = String(address || '').match(/\b(\d{5})(?:-\d{4})?\b\s*$/);
+  return trailing ? trailing[1] : ((String(address || '').match(/\b(\d{5})\b/) || [])[1] || null);
+}
+
+async function phoneOwnerCandidates(trx, phone) {
+  if (!phone) return { ids: [], uncertain: false };
+  const { knownCallerCustomers } = require('../utils/known-caller-phone');
+  const rows = await knownCallerCustomers(trx, phone, ['id'], PROSPECT_OWNER_PHONE_LIMIT);
+  return {
+    ids: rows.map((r) => r?.id).filter(Boolean).map(String),
+    uncertain: rows.length >= PROSPECT_OWNER_PHONE_LIMIT,
+  };
+}
+
+async function addressOwnerCandidates(trx, address) {
+  const zip = addressZip5(address);
+  if (!address || !zip) return { ids: [], uncertain: true };
+  const { findCustomersAtAddress, ADDRESS_UNCHECKABLE } = require('./customer-address-match');
+  try {
+    const rows = await findCustomersAtAddress(trx, address, { strict: true, zip });
+    const uncertain = rows.some((r) => r?.exactMatch === false);
+    const ids = rows.filter((r) => r?.exactMatch !== false && r?.id).map((r) => String(r.id));
+    return { ids, uncertain };
+  } catch (err) {
+    if (err?.code === ADDRESS_UNCHECKABLE) return { ids: [], uncertain: true };
+    throw err;
+  }
+}
+
+async function resolveRaiseOwnerCandidates(trx, row) {
+  if (row?.customer_id) return { customerIds: [String(row.customer_id)], uncertain: false };
+  const phoneRes = await phoneOwnerCandidates(trx, row?.customer_phone);
+  const addrRes = await addressOwnerCandidates(trx, row?.address);
+  return {
+    customerIds: [...new Set([...phoneRes.ids, ...addrRes.ids])].sort(),
+    uncertain: phoneRes.uncertain || addrRes.uncertain,
+  };
+}
+
+async function lockCustomersBeforeEstimateForRaise(trx, req, id) {
+  const Raises = require('./tech-estimate-price-raises');
+  const peek = await trx('tech_estimates as t')
+    .join('estimates as e', 'e.id', 't.estimate_id')
+    .where({ 't.estimate_id': id, 't.technician_id': req.technicianId })
+    .first('e.customer_id', 'e.customer_phone', 'e.address', 'e.estimate_data');
+  const peekRaises = peek ? Raises.recurringOrInstallRaiseMap(Raises.appliedRaisesFromEstimate(peek)) : null;
+  if (!peekRaises) return new Set();
+  const { customerIds } = await resolveRaiseOwnerCandidates(trx, peek);
+  for (const cid of customerIds) await Raises.lockCustomerForRaiseCheck(trx, cid);
+  return new Set(customerIds);
+}
+
+async function verifySingleCustomerRaiseOwnership(trx, row, cid, lockedRaises, ctx) {
+  const Raises = require('./tech-estimate-price-raises');
+  try {
+    await Raises.verifyActiveServicesForRaise(trx, {
+      customerId: cid,
+      address: row.address,
+      raises: lockedRaises,
+      PriceRefusal,
+      blockedStatus: 409,
+    });
+  } catch (err) {
+    // Unlinked prospect drafts hold for office coverage/pricing review without revealing customer plan ownership to the phone.
+    if (!row.customer_id && err instanceof PriceRefusal && PROSPECT_REVIEW_CODES.has(err.extra?.code)) {
+      if (ctx) ctx.raiseCoverageReview = true;
+      throw refuse.officeFirst();
+    }
+    throw err;
+  }
+}
+
+async function verifyLockedRowRaiseOwnership(trx, row, lockedCustomerIds, ctx = null) {
+  const Raises = require('./tech-estimate-price-raises');
+  const lockedRaises = Raises.recurringOrInstallRaiseMap(Raises.appliedRaisesFromEstimate(row));
+  if (!lockedRaises) return;
+  const { customerIds, uncertain } = await resolveRaiseOwnerCandidates(trx, row);
+  if (uncertain) {
+    if (ctx) ctx.raiseCoverageReview = true;
+    throw refuse.officeFirst();
+  }
+  if (customerIds.some((cid) => !lockedCustomerIds.has(cid))) {
+    throw new PriceRefusal(409, 'Estimate changed while preparing send. Try again.');
+  }
+  for (const cid of customerIds) {
+    await verifySingleCustomerRaiseOwnership(trx, row, cid, lockedRaises, ctx);
+  }
+}
+
 async function claimForSend(req, id, body, ctx) {
   if (typeof id !== 'string' || !UUID_RE.test(id)) throw refuse.notFound();
   return db.transaction(async (trx) => {
+    // Lock matching customer(s) BEFORE estimate row lock when a recurring/install raise is present
+    // so customer edits (customer -> estimate) and sends never deadlock on reverse lock order.
+    const lockedCustomerIds = await lockCustomersBeforeEstimateForRaise(trx, req, id);
     const row = await trx('tech_estimates as t')
       .join('estimates as e', 'e.id', 't.estimate_id')
       .where({ 't.estimate_id': id, 't.technician_id': req.technicianId })
@@ -108,6 +204,7 @@ async function claimForSend(req, id, body, ctx) {
     if (refusal) throw refusal;
     const unsendable = sendabilityRefusal(row);
     if (unsendable) throw unsendable;
+    await verifyLockedRowRaiseOwnership(trx, row, lockedCustomerIds, ctx);
     if (!isWithinSendWindowET(clock.now())) throw refuse.outsideHours();
     const [claimed] = await claimable(trx, id).update({ status: 'sending', send_method: 'sms', updated_at: clock.now() }).returning('*');
     if (!claimed) throw refuse.alreadySent();
@@ -157,6 +254,14 @@ async function ringOffice(req, estimate) {
   }
 }
 
+async function ringRaiseReview(req, estimate) {
+  try {
+    await require('./tech-estimate-office-bell').ringRaiseCoverageReview({ estimate, technician: req.technician });
+  } catch (err) {
+    logger.warn(`[tech-estimates] raise coverage review bell not raised for estimate ${estimate.id} (technician ${req.technicianId}): ${String(err?.code || err?.name || 'error').slice(0, 40)}`);
+  }
+}
+
 // The text went: the stamp and the audit event together, then the quiet owner line. None of it can unsend the text, so a
 // failure here is logged (ids only) and never fails the answer.
 async function recordSent(req, claimed) {
@@ -187,9 +292,11 @@ async function ownerLine(req, claimed) {
     const Bell = require('./tech-estimate-office-bell');
     const who = await Bell.whoFor(claimed);
     const tech = Bell.techFirstName(req.technician);
+    const raises = require('./tech-estimate-price-raises').appliedRaisesFromEstimate(claimed);
+    const raiseNote = raises.length > 0 ? ` (raised price on ${raises.length} line${raises.length === 1 ? '' : 's'})` : '';
     await require('./owner-alerts').recordOwnerAlert('tech-estimate-sent', {
       action: fitAction('Estimates', who, [(name) => `look over ${tech}'s estimate to ${name}`, (name) => `look over the estimate to ${name}`]),
-      why: `${tech} texted this estimate from the route.`,
+      why: `${tech} texted this estimate from the route${raiseNote}.`,
       link: `/admin/estimates?estimateId=${encodeURIComponent(claimed.id)}`,
       subject: { type: 'estimate', id: String(claimed.id) },
       dedupeKey: `owner-alert:tech-estimate-sent:${claimed.id}`,
@@ -223,16 +330,29 @@ async function settle(req, claimed, { result, error }) {
 /** POST /:id/send. Answers { id, status, sentAt }, or throws a PriceRefusal the route shapes. */
 async function sendOwn(req, id, rawBody) {
   const body = { askedForText: rawBody && rawBody.askedForText === true };
-  const ctx = { row: null };
+  const ctx = { row: null, raiseCoverageReview: false };
   let claim;
   try {
     claim = await claimForSend(req, id, body, ctx);
   } catch (err) {
-    // The office hears of every refusal that hands the estimate to it (not of a held window or a duplicate tap).
-    if (err instanceof PriceRefusal && err.extra.code === 'office_sends' && ctx.row) await ringOffice(req, ctx.row);
+    // Route ownership conflicts to an explicit coverage/pricing review (never "send failed"); delivery refusals ring send-failed.
+    if (err instanceof PriceRefusal && ctx.row) {
+      if (ctx.raiseCoverageReview) await ringRaiseReview(req, ctx.row);
+      else if (err.extra.code === 'office_sends') await ringOffice(req, ctx.row);
+    }
     throw err;
   }
   return settle(req, claim.claimed, await deliver(claim.claimed, claim.consentAt));
 }
 
-module.exports = { sendOwn, _private: { clock, refusalFor, wasUncertain } };
+module.exports = {
+  sendOwn,
+  _private: {
+    clock,
+    refusalFor,
+    wasUncertain,
+    resolveRaiseOwnerCandidates,
+    lockCustomersBeforeEstimateForRaise,
+    verifyLockedRowRaiseOwnership,
+  },
+};

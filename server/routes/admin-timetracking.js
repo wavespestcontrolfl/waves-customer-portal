@@ -143,8 +143,9 @@ const ADMIN_TECH_RESPONSE_FIELDS = [
   'supply_store',
   // Team tab "Can move visits" switch.
   'can_move_visits',
-  // Team tab "Can create estimates" switch (GATE_TECH_ESTIMATES).
+  // Team tab "Can create estimates" & "Can raise estimate prices" switches (GATE_TECH_ESTIMATES / GATE_ESTIMATE_PRICE_RAISE).
   'can_create_estimates',
+  'can_raise_estimate_prices',
   // Hired button state (Google press only); derived flags, no credential column ships.
   'hire_action', 'hire_login', 'hire_google_only',
   // Team tab "Work days" (GATE_TECH_WORK_DAYS); dropped from the response while the gate is off.
@@ -1282,11 +1283,18 @@ function uniqueViolationBody(err) {
   return err.constraint === 'technicians_twilio_number_unique' ? TECH_LINE_TAKEN : EMAIL_IN_USE;
 }
 
-// Team tab "Can create estimates" switch (GATE_TECH_ESTIMATES): a boolean, off for every new row.
+// Team tab estimate switches (GATE_TECH_ESTIMATES / GATE_ESTIMATE_PRICE_RAISE): booleans, off for every new row.
 function canCreateEstimatesInput(body) {
-  if (body.canCreateEstimates === undefined) return { patch: {} };
-  if (typeof body.canCreateEstimates !== 'boolean') return { error: 'canCreateEstimates must be a boolean' };
-  return { patch: { can_create_estimates: body.canCreateEstimates } };
+  const patch = {};
+  if (body.canCreateEstimates !== undefined) {
+    if (typeof body.canCreateEstimates !== 'boolean') return { error: 'canCreateEstimates must be a boolean' };
+    patch.can_create_estimates = body.canCreateEstimates;
+  }
+  if (body.canRaiseEstimatePrices !== undefined) {
+    if (typeof body.canRaiseEstimatePrices !== 'boolean') return { error: 'canRaiseEstimatePrices must be a boolean' };
+    patch.can_raise_estimate_prices = body.canRaiseEstimatePrices;
+  }
+  return { patch };
 }
 
 async function createTechnician(req, res, next) {
