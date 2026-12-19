@@ -8,6 +8,7 @@
  *   POST   /api/admin/estimates/:id/walkthrough-photos             multipart: photo (single file <= 10 MB)
  *   PUT    /api/admin/estimates/:id/walkthrough-photos/order
  *   POST   /api/admin/estimates/:id/walkthrough-photos/publish     publish reviewed photos on sent/viewed estimate (no SMS/email)
+ *   POST   /api/admin/estimates/:id/walkthrough-photos/analyze     dark-gated Gemini vision caption drafts (GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI)
  *   PATCH  /api/admin/estimates/:id/walkthrough-photos/:photoId
  *   DELETE /api/admin/estimates/:id/walkthrough-photos/:photoId
  *
@@ -19,10 +20,12 @@ const multer = require('multer');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
 const walkthroughService = require('../services/estimate-walkthrough-photos');
+const { draftWalkthroughPhotoCaptions } = require('../services/estimate-walkthrough-ai');
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: walkthroughService.MAX_UPLOAD_BYTES, files: 1 } });
 const gateOn = (req, res, next) => (walkthroughService.walkthroughPhotosEnabled() ? next() : res.status(404).json({ enabled: false, error: 'Not enabled' }));
+const aiGateOn = (req, res, next) => (walkthroughService.walkthroughAiEnabled() ? next() : res.status(404).json({ enabled: false, error: 'Not enabled' }));
 const adminOnly = [adminAuthenticate, requireAdmin, gateOn];
 
 function readSinglePhoto(req, res, next) {
@@ -105,6 +108,19 @@ router.post('/:id/walkthrough-photos/publish', ...adminOnly, async (req, res) =>
     return res.json(result);
   } catch (err) {
     return handleError(err, req, res, 'publish');
+  }
+});
+
+router.post('/:id/walkthrough-photos/analyze', ...adminOnly, aiGateOn, async (req, res) => {
+  try {
+    const result = await draftWalkthroughPhotoCaptions({
+      estimateId: req.params.id,
+      photoIds: req.body?.photoIds,
+      actorId: req.technicianId || null,
+    });
+    return res.json(result);
+  } catch (err) {
+    return handleError(err, req, res, 'analyze');
   }
 });
 
