@@ -1,7 +1,7 @@
 // client/src/components/tech/SendEstimateBar.jsx
 // Full-width "Send an estimate" bar in Complete Service (owner 2026-12-18).
 // Capture-only: zero live prices, zero send button, optional dedicated yard photo.
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   FIELD_FINDING_GRASS_CHOICES,
   FIELD_FINDING_OBSERVATIONS,
@@ -144,7 +144,13 @@ function ExpandedPanel({ view, onClose }) {
 }
 
 export default function SendEstimateBar({ wrapUp }) {
-  const [open, setOpen] = useState(() => Boolean(wrapUp?.view?.choice?.spotFlag?.serviceKey));
+  const activeKey = wrapUp?.view?.choice?.spotFlag?.serviceKey || '';
+  const [open, setOpen] = useState(() => Boolean(activeKey));
+  const prevKeyRef = useRef(activeKey);
+  useEffect(() => {
+    if (!prevKeyRef.current && activeKey) setOpen(true);
+    prevKeyRef.current = activeKey;
+  }, [activeKey]);
   if (!wrapUp?.enabled || !wrapUp.view?.spotFlagEnabled) return null;
   if (!open) return <CollapsedBar spotFlag={wrapUp.view.choice.spotFlag} onOpen={() => setOpen(true)} />;
   return <ExpandedPanel view={wrapUp.view} onClose={() => setOpen(false)} />;
