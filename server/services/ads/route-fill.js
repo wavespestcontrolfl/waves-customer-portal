@@ -96,6 +96,24 @@ function routeLineOf(campaign) {
  *   - >= 1 open callback-reserved slot -> static 32-ZIP Core Corridor list, base budget.
  * Otherwise preserves the 2-day route-areas decision.
  */
+function closedPestDecision({ daysCount, stops, staffedCapacity, hasCapacity, atCapacity, capacityMeta }) {
+  const timeFull = hasCapacity && staffedCapacity > 0 && !atCapacity;
+  const phase = staffedCapacity === 0 ? 'unscheduled' : (atCapacity ? 'floor' : (timeFull ? 'time_full' : 'unscheduled'));
+  const reason = timeFull
+    ? `Route rule: pest workdays time-full across next ${daysCount} workdays (${stops}/${staffedCapacity} weekly stops)`
+    : `Route rule: no staffed open pest workday across next ${daysCount} workdays (${stops}/${staffedCapacity} weekly stops)`;
+  return {
+    line: 'pest',
+    budget_mode: 'stop',
+    phase,
+    weekly_stops: stops,
+    ...capacityMeta,
+    zips: [],
+    areas: [],
+    reason,
+  };
+}
+
 function decidePestTwoPhase(record, window) {
   const daysCount = (window.workdays || []).length;
   const stops = Number(window.weekly_stops || 0);
@@ -107,16 +125,7 @@ function decidePestTwoPhase(record, window) {
   const capacityMeta = hasCapacity ? { staffed_capacity: staffedCapacity, open_stops: openStops } : {};
   const atCapacity = stops >= staffedCapacity || openStops <= 0;
   if (window.has_open_staffed_day === false) {
-    return {
-      line: 'pest',
-      budget_mode: 'stop',
-      phase: atCapacity ? 'floor' : 'unscheduled',
-      weekly_stops: stops,
-      ...capacityMeta,
-      zips: [],
-      areas: [],
-      reason: `Route rule: no staffed open pest workday across next ${daysCount} workdays (${stops}/${staffedCapacity} weekly stops)`,
-    };
+    return closedPestDecision({ daysCount, stops, staffedCapacity, hasCapacity, atCapacity, capacityMeta });
   }
   if (atCapacity) {
     return {

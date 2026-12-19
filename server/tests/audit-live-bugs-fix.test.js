@@ -1,0 +1,127 @@
+'use strict';
+
+const retention = require('../services/admin-alert-retention');
+const autoInventory = require('../services/procurement/auto-inventory-shadow');
+
+describe('audit-live-bugs fixes (owner 2026-12-19)', () => {
+  describe('Bug #2: quiet-72h shields regulatory, security, accepted-plan, and missed-call bells', () => {
+    const now = new Date('2026-12-19T12:00:00Z');
+    const oldTs = '2026-12-10T12:00:00Z';
+
+    const makeSummary = () => ({
+      expire: { total: 0, byCategory: {} },
+      kept: { refreshed: 0 },
+      held: { periodic: 0 },
+    });
+
+    test('exempts regulatory emails, security alerts, accepted recurring plan reviews, and missed calls', () => {
+      const rows = [
+        {
+          id: 'reg-1',
+          category: 'email_alert',
+          title: 'Regulatory email from E-Verify',
+          created_at: oldTs,
+          metadata: { dedupeKey: 'email-regulatory:abc', triggerKey: 'regulatory_email_alert' },
+        },
+        {
+          id: 'sec-1',
+          category: 'system',
+          title: 'Security alert: Railway',
+          created_at: oldTs,
+          metadata: { dedupeKey: 'api-alert-email-123' },
+        },
+        {
+          id: 'plan-1',
+          category: 'alert',
+          title: 'Accepted recurring plan needs schedule review — Jane D.',
+          created_at: oldTs,
+          metadata: { dedupeKey: 'accepted-schedule:est-1:pest_control' },
+        },
+        {
+          id: 'miss-1',
+          category: 'missed_call',
+          title: 'Missed call — unknown caller',
+          created_at: oldTs,
+          metadata: { triggerKey: 'customer_missed_call', doneWhen: 'caller_reached' },
+        },
+        {
+          id: 'noise-1',
+          category: 'alert',
+          title: 'Schedule — check arrival',
+          created_at: oldTs,
+          metadata: { dedupeKey: 'arrival-check:1' },
+        },
+      ];
+
+      const due = retention.planQuietPage(rows, now, makeSummary());
+      expect(due.map((r) => r.id)).toEqual(['noise-1']);
+      expect(retention.KEEP_OPEN_CRITICAL_OPS_SQL).toContain('missed_call');
+      expect(retention.KEEP_OPEN_CRITICAL_OPS_SQL).toContain('regulatory_email_alert');
+      expect(retention.KEEP_OPEN_CRITICAL_OPS_SQL).toContain('api-alert-email-');
+      expect(retention.KEEP_OPEN_CRITICAL_OPS_SQL).toContain('accepted-schedule:');
+    });
+  });
+
+  describe('Bug #3: auto-inventory records explicit skip reasons for missing/unapproved supply store', () => {
+    test('branchSkipReason identifies missing_supply_store and unapproved_branch', () => {
+      expect(autoInventory.branchSkipReason({
+        decision: { recommendedContainers: 1, clampTripped: false },
+        summary: { branchStoreId: null },
+      })).toBe('missing_supply_store');
+
+      expect(autoInventory.branchSkipReason({
+        decision: { recommendedContainers: 1, clampTripped: false },
+        summary: { branchStoreId: '999' },
+      })).toBe('unapproved_branch');
+
+      expect(autoInventory.branchSkipReason({
+        decision: { recommendedContainers: 1, clampTripped: false },
+        summary: { branchStoreId: '238' },
+      })).toBeNull();
+
+      expect(autoInventory.branchSkipReason({
+        decision: { recommendedContainers: 0, clampTripped: false },
+        summary: { branchStoreId: null },
+      })).toBeNull();
+    });
+  });
+
+  describe('Bug #4: route-fill distinguishes time_full workdays from unscheduled workdays', () => {
+    const routeFill = require('../services/ads/route-fill');
+
+    test('labels staffed days with 0 open minutes as time_full instead of unscheduled', () => {
+      const dec = routeFill.decideLine({
+        dates: ['2026-12-19', '2026-12-20'],
+        lines: { pest: { zips: [], areas: [] } },
+        core_corridor_zips: ['34211'],
+        pest_route_fill_window: {
+          workdays: ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24'],
+          weekly_stops: 33,
+          staffed_capacity: 44,
+          open_stops: 11,
+          has_open_staffed_day: false,
+        },
+      }, 'pest');
+      expect(dec.budget_mode).toBe('stop');
+      expect(dec.phase).toBe('time_full');
+      expect(dec.reason).toContain('time-full');
+    });
+
+    test('keeps unscheduled when staffed_capacity is 0', () => {
+      const dec = routeFill.decideLine({
+        dates: ['2026-12-19', '2026-12-20'],
+        lines: { pest: { zips: [], areas: [] } },
+        core_corridor_zips: ['34211'],
+        pest_route_fill_window: {
+          workdays: ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24'],
+          weekly_stops: 0,
+          staffed_capacity: 0,
+          open_stops: 0,
+          has_open_staffed_day: false,
+        },
+      }, 'pest');
+      expect(dec.budget_mode).toBe('stop');
+      expect(dec.phase).toBe('unscheduled');
+    });
+  });
+});

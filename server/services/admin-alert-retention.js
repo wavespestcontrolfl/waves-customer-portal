@@ -152,6 +152,19 @@ const KEEP_OPEN_ACTIVE_OVERLAP_SQL = "COALESCE(COALESCE(category, '') = 'schedul
 const isKeptActiveOverlap = (row, meta) => row.category === 'schedule_conflict'
   || (row.category === 'schedule' && Array.isArray(meta?.conflicting_visit_ids) && meta.conflicting_visit_ids.length > 0)
   || String(meta?.dedupeKey || '').startsWith('same-start-visits:');
+// Regulatory emails, security alerts, accepted recurring plan schedule reviews, and unanswered
+// missed calls stay open past 72 quiet hours up to the 30-day age30 ceiling (owner ruling 2026-12-19).
+const KEEP_OPEN_CRITICAL_OPS_SQL = "COALESCE(COALESCE(category, '') = 'missed_call'"
+  + " OR (COALESCE(category, '') = 'email_alert' AND (COALESCE(metadata->>'triggerKey', '') = 'regulatory_email_alert' OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'email-regulatory:')))"
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'api-alert-email-')"
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'accepted-schedule:'), FALSE)";
+const isKeptCriticalOps = (row, meta) => {
+  const dedupeKey = String(meta?.dedupeKey || '');
+  return row.category === 'missed_call'
+    || (row.category === 'email_alert' && (meta?.triggerKey === 'regulatory_email_alert' || dedupeKey.startsWith('email-regulatory:')))
+    || dedupeKey.startsWith('api-alert-email-')
+    || dedupeKey.startsWith('accepted-schedule:');
+};
 // Who closes, and in what words, by rule: expireBatch is the one writer for both policies.
 const DONE_BY = { age30: RETENTION_BY, fyi7: RETENTION_BY, quiet72: QUIET_BY };
 const RESOLUTION_OF = { ...RESOLUTIONS, quiet72: QUIET_RESOLUTION };
@@ -708,7 +721,8 @@ const quietNarrow = (cutoff) => (query) => query.where('created_at', '<', cutoff
   .whereRaw(`NOT (${KEPT_MONEY_DEDUPE_SQL})`, KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES)
   .whereRaw(`NOT ${KEEP_OPEN_QUOTE_LEAD_SQL}`)
   .whereRaw(`NOT ${KEEP_OPEN_ACCEPTED_UNBOOKED_SQL}`)
-  .whereRaw(`NOT ${KEEP_OPEN_ACTIVE_OVERLAP_SQL}`);
+  .whereRaw(`NOT ${KEEP_OPEN_ACTIVE_OVERLAP_SQL}`)
+  .whereRaw(`NOT ${KEEP_OPEN_CRITICAL_OPS_SQL}`);
 
 // Judge one page: tally the summary and return the rows to close. A row with a recent sign of life is kept for now,
 // a row of a periodic emitter is held.
@@ -722,6 +736,7 @@ function planQuietPage(rows, now, summary) {
       || isKeptOpenQuoteLead(row, meta)
       || isKeptAcceptedUnbooked(row, meta)
       || isKeptActiveOverlap(row, meta)
+      || isKeptCriticalOps(row, meta)
     ) continue;
     if (nowMs - lastActivityMs(row, meta, nowMs) <= QUIET_HOURS * HOUR_MS) summary.kept.refreshed += 1;
     else if (ringRiskFor(row)?.kind === 'periodic') summary.held.periodic += 1;
@@ -846,10 +861,12 @@ module.exports = {
   KEEP_OPEN_QUOTE_LEAD_SQL,
   KEEP_OPEN_ACCEPTED_UNBOOKED_SQL,
   KEEP_OPEN_ACTIVE_OVERLAP_SQL,
+  KEEP_OPEN_CRITICAL_OPS_SQL,
   isKeptMoneyRow,
   isKeptOpenQuoteLead,
   isKeptAcceptedUnbooked,
   isKeptActiveOverlap,
+  isKeptCriticalOps,
   QUIET_HOURS,
   QUIET_RESOLUTION,
   QUIET_BY,
