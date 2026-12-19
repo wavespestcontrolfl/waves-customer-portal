@@ -318,8 +318,8 @@ export default function ProtocolTankSheet({ plan, safetyRules = [] }) {
         ))}
         {productRules.map((rule) => <p key={rule} className="text-alert-fg">{rule}</p>)}
         {seasonalCountyRules.length > 0 && (
-          <details open={isPrint} className="rounded-sm border border-hairline border-zinc-200 bg-zinc-50 px-3 py-2">
-            <summary className="cursor-pointer text-12 font-medium text-ink-primary">
+          <details open={isPrint} className="rounded-lg border border-hairline border-zinc-200 bg-zinc-50 px-3 py-2">
+            <summary className="cursor-pointer text-14 font-medium text-ink-primary">
               Seasonal &amp; county rules ({seasonalCountyRules.length})
             </summary>
             <div className="mt-2 space-y-1.5">
