@@ -207,7 +207,7 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.admin-shell-v2 .office-menu :is(.office-menu-shortcuts, .office-menu-system) .admin-nav-item {
+.admin-shell-v2 .office-menu .office-menu-system .admin-nav-item {
   justify-content: center;
   text-align: center;
   padding: 8px;
@@ -216,13 +216,6 @@
   color: var(--text-primary);
   background: var(--surface-primary);
 }
-.admin-shell-v2 .office-menu .office-menu-shortcuts .admin-nav-item {
-  min-height: 56px;
-  color: var(--waves-ocean);
-  background: var(--waves-ice);
-  font-weight: 700;
-}
-.admin-shell-v2 .office-menu-shortcuts > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 .admin-shell-v2 .office-menu-system .admin-nav-item span { flex: initial; }
 .admin-shell-v2 .office-menu .admin-workspace-group { scroll-margin-bottom: var(--admin-float-bottom); }
 .admin-shell-v2 .office-menu button[aria-expanded] {
@@ -234,7 +227,7 @@
   line-height: 1.25;
 }
 .admin-shell-v2 .office-menu .admin-nav-group-header .admin-nav-item > svg:first-child,
-.admin-shell-v2 .office-menu :is(.office-menu-shortcuts, .office-menu-system) .admin-nav-item > svg:first-child { color: var(--waves-ocean); }
+.admin-shell-v2 .office-menu .office-menu-system .admin-nav-item > svg:first-child { color: var(--waves-ocean); }
 .admin-shell-v2 .office-menu .admin-nav-children {
   --nav-tree-x: 20px;
   --nav-tree-elbow-w: 14px;

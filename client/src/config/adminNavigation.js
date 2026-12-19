@@ -495,13 +495,12 @@ const WORKSPACE_GROUPS = [
   },
 ];
 
-// Recruiting stays in Team as well as the office phone shortcuts.
-const OFFICE_SHORTCUTS = ["today", "invoices", "dashboard", "recruiting"];
-const FIELD_SHORTCUTS = ["pipeline", "invoices", "dashboard"];
+// Phone Menu (/admin/more) keeps every non-tab destination inside 5
+// collapsible business groups (no Quick access block).
 const MOBILE_BUSINESS_GROUPS = [
-  { id: "money", label: "Money", icon: Landmark, itemIds: ["recovery", "payers", "banking", "taxes", "books"] },
-  { id: "fieldOps", label: "Field Ops", icon: Wrench, itemIds: ["jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"] },
-  { id: "salesExtras", label: "Sales Extras", icon: ClipboardList, itemIds: ["bids", "priceMatch", "contracts", "gateCodes"] },
+  { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "dashboard", "recovery", "payers", "banking", "taxes", "books"] },
+  { id: "fieldOps", label: "Field Ops", icon: Wrench, itemIds: ["today", "jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"] },
+  { id: "salesExtras", label: "Sales Extras", icon: ClipboardList, itemIds: ["pipeline", "bids", "priceMatch", "contracts", "gateCodes"] },
   { id: "growth", label: "Growth", icon: Megaphone, itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals"] },
   { id: "team", label: "Team", icon: Users, itemIds: ["staff", "recruiting"] },
 ];
@@ -537,7 +536,7 @@ export function getAdminWorkspaceGroups(role, flags = {}) {
 }
 
 export function getAdminMobileMenu(role, { fieldView = false, flags = {} } = {}) {
-  if (!role) return { quickAccess: [], businessGroups: [], systemLinks: [] };
+  if (!role) return { businessGroups: [], systemLinks: [] };
   const tabIds = new Set(getAdminMobileTabs(role, { fieldView }).map(({ id }) => id));
   const pick = (ids) => ids
     .filter((id) => !tabIds.has(id))
@@ -545,7 +544,6 @@ export function getAdminMobileMenu(role, { fieldView = false, flags = {} } = {})
     .filter((item) => isItemVisibleForRole(item, role, flags));
 
   return {
-    quickAccess: pick(fieldView ? FIELD_SHORTCUTS : OFFICE_SHORTCUTS),
     businessGroups: MOBILE_BUSINESS_GROUPS.map((group) => ({
       ...group,
       items: pick(group.itemIds),
