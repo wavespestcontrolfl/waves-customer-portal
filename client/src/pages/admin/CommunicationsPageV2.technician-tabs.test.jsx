@@ -21,6 +21,7 @@ beforeEach(() => {
   localStorage.setItem("waves_admin_token", "synthetic-token");
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     const path = new URL(String(url), "http://localhost").pathname;
+    if (path.endsWith("/email/oauth/status")) return Response.json({ connected: true });
     const data = path.endsWith("/log") ? { messages: MESSAGES } : path.endsWith("/blocked-numbers") ? { numbers: [] } : {};
     return new Response(JSON.stringify(data), { status: 200, headers: { "Content-Type": "application/json" } });
   }));
@@ -140,3 +141,35 @@ describe("Call back in a text thread", () => {
     expect(screen.getByRole("button", { name: /Call back/ })).toBeInTheDocument();
   });
 });
+
+it("keeps only the current mobile action above the tabs and preserves the text draft", async () => {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
+  mount("admin", "/admin/communications#tab=sms");
+  const button = (name) => screen.getByRole("button", { name });
+  const aboveTabs = async (name) => {
+    const action = await screen.findByRole("button", { name }, { timeout: 10000 });
+    const nav = screen.getByRole("navigation", { name: "Communications section" });
+    expect(action.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    return action;
+  };
+
+  fireEvent.click(await aboveTabs("New text"));
+  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), {
+    target: { value: "9415550100" },
+  });
+  const body = screen.getByRole("textbox", { name: "Text message" });
+  fireEvent.change(body, { target: { value: "Synthetic draft" } });
+  fireEvent.click(button(/^Calls/));
+  const dial = await aboveTabs("Make a Call");
+  expect(screen.queryByRole("button", { name: "View composer" })).toBeNull();
+  expect(dial).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(dial);
+  expect(document.getElementById(dial.getAttribute("aria-controls")).closest("details")).toHaveAttribute("open");
+
+  fireEvent.click(button(/^Email/));
+  await aboveTabs("New email");
+  expect(screen.queryByRole("button", { name: "Make a Call" })).toBeNull();
+  fireEvent.click(button(/^SMS/));
+  await aboveTabs("View composer");
+  expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("Synthetic draft");
+}, 30000);
