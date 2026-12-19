@@ -150,23 +150,24 @@ const AUTO_PLACED_INITIATORS = new Set(['auto_dispatch', 'day_replan']);
 // on the first night after rollout.
 const DISTANCE_CAP_REPORT_ONLY_UNTIL = '2026-12-20';
 
+function rescheduleRowMatchesSlot(latest, service) {
+  const curDate = toDateStr(service.scheduled_date);
+  const curStart = service.window_start ? String(service.window_start).slice(0, 5) : null;
+  const logStart = latest.new_window ? String(latest.new_window).slice(0, 5) : null;
+  return Boolean(curDate && curStart && toDateStr(latest.new_date) === curDate && logStart === curStart);
+}
+
 async function isDistanceCapAlertOnly(db, service, nowDate = new Date()) {
   try {
     const { etDateString } = require('../../utils/datetime-et');
-    if (etDateString(nowDate) <= DISTANCE_CAP_REPORT_ONLY_UNTIL) return true;
-    if (!db || !service?.id) return true;
+    if (etDateString(nowDate) <= DISTANCE_CAP_REPORT_ONLY_UNTIL || !db || !service?.id) return true;
     const latest = await db('reschedule_log')
       .where({ scheduled_service_id: service.id })
       .whereNotNull('new_date')
       .orderBy('created_at', 'desc')
       .first('initiated_by', 'new_date', 'new_window');
     if (!latest?.initiated_by || !AUTO_PLACED_INITIATORS.has(String(latest.initiated_by))) return true;
-    const curDate = toDateStr(service.scheduled_date);
-    const curStart = service.window_start ? String(service.window_start).slice(0, 5) : null;
-    const logStart = latest.new_window ? String(latest.new_window).slice(0, 5) : null;
-    if (!curDate || toDateStr(latest.new_date) !== curDate) return true;
-    if (!curStart || logStart !== curStart) return true;
-    return false;
+    return !rescheduleRowMatchesSlot(latest, service);
   } catch {
     return true;
   }

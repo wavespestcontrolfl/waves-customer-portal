@@ -1124,11 +1124,7 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
       if (drops) drops.slot_taken = (drops.slot_taken || 0) + 1;
       continue;
     }
-    const effectiveCand = occ.coVisitSameHour
-      ? { ...cand, co_visit_same_hour: true, ...(occ.routeOrderIds ? { route_order_ids: occ.routeOrderIds } : {}) }
-      : (occ.sharedHourMove
-        ? { ...cand, shared_hour_move: true, ...(occ.routeOrderIds ? { route_order_ids: occ.routeOrderIds } : {}) }
-        : cand);
+    const effectiveCand = applyOccupancyCandidate(cand, occ);
     // A candidate certified only via mid-route insertion (cand.route_order_ids)
     // must still match the day's stops cleanly; if an unassigned stop or
     // between-read edit invalidated its order, drop it rather than keeping an
@@ -1141,6 +1137,13 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
     kept.push(scoreOnSharedModel(service, geo, effectiveCand, dayStopList, siblings, placement, homeFor(ctx, effectiveCand.technician_id), rampFor(ctx, effectiveCand.technician_id), unitAddons, unitFamilyTarget, locatedBlocks));
   }
   return kept;
+}
+
+function applyOccupancyCandidate(cand, occ) {
+  const order = occ.routeOrderIds ? { route_order_ids: occ.routeOrderIds } : {};
+  if (occ.coVisitSameHour) return { ...cand, co_visit_same_hour: true, ...order };
+  if (occ.sharedHourMove) return { ...cand, shared_hour_move: true, ...order };
+  return cand;
 }
 
 // The legacy pre-score cap. For a visit in conflict, same-day slots that sit
