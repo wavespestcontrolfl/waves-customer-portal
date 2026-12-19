@@ -124,12 +124,18 @@ postgres('Dynamic Sales Commission Ladder & Cancellation Ledger (PostgreSQL)', (
     expect(nullCase1.logged).toBe(true);
     expect(nullCase2.logged).toBe(true);
 
-    // End-to-end committed openCancellationCase hook resolves matched completed visit via scheduled_services + services join
+    // End-to-end committed openCancellationCase hook resolves matched completed visit <= effectiveOn (ignores later restart visits)
     const { openCancellationCase } = require('../services/cancellation-resolution');
+    const laterTechId = randomUUID();
+    await trx('technicians').insert({ id: laterTechId, name: 'Sample Later Tech', role: 'technician', employment_type: 'w2', employment_status: 'active', active: true });
     const [visitRow] = await trx('scheduled_services').insert({
       customer_id: custId, technician_id: techId, service_type: 'Quarterly Pest Control',
       scheduled_date: '2027-02-01', status: 'completed', completed_at: '2027-02-01T15:00:00Z',
     }).returning('id');
+    await trx('scheduled_services').insert({
+      customer_id: custId, technician_id: laterTechId, service_type: 'Quarterly Pest Control',
+      scheduled_date: '2027-02-25', status: 'completed', completed_at: '2027-02-25T15:00:00Z',
+    });
     const visitId = visitRow.id || visitRow;
     const opened = await openCancellationCase({
       customerId: custId,

@@ -384,28 +384,32 @@ function pickScopedCompletedVisit(visits, families) {
 /**
  * Dark-gated, savepoint-safe hook invoked when a committed cancellation case is persisted.
  * Performs zero DB reads or writes while GATE_DYNAMIC_SALES_LADDER is off, ignores open/failed
- * attempts, and matches completed visits against the cancelled service family.
+ * attempts, bounds completed visits to <= effective cancellation date, and uses persisted scope.
  */
 async function recordRouteCancelAuditForCase(dbh, insertedCase, { customerId, families = [] } = {}) {
   if (!dynamicLadderLive() || !insertedCase) return null;
   if (insertedCase.status !== 'committed' || insertedCase.resolution_outcome === 'accepted') return null;
+  const effectiveCustomerId = insertedCase.customer_id || customerId;
+  const effectiveFamilies = Array.isArray(insertedCase.scope) && insertedCase.scope.length ? insertedCase.scope : families;
+  const cancelledOn = effectiveCancelDateForCase(insertedCase);
   const { savepointScope } = require('../utils/savepoint-read');
   return savepointScope(dbh, async (k) => {
     const visits = await k('scheduled_services as ss')
       .leftJoin('services as svc', 'svc.id', 'ss.service_id')
-      .where({ 'ss.customer_id': customerId, 'ss.status': 'completed' })
+      .where({ 'ss.customer_id': effectiveCustomerId, 'ss.status': 'completed' })
+      .whereRaw("COALESCE((ss.completed_at AT TIME ZONE 'America/New_York')::date, ss.scheduled_date) <= ?::date", [cancelledOn])
       .orderByRaw("COALESCE((ss.completed_at AT TIME ZONE 'America/New_York')::date, ss.scheduled_date) DESC, ss.completed_at DESC NULLS LAST, ss.id DESC")
       .select('ss.id', 'ss.technician_id', 'ss.service_type', 'ss.service_category_snapshot', 'svc.service_key', 'svc.name as service_name');
-    const picked = pickScopedCompletedVisit(visits, families);
+    const picked = pickScopedCompletedVisit(visits, effectiveFamilies);
     return recordRouteCancelAudit({
-      customerId,
+      customerId: effectiveCustomerId,
       cancellationCaseId: insertedCase.id,
       resolutionOutcome: insertedCase.resolution_outcome,
       lastTechnicianId: picked?.visit?.technician_id || null,
       lastVisitId: picked?.visit?.id || null,
-      serviceFamily: picked?.family || (Array.isArray(families) && families[0]) || null,
+      serviceFamily: picked?.family || (Array.isArray(effectiveFamilies) && effectiveFamilies[0]) || null,
       reasonCode: insertedCase.reason_code || null,
-      cancelledOn: effectiveCancelDateForCase(insertedCase),
+      cancelledOn,
     }, k);
   }).catch(() => null);
 }
