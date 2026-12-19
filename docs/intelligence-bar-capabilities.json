@@ -37870,7 +37870,7 @@
       "module": "PricingHubPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/PricingHubPage.jsx",
-        "line": 35,
+        "line": 48,
         "handler": "PricingHubPage"
       },
       "operation": {
@@ -37879,7 +37879,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "uSVhJb94ip6IZq_Qlwe06Dft4GGj5QHJr5jm55jnHmI",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "NCqotSkdXre1CN0oiikqlCDKpMUTRpZxeG0UW8DdGE8",
+      "exception": {
+        "review": "Admin audit program, Pricing lane (owner 2026-12-19): one row of tabs; client/src/pages/admin/PricingHubPage.test.jsx covers every old link and the rendered tab.",
+        "reason": "Not an operator action and not a request: useRenderedTabBeacon reports the Pricing tab that rendered to the admin usage log, the same page-view beacon the other self-reporting hubs emit. No domain read or write, nothing for the Intelligence Bar to expose."
+      }
     },
     {
       "id": "de940d3647258c6f98c3ec8e",

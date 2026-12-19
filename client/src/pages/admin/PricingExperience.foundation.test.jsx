@@ -4,7 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import PricingLogicPage from "./PricingLogicPage";
+import PricingHubPage from "./PricingHubPage";
 
 vi.mock("../../lib/adminUsage", () => ({ trackAdminPageView: vi.fn() }));
 
@@ -22,9 +22,8 @@ function response(data, status = 200) {
 function fixtureFor(url, options = {}) {
   const path = String(url).replace(/^\/api/, "");
   if (path === "/admin/pricing-config/margin-check") return { waveguardTier: "gold", services: [{ service: "pest", annual: 1200, estimatedCost: 300, materialCostSource: "inventory_cost_per_unit", materialPerVisit: 2.5, afterDiscount: 1020, margin: 0.7 }] };
-  if (path.startsWith("/admin/pricing-config/pest-calibration?")) return { summary: { count: 1, avgDelta: 2, avgAbsDelta: 2, outlierCount: 0, byPoolCageSize: [], byLotBand: [], reviewQueue: [] }, sampleHealth: {}, records: [] };
   if (path === "/admin/pricing-config") return { configs: pricingConfig };
-  if (path === "/admin/pricing-config/audit-log?limit=30") return { logs: [] };
+  if (path === "/admin/rate-review/batches") return { enabled: false };
   if (path === "/admin/pricing-config/global_labor_rate" && options.method === "PUT") return { success: true };
   throw new Error(`Unexpected synthetic request: ${options.method || "GET"} ${path}`);
 }
@@ -32,7 +31,6 @@ function fixtureFor(url, options = {}) {
 beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: (key) => key === "waves_admin_token" ? "synthetic-token" : key === "waves_admin_user" ? JSON.stringify({ role: "admin" }) : null });
   vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => response(fixtureFor(url, options))));
-  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
 });
 
 afterEach(() => {
@@ -40,13 +38,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const renderPricing = (search) => render(<MemoryRouter initialEntries={[`/admin/pricing-logic${search}`]}><PricingHubPage /></MemoryRouter>);
+
 describe("Pricing admin new UI foundation", () => {
-  it("renders the full pricing logic workspace on shared primitives and preserves margin payloads", async () => {
-    const view = render(<MemoryRouter initialEntries={["/admin/pricing-logic?section=logic"]}><PricingLogicPage /></MemoryRouter>);
-    expect(await screen.findByText("Loaded labor rate")).toBeInTheDocument();
+  it("renders the margin calculator on shared primitives and preserves margin payloads", async () => {
+    const view = renderPricing("?section=margins");
+    expect(await screen.findByRole("table", { name: "Service margins" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Pricing", level: 1 })).toBeInTheDocument();
-    expect(screen.getByRole("table", { name: "Service margins" })).toBeInTheDocument();
-    expect(screen.getByText("Missing-services pricing spec")).toBeInTheDocument();
     expect(view.container.querySelector('[data-ui-density="comfortable"]')).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Lot SqFt"), { target: { value: "12500" } });
@@ -58,10 +56,9 @@ describe("Pricing admin new UI foundation", () => {
   });
 
   it("keeps nested pricing-config saves on the original config key", async () => {
-    render(<MemoryRouter initialEntries={["/admin/pricing-logic"]}><PricingLogicPage /></MemoryRouter>);
+    renderPricing("");
     fireEvent.click(await screen.findByText("Loaded labor rate"));
-    const editable = screen.getAllByTitle("Click to edit")[0];
-    fireEvent.click(editable);
+    fireEvent.click(screen.getAllByTitle("Click to edit")[0]);
     fireEvent.change(screen.getByRole("spinbutton", { name: "" }), { target: { value: "42" } });
     fireEvent.blur(screen.getByRole("spinbutton", { name: "" }));
     await waitFor(() => {
@@ -70,12 +67,10 @@ describe("Pricing admin new UI foundation", () => {
     });
   });
 
-  it("uses Job timing and Pricing examples labels while keeping calibration and specs query keys", async () => {
-    render(<MemoryRouter initialEntries={["/admin/pricing-logic?section=calibration"]}><PricingLogicPage /></MemoryRouter>);
+  it("opens Prices for an old Job timing link and no longer runs the job timing sync", async () => {
+    renderPricing("?section=calibration");
     expect(await screen.findByText("Loaded labor rate")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Job timing" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: "Pricing examples" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Calibration" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Services" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Prices" })).toHaveAttribute("aria-current", "page");
+    expect(fetch.mock.calls.filter(([url]) => String(url).includes("pest-calibration"))).toEqual([]);
   });
 });

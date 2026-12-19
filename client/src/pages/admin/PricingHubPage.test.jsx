@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,26 +10,15 @@ vi.mock("../../lib/adminAuth", () => ({
   getAdminUser: (...args) => mockGetAdminUser(...args),
 }));
 
-// The Logic area registers its section tabs with the hub header (second
-// tab row) the way the real page does, so the wiring is exercised here.
-const mockLogicSectionChange = vi.fn();
+vi.mock("../../components/admin/PricingLogicPanel", () => ({
+  default: () => <div>Prices workspace</div>,
+}));
+// The real calculator takes its sample property from the hub.
 vi.mock("./PricingLogicPage", () => ({
-  default: ({ embedded, onSecondaryNav }) => {
-    React.useEffect(() => {
-      if (!embedded || !onSecondaryNav) return undefined;
-      onSecondaryNav({
-        sections: [
-          { key: "margins", label: "Margins" },
-          { key: "brackets", label: "Brackets" },
-        ],
-        activeKey: "margins",
-        onChange: mockLogicSectionChange,
-        ariaLabel: "Pricing section",
-      });
-      return () => onSecondaryNav(null);
-    }, [embedded, onSecondaryNav]);
-    return <div>Logic workspace</div>;
-  },
+  MARGIN_SAMPLE: { lotSqFt: 10000 },
+  MarginCalculator: ({ sample, onSampleChange }) => (
+    <div>Margins workspace<input aria-label="Lot SqFt" value={sample.lotSqFt} onChange={(event) => onSampleChange({ ...sample, lotSqFt: Number(event.target.value) })} /></div>
+  ),
 }));
 vi.mock("./AdminPriceChangePage", () => ({
   default: () => <div>Price notices workspace</div>,
@@ -61,93 +50,107 @@ function renderHub(entry = "/admin/pricing-logic") {
   render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
-        <Route
-          path="/admin/pricing-logic"
-          element={(
-            <>
-              <PricingHubPage />
-              <LocationProbe />
-            </>
-          )}
-        />
+        <Route path="/admin/pricing-logic" element={<><PricingHubPage /><LocationProbe /></>} />
       </Routes>
     </MemoryRouter>,
   );
 }
 
-describe("PricingHubPage", () => {
-  it("defaults to the existing Logic and Margins workspace", () => {
+const WORKSPACES = { Prices: "Prices workspace", Margins: "Margins workspace", "Rate review": "Rate review workspace", Notices: "Price notices workspace" };
+
+// The tab is selected AND its content is the only content on the page.
+function expectOnly(tab) {
+  expect(screen.getByRole("button", { name: tab })).toHaveAttribute("aria-current", "page");
+  for (const [name, text] of Object.entries(WORKSPACES)) {
+    if (name === tab) expect(screen.getByText(text)).toBeInTheDocument();
+    else expect(screen.queryByText(text)).not.toBeInTheDocument();
+  }
+}
+
+describe("PricingHubPage tabs", () => {
+  it("shows one row of plain tabs and no second picker", () => {
+    mockRateReviewGate.mockReturnValue("on");
     renderHub();
 
-    expect(screen.getByText("Logic workspace")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Logic" }))
-      .toHaveAttribute("aria-current", "page");
+    expect(screen.getAllByRole("navigation")).toHaveLength(1);
+    const tabs = within(screen.getByRole("navigation", { name: "Pricing areas" })).getAllByRole("button");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Prices", "Margins", "Rate review", "Notices"]);
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expectOnly("Prices");
   });
 
-  it("falls back to Logic and Margins for unknown or removed areas", () => {
-    renderHub("/admin/pricing-logic?source=bookmark&area=strategy");
-
-    expect(screen.getByText("Logic workspace")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Logic" }))
-      .toHaveAttribute("aria-current", "page");
+  it.each([
+    ["a bell or menu link", "", "Prices"],
+    ["a removed area", "?source=bookmark&area=strategy", "Prices"],
+    ["the old Logic area", "?area=logic", "Prices"],
+    ["the old Rules section", "?section=logic", "Prices"],
+    ["the old Job timing section", "?section=calibration", "Prices"],
+    ["the old Pricing examples section", "?section=specs", "Prices"],
+    ["the old Margins section", "?section=margins", "Margins"],
+    ["the old Margins section with its area", "?area=logic&section=margins", "Margins"],
+    ["the estimate audit", "?service=rodent_bait&focus=margin", "Prices"],
+    ["the old price-change page", "?area=notices", "Notices"],
+    ["an area with a leftover section", "?area=notices&section=margins", "Notices"],
+  ])("lands %s on the right tab", (_name, search, tab) => {
+    renderHub(`/admin/pricing-logic${search}`);
+    expectOnly(tab);
   });
 
-  it("switches areas without dropping existing query context", () => {
+  it("warns above the prices when the estimate audit flagged a service, and only there", () => {
+    const warning = "Review margin rules for rodent bait. The estimate audit flagged this service below the pricing floor.";
+    renderHub("/admin/pricing-logic?service=rodent_bait&focus=margin");
+    expect(screen.getByText(warning)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Margins" }));
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+  });
+
+  it("switches tabs, keeps other query context and drops the old section key", () => {
     renderHub("/admin/pricing-logic?source=alert&section=margins");
 
-    fireEvent.click(screen.getByRole("button", { name: "Notices" }));
+    fireEvent.click(screen.getByRole("button", { name: "Prices" }));
+    expectOnly("Prices");
+    expect(screen.getByTestId("location-search")).toHaveTextContent("?source=alert&area=prices");
 
-    expect(screen.getByText("Price notices workspace")).toBeInTheDocument();
-    expect(screen.getByTestId("location-search")).toHaveTextContent(
-      "?source=alert&section=margins&area=notices",
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Notices" }));
+    expectOnly("Notices");
+    expect(screen.getByTestId("location-search")).toHaveTextContent("?source=alert&area=notices");
   });
 
-  it("shows the embedded area's sub-tabs on the hub header and drops them when the area changes", () => {
-    renderHub();
+  it("keeps the margin sample when a price is checked on another tab and back", () => {
+    renderHub("/admin/pricing-logic?area=margins");
+    fireEvent.change(screen.getByLabelText("Lot SqFt"), { target: { value: "12500" } });
 
-    // One header card: hub area tabs + the Logic area's section tabs.
-    expect(screen.getByRole("heading", { level: 1, name: "Pricing" })).toBeInTheDocument();
-    const sectionNav = screen.getByRole("navigation", { name: "Pricing section" });
-    expect(sectionNav).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Margins" })).toHaveAttribute("aria-current", "page");
-    fireEvent.click(screen.getByRole("button", { name: "Brackets" }));
-    expect(mockLogicSectionChange).toHaveBeenCalledWith("brackets");
+    fireEvent.click(screen.getByRole("button", { name: "Prices" }));
+    fireEvent.click(screen.getByRole("button", { name: "Margins" }));
 
-    // Notices has no sub-tabs — the second row must unmount with Logic.
-    fireEvent.click(screen.getByRole("button", { name: "Notices" }));
-    expect(screen.getByText("Price notices workspace")).toBeInTheDocument();
-    expect(screen.queryByRole("navigation", { name: "Pricing section" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1, name: "Pricing" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Lot SqFt")).toHaveValue("12500");
   });
 });
 
 describe("PricingHubPage — Rate review area (GATE_RATE_REVIEW)", () => {
-  it("does not exist while the gate is off: no tab, and the ops-email deep link falls back to Logic", () => {
+  it("does not exist while the gate is off: no tab, and the ops-email deep link falls back to Prices", () => {
     renderHub("/admin/pricing-logic?area=rate-review&batch=2027-01");
 
     expect(mockRateReviewGate).toHaveBeenCalledWith(true);
     expect(screen.queryByRole("button", { name: "Rate review" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Rate review workspace")).not.toBeInTheDocument();
-    expect(screen.getByText("Logic workspace")).toBeInTheDocument();
+    expect(screen.getByText("Prices workspace")).toBeInTheDocument();
   });
 
   it("appears once the probe says on, and the deep link keeps ?batch=", () => {
     mockRateReviewGate.mockReturnValue("on");
     renderHub("/admin/pricing-logic?area=rate-review&batch=2027-01");
 
-    expect(screen.getByRole("button", { name: "Rate review" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByText("Rate review workspace")).toBeInTheDocument();
-    expect(screen.queryByText("Logic workspace")).not.toBeInTheDocument();
+    expectOnly("Rate review");
     expect(screen.getByTestId("location-search")).toHaveTextContent("?area=rate-review&batch=2027-01");
   });
 
-  it("holds the deep link while the probe is pending instead of flashing Logic", () => {
+  it("holds the deep link while the probe is pending instead of flashing Prices", () => {
     mockRateReviewGate.mockReturnValue("pending");
     renderHub("/admin/pricing-logic?area=rate-review");
 
-    expect(screen.getByText("Loading pricing…")).toHaveAttribute("role", "status");
-    expect(screen.queryByText("Logic workspace")).not.toBeInTheDocument();
+    expect(screen.getByText("Loading pricing…").closest('[role="status"]')).toBeInTheDocument();
+    expect(screen.queryByText("Prices workspace")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Rate review" })).not.toBeInTheDocument();
   });
 
@@ -158,6 +161,6 @@ describe("PricingHubPage — Rate review area (GATE_RATE_REVIEW)", () => {
 
     expect(mockRateReviewGate).toHaveBeenCalledWith(false);
     expect(screen.queryByRole("button", { name: "Rate review" })).not.toBeInTheDocument();
-    expect(screen.getByText("Logic workspace")).toBeInTheDocument();
+    expect(screen.getByText("Prices workspace")).toBeInTheDocument();
   });
 });
