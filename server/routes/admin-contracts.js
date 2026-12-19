@@ -179,6 +179,16 @@ function stripSigningUrl(contract) {
   return rest;
 }
 
+function formatDeliveryFailureError(deliveries = []) {
+  const reasons = deliveries
+    .filter((item) => item && !item.ok)
+    .map((item) => {
+      const label = item.channel === 'sms' ? 'SMS' : 'Email';
+      return `${label}: ${item.error || 'Delivery failed'}`;
+    });
+  return reasons.join(' · ') || 'Could not send document.';
+}
+
 router.post('/:id/send', async (req, res, next) => {
   try {
     const channels = parseRequestedChannels(req.body?.channels);
@@ -193,11 +203,14 @@ router.post('/:id/send', async (req, res, next) => {
       action: 'send',
       disallowExpired: true,
     });
-    res.status(result.ok ? 200 : 422).json({
+    const deliveries = result.deliveries || [];
+    const payload = {
       ok: result.ok,
       contract: stripSigningUrl(result.contract),
-      deliveries: result.deliveries || [],
-    });
+      deliveries,
+    };
+    if (!result.ok) payload.error = formatDeliveryFailureError(deliveries);
+    res.status(result.ok ? 200 : 422).json(payload);
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message, code: err.code });
     next(err);

@@ -361,13 +361,17 @@ describe('POST /api/admin/contracts/:id/send guards', () => {
       signingUrl: null,
       contract: { id: 'contract-1', status: 'draft' },
       deliveries: [
+        { channel: 'email', ok: false, error: 'Recipient email is suppressed (unsubscribe).', code: 'EMAIL_SUPPRESSED' },
         { channel: 'sms', ok: false, error: 'No recipient phone', code: 'DOCUMENT_RECIPIENT_MISSING' },
       ],
     });
 
-    const failed = await apiReq('POST', '/api/admin/contracts/contract-1/send', { channels: ['sms'] });
+    const failed = await apiReq('POST', '/api/admin/contracts/contract-1/send', { channels: ['email', 'sms'] });
     expect(failed.status).toBe(422);
     expect(failed.body.ok).toBe(false);
+    expect(failed.body.error).toContain('Email: Recipient email is suppressed (unsubscribe).');
+    expect(failed.body.error).toContain('SMS: No recipient phone');
+    expect(failed.body.deliveries).toHaveLength(2);
   });
 
   test('forwards 409 DOCUMENT_REQUEST_EXPIRED when attempting to send an expired contract', async () => {

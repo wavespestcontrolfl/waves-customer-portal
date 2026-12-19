@@ -11,14 +11,17 @@ export const BUILDER_MASTER_AGREEMENT_KEY = "service_agreement.termite_builder_m
 export const BUILDER_LOT_ORDER_KEY = "service_agreement.termite_builder_lot_order";
 
 // Server fills these from customer, business, session staff, or business rules.
+const PROTECTED_PREFIXES = ["customer.", "business.", "estimate.", "warranty.", "project.", "conditions."];
+const UNSAFE_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
 const SERVER_OWNED_KEYS = new Set([
   "agreement.payment_terms",
   "agreement.consumer_notice_date",
   "issuer.date",
 ]);
 
-// Explicit editable field definitions. Unknown keys are never blindly converted
-// into arbitrary inputs that could expose protected internal template context.
+// Typed field definitions for all built-in templates. Safe custom template
+// variables outside protected server-owned prefixes fall back to typed text/date
+// inputs so no built-in or admin-created template is silently unsendable.
 const FIELD_REGISTRY = {
   "service.date": {
     key: "service.date",
@@ -34,6 +37,12 @@ const FIELD_REGISTRY = {
     required: true,
     showTodayChip: true,
   },
+  "agreement.end_date": {
+    key: "agreement.end_date",
+    label: "Agreement end date",
+    type: "date",
+    required: true,
+  },
   "inspection.date": {
     key: "inspection.date",
     label: "Inspection date",
@@ -47,6 +56,111 @@ const FIELD_REGISTRY = {
     type: "text",
     required: false,
     placeholder: "e.g. Quarterly Pest Control",
+  },
+  "bond.term": {
+    key: "bond.term",
+    label: "Bond term",
+    type: "text",
+    required: true,
+    placeholder: "e.g. 1 year",
+  },
+  "bond.start_date": {
+    key: "bond.start_date",
+    label: "Bond effective date",
+    type: "date",
+    required: true,
+    showTodayChip: true,
+  },
+  "treatment.type": {
+    key: "treatment.type",
+    label: "Treatment type",
+    type: "text",
+    required: true,
+    placeholder: "e.g. Subterranean Termite Baiting System",
+  },
+  "bond.price": {
+    key: "bond.price",
+    label: "Initial bond price",
+    type: "text",
+    required: true,
+    placeholder: "e.g. $995",
+  },
+  "bond.quarterly_price": {
+    key: "bond.quarterly_price",
+    label: "Quarterly station check price",
+    type: "text",
+    required: true,
+    placeholder: "e.g. $95",
+  },
+  "bond.renewal_price": {
+    key: "bond.renewal_price",
+    label: "Renewal price",
+    type: "text",
+    required: true,
+    placeholder: "e.g. $295",
+  },
+  "exclusion.completion_date": {
+    key: "exclusion.completion_date",
+    label: "Exclusion completion date",
+    type: "date",
+    required: true,
+    showTodayChip: true,
+  },
+  "guarantee.annual_price": {
+    key: "guarantee.annual_price",
+    label: "Annual guarantee price",
+    type: "text",
+    required: true,
+    placeholder: "e.g. $350",
+  },
+  "program.system": {
+    key: "program.system",
+    label: "Termite system",
+    type: "text",
+    required: true,
+    placeholder: "e.g. Trelona ATBS",
+  },
+  "program.setup_price": {
+    key: "program.setup_price",
+    label: "Setup price",
+    type: "text",
+    required: true,
+    placeholder: "e.g. $995",
+  },
+  "program.annual_price": {
+    key: "program.annual_price",
+    label: "Annual price",
+    type: "text",
+    required: true,
+    placeholder: "e.g. $350",
+  },
+  "program.install_price": {
+    key: "program.install_price",
+    label: "Install price",
+    type: "text",
+    required: true,
+    placeholder: "e.g. $995",
+  },
+  "program.per_application": {
+    key: "program.per_application",
+    label: "Per-application price",
+    type: "text",
+    required: true,
+    placeholder: "e.g. $95",
+  },
+  "program.rental_per_application": {
+    key: "program.rental_per_application",
+    label: "Station rental per check",
+    type: "text",
+    required: true,
+    placeholder: "e.g. $45",
+  },
+  "program.combined_per_application": {
+    key: "program.combined_per_application",
+    label: "Combined per-check price",
+    type: "text",
+    required: true,
+    placeholder: "e.g. $140",
   },
 };
 
@@ -67,6 +181,31 @@ const BUILDER_FIELD_REGISTRY = {
   "issuer.name": { key: "issuer.name", label: "Waves signer name", type: "text", required: true },
   "issuer.title": { key: "issuer.title", label: "Waves signer title", type: "text", required: true, placeholder: "Owner / Operator" },
 };
+
+function isSafeVariableKey(key) {
+  const parts = String(key || "").split(".");
+  return parts.length > 0 && parts.every((part) => part && !UNSAFE_SEGMENTS.has(part));
+}
+
+function isServerOwnedVariable(key, builder) {
+  if (PROTECTED_PREFIXES.some((prefix) => key.startsWith(prefix))) return true;
+  if (SERVER_OWNED_KEYS.has(key)) return true;
+  return !builder && key === "issuer.name";
+}
+
+function fallbackFieldForVariable(key) {
+  const words = String(key || "").split(/[._-]+/).filter(Boolean);
+  const rawLabel = words.join(" ");
+  const label = rawLabel ? rawLabel[0].toUpperCase() + rawLabel.slice(1) : key;
+  const isDate = /(?:^|[._])date$/.test(key);
+  return {
+    key,
+    label,
+    type: isDate ? "date" : "text",
+    required: true,
+    ...(isDate ? { showTodayChip: true } : {}),
+  };
+}
 
 export function extractTemplateVariables(text) {
   const found = new Set();
@@ -96,11 +235,9 @@ export function getSendFieldsForTemplate(templateKey, activeVersion) {
   const builder = isBuilderTemplate(templateKey);
   const fields = [];
   for (const key of rawVars) {
-    if (key.startsWith("customer.") || key.startsWith("business.") || key.startsWith("estimate.")) continue;
-    if (SERVER_OWNED_KEYS.has(key)) continue;
-    if (!builder && key === "issuer.name") continue;
-    const def = builder ? (BUILDER_FIELD_REGISTRY[key] || FIELD_REGISTRY[key]) : FIELD_REGISTRY[key];
-    if (def) fields.push(def);
+    if (!isSafeVariableKey(key) || isServerOwnedVariable(key, builder)) continue;
+    const def = (builder ? BUILDER_FIELD_REGISTRY[key] : null) || FIELD_REGISTRY[key] || fallbackFieldForVariable(key);
+    fields.push(def);
   }
   return fields;
 }
@@ -125,6 +262,7 @@ function isoToUsDate(iso) {
 export function buildSendValuesPayload(fields, fieldValues) {
   const payload = {};
   for (const field of fields) {
+    if (!isSafeVariableKey(field.key)) continue;
     const raw = String(fieldValues[field.key] || "").trim();
     if (!raw) continue;
     const value = field.type === "us_date" ? isoToUsDate(raw) : raw;

@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DocumentTemplatesPage from "./DocumentTemplatesPage";
+import { buildSendValuesPayload, getSendFieldsForTemplate } from "./contractSendFields";
 import { adminFetch } from "../../lib/adminFetch";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
@@ -242,5 +243,74 @@ describe("Contracts Templates search-only list & direct send flow", () => {
 
     expect(await screen.findByText(/The customer or document changed while sending/i)).toBeInTheDocument();
     expect(screen.queryByText("Sent by email.")).not.toBeInTheDocument();
+  });
+
+  it("shows actionable delivery failure error inline when all channels fail with 422", async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Bora-Care Treatment Agreement/ }));
+    await screen.findByLabelText("Treatment date");
+    fireEvent.click(screen.getByRole("button", { name: "Today" }));
+    await pickCustomer("Alpha", /Synthetic Alpha/);
+
+    nextSendResponse = {
+      ok: false,
+      status: 422,
+      json: async () => ({
+        ok: false,
+        error: "Email: Recipient email is suppressed (unsubscribe).",
+        deliveries: [{ channel: "email", ok: false, error: "Recipient email is suppressed (unsubscribe)." }],
+      }),
+    };
+
+    fireEvent.click(screen.getByRole("button", { name: "Send email" }));
+    expect(await screen.findByText(/Email: Recipient email is suppressed \(unsubscribe\)\./)).toBeInTheDocument();
+  });
+
+  it("exposes typed inputs for termite bond, rodent exclusion, and custom template fields while hiding protected server fields", () => {
+    const bondFields = getSendFieldsForTemplate("service_agreement.termite_bond", {
+      title: "Termite Bond",
+      body: "{{customer.name}} {{bond.term}} {{bond.start_date}} {{treatment.type}} {{bond.price}} {{bond.quarterly_price}} {{bond.renewal_price}}",
+    });
+    expect(bondFields.map((f) => f.key)).toEqual([
+      "bond.price",
+      "bond.quarterly_price",
+      "bond.renewal_price",
+      "bond.start_date",
+      "bond.term",
+      "treatment.type",
+    ]);
+    expect(bondFields.find((f) => f.key === "bond.start_date")?.type).toBe("date");
+    expect(buildSendValuesPayload(bondFields, {
+      "bond.term": "1 year",
+      "bond.start_date": "2026-12-20",
+      "treatment.type": "Baiting",
+      "bond.price": "$995",
+      "bond.quarterly_price": "$95",
+      "bond.renewal_price": "$295",
+    })).toEqual({
+      bond: {
+        term: "1 year",
+        start_date: "2026-12-20",
+        price: "$995",
+        quarterly_price: "$95",
+        renewal_price: "$295",
+      },
+      treatment: { type: "Baiting" },
+    });
+
+    const rodentFields = getSendFieldsForTemplate("service_agreement.rodent_exclusion_guarantee", {
+      title: "Rodent Exclusion Guarantee",
+      body: "{{customer.address}} {{exclusion.completion_date}} {{guarantee.annual_price}}",
+    });
+    expect(rodentFields.map((f) => f.key)).toEqual(["exclusion.completion_date", "guarantee.annual_price"]);
+    expect(rodentFields[0].type).toBe("date");
+
+    const customFields = getSendFieldsForTemplate("general.custom_notice", {
+      title: "Custom Notice",
+      body: "{{customer.name}} {{business.phone}} {{estimate.source}} {{agreement.payment_terms}} {{issuer.name}} {{issuer.date}} {{custom.due_date}} {{custom.zone}}",
+    });
+    expect(customFields.map((f) => ({ key: f.key, type: f.type }))).toEqual([
+      { key: "custom.due_date", type: "date" },
+      { key: "custom.zone", type: "text" },
+    ]);
   });
 });
