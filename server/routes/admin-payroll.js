@@ -230,7 +230,7 @@ router.put('/technicians/:id/week-minimum', timeOffOnly, requireFullAccess, asyn
 // money settings. No gate: a preview reads, and the numbers pay nothing until the pay line ships.
 router.get('/production-share/preview', requireFullAccess, async (req, res) => {
   try {
-    res.json(await productionShare.previewWeek(req.query.technicianId, req.query.weekStart));
+    res.json(await productionShare.previewWeek(req.query.technicianId, req.query.weekStart, undefined, { raiseAlerts: true }));
   } catch (err) { fail(res, 'preview the production share', err); }
 });
 

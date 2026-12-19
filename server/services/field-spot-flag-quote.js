@@ -14,6 +14,7 @@ const { isBahiaGrass, lawnV13NoBahiaProgram } = require('./lawn-program');
 const { resolveCustomerQualifyingEvidence, loadOwnedRecurringServiceKeys } = require('./waveguard-existing-services');
 const { normalizedEstimateStreet, normalizedStampedStreet } = require('./estimate-property-linkage');
 const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('./service-report/visit-property-scope');
+const { autoFillSoldBy } = require('./estimate-sold-by');
 
 const DEDUPE_DAYS = 14, OPEN_OR_ACCEPTED = ['draft', 'scheduled', 'sent', 'viewed', 'accepted'], TIERS = { bronze: 'Bronze', silver: 'Silver', gold: 'Gold', platinum: 'Platinum' };
 const DIM_FIELDS = ['homeSqFt', 'footprintSqFt', 'lotSqFt', 'lawnSqFt', 'bedArea', 'stories', 'features', 'propertyType'];
@@ -146,15 +147,15 @@ function buildSpotFlagStamp(lead, spec, spotFlag, actorName, completed) {
     note: spotFlag.note || null, spottedBy: actorName, officeReviewRequired: true,
   };
 }
-function buildDraftEstimateData({ lead, spec, spotFlag, actorName, completed, engineInput, engineResult, priorQualifying, membershipSnapshot }) {
+function buildDraftEstimateData({ lead, spec, spotFlag, spottedBy, completed, engineInput, engineResult, priorQualifying, membershipSnapshot }) {
   const notePart = spotFlag.note ? `: ${spotFlag.note}` : '';
-  const reviewNotes = spotFlag.note ? `Spotted on site by ${actorName}: ${spotFlag.note}` : `Spotted on site by ${actorName} during visit closeout.`;
+  const reviewNotes = spotFlag.note ? `Spotted on site by ${spottedBy}: ${spotFlag.note}` : `Spotted on site by ${spottedBy} during visit closeout.`;
   return JSON.stringify({
     engineInputs: stampPestCurveVersion(engineInput, engineResult), engineResult, lead_id: lead.id,
     ...(membershipSnapshot ? { membershipSnapshot } : {}),
     ...(priorQualifying.length ? { priorQualifyingServices: priorQualifying } : {}),
-    fieldSpotFlag: buildSpotFlagStamp(lead, spec, spotFlag, actorName, completed),
-    estimatorEngine: { version: 1, origin: 'field_spot_flag', lane: 'yellow', laneReasons: [`Field spot & flag by ${actorName} (${spec.label})${notePart} — office review required before sending`], reviewNotes },
+    fieldSpotFlag: buildSpotFlagStamp(lead, spec, spotFlag, spottedBy, completed),
+    estimatorEngine: { version: 1, origin: 'field_spot_flag', lane: 'yellow', laneReasons: [`Field spot & flag by ${spottedBy} (${spec.label})${notePart} — office review required before sending`], reviewNotes },
   });
 }
 function buildDraftRow(args) {
@@ -183,19 +184,28 @@ async function loadDraftMembershipSnapshot(trx, ctx, engineResult) {
 }
 const resolveActorName = (actor) => String(actor?.technician?.name || '').trim() || (actor?.technicianId ? `Technician ${actor.technicianId}` : 'Field technician');
 const insertedId = (row) => (typeof row === 'object' ? row?.id : row);
+// Always prefer the original flagging technician and name recorded in the flag activity over a retrying actor.
+const resolveTechId = (ctx) => ctx.spotFlag?.technicianId || ctx.actor?.technicianId || null;
+const resolveSpottedBy = (ctx) => String(ctx.spotFlag?.spottedBy || '').trim() || resolveActorName(ctx.actor);
+const resolveAutoFillSoldBy = (ctx) => ctx.deps?.autoFillSoldBy || autoFillSoldBy;
+const targetLinePriceable = (engineResult, spec, totals) => {
+  const target = (engineResult?.lineItems || []).find((l) => l?.service === spec.lineName || l?.service === spec.commLine);
+  return Boolean(target && !target.quoteRequired && firstPos(totals.annual, totals.monthly, totals.oneTime));
+};
 async function insertSpotFlagDraft(trx, ctx, engine) {
   const engineInput = buildEngineInput({ serviceKey: ctx.spotFlag.serviceKey, dims: await resolveDims(trx, ctx), address: ctx.address, priorQualifying: ctx.priorQualifying });
   if (!engineInput) return { draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' };
   const engineResult = engine.generateEstimate(engineInput), totals = deriveTotals(engineResult);
-  const target = (engineResult?.lineItems || []).find((l) => l?.service === ctx.spec.lineName || l?.service === ctx.spec.commLine);
-  if (!target || target.quoteRequired || !firstPos(totals.annual, totals.monthly, totals.oneTime)) return { draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'unpriceable_line' };
+  if (!targetLinePriceable(engineResult, ctx.spec, totals)) return { draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'unpriceable_line' };
   const membershipSnapshot = await loadDraftMembershipSnapshot(trx, ctx, engineResult);
   if (ctx.priorQualifying.length && !membershipSnapshot?.isExistingCustomer) return { draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'membership_context_unavailable' };
-  const actorName = resolveActorName(ctx.actor);
-  const [inserted] = await trx('estimates').insert(buildDraftRow({ ...ctx, engineInput, engineResult, totals, membershipSnapshot, actorName, techId: ctx.actor?.technicianId || null })).returning(['id']);
+  const actorName = resolveActorName(ctx.actor), spottedBy = resolveSpottedBy(ctx), techId = resolveTechId(ctx);
+  const draftRow = buildDraftRow({ ...ctx, engineInput, engineResult, totals, membershipSnapshot, actorName, spottedBy, techId });
+  const [inserted] = await trx('estimates').insert(draftRow).returning(['id']);
   const estimateId = insertedId(inserted);
   if (!estimateId) return { draftQuoteStatus: 'error', draftCreated: false };
   if (!(await trx('leads').where({ id: ctx.lead.id }).whereNull('estimate_id').update({ estimate_id: estimateId }))) throw new Error('lead_link_conflict');
+  await resolveAutoFillSoldBy(ctx)(trx, { id: estimateId, customer_id: draftRow.customer_id, address: draftRow.address, accepted_at: null, sold_by_source: null });
   return { draftQuoteStatus: 'draft_created', draftCreated: true, estimateId, actorName };
 }
 async function prepareSpotFlagDraftQuote(knex, spotFlag, { completed = {}, actor = {}, deps = {} } = {}) {
