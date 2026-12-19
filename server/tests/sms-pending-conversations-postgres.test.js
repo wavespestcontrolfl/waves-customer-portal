@@ -671,24 +671,37 @@ postgres('pending SMS conversation query (PostgreSQL)', () => {
     await mockTrx.raw('ANALYZE messages; ANALYZE conversations; ANALYZE sms_log');
     mockRawCalls.length = 0;
     await countPendingSmsConversations();
-    const [sql, bindings] = mockRawCalls.find(([statement]) => statement.includes('WITH canonical_sms AS'));
-    const explained = await mockTrx.raw(`EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`, bindings);
+    const [sql, bindings] = mockRawCalls.find(([statement]) => statement.includes('WITH canonical_inbound_raw AS'));
+    const explained = await mockTrx.raw(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${sql}`, bindings);
     const nodes = [];
     const collect = node => { nodes.push(node); (node.Plans || []).forEach(collect); };
     collect(explained.rows[0]['QUERY PLAN'][0].Plan);
     const scans = nodes.filter(node => node['CTE Name'] === 'outbound_events' && node.Alias === 'prev');
     expect(scans).toHaveLength(1);
     expect(scans[0]['Actual Loops']).toBe(1);
-    expect(nodes.some(node => node['Index Name'] === 'sms_log_twilio_sid_idx'
-      && node['Actual Loops'] >= messages.length)).toBe(true);
+    expect(nodes.reduce((sum, node) => sum + (node['Temp Written Blocks'] || 0), 0)).toBe(0);
     expect(nodes.filter(node => node['Node Type'] === 'Seq Scan' && node['Relation Name'] === 'sms_log')
       .every(node => node['Actual Loops'] <= 1)).toBe(true);
-    // Replies hash-join to the inbound set; a rescan of every event per
-    // inbound text is the compare-every-pair plan.
-    expect(nodes.filter(node => node['CTE Name'] === 'projected_events')
+    // Outbound events hash/merge-join to latest inbound once; no per-message rescan of raw events.
+    expect(nodes.filter(node => ['canonical_inbound_linked', 'canonical_outbound_linked', 'prior_context'].includes(node['CTE Name']))
       .every(node => node['Actual Loops'] <= 1)).toBe(true);
-    // Customer names come from one pass over customers, not one per pending text.
+    // Badge count skips customer phone lookup completely when includeCustomer is false.
+    expect(nodes.filter(node => node['CTE Name'] === 'unique_customer_peer')).toHaveLength(0);
     expect(nodes.filter(node => node['Node Type'] === 'Seq Scan' && node['Relation Name'] === 'customers')
       .every(node => node['Actual Loops'] <= 1)).toBe(true);
+  });
+
+  test('phoneIdentitySql fast path matches JS phoneIdentityKey on every phone format', async () => {
+    const { phoneIdentitySql } = require('../services/sms-response-policy');
+    const { phoneIdentityKey } = require('../utils/phone');
+    const samples = [
+      null, '', '   ', '+19415551234', '9415551234', '19415551234',
+      '(941) 555-1234', ' +19415551234', '+442079460958', '+1234567890',
+      '+1941555123x', '941-555-1234', '+1 (941) 555-1234', '5551234', '+941555123',
+    ];
+    for (const input of samples) {
+      const { rows } = await mockTrx.raw(`SELECT ${phoneIdentitySql('CAST(:input AS text)')} AS key`, { input });
+      expect(rows[0].key).toBe(phoneIdentityKey(input) || '');
+    }
   });
 });

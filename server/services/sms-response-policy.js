@@ -25,10 +25,14 @@ const NON_ACTIONABLE_INBOUND_TYPES = Object.freeze([
 ]);
 
 function phoneIdentitySql(column) {
-  const digits = `REGEXP_REPLACE(COALESCE(${column}, ''), '[^0-9]', '', 'g')`;
-  return `(CASE WHEN ${digits} = '' THEN ''
+  const expr = `(${column})`;
+  const digits = `REGEXP_REPLACE(COALESCE(${expr}, ''), '[^0-9]', '', 'g')`;
+  return `(CASE WHEN LENGTH(${expr}) = 12 AND LEFT(${expr}, 2) = '+1' AND TRANSLATE(SUBSTRING(${expr}, 3), '0123456789', '') = '' THEN SUBSTRING(${expr}, 3)
+    WHEN LENGTH(${expr}) = 10 AND TRANSLATE(${expr}, '0123456789', '') = '' THEN ${expr}
+    WHEN LENGTH(${expr}) = 11 AND LEFT(${expr}, 1) = '1' AND TRANSLATE(${expr}, '0123456789', '') = '' THEN SUBSTRING(${expr}, 2)
+    WHEN ${digits} = '' THEN ''
     WHEN ${digits} ~ '^1[0-9]{10}$' THEN RIGHT(${digits}, 10)
-    WHEN ${digits} ~ '^[0-9]{10}$' AND COALESCE(${column}, '') NOT LIKE '+%' THEN ${digits}
+    WHEN ${digits} ~ '^[0-9]{10}$' AND COALESCE(${expr}, '') NOT LIKE '+%' THEN ${digits}
     ELSE '+' || ${digits} END)`;
 }
 
@@ -49,32 +53,48 @@ function canonicalSmsFallbackAddressSql({ messageAlias, conversationAlias, custo
   };
 }
 
+// Shared match predicate linking a historical null-SID canonical message to its
+// legacy sms_log row (used by both lateral and set-based readers).
+function canonicalSmsNullSidMatchSql({
+  messageAlias,
+  conversationAlias = null,
+  bodySql = `${messageAlias}.body`,
+  customerIdSql = `${conversationAlias}.customer_id`,
+  threadContactPhoneSql = `${conversationAlias}.contact_phone`,
+  threadEndpointSql = `${conversationAlias}.our_endpoint_id`,
+  metaEndpointSql = `${messageAlias}.metadata->>'sms_our_endpoint_id'`,
+}) {
+  assertSqlAliases([messageAlias, ...(conversationAlias ? [conversationAlias] : [])]);
+  const legacyEndpoint = phoneIdentitySql("CASE WHEN sl.direction = 'inbound' THEN sl.to_phone ELSE sl.from_phone END");
+  const legacyPeer = phoneIdentitySql("CASE WHEN sl.direction = 'inbound' THEN sl.from_phone ELSE sl.to_phone END");
+  const canonicalEndpoint = phoneIdentitySql(`COALESCE(NULLIF(${metaEndpointSql}, ''), ${threadEndpointSql})`);
+  const canonicalThreadPeer = phoneIdentitySql(threadContactPhoneSql);
+  return `${messageAlias}.twilio_sid IS NULL AND sl.twilio_sid IS NULL
+      AND sl.direction = ${messageAlias}.direction
+      AND sl.created_at = ${messageAlias}.created_at
+      AND NULLIF(sl.message_body, '') IS NOT DISTINCT FROM ${bodySql}
+      AND sl.customer_id IS NOT DISTINCT FROM ${customerIdSql}
+      AND ${legacyEndpoint} = ${canonicalEndpoint}
+      AND (${customerIdSql} IS NOT NULL
+        OR ${legacyPeer} = ${canonicalThreadPeer})`;
+}
+
 // Resolve the exact legacy event linked to one canonical message. Provider
 // SIDs are authoritative. Historical null-SID backfills are linked only when
 // their event fields identify one unique legacy row.
-function canonicalSmsLegacyLinkSql({ messageAlias, conversationAlias }) {
+function canonicalSmsLegacyLinkSql({ messageAlias, conversationAlias, columns = 'sl.*' }) {
   assertSqlAliases([messageAlias, conversationAlias]);
-  const legacyEndpoint = phoneIdentitySql("CASE WHEN sl.direction = 'inbound' THEN sl.to_phone ELSE sl.from_phone END");
-  const legacyPeer = phoneIdentitySql("CASE WHEN sl.direction = 'inbound' THEN sl.from_phone ELSE sl.to_phone END");
-  const canonicalEndpoint = phoneIdentitySql(`COALESCE(NULLIF(${messageAlias}.metadata->>'sms_our_endpoint_id', ''), ${conversationAlias}.our_endpoint_id)`);
-  const canonicalThreadPeer = phoneIdentitySql(`${conversationAlias}.contact_phone`);
+  const nullSidMatch = canonicalSmsNullSidMatchSql({ messageAlias, conversationAlias });
   return `SELECT candidates.* FROM (
-    SELECT sl.*, 1::bigint AS match_count
+    SELECT ${columns}, 1::bigint AS match_count
     FROM sms_log sl
     WHERE ${messageAlias}.twilio_sid IS NOT NULL
       AND sl.twilio_sid = ${messageAlias}.twilio_sid
       AND sl.direction = ${messageAlias}.direction
     UNION ALL
-    SELECT sl.*, count(*) OVER () AS match_count
+    SELECT ${columns}, count(*) OVER () AS match_count
     FROM sms_log sl
-    WHERE ${messageAlias}.twilio_sid IS NULL AND sl.twilio_sid IS NULL
-      AND sl.direction = ${messageAlias}.direction
-      AND sl.created_at = ${messageAlias}.created_at
-      AND NULLIF(sl.message_body, '') IS NOT DISTINCT FROM ${messageAlias}.body
-      AND sl.customer_id IS NOT DISTINCT FROM ${conversationAlias}.customer_id
-      AND ${legacyEndpoint} = ${canonicalEndpoint}
-      AND (${conversationAlias}.customer_id IS NOT NULL
-        OR ${legacyPeer} = ${canonicalThreadPeer})
+    WHERE ${nullSidMatch}
   ) candidates
   WHERE ${messageAlias}.twilio_sid IS NOT NULL OR candidates.match_count = 1
   ORDER BY candidates.created_at DESC, candidates.id DESC
@@ -301,6 +321,7 @@ module.exports = {
   NON_ACTIONABLE_INBOUND_TYPES,
   phoneIdentitySql,
   canonicalSmsFallbackAddressSql,
+  canonicalSmsNullSidMatchSql,
   canonicalSmsLegacyLinkSql,
   canonicalSmsAddressProjectionSql,
   draftIdSql,
