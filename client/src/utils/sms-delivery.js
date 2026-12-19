@@ -22,6 +22,9 @@ const STAFF_ACTION_CONFIRMATION_SMS_TYPES = new Set([
   "service_cancellation_end_of_term_confirmation",
   "estimate_sent",
   "estimate_updated",
+  "estimate_sent_move",
+  "estimate_sent_yard_finding",
+  "estimate_sent_yard_finding_photo",
 ]);
 const STAFF_ACTION_CONFIRMATION_WINDOW_MS = 72 * 60 * 60 * 1000;
 

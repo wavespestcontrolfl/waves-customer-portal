@@ -26,6 +26,9 @@ const STAFF_ACTION_CONFIRMATION_SMS_TYPES = Object.freeze([
   'service_cancellation_end_of_term_confirmation',
   'estimate_sent',
   'estimate_updated',
+  'estimate_sent_move',
+  'estimate_sent_yard_finding',
+  'estimate_sent_yard_finding_photo',
 ]);
 
 const NON_ACTIONABLE_INBOUND_TYPES = Object.freeze([
