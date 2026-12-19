@@ -1,0 +1,130 @@
+'use strict';
+
+const express = require('express');
+const {
+  isAssessmentService,
+  normalizeAreaTown,
+  countTechCapacityStops,
+  buildAreaCapacityReport,
+  computeWeeklyPromiseLedger,
+} = require('../services/call-capacity-promise-ledger');
+
+describe('Phase 2b: Matt Area-Capacity View & Weekly 15-Minute Promise Ledger', () => {
+  test('excludes South Hillsborough, Punta Gorda, and DeSoto towns/ZIPs while normalizing served SWFL towns', () => {
+    expect(normalizeAreaTown('bradenton', '34210')).toBe('Bradenton');
+    expect(normalizeAreaTown('', '34202')).toBe('Bradenton');
+    expect(normalizeAreaTown('Lakewood Ranch', '34211')).toBe('Lakewood Ranch');
+    expect(normalizeAreaTown('Ruskin', '33570')).toBeNull();
+    expect(normalizeAreaTown('Riverview', '33578')).toBeNull();
+    expect(normalizeAreaTown('Punta Gorda', '33950')).toBeNull();
+    expect(normalizeAreaTown('Arcadia', '34266')).toBeNull();
+    expect(normalizeAreaTown('', '33570')).toBeNull();
+  });
+
+  test('computes ramp-aware technician stop capacity and prioritizes paid unbooked leads over free assessments', () => {
+    const dates = ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27'];
+    const techs = [
+      { id: 't-1', name: 'Tech One', work_days: [1, 2, 3, 4, 5, 6], shift_start: '08:00', shift_end: '16:00', ramp_extra_minutes: 0 },
+      { id: 't-2', name: 'Tech Two', work_days: [1, 2, 3, 4, 5, 6], shift_start: '08:00', shift_end: '16:00', ramp_extra_minutes: 20 },
+    ];
+    expect(countTechCapacityStops(techs[0], dates).plannedStops).toBe(48);
+    expect(countTechCapacityStops(techs[1], dates).plannedStops).toBe(36);
+
+    expect(isAssessmentService('Waves Assessment')).toBe(true);
+    expect(isAssessmentService('Quarterly Pest Control')).toBe(false);
+
+    const report = buildAreaCapacityReport({
+      techs,
+      dates,
+      visits: [
+        { id: 'v-1', technician_id: 't-1', service_type: 'Quarterly Pest Control', service_address_city: 'Bradenton', service_address_zip: '34210' },
+        { id: 'v-2', technician_id: 't-2', service_type: 'Waves Assessment', service_address_city: 'Sarasota', service_address_zip: '34232' },
+      ],
+      openLeads: [
+        { id: 'l-1', city: 'Sarasota', zip: '34232', service_interest: 'Waves Assessment' },
+        { id: 'l-2', city: 'Bradenton', zip: '34210', service_interest: 'Monthly Lawn Care' },
+        { id: 'l-3', city: 'Bradenton', zip: '34210', service_interest: 'Quarterly Pest Control' },
+        { id: 'l-4', city: 'Ruskin', zip: '33570', service_interest: 'Quarterly Pest Control' }, // excluded South Hillsborough
+      ],
+    });
+
+    expect(report.totalPlannedStops).toBe(84);
+    expect(report.totalPaidStops).toBe(1);
+    expect(report.totalAssessmentStops).toBe(1);
+    expect(report.totalOpenStops).toBe(82);
+    expect(report.areas.map((a) => a.town)).toEqual(['Bradenton', 'Sarasota']);
+    expect(report.areas[0]).toMatchObject({ town: 'Bradenton', paidLeads: 2, assessmentLeads: 0, priority: 'fill_paid_first' });
+    expect(report.areas[1]).toMatchObject({ town: 'Sarasota', paidLeads: 0, assessmentLeads: 1, priority: 'open_for_assessments' });
+  });
+
+  test('computes weekly 15-minute promise ledger across bookings, sent quotes, and delivered offer SMS with null pct when empty', () => {
+    const empty = computeWeeklyPromiseLedger({ calls: [], fromDate: '2026-12-12', toDate: '2026-12-19' });
+    expect(empty.promisePct).toBeNull();
+    expect(empty.medianMinutes).toBeNull();
+
+    const ledger = computeWeeklyPromiseLedger({
+      fromDate: '2026-12-12',
+      toDate: '2026-12-19',
+      calls: [
+        { id: 'c-1', customer_id: 'cu-1', phone_key: '9415550101', started_at: '2026-12-18T14:00:00Z' },
+        { id: 'c-2', customer_id: 'cu-2', phone_key: '9415550102', started_at: '2026-12-18T15:00:00Z' },
+        { id: 'c-3', customer_id: null, phone_key: '9415550103', started_at: '2026-12-18T16:00:00Z' },
+        { id: 'c-4', customer_id: null, phone_key: '9415550104', started_at: '2026-12-18T17:00:00Z' },
+      ],
+      visits: [
+        { source_call_log_id: 'c-1', customer_id: 'cu-1', created_at: '2026-12-18T14:03:00Z' }, // 3m booked
+      ],
+      estimates: [
+        { customer_id: 'cu-2', phone_key: '9415550102', sent_at: '2026-12-18T15:08:00Z' }, // 8m quote
+      ],
+      outboundSms: [
+        { phone_key: '9415550103', created_at: '2026-12-18T16:12:00Z' }, // 12m offer SMS
+        { phone_key: '9415550104', created_at: '2026-12-18T17:30:00Z' }, // 30m -> missed >15m
+      ],
+    });
+    expect(ledger).toMatchObject({
+      totalQualifiedLeads: 4,
+      promisedWithin15m: 3,
+      promisePct: 75,
+      bookedWithin15m: 1,
+      quoteSentWithin15m: 1,
+      offerSmsWithin15m: 1,
+      missedPromise: 1,
+      medianMinutes: 8,
+    });
+  });
+
+  test('admin route enforces requireAdmin (403 for technician) and validates days parameter', async () => {
+    jest.resetModules();
+    let role = 'technician';
+    jest.doMock('../middleware/admin-auth', () => ({
+      adminAuthenticate: (req, _res, next) => { req.admin = { id: 'u-1', role }; next(); },
+      requireAdmin: (req, res, next) => (req.admin?.role === 'admin' ? next() : res.status(403).json({ error: 'Admin only' })),
+    }));
+    jest.doMock('../services/call-capacity-promise-ledger', () => ({
+      loadCallCapacityPromiseLedger: jest.fn(async ({ days }) => ({ days, areaCapacity: { areas: [] }, promiseLedger: { totalQualifiedLeads: 0 } })),
+    }));
+
+    const router = require('../routes/admin-call-capacity-ledger');
+    const app = express();
+    app.use('/api/admin/call-capacity-ledger', router);
+    const server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const techRes = await fetch(`${base}/api/admin/call-capacity-ledger?days=7`);
+      expect(techRes.status).toBe(403);
+
+      role = 'admin';
+      const badRes = await fetch(`${base}/api/admin/call-capacity-ledger?days=99`);
+      expect(badRes.status).toBe(400);
+
+      const okRes = await fetch(`${base}/api/admin/call-capacity-ledger?days=14`);
+      expect(okRes.status).toBe(200);
+      expect((await okRes.json()).days).toBe(14);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
