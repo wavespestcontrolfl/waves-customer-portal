@@ -105,6 +105,13 @@ describe("MorePage — the compact phone Menu", () => {
     expect(groups.queryByRole("link", { name: "Recruiting" })).toBeNull();
   });
 
+  it("does not highlight pinned Settings while Menu is current", () => {
+    localStorage.setItem("waves_admin_navigation:fixture", JSON.stringify({ version: 2, pins: ["settings"] }));
+    renderMore();
+    const pins = within(screen.getByRole("group", { name: "Pinned pages" }));
+    expect(pins.getByRole("link", { name: "Settings" })).not.toHaveAttribute("aria-current");
+  });
+
   it("renders saved pins in order inside Pinned pages without a Quick access section or changing stored pins", () => {
     const pins = ["assessments", "invoices", "recruiting"];
     localStorage.setItem("waves_admin_navigation:fixture", JSON.stringify({ version: 2, pins }));
@@ -133,6 +140,7 @@ describe("MorePage — the compact phone Menu", () => {
     expect(screen.getByRole('button', { name: 'Field Ops', exact: true })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Team', exact: true })).toBeVisible();
     expect(screen.getByRole('link', { name: 'Settings', exact: true })).toHaveAttribute('href', '/admin/settings');
+    expect(screen.getByRole('link', { name: 'Settings', exact: true })).not.toHaveAttribute('aria-current');
   });
 
   it("shows the signed-in account, since a phone has no side menu", () => {
@@ -233,6 +241,9 @@ describe("MorePage — the compact phone Menu", () => {
       expect(screen.queryByText("Staff, recruiting")).toBeNull();
       expect(screen.getByRole("link", { name: "Quotes", exact: true })).toHaveAttribute("href", "/admin/pipeline");
       expect(screen.queryByRole("link", { name: "Today", exact: true })).not.toBeInTheDocument();
+      for (const link of within(screen.getByRole("region", { name: "System" })).getAllByRole("link")) {
+        expect(link).not.toHaveAttribute("aria-current");
+      }
       fireEvent.click(screen.getByRole("switch", { name: "Field view" }));
       expect(JSON.parse(localStorage.getItem("waves_admin_navigation:fixture")).fieldView).toBe(false);
     });
