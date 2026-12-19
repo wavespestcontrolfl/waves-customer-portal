@@ -282,25 +282,31 @@ function nextMissingQuestion(checklist) {
   return missing ? missing.label : null;
 }
 
+function bookingSummaryAddress(brief, ctx) {
+  if (brief.address) return { label: "Saved home:", value: brief.address };
+  if (ctx.address) return { label: "Caller-stated address (confirm):", value: ctx.address };
+  return null;
+}
+
 function LiveCallBookingSummary({ call }) {
   const copilot = Object(call && call.copilot);
   const brief = Object(copilot.brief);
   const ctx = Object(copilot.action_context);
-  const address = brief.address || ctx.address || null;
+  const addr = bookingSummaryAddress(brief, ctx);
   const openEstimates = Array.isArray(brief.open_estimates) ? brief.open_estimates : [];
   const primaryEst = openEstimates[0] || null;
   const nextAsk = nextMissingQuestion(copilot.checklist);
   const isCommercial = ctx.is_commercial === true;
-  if (!address && !primaryEst && !nextAsk && !isCommercial) return null;
+  if (!addr && !primaryEst && !nextAsk && !isCommercial) return null;
   return (
     <div
       className="mt-3 rounded-md border border-zinc-200 bg-zinc-50 p-3 space-y-1.5 text-14 text-zinc-900"
       data-testid="live-call-booking-card"
     >
-      {address && (
+      {addr && (
         <div className="break-words">
-          <span className="text-zinc-600 mr-1.5">Saved home:</span>
-          <span className="font-medium">{address}</span>
+          <span className="text-zinc-600 mr-1.5">{addr.label}</span>
+          <span className="font-medium">{addr.value}</span>
         </div>
       )}
       {primaryEst && (

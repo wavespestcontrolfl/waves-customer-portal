@@ -6,9 +6,9 @@
  * Classifies every call into one of four actionable outcomes (plus `no_action`)
  * without creating a second booking writer or issuing any customer comms:
  *   - `book_now`         : confirmed slot + routingResult.allowed -> canonical auto-booker owns it.
- *   - `hold_and_clarify` : confirmed on-the-hour slot blocked ONLY on a missing/unverified residential
+ *   - `hold_and_clarify` : confirmed on-the-hour slot blocked ONLY on missing/unverified residential
  *                          address with textable caller -> 1-fact address clarify (Phase 2) + 3m rescue.
- *   - `wide_net_offer`   : terminal missed inbound call / lead voicemail, unbooked scheduling request,
+ *   - `wide_net_offer`   : eligible missed inbound call / lead voicemail, unbooked scheduling request,
  *                          or quote ask (with no SMS refusal/suppression) -> Phase 2 gated SMS offer.
  *   - `rescue_staff`     : commercial commitment, third-party open draft, off-hour or staff-blocked
  *                          confirmed call, or SMS-suppressed address hold -> 3m/10m office rescue.
@@ -16,6 +16,7 @@
  */
 
 const { confirmedStartOnTheHour } = require('./call-triage-flags');
+const { missedCallShapeEligible } = require('./missed-call-bell');
 
 const POLICY_VERSION = 'cbp-1.0';
 
@@ -55,6 +56,8 @@ const HARD_NO_ACTION_FLAGS = new Set([
 const SMS_SUPPRESSION_FLAGS = new Set([
   'caller_id_disclaimed',
   'ani_cannot_text',
+  'callback_number_needed',
+  'text_number_differs',
 ]);
 
 const COMMERCIAL_FLAGS = new Set([
@@ -62,10 +65,23 @@ const COMMERCIAL_FLAGS = new Set([
   'hoa_common_area_requires_approval',
 ]);
 
+const NON_LEAD_VOICEMAIL_NATURES = new Set([
+  'billing_or_payment',
+  'billing_or_account',
+  'vendor_or_partner',
+  'spam_solicitation',
+  'robocall',
+  'wrong_number',
+  'job_applicant',
+  'cancellation_request',
+]);
+
 const REQUESTED_STATUSES = new Set(['requested', 'offered', 'ambiguous']);
 const NON_OFFER_INTENTS = new Set(['', 'none', 'billing_or_account', 'complaint_or_callback', 'cancellation_request', 'spam']);
-const OUTBOUND_DIRECTIONS = new Set(['outbound', 'outbound-api', 'outbound-dial']);
-const TERMINAL_MISSED_STATUSES = new Set(['no-answer', 'busy', 'failed', 'canceled']);
+const LEAD_VOICEMAIL_INTENTS = new Set([
+  'active_infestation_treatment', 'preventative_one_time', 'recurring_membership_inquiry',
+  'inspection_only', 'quote_only',
+]);
 const STANDALONE_REASON_WRAPPERS = new Set(['', 'triage_flags', 'ok', 'auto_routable']);
 
 function result(tier, reasonCode, nextAction, extra = {}) {
@@ -80,17 +96,19 @@ function result(tier, reasonCode, nextAction, extra = {}) {
   };
 }
 
+// Keep booking blockers strictly to appointmentBlockingFlags / blockedReasons / standalone
+// rejection reason so advisory flags (e.g. missing_last_name) never block hold_and_clarify.
 function collectFlags(extraction, routingResult) {
   const rr = routingResult || {};
   const fromEx = Array.isArray(extraction && extraction.triage_flags) ? extraction.triage_flags : [];
   const fromRoute = Array.isArray(rr.appointmentBlockingFlags) ? rr.appointmentBlockingFlags : [];
   const fromBlocked = Array.isArray(rr.blockedReasons) ? rr.blockedReasons : [];
-  const fromFlags = Array.isArray(rr.flags) ? rr.flags : [];
+  const fromAllRouteFlags = Array.isArray(rr.flags) ? rr.flags : [];
   const standalone = rr.allowed === false && typeof rr.reason === 'string' && !STANDALONE_REASON_WRAPPERS.has(rr.reason)
     ? [rr.reason] : [];
-  const blockers = [...new Set([...fromRoute, ...fromBlocked, ...fromFlags, ...standalone].filter(Boolean))];
+  const blockers = [...new Set([...fromRoute, ...fromBlocked, ...standalone].filter(Boolean))];
   return {
-    all: new Set([...fromEx, ...blockers].filter(Boolean)),
+    all: new Set([...fromEx, ...fromAllRouteFlags, ...blockers].filter(Boolean)),
     blockers,
   };
 }
@@ -106,25 +124,30 @@ function isCommercialCall(extraction, flags, isCommercial) {
 
 function isSmsSuppressed(extraction, flags) {
   const consent = (extraction && extraction.consent) || {};
+  const caller = (extraction && extraction.caller) || {};
   if (consent.sms_declined === true || consent.do_not_contact_request === true) return true;
+  if (caller.ani_cannot_text === true || caller.caller_id_disclaimed === true) return true;
   return [...SMS_SUPPRESSION_FLAGS].some((f) => flags.all.has(f));
 }
 
 function isLeadVoicemail(extraction) {
   if (!extraction || !extraction.meta || extraction.meta.is_voicemail !== true) return false;
+  const nature = String(extraction.call_nature || '').trim().toLowerCase();
+  if (NON_LEAD_VOICEMAIL_NATURES.has(nature)) return false;
   const sr = extraction.service_request || {};
   const sched = extraction.scheduling || {};
   const intent = String(sr.service_intent || '').trim().toLowerCase();
-  return !NON_OFFER_INTENTS.has(intent) || sched.status === 'requested' || sr.quote_requested === true;
+  const hasRealServiceAsk = LEAD_VOICEMAIL_INTENTS.has(intent)
+    || Boolean(sr.specific_service_name)
+    || (sr.primary_service_category && !['other', 'unknown', 'none'].includes(String(sr.primary_service_category).toLowerCase()));
+  return hasRealServiceAsk && (LEAD_VOICEMAIL_INTENTS.has(intent) || sched.status === 'requested' || sr.quote_requested === true);
 }
 
+// Reuses missed-call-bell's canonical missedCallShapeEligible (with unknownCallers=true)
+// so ringing calls, short hangups, robocall/spam markers, and voicemail-in-progress are excluded.
 function isTerminalMissedInbound(call) {
-  const c = call || {};
-  const direction = String(c.direction || '').trim().toLowerCase();
-  if (OUTBOUND_DIRECTIONS.has(direction) || direction !== 'inbound') return false;
-  const status = String(c.status || '').trim().toLowerCase();
-  const outcome = String(c.call_outcome || '').trim().toLowerCase();
-  return TERMINAL_MISSED_STATUSES.has(status) || outcome === 'missed';
+  if (!call || typeof call !== 'object') return false;
+  return missedCallShapeEligible(call, { unknownCallers: true }) === true;
 }
 
 function onlyAddressBlockersRemain(blockers, addressValidation) {

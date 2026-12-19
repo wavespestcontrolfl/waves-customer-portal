@@ -113,7 +113,7 @@ describe('Phase 1: call-booking-policy 4-path classifier', () => {
 
   test('routes missed inbound calls and lead voicemails to wide_net_offer (instant_missed_call_reply)', () => {
     const missed = classifyCallBookingPolicy({
-      call: { direction: 'inbound', status: 'no-answer', duration_seconds: 0 },
+      call: { direction: 'inbound', status: 'no-answer', duration_seconds: 20, from_phone: '+19415550199' },
       extraction: null,
     });
     expect(missed).toMatchObject({
@@ -124,11 +124,22 @@ describe('Phase 1: call-booking-policy 4-path classifier', () => {
 
     const leadVm = classifyCallBookingPolicy({
       extraction: baseExtraction({
+        call_nature: 'new_lead_inquiry',
         meta: { is_spam: false, is_voicemail: true },
         scheduling: { status: 'requested', confirmed_start_at: null },
       }),
     });
     expect(leadVm.nextAction).toBe(NEXT_ACTIONS.INSTANT_MISSED_CALL_REPLY);
+
+    const billingVm = classifyCallBookingPolicy({
+      extraction: baseExtraction({
+        call_nature: 'billing_or_payment',
+        meta: { is_spam: false, is_voicemail: true },
+        service_request: { service_intent: 'follow_up_existing_service' },
+        scheduling: { status: 'not_discussed', confirmed_start_at: null },
+      }),
+    });
+    expect(billingVm.tier).toBe(TIERS.NO_ACTION);
 
     const outboundMissed = classifyCallBookingPolicy({
       call: { direction: 'outbound-dial', status: 'no-answer', duration_seconds: 0 },
@@ -148,14 +159,24 @@ describe('Phase 1: call-booking-policy 4-path classifier', () => {
     // Live ringing call must NOT classify as missed
     expect(classifyCallBookingPolicy({ call: { direction: 'inbound', status: 'ringing', duration_seconds: 0 }, extraction: null }).tier).toBe(TIERS.NO_ACTION);
 
-    // Explicit SMS decline or untextable caller suppresses wide-net SMS & demotes address clarify to staff
+    // Explicit SMS decline, caller.ani_cannot_text, or caller_id_disclaimed suppresses SMS
     expect(classifyCallBookingPolicy({
       extraction: baseExtraction({ scheduling: { status: 'requested', confirmed_start_at: null }, consent: { sms_declined: true } }),
     })).toMatchObject({ tier: TIERS.NO_ACTION, reasonCode: 'sms_suppressed' });
     expect(classifyCallBookingPolicy({
-      extraction: baseExtraction({ triage_flags: ['address_unverifiable', 'caller_id_disclaimed'] }),
+      extraction: baseExtraction({ scheduling: { status: 'requested', confirmed_start_at: null }, caller: { ani_cannot_text: true } }),
+    })).toMatchObject({ tier: TIERS.NO_ACTION, reasonCode: 'sms_suppressed' });
+    expect(classifyCallBookingPolicy({
+      extraction: baseExtraction({ caller: { caller_id_disclaimed: true } }),
       routingResult: { allowed: false, appointmentBlockingFlags: ['address_unverifiable'] },
     }).tier).toBe(TIERS.RESCUE_STAFF);
+
+    // Advisory flags in routingResult.flags (e.g. missing_last_name) must NOT block hold_and_clarify
+    expect(classifyCallBookingPolicy({
+      extraction: baseExtraction(),
+      routingResult: { allowed: false, appointmentBlockingFlags: ['address_unverifiable'], flags: ['address_unverifiable', 'missing_last_name'] },
+      addressValidation: { status: 'missing_component', inServiceArea: true },
+    })).toMatchObject({ tier: TIERS.HOLD_AND_CLARIFY, nextAction: NEXT_ACTIONS.CLARIFY_ADDRESS });
 
     // Commercial lead voicemail stays rescue_staff (never automated missed-call SMS)
     expect(classifyCallBookingPolicy({
