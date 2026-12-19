@@ -76,6 +76,7 @@ function mount(initialEntry = '/admin/today', techRole = 'technician') {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.scrollTo = vi.fn();
   const today = etDateString();
   const start9 = todayIsoAt9ET(today);
   const end11 = new Date(Date.parse(start9) + 120 * 60000).toISOString();
@@ -320,28 +321,34 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/grp-b/rain-out-options'), expect.anything()));
   });
 
-  it('closes the arrival alert sheet on a clean Quick Move and keeps it open only when a move warning needs attention', async () => {
-    let rainOutMoveResponse = { movedCount: 1, failedCount: 0, results: [{ id: 'svc-1', ok: true, smsSent: true }] };
+  it('closes the arrival alert sheet cleanly after a normal Quick Move', async () => {
     const baseFetch = fetchMock;
     fetchMock = vi.fn(async (url, init) => {
       if (String(url).endsWith('/admin/dispatch/svc-1/rain-out') && init?.method === 'POST') {
-        return { ok: true, status: 200, json: async () => rainOutMoveResponse };
+        return { ok: true, status: 200, json: async () => ({ movedCount: 1, failedCount: 0, results: [{ id: 'svc-1', ok: true, smsSent: true }] }) };
       }
       return baseFetch(url, init);
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    // 1. Clean Quick Move dismisses the arrival alert sheet without pinning detailService open.
     mount('/admin/today?alertVisit=svc-1', 'admin');
     await screen.findByTestId('arrival-alert-sheet-header');
     fireEvent.click(screen.getByRole('button', { name: 'Quick Move Appointment' }));
     await screen.findByText(/Today, 1:00 PM-3:00 PM/);
     fireEvent.click(screen.getByRole('button', { name: 'Move appointment' }));
     await waitFor(() => expect(screen.queryByTestId('arrival-alert-sheet-header')).not.toBeInTheDocument());
+  });
 
-    // 2. Moved-but-not-texted result keeps RainOutSheet mounted showing the warning even if the alert clears.
-    cleanup();
-    rainOutMoveResponse = { movedCount: 1, failedCount: 0, results: [{ id: 'svc-1', ok: true, smsSent: false }] };
+  it('keeps the nested Quick Move sheet mounted for move warnings even when the alert clears', async () => {
+    const baseFetch = fetchMock;
+    fetchMock = vi.fn(async (url, init) => {
+      if (String(url).endsWith('/admin/dispatch/svc-1/rain-out') && init?.method === 'POST') {
+        return { ok: true, status: 200, json: async () => ({ movedCount: 1, failedCount: 0, results: [{ id: 'svc-1', ok: true, smsSent: false }] }) };
+      }
+      return baseFetch(url, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
     mount('/admin/today?alertVisit=svc-1', 'admin');
     await screen.findByTestId('arrival-alert-sheet-header');
     fireEvent.click(screen.getByRole('button', { name: 'Quick Move Appointment' }));

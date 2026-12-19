@@ -1,7 +1,8 @@
-// Pop-over read-only stale/missing recovery sheet + prop builder for Actionable Arrival Alerts (owner 2026-12-19).
+// Pop-over read-only stale/missing recovery sheet + state/UI helpers for Actionable Arrival Alerts (owner 2026-12-19).
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { buildScheduleMessageTarget } from '../../components/schedule/customerMessageHref';
-import { serviceWindowLabel } from './routeStops';
+import { findStopMember, findTrackingNoticeForVisit, resolveAlertVisitTarget, serviceWindowLabel } from './routeStops';
 
 function alertSummaryMeta(service, notice) {
   const p = notice?.payload || {};
@@ -82,5 +83,75 @@ export function ReadOnlyAlertVisitSheet({ target, isAdminRole, loading, feedErro
       </div>
     </div>,
     document.body,
+  );
+}
+
+export function useTrackingFeedState(alertVisitId) {
+  const [trackingFeed, setTrackingFeed] = useState({ notices: [], dismiss: null, loaded: false, error: false, refresh: null });
+  const [alertFeedPending, setAlertFeedPending] = useState(false);
+  const refreshRef = useRef(null);
+  refreshRef.current = trackingFeed.refresh;
+  useEffect(() => {
+    if (!alertVisitId || !refreshRef.current) return undefined;
+    let active = true;
+    setAlertFeedPending(true);
+    Promise.resolve(refreshRef.current()).finally(() => { if (active) setAlertFeedPending(false); });
+    return () => { active = false; };
+  }, [alertVisitId]);
+  return { trackingFeed, setTrackingFeed, alertFeedPending };
+}
+
+export function resolveActiveAlertSheet({ detailService, pinnedRainOutService, alertTarget, stops, notices, todayET, routeLive, routePending }) {
+  const readyAlertFor = (visitId) => {
+    const res = visitId ? resolveAlertVisitTarget(visitId, { stops, notices, todayET, routeLive, pending: routePending }) : null;
+    return res?.status === 'ready' ? res : null;
+  };
+  const activeSheetService = detailService || (alertTarget?.status === 'ready' ? alertTarget.service : pinnedRainOutService);
+  const activeSheetStop = activeSheetService ? findStopMember(stops, activeSheetService.id)?.stop : null;
+  const activeSheetAlertTarget = detailService
+    ? (findTrackingNoticeForVisit(notices, detailService.id)
+      ? resolveAlertVisitTarget(detailService.id, { stops, notices, todayET, routeLive, pending: routePending })
+      : null)
+    : alertTarget;
+  return { readyAlertFor, activeSheetService, activeSheetStop, activeSheetAlertTarget };
+}
+
+export function VisitArrivalBanner({ alert, onOpenActions, onDismiss }) {
+  if (!alert) return null;
+  return (
+    <div className="tf-alert" data-testid="visit-arrival-banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+      <span>{Number(alert.notice.payload?.stage) === 2 ? 'Arrival window passed' : 'Arrival window ending soon'}</span>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button type="button" className="tf-button" onClick={() => onOpenActions(alert.service)}>Actions</button>
+        {onDismiss && <button type="button" className="tf-button" onClick={() => onDismiss(alert.notice.id)}>Got it</button>}
+      </div>
+    </div>
+  );
+}
+
+export function TodayEnRouteFeedbackToast({ enRouteState, customerName, hidden, stacked, onDismiss }) {
+  if (!enRouteState?.message || hidden) return null;
+  const isErr = Boolean(enRouteState.isError);
+  return (
+    <div
+      data-testid="today-en-route-feedback"
+      role={isErr ? 'alert' : 'status'}
+      style={{
+        position: 'fixed', bottom: stacked ? 68 : 16, left: 16, right: 16, zIndex: 1100,
+        padding: '10px 14px', borderRadius: 6, fontSize: 14, fontWeight: 500,
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+        background: isErr ? '#fef2f2' : '#f5f5f4',
+        border: `1px solid ${isErr ? '#b91c1c' : '#1c1917'}`,
+        color: isErr ? '#991b1b' : '#1c1917',
+      }}
+    >
+      <span>{[customerName, enRouteState.message].filter(Boolean).join(' — ')}</span>
+      {isErr && (
+        <button type="button" onClick={onDismiss}
+          style={{ border: '1px solid #b91c1c', borderRadius: 4, background: '#fff', color: '#991b1b', padding: '4px 10px', fontSize: 13, fontWeight: 600 }}>
+          Dismiss
+        </button>
+      )}
+    </div>
   );
 }
