@@ -167,7 +167,11 @@ router.post('/journal-entries', requireFullAccess, async (req, res) => {
     const idempotencyKey = requireSubmissionIdempotencyKey(req);
     const { entry, created } = await ledger.postJournalEntry(
       { ...(req.body || {}), idempotencyKey },
-      actorContext(req),
+      {
+        ...actorContext(req),
+        allowSoftClosed: Boolean(req.body?.allowSoftClosed ?? req.body?.allow_soft_closed),
+        softClosedReason: req.body?.softClosedReason ?? req.body?.soft_closed_reason ?? req.body?.reason ?? '',
+      },
     );
     res.status(created ? 201 : 200).json({ entry, created });
   } catch (err) {
@@ -193,6 +197,8 @@ router.post('/journal-entries/:id/reverse', requireFullAccess, async (req, res) 
     const result = await ledger.reverseJournalEntry(req.params.id, {
       reversalDate: req.body?.reversalDate || null,
       reason: req.body?.reason || '',
+      allowSoftClosed: Boolean(req.body?.allowSoftClosed ?? req.body?.allow_soft_closed),
+      softClosedReason: req.body?.softClosedReason ?? req.body?.soft_closed_reason ?? req.body?.reason ?? '',
       ...actorContext(req),
     });
     res.status(201).json(result);

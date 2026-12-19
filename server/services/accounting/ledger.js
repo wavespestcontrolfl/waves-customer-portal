@@ -20,6 +20,11 @@ const {
   naturalBalanceCents,
   dateCellText,
 } = require('./coa-seed');
+const {
+  appendOrigDateMemo,
+  computeSameYearOpenDate,
+  resolveEffectivePostingPeriod,
+} = require('./period-guard');
 
 const ENTRY_TYPES = new Set([
   'operational', 'adjusting', 'opening_balance', 'depreciation', 'transfer', 'reversal', 'closing',
@@ -183,6 +188,7 @@ async function assertPeriodOpen(trx, entryDate) {
       'PERIOD_LOCKED',
     );
   }
+  return period ? period.status : 'open';
 }
 
 async function resolveLineAccounts(trx, lines) {
@@ -255,13 +261,22 @@ function canonicalLinesFingerprint(lines) {
     .join('|');
 }
 
-function entryPayloadsMatch(existingEntry, normalized, resolvedLines) {
-  if (dateCellText(existingEntry.entry_date) !== normalized.entry_date) return false;
+function entryPayloadsMatch(existingEntry, normalized, resolvedLines, { allowShiftedSameYear = false } = {}) {
   if (existingEntry.entry_type !== normalized.entry_type) return false;
   if (existingEntry.basis_scope !== normalized.basis_scope) return false;
   if (existingEntry.source_type !== normalized.source_type) return false;
-  if (existingEntry.memo !== normalized.memo) return false;
-  return canonicalLinesFingerprint(existingEntry.lines) === canonicalLinesFingerprint(resolvedLines);
+  if (canonicalLinesFingerprint(existingEntry.lines) !== canonicalLinesFingerprint(resolvedLines)) return false;
+
+  const existingDate = dateCellText(existingEntry.entry_date);
+  if (existingDate === normalized.entry_date && existingEntry.memo === normalized.memo) {
+    return true;
+  }
+  return Boolean(
+    allowShiftedSameYear
+    && existingDate > normalized.entry_date
+    && existingDate.slice(0, 4) === normalized.entry_date.slice(0, 4)
+    && existingEntry.memo === appendOrigDateMemo(normalized.memo, normalized.entry_date),
+  );
 }
 
 /**
@@ -331,7 +346,80 @@ async function resolveOpeningBalanceItems(items, { conn = db } = {}) {
  * If `idempotencyKey` already exists with an identical payload, returns `{ entry, created: false }`.
  * If `idempotencyKey` was previously used for a DIFFERENT payload, throws 409 IDEMPOTENCY_CONFLICT.
  */
-async function postJournalEntry(input, { conn = db, actorId = null, requestMeta = {} } = {}) {
+async function insertPostedEntry(trx, {
+  normalized, resolvedLines, effectiveDate, effectiveMemo, shiftedFromDate,
+  shiftReason, softClosedOverrideReason, actorId, requestMeta,
+}) {
+  const [header] = await trx('gl_journal_entries')
+    .insert({
+      entry_date: effectiveDate,
+      entry_type: normalized.entry_type,
+      basis_scope: normalized.basis_scope,
+      source_type: normalized.source_type,
+      source_id: normalized.source_id,
+      idempotency_key: normalized.idempotency_key,
+      status: 'posted',
+      reverses_entry_id: normalized.reverses_entry_id,
+      memo: effectiveMemo,
+      reference: normalized.reference,
+      created_by: actorId,
+    })
+    .returning('*');
+
+  await trx('gl_journal_lines').insert(
+    resolvedLines.map((l) => ({
+      entry_id: header.id,
+      line_order: l.line_order,
+      account_id: l.account_id,
+      debit_cents: l.debit_cents,
+      credit_cents: l.credit_cents,
+      memo: l.memo,
+      customer_id: l.customer_id,
+      vendor_id: l.vendor_id,
+      service_line: l.service_line,
+      invoice_ref: l.invoice_ref,
+      payment_method: l.payment_method,
+      scheduled_service_id: l.scheduled_service_id,
+      bank_transaction_id: l.bank_transaction_id,
+    })),
+  );
+
+  await recordAuditEvent({
+    actor_type: actorId ? 'technician' : 'system',
+    actor_id: actorId,
+    action: 'accounting.je.post',
+    resource_type: 'gl_journal_entry',
+    resource_id: header.id,
+    metadata: {
+      entry_number: Number(header.entry_number),
+      entry_date: effectiveDate,
+      ...(shiftedFromDate ? { original_entry_date: shiftedFromDate, shift_reason: shiftReason } : {}),
+      ...(softClosedOverrideReason ? { soft_closed_override_reason: softClosedOverrideReason } : {}),
+      entry_type: normalized.entry_type,
+      source_type: normalized.source_type,
+      total_cents: normalized.totalCents,
+      line_count: resolvedLines.length,
+    },
+    ip_address: requestMeta.ip || null,
+    user_agent: requestMeta.userAgent || null,
+    critical: true,
+    trx,
+  });
+
+  return header;
+}
+
+async function postJournalEntry(
+  input,
+  {
+    conn = db,
+    actorId = null,
+    requestMeta = {},
+    autoShiftClosedPeriod = false,
+    allowSoftClosed = false,
+    softClosedReason = '',
+  } = {},
+) {
   const normalized = validateJournalEntryInput(input);
 
   const run = async (trx) => {
@@ -342,75 +430,44 @@ async function postJournalEntry(input, { conn = db, actorId = null, requestMeta 
       if (existing) {
         const existingEntry = await loadEntryWithLines(trx, existing.id);
         const resolvedForCompare = await resolveLineAccounts(trx, normalized.lines);
-        if (!entryPayloadsMatch(existingEntry, normalized, resolvedForCompare)) {
+        if (!entryPayloadsMatch(existingEntry, normalized, resolvedForCompare, { allowShiftedSameYear: autoShiftClosedPeriod })) {
           throw new AccountingError(
             409,
             'This submission key was already used for a different journal entry. Review the posted entry or open a fresh form before retrying.',
             'IDEMPOTENCY_CONFLICT',
           );
         }
-        return { entry: existingEntry, created: false };
+        return { entry: existingEntry, created: false, shiftedFromDate: null, shiftReason: null };
       }
     }
 
-    await assertPeriodOpen(trx, normalized.entry_date);
     const resolvedLines = await resolveLineAccounts(trx, normalized.lines);
+    const periodRes = await resolveEffectivePostingPeriod(trx, normalized.entry_date, resolvedLines, {
+      assertPeriodOpen,
+      AccountingError,
+      autoShiftClosedPeriod,
+      allowSoftClosed,
+      softClosedReason,
+    });
+    const effectiveMemo = periodRes.shiftedFromDate
+      ? appendOrigDateMemo(normalized.memo, periodRes.shiftedFromDate)
+      : normalized.memo;
 
-    const [header] = await trx('gl_journal_entries')
-      .insert({
-        entry_date: normalized.entry_date,
-        entry_type: normalized.entry_type,
-        basis_scope: normalized.basis_scope,
-        source_type: normalized.source_type,
-        source_id: normalized.source_id,
-        idempotency_key: normalized.idempotency_key,
-        status: 'posted',
-        reverses_entry_id: normalized.reverses_entry_id,
-        memo: normalized.memo,
-        reference: normalized.reference,
-        created_by: actorId,
-      })
-      .returning('*');
-
-    await trx('gl_journal_lines').insert(
-      resolvedLines.map((l) => ({
-        entry_id: header.id,
-        line_order: l.line_order,
-        account_id: l.account_id,
-        debit_cents: l.debit_cents,
-        credit_cents: l.credit_cents,
-        memo: l.memo,
-        customer_id: l.customer_id,
-        vendor_id: l.vendor_id,
-        service_line: l.service_line,
-        invoice_ref: l.invoice_ref,
-        payment_method: l.payment_method,
-        scheduled_service_id: l.scheduled_service_id,
-        bank_transaction_id: l.bank_transaction_id,
-      })),
-    );
-
-    await recordAuditEvent({
-      actor_type: actorId ? 'technician' : 'system',
-      actor_id: actorId,
-      action: 'accounting.je.post',
-      resource_type: 'gl_journal_entry',
-      resource_id: header.id,
-      metadata: {
-        entry_number: Number(header.entry_number),
-        entry_date: normalized.entry_date,
-        entry_type: normalized.entry_type,
-        source_type: normalized.source_type,
-        total_cents: normalized.totalCents,
-        line_count: resolvedLines.length,
-      },
-      ip_address: requestMeta.ip || null,
-      user_agent: requestMeta.userAgent || null,
-      critical: true,
-      trx,
+    const header = await insertPostedEntry(trx, {
+      normalized,
+      resolvedLines,
+      effectiveMemo,
+      actorId,
+      requestMeta,
+      ...periodRes,
     });
 
-    return { entry: await loadEntryWithLines(trx, header.id), created: true };
+    return {
+      entry: await loadEntryWithLines(trx, header.id),
+      created: true,
+      shiftedFromDate: periodRes.shiftedFromDate,
+      shiftReason: periodRes.shiftReason,
+    };
   };
 
   return conn.isTransaction ? run(conn) : conn.transaction(run);
@@ -420,7 +477,10 @@ async function postJournalEntry(input, { conn = db, actorId = null, requestMeta 
  * Reverse an existing journal entry by posting an exact mirror entry (debit <-> credit)
  * in an open period. Original entry is never deleted.
  */
-async function reverseJournalEntry(entryId, { reversalDate = null, reason = '', actorId = null, requestMeta = {}, conn = db } = {}) {
+async function reverseJournalEntry(entryId, {
+  reversalDate = null, reason = '', actorId = null, requestMeta = {}, conn = db,
+  autoShiftClosedPeriod = false, allowSoftClosed = false, softClosedReason = '',
+} = {}) {
   const validId = assertOptionalUuid(entryId, 'entryId');
   if (!validId) throw new AccountingError(400, 'entryId is required');
   const revDate = assertValidDate(reversalDate || etDateString(new Date()), 'reversalDate');
@@ -434,7 +494,6 @@ async function reverseJournalEntry(entryId, { reversalDate = null, reason = '', 
       throw new AccountingError(409, 'Journal entry has already been reversed', 'ALREADY_REVERSED');
     }
 
-    await assertPeriodOpen(trx, revDate);
     const origLines = await trx('gl_journal_lines').where({ entry_id: validId }).orderBy('line_order', 'asc');
     if (origLines.length < 2) {
       throw new AccountingError(409, 'Original journal entry has no reversible lines');
@@ -453,7 +512,7 @@ async function reverseJournalEntry(entryId, { reversalDate = null, reason = '', 
       scheduledServiceId: l.scheduled_service_id,
     }));
 
-    const { entry: reversal } = await postJournalEntry({
+    const { entry: reversal, shiftedFromDate, shiftReason } = await postJournalEntry({
       entryDate: revDate,
       entryType: 'reversal',
       basisScope: orig.basis_scope,
@@ -464,7 +523,7 @@ async function reverseJournalEntry(entryId, { reversalDate = null, reason = '', 
       memo: `Reversal of JE #${orig.entry_number}: ${cleanReason}`.slice(0, 500),
       reference: orig.reference,
       lines: mirrorLines,
-    }, { conn: trx, actorId, requestMeta });
+    }, { conn: trx, actorId, requestMeta, autoShiftClosedPeriod, allowSoftClosed, softClosedReason: softClosedReason || cleanReason });
 
     await trx('gl_journal_entries')
       .where({ id: orig.id })
@@ -479,7 +538,8 @@ async function reverseJournalEntry(entryId, { reversalDate = null, reason = '', 
       metadata: {
         original_entry_number: Number(orig.entry_number),
         reversal_entry_id: reversal.id,
-        reversal_date: revDate,
+        reversal_date: dateCellText(reversal.entry_date) || revDate,
+        ...(shiftedFromDate ? { original_reversal_date: shiftedFromDate, shift_reason: shiftReason } : {}),
         reason: cleanReason,
       },
       ip_address: requestMeta.ip || null,
@@ -488,7 +548,7 @@ async function reverseJournalEntry(entryId, { reversalDate = null, reason = '', 
       trx,
     });
 
-    return { originalId: orig.id, reversal };
+    return { originalId: orig.id, reversal, shiftedFromDate, shiftReason };
   };
 
   return conn.isTransaction ? run(conn) : conn.transaction(run);
@@ -976,6 +1036,8 @@ module.exports = {
   assertValidDate,
   assertOptionalUuid,
   acquirePeriodLock,
+  appendOrigDateMemo,
+  computeSameYearOpenDate,
   validateJournalEntryInput,
   resolveOpeningBalanceItems,
   postJournalEntry,

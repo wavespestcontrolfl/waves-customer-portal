@@ -140,6 +140,30 @@ async function runNightlyGlSync({ now = new Date(), days = 45, conn = db } = {})
   if (syncErrors.length) {
     throw new Error(`Nightly GL sync failed with ${syncErrors.length} posting error(s): ${syncErrors.slice(0, 3).join('; ')}`);
   }
+  const shifted = Array.isArray(sync?.shifted_entries) ? sync.shifted_entries : [];
+  if (shifted.length > 0) {
+    const dedupeKey = `gl-sync-shifted:${toDate}`;
+    await raiseAdminAlert('tax', {
+      area: 'Billing',
+      action: `review ${shifted.length} late GL entr${shifted.length === 1 ? 'y' : 'ies'} shifted into open period`,
+      why: 'Late items hit a closed period and shifted into open books.',
+      severity: 'fyi',
+      link: '/admin/accounting?tab=journal',
+      subject: { type: 'check', id: dedupeKey },
+      doneWhen: 'shifted_gl_entries_reviewed',
+      who: 'person',
+    }, {
+      dedupeKey,
+      dedupeOpenOnly: false,
+      bellDefault: true,
+      conn,
+      metadata: {
+        toDate,
+        shiftedCount: shifted.length,
+        shiftedEntries: shifted.slice(0, 20),
+      },
+    });
+  }
   return { skipped: false, fromDate, toDate, sync };
 }
 

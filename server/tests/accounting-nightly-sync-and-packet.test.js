@@ -187,6 +187,33 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
     expect(() => jest.requireActual('../services/admin-alert-compose').composeAdminAlert(spec)).not.toThrow();
   });
 
+  test('runNightlyGlSync raises an admin alert when late entries shift out of closed/reconciled periods', async () => {
+    process.env.GATE_ACCOUNTING_GL = 'true';
+    mockSyncSubledgers.mockResolvedValueOnce({
+      invoices: { posted: 1, errors: [] },
+      shifted_entries: [
+        { bucket: 'expenses', idempotencyKey: 'expense:e1', originalDate: '2026-11-29', postedDate: '2026-12-02', reason: 'soft_closed_and_reconciled' },
+      ],
+    });
+    const out = await runNightlyGlSync({ now: new Date('2026-12-19T12:00:00Z'), conn: {} });
+    expect(out.skipped).toBe(false);
+    expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
+      'tax',
+      expect.objectContaining({
+        area: 'Billing',
+        action: 'review 1 late GL entry shifted into open period',
+        link: '/admin/accounting?tab=journal',
+      }),
+      expect.objectContaining({
+        dedupeKey: 'gl-sync-shifted:2026-12-19',
+        bellDefault: true,
+      }),
+    );
+    const [cat, spec] = mockRaiseAdminAlert.mock.calls[0];
+    expect(require('../services/admin-alert-retention').KEEP_UNTIL_SETTLED_CATEGORIES).toContain(cat);
+    expect(() => jest.requireActual('../services/admin-alert-compose').composeAdminAlert(spec)).not.toThrow();
+  });
+
   test('GET /api/admin/accounting/reports/monthly-packet returns packet or 400 on invalid month', async () => {
     process.env.GATE_ACCOUNTING_GL = 'true';
     await withServer(async (baseUrl) => {
