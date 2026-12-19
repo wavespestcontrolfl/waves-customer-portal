@@ -185,6 +185,8 @@ function extraOneTapHold(trace, voiceHolds) {
 }
 
 const outlineReusePayload = (field) => (field && typeof field === 'object' ? field : {});
+const closeoutHoldReason = (oneBreath, reason) => (oneBreath?.holdReason ? oneBreath.holdReason(reason) : reason);
+const closeoutOfficePayload = (oneBreath) => outlineReusePayload(oneBreath?.officeNoteField);
 
 const oneTapSubmitFeedback = (submission) => ({
   error: submission.error || submission.storageWarning || '',
@@ -196,6 +198,7 @@ export function buildVisitFooterConfig({
   formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice,
   promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep,
   reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField, timeOnSiteField,
+  oneBreath,
 }) {
   const draftBusy = writing || preReading;
   if (!isOneTapVisitEligible({ ctx, mode, lane, draft, submission, trace })) {
@@ -207,7 +210,7 @@ export function buildVisitFooterConfig({
     };
   }
   const baseHeld = heldByAsks(reportFlowMissing({ ...holdInputs, stage: 'generate', productsFromNote: false }), asks);
-  const oneTapReason = addonCheck.holdReason(baseHeld.reason) || extraOneTapHold(trace, voiceHolds || holdInputs?.voiceHolds);
+  const oneTapReason = closeoutHoldReason(oneBreath, addonCheck.holdReason(baseHeld.reason)) || extraOneTapHold(trace, voiceHolds || holdInputs?.voiceHolds);
   const resolvedFeet = oneTap && !trace.zone ? typedFeetValue : perimeterFeet;
   const buildBody = () => ({
     ...oneTapVisitCompletionBody({
@@ -220,6 +223,7 @@ export function buildVisitFooterConfig({
     ...asks.field(),
     ...addonCheck.notDoneField(),
     ...outlineReusePayload(outlineReuseField),
+    ...closeoutOfficePayload(oneBreath),
   });
   const submitBusy = submission.submitting || submission.stageBusy || draftBusy;
   const replaceRestored = Boolean(submission.restored && isEditableOneTapUndoDraft(restoredFromUndo));

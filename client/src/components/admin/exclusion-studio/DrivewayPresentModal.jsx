@@ -15,7 +15,7 @@ export default function DrivewayPresentModal({ open, estimateToken, address, onC
           {address ? <div className="text-14 text-zinc-600 truncate">{address}</div> : null}
         </div>
         <div className="flex items-center gap-2">
-          <a href={href} target="_blank" rel="noopener noreferrer" className="px-2.5 py-1 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700 bg-white">Open Full Tab</a>
+          <a href={href} target="_blank" rel="noopener noreferrer" className="px-2.5 py-1 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700 bg-white no-underline">Open Full Tab</a>
           {confirmExit
             ? <button type="button" onClick={() => { setConfirmExit(false); onClose?.(); }} className="px-3 py-1 text-14 font-semibold rounded-xs bg-zinc-900 text-white">Confirm Staff Return</button>
             : <button type="button" onClick={() => setConfirmExit(true)} className="px-2.5 py-1 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700 bg-white">Staff Exit</button>}

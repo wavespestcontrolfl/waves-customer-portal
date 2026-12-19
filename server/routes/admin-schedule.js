@@ -60,10 +60,9 @@ const {
   resolveBatchStopOpenInvoices,
   resolveBatchStopMonthlyDues,
 } = require('../services/scheduling/day-view-batches');
-const { runBoundedPool } = require('../utils/bounded-pool');
+const { runBoundedPool, effectivePoolConcurrency } = require('../utils/bounded-pool');
 const {
   WEEK_POOL_CONCURRENCY,
-  effectivePoolConcurrency,
   buildWeekCalendarDays,
   bucketWeekServicesByDate,
   resolveCompletionProfilesBatched,

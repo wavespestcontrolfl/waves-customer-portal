@@ -15,6 +15,7 @@ const {
   parseStrictInt, validCoordPair, haversineMeters, validateHoursRule, simplifyTrack, serializeGate,
   resolveVisitHomes, loadCanonicalFamilies, groupGatesByRoot, dispatchGateCoverage,
 } = require('../services/community-gates');
+const { mineCommunityGates } = require('../services/community-gates-miner');
 
 const router = express.Router();
 router.use(adminAuthenticate);
@@ -408,7 +409,8 @@ router.patch('/gates/:gateId', async (req, res) => {
       if (!existing) return { status: 404, body: { error: 'Gate not found' } };
       const consistencyErr = checkResidentConsistency({ ...existing, ...checked.value });
       if (consistencyErr) return { status: 400, body: { error: consistencyErr } };
-      const patch = { ...checked.value, updated_at: trx.fn.now() };
+      // Any staff edit marks the gate office-curated so future GPS rescans preserve manual corrections.
+      const patch = { ...checked.value, source: 'office', updated_at: trx.fn.now() };
       if (patch.status === 'verified') { patch.verified_at = trx.fn.now(); patch.verified_by = actorId; }
       else if (patch.status && patch.status !== 'verified') { patch.verified_at = null; patch.verified_by = null; }
       const [row] = await trx('community_gates').where({ id: gateId }).update(patch).returning('*');
@@ -425,6 +427,25 @@ router.patch('/gates/:gateId', async (req, res) => {
   } catch (err) {
     logFailure('update gate', err);
     return res.status(500).json({ error: 'Could not update community gate' });
+  }
+});
+
+router.post('/mine', async (req, res) => {
+  const input = plainObj(req.body);
+  const dryRun = input.dryRun === undefined ? true : input.dryRun;
+  if (typeof dryRun !== 'boolean') return res.status(400).json({ error: 'dryRun must be true or false' });
+  const lookbackDays = input.lookbackDays === undefined ? 210 : parseStrictInt(input.lookbackDays);
+  if (lookbackDays === null || lookbackDays < 7 || lookbackDays > 365) return res.status(400).json({ error: 'lookbackDays must be 7 to 365' });
+  if (input.neighborhoodId !== undefined && input.neighborhoodId !== null && !isUuid(input.neighborhoodId)) {
+    return res.status(400).json({ error: 'neighborhoodId must be a valid id' });
+  }
+  try {
+    const out = await mineCommunityGates(db, { dryRun, lookbackDays, neighborhoodId: input.neighborhoodId || null });
+    if (out.busy) return res.status(409).json({ error: 'A GPS gate scan is already running. Try again in a moment.', code: 'busy' });
+    return res.json(out);
+  } catch (err) {
+    logFailure('mine', err);
+    return res.status(500).json({ error: 'Could not scan van GPS tracks' });
   }
 });
 

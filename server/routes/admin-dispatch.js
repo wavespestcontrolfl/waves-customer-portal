@@ -87,9 +87,8 @@ const { resolveTechPhotoUrl } = require('../services/tech-photo');
 const { stampedDivergesSql, stampedLine2Sql } = require('../services/stamped-address');
 const { previewText, stripSchedulerAuditText } = require('../utils/visit-notes');
 const { mowingAlertText } = require('../utils/mowing-schedule');
-const { runBoundedPool } = require('../utils/bounded-pool');
+const { runBoundedPool, effectivePoolConcurrency } = require('../utils/bounded-pool');
 const {
-  effectivePoolConcurrency,
   loadDispatchDayBatches,
   makeMemoizedProfileResolver,
   resolveDispatchAutopay,

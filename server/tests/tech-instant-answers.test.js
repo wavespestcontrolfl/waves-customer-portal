@@ -214,6 +214,7 @@ describe('answer', () => {
       access_notes: 'Access notes',
       last_treatment: 'Last treatment',
       departure_check: 'Departure check',
+      callback_anchor: 'Callback photo check',
     });
   });
 

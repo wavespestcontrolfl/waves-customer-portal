@@ -29,4 +29,9 @@ async function runBoundedPool(limit, tasks) {
   return results;
 }
 
-module.exports = { runBoundedPool };
+function effectivePoolConcurrency(conn, cap = 4) {
+  const target = conn?.connection || conn;
+  return target && (target.isTransaction || target.client?.transacting) ? 1 : cap;
+}
+
+module.exports = { runBoundedPool, effectivePoolConcurrency };

@@ -1205,8 +1205,7 @@ function resolveMonthlyDuesCollectedFromEvidence(evidence, monthKey, {
 
 async function loadBatchMonthlyDuesEvidence(dbConn, customerIds, monthKeys) {
   const { etDateString } = require('../utils/datetime-et');
-  const { runBoundedPool } = require('../utils/bounded-pool');
-  const { effectivePoolConcurrency } = require('./scheduling/dispatch-day-batches');
+  const { runBoundedPool, effectivePoolConcurrency } = require('../utils/bounded-pool');
   const uniqueCustomerIds = [...new Set((customerIds || []).filter(Boolean))];
   const uniqueMonthKeys = [...new Set((monthKeys || []).map((k) => String(k || '').trim()).filter((k) => /^\d{4}-\d{2}$/.test(k)))];
   const loadedCustomerSet = new Set(uniqueCustomerIds.map(String));

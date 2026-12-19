@@ -185,6 +185,16 @@ postgres('admin-community-gates routes and dispatchGateCoverage', () => {
     expect((await call('POST', `/visits/${v1.visitId}/report`, { outcome: 'resident_only', gateId: gate.id })).status).toBe(404);
     expect((await call('GET', '/')).status).toBe(403);
     expect((await call('GET', '/coverage')).status).toBe(403);
+    expect((await call('POST', '/mine', { dryRun: true })).status).toBe(403);
+
+    // Admin validates /mine body and runs dry-run scan cleanly
+    mockStaff = admin;
+    expect((await call('POST', '/mine', { dryRun: 'yes' })).status).toBe(400);
+    expect((await call('POST', '/mine', { lookbackDays: 3 })).status).toBe(400);
+    expect((await call('POST', '/mine', { neighborhoodId: ['bad'] })).status).toBe(400);
+    const dryMine = await call('POST', '/mine', { dryRun: true, lookbackDays: 30, neighborhoodId: nb });
+    expect(dryMine.status).toBe(200);
+    expect(dryMine.body.dryRun).toBe(true);
 
     // Tech 1 rejects partial single-NULL coordinates and non-string array gateId
     mockStaff = tech1;

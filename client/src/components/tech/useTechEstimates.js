@@ -52,7 +52,11 @@ export default function useTechEstimateSetup() {
       .then((data) => {
         const services = Array.isArray(data?.services) ? data.services : [];
         if (live && data?.enabled === true && services.length > 0) {
-          setSetup({ services, oneTimeHoldDollars: Number(data.oneTimeHoldDollars) || 1000 });
+          setSetup({
+            services,
+            oneTimeHoldDollars: Number(data.oneTimeHoldDollars) || 1000,
+            canRaisePrices: data.canRaisePrices === true,
+          });
         }
       })
       .catch(() => {});

@@ -1511,7 +1511,7 @@ function Dashboard({
                   rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}
                   title={loc.reviewUrl}
-                  className="mt-[10px] inline-block border-b border-dotted border-zinc-200 text-ui-body text-zinc-900"
+                  className="mt-[10px] inline-block border-b border-dotted border-zinc-200 text-ui-body text-zinc-900 no-underline"
                 >
                   Open review link
                 </a>{" "}

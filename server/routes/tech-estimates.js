@@ -18,9 +18,10 @@ const off = (req, res) => (req.method === 'GET' && req.path === '/setup' ? res.j
 router.use(async (req, res, next) => {
   try {
     if (!featureGates.techEstimatesLive()) return off(req, res);
-    if (req.techRole === 'admin') return next();
-    const row = await db('technicians').where({ id: req.technicianId }).first('can_create_estimates');
+    if (req.techRole === 'admin') { req.techCanRaiseEstimatePrices = true; return next(); }
+    const row = await db('technicians').where({ id: req.technicianId }).first('can_create_estimates', 'can_raise_estimate_prices');
     if (!row || row.can_create_estimates !== true) return off(req, res);
+    req.techCanRaiseEstimatePrices = row.can_raise_estimate_prices === true;
     return next();
   } catch (err) { return next(err); }
 });

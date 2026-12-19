@@ -6,7 +6,7 @@
  * and bounded (<=4) batches. Shared batches settle to `{ ok, value | error }`
  * so a rejected loader never triggers unhandledRejection or aborts siblings.
  */
-const { runBoundedPool } = require('../../utils/bounded-pool');
+const { runBoundedPool, effectivePoolConcurrency } = require('../../utils/bounded-pool');
 const { addDateOnlyDays, dateOnlyString, dateOnlyWeekday } = require('../../utils/date-only');
 const { loadBatchStripePaymentMethods, customerOnAutopayFromMethods } = require('../autopay-eligibility');
 const { openInvoiceFacts, zeroOpenInvoiceFacts, loadOpenSelfPayCandidateCustomerIds } = require('../visit-context/balance');
@@ -16,7 +16,6 @@ const {
   monthlyMembershipCustomerIds,
   duesMonthKeysForDates,
 } = require('./day-view-batches');
-const { effectivePoolConcurrency } = require('./dispatch-day-batches');
 
 const WEEK_POOL_CONCURRENCY = 4;
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -168,7 +167,7 @@ async function loadWeekViewBatches(opts) {
 }
 
 module.exports = {
-  WEEK_POOL_CONCURRENCY, UNAVAILABLE_OPEN_INVOICES, effectivePoolConcurrency,
+  WEEK_POOL_CONCURRENCY, UNAVAILABLE_OPEN_INVOICES,
   buildWeekCalendarDays, bucketWeekServicesByDate, buildProfileMemoKey,
   resolveCompletionProfilesBatched, loadWeekAddonCatalog,
   makeWeekOpenInvoiceResolver, resolveWeekAutopayFromResult, loadWeekViewBatches,
