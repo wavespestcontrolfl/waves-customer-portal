@@ -14780,8 +14780,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
     if (!isBackfillCompletion
       && (perApplicationCharge || apptCardOneTimeCharge || extendedChargeCandidate) && visitPerformed && invoice?.id && !alreadyPaid && !invoice.payer_id
       && !['paid', 'prepaid', 'void', 'processing'].includes(String(invoice.status || '').toLowerCase())
-      && !annualPrepayOfficeReview
       && !cardChargeSkippedAtCloseout
+      && !annualPrepayOfficeReview
       && customerAutopayActive) {
       // Above-quote guardrail (card-on-file spec §3.6, owner default = HARD
       // CAP) — the accepted per-visit amount, the setup-fee allowance and the

@@ -315,16 +315,17 @@ async function hasPersistedCheckoutSendSkipForInvoice(database, invoiceOrId) {
 
 async function getPersistedCheckoutSendStateForVisit(database, serviceId) {
   if (!database || !serviceId) return { skipped: false, delivered: false };
-  const invRows = await database('invoices')
+  const rawInvRows = await database('invoices')
     .where({ scheduled_service_id: serviceId })
-    .whereNotIn('status', DEAD_INVOICE_STATUSES)
     .select('id', 'status', 'sent_at', 'sms_sent_at', 'email_sent_at', 'send_claim_token');
-  const invIds = (invRows || []).map((row) => row?.id).filter(Boolean);
+  const invRows = (Array.isArray(rawInvRows) ? rawInvRows : [])
+    .filter((row) => row?.id && !DEAD_INVOICE_STATUSES.includes(String(row.status || '').toLowerCase()));
+  const invIds = invRows.map((row) => row.id);
   if (!invIds.length) return { skipped: false, delivered: false };
-  const invoiceById = new Map((invRows || []).map((row) => [String(row.id), row]));
+  const invoiceById = new Map(invRows.map((row) => [String(row.id), row]));
   const activeIds = await loadActiveCheckoutSkipInvoiceIds(database, invIds, invoiceById);
   if (!activeIds.size) return { skipped: false, delivered: false };
-  const delivered = (invRows || []).some((row) => activeIds.has(String(row.id)) && invoiceHasDurableDeliveryEvidence(row));
+  const delivered = invRows.some((row) => activeIds.has(String(row.id)) && invoiceHasDurableDeliveryEvidence(row));
   return { skipped: true, delivered };
 }
 
@@ -341,7 +342,7 @@ async function activeCardHoldConflictForVisit(trx, scheduledServiceId) {
   if (!scheduledServiceId) return null;
   const liveHold = await trx('estimate_card_holds')
     .where({ scheduled_service_id: scheduledServiceId })
-    .whereNotIn('status', ['released', 'cancelled', 'failed'])
+    .whereRaw("status NOT IN ('released', 'cancelled', 'failed')")
     .first('id');
   if (!liveHold) return null;
   return {
@@ -550,9 +551,10 @@ async function findRecordSkipForLinks(database, recordIds, serviceIds) {
 }
 
 function resolvePendingOrCheckoutSkipReason({ invoice, hasActiveAudit, hasPendingRecord }) {
+  if (!hasActiveAudit && !hasPendingRecord) return null;
   const delivered = invoiceHasDurableDeliveryEvidence(invoice);
   if (hasActiveAudit) return delivered ? 'invoice_already_sent' : 'invoice_pending_send';
-  return hasPendingRecord && delivered ? 'invoice_already_sent' : null;
+  return delivered ? 'invoice_already_sent' : null;
 }
 
 /**
@@ -761,7 +763,7 @@ async function refuseCloseoutSkipBeforeClaim(lockTrx, svc, completionInput) {
   if (!(await willWriteCloseoutSkip(lockTrx, svc, body, parsed, gateOn))) return null;
   const liveHold = await lockTrx('estimate_card_holds')
     .where({ scheduled_service_id: svc.id })
-    .whereNotIn('status', ['released', 'cancelled', 'failed'])
+    .whereRaw("status NOT IN ('released', 'cancelled', 'failed')")
     .first('id');
   if (!liveHold) return null;
   return {

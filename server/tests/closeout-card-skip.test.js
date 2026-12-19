@@ -109,6 +109,9 @@ function applyFilters(rows, filters) {
     }
 
     for (const rf of rawFilters) {
+      if (rf.sql.includes("status NOT IN ('released', 'cancelled', 'failed')")) {
+        if (['released', 'cancelled', 'failed'].includes(String(row.status || '').toLowerCase())) return false;
+      }
       if (rf.sql.includes("structured_notes->'cardChargeSkippedAtCloseout' IS NOT NULL")) {
         const notes = typeof row.structured_notes === 'string'
           ? JSON.parse(row.structured_notes || '{}')
@@ -372,7 +375,7 @@ describe('Guard #1 & #4 integration: stripe.js chokepoint & autopay-invoice-hold
     // Reads skip decision from committed record.structured_notes (not req.body)
     expect(src).toContain('const committedCardChargeSkip = readCardChargeSkippedAtCloseout(record?.structured_notes);');
     // Gates all 3 completion charge lanes
-    expect(src).toContain('&& !annualPrepayOfficeReview\n      && !cardChargeSkippedAtCloseout\n      && customerAutopayActive');
+    expect(src).toContain('&& !cardChargeSkippedAtCloseout\n      && !annualPrepayOfficeReview\n      && customerAutopayActive');
     // Refuses skip (explicit, invoiceAlreadySent, or persisted checkout send) when live card hold exists under stop lock
     expect(src).toContain('refuseCloseoutSkipBeforeClaim(lockTrx, svc, completionInput)');
     // Retry derives payment-link posture from committed skip reason in both directions
