@@ -21,13 +21,7 @@ const COMMON_CAP_WORDS = new Set([
   'need', 'want', 'check', 'price', 'quote', 'invoice', 'waves', 'pest', 'lawn',
 ]);
 
-const BARE_TIME_RE = /\b(at|around|by|before|after)\s+((?:1[0-2]|[1-9])(?::[0-5]\d)?)\b(?!:|\.\d|[-–—]|[¼½¾⅐-⅞]|\s*(?:\d+\s*\/|a\.?m\.?|p\.?m\.?|o'?clock|\/|%|\$|dollars?|bucks?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|gallons?|gals?|fl\.?(?:\s*oz)?|fluid\s+ounces?|oz|ounces?|lbs?|pounds?|ml|milliliters?|liters?|grams?|g\b|kg|kilograms?|tbsp|tsp|tablespoons?|teaspoons?|cups?|pints?|pts?|quarts?|qts?|cc|mils?|psi|mph|sq\.?\s*ft|sqft|square\s+feet|linear\s+feet|acres?|ft|feet|inches?|in\.|per\b|percent|degrees?|°|and\s+(?:a\s+)?(?:half|quarter|three[- ]quarters?)|half|quarter|visits?|stops?|coats?|bags?|traps?|stations?|drops?|packets?|blocks?|blox|tubes?|bait|granules?|sprays?))/gi;
-
-function firstWordMatchIndex(src, phrase) {
-  const escaped = String(phrase).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = new RegExp(`(?<!\\w)${escaped}(?!\\w)`).exec(src);
-  return m ? m.index : -1;
-}
+const BARE_TIME_RE = /\b(at|around|by|before|after)\s+((?:1[0-2]|[1-9])(?::[0-5]\d)?)\b(?!:|\s*(?:a\.?m\.?|p\.?m\.?|o'?clock|-\d|\/|%|\$|dollars?|bucks?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|gallons?|gals?|oz|ounces?|lbs?|pounds?|ft|feet|inches?|visits?|stops?|coats?|bags?|traps?|stations?))/gi;
 
 function editDistance(a, b) {
   const m = a.length;
@@ -65,15 +59,13 @@ function collectVerifiedNames({ recordName, customerNames } = {}) {
 
 function nameSuggestions(text, verifiedNames) {
   if (!verifiedNames.length) return [];
-  const src = String(text || '');
   const exactSet = new Set(verifiedNames.map((n) => n.toLowerCase()));
   const foundSeen = new Set();
   const out = [];
-  for (const match of src.matchAll(/\b([A-Z][a-z]{2,})\b/g)) {
+  for (const match of String(text || '').matchAll(/\b([A-Z][a-z]{2,})\b/g)) {
     const word = match[1];
     const lower = word.toLowerCase();
     if (foundSeen.has(lower) || exactSet.has(lower) || COMMON_CAP_WORDS.has(lower)) continue;
-    if (firstWordMatchIndex(src, word) !== match.index) continue;
     const maxDist = lower.length <= 3 ? 1 : 2;
     const matches = verifiedNames.filter((cand) => {
       const cl = cand.toLowerCase();
@@ -88,25 +80,23 @@ function nameSuggestions(text, verifiedNames) {
 }
 
 function timeSuggestions(text) {
-  const src = String(text || '');
   const seen = new Set();
   const out = [];
-  for (const match of src.matchAll(BARE_TIME_RE)) {
+  for (const match of String(text || '').matchAll(BARE_TIME_RE)) {
     const phrase = match[0];
     const prep = match[1];
     const t = match[2];
     const key = phrase.toLowerCase();
     if (seen.has(key)) continue;
-    if (firstWordMatchIndex(src, phrase) !== match.index) continue;
     seen.add(key);
     out.push({ kind: 'time', found: phrase, options: [`${prep} ${t} AM`, `${prep} ${t} PM`] });
   }
   return out;
 }
 
-function buildDictationSuggestions(text, { recordName = null, customerNames = [], includeTimes = true } = {}) {
+function buildDictationSuggestions(text, { recordName = null, customerNames = [] } = {}) {
   const verified = collectVerifiedNames({ recordName, customerNames });
-  const combined = [...nameSuggestions(text, verified), ...(includeTimes ? timeSuggestions(text) : [])];
+  const combined = [...nameSuggestions(text, verified), ...timeSuggestions(text)];
   return combined.slice(0, MAX_SUGGESTIONS);
 }
 
