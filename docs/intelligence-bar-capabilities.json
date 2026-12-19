@@ -43910,7 +43910,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/tech/TechIrrigationCaptureCard.jsx",
-        "line": 56,
+        "line": 66,
         "handler": "handleSave"
       },
       "operation": {
@@ -43919,10 +43919,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "_XL03jyJ60vs2uAuITPY701V3gFi5T3o4UuoYabkehg",
+      "reviewedFingerprint": "O_AVmh3CEVZS_ISUaZ9TvBHFCC2p_ah760bt40uk8bA",
       "exception": {
-        "review": "PR #9350 (2026-12-08): optional 10-second tech sprinkler-settings capture card inside FastCompleteLawnSheet (POST /api/admin/lawn-assessment/irrigation-capture); tech-irrigation-capture.test.js + FastCompleteLawnSheet.test.jsx",
-        "reason": "Field technician mobile visit-completion card for recording minutes/zone and head type at the customer primary home; Intelligence Bar parity is intentionally out of scope."
+        "review": "PR #9786 (2026-12-19) updates the visit form from #9350. TechIrrigationCaptureCard.test.jsx and tech-irrigation-capture.test.js cover the inputs and save.",
+        "reason": "Technicians record weekly inches and minutes per zone during a verified primary-home visit. This form makes no claim of Intelligence Bar support."
       }
     },
     {
