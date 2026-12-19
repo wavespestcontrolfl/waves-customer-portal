@@ -16288,7 +16288,7 @@ const CallRecordingProcessor = {
     const { aiCallerRelay, skipCustomerForAiOrTollFree, aiCallerRelayStamp, botRelayAni } = await prepareCallAiCallerState(db, {
       call, procToken, phone, transcription, extracted, v2CanonicalExtraction, callSecondaryContacts, withoutAnsweringStaffName, callSid, maskSid, logger,
     });
-    if (aiCallerRelay.detected && !customerLinkOverride) {
+    if (skipCustomerForAiOrTollFree && !customerLinkOverride) {
       customerId = null;
       call.customer_id = null;
     }
@@ -18405,7 +18405,7 @@ const CallRecordingProcessor = {
       customer_id: db.raw(
         "CASE WHEN jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'customer_link_override')"
         + " THEN NULLIF(metadata -> 'customer_link_override' ->> 'customer_id', '')::uuid ELSE ?::uuid END",
-        [customerId || (aiCallerRelay.detected ? null : call.customer_id) || null],
+        [customerId || (skipCustomerForAiOrTollFree ? null : call.customer_id) || null],
       ),
       // Call-creation provenance rides the SAME durable write that links
       // the customer (Codex #3084 r24): customer_id persisted ⇒ marker

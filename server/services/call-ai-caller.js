@@ -1,20 +1,21 @@
 'use strict';
 // Consumer AI calling-assistant relay detection, homeowner projection, and SMS guards.
 const { toE164, isValidNanpNumber, isNanpTollFreeNumber, phoneIdentityKey } = require('../utils/phone');
+const { firstExternalPhone } = require('./external-phone');
 const { EMAIL_RE } = require('../utils/workable-lead-signal');
 
 const AI_CALLER_DETECTOR_VERSION = 1;
 const AI_CALLER_REVIEW_WARNING = 'Relayed by AI assistant — call first to confirm contact before sending';
 const TOLL_FREE_SMS_BLOCK = Object.freeze({ ok: false, code: 'TOLL_FREE_SMS_BLOCKED', reason: 'Toll-free numbers cannot receive customer SMS' });
 const WAVES_SELF_LINE_RE = /\b(?:(?:automated|ai)\s+assistant\s+for\s+waves|assistant\s+for\s+waves\s+pest\s+control|thank\s+you\s+for\s+calling\s+waves\s+pest\s+control|waves\s+pest\s+control,?\s+(?:this\s+is|how\s+(?:can|may)\s+i\s+help)\b|recording\s+this\s+call\s+for\s+quality|quality\s+and\s+training|monitoring\s+and\s+training)\b/i;
-const HOLD_OR_SCREEN_RE = /\b(?:hold\s+for\s+me|wait(?:ing)?\s+on\s+hold\s+for|google\s+assistant\s+is\s+screening|screen(?:ing)?\s+this\s+call|state\s+your\s+name\s+and\s+reason)\b/i;
+const HOLD_OR_SCREEN_RE = /\b(?:google\s+(?:to\s+)?hold\s+for\s+me|wait(?:ing)?\s+on\s+hold\s+for\s+(?:the\s+caller|them|him|her)|google\s+assistant\s+is\s+screening|screen(?:ing)?\s+this\s+call|state\s+your\s+name\s+and\s+reason)\b/i;
 const GOOGLE_GEMINI_RE = /\b(?:this\s+is|i'?m|i\s+am|hi,?\s*i'?m)\s+gemini\b[^.\n]{0,90}\b(?:automated|ai|google|assistant|recorded\s+line|calling\s+(?:with|for|on\s+behalf))\b/i;
 const GOOGLE_AUTOMATED_RE = /\b(?:this\s+is\s+)?an?\s+automated\s+(?:service|system|assistant)\s+(?:from|by)\s+google\b/i;
 const GOOGLE_DUPLEX_RE = /\bgoogle(?:'s)?\s+(?:automated\s+(?:service|system|assistant)|ai\s+assistant|duplex)\b[^.\n]{0,120}\b(?:calling|on\s+behalf|for\s+a\s+(?:client|customer|user)|checking|looking\s+for|inquir)/i;
 const VIRTUAL_OR_AI_ASSISTANT_RE = /\b(?:i'?m|i\s+am|this\s+is|my\s+name\s+is)\s+(?:[a-z]+,?\s+)?(?:[a-z][a-z'\-\s]{0,35}'s\s+|an?\s+)?(?:virtual|ai)\s+assistant\b/i;
 const GENERIC_AUTOMATED_CALLER_RE = /\b(?:i'?m|i\s+am|this\s+is)\s+an?\s+(?:ai|automated)\s+(?:caller|system|assistant|service)\b[^.\n]{0,100}\b(?:calling\s+(?:for|on\s+behalf)|for\s+a\s+(?:client|customer|homeowner|user)|assisting)\b/i;
 const MUSE_NOTES_DISCLOSURE_RE = /\bi(?:'m|\s+am)\s+recording\s+this\s+call\s+for\s+my\s+notes\b/i;
-const RELAY_THIRD_PARTY_CUE_RE = /\b(?:calling\s+(?:for|on\s+behalf\s+of)|for\s+a\s+(?:client|customer|homeowner)|virtual\s+assistant|ai\s+assistant|he'?s\s+a\s+homeowner|she'?s\s+a\s+homeowner|can\s+text\s+(?:any\s+details|him|her|them)|text\s+(?:any\s+details|it|the\s+quote|the\s+estimate)\s+to\s+(?:his|her|their)|prefers?\s+not\s+to\s+give\s+an?\s+email|it'?s\s+just\s+me\s+who\s+can'?t)\b/i;
+const RELAY_THIRD_PARTY_CUE_RE = /\b(?:calling\s+on\s+behalf\s+of|for\s+a\s+(?:client|customer|homeowner)|virtual\s+assistant|ai\s+assistant|he'?s\s+a\s+homeowner|she'?s\s+a\s+homeowner|can\s+text\s+(?:any\s+details|him|her|them)|text\s+(?:any\s+details|it|the\s+quote|the\s+estimate)\s+to\s+(?:his|her|their)|prefers?\s+not\s+to\s+give\s+an?\s+email|it'?s\s+just\s+me\s+who\s+can'?t)\b/i;
 const BOT_FIRST_NAMES = new Set(['gemini', 'google', 'muse', 'assistant', 'automated']);
 const NON_HOMEOWNER_ROLES = new Set(['real_estate_agent', 'realtor', 'lender', 'listing_agent', 'property_manager', 'staff', 'employee']);
 const NO_RELAY = Object.freeze({ detected: false, version: AI_CALLER_DETECTOR_VERSION, assistant: null, reason: null, homeowner: null, ambiguousHomeowner: false });
@@ -63,7 +64,8 @@ function cleanRelayedPhone(raw) {
   const text = trimOrNull(raw);
   if (!text || !isValidNanpNumber(text)) return null;
   const e164 = toE164(text);
-  return e164 && !isNanpTollFreeNumber(e164) ? e164 : null;
+  if (!e164 || isNanpTollFreeNumber(e164)) return null;
+  return firstExternalPhone(e164) ? e164 : null;
 }
 
 function cleanRelayedEmail(raw) {

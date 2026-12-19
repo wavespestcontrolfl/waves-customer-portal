@@ -104,10 +104,10 @@ describe('detectAiCallerRelay', () => {
       { detected: true, assistant: 'meta_muse', homeownerName: 'Morgan', homeownerPhone: '+12605550114', homeownerEmail: null },
     ],
     [
-      'Gemini intro followed by handoff phrase still detects relay',
+      'Gemini intro followed by hold phrase still detects relay',
       {
         call: { direction: 'inbound', from_phone: '+18555550111' },
-        transcript: 'Caller: This is Gemini, an automated system by Google calling on a recorded line. Can I get him on the line or take a quote?',
+        transcript: 'Caller: This is Gemini, an automated system by Google calling on a recorded line. Can you hold for me while I check?',
       },
       { detected: true, assistant: 'google_gemini', homeownerName: null, homeownerPhone: null, homeownerEmail: null },
     ],
@@ -172,10 +172,10 @@ describe('detectAiCallerRelay', () => {
       },
     ],
     [
-      'Human recording notes for themselves without third-party relay',
+      'Human calling for a quote on their own house while recording notes',
       {
         call: { direction: 'inbound', from_phone: '+19415550155' },
-        transcript: 'Agent: Waves Pest Control.\nCaller: Hi, I am recording this call for my notes so I remember the price for my yard.',
+        transcript: 'Agent: Waves Pest Control.\nCaller: I\'m calling for a quote on my house. I\'m recording this call for my notes.',
       },
     ],
   ])('does NOT false-positive on %s', (_label, input) => {
@@ -206,6 +206,12 @@ describe('detectAiCallerRelay', () => {
       secondaryContacts: [{ first_name: 'Taylor', last_name: 'Lee', phone: '+18555550163', email: 'taylor@example.com' }],
     });
     expect(tollFreeContact.homeowner.phone).toBeNull();
+
+    // Waves own phone number must never be accepted as a projected homeowner phone.
+    const internalPhoneContact = extractRelayedHomeowner({
+      secondaryContacts: [{ first_name: 'Taylor', last_name: 'Lee', phone: '+19412975749' }],
+    });
+    expect(internalPhoneContact.homeowner.phone).toBeNull();
 
     // V2 secondary_contact mirrors secondary_contacts[0]; first-name-only must not self-conflict.
     const mirroredFirstOnly = extractRelayedHomeowner({
