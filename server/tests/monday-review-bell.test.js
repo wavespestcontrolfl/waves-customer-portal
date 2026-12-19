@@ -128,8 +128,9 @@ describe('one alert for a busy week', () => {
         { id: 't-adv', call_log_id: 'call-adv', reason_code: 'commercial_requires_quote', severity: 'advisory', created_at: '2026-10-01T12:00:00Z', call_first_name: 'Skip', call_last_name: 'Advisory' },
         { id: 't-emg-adv', call_log_id: 'call-emg', reason_code: 'after_hours_emergency', severity: 'advisory', created_at: '2026-10-02T12:00:00Z', call_first_name: 'Booked', call_last_name: 'Emergency' },
         // Advisory prior_complaint_unresolved & advisory cancellation_request MUST remain visible!
-        { id: 't-cmp', call_log_id: 'call-cmp-1', reason_code: 'prior_complaint_unresolved', severity: 'advisory', created_at: '2026-10-27T15:00:00Z', call_first_name: 'Jordan', call_last_name: 'Lee', rel_first_name: null, rel_last_name: null, summary: 'Gate code #4829 secret' },
-        { id: 't-can', call_log_id: 'call-can-1', reason_code: 'cancellation_request', severity: 'advisory', created_at: '2026-10-28T15:00:00Z', call_first_name: 'Morgan', call_last_name: 'Ray' },
+        // Oct 31 09:00 EDT (13:00Z) complaint MUST beat a Nov 3 15:00 EST (20:00Z) visit whose 72h window entry is Oct 31 16:00 EDT (20:00Z)!
+        { id: 't-cmp', call_log_id: 'call-cmp-1', reason_code: 'prior_complaint_unresolved', severity: 'advisory', created_at: '2026-10-31T13:00:00Z', call_first_name: 'Jordan', call_last_name: 'Lee', rel_first_name: null, rel_last_name: null, summary: 'Gate code #4829 secret' },
+        { id: 't-can', call_log_id: 'call-can-1', reason_code: 'cancellation_request', severity: 'advisory', created_at: '2026-11-01T15:00:00Z', call_first_name: 'Morgan', call_last_name: 'Ray' },
       ];
       const whereInCalls = [];
       const fakeDb = jest.fn(() => {
@@ -147,9 +148,9 @@ describe('one alert for a busy week', () => {
           visit_id: 'v-unpinned',
           customer_id: 'c-1',
           scheduled_date: '2026-11-03',
-          window_start: '10:00:00',
+          window_start: '15:00:00',
           service_type: 'Quarterly Pest Control',
-          // Booked 90 days ago, but only entered the 72h review window on Oct 31 — must NOT outrank the Oct 27 complaint!
+          // Booked 90 days ago, but 72h window entry is Oct 31 16:00 EDT — must NOT outrank the Oct 31 09:00 EDT complaint!
           created_at: '2026-08-01T15:00:00Z',
           first_name: 'Casey',
           last_name: 'Brown',
@@ -161,7 +162,7 @@ describe('one alert for a busy week', () => {
       expect(whereInCalls).toContainEqual(['t.status', ['open', 'in_progress']]);
       expect(holds).toEqual({
         count: 3,
-        oldest: { kind: 'prior_complaint_unresolved', label: 'Complaint or safety hold', who: 'Jordan L.', date: 'Oct 27' },
+        oldest: { kind: 'prior_complaint_unresolved', label: 'Complaint or safety hold', who: 'Jordan L.', date: 'Oct 31' },
         link: '/admin/communications#tab=calls&call=call-cmp-1',
         unread: false,
       });
@@ -173,7 +174,7 @@ describe('one alert for a busy week', () => {
       expect(out).toMatchObject({ count: 1, outcome: 'raised', counts: { humanHolds: 3 } });
       const [, , body, opts] = notifyAdmin.mock.calls[0];
       expect(body).toBe('Waiting for you: 3 human holds.');
-      expect(opts.detail).toContain('Oldest unhandled hold: Complaint or safety hold (Oct 27, Jordan L.).');
+      expect(opts.detail).toContain('Oldest unhandled hold: Complaint or safety hold (Oct 31, Jordan L.).');
       expect(opts.detail).not.toContain('#4829');
       expect(opts.link).toBe('/admin/communications#tab=calls&call=call-cmp-1');
 

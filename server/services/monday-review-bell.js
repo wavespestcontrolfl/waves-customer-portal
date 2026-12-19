@@ -36,9 +36,9 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { etDateString } = require('../utils/datetime-et');
 const { MAX_HEADLINE_CHARS, MAX_WHY_CHARS, cutAtWord, raiseAdminAlert } = require('./admin-alert-compose');
-const { loadUnpinnedUpcomingBookedVisits, BOOKED_LOOKAHEAD_DAYS } = require('./geocode-review-alert');
+const { loadUnpinnedUpcomingBookedVisits } = require('./geocode-review-alert');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { dateOnlyString } = require('../utils/date-only');
 
@@ -347,11 +347,10 @@ function shortHoldName(first, last) {
 }
 
 function unpinnedHoldAnchor(v) {
-  const ymd = dateOnlyString(v.scheduledDate);
-  const windowEntryMs = ymd ? parseETDateTime(`${ymd}T00:00`).getTime() - BOOKED_LOOKAHEAD_DAYS * DAY_MS : NaN;
+  const entryMs = v.windowEntryAt ? new Date(v.windowEntryAt).getTime() : NaN;
   const createdMs = v.createdAt ? new Date(v.createdAt).getTime() : NaN;
-  if (Number.isFinite(windowEntryMs) && Number.isFinite(createdMs)) return new Date(Math.max(createdMs, windowEntryMs));
-  if (Number.isFinite(windowEntryMs)) return new Date(windowEntryMs);
+  if (Number.isFinite(entryMs) && Number.isFinite(createdMs)) return new Date(Math.max(createdMs, entryMs));
+  if (Number.isFinite(entryMs)) return new Date(entryMs);
   return Number.isFinite(createdMs) ? new Date(createdMs) : null;
 }
 function holdCandidate(kind, who, anchor, dateLabel, link) {

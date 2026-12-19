@@ -117,6 +117,10 @@ function installDbStub(rows = [], { callLog = [] } = {}) {
         }
         return chain;
       },
+      whereNot(col, val) {
+        preds.push((r) => r[col] !== val);
+        return chain;
+      },
       forUpdate() { return chain; },
       first(...cols) {
         const row = data.find((r) => preds.every((p) => p(r)));
@@ -445,6 +449,53 @@ describe('expireStaleCandidates (owner 2026-12-19)', () => {
     } finally {
       db.schema.hasTable = prevHasTable;
       __resetForTests();
+    }
+  });
+
+  test('stages a fresh candidate when concurrent expiry wins between pending lookup and refresh', async () => {
+    const CALL_ID = '11111111-1111-4111-8111-111111111111';
+    const CUSTOMER_ID = '22222222-2222-4222-8222-222222222222';
+    const data = installDbStub(
+      [{
+        id: 'cand-expired-mid-race',
+        call_log_id: CALL_ID,
+        customer_id: CUSTOMER_ID,
+        field_name: 'last_name',
+        final_recommended_value: 'Rodriguez',
+        source: 'gemini_v2',
+        status: 'pending',
+        evidence_quote: 'old quote',
+        confidence: '0.6',
+      }],
+      { callLog: [{ id: CALL_ID, processing_token: 'owner-token' }] },
+    );
+    // Simulate expireStaleCandidates flipping the row to 'expired' right as the
+    // refresh transaction begins.
+    const db = require('../models/db');
+    const prevTx = db.transaction;
+    db.transaction = async (fn) => {
+      data[0].status = 'expired';
+      return fn(db);
+    };
+    try {
+      const res = await stageCustomerFieldCandidates({
+        callId: CALL_ID,
+        customerId: CUSTOMER_ID,
+        extraction: {},
+        procToken: 'owner-token',
+        v2Extraction: validV2Extraction({
+          caller: { name_full: null, first_name: null, email: null, phone_e164: null },
+          property: { service_address: null },
+          service_request: { primary_service_category: null },
+          evidence: [{ field_path: '/caller/last_name', quote: 'fresh quote Rodriguez', speaker: 'caller' }],
+        }),
+      });
+      expect(res.staged).toBe(1);
+      expect(res.stagedIds).toHaveLength(1);
+      expect(res.stagedIds[0]).not.toBe('cand-expired-mid-race');
+      expect(data.find((r) => r.id === res.stagedIds[0])?.status).toBe('pending');
+    } finally {
+      db.transaction = prevTx;
     }
   });
 });

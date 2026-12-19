@@ -107,6 +107,84 @@ function buildCustomerFieldCandidates({ callId, customerId = null, extraction, v
     .filter(Boolean);
 }
 
+function sameCandidateEvidence(existing, row) {
+  return String(existing.evidence_quote || '') === String(row.evidence_quote || '')
+    && String(existing.confidence ?? '') === String(row.confidence ?? '');
+}
+
+async function refreshPendingCandidateUnderFence(existing, row, procToken) {
+  return db.transaction(async (trx) => {
+    if (procToken) {
+      const held = await trx('call_log')
+        .where({ id: row.call_log_id })
+        .where('processing_token', procToken)
+        .forUpdate()
+        .first('id');
+      if (!held) return { outcome: 'fenced' };
+    }
+    const updated = await trx('customer_field_candidates')
+      .where({ id: existing.id, status: 'pending' })
+      .update({
+        customer_id: row.customer_id || null,
+        evidence_quote: row.evidence_quote,
+        confidence: row.confidence,
+        reason_code: row.reason_code,
+        updated_at: trx.fn.now(),
+      });
+    if (updated > 0) return { outcome: 'refreshed', id: existing.id };
+    const current = await trx('customer_field_candidates')
+      .where({ id: existing.id })
+      .first('status');
+    if (current?.status === 'expired') {
+      const inserted = await trx('customer_field_candidates').insert(row).returning('id');
+      return { outcome: 'inserted', id: inserted?.[0]?.id ?? inserted?.[0] };
+    }
+    return { outcome: 'skipped' };
+  });
+}
+
+async function stageSingleCandidateRow(row, procToken) {
+  const existing = await db('customer_field_candidates')
+    .where({
+      call_log_id: row.call_log_id,
+      field_name: row.field_name,
+      source: row.source,
+    })
+    .where('final_recommended_value', row.final_recommended_value)
+    .whereNot('status', 'expired')
+    .first('id', 'customer_id', 'status', 'evidence_quote', 'confidence');
+
+  if (existing) {
+    // Linkage can change between passes (an unlinked call later linked
+    // and force-reprocessed): a same-value row carrying the old/null
+    // customer_id would be returned as this pass's provenance and then
+    // filtered out by the runner's customer scope, silently dropping
+    // the correction (codex #3413 r17). Evidence must be THIS pass's
+    // too (r21): a still-pending row is relinked AND refreshed under the
+    // fence; a row already resolved under the OLD linkage is history —
+    // stage a fresh row instead.
+    const sameLinkage = (existing.customer_id || null) === (row.customer_id || null);
+    if (sameLinkage && sameCandidateEvidence(existing, row)) {
+      return { id: existing.id, inserted: false };
+    }
+    if (existing.status === 'pending') {
+      // Fenced to the pass that owns the call's processing token (codex
+      // #3413 r18). If concurrent expiry won between lookup and update,
+      // stage a fresh pending row inside the same token-fenced transaction.
+      const refresh = await refreshPendingCandidateUnderFence(existing, row, procToken);
+      if (refresh.outcome === 'refreshed') return { id: refresh.id, inserted: false };
+      if (refresh.outcome === 'inserted') return { id: refresh.id, inserted: true };
+      if (refresh.outcome === 'fenced') {
+        logger.warn(`[call-candidates] candidate refresh fenced out for call ${row.call_log_id} (processing token lost)`);
+      }
+      return { id: null, inserted: false };
+    }
+  }
+
+  const inserted = await db('customer_field_candidates').insert(row).returning('id');
+  return { id: inserted?.[0]?.id ?? inserted?.[0], inserted: true };
+}
+
 async function stageCustomerFieldCandidates(args = {}) {
   const { procToken = null } = args;
   const rows = buildCustomerFieldCandidates(args);
@@ -122,73 +200,9 @@ async function stageCustomerFieldCandidates(args = {}) {
   const stagedIds = [];
   for (const row of rows) {
     try {
-      const existing = await db('customer_field_candidates')
-        .where({
-          call_log_id: row.call_log_id,
-          field_name: row.field_name,
-          source: row.source,
-        })
-        .where('final_recommended_value', row.final_recommended_value)
-        .first('id', 'customer_id', 'status', 'evidence_quote', 'confidence');
-      if (existing) {
-        // Linkage can change between passes (an unlinked call later linked
-        // and force-reprocessed): a same-value row carrying the old/null
-        // customer_id would be returned as this pass's provenance and then
-        // filtered out by the runner's customer scope, silently dropping
-        // the correction (codex #3413 r17). Evidence must be THIS pass's
-        // too (r21): the runner authorizes on evidence_quote/confidence,
-        // so reusing a row whose quote came from an older extraction would
-        // let a stale routine quote suppress a genuine correction — or a
-        // stale pass's quote be consumed under the owning token. A
-        // still-pending row is relinked AND refreshed under the fence; a
-        // row already resolved under the OLD linkage is history — stage a
-        // fresh row instead.
-        const sameEvidence = String(existing.evidence_quote || '') === String(row.evidence_quote || '')
-          && String(existing.confidence ?? '') === String(row.confidence ?? '');
-        if ((existing.customer_id || null) === (row.customer_id || null) && sameEvidence) {
-          stagedIds.push(existing.id);
-          continue;
-        }
-        if (existing.status === 'pending') {
-          // The relink/refresh is fenced to the pass that owns the call's
-          // processing token (codex #3413 r18): a timed-out processor
-          // overlapping the worker that reclaimed its claim must not move
-          // the row back to the stale linkage (or stamp its older
-          // evidence) after the owner updated it — the call_log row is
-          // locked token-conditioned in the same transaction, so a reclaim
-          // (which rewrites processing_token) serializes against this
-          // write. A pass whose token is gone skips the write AND the
-          // provenance id: it fails closed, same as its downstream token
-          // check.
-          const refreshed = await db.transaction(async (trx) => {
-            if (procToken) {
-              const held = await trx('call_log')
-                .where({ id: row.call_log_id })
-                .where('processing_token', procToken)
-                .forUpdate()
-                .first('id');
-              if (!held) return false;
-            }
-            await trx('customer_field_candidates')
-              .where({ id: existing.id, status: 'pending' })
-              .update({
-                customer_id: row.customer_id || null,
-                evidence_quote: row.evidence_quote,
-                confidence: row.confidence,
-                reason_code: row.reason_code,
-                updated_at: trx.fn.now(),
-              });
-            return true;
-          });
-          if (refreshed) stagedIds.push(existing.id);
-          else logger.warn(`[call-candidates] candidate refresh fenced out for call ${row.call_log_id} (processing token lost)`);
-          continue;
-        }
-      }
-      const inserted = await db('customer_field_candidates').insert(row).returning('id');
-      const id = inserted?.[0]?.id ?? inserted?.[0];
-      if (id != null) stagedIds.push(id);
-      staged += 1;
+      const result = await stageSingleCandidateRow(row, procToken);
+      if (result.id != null) stagedIds.push(result.id);
+      if (result.inserted) staged += 1;
     } catch (err) {
       logger.warn(`[call-candidates] candidate skipped for call ${row.call_log_id}: ${err.message}`);
     }
