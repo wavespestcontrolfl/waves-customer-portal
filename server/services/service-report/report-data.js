@@ -60,7 +60,7 @@ const { buildWateringInstruction, lateCloseInstruction, composeBannerLines, norm
 const { lawnVisitClosedLate } = require('./lawn-watering-late-close');
 const lawnWaterInRain = require('./lawn-water-in-rain');
 const { frozenForecastLine, attachLiveCloseOut } = require('./lawn-watering-forecast');
-const { reportProductCopyGateOn, reportProductCopyForApplicationProduct } = require('./report-product-copy');
+const { reportProductCopyGateOn, allowsReportProductCopy, reportProductCopyForApplicationProduct } = require('./report-product-copy');
 const { validatePhotoChainRows } = require('./photo-chain');
 const { buildSatelliteTreatmentMapContext } = require('./satellite-treatment-map');
 const { computeLinearFt, computeOnSiteMin } = require('./metrics-band');
@@ -5686,7 +5686,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
         // service type never surfaces as "termite" and never spuriously gets
         // copy it can't confirm is termite-safe either; it comes down to
         // "not termite" only through that same existing default.
-        ...(reportProductCopyGateOn() && serviceLine !== 'termite'
+        ...(reportProductCopyGateOn() && allowsReportProductCopy(serviceLine, product)
           ? (() => {
             // service.city is the visit's own city (COALESCE stamped
             // service_address_city, customers.city — the exact precedence

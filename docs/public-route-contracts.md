@@ -785,10 +785,11 @@ product that matches the static reviewed config
 primarily (`product.epa_reg_number`, resolved off the catalog join the same
 way the existing product-safety fields are; a NON-EMPTY EPA reg is
 authoritative and never falls back to a name alias) and NOT on a
-termite-family report (`serviceLine !== 'termite'`, `detectServiceLine` /
-`service.service_line` from `service-line-configs.js` — Taurus SC and other
+termite-family report (`allowsReportProductCopy(serviceLine, product)`:
+`serviceLine !== 'termite' || isBoraCareProduct(product)` — Taurus SC and other
 pest-line products carry ant/roach-specific wording that does not belong on
-a termite liquid/trench/bait visit), or by an explicit normalized-name alias
+a termite liquid/trench/bait visit, while Bora-Care `EPA 64405-1` carries its
+own wood-treatment copy), or by an explicit normalized-name alias
 list when no EPA reg is recorded at all (a hand-entered row with no catalog
 `product_id` still carries its snapshotted `product_name`) — gets
 `applications[N].product.report_copy: { how_it_works, also_labeled_for,
