@@ -697,8 +697,18 @@ const paymentColumns = (trx) => ['p.id', 'p.customer_id', 'p.statement_id', 'p.s
   trx.raw('COALESCE(p.surcharge_amount_cents, 0) as surcharge_cents'),
   trx.raw('ROUND(p.amount * 100)::bigint as charged_cents'),
   trx.raw("NULLIF(p.metadata->>'invoice_id', '') as metadata_invoice_id"),
+  trx.raw("NULLIF(p.metadata->>'settled_event_at', '') as settled_event_at"),
   trx.raw("to_char(p.payment_date, 'YYYY-MM-DD') as payment_on"),
   trx.raw('COALESCE(p.base_amount_cents, ROUND(p.amount * 100))::bigint as base_cents')];
+
+function settledPaymentDateOf(payment) {
+  const raw = payment?.settled_event_at;
+  if (raw) {
+    const ms = Number.isFinite(Number(raw)) ? Number(raw) * (Number(raw) < 1e12 ? 1000 : 1) : Date.parse(raw);
+    if (Number.isFinite(ms)) return etDateOf(new Date(ms));
+  }
+  return payment?.payment_on || null;
+}
 
 /**
  * The payments inside the sale's window (up to the run's week) that have no entry yet: the sale's customers' payments,
@@ -758,7 +768,8 @@ async function newFigures(trx, sale, weekEnd, skip, techState = null) {
     .select('id', 'customer_id', 'invoice_number', 'stripe_payment_intent_id');
   const totals = await statementTotals(trx, statementIds);
   for (const payment of payments) {
-    if (techState && !isEmployedOnDate(techState, payment.payment_on)) continue;
+    const settledOn = settledPaymentDateOf(payment) || payment.payment_on;
+    if (techState && !isEmployedOnDate(techState, settledOn)) continue;
     for (const paid of paidInvoices(payment, invoices, customerInvoices, totals)) add(payment, 'payment', paid);
   }
   return figures;
@@ -823,8 +834,9 @@ function evaluateDepositEntry(entry, payment, sale, today) {
 function evaluatePaymentEntry(entry, payment, sale, today, techState) {
   const previous = BigInt(entry.refund_counted_cents);
   const liveDate = payment?.payment_on || entry.payment_on;
+  const settledOn = settledPaymentDateOf(payment) || liveDate;
   const outOfWindow = Boolean(liveDate < sale.accepted_on || liveDate > sale.window_end);
-  const ineligible = Boolean(techState && !isEmployedOnDate(techState, liveDate));
+  const ineligible = Boolean(techState && !isEmployedOnDate(techState, settledOn));
   if (ineligible || outOfWindow || !payment || !COUNTED_STATUSES.includes(payment.status) || !settledStatementRow(payment)) {
     return { entry, counted: 0n, commission: 0n, refund: previous, paymentOn: liveDate };
   }

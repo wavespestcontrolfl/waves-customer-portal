@@ -160,6 +160,10 @@ async function closeActiveEmploymentPeriod(trx, {
 async function updateClosedEndDate(trx, { technicianId, hireDate, createdAt = null, endedOn, today }) {
   const latest = await latestPeriodOf(trx, technicianId);
   if (!latest) {
+    const cleanHire = dateOnlyString(hireDate);
+    if (validDateOnly(cleanHire) && endedOn < cleanHire) {
+      return { error: `employmentEndedOn (${endedOn}) cannot be before the hire date (${cleanHire})` };
+    }
     const startDate = fallbackStartDate({ hireDate, createdAt, capDate: endedOn, today });
     await trx('technician_employment_periods').insert({
       technician_id: technicianId,

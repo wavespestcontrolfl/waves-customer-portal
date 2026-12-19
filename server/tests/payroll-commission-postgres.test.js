@@ -1402,10 +1402,9 @@ postgres('payroll commission ledger', () => {
       expect(dateOnly(rows[0].payment_on)).toBe('2026-09-22');
 
       // P0 #5: Retroactive separation correction AFTER 12-month window still zeroes post-exit deposit entry!
-      const [saleRow] = await trx('commission_sales').where({ technician_id: tech }).select('id');
-      await trx.raw('ALTER TABLE commission_sales DISABLE TRIGGER protect_commission_sales');
-      await trx('commission_sales').where({ id: saleRow.id }).update({ window_end: '2026-09-01' });
-      await trx.raw('ALTER TABLE commission_sales ENABLE TRIGGER protect_commission_sales');
+      // Advance clock past the original 12-month window_end while keeping deposit receipt inside window_end,
+      // proving ONLY the employment cutoff (not window_end) zeroes the entry.
+      nowSpy.mockReturnValue(Date.parse('2028-01-15T15:00:00Z'));
       await trx('technician_employment_periods').where({ technician_id: tech }).update({ ended_on: '2026-09-10' });
       await trx('technicians').where({ id: tech }).update({ employment_ended_on: '2026-09-10' });
       const resynced = await recompute(run2.body.run.id);
