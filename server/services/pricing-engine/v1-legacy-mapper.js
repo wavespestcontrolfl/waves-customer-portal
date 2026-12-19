@@ -385,18 +385,11 @@ function measurementMetadataFields(li = {}) {
     'roachType',
     'roachTypeWasDefaulted',
     'bracketPrice',
-    'priceOverridden',
-    'enginePrice',
+    'priceOverridden', 'priceRaised', 'priceRaisable', 'priceRaiseAmount', 'priceRaiseUnit',
+    'enginePrice', 'enginePerApp', 'engineAnnual', 'engineMonthly',
     'engineTotal',
-    'enginePerApp',
-    'engineAnnual',
-    'engineMonthly',
     'priceOverrideReason',
     'priceOverridable',
-    'priceRaised',
-    'priceRaisable',
-    'priceRaiseAmount',
-    'priceRaiseUnit',
     'severity',
     'severitySource',
     'pricingModel',
@@ -1596,11 +1589,7 @@ function mapV1ToLegacyShape(v1Result) {
       service: 'termite_bait_installation',
       name: isSetup ? 'Station Setup' : `${CAP(tbLI.system)} Installation`,
       price: tmInstall,
-      detail: isSetup
-        ? (inst.priceRaised === true
-          ? `${tbLI.stations} stations · Waves-owned`
-          : `${tbLI.stations} stations · $${tbLI.setup?.perStation ?? ''} per station · Waves-owned`)
-        : `${tbLI.stations} stations · ${tbLI.perimeter} linear ft perimeter`,
+      detail: require('./line-price-raises').termiteInstallDetailText(tbLI, isSetup),
       ...(isSetup ? { kind: 'setup', tierDiscountable: false } : {}),
       ...(Number(tbLI.stations) > 0 ? { stations: Number(tbLI.stations) } : {}),
       ...(Number(tbLI.installEstimatedOnSiteMinutes) > 60 ? { estimatedOnSiteMinutes: Math.round(Number(tbLI.installEstimatedOnSiteMinutes)) } : {}),

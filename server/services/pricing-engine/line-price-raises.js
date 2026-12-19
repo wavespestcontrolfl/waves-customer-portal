@@ -414,24 +414,96 @@ function applyTermiteInstallOverride(lineItems, entry, { uniqueStrings, addRouti
   applyTermiteInstallRaise(tb, roundMoney(entry.rawRaise), entry.reason);
 }
 
-function floorLawnBeforeRaises(lineItems, legacyRaiseList, floorFn, minPerVisit) {
-  if (legacyRaiseList) return;
+function floorLawnBeforeRaises(lineItems, lawnFloorCtx, floorFn) {
+  if (!lawnFloorCtx || lawnFloorCtx.legacyRaiseList) return;
   for (const li of lineItems) {
-    if (li?.service === 'lawn_care' && li.annual) floorFn(li, minPerVisit);
+    if (li?.service === 'lawn_care' && li.annual) floorFn(li, lawnFloorCtx.minPerVisit);
   }
+}
+
+function applyAllLinePriceOverrides(lineItems, raw, ctx) {
+  const { linePriceOverrideEligible, overrideLinePrice, floorLawnListToRealMinimum, lawnFloorCtx, marginFloor, uniqueStrings, addRoutingWarning } = ctx;
+  floorLawnBeforeRaises(lineItems, lawnFloorCtx, floorLawnListToRealMinimum);
+  const serviceLineCounts = new Map();
+  for (const item of lineItems) serviceLineCounts.set(item?.service, (serviceLineCounts.get(item?.service) || 0) + 1);
+  for (const item of lineItems) {
+    if (linePriceOverrideEligible(item, serviceLineCounts)) item.priceOverridable = true;
+  }
+  stampRaisableMarkers(lineItems, serviceLineCounts);
+  const overrides = normalizeOverridesMap(raw);
+  if (overrides.size === 0) return;
+  const matched = new Set();
+  if (overrides.has('termite_bait_installation')) {
+    matched.add('termite_bait_installation');
+    applyTermiteInstallOverride(lineItems, overrides.get('termite_bait_installation'), { uniqueStrings, addRoutingWarning });
+  }
+  for (const item of lineItems) {
+    if (!overrides.has(item?.service)) continue;
+    matched.add(item.service);
+    applyLineEntryOverride(item, overrides.get(item.service), { overrideLinePrice, marginFloor, uniqueStrings, addRoutingWarning });
+  }
+  overrides.forEach((_entry, service) => {
+    if (!matched.has(service)) addRoutingWarning(`Price override for ${service} ignored — no priced line with that service key on this estimate.`);
+  });
+}
+
+function applyLineEntryOverride(item, entry, ctx) {
+  const { overrideLinePrice, marginFloor, uniqueStrings, addRoutingWarning } = ctx;
+  if (entry.hasRaise) {
+    if (item.priceRaisable !== true) return addRoutingWarning(`Price raise for ${item.service} ignored — that line cannot be raised.`);
+    return applySingleRaiseOverride(item, entry.rawRaise, entry.reason, { overrideLinePrice, marginFloor, uniqueStrings, addRoutingWarning });
+  }
+  if (item.priceOverridable !== true) {
+    return addRoutingWarning(`Price override for ${item.service} ignored — only a priced one-time or specialty line with its own service key can be overridden.`);
+  }
+  if (!isPositiveMoney(entry.rawPrice)) {
+    item.warnings = uniqueStrings([
+      ...(Array.isArray(item.warnings) ? item.warnings : []),
+      `Ignoring invalid price override for ${item.service} — the engine price applies. Enter a positive dollar amount to override.`,
+    ]);
+    return;
+  }
+  overrideLinePrice(item, roundMoney(entry.rawPrice), entry.reason);
+}
+
+function isAdminForPriceRaise({ waiveSetupFeeAllowed, moveAllowed, technician } = {}) {
+  return waiveSetupFeeAllowed === true || moveAllowed === true || String(technician?.role || '').toLowerCase() === 'admin';
+}
+
+function attachAdminPriceRaiseFlag(mapped, techRole) {
+  if (mapped && isAdminPriceRaiseAvailable(techRole)) mapped.priceRaiseAvailable = true;
+}
+
+function generateWithPriceRaiseGuard(generateWithFleaRecord, generateEstimate, v1Input, fleaRecord, guardOpts = {}) {
+  const enforce = guardOpts.enforce === true
+    || (guardOpts.replaySavedPricingKnobs !== true && guardOpts.enforcePriceRaisePolicy === true);
+  const isAdmin = guardOpts.isAdmin === true || guardOpts.priceRaiseAllowed === true;
+  const guard = guardRecomputePriceOverridesBefore(v1Input, {
+    enforce, isAdmin, storedEstimateData: guardOpts.storedEstimateData,
+  });
+  const v1 = generateWithFleaRecord(generateEstimate, v1Input, fleaRecord);
+  assertRaiseOnlyApplied(v1.lineItems, v1Input?.linePriceOverrides, guard);
+  return v1;
+}
+
+function termiteInstallDetailText(tbLI, isSetup) {
+  if (!isSetup) return `${tbLI.stations} stations · ${tbLI.perimeter} linear ft perimeter`;
+  return tbLI.installation?.priceRaised === true
+    ? `${tbLI.stations} stations · Waves-owned`
+    : `${tbLI.stations} stations · $${tbLI.setup?.perStation ?? ''} per station · Waves-owned`;
 }
 
 module.exports = {
   INTERNAL_PRICE_OVERRIDE_KEYS, LINE_PRICE_OVERRIDE_REASON_MAX,
   RAISE_ONLY_ERROR_MESSAGE, RAISE_REASON_REQUIRED_MESSAGE, RAISE_GATED_ERROR_MESSAGE,
   RAISE_ADMIN_ONLY_MESSAGE, RAISE_NOT_RAISABLE_MESSAGE,
-  isEstimatePriceRaiseGateOn, isAdminPriceRaiseAvailable, storedLinePriceOverridesOf,
-  canonicalizePersistedLinePriceOverrides, applyReplayLinePriceOverrides,
-  guardRecomputePriceOverridesBefore, guardNonRecomputedPriceRaises,
-  termiteInstallRaiseMappedFields, resolveRecurringVisits, resolveRecurringPerApp,
+  isEstimatePriceRaiseGateOn, isAdminPriceRaiseAvailable, isAdminForPriceRaise, attachAdminPriceRaiseFlag,
+  storedLinePriceOverridesOf, canonicalizePersistedLinePriceOverrides, applyReplayLinePriceOverrides,
+  guardRecomputePriceOverridesBefore, guardNonRecomputedPriceRaises, generateWithPriceRaiseGuard,
+  termiteInstallRaiseMappedFields, termiteInstallDetailText, resolveRecurringVisits, resolveRecurringPerApp,
   isRecurringRaiseEligible, isTermiteInstallRaiseEligible, stampRaisableMarkers,
   normalizeOverrideEntry, normalizeOverridesMap, applyRecurringRaise, applyTermiteInstallRaise,
-  applySingleRaiseOverride, applyTermiteInstallOverride, floorLawnBeforeRaises,
+  applySingleRaiseOverride, applyTermiteInstallOverride, floorLawnBeforeRaises, applyAllLinePriceOverrides,
   hasNewOrChangedPriceOverrides, validateNewLinePriceOverridesInput, assertRaiseOnlyApplied,
   stripOverrideReasonsForReplay, extractAppliedRaisesFromEngine,
 };

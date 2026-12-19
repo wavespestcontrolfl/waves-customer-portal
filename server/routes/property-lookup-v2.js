@@ -6604,8 +6604,7 @@ router.post('/calculate-estimate', async (req, res) => {
     v1Input = await require('../services/member-free-wasp-usage').attachMemberFreeWaspUsageForQuote(require('../models/db'), v1Input, options, req.techRole);
     v1Input = await require('../services/pricing-engine/trusted-catalog-pricing')
       .withTrustedCatalogPricing(v1Input);
-    let fleaRecord = null;
-    let storedBlobForPriceRaise = null;
+    let fleaRecord = null, storedBlobForPriceRaise = null;
     if (options?.reviseEstimateId && req.techRole === 'admin') {
       const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       if (UUID.test(String(options.reviseEstimateId))) {
@@ -6614,20 +6613,14 @@ router.post('/calculate-estimate', async (req, res) => {
           ? (() => { try { return JSON.parse(storedRow.estimate_data); } catch { return null; } })()
           : storedRow.estimate_data);
         if (storedBlob) {
-          storedBlobForPriceRaise = storedBlob;
-          fleaRecord = require('../services/estimate-flea-size-replay').fleaPriceRecord(storedRow, storedBlob, { translate: translateV2CallToV1Input, nextAddress: options?.address });
+          storedBlobForPriceRaise = storedBlob; fleaRecord = require('../services/estimate-flea-size-replay').fleaPriceRecord(storedRow, storedBlob, { translate: translateV2CallToV1Input, nextAddress: options?.address });
           v1Input.year1PrepayNoPercent = require('../services/estimate-converter').estimateHasNoYear1PrepayPercent(storedBlob);
           require('../services/estimate-tree-shrub-knob-replay').applyUnchangedRevisionPricingKnobs(v1Input, storedBlob, storedRow);
           require('../services/commercial-floor-replay').applyStoredCommercialAutoPriceSignal(v1Input, storedBlob);
         }
       }
     }
-    const PriceRaises = require('../services/pricing-engine/line-price-raises');
-    const raiseGuard = PriceRaises.guardRecomputePriceOverridesBefore(v1Input, {
-      enforce: true, isAdmin: req.techRole === 'admin', storedEstimateData: storedBlobForPriceRaise,
-    });
-    const v1 = require('../services/estimate-flea-size-replay').generateWithFleaRecord(pricingEngine.generateEstimate, v1Input, fleaRecord);
-    PriceRaises.assertRaiseOnlyApplied(v1.lineItems, v1Input.linePriceOverrides, raiseGuard);
+    const v1 = require('../services/pricing-engine/line-price-raises').generateWithPriceRaiseGuard(require('../services/estimate-flea-size-replay').generateWithFleaRecord, pricingEngine.generateEstimate, v1Input, fleaRecord, { enforce: true, isAdmin: req.techRole === 'admin', storedEstimateData: storedBlobForPriceRaise });
     // The same zeroing the save-time recompute applies to a waived setup fee
     // (pest initialFee + solo mosquito membershipSetupFeeWaived), before the mapper sums it.
     const setupFeeWaivedByOperatorOrMove = moveSetupFeeWaived || manualSetupFeeWaived;
@@ -6673,8 +6666,7 @@ router.post('/calculate-estimate', async (req, res) => {
       }
     } catch (_) { /* a convenience flag; the save decides */ }
     // Shared gate flags exposed to Admin EstimateToolViewV2 independently of replayed line stamps.
-    Object.assign(mapped, require('../config/feature-gates').lawnV2FeatureFlags());
-    if (PriceRaises.isAdminPriceRaiseAvailable(req.techRole)) mapped.priceRaiseAvailable = true;
+    Object.assign(mapped, require('../config/feature-gates').lawnV2FeatureFlags()); require('../services/pricing-engine/line-price-raises').attachAdminPriceRaiseFlag(mapped, req.techRole);
     // The linked member's current services at the tier this quote moves
     // them to, for staff to tick (owner 2026-10-30 option B). Read-only; a
     // failure only leaves the list off.

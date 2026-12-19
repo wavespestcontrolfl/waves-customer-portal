@@ -512,62 +512,12 @@ function overrideLinePrice(item, price, reason, { additive = false } = {}) {
   item.priceOverrideReason = reason || null;
 }
 
-const {
-  stampRaisableMarkers,
-  normalizeOverridesMap,
-  applySingleRaiseOverride,
-  applyTermiteInstallOverride,
-  floorLawnBeforeRaises,
-} = require('./line-price-raises');
+const { applyAllLinePriceOverrides } = require('./line-price-raises');
 
-function applyLinePriceOverrides(lineItems, raw, addRoutingWarning) {
-  // The builder offers an override/raise only on lines stamped here: the legacy
-  // mapper also synthesizes one-time rows from nested engine fields (misting
-  // installation, etc.) whose keys no engine line carries.
-  const serviceLineCounts = new Map();
-  for (const item of lineItems) serviceLineCounts.set(item?.service, (serviceLineCounts.get(item?.service) || 0) + 1);
-  for (const item of lineItems) {
-    if (linePriceOverrideEligible(item, serviceLineCounts)) item.priceOverridable = true;
-  }
-  stampRaisableMarkers(lineItems, serviceLineCounts);
-  const overrides = normalizeOverridesMap(raw);
-  if (overrides.size === 0) return;
-  const matched = new Set();
-  if (overrides.has('termite_bait_installation')) {
-    matched.add('termite_bait_installation');
-    applyTermiteInstallOverride(lineItems, overrides.get('termite_bait_installation'), { uniqueStrings, addRoutingWarning });
-  }
-  for (const item of lineItems) {
-    if (!overrides.has(item?.service)) continue;
-    matched.add(item.service);
-    const entry = overrides.get(item.service);
-    if (entry.hasRaise) {
-      if (item.priceRaisable !== true) {
-        addRoutingWarning(`Price raise for ${item.service} ignored — that line cannot be raised.`);
-        continue;
-      }
-      applySingleRaiseOverride(item, entry.rawRaise, entry.reason, { overrideLinePrice, marginFloor: GLOBAL.MARGIN_FLOOR, uniqueStrings, addRoutingWarning });
-      continue;
-    }
-    if (item.priceOverridable !== true) {
-      addRoutingWarning(`Price override for ${item.service} ignored — only a priced one-time or specialty line with its own service key can be overridden.`);
-      continue;
-    }
-    const n = Number(entry.rawPrice);
-    const rounded = Number.isFinite(n) ? roundMoney(n) : NaN;
-    if (!(Number.isFinite(n) && n > 0 && rounded >= 0.01)) {
-      item.warnings = uniqueStrings([
-        ...(Array.isArray(item.warnings) ? item.warnings : []),
-        `Ignoring invalid price override for ${item.service} — the engine price applies. Enter a positive dollar amount to override.`,
-      ]);
-      continue;
-    }
-    overrideLinePrice(item, rounded, entry.reason);
-  }
-  overrides.forEach((_entry, service) => {
-    if (!matched.has(service)) {
-      addRoutingWarning(`Price override for ${service} ignored — no priced line with that service key on this estimate.`);
-    }
+function applyLinePriceOverrides(lineItems, raw, addRoutingWarning, lawnFloorCtx = null) {
+  applyAllLinePriceOverrides(lineItems, raw, {
+    linePriceOverrideEligible, overrideLinePrice, floorLawnListToRealMinimum,
+    lawnFloorCtx, marginFloor: GLOBAL.MARGIN_FLOOR, uniqueStrings, addRoutingWarning,
   });
 }
 
@@ -3682,8 +3632,7 @@ function generateEstimate(input) {
   assertAreaAddOnHostVisit(areaAddOns, lineItems);
 
   assertFinitePriceFields(lineItems);
-  floorLawnBeforeRaises(lineItems, legacyLawnMinRaiseList(input), floorLawnListToRealMinimum, lawnMinimumPerVisitAfterDiscountResolved);
-  applyLinePriceOverrides(lineItems, input.linePriceOverrides, addRoutingWarning);
+  applyLinePriceOverrides(lineItems, input.linePriceOverrides, addRoutingWarning, { legacyRaiseList: legacyLawnMinRaiseList(input), minPerVisit: lawnMinimumPerVisitAfterDiscountResolved });
   assertFinitePriceFields(lineItems);
 
   // ── 4. Determine WaveGuard tier ────────────────────────────

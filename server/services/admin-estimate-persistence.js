@@ -1463,15 +1463,8 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
         v1Input.services.pest.version = resolvedVersion;
       }
     }
-    const PriceRaises = require('./pricing-engine/line-price-raises');
-    const raiseGuard = PriceRaises.guardRecomputePriceOverridesBefore(v1Input, {
-      enforce: deps.replaySavedPricingKnobs !== true && deps.enforcePriceRaisePolicy === true,
-      isAdmin: deps.priceRaiseAllowed === true,
-      storedEstimateData: deps.storedEstimateData,
-    });
     // A revision of a delivered estimate keeps a retained flea line's stored row as sent unless the operator changed what moves its price.
-    const v1 = require('./estimate-flea-size-replay').generateWithFleaRecord(generateEstimate, v1Input, deps.fleaRecord);
-    PriceRaises.assertRaiseOnlyApplied(v1.lineItems, v1Input.linePriceOverrides, raiseGuard);
+    const v1 = require('./pricing-engine/line-price-raises').generateWithPriceRaiseGuard(require('./estimate-flea-size-replay').generateWithFleaRecord, generateEstimate, v1Input, deps.fleaRecord, deps);
     // True setup-fee waiver: the legacy mapper counts the pest line's
     // initialFee into oneTime.total/year1, which would reintroduce the
     // waived $99 into the stored totals on every reprice of an
@@ -1546,15 +1539,13 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   // Quote-required / manager-approval estimates carry no billable price yet —
   // leave them exactly as today (authority null, no recompute), but never
   // persist a client-forged Year-1 prepay stamp or unvalidated price raises.
-  const PriceRaises = require('./pricing-engine/line-price-raises');
   if (quoteRequired) {
-    PriceRaises.guardNonRecomputedPriceRaises(estimateData, { enforce: enforcePriceRaisePolicy === true, isAdmin: priceRaiseAllowed === true, storedEstimateData, quoteRequired: true });
-    stampYear1PrepayOnClientFallbackSave(estimateData, { storedEstimateData });
-    stampTermiteBaitPctExclusionOnQuoteRequired(estimateData, { storedEstimateData });
+    require('./pricing-engine/line-price-raises').guardNonRecomputedPriceRaises(estimateData, { enforce: enforcePriceRaisePolicy === true, isAdmin: priceRaiseAllowed === true, storedEstimateData, quoteRequired: true });
+    stampYear1PrepayOnClientFallbackSave(estimateData, { storedEstimateData }); stampTermiteBaitPctExclusionOnQuoteRequired(estimateData, { storedEstimateData });
     guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData, clientPreview, quoteRequired: true });
     return { totals: clientPreview, audit, fallbackReason: null };
   }
-  PriceRaises.canonicalizePersistedLinePriceOverrides(estimateData);
+  require('./pricing-engine/line-price-raises').canonicalizePersistedLinePriceOverrides(estimateData);
 
   let result;
   try {
@@ -1642,8 +1633,7 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   // quote (replaySavedPricingKnobs) keeps the sent price. All four sit AFTER the log lines above: a refused save commits nothing, so
   // the route's engine-error bell never rings, and the error-level line is then the only trace of a broken engine.
   assertPestAboveTableClientFallbackSave(estimateData, { storedEstimateData });
-  assertSpecialtyClientFallbackSave(estimateData);
-  PriceRaises.guardNonRecomputedPriceRaises(estimateData, { enforce: enforcePriceRaisePolicy === true, isAdmin: priceRaiseAllowed === true, storedEstimateData });
+  assertSpecialtyClientFallbackSave(estimateData); require('./pricing-engine/line-price-raises').guardNonRecomputedPriceRaises(estimateData, { enforce: enforcePriceRaisePolicy === true, isAdmin: priceRaiseAllowed === true, storedEstimateData });
   stampPestAboveTableOnClientFallbackSave(estimateData, { storedEstimateData });
   guardPestGatesOnClientFallbackSave(estimateData, { storedEstimateData });
   stampSpecialtyOnClientFallbackSave(estimateData, { storedEstimateData });
@@ -2865,6 +2855,13 @@ async function recordEstimatePriceRaiseAudit(trx, { mode, estimate, priorEstimat
   });
 }
 
+async function finalizeEstimateWriteInTrx(trx, estimate, { now, mode, priorEstimate, technicianId, technician }) {
+  await recordEstimatePriceRaiseAudit(trx, {
+    mode, estimate, priorEstimateData: priorEstimate ? parseStoredEstimateData(priorEstimate.estimate_data) : null, technicianId, technician,
+  });
+  return autoFillSoldBy(trx, estimate, { now });
+}
+
 function sanitizeClientSetupFeeWaivers(
   trustedEstimateData,
   { storedEstimateData, storedEstimateRow, body, technician, moveAllowed, waiveSetupFeeAllowed },
@@ -3109,10 +3106,7 @@ async function resolveEstimateWritePayload({
     returningAnswerHeld,
     // Revise only: the stored estimate. A save the server cannot price keeps its rule stamps (pest above 5,500 sq ft, the specialty
     // prices), and is read at its size (pest above 5,500 sq ft).
-    storedEstimateData,
-    storedEstimateRow,
-    priceRaiseAllowed: waiveSetupFeeAllowed === true || moveAllowed === true || String(technician?.role || '').toLowerCase() === 'admin',
-    enforcePriceRaisePolicy: true,
+    storedEstimateData, storedEstimateRow, priceRaiseAllowed: require('./pricing-engine/line-price-raises').isAdminForPriceRaise({ waiveSetupFeeAllowed, moveAllowed, technician }), enforcePriceRaisePolicy: true,
   });
   if (pricingOut && typeof pricingOut === 'object') pricingOut.fallbackReason = pricing.fallbackReason || null;
   // The rule's answer, stored as the operator waiver every setup-fee reader honors, with its evidence.
@@ -3604,13 +3598,6 @@ async function createOrReuseAdminEstimate({
           // maximal edit, not a sent-unedited (same contract as
           // reviseAdminEstimate — see estimate-learning.js).
           await recordPreSendRevision({ priorEstimate: existingEstimate, trx });
-          await recordEstimatePriceRaiseAudit(trx, {
-            mode: 'revise',
-            estimate: updated,
-            priorEstimateData: parseStoredEstimateData(existingEstimate?.estimate_data),
-            technicianId,
-            technician,
-          });
           // A reused lead draft supersedes the webhook draft the same way a
           // new estimate does (codex #6394 r1).
           if (updated.customer_id) {
@@ -3618,7 +3605,7 @@ async function createOrReuseAdminEstimate({
           }
           clearEstimatePricingCache(existingEstimate.id);
           return {
-            estimate: await autoFillSoldBy(trx, updated, { now }),
+            estimate: await finalizeEstimateWriteInTrx(trx, updated, { now, mode: 'revise', priorEstimate: existingEstimate, technicianId, technician }),
             reused: true,
             memberLinkageWarning,
             pricingFallbackReason: pricingOut.fallbackReason || null,
@@ -3644,13 +3631,6 @@ async function createOrReuseAdminEstimate({
       token,
       expires_at: expiresAt,
     }).returning('*');
-    await recordEstimatePriceRaiseAudit(trx, {
-      mode: 'create',
-      estimate: created,
-      priorEstimateData: null,
-      technicianId,
-      technician,
-    });
     if (lockedMove) await Moves.attachMoveEstimate(trx, lockedMove.id, created.id);
 
     if (linkedLeadId) {
@@ -3668,7 +3648,7 @@ async function createOrReuseAdminEstimate({
     }
 
     return {
-      estimate: await autoFillSoldBy(trx, created, { now }),
+      estimate: await finalizeEstimateWriteInTrx(trx, created, { now, mode: 'create', priorEstimate: null, technicianId, technician }),
       reused: false,
       memberLinkageWarning,
       pricingFallbackReason: pricingOut.fallbackReason || null,
@@ -4769,13 +4749,6 @@ async function reviseAdminEstimate({
     // exists would let a concurrent send read the draft as "unedited" (see
     // estimate-learning.js for the concurrency contract).
     await recordPreSendRevision({ priorEstimate: lockedPrior, trx });
-    await recordEstimatePriceRaiseAudit(trx, {
-      mode: 'revise',
-      estimate: row,
-      priorEstimateData: parseStoredEstimateData(lockedPrior?.estimate_data),
-      technicianId,
-      technician,
-    });
     // A staff correction / confirmation that just cleared the draft's
     // county-roll block is the AUTHORITATIVE verdict for that premise: it
     // lands on the linked lead too (its flag cleared, a clean
@@ -4961,7 +4934,7 @@ async function reviseAdminEstimate({
         }
       }
     }
-    return autoFillSoldBy(trx, row, { now });
+    return finalizeEstimateWriteInTrx(trx, row, { now, mode: 'revise', priorEstimate: lockedPrior, technicianId, technician });
   });
   if (!updated) {
     throw errorWithStatus('Estimate was accepted, locked, converted, or expired while you were editing. Refresh and retry.', 409);
