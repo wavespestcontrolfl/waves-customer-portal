@@ -40,8 +40,8 @@ const TRAILING_SEND_NOW_RE = /(?:^|[\s,.;:!?-]+)send\s+now[.!?]*\s*$/i;
 const PARA_BREAK_PHRASE_RE = /\s*[,.;:!?-]*\s*\b(?:new\s+paragraph|paragraph\s+break|next\s+paragraph|space\s+or\s+break|space\s+break)\b\s*(?:[,;:!?-]|\.(?!\d))*\s*/gi;
 // Bare "break" ONLY in command position: preceded by punctuation and followed by punctuation or end.
 const BARE_BREAK_CMD_RE = /([,.;:!?])\s*\bbreak\b\s*(?:(?:[,;:!?-]|\.(?!\d))+\s*|$)/gi;
-// Line break commands (preserve sentence-ending punctuation before \n so sentence stops stay intact).
-const LINE_BREAK_PHRASE_RE = /\s*([.!?])?[,;:-]*\s*\b(?:new\s+line|line\s+break)\b\s*(?:[,;:!?-]|\.(?!\d))*\s*/gi;
+// Line break commands (preserve sentence-ending punctuation on either side before \n so sentence stops stay intact).
+const LINE_BREAK_PHRASE_RE = /\s*([.;!?])?[,:-]*\s*\b(?:new\s+line|line\s+break)\b\s*([.;!?])?(?:[,:-]|\.(?!\d))*\s*/gi;
 
 function extractVoiceCommands(rawText) {
   let text = String(rawText || '').trim();
@@ -74,10 +74,12 @@ function extractVoiceCommands(rawText) {
     return rest ? `${endPunct}\n\n` : endPunct;
   });
 
-  // 3. Spoken line breaks -> \n (preserving any preceding sentence-ending punctuation).
-  text = text.replace(LINE_BREAK_PHRASE_RE, (_, endPunct) => {
+  // 3. Spoken line breaks -> \n (preserving sentence-ending punctuation on either side, never eating leading decimals like ".25").
+  text = text.replace(LINE_BREAK_PHRASE_RE, (match, beforeStop, afterStop, offset, full) => {
     commands.breaks += 1;
-    return `${endPunct || ''}\n`;
+    const afterChar = afterStop === '.' && /^\d/.test(full.slice(offset + match.length)) ? '' : (afterStop || '');
+    const trailingDot = afterStop === '.' && !afterChar ? '.' : '';
+    return `${beforeStop || afterChar || ''}\n${trailingDot}`;
   });
 
   // Clean up spacing around newlines and capitalize start of new paragraph.
@@ -290,6 +292,9 @@ const MEASURE_PROTECTED_UNITS = new Set(['gal', 'fl_oz', 'oz', 'lb', 'g', 'kg', 
 function protectedTokenFamily(rawTok) {
   const norm = normalizeProtectedToken(rawTok);
   if (norm.startsWith('$')) return 'money';
+  if (norm.endsWith('%')) return 'percent';
+  if (/[#*]/.test(norm)) return 'code';
+  if (/^\d+:\d+/.test(norm)) return 'time';
   const spaceIdx = norm.indexOf(' ');
   const unit = spaceIdx >= 0 ? norm.slice(spaceIdx + 1) : '';
   if (!unit) return 'bare';
@@ -299,11 +304,9 @@ function protectedTokenFamily(rawTok) {
 }
 
 function stripDiscardedCorrectedNums(text) {
-  return String(text || '').replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, (match, oldTok, newTok) => {
-    const f1 = protectedTokenFamily(oldTok);
-    const f2 = protectedTokenFamily(newTok);
-    return (f1 === f2 || f1 === 'bare' || f2 === 'bare') ? '' : match;
-  });
+  return String(text || '').replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, (match, oldTok, newTok) => (
+    protectedTokenFamily(oldTok) === protectedTokenFamily(newTok) ? '' : match
+  ));
 }
 
 function extractProtectedNums(text) {

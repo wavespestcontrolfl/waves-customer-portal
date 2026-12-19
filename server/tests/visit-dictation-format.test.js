@@ -120,6 +120,17 @@ describe('visit-dictation-format', () => {
       products: [{ productId: 'p-taurus', amount: 2, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'Used Taurus SC' }],
       unclear: [],
     }, ctx, lineBreakSentenceStop.payload.text).products[0].amount).toBeNull();
+
+    const afterStopLineBreak = formatVisitNoteTranscript('Used Taurus SC new line. Two ounces left in bottle.');
+    expect(afterStopLineBreak.payload.text).toBe('Used Taurus SC.\n2 ounces left in bottle.');
+    expect(validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 2, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'Used Taurus SC' }],
+      unclear: [],
+    }, ctx, afterStopLineBreak.payload.text).products[0].amount).toBeNull();
+
+    const decimalHours = formatVisitNoteTranscript('We will return after one point five hours.');
+    expect(decimalHours.payload.text).toBe('We will return after 1.5 hours.');
+    expect(decimalHours.payload.suggestions).toBeUndefined();
   });
 
   test('loadVisitRecordName applies technicianCurrentVisitFilter for technician requests', async () => {
