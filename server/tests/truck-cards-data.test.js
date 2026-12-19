@@ -1,10 +1,15 @@
 const {
   formatMeasure,
   tankAmountsForSite,
+  buildLawnCalendar,
+  extractProgramMixRows,
+  buildTreeShrubGuide,
   buildGranularRows,
   buildInventoryMixRows,
   buildQuarantineAndWarnings,
 } = require('../services/truck-cards-data');
+const fs = require('fs');
+const path = require('path');
 
 describe('truck-cards-data service', () => {
   test('never outputs mL for sprays and converts fl oz / % v/v cleanly while keeping mL only for injections', () => {
@@ -37,5 +42,41 @@ describe('truck-cards-data service', () => {
     const warnings = buildQuarantineAndWarnings(activeRows);
     expect(warnings.permanentQuarantines.some((q) => /AzProp Select/i.test(q.name))).toBe(true);
     expect(warnings.officeOnly.map((o) => o.name)).toEqual(['Kontos Insecticide/Miticide']);
+  });
+
+  test('withholds tank doses when per_1000 carrier volume is unknown instead of guessing 2 gal/1k', () => {
+    const unknownCarrier = tankAmountsForSite({ basis: 'per_1000', defaultRate: 3, unit: 'fl oz', carrierGalPer1000: null }, false);
+    expect(unknownCarrier.gal1).toMatch(/verify carrier/i);
+    expect(unknownCarrier.gal4).toBe('—');
+    expect(unknownCarrier.gal100).toBe('—');
+
+    const known5Gal = tankAmountsForSite({ basis: 'per_1000', defaultRate: 3, unit: 'fl oz', carrierGalPer1000: 5 }, false);
+    expect(known5Gal.gal1).toBe('0.6 fl oz');
+    expect(known5Gal.gal4).toBe('2.4 fl oz');
+  });
+
+  test('preserves all tree & shrub limits, returns sprayVolume alongside limit, strips legacy prices, and filters active mix rules', () => {
+    const guide = buildTreeShrubGuide();
+    const f13 = guide.products.find((p) => /13-0-13/i.test(p.name));
+    expect(f13.limitsList.length).toBeGreaterThanOrEqual(3);
+    expect(f13.limits).toMatch(/June|September|blackout/i);
+
+    const pest = extractProgramMixRows('pest', 'Pest');
+    const taurus = pest.find((r) => /Taurus/i.test(r.product));
+    expect(taurus.sprayVolume).toMatch(/160 linear ft/i);
+    expect(taurus.limit).toMatch(/year/i);
+
+    const origGate = process.env.GATE_LAWN_V13;
+    process.env.GATE_LAWN_V13 = 'false';
+    try {
+      const legacyCal = buildLawnCalendar();
+      expect(JSON.stringify(legacyCal)).not.toMatch(/\$\d/);
+    } finally {
+      if (origGate === undefined) delete process.env.GATE_LAWN_V13;
+      else process.env.GATE_LAWN_V13 = origGate;
+    }
+
+    const src = fs.readFileSync(path.join(__dirname, '../services/truck-cards-data.js'), 'utf8');
+    expect(src).toMatch(/\.where\('r\.active',\s*true\)/);
   });
 });

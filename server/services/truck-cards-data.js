@@ -7,6 +7,7 @@
 const db = require('../models/db');
 const { spreaderCatalog, spreaderInfoForProduct } = require('./spreader-settings');
 const { lawnProtocols } = require('./lawn-program');
+const { deepStripPriceTokens } = require('./protocol-reader');
 const protocolsConfig = require('../config/protocols.json');
 const tsFieldGuide = require('../config/tree-shrub-field-guide.json');
 const { etParts } = require('../utils/datetime-et');
@@ -81,7 +82,10 @@ function tankAmountsForSite(site, allowMl) {
     };
   }
   if (site.basis === 'per_1000') {
-    const carrier = Number(site.carrierGalPer1000) || 1;
+    const carrier = Number(site.carrierGalPer1000);
+    if (!Number.isFinite(carrier) || carrier <= 0) {
+      return { gal1: `${formatMeasure(rate, site.unit, { allowMl })}/1k (verify carrier)`, gal4: '—', gal100: '—', gal110: '—' };
+    }
     const perGal = rate / carrier;
     return {
       gal1: formatMeasure(perGal, site.unit, { allowMl }),
@@ -95,7 +99,7 @@ function tankAmountsForSite(site, allowMl) {
 
 function buildLawnCalendar() {
   const stAug = lawnProtocols()?.st_augustine || {};
-  return (stAug.visits || []).map((v) => {
+  return deepStripPriceTokens((stAug.visits || []).map((v) => {
     const primary = String(v.primary || '').split('\n')[0];
     const kind = /spreader/i.test(primary) ? 'spreader' : /hose/i.test(primary) ? 'hose' : 'scout';
     return {
@@ -106,7 +110,7 @@ function buildLawnCalendar() {
       secondaryLines: String(v.secondary || '').split('\n').map((s) => s.trim()).filter(Boolean),
       notes: v.notes || '',
     };
-  });
+  }));
 }
 
 function formatProgramMixItem(item, label) {
@@ -124,7 +128,8 @@ function formatProgramMixItem(item, label) {
     perGal: pg ? formatMeasure(pg.amount, pg.unit, { allowMl }) : (item.dose || '—'),
     gal4: pg ? formatMeasure(Number(pg.amount) * 4, pg.unit, { allowMl }) : '—',
     gal100,
-    limit: item.limit || item.sprayVolume || '',
+    sprayVolume: item.sprayVolume || '',
+    limit: item.limit || '',
   };
 }
 
@@ -148,15 +153,19 @@ function extractProgramMixRows(programKey, label) {
 }
 
 function buildTreeShrubGuide() {
-  const products = Object.values(tsFieldGuide?.products || {}).map((p) => ({
-    name: p.name,
-    kind: p.kind,
-    summary: p.summary,
-    targets: p.targets,
-    apply: p.apply,
-    limits: (p.limits || []).slice(0, 2).join(' '),
-    source: p.source || '',
-  }));
+  const products = Object.values(tsFieldGuide?.products || {}).map((p) => {
+    const limitsList = Array.isArray(p.limits) ? p.limits.filter(Boolean) : [];
+    return {
+      name: p.name,
+      kind: p.kind,
+      summary: p.summary,
+      targets: p.targets,
+      apply: p.apply,
+      limitsList,
+      limits: limitsList.join(' '),
+      source: p.source || '',
+    };
+  });
   const palmChart = PALM_WIDTHS_FT.map((ft) => ({ widthFt: ft, lbPerPalm: Math.floor(((ft * ft) / 105) * 10) / 10 }));
   return { products, palmChart };
 }
@@ -213,11 +222,11 @@ function buildInventoryMixRows(activeRows) {
       const sites = parseSiteRates(r.use_site_rates);
       const allowMl = INJECTION_RE.test(r.name);
       const primarySite = sites[0] || (r.default_rate_per_1000 != null ? {
-        siteLabel: 'Catalog default (per 1,000 sq ft)',
+        siteLabel: 'Catalog default (per 1,000 sq ft — carrier unverified)',
         basis: 'per_1000',
         defaultRate: Number(r.default_rate_per_1000),
         unit: r.rate_unit || 'fl oz',
-        carrierGalPer1000: 2,
+        carrierGalPer1000: null,
       } : null);
       const fallbackRate = r.default_rate ? `${r.default_rate} ${r.default_unit || ''}`.trim() : 'See label';
       const tank = primarySite ? tankAmountsForSite(primarySite, allowMl) : { gal1: fallbackRate, gal4: '—', gal100: '—', gal110: '—' };
@@ -284,6 +293,7 @@ async function loadMixSafetyRules() {
   return db('product_mix_rules as r')
     .leftJoin('products_catalog as a', 'a.id', 'r.product_a_id')
     .leftJoin('products_catalog as b', 'b.id', 'r.product_b_id')
+    .where('r.active', true)
     .whereIn('r.verdict', ['never', 'caution'])
     .select('r.id', 'r.verdict', 'r.reason', 'r.jar_test_required', 'r.group_b', 'a.name as product_a_name', 'b.name as product_b_name')
     .orderByRaw("CASE WHEN r.verdict = 'never' THEN 0 ELSE 1 END, a.name ASC")
@@ -296,7 +306,7 @@ async function buildTruckCardsPayload() {
   const et = etParts(new Date());
   const asOfDate = `${et.year}-${String(et.month).padStart(2, '0')}-${String(et.day).padStart(2, '0')}`;
 
-  return {
+  return deepStripPriceTokens({
     generatedAt: new Date().toISOString(),
     asOfDate,
     counts: {
@@ -328,13 +338,16 @@ async function buildTruckCardsPayload() {
       jarTestRequired: Boolean(r.jar_test_required),
     })),
     warnings: buildQuarantineAndWarnings(activeRows),
-  };
+  });
 }
 
 module.exports = {
   buildTruckCardsPayload,
   formatMeasure,
   tankAmountsForSite,
+  buildLawnCalendar,
+  extractProgramMixRows,
+  buildTreeShrubGuide,
   buildGranularRows,
   buildInventoryMixRows,
   buildQuarantineAndWarnings,
