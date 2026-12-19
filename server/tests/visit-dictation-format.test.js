@@ -93,6 +93,19 @@ describe('visit-dictation-format', () => {
       unclear: [],
     }, ctx, commaHundred.payload.text);
     expect(commaWrongFive.products[0].amount).toBeNull();
+
+    const lineBreakDecimal = formatVisitNoteTranscript('Finished patio new line .25 ounces of Taurus SC.');
+    expect(lineBreakDecimal.payload.text).toBe('Finished patio\n.25 ounces of Taurus SC.');
+    const lineBreakOk = validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 0.25, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '.25 ounces of Taurus SC' }],
+      unclear: [],
+    }, ctx, lineBreakDecimal.payload.text);
+    expect(lineBreakOk.products).toEqual([expect.objectContaining({ productId: 'p-taurus', amount: 0.25, unit: 'fl_oz' })]);
+    const lineBreakWrong25 = validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 25, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '.25 ounces of Taurus SC' }],
+      unclear: [],
+    }, ctx, lineBreakDecimal.payload.text);
+    expect(lineBreakWrong25.products[0].amount).toBeNull();
   });
 
   test('loadVisitRecordName applies technicianCurrentVisitFilter for technician requests', async () => {
