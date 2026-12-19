@@ -229,6 +229,7 @@ export default function MobileAppointmentDetailSheet({
   callAction = null,
   isStoredVisitGroup = false,
   notesEditable = true,
+  onRainOutOpenChange = null,
 }) {
   const [note, setNote] = useState(service?.notes || '');
   const [showOutcome, setShowOutcome] = useState(false);
@@ -661,17 +662,25 @@ export default function MobileAppointmentDetailSheet({
     });
   };
 
+  // Only attach notes when the server actually loaded them; otherwise preserve the caller's object
+  // so reopening Details from Fast Complete never unlocks a blank editor that overwrites stored notes.
+  const serviceWithNote = () => (notesEditable ? { ...service, notes: note } : service);
+  const setRainOutOpen = (open) => {
+    setShowRainOut(open);
+    onRainOutOpenChange?.(open, service);
+  };
+
   const completeService = () => {
-    withSavedNote(() => onCompleteService?.({ ...service, notes: note }));
+    withSavedNote(() => onCompleteService?.(serviceWithNote()));
   };
 
   const handleReviewAction = () => {
     if (!hasCheckoutAmount && projectBackedCompletion && canCompleteService) {
-      withSavedNote(() => onCompleteService?.({ ...service, notes: note }));
+      withSavedNote(() => onCompleteService?.(serviceWithNote()));
       return;
     }
     if (hasCheckoutAmount || canCompleteService) {
-      withSavedNote(() => onReviewCheckout?.({ ...service, notes: note }));
+      withSavedNote(() => onReviewCheckout?.(serviceWithNote()));
     }
   };
 
@@ -692,7 +701,7 @@ export default function MobileAppointmentDetailSheet({
       <VisitSheetHeader
         service={service} adminActions={adminActions} onEdit={onEdit} onReschedule={onReschedule}
         onClose={saveAndClose} savingNote={savingNote} actionBusy={actionBusy}
-        openAfterSave={(action) => withSavedNote(() => action?.({ ...service, notes: note }))}
+        openAfterSave={(action) => withSavedNote(() => action?.(serviceWithNote()))}
       />
 
       <div
@@ -799,7 +808,7 @@ export default function MobileAppointmentDetailSheet({
         {isLawn && (
           <button
             type="button"
-            onClick={() => withSavedNote(() => onTreatmentPlan?.({ ...service, notes: note }))}
+            onClick={() => withSavedNote(() => onTreatmentPlan?.(serviceWithNote()))}
             disabled={savingNote}
             className="w-full rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-bold u-focus-ring mt-3 disabled:opacity-50"
             style={{ padding: '13px 20px', fontSize: 16 }}
@@ -842,7 +851,7 @@ export default function MobileAppointmentDetailSheet({
               savingNote={savingNote}
               onTrigger={() => withSavedNote(() => {
                 onClose?.();
-                onMessage?.({ ...service, notes: note });
+                onMessage?.(serviceWithNote());
               })}
             />
             {!arrivalAlert && <CustomerCallAction callAction={callAction} />}
@@ -1258,7 +1267,7 @@ export default function MobileAppointmentDetailSheet({
           {canRainOut && (
             <button
               type="button"
-              onClick={() => withSavedNote(() => setShowRainOut(true))}
+              onClick={() => withSavedNote(() => setRainOutOpen(true))}
               disabled={!!actionBusy || savingNote}
               className="w-full rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-bold u-focus-ring disabled:opacity-50"
               style={{ padding: '14px 20px', fontSize: 16 }}
@@ -1269,7 +1278,7 @@ export default function MobileAppointmentDetailSheet({
           {adminActions && (
             <button
               type="button"
-              onClick={() => withSavedNote(() => onBookNext?.({ ...service, notes: note }))}
+              onClick={() => withSavedNote(() => onBookNext?.(serviceWithNote()))}
               disabled={savingNote}
               className="w-full rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-bold u-focus-ring disabled:opacity-50"
               style={{ padding: '14px 20px', fontSize: 16 }}
@@ -1313,7 +1322,7 @@ export default function MobileAppointmentDetailSheet({
           service={service}
           allowRouteScope={adminActions}
           onClose={() => {
-            setShowRainOut(false);
+            setRainOutOpen(false);
             if (rainOutCommitted.current) onClose?.();
           }}
           onDone={(result) => {
@@ -1325,7 +1334,7 @@ export default function MobileAppointmentDetailSheet({
             const keepOpen = Boolean(result?.failedCount || result?.notTexted || result?.overlapCount);
             onRescheduled?.(service, { keepOpen });
             if (!keepOpen) {
-              setShowRainOut(false);
+              setRainOutOpen(false);
               onClose?.();
             }
           }}

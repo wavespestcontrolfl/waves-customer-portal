@@ -343,6 +343,14 @@ export function isStoredVisitGroupService(stop, service) {
   return Boolean(service?.visitId || service?.visit_id || service?.visit?.id || isStoredVisitGroupStop(stop));
 }
 
+// Route-level visit actions (En route / On site / Quick Move) stay on a live sibling once the requested member completes.
+export function visitActionService(stop, targetService = null) {
+  if (!stop) return null;
+  const requested = targetService || stop.primary;
+  const live = (stop.services || []).filter((row) => !TERMINAL_STATUSES.has(row.status));
+  return TERMINAL_STATUSES.has(requested?.status) && live.length > 0 ? live[0] : requested;
+}
+
 function trackingServiceEligible(stop, service, promised) {
   if (TERMINAL_STATUSES.has(service.status) || service.status === 'on_site' || serviceIsHeld(service)) return false;
   const isVisitGroup = !stop.isDrivewayGroup && stop.services.length > 1;
@@ -388,9 +396,10 @@ export function findTrackingNoticeForVisit(notices, visitId) {
   return matches.sort((a, b) => (noticeRank(b) - noticeRank(a)) || (new Date(b.created_at || 0) - new Date(a.created_at || 0)))[0];
 }
 
-function staleReasonLabel(stop, service, { routeLive, pending, hasNotice }) {
+function staleReasonLabel(stop, service, { routeLive, pending, hasNotice, feedError }) {
   if (!routeLive) return 'Refresh the route to confirm live visit status before acting.';
   if (pending) return 'An update is already in progress on this route.';
+  if (!hasNotice && feedError) return 'Could not verify live arrival alerts right now. Try again before taking action.';
   if (!hasNotice) return 'This arrival alert has already cleared or been dismissed.';
   if (TERMINAL_STATUSES.has(service.status)) return `This visit is already ${(service.status || '').replace(/_/g, ' ')}.`;
   if (service.status === 'on_site') return 'You are already on site for this visit.';
@@ -401,7 +410,7 @@ function staleReasonLabel(stop, service, { routeLive, pending, hasNotice }) {
   return 'This arrival alert no longer matches the current schedule slot.';
 }
 
-export function resolveAlertVisitTarget(visitId, { stops, notices = [], todayET, routeLive = true, pending = false } = {}) {
+export function resolveAlertVisitTarget(visitId, { stops, notices = [], todayET, routeLive = true, pending = false, feedError = false } = {}) {
   const found = findStopMember(stops, visitId);
   const notice = findTrackingNoticeForVisit(notices, visitId);
   if (!found) return { status: 'missing', visitId: String(visitId || ''), notice };
@@ -415,7 +424,7 @@ export function resolveAlertVisitTarget(visitId, { stops, notices = [], todayET,
       service: found.service,
       notice,
       isStoredVisitGroup,
-      reasonLabel: staleReasonLabel(found.stop, found.service, { routeLive, pending, hasNotice: Boolean(notice) }),
+      reasonLabel: staleReasonLabel(found.stop, found.service, { routeLive, pending, hasNotice: Boolean(notice), feedError }),
     };
   }
   return {

@@ -158,6 +158,7 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
   const elsewhere = placement === 'elsewhere';
   const [active, setActive] = useState([]);
   const [feedLoaded, setFeedLoaded] = useState(false);
+  const [feedError, setFeedError] = useState(false);
   const seenIds = useRef(new Set());
   // When the tech first saw each card (id → ms). A card with no entry has not
   // been seen and its auto-dismiss clock has not started.
@@ -225,10 +226,11 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
         if (gone.length === 0 && fresh.length === 0 && !refreshed) return prev;
         return [...kept, ...fresh];
       });
-    } catch {
-      // network hiccups are fine; next poll will retry
-    } finally {
+      setFeedError(false);
       setFeedLoaded(true);
+    } catch {
+      // network hiccups are fine; next poll will retry — keep feedLoaded false until a read succeeds
+      setFeedError(true);
     }
   }, []);
 
@@ -364,8 +366,10 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
       notices: active.filter((n) => TRACKING_TYPES.has(n.type)),
       dismiss: dismissVisitCard,
       loaded: feedLoaded,
+      error: feedError,
+      refresh: poll,
     });
-  }, [active, dismissVisitCard, feedLoaded, onTrackingNoticesChange]);
+  }, [active, dismissVisitCard, feedLoaded, feedError, poll, onTrackingNoticesChange]);
 
   // Only types with a card render (and wait to be seen); the rest ride the timer above.
   const shownCards = cards.filter((n) => TIMED_RENDERED_TYPES.has(n.type) || KEPT_TYPES.has(n.type));

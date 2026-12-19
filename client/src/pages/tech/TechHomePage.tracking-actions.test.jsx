@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   navigationBusy: vi.fn(),
   openMessages: vi.fn(),
   bridgeEnRoute: vi.fn(),
+  rawEnRoute: null,
 }));
 
 vi.mock('socket.io-client', () => ({ io: () => ({ on: vi.fn(), off: vi.fn(), disconnect: vi.fn() }) }));
@@ -27,16 +28,19 @@ vi.mock('./VisitBriefPanel', () => ({ default: ({ stop }) => <p>Property brief f
 vi.mock('./sameDrivewayFlow', () => ({
   BackgroundHoldStrip: () => null,
   DriveOffGuardModal: () => null,
-  useDrivewaySheetBridge: () => ({
-    holds: [],
-    cancellingId: null,
-    reopenHeldService: vi.fn(),
-    cancelHold: vi.fn(),
-    handleEnRoute: mocks.bridgeEnRoute,
-    fieldsFor: () => ({}),
-    clearHold: vi.fn(),
-    guardProps: { open: false },
-  }),
+  useDrivewaySheetBridge: ({ rawHandleEnRoute } = {}) => {
+    mocks.rawEnRoute = rawHandleEnRoute;
+    return {
+      holds: [],
+      cancellingId: null,
+      reopenHeldService: vi.fn(),
+      cancelHold: vi.fn(),
+      handleEnRoute: mocks.bridgeEnRoute,
+      fieldsFor: () => ({}),
+      clearHold: vi.fn(),
+      guardProps: { open: false },
+    };
+  },
 }));
 
 import TechHomePage from './TechHomePage';
@@ -276,10 +280,12 @@ describe('TechHomePage — tracking card actions & deep link', () => {
 
     // 2. When `notes` IS loaded, dirty edits save via PATCH /admin/dispatch/svc-1/note before Quick Move closes.
     cleanup();
+    localStorage.clear();
     scheduleServices[0].notes = 'Original gate note';
     mount('/admin/today?alertVisit=svc-1', 'admin');
     await screen.findByTestId('arrival-alert-sheet-header');
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Gate latch sticks' } });
+    const noteBox = await screen.findByDisplayValue('Original gate note');
+    fireEvent.change(noteBox, { target: { value: 'Gate latch sticks' } });
     fireEvent.click(within(screen.getByTestId('arrival-alert-primary-actions')).getByRole('button', { name: 'Quick Move' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/admin/dispatch/svc-1/note'), expect.objectContaining({ method: 'PATCH' })));
   });
@@ -343,5 +349,49 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     notifications = [];
     fireEvent.click(screen.getByRole('button', { name: 'Move appointment' }));
     expect(await screen.findByText(/NOT texted/i)).toBeInTheDocument();
+  });
+
+  it('distinguishes failed notification reads from cleared alerts, hides stale visit banners, and surfaces alert En route failures on Today', async () => {
+    // 1. Failed notification read shows retryable error instead of falsely reporting a cleared alert.
+    const baseFetch = fetchMock;
+    fetchMock = vi.fn(async (url, init) => {
+      if (String(url).includes('/tech/notifications')) return { ok: false, status: 503, text: async () => 'unavailable' };
+      if (String(url).includes('/en-route') && init?.method === 'POST') return { ok: false, status: 500, json: async () => ({ error: 'GPS service offline' }) };
+      return baseFetch(url, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mount('/admin/today?alertVisit=svc-1', 'admin');
+    const errSheet = await screen.findByTestId('arrival-alert-error');
+    expect(errSheet).toHaveTextContent(/Could not verify arrival alert/i);
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+
+    // 2. Stale tracking notice on an already on_site stop hides the visit-arrival-banner.
+    cleanup();
+    fetchMock = baseFetch;
+    vi.stubGlobal('fetch', fetchMock);
+    scheduleServices[0].status = 'on_site';
+    mount('/admin/today?visit=row%3Asvc-1', 'admin');
+    await screen.findByText('Property brief for svc-1');
+    expect(screen.queryByTestId('visit-arrival-banner')).not.toBeInTheDocument();
+
+    // 3. En route failure triggered from an arrival alert while another stop is open surfaces on Today.
+    cleanup();
+    const today = etDateString();
+    scheduleServices = [
+      { id: 'svc-active', technicianId: 'tech-fixture', customerId: 'cust-a', customerName: 'Active Stop', address: '10 Oak St', serviceType: 'Pest Control', scheduledDate: today, status: 'on_site', windowStart: '08:00:00', windowEnd: '10:00:00' },
+      { id: 'svc-1', technicianId: 'tech-fixture', customerId: 'cust-1', customerName: 'Jordan Example', customerFirstName: 'Jordan', customerPhone: '+19415550199', address: '100 Example Lane', serviceType: 'Quarterly Pest Control', scheduledDate: today, status: 'confirmed', windowStart: '09:00:00', windowEnd: '11:00:00' },
+    ];
+    fetchMock = vi.fn(async (url, init) => {
+      if (String(url).includes('/en-route') && init?.method === 'POST') return { ok: false, status: 500, json: async () => ({ error: 'Dispatch unavailable' }) };
+      return baseFetch(url, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mocks.bridgeEnRoute.mockImplementation((id) => mocks.rawEnRoute?.(id));
+    mount('/admin/today?visit=row%3Asvc-active&alertVisit=svc-1', 'technician');
+    await screen.findByTestId('arrival-alert-sheet-header');
+    fireEvent.click(within(screen.getByTestId('arrival-alert-sheet-header')).getByRole('button', { name: 'En route' }));
+    const toast = await screen.findByTestId('today-en-route-feedback');
+    expect(toast).toHaveTextContent(/Jordan Example — Dispatch unavailable/);
+    mocks.bridgeEnRoute.mockReset();
   });
 });

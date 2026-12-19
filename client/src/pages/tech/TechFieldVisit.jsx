@@ -1,5 +1,5 @@
 import { ArrowLeft, MapPin, Navigation } from 'lucide-react';
-import { stopStatusLabel, TERMINAL_STATUSES } from './routeStops';
+import { stopStatusLabel, TERMINAL_STATUSES, visitActionService } from './routeStops';
 import { directionsHref } from '../../lib/directionsHref';
 
 function RouteError({ error, busy, onRetry }) {
@@ -29,7 +29,7 @@ export default function TechFieldVisit({ stop, targetService = null, loading, er
   const requested = targetService || stop.primary;
   const live = stop.services.filter((row) => !TERMINAL_STATUSES.has(row.status));
   // Preserve exact target for appointment details (Manage), while keeping route-level actions on a live member once requested completes.
-  const service = TERMINAL_STATUSES.has(requested.status) && live.length > 0 ? live[0] : requested;
+  const service = visitActionService(stop, targetService);
   const status = service.status;
   const feedback = [onSiteState, enRouteState].find((state) => state.serviceId === service.id && state.message);
   const pending = !!(enRouteState.pendingId || onSiteState.pendingId);

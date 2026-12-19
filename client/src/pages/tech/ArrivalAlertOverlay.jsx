@@ -41,16 +41,22 @@ function readOnlySummary(target) {
   ].filter(Boolean).join(' · ');
 }
 
-function readOnlyCopy({ loading, target }) {
+function readOnlyCopy({ loading, feedError, target }) {
   if (loading) return { title: 'Loading arrival alert…', body: 'Checking today’s live schedule before showing any actions.', testId: 'arrival-alert-missing-sheet' };
+  if (feedError && !target?.notice && target?.status === 'stale') {
+    return { title: 'Could not verify arrival alert', body: target.reasonLabel, testId: 'arrival-alert-error' };
+  }
   if (target?.status === 'stale') return { title: 'Arrival alert no longer actionable', body: target.reasonLabel, testId: 'arrival-alert-stale' };
   return { title: 'Visit no longer on today’s route', body: 'This visit may have moved to another day, been reassigned, or already wrapped up. No changes were made.', testId: 'arrival-alert-missing-sheet' };
 }
 
-function ReadOnlySheetActions({ loading, isAdminRole, notice, onClose, onDismissNotice, onOpenDispatch }) {
+function ReadOnlySheetActions({ loading, feedError, isAdminRole, notice, onClose, onRetry, onDismissNotice, onOpenDispatch }) {
   return (
     <div className="flex flex-wrap gap-2">
       <button type="button" onClick={onClose} className="flex-1 rounded-sm border-0 bg-[#065A8C] hover:bg-[#054A73] text-white font-bold u-focus-ring" style={{ minHeight: 44, padding: '10px 14px', fontSize: 15 }}>Back to Today</button>
+      {!loading && feedError && !notice && onRetry && (
+        <button type="button" onClick={onRetry} className="flex-1 rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-medium u-focus-ring" style={{ minHeight: 44, padding: '10px 14px', fontSize: 15 }}>Try again</button>
+      )}
       {!loading && isAdminRole && onOpenDispatch && (
         <button type="button" onClick={() => { onClose(); onOpenDispatch(); }} className="flex-1 rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-medium u-focus-ring" style={{ minHeight: 44, padding: '10px 14px', fontSize: 15 }}>Open Dispatch</button>
       )}
@@ -61,10 +67,10 @@ function ReadOnlySheetActions({ loading, isAdminRole, notice, onClose, onDismiss
   );
 }
 
-export function ReadOnlyAlertVisitSheet({ target, isAdminRole, loading, onClose, onDismissNotice, onOpenDispatch }) {
+export function ReadOnlyAlertVisitSheet({ target, isAdminRole, loading, feedError = false, onClose, onRetry, onDismissNotice, onOpenDispatch }) {
   if (typeof document === 'undefined') return null;
   const summary = readOnlySummary(target);
-  const { title, body, testId } = readOnlyCopy({ loading, target });
+  const { title, body, testId } = readOnlyCopy({ loading, feedError, target });
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label="Arrival alert status" data-testid={testId} onClick={onClose}
       style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(15, 23, 42, 0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, fontFamily: 'Roboto, system-ui, sans-serif' }}>
@@ -72,7 +78,7 @@ export function ReadOnlyAlertVisitSheet({ target, isAdminRole, loading, onClose,
         <div className="text-zinc-900 font-bold" style={{ fontSize: 18 }}>{title}</div>
         {summary && <div className="text-ink-secondary mt-1" style={{ fontSize: 14, overflowWrap: 'anywhere' }}>{summary}</div>}
         <p role="status" className="text-zinc-900 mt-3 mb-4" style={{ fontSize: 15 }}>{body}</p>
-        <ReadOnlySheetActions loading={loading} isAdminRole={isAdminRole} notice={target?.notice} onClose={onClose} onDismissNotice={onDismissNotice} onOpenDispatch={onOpenDispatch} />
+        <ReadOnlySheetActions loading={loading} feedError={feedError} isAdminRole={isAdminRole} notice={target?.notice} onClose={onClose} onRetry={onRetry} onDismissNotice={onDismissNotice} onOpenDispatch={onOpenDispatch} />
       </div>
     </div>,
     document.body,
