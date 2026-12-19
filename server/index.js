@@ -975,6 +975,7 @@ app.use('/api/admin/customers/:customerId/documents', require('./routes/admin-cu
 app.use('/api/admin/customers', adminCustomerRoutes);
 app.use('/api/admin/customer-duplicates', require('./routes/admin-customer-duplicates'));
 app.use('/api/admin/neighborhood-access', require('./routes/admin-neighborhood-access'));
+app.use('/api/admin/community-gates', require('./routes/admin-community-gates'));
 app.use('/api/admin/payroll', require('./routes/admin-payroll'));
 app.use('/api/admin/tech-protocol-audits', require('./routes/admin-tech-protocol-audit'));
 app.use('/api/admin/tech-rewards-scoreboard', require('./routes/admin-tech-rewards-scoreboard'));

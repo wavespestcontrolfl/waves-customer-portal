@@ -19,6 +19,9 @@ describe('community-gates pure helpers', () => {
     expect(validCoordPair(27.45, '   ')).toBeNull();
     expect(validCoordPair(true, -82.41)).toBeNull();
     expect(validCoordPair(0, 0)).toBeNull();
+    expect(validCoordPair([], -82.41)).toBeNull();
+    expect(validCoordPair([27.45], -82.41)).toBeNull();
+    expect(validCoordPair(1e-9, -1e-9)).toBeNull();
     expect(validCoordPair(91, -82)).toBeNull();
     expect(validCoordPair(27, -181)).toBeNull();
     expect(validCoordPair('bad', -82)).toBeNull();
