@@ -2295,6 +2295,14 @@
     "approval": "ui_confirm",
     "scope": "record"
   },
+  "update_customer_irrigation": {
+    "module": "lawn-irrigation-write-tools.js",
+    "domain": "customers",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
   "update_restock_request": {
     "module": "procurement-tools.js",
     "domain": "procurement",
