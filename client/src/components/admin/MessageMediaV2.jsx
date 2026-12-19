@@ -30,7 +30,7 @@ export function MessageMediaV2({ media = [], inverted = false }) {
           rel="noreferrer"
           onClick={(e) => e.stopPropagation()}
           className={cn(
-            "block overflow-hidden rounded-sm border-hairline u-focus-ring",
+            "block overflow-hidden rounded-sm border-hairline no-underline u-focus-ring",
             inverted
               ? "border-white/30 bg-white/10"
               : "border-zinc-300 bg-white",

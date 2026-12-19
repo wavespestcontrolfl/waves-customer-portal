@@ -204,7 +204,7 @@ export default function FillOpenHoursPanel() {
                             {item.phone ? (
                               <a
                                 href={`tel:${item.phone}`}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-line-subtle text-sm font-medium text-ink-primary hover:bg-surface-subtle"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-zinc-300 bg-white text-sm font-medium text-ink-primary no-underline hover:bg-zinc-50"
                               >
                                 <Phone className="w-3.5 h-3.5" />
                                 Call
@@ -214,7 +214,7 @@ export default function FillOpenHoursPanel() {
                               <button
                                 type="button"
                                 onClick={() => navigate(composerUrl(item))}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-line-subtle bg-surface-primary text-sm font-medium text-ink-primary hover:bg-surface-subtle cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-zinc-300 bg-white text-sm font-medium text-ink-primary hover:bg-zinc-50 cursor-pointer"
                               >
                                 <MessageSquare className="w-3.5 h-3.5" />
                                 Draft text
@@ -223,7 +223,7 @@ export default function FillOpenHoursPanel() {
                             <button
                               type="button"
                               onClick={() => navigate(candidateActionUrl(item, block))}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-line-subtle bg-surface-primary text-sm font-medium text-ink-primary hover:bg-surface-subtle cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-zinc-300 bg-white text-sm font-medium text-ink-primary hover:bg-zinc-50 cursor-pointer"
                             >
                               <Calendar className="w-3.5 h-3.5" />
                               {candidateActionLabel(item.kind)}
