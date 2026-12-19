@@ -123,7 +123,7 @@ describe("BillingRecoveryPage unsent drafts section", () => {
     const fetchMock = mockReads();
     renderPage(`/admin/billing-recovery${query}`);
     expect(await screen.findByText("Unsent drafts")).toBeInTheDocument();
-    expect(screen.getByText("Review and send these drafts from Invoices.")).toBeInTheDocument();
+    expect(await screen.findByText("Review drafts in Invoices. If a visit is marked free, resolve the conflict before sending.")).toBeInTheDocument();
     expect(await screen.findByText("Draft Customer")).toBeInTheDocument();
     expect(screen.getByText("Second Draft")).toBeInTheDocument();
     expect(screen.getByText("2 drafts · $184.30")).toBeInTheDocument();
@@ -131,6 +131,14 @@ describe("BillingRecoveryPage unsent drafts section", () => {
     expect(screen.getAllByText("visit marked free")).toHaveLength(1);
     expect(screen.queryByText("No unsent drafts.")).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith("/api/admin/billing-recovery/unsent-drafts?days=90", expect.anything());
+  });
+
+  it("labels recurring revenue and each account rate as monthly", async () => {
+    mockReads();
+    renderPage();
+    expect(await screen.findByText("Monthly revenue at risk")).toBeInTheDocument();
+    expect(await screen.findByText("$95.00/mo · 1 account")).toBeInTheDocument();
+    expect(screen.getByText("$95.00/mo")).toBeInTheDocument();
   });
 
   it("shows the empty line when there are no unsent drafts", async () => {

@@ -346,7 +346,7 @@ function UnsentDraftsSection({ feedbackEnabled, loading, error, onRetry, unsentD
   else if (drafts.length) body = (
     <>
       <div className="money-card-section-pad text-ink-secondary">
-        Review and send these drafts from Invoices.
+        Review drafts in Invoices. If a visit is marked free, resolve the conflict before sending.
       </div>
       {drafts.map((draft) => (
         <div key={draft.invoice_id} className="money-row">
@@ -466,7 +466,7 @@ function AtRiskSection({ feedbackEnabled, loading, error, onRetry, atRiskMrr }) 
           {account.causes.map((cause) => <Badge key={cause} tone="neutral">{AT_RISK_CAUSE_LABELS[cause] || cause}</Badge>)}
         </div>
       </div>
-      <strong className="money-row-value">{account.monthlyRate == null ? "—" : formatMoney(account.monthlyRate)}</strong>
+      <strong className="money-row-value">{account.monthlyRate == null ? "—" : `${formatMoney(account.monthlyRate)}/mo`}</strong>
     </div>
   ));
   else if (atRiskMrr) body = (
@@ -482,8 +482,8 @@ function AtRiskSection({ feedbackEnabled, loading, error, onRetry, atRiskMrr }) 
 
   return (
     <MoneySectionCard
-      title="At-risk recurring accounts"
-      right={atRiskMrr ? `${formatMoney(atRiskMrr.atRisk)} · ${countLabel(atRiskMrr.count, "account")}` : undefined}
+      title="Monthly revenue at risk"
+      right={atRiskMrr ? `${formatMoney(atRiskMrr.atRisk)}/mo · ${countLabel(atRiskMrr.count, "account")}` : undefined}
     >
       {body}
     </MoneySectionCard>
