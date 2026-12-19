@@ -157,6 +157,7 @@ async function apiGet(path) {
 export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = null, onReplySending = null, resolveTrackingActions, onTrackingNoticesChange = null }) {
   const elsewhere = placement === 'elsewhere';
   const [active, setActive] = useState([]);
+  const [feedLoaded, setFeedLoaded] = useState(false);
   const seenIds = useRef(new Set());
   // When the tech first saw each card (id → ms). A card with no entry has not
   // been seen and its auto-dismiss clock has not started.
@@ -226,6 +227,8 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
       });
     } catch {
       // network hiccups are fine; next poll will retry
+    } finally {
+      setFeedLoaded(true);
     }
   }, []);
 
@@ -360,8 +363,9 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
     onTrackingNoticesChange({
       notices: active.filter((n) => TRACKING_TYPES.has(n.type)),
       dismiss: dismissVisitCard,
+      loaded: feedLoaded,
     });
-  }, [active, dismissVisitCard, onTrackingNoticesChange]);
+  }, [active, dismissVisitCard, feedLoaded, onTrackingNoticesChange]);
 
   // Only types with a card render (and wait to be seen); the rest ride the timer above.
   const shownCards = cards.filter((n) => TIMED_RENDERED_TYPES.has(n.type) || KEPT_TYPES.has(n.type));

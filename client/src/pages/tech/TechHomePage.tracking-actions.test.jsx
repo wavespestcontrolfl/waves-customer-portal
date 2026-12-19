@@ -264,16 +264,40 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     expect(screen.getByRole('button', { name: 'Open Dispatch' })).toBeInTheDocument();
   });
 
-  it('saves dirty appointment notes before closing through an alert action, locks navigation while Manage is open, and routes stop actions to a live sibling after completion', async () => {
-    // 1. Dirty note saves via PATCH /admin/dispatch/svc-1/note before Quick Move closes the alert sheet.
+  it('saves dirty appointment notes when loaded, blocks note editing when notes are unloaded, hides Hold on 1-member visit groups, transitions on Open full stop, and routes stop actions to a live sibling after completion', async () => {
+    // 1. P0 guard: when schedule feed omits `notes`, textarea is hidden (prevents overwriting stored DB notes).
     mount('/admin/today?alertVisit=svc-1', 'admin');
     await screen.findByTestId('arrival-alert-sheet-header');
-    const noteBox = screen.getByRole('textbox');
-    fireEvent.change(noteBox, { target: { value: 'Gate latch sticks' } });
+    expect(screen.getByTestId('note-unloaded-guard')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    // Open full stop transitions cleanly even while sheet holds navigationBusy.
+    fireEvent.click(screen.getByRole('button', { name: 'Open full stop' }));
+    await screen.findByText('Property brief for svc-1');
+
+    // 2. When `notes` IS loaded, dirty edits save via PATCH /admin/dispatch/svc-1/note before Quick Move closes.
+    cleanup();
+    scheduleServices[0].notes = 'Original gate note';
+    mount('/admin/today?alertVisit=svc-1', 'admin');
+    await screen.findByTestId('arrival-alert-sheet-header');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Gate latch sticks' } });
     fireEvent.click(within(screen.getByTestId('arrival-alert-primary-actions')).getByRole('button', { name: 'Quick Move' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/admin/dispatch/svc-1/note'), expect.objectContaining({ method: 'PATCH' })));
 
-    // 2. Partially completed combined stop: ?visit=row:grp-a (completed) keeps En route and Quick Move on live sibling grp-b.
+    // 3. Single visible member with visit.id still hides Hold (server visit-hold rejects any visit_id).
+    cleanup();
+    scheduleServices[0].visit = { id: 'vg-single' };
+    mount('/admin/today?alertVisit=svc-1', 'admin');
+    await screen.findByTestId('arrival-alert-sheet-header');
+    expect(screen.queryByRole('button', { name: /Customer will call - put on hold/i })).not.toBeInTheDocument();
+
+    // 4. Missing/cleared tracking notice cannot bypass stale validation.
+    cleanup();
+    notifications = [];
+    mount('/admin/today?alertVisit=svc-1', 'admin');
+    const cleared = await screen.findByTestId('arrival-alert-stale');
+    expect(cleared).toHaveTextContent(/already cleared or been dismissed/i);
+
+    // 5. Partially completed combined stop: ?visit=row:grp-a (completed) keeps En route and Quick Move on live sibling grp-b.
     cleanup();
     const today = etDateString();
     scheduleServices = [

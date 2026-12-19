@@ -471,7 +471,7 @@ function serviceTechnicianId(service) {
 
 import {
   serviceWindowLabel, groupServicesIntoStops, currentStopOf, findSelectedStop, resolveTrackingStop,
-  findStopMember, resolveSelectedService, isStoredVisitGroupStop, findTrackingNoticeForVisit,
+  findStopMember, resolveSelectedService, isStoredVisitGroupService, findTrackingNoticeForVisit,
   resolveAlertVisitTarget, quickMoveReasonForStop,
   TERMINAL_STATUSES as TERMINAL_STATUSES_VISIT,
 } from './routeStops';
@@ -1059,12 +1059,17 @@ export default function TechHomePage({ section = 'today' }) {
   // A Reply sending from a Today text card (TechNoticeFeed) holds navigation the same way.
   const [noticeReplySending, setNoticeReplySending] = useState(false);
   const [callBridgeBusy, setCallBridgeBusy] = useState(false);
-  const [trackingFeed, setTrackingFeed] = useState({ notices: [], dismiss: null });
+  const [trackingFeed, setTrackingFeed] = useState({ notices: [], dismiss: null, loaded: false });
   const callBridge = useWavesBridgeCall({ techLine, request: techRequest, onBusyChange: setCallBridgeBusy });
+  const todayET = etDateString();
+  const routeLive = !loading && !scheduleError && !routeNotice;
   const routePending = Boolean(busyStopId || enRouteState.pendingId || onSiteState.pendingId || noticeReplySending);
+  const alertTarget = alertVisitId
+    ? resolveAlertVisitTarget(alertVisitId, { stops, notices: trackingFeed.notices, todayET, routeLive, pending: routePending })
+    : null;
   const navigationBusy = Boolean(
-    routePending || callBridgeBusy || Boolean(detailService) || fastSheets.some(Boolean)
-      || createProjectHasPendingPhotos || projectEditorDirty
+    routePending || callBridgeBusy || Boolean(detailService) || alertTarget?.status === 'ready'
+      || fastSheets.some(Boolean) || createProjectHasPendingPhotos || projectEditorDirty
   );
   useLayoutEffect(() => {
     setNavigationBusy?.(navigationBusy);
@@ -1247,8 +1252,8 @@ export default function TechHomePage({ section = 'today' }) {
   }, [projectServices, openServiceReport, rescanIfUnread]);
   useCloseStopVoiceCommand(handleProjectQuickAction);
 
-  const openFieldVisit = (stop, exactService = null) => {
-    if (navigationBusy) return;
+  const openFieldVisit = (stop, exactService = null, { force = false } = {}) => {
+    if (!force && navigationBusy) return;
     const key = exactService?.id ? `row:${exactService.id}` : stop.key;
     navigate(`${base}?visit=${encodeURIComponent(key)}`);
   };
@@ -1266,14 +1271,9 @@ export default function TechHomePage({ section = 'today' }) {
     ...(currentRole === 'admin' ? [{ label: 'Field Estimator', description: 'Create an estimate in the office pipeline', icon: 'estimate', onClick: () => navigate(`${base}/estimate`) }] : []),
     ...(socialPostEnabled ? [{ label: 'Social Post', description: 'Prepare field photos for a post', icon: 'social', onClick: () => navigate(`${base}/social-post${visitSearch}`) }] : []),
   ];
-  const todayET = etDateString();
-  const routeLive = !loading && !scheduleError && !routeNotice;
   const isAdminRole = (staffProfile?.role || techRole || staff?.role) === 'admin';
   const resolveTrackingActions = useTrackingCardActions({ stops, todayET, loading, scheduleError, routeNotice, pending: routePending, staffProfile, techRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit });
   const selectedTrackingNotice = findTrackingNoticeForVisit(trackingFeed.notices, selectedTargetService?.id);
-  const alertTarget = alertVisitId
-    ? resolveAlertVisitTarget(alertVisitId, { stops, notices: trackingFeed.notices, todayET, routeLive, pending: routePending })
-    : null;
   const activeSheetService = detailService || (alertTarget?.status === 'ready' ? alertTarget.service : null);
   const activeSheetStop = activeSheetService ? findStopMember(stops, activeSheetService.id)?.stop : null;
   const activeSheetAlertTarget = detailService
@@ -1293,7 +1293,7 @@ export default function TechHomePage({ section = 'today' }) {
     onQuickMove: openQuickMove,
     onMessage: (svc) => openStopMessagesSheet(openMessages, svc, isAdminRole),
     onEnRoute: (id) => drivewayBridge.handleEnRoute(id),
-    onOpenFullStop: openFieldVisit,
+    onOpenFullStop: (stop, svc) => openFieldVisit(stop, svc, { force: true }),
     onDismissNotice: trackingFeed.dismiss,
   });
   const techInlineReminders = computeTechInlineReminders({ active: remindersState.active, date: todayET, stops, staff, loading, error: scheduleError });
@@ -1700,7 +1700,7 @@ export default function TechHomePage({ section = 'today' }) {
         <ReadOnlyAlertVisitSheet
           target={alertTarget}
           isAdminRole={isAdminRole}
-          loading={loading}
+          loading={loading || !trackingFeed.loaded}
           onClose={closeAlertVisit}
           onDismissNotice={trackingFeed.dismiss}
           onOpenDispatch={() => navigate(`/admin/dispatch?tab=schedule&date=${encodeURIComponent(todayET)}`)}
@@ -1709,24 +1709,23 @@ export default function TechHomePage({ section = 'today' }) {
 
       {activeSheetService && (
         <MobileAppointmentDetailSheet
+          key={activeSheetService.id}
           service={activeSheetService}
           onClose={closeActiveDetailSheet}
           // Office-only controls stay hidden for a technician login: the
           // server refuses series cancels, whole-route moves and card sends.
           adminActions={isAdminRole}
           visitHold={visitHold}
-          isStoredVisitGroup={isStoredVisitGroupStop(activeSheetStop)}
+          isStoredVisitGroup={isStoredVisitGroupService(activeSheetStop, activeSheetService)}
+          notesEditable={Object.prototype.hasOwnProperty.call(activeSheetService, 'notes') && activeSheetService.notes !== undefined}
           arrivalAlert={activeArrivalAlert}
           callAction={callBridge.forService(activeSheetService)}
           onHoldChanged={() => { closeFastSheetsBehindDetails(); closeActiveDetailSheet(); fetchSchedule(); }}
           // A move, cancel or billing change here lands on the route at once.
-          // A move only refreshes: the sheet closes itself after a clean move
-          // and keeps Quick Move open on a partial, not-texted or overlap
-          // result so its warning stays readable (as Dispatch does).
-          // A move, cancel or billing change also closes the fast sheet behind
-          // Details: that visit changed, so its entries must not complete it.
+          // Pin the service into detailService before refreshing so a nested Quick Move
+          // warning stays mounted even after the arrival alert resolves to stale.
           onCancelled={() => { closeFastSheetsBehindDetails(); closeActiveDetailSheet(); fetchSchedule(); }}
-          onRescheduled={() => { closeFastSheetsBehindDetails(); fetchSchedule(); }}
+          onRescheduled={(svc) => { closeFastSheetsBehindDetails(); if (!detailService && svc) setDetailService(svc); fetchSchedule(); }}
           onBillingChanged={() => { closeFastSheetsBehindDetails(); closeActiveDetailSheet(); fetchSchedule(); }}
           // After Wrong code or Add gate code in
           // Details → Access, reload the route and hand the section this

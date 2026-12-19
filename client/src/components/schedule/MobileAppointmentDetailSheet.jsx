@@ -228,6 +228,7 @@ export default function MobileAppointmentDetailSheet({
   arrivalAlert = null,
   callAction = null,
   isStoredVisitGroup = false,
+  notesEditable = true,
 }) {
   const [note, setNote] = useState(service?.notes || '');
   const [showOutcome, setShowOutcome] = useState(false);
@@ -563,7 +564,7 @@ export default function MobileAppointmentDetailSheet({
     ? 'Continue project'
     : 'Complete project';
 
-  const noteDirty = (service?.notes || '') !== note;
+  const noteDirty = notesEditable && (service?.notes || '') !== note;
   const isLawn = /lawn|turf/.test(String(service?.serviceType || '').toLowerCase());
   const canCompleteService = ['en_route', 'on_site', 'pending', 'confirmed', 'rescheduled'].includes(
     String(service?.status || '').toLowerCase(),
@@ -1099,33 +1100,41 @@ export default function MobileAppointmentDetailSheet({
         {/* Access — the stop's gate and access codes (owner ruling 2026-10-26), with Wrong code and Add gate code. */}
         <ScheduleAccessSection service={service} variant="sheet" actions onChanged={onAccessChanged} />
 
-        {/* Appointment note — editable */}
+        {/* Appointment note — editable only when the caller loaded the stored note (prevents blank-editor overwrites) */}
         <section className="mt-8">
           <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
             Appointment note
           </div>
-          <textarea
-            aria-label="Appointment note"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            rows={4}
-            className="w-full bg-white border-hairline border-zinc-300 rounded-sm px-3 py-3 text-ink-primary focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900"
-            style={{ fontSize: 16, resize: 'vertical', minHeight: 96, fontFamily: 'inherit' }}
-          />
-          <div className="flex items-center justify-between mt-2">
-            <span className="text-ink-tertiary" style={{ fontSize: 14 }}>
-              {noteSavedAt ? 'Saved' : noteDirty ? 'Unsaved changes' : ''}
-            </span>
-            <button
-              type="button"
-              onClick={saveAndClose}
-              disabled={savingNote}
-              className="rounded-sm border-0 bg-[#065A8C] hover:bg-[#054A73] text-white font-bold u-focus-ring disabled:opacity-50"
-              style={{ minHeight: 44, padding: '8px 18px', fontSize: 14 }}
-            >
-              {savingNote ? 'Saving' : noteDirty ? 'Save note' : 'Done'}
-            </button>
-          </div>
+          {notesEditable ? (
+            <>
+              <textarea
+                aria-label="Appointment note"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                rows={4}
+                className="w-full bg-white border-hairline border-zinc-300 rounded-sm px-3 py-3 text-ink-primary focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900"
+                style={{ fontSize: 16, resize: 'vertical', minHeight: 96, fontFamily: 'inherit' }}
+              />
+              <div className="flex items-center justify-between mt-2">
+                <span className="text-ink-tertiary" style={{ fontSize: 14 }}>
+                  {noteSavedAt ? 'Saved' : noteDirty ? 'Unsaved changes' : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={saveAndClose}
+                  disabled={savingNote}
+                  className="rounded-sm border-0 bg-[#065A8C] hover:bg-[#054A73] text-white font-bold u-focus-ring disabled:opacity-50"
+                  style={{ minHeight: 44, padding: '8px 18px', fontSize: 14 }}
+                >
+                  {savingNote ? 'Saving' : noteDirty ? 'Save note' : 'Done'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <p data-testid="note-unloaded-guard" className="text-ink-secondary" style={{ fontSize: 14 }}>
+              Appointment notes are not loaded in quick view. Open Edit to view or update notes safely.
+            </p>
+          )}
         </section>
 
         {/* Booked on footer */}
@@ -1235,6 +1244,7 @@ export default function MobileAppointmentDetailSheet({
             </>
           )}
           <VisitHoldControls
+            key={service.id}
             service={service}
             enabled={visitHold}
             adminActions={adminActions}

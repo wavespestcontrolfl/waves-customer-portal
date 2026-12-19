@@ -338,6 +338,11 @@ export function isStoredVisitGroupStop(stop) {
   return Boolean(stop && !stop.isDrivewayGroup && stop.services.length > 1);
 }
 
+// Server visit-hold.js rejects Hold whenever a visit_id exists on the row, even if only 1 sibling is visible today.
+export function isStoredVisitGroupService(stop, service) {
+  return Boolean(service?.visitId || service?.visit_id || service?.visit?.id || isStoredVisitGroupStop(stop));
+}
+
 function trackingServiceEligible(stop, service, promised) {
   if (TERMINAL_STATUSES.has(service.status) || service.status === 'on_site' || serviceIsHeld(service)) return false;
   const isVisitGroup = !stop.isDrivewayGroup && stop.services.length > 1;
@@ -383,9 +388,10 @@ export function findTrackingNoticeForVisit(notices, visitId) {
   return matches.sort((a, b) => (noticeRank(b) - noticeRank(a)) || (new Date(b.created_at || 0) - new Date(a.created_at || 0)))[0];
 }
 
-function staleReasonLabel(stop, service, { routeLive, pending }) {
+function staleReasonLabel(stop, service, { routeLive, pending, hasNotice }) {
   if (!routeLive) return 'Refresh the route to confirm live visit status before acting.';
   if (pending) return 'An update is already in progress on this route.';
+  if (!hasNotice) return 'This arrival alert has already cleared or been dismissed.';
   if (TERMINAL_STATUSES.has(service.status)) return `This visit is already ${(service.status || '').replace(/_/g, ' ')}.`;
   if (service.status === 'on_site') return 'You are already on site for this visit.';
   if (serviceIsHeld(service)) return 'This visit is currently on hold.';
@@ -399,12 +405,9 @@ export function resolveAlertVisitTarget(visitId, { stops, notices = [], todayET,
   const found = findStopMember(stops, visitId);
   const notice = findTrackingNoticeForVisit(notices, visitId);
   if (!found) return { status: 'missing', visitId: String(visitId || ''), notice };
-  const isStoredVisitGroup = isStoredVisitGroupStop(found.stop);
-  const live = notice
-    ? resolveTrackingStop(notice, { stops, todayET, routeLive, pending })
-    : (routeLive && !pending && !TERMINAL_STATUSES.has(found.service.status) && found.service.status !== 'on_site' && !serviceIsHeld(found.service)
-      ? { ...found, canEnRoute: canMarkEnRoute(found.stop, found.service) }
-      : null);
+  const isStoredVisitGroup = isStoredVisitGroupService(found.stop, found.service);
+  // Require a live matching tracking notice validated against the promised window (never bypass stale checks when notice cleared).
+  const live = notice ? resolveTrackingStop(notice, { stops, todayET, routeLive, pending }) : null;
   if (!live) {
     return {
       status: 'stale',
@@ -412,7 +415,7 @@ export function resolveAlertVisitTarget(visitId, { stops, notices = [], todayET,
       service: found.service,
       notice,
       isStoredVisitGroup,
-      reasonLabel: staleReasonLabel(found.stop, found.service, { routeLive, pending }),
+      reasonLabel: staleReasonLabel(found.stop, found.service, { routeLive, pending, hasNotice: Boolean(notice) }),
     };
   }
   return {
