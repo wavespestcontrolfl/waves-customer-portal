@@ -51,7 +51,6 @@ const {
 } = require('../services/scheduling/window-rules');
 const planTakenHour = require('../services/scheduling/plan-taken-hour');
 const { invoiceAmountDue, isInvoiceCollectibleStatus } = require('../services/invoice-helpers');
-const { openInvoiceFacts } = require('../services/visit-context/balance');
 const { previewText } = require('../utils/visit-notes');
 const { compilePropertyAlerts } = require('../services/nextstop-alerts');
 const {
@@ -60,6 +59,16 @@ const {
   resolveBatchStopAutopay,
   resolveBatchStopOpenInvoices,
 } = require('../services/scheduling/day-view-batches');
+const { runBoundedPool } = require('../utils/bounded-pool');
+const {
+  WEEK_POOL_CONCURRENCY,
+  effectivePoolConcurrency,
+  buildWeekCalendarDays,
+  bucketWeekServicesByDate,
+  resolveCompletionProfilesBatched,
+  resolveWeekAutopayFromResult,
+  loadWeekViewBatches,
+} = require('../services/scheduling/week-view-batches');
 const { FORMER_CUSTOMER_STAGES } = require('../services/customer-stages');
 const { seriesCustomerSkipReason, SERIES_CUSTOMER_COLUMNS } = require('../services/series-customer-eligibility');
 const MODELS = require('../config/models');
@@ -6375,6 +6384,7 @@ async function loadLinkedProjectsByServiceId(serviceIds) {
 
 async function loadProjectCompletionContextByServiceId(services) {
   const rows = Array.isArray(services) ? services : [];
+  if (!rows.length) return new Map();
   // Every tech completes Tree & Shrub on the Fast Complete sheet (owner
   // 2026-10-01, no per-tech flag); constant true for pre-deploy client tabs.
   const treeShrubFastCompleteEnabled = true;
@@ -6392,14 +6402,9 @@ async function loadProjectCompletionContextByServiceId(services) {
     require('../services/staged-service-completion').loadActiveStagedHoldsByServiceId(db, rows.map((s) => s.id)).catch(() => new Map()),
     require('../services/onsite-assessment-treat-today').loadOnsiteTreatTodayOffersForSchedule(db, rows).catch(() => new Map()),
   ]);
-  const entries = await Promise.all(rows.map(async (service) => {
-    let completionProfileLookupFailed = false;
-    const completionProfile = await resolveCompletionProfileForScheduledService(service)
-      .catch((e) => {
-        logger.warn(`[schedule] completion profile lookup failed for ${service.id}: ${e.message}`);
-        completionProfileLookupFailed = true;
-        return null;
-      });
+  const profileResults = await resolveCompletionProfilesBatched(rows, (service) => resolveCompletionProfileForScheduledService(service), logger, db);
+  const entries = rows.map((service, idx) => {
+    const { completionProfile, completionProfileLookupFailed } = profileResults[idx];
     const entry = {
       completionProfile,
       // Whether the inspection-credit lane is live — Dispatch V2 completes
@@ -6542,7 +6547,7 @@ async function loadProjectCompletionContextByServiceId(services) {
     // each add-on's product row on the visit's own completion form. areaAddOnOwn is the same for the add-on that IS the visit.
     const own = addOnVisits.own.get(String(service.id));
     return [service.id, { ...entry, ...(addOnVisits.failed ? AREA_ADDON_LOOKUP_FAILED : {}), ...(own ? { areaAddOnOwn: own } : {}), ...(addOns ? { ...LIGHT_COMPLETION_FLOWS_OFF, areaAddOns: addOns } : {}) }];
-  }));
+  });
   return new Map(entries);
 }
 
@@ -8256,10 +8261,11 @@ router.get('/week', async (req, res, next) => {
   try {
     const visitCloseoutEnabled = isEnabled('visitCloseout') && Boolean(process.env.DATA_HYGIENE_VAULT_KEY);
     const startDate = req.query.start || etDateString();
-    const start = new Date(startDate + 'T12:00:00');
+    const calendarDays = buildWeekCalendarDays(startDate);
+    const weekDates = calendarDays.map((day) => day.dateStr);
     const days = [];
     // ONE office-point NWS outlook for the whole week, started before the
-    // per-day DB loop so it resolves in parallel. Bounded + fail-soft (see
+    // DB work so it resolves in parallel. Bounded + fail-soft (see
     // day view) — a cold NWS cache deadlines to null instead of holding
     // the week payload.
     const rainOutlookPromise = getDailyRainOutlookBounded(OFFICE_LAT, OFFICE_LNG).catch(() => null);
@@ -8279,200 +8285,172 @@ router.get('/week', async (req, res, next) => {
     const effectiveBillToSql = hasSelfPayCol
       ? 'COALESCE(scheduled_services.payer_id, CASE WHEN COALESCE(scheduled_services.self_pay_override, false) THEN NULL ELSE customers.payer_id END)'
       : 'COALESCE(scheduled_services.payer_id, customers.payer_id)';
-    // Every visit of the week, in the shape the gate lookup after the loop reads.
-    const weekGateVisits = [];
 
-    for (let i = 0; i < 7; i++) {
-      const d = new Date(start);
-      d.setDate(start.getDate() + i);
-      const dateStr = d.toISOString().split('T')[0];
+    const allWeekRows = await db('scheduled_services')
+      .whereRaw('scheduled_services.scheduled_date = ANY(?::date[])', [weekDates])
+      .modify((q) => scopeToAssignedTech(req, q))
+      // See day endpoint for why 'rescheduled' is excluded.
+      .whereNotIn('scheduled_services.status', ['cancelled', 'rescheduled'])
+      .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
+      .leftJoin('technicians', 'scheduled_services.technician_id', 'technicians.id')
+      .leftJoin('visit_completion_packets as closeout_packet', 'closeout_packet.visit_id', 'scheduled_services.visit_id')
+      .leftJoin('service_visits as closeout_visit', 'closeout_visit.id', 'scheduled_services.visit_id')
+      .joinRaw(`LEFT JOIN payers AS bill_to_payer ON bill_to_payer.id = ${effectiveBillToSql} AND bill_to_payer.active = true`)
+      .select('scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.source_action',
+        db.raw("to_char(scheduled_services.scheduled_date, 'YYYY-MM-DD') as scheduled_date_ymd"),
+        'scheduled_services.visit_id', 'closeout_packet.id as closeout_packet_id', 'closeout_packet.status as closeout_packet_status',
+        'closeout_visit.behavior_version as visit_behavior_version',
+        'bill_to_payer.id as billed_to_payer_id',
+        'bill_to_payer.display_name as billed_to_payer_name',
+        'bill_to_payer.company_name as billed_to_payer_company',
+        'scheduled_services.service_id',
+        'scheduled_services.is_callback',
+        'scheduled_services.service_type', 'scheduled_services.status',
+        'scheduled_services.window_start', 'scheduled_services.window_end',
+        'scheduled_services.estimated_duration_minutes', 'scheduled_services.service_key_snapshot', 'scheduled_services.service_category_snapshot',
+        'scheduled_services.estimated_price',
+        // Stamped combined-invoice provenance (PR #5021): lets the sibling
+        // lookup skip its per-visit fallback read on the week feed.
+        'scheduled_services.first_application_invoice_id',
+        'scheduled_services.primary_line_price',
+        'scheduled_services.prepaid_amount', 'scheduled_services.prepaid_method',
+        'scheduled_services.prepaid_at', 'scheduled_services.create_invoice_on_complete',
+        'scheduled_services.followup_included',
+        'scheduled_services.payer_id', 'scheduled_services.po_number',
+        ...(hasSelfPayCol ? ['scheduled_services.self_pay_override'] : []),
+        ...(discountProvenanceCols.discount_type ? ['scheduled_services.discount_type'] : []),
+        ...(discountProvenanceCols.discount_amount ? ['scheduled_services.discount_amount'] : []),
+        ...(discountProvenanceCols.discount_id ? ['scheduled_services.discount_id'] : []),
+        ...(discountProvenanceCols.discount_max_dollars ? ['scheduled_services.discount_max_dollars'] : []),
+        ...(discountProvenanceCols.pricing_provenance ? ['scheduled_services.pricing_provenance'] : []),
+        ...(discountProvenanceCols.discount_service_key_filter ? ['scheduled_services.discount_service_key_filter'] : []),
+        ...(discountProvenanceCols.discount_service_category_filter ? ['scheduled_services.discount_service_category_filter'] : []),
+        ...(discountProvenanceCols.line_discount_type ? ['scheduled_services.line_discount_type'] : []),
+        ...(discountProvenanceCols.line_discount_amount ? ['scheduled_services.line_discount_amount'] : []),
+        ...(discountProvenanceCols.line_discount_id ? ['scheduled_services.line_discount_id'] : []),
+        ...(discountProvenanceCols.line_discount_dollars ? ['scheduled_services.line_discount_dollars'] : []),
+        // areaAddOnFeed reads the own add-on's sold scope (its grass) from this column, as the day feed's
+        // scheduled_services.* gives it: without it the Week view withholds the governed rate.
+        ...['area_addon_scope'].filter((col) => discountProvenanceCols[col]).map((col) => `scheduled_services.${col}`),
+        'scheduled_services.technician_id',
+        // The premise and contact fields the Dispatch Fast Complete sheets
+        // read (visitPremiseFields): the same columns the day feed gets
+        // from scheduled_services.*, in the same stamped-address-wins form.
+        'scheduled_services.property_id', 'scheduled_services.check_in_time',
+        db.raw('COALESCE(scheduled_services.service_address_line1, customers.address_line1) as address_line1'),
+        db.raw(`${stampedLine2Sql('scheduled_services', 'customers')} as address_line2`),
+        db.raw('COALESCE(scheduled_services.service_address_city, customers.city) as city'),
+        db.raw('COALESCE(scheduled_services.service_address_state, customers.state) as state'),
+        db.raw('COALESCE(scheduled_services.service_address_zip, customers.zip) as zip'),
+        // The stamped premise alone, for the gate lookup below
+        // (neighborhood-access.js visitNeighborhoodIds): a visit stamped at
+        // another address than the customer's property gets that property's
+        // gate on neither feed. Read only there, never put on the row.
+        'scheduled_services.service_address_line1 as stamped_address_line1',
+        'scheduled_services.service_address_line2 as stamped_address_line2',
+        'scheduled_services.service_address_city as stamped_address_city',
+        'scheduled_services.service_address_zip as stamped_address_zip',
+        'customers.phone as customer_phone',
+        'scheduled_services.zone', 'scheduled_services.route_order',
+        'scheduled_services.is_recurring',
+        'scheduled_services.auto_dispatch_locked',
+        'scheduled_services.recurring_parent_id',
+        'scheduled_services.recurring_pattern',
+        'scheduled_services.recurring_ongoing',
+        'scheduled_services.recurring_nth',
+        'scheduled_services.recurring_weekday',
+        'scheduled_services.recurring_interval_days',
+        'scheduled_services.skip_weekends',
+        'scheduled_services.weekend_shift',
+        'scheduled_services.source_estimate_id',
+        'scheduled_services.annual_prepay_term_id',
+        // Tie-proximity display order needs
+        // each stop's point — same stamped-vs-customer rule as the day feed.
+        db.raw(`COALESCE(scheduled_services.lat, CASE WHEN NOT ${stampedDivergesSql('scheduled_services', 'customers')} THEN customers.latitude END) as visit_lat`),
+        db.raw(`COALESCE(scheduled_services.lng, CASE WHEN NOT ${stampedDivergesSql('scheduled_services', 'customers')} THEN customers.longitude END) as visit_lng`),
+        'customers.first_name', 'customers.last_name', 'customers.waveguard_tier',
+        'customers.monthly_rate', 'customers.autopay_enabled', 'customers.autopay_paused_until',
+        'customers.autopay_payment_method_id',
+        'customers.ach_status',
+        'customers.billing_mode', 'customers.per_application_fee',
+        'customers.service_paused_at',
+        'technicians.name as tech_name')
+      .orderByRaw('COALESCE(route_order, 999), scheduled_services.id');
 
-      const services = await db('scheduled_services')
-        .where('scheduled_services.scheduled_date', dateStr)
-        .modify((q) => scopeToAssignedTech(req, q))
-        // See day endpoint for why 'rescheduled' is excluded.
-        .whereNotIn('scheduled_services.status', ['cancelled', 'rescheduled'])
-        .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
-        .leftJoin('technicians', 'scheduled_services.technician_id', 'technicians.id')
-        .leftJoin('visit_completion_packets as closeout_packet', 'closeout_packet.visit_id', 'scheduled_services.visit_id')
-        .leftJoin('service_visits as closeout_visit', 'closeout_visit.id', 'scheduled_services.visit_id')
-        .joinRaw(`LEFT JOIN payers AS bill_to_payer ON bill_to_payer.id = ${effectiveBillToSql} AND bill_to_payer.active = true`)
-        .select('scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.source_action',
-          'scheduled_services.visit_id', 'closeout_packet.id as closeout_packet_id', 'closeout_packet.status as closeout_packet_status',
-          'closeout_visit.behavior_version as visit_behavior_version',
-          'bill_to_payer.id as billed_to_payer_id',
-          'bill_to_payer.display_name as billed_to_payer_name',
-          'bill_to_payer.company_name as billed_to_payer_company',
-          'scheduled_services.service_id',
-          'scheduled_services.is_callback',
-          'scheduled_services.service_type', 'scheduled_services.status',
-          'scheduled_services.window_start', 'scheduled_services.window_end',
-          'scheduled_services.estimated_duration_minutes', 'scheduled_services.service_key_snapshot', 'scheduled_services.service_category_snapshot',
-          'scheduled_services.estimated_price',
-          // Stamped combined-invoice provenance (PR #5021): lets the sibling
-          // lookup skip its per-visit fallback read on the week feed.
-          'scheduled_services.first_application_invoice_id',
-          'scheduled_services.primary_line_price',
-          'scheduled_services.prepaid_amount', 'scheduled_services.prepaid_method',
-          'scheduled_services.prepaid_at', 'scheduled_services.create_invoice_on_complete',
-          'scheduled_services.followup_included',
-          'scheduled_services.payer_id', 'scheduled_services.po_number',
-          ...(hasSelfPayCol ? ['scheduled_services.self_pay_override'] : []),
-          ...(discountProvenanceCols.discount_type ? ['scheduled_services.discount_type'] : []),
-          ...(discountProvenanceCols.discount_amount ? ['scheduled_services.discount_amount'] : []),
-          ...(discountProvenanceCols.discount_id ? ['scheduled_services.discount_id'] : []),
-          ...(discountProvenanceCols.discount_max_dollars ? ['scheduled_services.discount_max_dollars'] : []),
-          ...(discountProvenanceCols.pricing_provenance ? ['scheduled_services.pricing_provenance'] : []),
-          ...(discountProvenanceCols.discount_service_key_filter ? ['scheduled_services.discount_service_key_filter'] : []),
-          ...(discountProvenanceCols.discount_service_category_filter ? ['scheduled_services.discount_service_category_filter'] : []),
-          ...(discountProvenanceCols.line_discount_type ? ['scheduled_services.line_discount_type'] : []),
-          ...(discountProvenanceCols.line_discount_amount ? ['scheduled_services.line_discount_amount'] : []),
-          ...(discountProvenanceCols.line_discount_id ? ['scheduled_services.line_discount_id'] : []),
-          ...(discountProvenanceCols.line_discount_dollars ? ['scheduled_services.line_discount_dollars'] : []),
-          // areaAddOnFeed reads the own add-on's sold scope (its grass) from this column, as the day feed's
-          // scheduled_services.* gives it: without it the Week view withholds the governed rate.
-          ...['area_addon_scope'].filter((col) => discountProvenanceCols[col]).map((col) => `scheduled_services.${col}`),
-          'scheduled_services.technician_id',
-          // The premise and contact fields the Dispatch Fast Complete sheets
-          // read (visitPremiseFields): the same columns the day feed gets
-          // from scheduled_services.*, in the same stamped-address-wins form.
-          'scheduled_services.property_id', 'scheduled_services.check_in_time',
-          db.raw('COALESCE(scheduled_services.service_address_line1, customers.address_line1) as address_line1'),
-          db.raw(`${stampedLine2Sql('scheduled_services', 'customers')} as address_line2`),
-          db.raw('COALESCE(scheduled_services.service_address_city, customers.city) as city'),
-          db.raw('COALESCE(scheduled_services.service_address_state, customers.state) as state'),
-          db.raw('COALESCE(scheduled_services.service_address_zip, customers.zip) as zip'),
-          // The stamped premise alone, for the gate lookup below
-          // (neighborhood-access.js visitNeighborhoodIds): a visit stamped at
-          // another address than the customer's property gets that property's
-          // gate on neither feed. Read only there, never put on the row.
-          'scheduled_services.service_address_line1 as stamped_address_line1',
-          'scheduled_services.service_address_line2 as stamped_address_line2',
-          'scheduled_services.service_address_city as stamped_address_city',
-          'scheduled_services.service_address_zip as stamped_address_zip',
-          'customers.phone as customer_phone',
-          'scheduled_services.zone', 'scheduled_services.route_order',
-          'scheduled_services.is_recurring',
-          'scheduled_services.auto_dispatch_locked',
-          'scheduled_services.recurring_parent_id',
-          'scheduled_services.recurring_pattern',
-          'scheduled_services.recurring_ongoing',
-          'scheduled_services.recurring_nth',
-          'scheduled_services.recurring_weekday',
-          'scheduled_services.recurring_interval_days',
-          'scheduled_services.skip_weekends',
-          'scheduled_services.weekend_shift',
-          'scheduled_services.source_estimate_id',
-          'scheduled_services.annual_prepay_term_id',
-          // Tie-proximity display order needs
-          // each stop's point — same stamped-vs-customer rule as the day feed.
-          db.raw(`COALESCE(scheduled_services.lat, CASE WHEN NOT ${stampedDivergesSql('scheduled_services', 'customers')} THEN customers.latitude END) as visit_lat`),
-          db.raw(`COALESCE(scheduled_services.lng, CASE WHEN NOT ${stampedDivergesSql('scheduled_services', 'customers')} THEN customers.longitude END) as visit_lng`),
-          'customers.first_name', 'customers.last_name', 'customers.waveguard_tier',
-          'customers.monthly_rate', 'customers.autopay_enabled', 'customers.autopay_paused_until',
-          'customers.autopay_payment_method_id',
-          'customers.ach_status',
-          'customers.billing_mode', 'customers.per_application_fee',
-          'customers.service_paused_at',
-          'technicians.name as tech_name')
-        .orderByRaw('COALESCE(route_order, 999)');
-      for (const s of services) {
-        weekGateVisits.push({
-          id: s.id, property_id: s.property_id, customer_id: s.customer_id, technician_id: s.technician_id, status: s.status,
-          source_estimate_id: s.source_estimate_id, scheduled_date: dateStr, window_start: s.window_start,
-          address_line1: s.address_line1, address_line2: s.address_line2, city: s.city, zip: s.zip,
-          service_address_line1: s.stamped_address_line1, service_address_line2: s.stamped_address_line2,
-          service_address_city: s.stamped_address_city, service_address_zip: s.stamped_address_zip,
-        });
-      }
+    const { byDate: servicesByDate, allServices } = bucketWeekServicesByDate(allWeekRows, calendarDays);
+    // Every visit of the week, in the shape the community-gates lookup reads.
+    const weekGateVisits = calendarDays.flatMap(({ dateStr }) => (servicesByDate.get(dateStr) || []).map((s) => ({
+      id: s.id, property_id: s.property_id, customer_id: s.customer_id, technician_id: s.technician_id, status: s.status,
+      source_estimate_id: s.source_estimate_id, scheduled_date: dateStr, window_start: s.window_start,
+      address_line1: s.address_line1, address_line2: s.address_line2, city: s.city, zip: s.zip,
+      service_address_line1: s.stamped_address_line1, service_address_line2: s.stamped_address_line2,
+      service_address_city: s.stamped_address_city, service_address_zip: s.stamped_address_zip,
+    })));
 
+    // Same trace-eligibility flag the day feed carries (codex P2 r2):
+    // the mobile Week view opens the shared CompletionPanel straight off
+    // these rows, so the tracer-gating verdict must ride here too.
+    const {
+      resolveTraceEligibility: weekTraceEligibility,
+      traceEligibilityGateOn: weekTraceGateOnRaw,
+      traceFeedFields,
+    } = require('../services/service-report/trace-eligibility');
+    const { photoMarksGateOn: weekPhotoMarksGateOn } = require('../services/service-report/photo-marks');
+    const weekTraceGateOn = () => weekTraceGateOnRaw() || weekPhotoMarksGateOn();
+    const traceGateOn = weekTraceGateOn();
+
+    const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
+    const {
+      addonsByServiceId,
+      projectCompletionContextByServiceId,
+      deferredPrepayCustomerIds,
+      checkoutInvoicesResult,
+      prepaidAppliedSet,
+      paymentMethodsResult,
+      resolveOpenInvoices,
+      weekKeyByCatalogId,
+      weekPointerByKey,
+      weekPointerLookupFailed,
+      absentTechs,
+      paymentMethodsLoaderForGap,
+    } = await loadWeekViewBatches({
+      db,
+      services: allServices,
+      forTech: isTechnicianRequest(req),
+      traceGateOn,
+      dateFrom: weekDates[0],
+      dateTo: weekDates[weekDates.length - 1],
+      loadAddonsByServiceId,
+      loadProjectCompletionContextByServiceId,
+      loadBatchCheckoutInvoices,
+      deferredPrepayHoldCustomerIds: AnnualPrepayRenewals.deferredPrepayHoldCustomerIds,
+      absentTechDays,
+    });
+
+    const weekNow = new Date();
+    for (const { dateStr, dayOfWeek, dayNum } of calendarDays) {
+      const services = servicesByDate.get(dateStr) || [];
       const zones = {};
       services.forEach(s => { const z = s.zone || 'unknown'; zones[z] = (zones[z] || 0) + 1; });
-      const addonsByServiceId = await loadAddonsByServiceId(services.map((s) => s.id), { forTech: isTechnicianRequest(req) });
-      const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
-      // Same trace-eligibility flag the day feed carries (codex P2 r2):
-      // the mobile Week view opens the shared CompletionPanel straight off
-      // these rows, so the tracer-gating verdict must ride here too. The
-      // resolved profile supplies both identities — no extra queries.
-      const {
-        resolveTraceEligibility: weekTraceEligibility,
-        traceEligibilityGateOn: weekTraceGateOnRaw,
-        traceFeedFields,
-      } = require('../services/service-report/trace-eligibility');
-      const { photoMarksGateOn: weekPhotoMarksGateOn } = require('../services/service-report/photo-marks');
-      // Same reason as the day feed (codex P2).
-      const weekTraceGateOn = () => weekTraceGateOnRaw() || weekPhotoMarksGateOn();
-      // Add-on lines resolve by CATALOG KEY + typed pointer, like the day
-      // feed — name-only classification gave fire_ant/flea_tick add-ons
-      // the fallback spray variant when their rules require lawn outline
-      // geometry, and the mapper workflow keys off this payload (codex P2
-      // r12). One batch for keys, one for typed pointers.
-      let weekKeyByCatalogId = new Map();
-      let weekPointerByKey = new Map();
-      // Same fail-open-on-outage rule as the day feed (codex P2 r27)
-      let weekPointerLookupFailed = false;
-      if (weekTraceGateOn()) {
-        const addonCatalogIds = [...new Set(
-          [...addonsByServiceId.values()].flat().map((a) => a.serviceId).filter(Boolean),
-        )];
-        if (addonCatalogIds.length) {
-          const catalogRows = await db('services')
-            .whereIn('id', addonCatalogIds)
-            .select('id', 'service_key')
-            .catch(() => []);
-          weekKeyByCatalogId = new Map(catalogRows.map((r) => [r.id, r.service_key]));
-          const addonKeys = [...new Set([...weekKeyByCatalogId.values()].filter(Boolean))];
-          if (addonKeys.length) {
-            const profileRows = await db('service_completion_profiles')
-              .whereIn('service_key', addonKeys)
-              .where({ active: true })
-              .select('service_key', 'project_type')
-              .catch(() => { weekPointerLookupFailed = true; return []; });
-            weekPointerByKey = new Map(profileRows.map((r) => [r.service_key, r.project_type]));
-          }
-        }
-      }
 
-      // GATE_PAF_PREPAY: which customers have a deferred annual prepay at all
-      // (one query), so the billing card checks only their unstamped visits.
-      let deferredPrepayCustomerIds = null;
-      try {
-        deferredPrepayCustomerIds = await require('../services/annual-prepay-renewals')
-          .deferredPrepayHoldCustomerIds(db, services.map((s) => s.customer_id));
-      } catch { deferredPrepayCustomerIds = null; }
-      const servicePayloads = await Promise.all(services.map(async (s) => {
+      const servicePayloads = await runBoundedPool(effectivePoolConcurrency(db, WEEK_POOL_CONCURRENCY), services.map((s) => async () => {
         const svcType = normalizeServiceType(s.service_type);
         const serviceAddons = addonsByServiceId.get(s.id) || [];
         const serviceTypeDisplay = formatServiceDisplay(svcType, serviceAddons);
         const projectCompletionContext = projectCompletionContextByServiceId.get(s.id) || {};
-        let checkoutInvoice = null;
-        try {
-          checkoutInvoice = await db('invoices')
-            .where({ scheduled_service_id: s.id })
-            .whereNotIn('status', DEAD_ATTACHED_INVOICE_STATUSES)
-            .orderBy('created_at', 'desc')
-            .first('id', 'status', 'total', 'subtotal', 'discount_amount', 'token', 'invoice_number', 'line_items', 'credit_applied', 'amount_paid', 'payer_id', 'title', 'notes');
-        } catch { /* scheduled_service_id may be absent before migration */ }
+        const checkoutInvoice = checkoutInvoicesResult.ok
+          ? (checkoutInvoicesResult.value.get(String(s.id)) || null)
+          : null;
         // Mirrors the day-view enrichment: has the visit's prepayment already
         // been consumed by this invoice? Gated to the prepaid+invoice overlap.
-        let checkoutInvoicePrepaidApplied = false;
-        if (checkoutInvoice && s.prepaid_amount != null && Number(s.prepaid_amount) > 0) {
-          try {
-            checkoutInvoicePrepaidApplied = !!(await db('payments')
-              .where({ customer_id: s.customer_id, status: 'paid' })
-              .whereRaw("metadata::jsonb ->> 'source' = ?", ['scheduled_service_prepaid'])
-              .whereRaw("metadata::jsonb ->> 'invoice_id' = ?", [checkoutInvoice.id])
-              .whereRaw("metadata::jsonb ->> 'scheduled_service_id' = ?", [s.id])
-              .first('id'));
-          } catch { /* fail toward not-applied — preview still nets the prepaid */ }
-        }
-        const autopayActive = await customerOnAutopay({
-          id: s.customer_id,
-          autopay_enabled: s.autopay_enabled,
-          autopay_paused_until: s.autopay_paused_until,
-          autopay_payment_method_id: s.autopay_payment_method_id,
-          ach_status: s.ach_status,
-        });
+        const checkoutInvoicePrepaidApplied = Boolean(
+          checkoutInvoice
+          && s.prepaid_amount != null
+          && Number(s.prepaid_amount) > 0
+          && s.customer_id
+          && prepaidAppliedSet.has(`${s.customer_id}:${checkoutInvoice.id}:${s.id}`),
+        );
+        const autopayActive = resolveWeekAutopayFromResult(s, paymentMethodsResult);
         const lane = resolveBillingLane({
           billing_mode: s.billing_mode, waveguard_tier: s.waveguard_tier, monthly_rate: s.monthly_rate,
         });
@@ -8485,42 +8463,29 @@ router.get('/week', async (req, res, next) => {
         // unstamped visit held by a deferred annual prepay (GATE_PAF_PREPAY) reads
         // as covered, as completion will treat it.
         try {
-          const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
           annualCoverageValidated = await AnnualPrepayRenewals.annualCoverageVerdictForPrediction(s, db, {
             deferredCustomerIds: deferredPrepayCustomerIds,
           });
         } catch { annualCoverageValidated = null; }
         // Present-tense money state for the sheet's billing card: what the
         // customer already owes (collectible invoices) and, for members,
-        // whether this month's dues actually collected. Non-blocking — a
-        // failed read renders the card without these lines rather than
-        // failing the whole schedule payload.
-        let openInvoices = { balance: 0, count: 0, overdue: false };
-        try {
-          openInvoices = await openInvoiceFacts(s.customer_id);
-        } catch { /* non-blocking */ }
+        // whether this month's dues actually collected. Prefilter failure
+        // yields unavailable (null balance/count), never a false $0 owed.
+        const openInvoices = await resolveOpenInvoices(s.customer_id);
         let duesPaidThisMonth = null;
         // Visit-month dues for the prediction (see day view).
         let visitMonthDuesCollected = false;
         if (lane.mode === 'monthly_membership') {
-          try { duesPaidThisMonth = await monthlyDuesCollected(db, s.customer_id, new Date(), { openInvoiceCovers: false }); } catch { duesPaidThisMonth = null; }
+          try { duesPaidThisMonth = await monthlyDuesCollected(db, s.customer_id, weekNow, { openInvoiceCovers: false }); } catch { duesPaidThisMonth = null; }
           if (!autopayActive) {
             try {
               visitMonthDuesCollected = await monthlyDuesCollected(db, s.customer_id, new Date(`${dateStr}T12:00:00Z`), { excludeScheduledServiceId: s.id });
             } catch { visitMonthDuesCollected = false; }
           }
         }
-        // Same attached-invoice precedence as the day payload — the week
-        // sheet must not quote a fresh computation when completion will
-        // reuse an invoice already minted for this visit (Codex r7).
-        let attachedInvoice = null;
-        try {
-          attachedInvoice = await db('invoices')
-            .where({ scheduled_service_id: s.id })
-            .whereNotIn('status', DEAD_ATTACHED_INVOICE_STATUSES)
-            .orderBy('created_at', 'desc')
-            .first('id', 'status', 'total', 'subtotal', 'discount_amount', 'line_items', 'credit_applied', 'amount_paid', 'payer_id');
-        } catch { /* scheduled_service_id may be absent before migration */ }
+        // Same attached-invoice precedence as the day payload — reuses the
+        // week-batched checkoutInvoice (identical filter, order, and superset columns).
+        const attachedInvoice = checkoutInvoice;
         const billingLane = {
           mode: lane.mode,
           source: lane.source,
@@ -8581,7 +8546,10 @@ router.get('/week', async (req, res, next) => {
         // Week rows open the SAME detail sheet as the day feed, so they get
         // the same wallet read and money-gap note (Codex P1). No alerts array
         // here — the propertyAlerts feed is a day-view concept.
-        await enrichBillingLaneWithWalletGap({ billingLane, svc: s, alerts: null, completionContext: projectCompletionContext, checkoutInvoice });
+        await enrichBillingLaneWithWalletGap({
+          billingLane, svc: s, alerts: null, completionContext: projectCompletionContext, checkoutInvoice,
+          preloadedPaymentMethodsPromise: paymentMethodsLoaderForGap,
+        });
         return {
           id: s.id,
           customerId: s.customer_id,
@@ -8616,7 +8584,7 @@ router.get('/week', async (req, res, next) => {
               ? serviceAddons.map((addon) => {
                   // Same unresolved-sentinel rule as the day feed (codex P2 r24)
                   const addonKey = addon.serviceId
-                    ? (weekKeyByCatalogId.get(addon.serviceId) || `unresolved:${addon.serviceId}`)
+                    ? (weekKeyByCatalogId.get(String(addon.serviceId)) || `unresolved:${addon.serviceId}`)
                     : null;
                   return weekTraceEligibility({
                     serviceKey: addonKey,
@@ -8731,8 +8699,8 @@ router.get('/week', async (req, res, next) => {
 
       days.push({
         date: dateStr,
-        dayOfWeek: d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'America/New_York' }),
-        dayNum: d.getDate(),
+        dayOfWeek,
+        dayNum,
         services: servicePayloads,
         count: services.length,
         zones,
@@ -8753,13 +8721,12 @@ router.get('/week', async (req, res, next) => {
 
     // Techs marked out per day, so the mobile week list offers no open hour
     // the booking check would refuse. Unreadable = nothing hidden.
-    try {
-      const absent = await absentTechDays(db, { dateFrom: days[0].date, dateTo: days[days.length - 1].date });
+    if (absentTechs) {
       for (const day of days) {
         const suffix = `:${day.date}`;
-        day.outTechIds = [...absent].filter((k) => k.endsWith(suffix)).map((k) => k.slice(0, -suffix.length));
+        day.outTechIds = [...absentTechs].filter((k) => k.endsWith(suffix)).map((k) => k.slice(0, -suffix.length));
       }
-    } catch { /* absences are optional here */ }
+    }
 
     // The neighborhood's pinned gate per visit, as the day feed carries it
     // (owner 2026-10-24, #6653): the mobile dispatch list and appointment

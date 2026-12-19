@@ -10,10 +10,12 @@ const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
 // The route handlers of admin-schedule.js whose rows feed the completion context (areaAddOnFeed, job card, tech home,
 // Dispatch all read the rows that context is built from), and the ones among them that project neither
 // `scheduled_services.*` nor the scope column.
+const FEEDS_COMPLETION_CONTEXT = /(?:await\s+loadProjectCompletionContextByServiceId\(|loadWeekViewBatches\(\{[\s\S]*?\bloadProjectCompletionContextByServiceId\b)/;
+
 function feedHandlersMissingScope(source) {
   const handlers = source.split(/\nrouter\.(?=(?:get|post|put|patch|delete)\()/);
   return handlers
-    .filter((body) => body.includes('await loadProjectCompletionContextByServiceId('))
+    .filter((body) => FEEDS_COMPLETION_CONTEXT.test(body))
     .filter((body) => !body.includes("'scheduled_services.*'") && !body.includes('area_addon_scope'))
     .map((body) => body.slice(0, 60).split('\n')[0]);
 }
@@ -22,8 +24,9 @@ describe('area_addon_scope rides every schedule feed that feeds the add-on reade
   const schedule = read('routes/admin-schedule.js');
 
   test('the day feed and the week feed both feed the completion context, and both carry the scope', () => {
-    const feeding = schedule.split(/\nrouter\.(?=(?:get|post|put|patch|delete)\()/).filter((body) => body.includes('await loadProjectCompletionContextByServiceId('));
+    const feeding = schedule.split(/\nrouter\.(?=(?:get|post|put|patch|delete)\()/).filter((body) => FEEDS_COMPLETION_CONTEXT.test(body));
     expect(feeding.length).toBe(2);
+    expect(read('services/scheduling/week-view-batches.js')).toContain('loadProjectCompletionContextByServiceId(allServices)');
     expect(feedHandlersMissingScope(schedule)).toEqual([]);
   });
 
