@@ -44,6 +44,9 @@ const {
 const { staleCallLinkageReason } = require('../admin-estimate-persistence');
 const { staleAiRowSql } = require('../call-commitments');
 const { TRANSCRIPTION_PROVIDER: RELAY_TRANSCRIPTION_PROVIDER } = require('../voice-agent/relay-transcript');
+const { isNanpTollFreeNumber } = require('../../utils/phone');
+const { aiCallerOrThirdPartyAutoSendBlock } = require('../call-ai-caller');
+const { isExplicitlyNonOwner } = require('../call-triage-flags');
 
 const DEFAULT_DELAY_MINUTES = 30; // minimum 30-minute staff edit/stop window
 const DEFAULT_LIMIT = 10;
@@ -254,6 +257,7 @@ function callEstimateAutoSendEligibility(estimate = {}, options = {}) {
   const now = options.now instanceof Date ? options.now : new Date();
   const summary = estimateShadowSummary(estimate.estimate_data || estimate.estimateData);
   const reason = checkRowStateForAutoSend(estimate, summary, now, config.staleClaimMinutes)
+    || (isNanpTollFreeNumber(estimate.customer_phone || estimate.customerPhone) ? 'toll_free_recipient' : null)
     || checkShadowAndPricing(estimate, summary)
     || checkTimingAndContact(estimate, config, now);
   return reason ? { eligible: false, reason } : { eligible: true, reason: null };
@@ -285,6 +289,8 @@ function callExtractionBlocksSend(callRow) {
   // bypass a recorded do-not-contact veto).
   const v1 = parseJsonObject(callRow.ai_extraction);
   const v2 = parseJsonObject(callRow.ai_extraction_enriched);
+  const relayBlock = aiCallerOrThirdPartyAutoSendBlock(callRow, v1, v2, isExplicitlyNonOwner);
+  if (relayBlock) return relayBlock;
   // Spoken voicemail addresses transcribe noisily — never auto-email an
   // unreviewed estimate built from a voicemail recording (owner 2026-12-06).
   // Answered conference calls sent to hold-voicemail already spoke with staff
@@ -441,7 +447,7 @@ async function verifyCallPromiseAndCompetingInTx(trx, estimate, now) {
   if (typeof callQuery.forShare === 'function') callQuery.forShare();
   const callRow = await callQuery.first(
     'id', 'created_at', 'direction', 'from_phone', 'to_phone', 'twilio_call_sid', 'metadata',
-    'answered_by', 'call_outcome', 'recording_url', 'transcription_provider',
+    'answered_by', 'call_outcome', 'recording_url', 'transcription_provider', 'transcription',
     'customer_id', 'disposition', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status',
   );
   const callBlock = callExtractionBlocksSend(callRow);
