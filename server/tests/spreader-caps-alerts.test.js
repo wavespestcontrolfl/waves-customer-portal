@@ -74,4 +74,53 @@ describe('spreader bag weights, isSpreaderGranule, shared v13 caps, and stock-ar
       spy.mockRestore();
     }
   });
+
+  test('createCatalogProduct alerts when an unverified chemical is created with positive initial stock', async () => {
+    const compose = require('../services/admin-alert-compose');
+    const spy = jest.spyOn(compose, 'raiseAdminAlert').mockResolvedValue({ id: 'alert-init' });
+    const inserted = {
+      id: 'p-init',
+      name: 'Dismiss Turf Herbicide',
+      category: 'herbicide',
+      label_verified_at: null,
+      inventory_on_hand: 32,
+      inventory_unit: 'fl_oz',
+    };
+    const trx = jest.fn((table) => {
+      if (table === 'products_catalog') {
+        return {
+          where: () => ({ whereRaw: () => ({ first: async () => null }) }),
+          insert: () => ({ returning: async () => [inserted] }),
+        };
+      }
+      if (table === 'product_inventory_movements') {
+        return { insert: async () => [] };
+      }
+      return {};
+    });
+    trx.raw = async () => ({ rows: [] });
+    trx.transaction = (fn) => fn(trx);
+    try {
+      const res = await inventoryOps.createCatalogProduct({
+        name: 'Dismiss Turf Herbicide',
+        category: 'herbicide',
+        inventoryOnHand: 32,
+        inventoryUnit: 'fl_oz',
+      }, { trx });
+      expect(res).toEqual(inserted);
+      expect(spy).toHaveBeenCalledWith(
+        'alert',
+        expect.objectContaining({
+          action: 'verify Dismiss Turf Herbicide label rates',
+          doneWhen: 'label_verified',
+        }),
+        expect.objectContaining({
+          bell: true,
+          dedupeKey: 'unverified-stock-arrival:p-init',
+        }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

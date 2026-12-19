@@ -691,6 +691,7 @@ async function createCatalogProduct(fields, options = {}) {
           adjustedBy: options.actorId || null,
         },
       });
+      await notifyUnverifiedStockArrival(trx, inserted, 0, initialStock, inventoryUnit);
     }
     return inserted;
   };
