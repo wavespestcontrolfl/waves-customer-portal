@@ -35,6 +35,7 @@ import {
   wrapUpBilling,
   wrapUpEarlyProblem,
   wrapUpFields,
+  wrapUpFooterStatus,
 } from '../../lib/fast-complete-wrap-up';
 import { NEXT_VISIT_NOTE_MAX } from '../../lib/completion-next-visit-note';
 import { etDateString, formatETDateOnly } from '../../lib/timezone';
@@ -265,12 +266,21 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   };
 }
 
+// Switch-only hit target: tapping the text label while scrolling never flips a toggle off
+// (owner 2026-12-19). Checkbox's u-touch-hit gives a 44px touch target on the switch itself.
 function Toggle({ checked, disabled, onChange, children, indent = false }) {
+  const labelId = useId();
   return (
-    <label className={indent ? 'ui-choice-label tech-visit-choice tech-wrapup-indent' : 'ui-choice-label tech-visit-choice'}>
-      <Checkbox className="tech-visit-checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-      <span>{children}</span>
-    </label>
+    <div className={indent ? 'ui-choice-label tech-visit-choice tech-wrapup-toggle-row tech-wrapup-indent' : 'ui-choice-label tech-visit-choice tech-wrapup-toggle-row'}>
+      <Checkbox
+        className="tech-visit-checkbox"
+        checked={checked}
+        disabled={disabled}
+        aria-labelledby={labelId}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span id={labelId} className="tech-wrapup-toggle-label">{children}</span>
+    </div>
   );
 }
 
@@ -424,11 +434,25 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
           previewStatus={previewStatus}
           onRetryPreview={onRetryPreview}
           request={request}
+          compactReview
         />
       )}
       {nextVisit && <NextVisitBlock nextVisit={nextVisit} note={choice.nextVisitNote} onNote={set('nextVisitNote')} />}
       {notice && <p className="tech-visit-feedback" role="alert">{notice}</p>}
     </section>
+  );
+}
+
+// Compact status strip right above sticky Complete & send: highlights accidental OFF toggles
+// in warning color and surfaces any selected estimate or queued follow-up text.
+export function WrapUpFooterStrip({ wrapUp }) {
+  const { warnings, notes } = wrapUpFooterStatus(wrapUp);
+  if (!warnings.length && !notes.length) return null;
+  return (
+    <div className="tech-wrapup-footer-strip" role="status" aria-label="Wrap-up status">
+      {warnings.map((text) => <span key={text} className="tech-wrapup-footer-pill tech-wrapup-footer-pill--warn">{text}</span>)}
+      {notes.map((text) => <span key={text} className="tech-wrapup-footer-pill">{text}</span>)}
+    </div>
   );
 }
 

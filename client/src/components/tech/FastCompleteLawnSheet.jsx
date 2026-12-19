@@ -110,7 +110,7 @@ import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
-import { useWrapUp } from './FastCompleteWrapUp';
+import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, RecentCustomerCommsStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, recentCustomerCommsFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import useTipBlogPairing from './useTipBlogPairing';
 import useLawnFastDraft, { applyLawnProductDraft, readLawnFastDraft, serializeLawnProductEdits, useClearLawnDraftOnSave } from './useLawnFastDraft';
@@ -2269,9 +2269,9 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           )}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          {tipsAvailable && <TipSection quiet allowCustom={false} quickPick placeholder="e.g. mowing height, watering" library={tips} tipId={form.tipId} customTip={form.customTip} locked={locked} onPick={tipBlog.pickTip} mic={{ serviceId, onPendingChange: dictating.tip }} />}
+          {tipsAvailable && <TipSection quiet placeholder="e.g. mowing height, watering" library={tips} tipId={form.tipId} customTip={form.customTip} locked={locked} onPick={tipBlog.pickTip} mic={{ serviceId, onPendingChange: dictating.tip }} />}
           {(blog.available || form.blogPost) && <BlogPostSection quiet placeholder="e.g. dollarweed" search={blog.search} value={form.blogPost} pairedFromTip={tipBlog.isPaired(form.blogPost)} locked={locked} onChange={tipBlog.changeBlog} />}
-          <LawnWrapUpFooter service={service} phase1={phase1} wrapUp={wrapUp} locked={locked} />
+          <LawnWrapUpFooter phase1={phase1} wrapUp={wrapUp} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
@@ -2280,7 +2280,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
         submission={wrapUp.lock(submission)}
         {...footerFor({ barAction, missingReason, submission, submit })}
         warn={!!stockRow}
-        warnings={footerWarnings}
+        warnings={footerWarnings} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
         coverProps={picker.coverProps}
       >
         {(stockRow || submission.error === STOCK_LOCKOUT_MESSAGE) && !locked && (

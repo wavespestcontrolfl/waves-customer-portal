@@ -5663,23 +5663,30 @@ router.post('/:serviceId/field-finding-photo', fieldFindingPhotoLimiter, voiceFi
 // the audit line carries sizes only. Silence answers { text: '' }.
 router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceFillGate, voiceFillDictationLimiter, voiceFillClipOwner, voiceFillClipParse, async (req, res, next) => {
   try {
+    const totalStart = Date.now();
     const VoiceFill = require('../services/fast-complete-voice-fill');
+    const { loadVisitRecordName, formatVisitNoteTranscript } = require('../utils/visit-dictation-format');
     if (!req.file || !req.file.buffer?.length) return res.status(400).json({ error: 'No audio provided', code: 'no_audio' });
     const { baseType, filename } = dictationClipType(req.file);
     if (!filename) return res.status(415).json({ error: `Unsupported audio type: ${baseType || 'unknown'}`, code: 'bad_audio_type' });
+    const durationSeconds = Number(req.body?.duration_seconds) || 0;
     const result = await VoiceFill.transcribeVisitClip({
-      serviceId: req.params.serviceId, audio: req.file.buffer, mimeType: baseType, filename,
-      durationSeconds: Number(req.body?.duration_seconds) || 0,
+      serviceId: req.params.serviceId, audio: req.file.buffer, mimeType: baseType, filename, durationSeconds,
     });
-    const size = `bytes=${req.file.buffer.length} type=${baseType}`;
+    const size = `bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds}`;
+    const timings = result.timings || { ctxMs: 0, transcribeMs: 0 };
     if (!result.ok) {
-      logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=false reason=${result.reason}`);
+      logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=false reason=${result.reason} ctxMs=${timings.ctxMs} transcribeMs=${timings.transcribeMs} totalMs=${Date.now() - totalStart}`);
       if (result.reason === 'nothing_heard') return res.json({ text: '' });
       if (VOICE_FILL_VISIT_REASONS.has(result.reason)) return voiceFillVisitRefusal(res, result.reason);
       return res.status(502).json({ error: 'Transcription unavailable. Type your notes instead.' });
     }
-    logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=true chars=${result.text.length}`);
-    return res.json({ text: result.text });
+    const formatStart = Date.now();
+    const recordName = await loadVisitRecordName(req.params.serviceId, db, req);
+    const formatted = formatVisitNoteTranscript(result.text, { recordName });
+    const formatMs = Date.now() - formatStart;
+    logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=true chars=${formatted.payload.text.length} cleaned=${formatted.cleaned} ctxMs=${timings.ctxMs} transcribeMs=${timings.transcribeMs} formatMs=${formatMs} totalMs=${Date.now() - totalStart}`);
+    return res.json(formatted.payload);
   } catch (err) { next(err); }
 });
 

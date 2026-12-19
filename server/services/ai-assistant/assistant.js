@@ -13,7 +13,8 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { TOOLS, THREAD_TOOLS, THREAD_DAY_TOOLS, portalToolsFor, executeToolCall, withoutEmails, emailReadBackAwaitingAnswer } = require('./tools');
 const threadLane = require('./thread-lane');
-const { renderCompanyFactsSection } = require('../sms-company-facts');
+const { renderCompanyFactsSection, renderLivePaymentPolicySection } = require('../sms-company-facts');
+const { manualPayOptionsFromEnv } = require('../../routes/pay-v2-helpers');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../../constants/business');
 const { recordGap } = require('../agent-gap-reports');
 const portalOpen = require('./portal-open');
@@ -535,6 +536,7 @@ function withVisitFacts(prompt) {
     .replace('WHAT YOU MUST ESCALATE (use the escalate tool):', `PAST VISITS:
 For a question about what was done at a visit, when the last visit was, or where a service report is, call get_recent_visits. Answer from what it returns (the date, the service, the technician's first name, the kinds of product applied) and point the customer to the card it shows for the reviewed summary and the report link. You are not given the summary text. Do not add a finding, product or date it did not return, and never name a product brand. ${VISIT_PROBLEM_ESCALATION}
 
+${renderLivePaymentPolicySection()}
 ${renderCompanyFactsSection()}
 WHAT YOU MUST ESCALATE (use the escalate tool):`);
 }
@@ -574,7 +576,8 @@ WHAT YOU MUST ESCALATE (use the escalate tool):`);
 // cache breakpoint).
 const PORTAL_PROMPTS = new Map();
 function portalPrompt({ payments, reservice, emailChange = true, open, cancelFlow = true }) {
-  const key = `${payments ? 'payments' : 'base'}${reservice ? '+reservice' : ''}${emailChange ? '+email' : ''}${open ? `+open${cancelFlow ? '' : '-legacycancel'}` : ''}`;
+  const zelleOn = Boolean(manualPayOptionsFromEnv()?.zelle?.recipient);
+  const key = JSON.stringify([!!payments, !!reservice, !!emailChange, !!open, !open || !!cancelFlow, zelleOn]);
   if (!PORTAL_PROMPTS.has(key)) {
     let prompt = withVisitFacts(payments ? PORTAL_FACTS_PROMPT : PORTAL_SYSTEM_PROMPT);
     if (reservice) prompt = withReservice(prompt);
@@ -1689,5 +1692,6 @@ class WavesAssistant {
 }
 
 module.exports = new WavesAssistant();
+module.exports.portalPrompt = portalPrompt;
 // Test seam: empties the portal voice cache (GATE_PORTAL_AI_VOICE_PROFILE).
 module.exports.__resetPortalVoice = () => { portalVoice = { text: '', at: 0 }; };

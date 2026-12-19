@@ -107,17 +107,26 @@ enum GlassesAudioRouteGuard {
         return RouteDecision(allowed: true, reason: nil)
     }
 
+    static let glassesBrandTokens = ["meta", "ray-ban", "rayban", "oakley", "hstn", "vanguard", "adventurer", "wayfarer"]
+
+    static func matchesGlassesPortName(_ portName: String, deviceName: String?) -> Bool {
+        let port = portName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !port.isEmpty else { return false }
+        if let name = deviceName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !name.isEmpty, name != "no glasses paired",
+           (port.contains(name) || name.contains(port)) {
+            return true
+        }
+        return glassesBrandTokens.contains(where: { port.contains($0) })
+    }
+
     static func preferredGlassesInput(
         from inputs: [AVAudioSessionPortDescription],
         deviceName: String?
     ) -> AVAudioSessionPortDescription? {
         let hfp = inputs.filter { $0.portType == .bluetoothHFP }
         guard !hfp.isEmpty else { return nil }
-        if let name = deviceName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !name.isEmpty,
-           let matched = hfp.first(where: { $0.portName.lowercased().contains(name) || name.contains($0.portName.lowercased()) }) {
-            return matched
-        }
-        return hfp.first
+        return hfp.first(where: { matchesGlassesPortName($0.portName, deviceName: deviceName) })
     }
 
     static func isUnexpectedVoiceRouteChange(_ reason: AVAudioSession.RouteChangeReason) -> Bool {
@@ -277,8 +286,14 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     var isRecordingClip: Bool { capturePhase == .recordingClip }
     private(set) var isRecordingVoice = false
     private var isPreparingVoice = false
+    private var ownsVoiceAudioSession = false
     private(set) var isTrackingSpeed = false
     private(set) var cameraStopCount = 0
+    private(set) var audioSessionDeactivateCount = 0
+    private(set) var audioSessionDeactivateFailureCount = 0
+    var deactivateAudioSessionHandler: () throws -> Void = {
+        try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
     private(set) var lastSpokenText = ""
     private(set) var lastSpeechBlockReason: String?
     var isStationaryVerified: Bool {
@@ -330,7 +345,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private var pendingPhotoContinuation: CheckedContinuation<Data, Error>?
     private var recorder: AVAudioRecorder?
     private var voiceStartAt: Date?
-    private var voiceTimer, clipTimer: Timer?
+    private var voiceTimer, clipTimer, stationaryCheckTimer: Timer?
+    private var lastSpeechPrivateOnly = true
     private var pendingClipCompletion: ((Result<(data: Data, durationMs: Int), Error>) -> Void)?
     private var lastSafetyFlushedItem: GlassesQueuedCapture?
     private var generation = 0
@@ -500,6 +516,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         if isRecordingClip {
             let cb = pendingClipCompletion
             pendingClipCompletion = nil
+            stopCameraSession()
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 do { cb?(.success(try await self.stopSilentClip())) }
@@ -513,7 +530,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     @discardableResult
     func speak(_ text: String, privateOnly: Bool = true) -> Bool {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty, !HandoffLock.shared.isActive else {
+        guard !cleaned.isEmpty, !HandoffLock.shared.isActive, !isRecordingVoice, !isPreparingVoice else {
             lastSpeechBlockReason = HandoffLock.shared.isActive ? "Glasses are paused during customer hand-off." : nil
             return false
         }
@@ -523,10 +540,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             return false
         }
         let av = AVAudioSession.sharedInstance()
-        if !isRecordingVoice {
-            try? av.setCategory(.playAndRecord, mode: .spokenAudio, options: [.allowBluetoothA2DP, .allowBluetoothHFP])
-            try? av.setActive(true)
-        }
+        try? av.setCategory(.playAndRecord, mode: .spokenAudio, options: [.allowBluetoothA2DP, .allowBluetoothHFP])
+        try? av.setActive(true)
         let routeCheck = GlassesAudioRouteGuard.evaluatePrivateSpeechRoute(
             outputPorts: av.currentRoute.outputs.map(\.portType),
             glassesConnected: isConnected,
@@ -538,7 +553,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             return false
         }
         lastSpeechBlockReason = nil
+        lastSpeechPrivateOnly = privateOnly
         lastSpokenText = cleaned
+        installAudioRouteObserver()
         speaker.stopSpeaking(at: .immediate)
         let u = AVSpeechUtterance(string: cleaned)
         u.voice = GlassesAudioRouteGuard.preferredEnhancedVoice()
@@ -549,11 +566,13 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     func stopSpeaking() {
         speaker.stopSpeaking(at: .immediate)
+        if !isRecordingVoice { removeAudioRouteObserver() }
     }
 
     // Stops camera streaming immediately so glasses never idle in high-power Wi-Fi mode.
     func stopCameraSession() {
         let hadActive = isCameraActive || activeCamera != nil || !cameraTokens.isEmpty || pendingPhotoContinuation != nil || pendingStreamReadyContinuation != nil
+        stationaryCheckTimer?.invalidate(); stationaryCheckTimer = nil
         photoTimeoutTask?.cancel(); photoTimeoutTask = nil
         streamReadyTimeoutTask?.cancel(); streamReadyTimeoutTask = nil
         let tokensToCancel = cameraTokens; cameraTokens = []
@@ -584,11 +603,13 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             rec.stop()
             try? FileManager.default.removeItem(at: url)
         }
-        removeVoiceRouteObserver()
+        removeAudioRouteObserver()
+        stationaryCheckTimer?.invalidate(); stationaryCheckTimer = nil
         pendingVoiceAutoStop = nil
         pendingVoiceCommand = nil
         activeVoiceInputUID = nil
         recorder = nil; isRecordingVoice = false; isPreparingVoice = false; voiceStartAt = nil
+        deactivateVoiceAudioSession()
         capturePhase = .idle; pendingClipCompletion = nil; clipWriterBox.take()?.cancelAndCleanup()
         disconnectWatchTask?.cancel(); disconnectWatchTask = nil
         healthMonitor.cancelPendingReminders()
@@ -711,6 +732,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         capturePhase = .recordingClip
         started = true
         pendingClipCompletion = onAutoFinish
+        startStationaryExpiryWatch()
         clipTimer?.invalidate()
         clipTimer = Timer.scheduledTimer(withTimeInterval: capLimit, repeats: false) { [weak self] _ in
             Task { @MainActor in
@@ -773,6 +795,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         guard gen == generation, !HandoffLock.shared.isActive else {
             throw NSError(domain: "WavesAdminGlasses", code: 15, userInfo: [NSLocalizedDescriptionKey: "Voice recording cancelled."])
         }
+        stopSpeaking()
         let av = AVAudioSession.sharedInstance()
         try av.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .allowBluetoothA2DP])
         try av.setActive(true)
@@ -780,17 +803,25 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             try? av.setPreferredInput(btMic)
         }
         activeVoiceInputUID = av.currentRoute.inputs.first?.uid
+        ownsVoiceAudioSession = true
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("waves-voice-\(UUID().uuidString).m4a")
-        let rec = try AVAudioRecorder(url: url, settings: [
-            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1,
-        ])
+        let rec: AVAudioRecorder
+        do {
+            rec = try AVAudioRecorder(url: url, settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1,
+            ])
+        } catch {
+            deactivateVoiceAudioSession()
+            throw error
+        }
         guard rec.record() else {
             try? FileManager.default.removeItem(at: url)
             activeVoiceInputUID = nil
+            deactivateVoiceAudioSession()
             throw NSError(domain: "WavesAdminGlasses", code: 23, userInfo: [NSLocalizedDescriptionKey: "Could not start microphone recording."])
         }
         recorder = rec; voiceStartAt = Date(); isRecordingVoice = true; pendingVoiceAutoStop = onAutoStop
-        installVoiceRouteObserver()
+        installAudioRouteObserver()
         voiceTimer?.invalidate()
         voiceTimer = Timer.scheduledTimer(withTimeInterval: GlassesGuardrails.maxVoiceDurationSeconds, repeats: false) { [weak self] _ in
             Task { @MainActor in
@@ -805,13 +836,14 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     func stopSoloVoice() throws -> (data: Data, durationSeconds: Int) {
         voiceTimer?.invalidate(); voiceTimer = nil
-        removeVoiceRouteObserver()
+        if !speaker.isSpeaking { removeAudioRouteObserver() }
         pendingVoiceAutoStop = nil
         activeVoiceInputUID = nil
         let url = recorder?.url
         recorder?.stop(); recorder = nil; isRecordingVoice = false
         let elapsed = Int(GlassesGuardrails.clampedVoiceSeconds(Date().timeIntervalSince(voiceStartAt ?? Date())))
         voiceStartAt = nil
+        deactivateVoiceAudioSession()
         guard let url else {
             throw NSError(domain: "WavesAdminGlasses", code: 18, userInfo: [NSLocalizedDescriptionKey: "No active voice recording."])
         }
@@ -819,24 +851,49 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         return (try Data(contentsOf: url), max(1, elapsed))
     }
 
-    private func installVoiceRouteObserver() {
-        removeVoiceRouteObserver()
+    private func installAudioRouteObserver() {
+        guard voiceRouteObserver == nil else { return }
         voiceRouteObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
         ) { [weak self] note in
             let rawReason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
             let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason) ?? .unknown
             Task { @MainActor [weak self] in
-                guard let self, self.isRecordingVoice,
-                      GlassesAudioRouteGuard.isUnexpectedVoiceRouteChange(reason) else { return }
-                let currentUID = AVAudioSession.sharedInstance().currentRoute.inputs.first?.uid
-                if let expected = self.activeVoiceInputUID, currentUID == expected { return }
-                self.abortVoiceForRouteChange()
+                guard let self else { return }
+                let route = AVAudioSession.sharedInstance().currentRoute
+                self.handleAudioRouteChange(
+                    outputPorts: route.outputs.map(\.portType),
+                    inputUID: route.inputs.first?.uid,
+                    reason: reason
+                )
             }
         }
     }
 
-    private func removeVoiceRouteObserver() {
+    func handleAudioRouteChange(
+        outputPorts: [AVAudioSession.Port],
+        inputUID: String?,
+        reason: AVAudioSession.RouteChangeReason
+    ) {
+        if speaker.isSpeaking {
+            let check = GlassesAudioRouteGuard.evaluatePrivateSpeechRoute(
+                outputPorts: outputPorts, glassesConnected: isConnected, privateOnly: lastSpeechPrivateOnly
+            )
+            if !check.allowed {
+                lastSpeechBlockReason = check.reason
+                speaker.stopSpeaking(at: .immediate)
+            }
+        }
+        if isRecordingVoice, GlassesAudioRouteGuard.isUnexpectedVoiceRouteChange(reason) {
+            if let expected = activeVoiceInputUID, inputUID == expected { return }
+            abortVoiceForRouteChange()
+        }
+        if !isRecordingVoice && !speaker.isSpeaking {
+            removeAudioRouteObserver()
+        }
+    }
+
+    private func removeAudioRouteObserver() {
         if let obs = voiceRouteObserver {
             NotificationCenter.default.removeObserver(obs)
             voiceRouteObserver = nil
@@ -847,7 +904,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         let cb = pendingVoiceAutoStop
         pendingVoiceAutoStop = nil
         voiceTimer?.invalidate(); voiceTimer = nil
-        removeVoiceRouteObserver()
+        if !speaker.isSpeaking { removeAudioRouteObserver() }
         activeVoiceInputUID = nil
         if let rec = recorder {
             let url = rec.url
@@ -855,10 +912,53 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             try? FileManager.default.removeItem(at: url)
         }
         recorder = nil; isRecordingVoice = false; voiceStartAt = nil
+        deactivateVoiceAudioSession()
         cb?(.failure(NSError(domain: "WavesAdminGlasses", code: 29, userInfo: [
             NSLocalizedDescriptionKey: "Audio route changed while recording; stopped so your voice stays on the right mic.",
         ])))
         emitDeviceStatePayload()
+    }
+
+    private func startStationaryExpiryWatch() {
+        stationaryCheckTimer?.invalidate()
+        stationaryCheckTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if !self.isCameraActive && !self.isRecordingClip {
+                    self.stationaryCheckTimer?.invalidate()
+                    self.stationaryCheckTimer = nil
+                    return
+                }
+                self.enforceVisualDrivingLockIfNeeded()
+            }
+        }
+    }
+
+    func enforceStationaryExpiryNow() {
+        enforceVisualDrivingLockIfNeeded()
+    }
+
+    private func deactivateVoiceAudioSession() {
+        guard ownsVoiceAudioSession else { return }
+        do {
+            try deactivateAudioSessionHandler()
+            ownsVoiceAudioSession = false
+            audioSessionDeactivateCount += 1
+        } catch {
+            audioSessionDeactivateFailureCount += 1
+            if (error as NSError).code == AVAudioSession.ErrorCode.isBusy.rawValue {
+                ownsVoiceAudioSession = false
+            }
+        }
+    }
+
+    func setRecordingVoiceForTesting(_ active: Bool, ownsSession: Bool? = nil) {
+        isRecordingVoice = active
+        ownsVoiceAudioSession = ownsSession ?? active
+    }
+
+    func setPreparingVoiceForTesting(_ active: Bool) {
+        isPreparingVoice = active
     }
 
     func signOut() {
@@ -1278,6 +1378,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     private func completePendingPhoto(_ result: Result<Data, Error>) {
+        stationaryCheckTimer?.invalidate(); stationaryCheckTimer = nil
         photoTimeoutTask?.cancel(); photoTimeoutTask = nil
         guard let cont = pendingPhotoContinuation else { return }
         pendingPhotoContinuation = nil

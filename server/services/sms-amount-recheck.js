@@ -180,6 +180,8 @@ function bodyHasPaymentStatusVocabulary(body) {
 function bodyHasMoneyOrCredentialTrigger(text, inboundMessage) {
   return bodyAmountCents(text).length > 0
     || ZELLE_WORD_RE.test(text)
+    || paymentStatus.hasPercentFigure(text)
+    || paymentStatus.claimsCardFee(text, inboundMessage)
     || paymentStatus.claimsPrepaidCount(text, inboundMessage)
     || paymentStatus.claimsEstimateTerms(text, inboundMessage)
     || paymentStatus.hasPriorPayLinkClaim(text)
@@ -363,8 +365,8 @@ async function precheckPaymentVerdict({ text, afterCopies, snapshot, customerId,
   return verifyRecentPayLinkLive({ snapLink, customerId, ctx, dbh, stripeService });
 }
 
-function verdictRemainderInvalid(remainder, copied, inboundText, scoped) {
-  return paymentStatus.remainderHasMoney(remainder, inboundText)
+function verdictRemainderInvalid(remainder, copied, inboundText, scoped, { allowPriorPayLinkReminder = false } = {}) {
+  return paymentStatus.remainderHasMoney(remainder, inboundText, { allowPriorPayLinkReminder })
     || paymentStatus.assertsPaymentStatus(remainder, { inboundText, scoped })
     || paymentStatus.estimateTermsCopyNotAlone(copied, remainder)
     || paymentStatus.copiesOffTarget(copied, inboundText);
@@ -384,7 +386,7 @@ async function paymentStatusVerdict({ customerId, body, snapshot = null, inbound
     : paymentStatus.withoutCompanyPolicyCopies(afterCopies, inboundMessage, { allowPriorPayLinkReminder: precheck.allowPriorPayLinkReminder });
   const inboundText = inboundMessage == null ? null : String(inboundMessage);
   const scoped = snapshot?.scoped === true || authorized.length > 0;
-  if (verdictRemainderInvalid(remainder, copied, inboundText, scoped)) return { reason: 'payment_status_unauthorized', zelle: null };
+  if (verdictRemainderInvalid(remainder, copied, inboundText, scoped, { allowPriorPayLinkReminder: precheck.allowPriorPayLinkReminder })) return { reason: 'payment_status_unauthorized', zelle: null };
   // The AUTONOMOUS rung does not trust the detector alone: a payment-scoped reply auto-sends only as verbatim copies plus inert text.
   if (autoSend) {
     const scopeBlock = paymentStatus.autoSendScopeBlock({ reply: text, inboundText, snapshot });
@@ -495,6 +497,19 @@ async function ownedAmountsStale({ customerId, text, dbh }) {
   }
 }
 
+function stripPolicyForNonStrict(text, inboundMessage, humanEditedBody, autoSend = false) {
+  return (humanEditedBody === true || autoSend === true)
+    ? text
+    : require('./payment-status-contract').withoutCompanyPolicyCopies(text, inboundMessage);
+}
+
+function unverifiableNonStrictPolicyReason(text, { promptVersion, humanEditedBody, inboundMessage }) {
+  if (!promptVersion || humanEditedBody === true) return null;
+  if (ZELLE_WORD_RE.test(text) && !zelleBodyContacts(text).length) return 'zelle_claim_unverifiable';
+  if (paymentStatus.claimsCardFee(text, inboundMessage)) return 'card_fee_claim_unverifiable';
+  return null;
+}
+
 /**
  * Is an outgoing body still authorized by the customer's CURRENT billing? { stale: false, zelle } or { stale: true, reason }.
  *   - unedited real-answers (v12) body: the money-sentence contract (paymentStatusVerdict) - nothing else;
@@ -510,6 +525,8 @@ async function outgoingAmountsStale({
   paymentStatusSnapshot = null,
   // Owner ruling 2026-10-01: the body is a STAFF EDIT of the AI draft (callers compare it with the stored draft; auto-send never sets this).
   humanEditedBody = false,
+  // Autonomous sends never inherit the human-reviewed general-policy stripping exemption.
+  autoSend = false,
   // The inbound sms_log row the decision answers (agent_decisions.sms_log_id): a copied PHOTO CHECK sentence is bound to its reading.
   inboundSmsLogId,
 } = {}) {
@@ -517,17 +534,19 @@ async function outgoingAmountsStale({
   if (verified.stale) return verified;
   const text = verified.rest;
   if (strictForVersion(promptVersion) && humanEditedBody !== true) {
-    const verdict = await paymentStatusVerdict({ customerId, body: text, snapshot: paymentStatusSnapshot, inboundMessage, dbh });
+    const verdict = await paymentStatusVerdict({ customerId, body: text, snapshot: paymentStatusSnapshot, inboundMessage, dbh, autoSend });
     return verdict.reason ? { stale: true, reason: verdict.reason } : { stale: false, ...(verdict.zelle ? { zelle: verdict.zelle } : {}) };
   }
   // Codex round-77 P1: an UNEDITED pre-v12 AI draft that says anything about Zelle without a contact ("Yes, Zelle is available", "We don't
   // take Zelle") cannot be re-checked against today's configuration or invoice (v11 never had Zelle facts) - held, never sent. Only a
-  // staff member's own wording carries the staff exemption.
+  // staff member's own wording carries the staff exemption — or a verbatim general live payment policy copy (Card #3, human-reviewed only).
   // (an AI draft = a prompt version on the decision; a hand-typed body with none is the staff member's own wording)
-  if (promptVersion && humanEditedBody !== true && ZELLE_WORD_RE.test(text) && !zelleBodyContacts(text).length) return { stale: true, reason: 'zelle_claim_unverifiable' };
-  const retained = await retainedStaffFactStale({ customerId, text, snapshot: paymentStatusSnapshot, dbh });
+  const textForNonStrict = stripPolicyForNonStrict(text, inboundMessage, humanEditedBody, autoSend);
+  const policyUnverifiable = unverifiableNonStrictPolicyReason(textForNonStrict, { promptVersion, humanEditedBody, inboundMessage });
+  if (policyUnverifiable) return { stale: true, reason: policyUnverifiable };
+  const retained = await retainedStaffFactStale({ customerId, text: textForNonStrict, snapshot: paymentStatusSnapshot, dbh });
   if (retained.stale) return retained;
-  const zelle = await staffZelleStale({ customerId, text, zelleInvoiceId, inboundMessage, dbh });
+  const zelle = await staffZelleStale({ customerId, text: textForNonStrict, zelleInvoiceId, inboundMessage, dbh });
   if (zelle.stale) return { stale: true, reason: zelle.reason };
   const amounts = trustOwedAmounts ? { stale: false } : await ownedAmountsStale({ customerId, text: retained.rest, dbh });
   return amounts.stale ? amounts : { stale: false, ...(zelle.zelle ? { zelle: zelle.zelle } : {}) };
