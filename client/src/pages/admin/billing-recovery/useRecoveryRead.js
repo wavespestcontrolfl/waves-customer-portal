@@ -6,7 +6,9 @@ const EMPTY = { data: null, error: null, loading: true };
 // never blanks the other sections. Only the newest response paints. `load` always
 // runs the current read, so a refresh that follows a slow action uses the
 // window on screen now. A refresh keeps the rows it replaces (the list must not
-// jump while someone works down it); a new `scope` starts empty.
+// jump while someone works down it); a new `scope` starts empty. `current` is
+// true only after a finished, good read: totals, "nothing here" lines and billing
+// wait for it.
 export function useRecoveryRead(read, scope = null) {
   const [state, setState] = useState({ scope, ...EMPTY });
   const currentRef = useRef(null);
@@ -29,5 +31,6 @@ export function useRecoveryRead(read, scope = null) {
 
   useEffect(() => { void load(); }, [scope, load]);
 
-  return { ...(state.scope === scope ? state : EMPTY), load };
+  const shown = state.scope === scope ? state : EMPTY;
+  return { ...shown, current: !shown.loading && !shown.error, load };
 }

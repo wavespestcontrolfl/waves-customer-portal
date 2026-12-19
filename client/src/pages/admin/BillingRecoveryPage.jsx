@@ -227,14 +227,13 @@ function SectionRead({ read, name, children }) {
   );
 }
 
-function EmptyRow({ children }) {
-  return <div className="money-row"><ActionFeedback className="w-full">{children}</ActionFeedback></div>;
+function EmptyRow({ read, children }) {
+  return read.current && <div className="money-row"><ActionFeedback className="w-full">{children}</ActionFeedback></div>;
 }
 
 function VisitQueues({ read, ...rowProps }) {
   const leaks = read.data?.leaks || [];
   const review = read.data?.needs_review || [];
-  const stale = read.loading || !!read.error;
   return (
     <>
       <MoneySectionCard
@@ -243,8 +242,8 @@ function VisitQueues({ read, ...rowProps }) {
       >
         <SectionRead read={read} name="Visits">
           {leaks.length
-            ? <VisitTable label="Uninvoiced visits" visits={leaks} stale={stale} {...rowProps} />
-            : <EmptyRow>No uninvoiced visits in this window.</EmptyRow>}
+            ? <VisitTable label="Uninvoiced visits" visits={leaks} stale={!read.current} {...rowProps} />
+            : <EmptyRow read={read}>No uninvoiced visits in this window.</EmptyRow>}
         </SectionRead>
       </MoneySectionCard>
       {review.length > 0 && (
@@ -255,7 +254,7 @@ function VisitQueues({ read, ...rowProps }) {
           <div className="money-warn">
             Check monthly and per-application visits for automatic charges. Bill partial prepayments manually to apply the credit.
           </div>
-          <VisitTable label="Needs review visits" visits={review} stale={stale} confirmBill {...rowProps} />
+          <VisitTable label="Needs review visits" visits={review} stale={!read.current} confirmBill {...rowProps} />
         </MoneySectionCard>
       )}
     </>
@@ -295,7 +294,7 @@ function UnsentDraftsSection({ read }) {
       ))}
     </>
   );
-  else body = <EmptyRow>No unsent drafts.</EmptyRow>;
+  else body = <EmptyRow read={read}>No unsent drafts.</EmptyRow>;
 
   return (
     <MoneySectionCard
@@ -339,7 +338,7 @@ function AgingSection({ read }) {
           </div>
         ))
       ) : (
-        <EmptyRow>No outstanding balances.</EmptyRow>
+        <EmptyRow read={read}>No outstanding balances.</EmptyRow>
       )}
     </>
   );
@@ -370,7 +369,7 @@ function AtRiskSection({ read }) {
       <strong className="money-row-value">{account.monthlyRate == null ? "—" : `${formatMoney(account.monthlyRate)}/mo`}</strong>
     </div>
   ));
-  else body = <EmptyRow>No accounts at risk.</EmptyRow>;
+  else body = <EmptyRow read={read}>No accounts at risk.</EmptyRow>;
 
   return (
     <MoneySectionCard
@@ -553,7 +552,7 @@ export default function BillingRecoveryPage() {
       {actionError && <ActionFeedback error className="mb-4">{actionError}</ActionFeedback>}
       {actionNotice && <ActionFeedback className="mb-4">{actionNotice}</ActionFeedback>}
 
-      <RecoverySummary summary={leaks.data?.summary} aging={aging.data} />
+      <RecoverySummary summary={leaks.current ? leaks.data.summary : null} aging={aging.current ? aging.data : null} />
 
       <MoneyHelpNote>
         The date filter covers visits and drafts. Open invoices include all dates. Monthly autopay bills separately.

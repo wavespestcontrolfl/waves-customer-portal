@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import BillingRecoveryPage, { formatMoney, daysSince, formatDateOnly, formatETDate, FREE_REASONS, completionDeepLink } from "./BillingRecoveryPage";
@@ -226,13 +226,35 @@ describe("BillingRecoveryPage section reads", () => {
     expect(screen.getByText("Queue Customer")).toBeInTheDocument();
     const rowActions = () => screen.getAllByRole("button", { name: /^(Create draft|Billed elsewhere|Mark free)$/ });
     rowActions().forEach((button) => expect(button).toBeDisabled());
+    // The total still counts the visit just billed, so it is not stated as fact.
+    const uninvoicedTile = within(screen.getByText("Uninvoiced").parentElement);
+    expect(uninvoicedTile.queryByText(/\$/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(leakCalls).toBe(3));
     rowActions().forEach((button) => expect(button).toBeDisabled());
     await act(async () => { retry.resolve(response(payloads.leaks)); await retry.promise; });
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     await waitFor(() => rowActions().forEach((button) => expect(button).toBeEnabled()));
+    expect(uninvoicedTile.getByText(/\$/)).toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+  });
+
+  it("does not claim there are no unsent drafts when the read after a new draft fails", async () => {
+    const fetchMock = mockReads();
+    const answer = fetchMock.getMockImplementation();
+    let draftCalls = 0;
+    fetchMock.mockImplementation(async (url, options) => {
+      if (String(url).includes("/unsent-drafts?")) {
+        draftCalls += 1;
+        return draftCalls === 1 ? response({ drafts: [], summary: { count: 0, total: 0 } }) : response({ error: "down" }, false);
+      }
+      return answer(url, options);
+    });
+    renderPage();
+    expect(await screen.findByText("No unsent drafts.")).toBeInTheDocument();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unsent drafts couldn't be refreshed.");
+    expect(screen.queryByText("No unsent drafts.")).not.toBeInTheDocument();
   });
 
   it("announces a successful bill and refreshes every billing recovery source", async () => {
