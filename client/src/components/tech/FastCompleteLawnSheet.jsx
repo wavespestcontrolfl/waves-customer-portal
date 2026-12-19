@@ -1996,7 +1996,7 @@ function DraftStatusNote({ restored, saved }) {
   );
 }
 
-function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialOfficeNote }) {
+function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft }) {
   const gate = ctx.oneBreathCloseout === true;
   const setNoteValue = useCallback((value) => setField('note', value), [setField]);
   const appendNote = useCallback((text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })), [setForm]);
@@ -2005,7 +2005,7 @@ function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products
   const voiceCtx = useMemo(() => ({ products: catalog, methods: sheetCtx.methods }), [catalog, sheetCtx.methods]);
   const lawnVoice = useLawnVoiceFill({ enabled: gate, request, serviceId, products, ctx: voiceCtx });
   const oneBreath = useOneBreathCloseout({
-    gate, serviceId, note: form.note, setNote: setNoteValue, productVoice: lawnVoice, activeRows: rows, needsProduct: !noProductOkOf(newSod) && !tetrinoScoutOnly, hasAmountFn: hasAmount, onUpdateRow: updateFromGap, wrapUp, dictationPending, defaultMethod: 'broadcast_spray', restoredFromUndo: service?.restoredFromUndo, initialOfficeNote,
+    gate, serviceId, note: form.note, setNote: setNoteValue, productVoice: lawnVoice, activeRows: rows, needsProduct: !noProductOkOf(newSod) && !tetrinoScoutOnly, hasAmountFn: hasAmount, onUpdateRow: updateFromGap, wrapUp, dictationPending, defaultMethod: 'broadcast_spray', restoredFromUndo: service?.restoredFromUndo, initialOfficeNote: initialDraft?.form?.officeNote,
   });
   useEffect(() => {
     if (oneBreath.officeNote !== (form.officeNote || '')) setField('officeNote', oneBreath.officeNote);
@@ -2213,7 +2213,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   const tetrinoRecorded = !sheetCtx.tetrinoScout || tetrinoScoutSaved === tetrinoScoutSignature;
   const tetrinoOnSheet = !sheetCtx.tetrinoScout || rows.some((row) => sameId(row.productId, sheetCtx.tetrinoScout.productId));
   const tetrinoScoutOnly = tetrinoRecorded && tetrinoScout.target === 'none';
-  const { oneBreath, noteBlock } = useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialOfficeNote: initialDraft?.form?.officeNote });
+  const { oneBreath, noteBlock } = useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft });
   // The May scout record only warns (owner 2026-11-26, "everything should only be warned, never blocked from using, for now"):
   // the prompt stays, the server accepts Tetrino without it, and Complete is not held.
   const tetrinoWarnings = tetrinoWarningsOf({ scout: sheetCtx.tetrinoScout, decision: tetrinoScout, recorded: tetrinoRecorded, onSheet: tetrinoOnSheet, rows, lawnSqft });
