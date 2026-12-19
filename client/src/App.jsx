@@ -14,10 +14,24 @@ import Icon from './components/Icon';
 import CustomerDialogHost from './components/brand/CustomerDialogHost';
 import TechPortalRedirect from './components/tech/TechPortalRedirect';
 
+const TODAY_ESTIMATE_PREFILL_KEYS = [
+  'customerId', 'customerName', 'customerPhone', 'customerEmail',
+  'address', 'serviceType', 'serviceInterest', 'leadId', 'estimateId', 'editEstimateId',
+];
+
 function TodayEstimateRedirect() {
   const outlet = useOutletContext() || {};
+  const location = useLocation();
   const isAdmin = outlet.techRole === 'admin';
-  return <Navigate to={isAdmin ? '/admin/pipeline?tab=new' : '/admin/today'} replace />;
+  if (!isAdmin) return <Navigate to="/admin/today" replace />;
+  const incoming = new URLSearchParams(location.search);
+  const forwarded = new URLSearchParams();
+  forwarded.set('tab', incoming.get('estimateId') && !incoming.get('editEstimateId') ? 'estimates' : 'new');
+  for (const key of TODAY_ESTIMATE_PREFILL_KEYS) {
+    const val = incoming.get(key);
+    if (val) forwarded.set(key, val);
+  }
+  return <Navigate to={`/admin/pipeline?${forwarded.toString()}`} replace />;
 }
 
 function CustomerFailureScreen({ title, message, onRetry }) {

@@ -27,6 +27,8 @@ import { stopDirectionsHref } from '../../lib/directionsHref';
 import { interleaveMobileRows } from './inlineReminders';
 import { RouteReminderRow } from './InlineReminderCard';
 import { customerMessageHref } from './customerMessageHref';
+import ScheduleStatusTicker from './ScheduleStatusTicker';
+import './phoneSchedule.css';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -163,10 +165,13 @@ function DriveLine({ service, statusById }) {
     : 'the arrival window';
   return (
     <div
-      className={'flex items-center u-nums font-bold border-b border-hairline ' + 'border-zinc-200 ' + (late ? 'bg-alert-bg text-alert-fg' : 'bg-zinc-50 text-ink-tertiary')}
-      style={{ fontSize: 14, padding: '5px 14px 5px 22px', gap: 8 }}
+      data-drive-line="true"
+      data-drive-late={late ? 'true' : undefined}
+      className={
+        'phone-drive-line flex items-center justify-center text-center text-14 u-nums font-medium ' +
+        (late ? 'bg-alert-bg text-alert-fg' : 'text-ink-secondary')
+      }
     >
-      <span aria-hidden style={{ width: 2, height: 14, borderRadius: 1, background: 'currentColor', opacity: late ? 1 : 0.4, flexShrink: 0 }} />
       <span className="min-w-0">
         {service.driveFromPrevMin} min drive{from}
         {late && ` · ${lateLabel(service.driveLateMin)} past ${missed}`}
@@ -401,6 +406,41 @@ function VisitTravel({ service, inlineVisit, compact, showEnRoute, onEnRoute, on
   );
 }
 
+function prepaidBadgeTitle(service, open) {
+  if (service.prepaidSeriesContext?.totalCoveredVisits > 1) {
+    return `Visit ${service.prepaidSeriesContext.visitNumber || '?'} of ${service.prepaidSeriesContext.totalVisitsInSeries} on a prepaid plan`;
+  }
+  return open ? 'Prepaid — visit still open' : 'Prepaid';
+}
+
+function AppointmentRowBadges({ service, done, owesCompletion }) {
+  const prepaidVal = service.prepaidAmount ?? service.checkoutPrepaidCredit;
+  const hasPrepaid = prepaidVal != null && Number(prepaidVal) > 0;
+  return (
+    <>
+      {done && <Badge tone="neutral" density="comfortable">Done</Badge>}
+      {!done && service.status === 'on_site' && <Badge tone="strong">On site</Badge>}
+      {!done && service.status === 'en_route' && <Badge tone="neutral">En route</Badge>}
+      {service.tier && <Badge tone="neutral">{service.tier}</Badge>}
+      {owesCompletion?.(service) && <Badge tone="alert">Closeout owed</Badge>}
+      {paidReportNotSent(service) && <Badge tone="warn">Paid, report not sent</Badge>}
+      {hasPrepaid && (
+        done ? (
+          <span
+            className="inline-flex items-center rounded-xs font-bold"
+            style={{ minHeight: 24, padding: '2px 8px', background: '#DCFCE7', color: '#166534', fontSize: 14 }}
+            title={prepaidBadgeTitle(service, false)}
+          >
+            Paid
+          </span>
+        ) : (
+          <Badge tone="neutral" title={prepaidBadgeTitle(service, true)}>Prepaid</Badge>
+        )
+      )}
+    </>
+  );
+}
+
 function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians = [], canAssign = true, onOpenStopMenu, onRefresh }) {
   const name = String(service.customerName || '').trim();
   const customerMissing = !name;
@@ -505,36 +545,7 @@ function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, o
           style={{ WebkitTouchCallout: 'none' }}
         >
           <VisitHeading service={service} displayName={displayName} done={done} compact={compact} inlineVisit={inlineVisit}>
-            {done && <Badge tone="neutral" density="comfortable">Done</Badge>}
-            {service.tier && <Badge tone="neutral">{service.tier}</Badge>}
-            {owesCompletion?.(service) && (
-              // Completed but the closeout (invoice / report / text) is still
-              // owed — tapping the row reopens the completion panel to resume.
-              <Badge tone="alert">Closeout owed</Badge>
-            )}
-            {paidReportNotSent(service) && (
-              // Arrived and paid, report still owed: a same-day payment no
-              // longer closes the visit (GATE_REPORT_AFTER_PAY). Tapping the
-              // row opens the completion, as for any open visit.
-              <Badge tone="warn">Paid, report not sent</Badge>
-            )}
-            {(service.prepaidAmount ?? service.checkoutPrepaidCredit) != null && Number(service.prepaidAmount ?? service.checkoutPrepaidCredit) > 0 && (
-              <span
-                className="inline-flex items-center rounded-xs font-bold"
-                style={{
-                  minHeight: 24,
-                  padding: '2px 8px',
-                  background: '#DCFCE7',
-                  color: '#166534',
-                  fontSize: 14,
-                }}
-                title={service.prepaidSeriesContext?.totalCoveredVisits > 1
-                  ? `Visit ${service.prepaidSeriesContext.visitNumber || '?'} of ${service.prepaidSeriesContext.totalVisitsInSeries} on a prepaid plan`
-                  : 'Prepaid'}
-              >
-                Paid
-              </span>
-            )}
+            <AppointmentRowBadges service={service} done={done} owesCompletion={owesCompletion} />
           </VisitHeading>
           <VisitDetails service={service} compact={compact} inlineVisit={inlineVisit} />
         </button>
@@ -693,15 +704,9 @@ function MobileDayEntry({ entry, inlineVisit, compactDay, dateStr, statusById, r
 
 const DAY_HEADER_STYLE = { padding: '8px 14px', minHeight: 44, fontSize: 14, gap: 8 };
 
-function DayTotals({ inlineVisit, doneCount, leftCount, openHours, driveLabel }) {
+function DayTotals({ doneCount, leftCount, openHours, driveLabel }) {
   const openLabel = openHours.length ? `${openHours.length} open ${openHours.length === 1 ? 'hr' : 'hrs'}` : '';
   const travel = driveLabel && `${driveLabel} driving`;
-  if (inlineVisit) return (
-    <>
-      <span className="font-medium text-zinc-900">{doneCount} of {doneCount + leftCount} done · {leftCount} left</span>
-      <span className="font-medium text-ink-secondary">{[openLabel, travel].filter(Boolean).join(' · ')}</span>
-    </>
-  );
   return (
     <span className="ml-auto text-right">
       {doneCount} done · {leftCount} left
@@ -711,7 +716,42 @@ function DayTotals({ inlineVisit, doneCount, leftCount, openHours, driveLabel })
   );
 }
 
-function DaySegment({ dateStr, inlineVisit, compactDay, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, weekDay, rainChance, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
+function DaySegmentHeader({ weekDay, dateStr, rainChance, inlineVisit, dayWeather, doneCount, leftCount, openHours, driveLabel }) {
+  if (!weekDay) {
+    return (
+      <header data-route-totals={Boolean(inlineVisit)} className="schedule-status-header sticky top-0 z-10">
+        <ScheduleStatusTicker
+          weather={dayWeather}
+          totals={{ inlineVisit: Boolean(inlineVisit), doneCount, leftCount, openHoursCount: openHours.length, driveLabel }}
+        />
+      </header>
+    );
+  }
+  return (
+    <header data-route-totals={false}
+      className="sticky top-0 z-10 bg-white border-b border-hairline border-zinc-200 flex flex-wrap items-center justify-between u-nums font-bold text-zinc-900"
+      style={DAY_HEADER_STYLE}
+    >
+      {/* A week section names its day and carries that day's rain chance
+          (the week feed stamps no per-stop figure); the day list's date
+          strip and status ticker already say both. Rain shows on every day
+          with a forecast, like the stops (owner 2026-11-02), alert-red
+          from 50%. */}
+      <span className="flex items-center min-w-0" style={{ gap: 8 }}>
+        <span>{headerLabel(dateStr)}</span>
+        {rainChance != null && (
+          <span className={rainChance >= 50 ? 'text-alert-fg' : undefined} title={`${rainChance}% chance of rain`}>
+            {rainChance}% rain
+          </span>
+        )}
+      </span>
+      <DayTotals doneCount={doneCount} leftCount={leftCount}
+        openHours={openHours} driveLabel={driveLabel} />
+    </header>
+  );
+}
+
+function DaySegment({ dateStr, inlineVisit, compactDay, dayWeather = null, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, weekDay, rainChance, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
   const sorted = useMemo(() => sortByWindow(services || []), [services]);
   const now = useHourClock();
   // Techs marked out for the day can't take a booking; with the whole roster
@@ -762,26 +802,10 @@ function DaySegment({ dateStr, inlineVisit, compactDay, services, reminders, sch
   const statusById = useMemo(() => new Map((services || []).map((s) => [s.id, s.status])), [services]);
   return (
     <section>
-      <header data-route-totals={Boolean(inlineVisit)}
-        className="sticky top-0 z-10 bg-white border-b border-hairline border-zinc-200 flex flex-wrap items-center justify-between u-nums font-bold text-zinc-900"
-        style={inlineVisit ? undefined : DAY_HEADER_STYLE}
-      >
-        {/* A week section names its day and carries that day's rain chance
-            (the week feed stamps no per-stop figure); the day list's date
-            strip and weather bar already say both. Rain shows on every day
-            with a forecast, like the stops (owner 2026-11-02), alert-red
-            from 50%. */}
-        <span className="flex items-center min-w-0" style={{ gap: 8 }}>
-          {weekDay && <span>{headerLabel(dateStr)}</span>}
-          {weekDay && rainChance != null && (
-            <span className={rainChance >= 50 ? 'text-alert-fg' : undefined} title={`${rainChance}% chance of rain`}>
-              {rainChance}% rain
-            </span>
-          )}
-        </span>
-        <DayTotals inlineVisit={inlineVisit} doneCount={doneCount} leftCount={leftCount}
-          openHours={openHours} driveLabel={driveLabel} />
-      </header>
+      <DaySegmentHeader
+        weekDay={weekDay} dateStr={dateStr} rainChance={rainChance} inlineVisit={inlineVisit} dayWeather={dayWeather}
+        doneCount={doneCount} leftCount={leftCount} openHours={openHours} driveLabel={driveLabel}
+      />
       {displayRows.length === 0 ? (
         <div
           className="text-ink-tertiary italic"
@@ -806,7 +830,7 @@ function DaySegment({ dateStr, inlineVisit, compactDay, services, reminders, sch
   );
 }
 
-export default function MobileDispatchList({ mode, inlineVisit, compactDay, date, outlet, place, dayReady = true, offlineSnapshotAt, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, refreshKey, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
+export default function MobileDispatchList({ mode, inlineVisit, compactDay, dayWeather = null, date, outlet, place, dayReady = true, offlineSnapshotAt, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, refreshKey, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
   const [weekData, setWeekData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -862,7 +886,7 @@ export default function MobileDispatchList({ mode, inlineVisit, compactDay, date
     return (
       <div className="bg-white [&_button]:appearance-none" data-compact-day={compactDay}>
         <DaySegment
-          inlineVisit={inlineVisit} compactDay={compactDay} dateStr={date} services={services} reminders={reminders} scheduleBlocks={scheduleBlocks} dayDriveMinutes={dayDriveMinutes}
+          inlineVisit={inlineVisit} compactDay={compactDay} dayWeather={dayWeather} dateStr={date} services={services} reminders={reminders} scheduleBlocks={scheduleBlocks} dayDriveMinutes={dayDriveMinutes}
           onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder} reminderBusyId={reminderBusyId} onEdit={onEdit} onReschedule={move}
           onEnRoute={enRoute}
           onProtocol={onProtocol}

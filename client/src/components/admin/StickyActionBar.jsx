@@ -12,6 +12,7 @@ import {
   Link2,
   DollarSign,
 } from "lucide-react";
+import { Link, useInRouterContext } from "react-router-dom";
 import { cn } from "../ui/cn";
 import { callViaBridge } from "./CallBridgeLink";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
@@ -61,7 +62,7 @@ export default function StickyActionBar({
       role="toolbar"
       aria-label="Actions"
       className={cn(
-        "md:hidden fixed left-0 right-0 bg-white border-0 border-t border-solid border-zinc-200",
+        "admin-sticky-action-bar md:hidden fixed left-0 right-0 bg-white border-0 border-t border-solid border-zinc-200",
         standalone ? "z-[1001]" : "z-30",
         className,
       )}
@@ -78,6 +79,7 @@ export default function StickyActionBar({
 }
 
 function ActionColumn({ action }) {
+  const inRouter = useInRouterContext();
   const {
     icon: Icon,
     label,
@@ -106,6 +108,13 @@ function ActionColumn({ action }) {
   );
 
   if (href && !disabled) {
+    if (inRouter && href.startsWith("/")) {
+      return (
+        <Link to={href} className={cls}>
+          {content}
+        </Link>
+      );
+    }
     return (
       <a href={href} className={cls}>
         {content}

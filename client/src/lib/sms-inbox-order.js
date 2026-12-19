@@ -84,8 +84,8 @@ function isMessageHandled(thread, m) {
 
 // A successful Done patches local triage before the next server refresh.
 // Keep an open question on another line or after the handled boundary.
-export function matchesReplyFilter(thread, officePhone) {
-  if (!officePhone || !thread.unanswered || !thread.inboxHandledAt) return thread.unanswered;
+export function matchesReplyFilter(thread, _officePhone) {
+  if (!thread.unanswered || (!thread.inboxHandledAt && !thread._triageByConv)) return thread.unanswered;
   return Boolean(unansweredSmsReply(thread.messages.filter((m) => !isMessageHandled(thread, m))));
 }
 

@@ -285,4 +285,59 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
     expect(paymentWhereRawCalls).toContainEqual(["metadata->>'billed_month' = ?", ['2026-11']]);
     expect(mockRaiseAdminAlert).not.toHaveBeenCalled();
   });
+
+  test('queries 7-day lookback for stuck on_site stops while keeping confirmed scoped to today so prior bells do not auto-close while past on_site stops remain open', async () => {
+    const nudgeRunner = jest.fn(async () => ({ status: 'ok', sent: 1, skipped: 0 }));
+    const fridayOnSiteRow = {
+      id: 'v-fri-onsite',
+      customer_id: 'cust-fri-1',
+      technician_id: 'tech-1',
+      scheduled_date: '2026-12-18',
+      window_start: '11:00:00',
+      window_end: '13:00:00',
+      status: 'on_site',
+      service_type: 'Quarterly Pest Control',
+      estimated_price: '125.00',
+    };
+    let ssQueryIndex = 0;
+    let stuckWhereRawCalls = [];
+    const conn = Object.assign(
+      jest.fn((table) => {
+        const t = String(table);
+        const chain = {
+          leftJoin: jest.fn(() => chain),
+          where: jest.fn((arg) => { if (typeof arg === 'function') arg.call(chain, chain); return chain; }),
+          whereIn: jest.fn(() => chain),
+          orWhereIn: jest.fn(() => chain),
+          orWhere: jest.fn((arg) => { if (typeof arg === 'function') arg.call(chain, chain); return chain; }),
+          whereNull: jest.fn(() => chain),
+          orWhereNotNull: jest.fn(() => chain),
+          whereRaw: jest.fn((...args) => {
+            if (t.startsWith('scheduled_services') && ssQueryIndex === 0) stuckWhereRawCalls.push(args);
+            return chain;
+          }),
+          update: jest.fn(async () => 0),
+          select: jest.fn(async () => {
+            if (t.startsWith('scheduled_services')) {
+              ssQueryIndex += 1;
+              return ssQueryIndex === 1 ? [fridayOnSiteRow] : [];
+            }
+            return [];
+          }),
+        };
+        return chain;
+      }),
+      { raw: jest.fn((sql) => sql) },
+    );
+
+    const res = await runCloseoutSweep({ now: new Date('2026-12-19T23:05:00Z'), conn, nudgeRunner });
+    expect(res).toMatchObject({ skipped: false, stuckCount: 1, unbilledCount: 0, alerted: true });
+    expect(stuckWhereRawCalls[0]).toEqual([
+      "(ss.scheduled_date::text = ? OR (ss.status = 'on_site' AND ss.scheduled_date::text >= ? AND ss.scheduled_date::text <= ?))",
+      ['2026-12-19', '2026-12-12', '2026-12-19'],
+    ]);
+    expect(mockNotifyDoneColumns).not.toHaveBeenCalledWith(expect.objectContaining({
+      resolution: 'All open stops closed and billed',
+    }));
+  });
 });

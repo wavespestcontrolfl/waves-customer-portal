@@ -187,6 +187,8 @@ const RERING = [
     decision: 'expire: only a new quote form from the same customer raises it again' },
   { emitter: 'stock-shortfall', files: ['services/complete-scheduled-service.js', 'services/inventory-operations.js'], prefixes: ['stock-shortfall:'], kind: 'event',
     decision: 'expire: only another visit that overdraws the same product raises it again' },
+  { emitter: 'unverified-stock-arrival', files: ['services/inventory-operations.js'], prefixes: ['unverified-stock-arrival:'], kind: 'event',
+    decision: 'expire: only another 0-to-positive restock while label_verified_at is still null raises it again' },
   { emitter: 'ib-model-failure', files: ['services/intelligence-bar/model-failure.js'], prefixes: ['ib:model-failure:'], kind: 'event',
     decision: 'expire: only a new failed model call raises it again (one an hour at most)' },
   { emitter: 'series-price-guard-over-last-paid', files: ['services/series-price-guards.js'], prefixes: ['series-price-guard:over-last-paid:'], kind: 'event',

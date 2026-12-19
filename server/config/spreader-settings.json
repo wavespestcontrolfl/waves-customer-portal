@@ -5,6 +5,24 @@
   "source": "Owner field test 2026-11-24 (#12 = 4.5 lb/1k on 4,200 sq ft) + 2026-11-23 (#18 = 7.54 lb/1k across 19,900 sq ft), verified EPA/bag labels, and Fable 5.2 + Astra 6.2 math review (2026-12-04). Only LESCO 10-0-22 at #12 is field tested; every other row requires a first-use weigh test. One dial belongs to one spreader and one walker (Matt's spreader requires its own weigh test).",
   "firstUseRule": "First-use weigh test: weigh product in and out over a known area (4,000+ sq ft) at normal pace; adjust by (target - measured) / 0.6 notches, rounded down. Never re-treat a lean Atrazine lawn. Mark field-tested after 2 lawns within ±5%; Matt's spreader requires its own weigh test.",
   "rateTolerance": 0.03,
+  "bagWeightsLb": {
+    "Espoma Organic Alfalfa Meal": 3,
+    "Advion": 25,
+    "Manganese sulfate": 25,
+    "Talstar XTRA": 25,
+    "ALOFT LC G": 30,
+    "Dylox 6.2 G": 30,
+    "Espoma Organic Soil Acidifier": 30,
+    "Headway G": 30,
+    "Heritage G": 30,
+    "LESCO T-Storm 2G": 30,
+    "Pillar G": 30,
+    "LESCO 0-0-18": 40,
+    "LESCO 13-24-6": 40,
+    "PGF Complete 16-4-8": 40,
+    "17-0-3 Fertilizer with Grubout Plus": 40,
+    "Humic DG": 40
+  },
   "handheldRule": "LESCO 5 lb handheld (model 1235445) uses a 1-5 dial that never maps to the 0-24 push-spreader scale. Measure bed or spot square footage, weigh the exact dose (rate x area), and spread evenly in two crossing passes.",
   "rows": [
     {
@@ -265,6 +283,41 @@
       "swathFt": 7,
       "source": "The Andersons EPA 228-610-9198 50-lb Pro label for LESCO 705698 (3 mph, 7 ft swath).",
       "note": "Requires a 7-ft swath on LESCO 705698 (standard 10-ft spacing under-applies ~30%). 4.6 lb/1k is the yearly maximum — verify truck spreader model & weigh test first use; 25 ft from water, water in within 24 h."
+    },
+    {
+      "productMatch": "LESCO 0-0-18",
+      "lbPer1000": 5.55,
+      "setting": 16,
+      "bagSetting": 16,
+      "basis": "label_number",
+      "source": "SiteOne 396974 / LESCO 510333 40-lb bag label: 5.55 lb/1k = 1 lb K2O, LESCO rotary #16 (no blind minus-4)."
+    },
+    {
+      "productMatch": "LESCO 16-4-8",
+      "lbPer1000": 6.25,
+      "setting": 18,
+      "bagSetting": 18,
+      "basis": "label_number",
+      "source": "SiteOne 334665 / LESCO 098573 50-lb bag label: 6.25 lb/1k = 1 lb N, LESCO rotary #18 (no blind minus-4).",
+      "note": "Contains phosphorus — soil test required before lawn use."
+    },
+    {
+      "productMatch": "LESCO Elite 0-0-50",
+      "lbPer1000": 1,
+      "setting": 7,
+      "bagSetting": 7,
+      "basis": "label_number",
+      "source": "SiteOne 3783 / LESCO 009842 greens-grade SOP 50-lb bag label: #7 at 1 lb/1k (0.5 lb K2O; mini-granule, no blind minus-4).",
+      "note": "SGN-100 mini-granule throws a narrower swath (stripes easily) — catch-test before turf use."
+    },
+    {
+      "productMatch": "LESCO Elite 0-0-50",
+      "lbPer1000": 2,
+      "setting": 9,
+      "bagSetting": 9,
+      "basis": "label_number",
+      "source": "SiteOne 3783 / LESCO 009842 greens-grade SOP 50-lb bag label: #9 at 2 lb/1k (1.0 lb K2O; mini-granule, no blind minus-4).",
+      "note": "SGN-100 mini-granule throws a narrower swath (stripes easily) — catch-test before turf use."
     }
   ],
   "weighTestOnly": [
@@ -289,10 +342,6 @@
       "reason": "Mini-granular carrier throws a narrower swath and never copies SGN-240 Stonewall 0.43% 15-0-15 (bag 701006 lists #14 at 4.02 lb / #15 at 5.34 lb). Weigh test at first use."
     },
     {
-      "productMatch": "Arena 0.25G",
-      "reason": "EPA label prints no LESCO rotary dial number (1.84 to 3.67 lb/1,000 sq ft; max 3.67 lb/1,000 per season). Weigh test at first use; keep off blooming plants."
-    },
-    {
       "productMatch": "LESCO 8-0-12",
       "reason": "No spreader dial printed on bag (#511542). Palms use canopy chart (width² ÷ 105); beds cap at 1¼ lb per 100 sq ft (1 lb N/1k limit). Weigh dose for handheld or push spreader."
     },
@@ -303,9 +352,57 @@
     {
       "productMatch": "LESCO 8-2-12",
       "reason": "No spreader dial printed on bag. Contains phosphorus (soil test first). Palms use canopy chart; weigh dose for handheld or push spreader."
+    },
+    {
+      "productMatch": "Espoma Organic Soil Acidifier",
+      "reason": "30-lb bag prints no LESCO rotary dial (feeding ~2.5 lb/1k; pH lowering 12–15 lb/100 sq ft). Weigh dose for beds or weigh test."
+    },
+    {
+      "productMatch": "LESCO 13-24-6",
+      "reason": "40-lb ornamental starter bag prints no LESCO rotary dial (beds 1 lb/100 sq ft; trees 1 lb/in DBH). Contains phosphorus — soil test first; weigh dose."
+    },
+    {
+      "productMatch": "LESCO 8-0-10",
+      "reason": "50-lb palm/ornamental bag prints no LESCO rotary dial (beds 1–1.5 lb/100 sq ft; palms/trees 0.5–1 lb/in trunk). Weigh dose for handheld or push spreader."
+    },
+    {
+      "productMatch": "LESCO 15-0-15",
+      "reason": "50-lb bag (#098586, 6.7 lb/1k = 1 lb N) — verify printed LESCO dial on bag and weigh test at first use."
+    },
+    {
+      "productMatch": "LESCO 17-0-10",
+      "reason": "50-lb SGN-150 mini-granular bag (#511551, 5.9 lb/1k = 1 lb N) — mini-granule throws a narrower swath; verify bag dial and weigh test at first use."
+    },
+    {
+      "productMatch": "LESCO 20-2-10",
+      "reason": "50-lb bag (#098602, 5.0 lb/1k = 1 lb N) — contains phosphorus (soil test first); verify bag dial and weigh test at first use."
+    },
+    {
+      "productMatch": "LESCO 24-2-11",
+      "reason": "50-lb bag (4.2 lb/1k = 1 lb N) — contains phosphorus (soil test first); verify bag dial and weigh test at first use."
+    },
+    {
+      "productMatch": "LESCO 7-1-7",
+      "reason": "50-lb bag (#098646, 14.29 lb/1k = 1 lb N) — verify printed LESCO dial on bag and weigh test at first use."
+    },
+    {
+      "productMatch": "LESCO 9-0-24",
+      "reason": "50-lb bag (#510068, 4.16 lb/1k = 1 lb K2O) — verify printed LESCO dial on bag and weigh test at first use."
+    },
+    {
+      "productMatch": "PGF Complete 16-4-8",
+      "reason": "Label prints low 1.8 lb / high 3.6 lb per 1,000 sq ft — confirm bag net weight (18 lb vs 40 lb SKU) and LESCO Broadcast setting on bag; weigh test at first use."
+    },
+    {
+      "productMatch": "LESCO Stonewall 0-0-7",
+      "reason": "EPA 10404-89 pre-emergent + potash (4.02–5.34 lb/1k, max 8.01 lb/1k/yr) — verify printed LESCO dial on bag and weigh test at first use; water in 0.5 in within 14 days."
     }
   ],
   "noNumber": [
+    {
+      "productMatch": "Espoma Organic Alfalfa Meal",
+      "reason": "Ornamental bed soil amendment (3-lb bag, 5 lb/100 sq ft or 1 cup/ft shrub spread) — apply by hand, not with a rotary spreader."
+    },
     {
       "productMatch": "Advion Insect Granule",
       "reason": "A bait put down by hand shaker on the tunnel spots, not with the spreader."

@@ -58,6 +58,7 @@ export function syncAdminViewportVars() {
     : 0;
   root.style.setProperty("--admin-vh", `${Math.round(height + offsetTop)}px`);
   root.style.setProperty("--admin-shell-vh", `${Math.round(height + offsetTop + documentScroll)}px`);
+  root.style.setProperty("--vv-height", `${Math.round(height)}px`);
   root.style.setProperty("--vv-offset-top", `${Math.round(offsetTop)}px`);
   root.style.setProperty("--keyboard-inset", `${Math.round(keyboardInset)}px`);
   root.toggleAttribute("data-keyboard-open", keyboardOpen);
@@ -75,6 +76,7 @@ export function clearAdminViewportVars() {
   const root = document.documentElement;
   root.style.removeProperty("--admin-vh");
   root.style.removeProperty("--admin-shell-vh");
+  root.style.removeProperty("--vv-height");
   root.style.removeProperty("--vv-offset-top");
   root.style.removeProperty("--keyboard-inset");
   root.removeAttribute("data-keyboard-open");

@@ -10,6 +10,8 @@ import {
 // =============================================================================
 // TIMESHEET TAB
 // =============================================================================
+const AUTO_CLOCK_IN_SOURCES = new Set(["truck_gps", "geofence_auto"]);
+
 export function TimesheetTab({ showToast, onOpenApprovals }) {
   const [weekStart, setWeekStart] = useState(() => getMonday(new Date()));
   const [dailies, setDailies] = useState([]);
@@ -429,13 +431,13 @@ export function TimesheetTab({ showToast, onOpenApprovals }) {
                       >
                         {e.entry_type}
                       </span>
-                      {e.source === "geofence_auto" && (
+                      {AUTO_CLOCK_IN_SOURCES.has(e.source) && (
                         <span
-                          title="Clocked in automatically on arrival at the first stop"
+                          title="Clocked in automatically from truck GPS arrival"
                           data-testid="auto-clock-in-badge"
                           style={{ ...sBadge(tint(D.muted), D.muted), marginLeft: 4 }}
                         >
-                          auto
+                          GPS in
                         </span>
                       )}
                     </td>{" "}

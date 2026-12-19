@@ -101,12 +101,22 @@ describe('Tech field workspace uses the existing route workflow', () => {
     mount('/admin/today', { role: 'admin', techRole: 'admin' });
     expect(await screen.findByText('11:00 AM · Riley Example')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open in Dispatch' })).toBeInTheDocument();
+    expect(screen.queryByText('Shift time')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'My hours' })).not.toBeInTheDocument();
     cleanup();
     fetchMock.mockClear();
     mount('/admin/today', { role: 'technician', techRole: 'technician' });
     expect(await screen.findByText('Fixture one')).toBeInTheDocument();
     expect(heldReads()).toHaveLength(0);
     expect(screen.queryByText('11:00 AM · Riley Example')).not.toBeInTheDocument();
+    expect(screen.getByText('Shift time')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'My hours' })).toBeInTheDocument();
+  });
+
+  it('keeps the time clock rendered when the staff role is unresolved so a technician never loses it', async () => {
+    mount('/admin/today', { role: null, techRole: null });
+    expect(await screen.findByText('Fixture one')).toBeInTheDocument();
+    expect(screen.getByText('Shift time')).toBeInTheDocument();
   });
 
   it('shows shared callback actions in the field workspace even when its route fails', async () => {
