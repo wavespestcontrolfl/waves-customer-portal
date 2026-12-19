@@ -230,6 +230,7 @@ describe('Wrap-up 1-tap pest chips (GSM-7 1-segment guard)', () => {
       'German cockroach infestation in kitchen, bed bugs in master bedroom, rats and mice in attic, fleas on carpet',
     ]);
     expect(pestChips.map((c) => c.key)).toEqual(['roaches', 'rodents', 'fleas', 'bed_bugs']);
+    expect(PostVisitFollowUp.extractSafePestChips(['Discussed the new service rate and pumice stone'])).toEqual([]);
   });
 
   test('every safe pest chip passes composerCopyViolations and fits 1 GSM-7 segment at day 0 and day 7', () => {

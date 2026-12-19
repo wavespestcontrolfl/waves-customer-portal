@@ -44,7 +44,7 @@ const SAFE_PEST_CHIP_CATALOG = Object.freeze([
   { key: 'mosquitoes', label: 'Mosquitoes', re: /\bmosquito(?:es)?\b/i, middle: 'Glad we treated your yard for mosquitoes.' },
   { key: 'roaches', label: 'Roaches', re: /\b(?:cock)?roach(?:es)?\b/i, middle: 'Glad we treated those roaches for you.' },
   { key: 'palmetto_bugs', label: 'Palmetto bugs', re: /\bpalmetto\s*bugs?\b/i, middle: 'Glad we handled those palmetto bugs for you.' },
-  { key: 'rodents', label: 'Rodents', re: /\brats?|mice|mouse|rodents?\b/i, middle: 'Glad we handled that rodent issue for you.' },
+  { key: 'rodents', label: 'Rodents', re: /\b(?:rats?|mice|mouse|rodents?)\b/i, middle: 'Glad we handled that rodent issue for you.' },
   { key: 'fleas', label: 'Fleas', re: /\bfleas?\b/i, middle: 'Glad we treated for fleas around your home.' },
   { key: 'bed_bugs', label: 'Bed bugs', re: /\bbed\s*bugs?\b/i, middle: 'Glad we treated those bed bug spots for you.' },
   { key: 'chinch_bugs', label: 'Chinch bugs', re: /\bchinch\s*bugs?\b/i, middle: 'Glad we treated those chinch bug spots.' },
