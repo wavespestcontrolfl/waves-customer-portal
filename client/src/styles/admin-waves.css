@@ -879,3 +879,17 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog input[type="checkbox"].appearance
     opacity: 1;
   }
 }
+
+/* Communications phone primary action: full width above scrollable section tabs. */
+@media (max-width: 767px) {
+  .admin-shell-v2 .ui-workspace-command[data-workspace="Communications"] .ui-command-heading:has(.ui-command-actions) {
+    display: flex; flex-wrap: wrap; gap: 8px; padding: 0 0 10px;
+  }
+  .admin-shell-v2 .ui-workspace-command[data-workspace="Communications"] .ui-command-action {
+    flex: 1 0 100%; width: 100%;
+  }
+  .admin-shell-v2 .comms-mobile-action-slot:not(:empty) {
+    display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px;
+  }
+  .admin-shell-v2 .comms-mobile-action-slot > button { width: 100%; }
+}
