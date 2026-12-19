@@ -32,7 +32,8 @@ test('only the staff routes load the home-note service; no customer, report, pub
     .filter((file) => /services\/home-note|\.\/home-note/.test(fs.readFileSync(file, 'utf8')))
     .map((file) => path.relative(SERVER, file))
     .sort();
-  expect(loaders).toEqual(['routes/admin-customers.js', 'routes/admin-schedule.js']);
+  // services/tech-instant-answers.js is deterministic, staff-only (GET /api/tech/answers), never sent to customers or models.
+  expect(loaders).toEqual(['routes/admin-customers.js', 'routes/admin-schedule.js', 'services/tech-instant-answers.js']);
 });
 
 test('the service never logs or audits the note body', () => {
