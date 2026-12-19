@@ -34,7 +34,11 @@ describe('get_mix_coach (Waves Vision Wave 2B)', () => {
         flowzone_4_gal: { gallons: 1.5, fills: 1 },
         bg_1_gal: { gallons: 0.25, fills: 1 },
       },
-      routeWarnings: ['2 lawn stop(s) have no recorded turf sq ft — Tank #1 load excludes unmeasured lawns.'],
+      routeWarnings: [
+        '1 North Port lawn stop(s) on today\'s route — check Apr 1–Sep 30 nitrogen/phosphorus fertilizer blackout rules.',
+        '2 lawn stop(s) have no recorded turf sq ft — Tank #1 load excludes unmeasured lawns.',
+        '1 Tree & Shrub stop(s) scheduled — size Tank #2 from each property\'s bed/canopy notes and T&S job card.',
+      ],
       mixSafety: null,
     });
 
@@ -52,6 +56,9 @@ describe('get_mix_coach (Waves Vision Wave 2B)', () => {
     expect(out.speak).toContain('30 gallons');
     expect(out.speak).toContain('2 lawn stop(s) have no lawn size on file');
     expect(out.speak).toContain('1 tree and shrub stop(s)');
+    expect(out.speak).toContain('North Port lawn stop(s)');
+    expect(out.speak).not.toContain('no recorded turf sq ft');
+    expect(out.speak).not.toContain('size Tank #2 from each property');
     expect(JSON.stringify(out)).not.toMatch(/price|cost|phone|address/i);
   });
 

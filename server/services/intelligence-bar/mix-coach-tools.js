@@ -74,6 +74,8 @@ function buildMixSafetySpeech(mixSafety) {
   return lines;
 }
 
+const SPOKEN_WARNING_RE = /no recorded turf sq ft|Tree & Shrub stop\(s\)/i;
+
 function summarizeRouteMixSpeak(plan, safetyLines) {
   const parts = [`Mix plan for ${plan.date}: ${plan.stopCount} stop(s).`];
   const t1 = plan.estimatedRigLoads.tank_110_1;
@@ -91,6 +93,8 @@ function summarizeRouteMixSpeak(plan, safetyLines) {
   if (plan.counts.pest > 0) {
     parts.push(`Pest rigs: ${fz.gallons} gallons in the 4-gallon FlowZone and ${bg.gallons} gallons in the 1-gallon B and G.`);
   }
+  const extraWarnings = (plan.routeWarnings || []).filter((w) => w && !SPOKEN_WARNING_RE.test(w));
+  if (extraWarnings.length) parts.push(`Route warning: ${extraWarnings.join(' ')}`);
   if (safetyLines.length) parts.push(`Mix safety: ${safetyLines.join(' ')}`);
   return parts.join(' ');
 }
