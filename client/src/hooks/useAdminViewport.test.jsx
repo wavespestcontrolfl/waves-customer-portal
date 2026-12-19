@@ -40,6 +40,9 @@ describe("useAdminViewport", () => {
     expect(document.documentElement.style.getPropertyValue("--admin-vh")).toBe(
       "532px",
     );
+    expect(document.documentElement.style.getPropertyValue("--vv-height")).toBe(
+      "520px",
+    );
     expect(
       document.documentElement.style.getPropertyValue("--vv-offset-top"),
     ).toBe("12px");
@@ -80,6 +83,9 @@ describe("useAdminViewport", () => {
     });
     syncAdminViewportVars();
     expect(document.documentElement.style.getPropertyValue("--admin-vh")).toBe(
+      "800px",
+    );
+    expect(document.documentElement.style.getPropertyValue("--vv-height")).toBe(
       "800px",
     );
     expect(
@@ -220,6 +226,7 @@ describe("useAdminViewport", () => {
     expect(document.documentElement.style.getPropertyValue("--admin-vh")).toBe(
       "",
     );
+    expect(document.documentElement.style.getPropertyValue("--vv-height")).toBe("");
     expect(document.documentElement.style.getPropertyValue("--admin-shell-vh")).toBe("");
   });
 });
