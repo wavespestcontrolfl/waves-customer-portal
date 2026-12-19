@@ -100,8 +100,9 @@ function makeFakeDb(seed = {}) {
           rawPredicates.push((row) => row.payload?.no_text_hold !== true || row.payload?.ownership_disclaimed === true);
           return api;
         }
-        if (sql !== "payload->'reschedule_proposal' IS NULL") throw new Error(`Unsupported test query: ${sql}`);
-        rawPredicates.push((row) => row.payload?.reschedule_proposal == null);
+        const staged = /^payload->'(reschedule_proposal|cancel_proposal)' IS NULL$/.exec(sql);
+        if (!staged) throw new Error(`Unsupported test query: ${sql}`);
+        rawPredicates.push((row) => row.payload?.[staged[1]] == null);
         return api;
       },
       whereNull(col) { eq[col] = null; return api; },
