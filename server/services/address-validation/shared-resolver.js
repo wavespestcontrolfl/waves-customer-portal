@@ -260,7 +260,14 @@ function coreMatchKind(parsed, p) {
   if (parsed.suffix !== p.suffix) return null;
   if (p.coreText === parsed.coreText) return 'exact';
   const alphaOnly = !/\d/.test(parsed.coreText) && !/\d/.test(p.coreText);
-  return (alphaOnly && parsed.coreText.length >= 6 && editDistanceOne(parsed.coreText, p.coreText)) ? 'fuzzy' : null;
+  if (!alphaOnly) return null;
+  // Exact collapsed-whitespace match ("oak ridge" === "oakridge"): exact same
+  // letter sequence differing only by ASR word spacing, still requiring exact
+  // house number, directional, suffix, unit, locality, and 1 unique parcel.
+  const collapsedSpoken = parsed.coreText.replace(/\s+/g, '');
+  const collapsedParcel = p.coreText.replace(/\s+/g, '');
+  if (collapsedSpoken.length >= 6 && collapsedSpoken === collapsedParcel) return 'exact';
+  return (parsed.coreText.length >= 6 && editDistanceOne(parsed.coreText, p.coreText)) ? 'fuzzy' : null;
 }
 
 function localityMatchesParcel(pCity, pZip, { city, zip }) {
@@ -354,11 +361,32 @@ async function queryCountiesStrict(counties, { houseNumber, streetWord }, { look
   return results.flatMap((r) => (Array.isArray(r.value) ? r.value : []));
 }
 
+const COLLAPSED_MATCH_STATUSES = new Set(['resolved', 'unit_missing', 'ambiguous']);
+
+async function tryCollapsedStreetCountyLookup(pre, locality, deadline, { lookupParcels }) {
+  if (!pre.parsed.coreText.includes(' ') || /\d/.test(pre.parsed.coreText)) return null;
+  const collapsedWord = pre.parsed.coreText.replace(/\s+/g, '').toUpperCase().slice(0, 6);
+  const remCollapsed = deadline - Date.now();
+  if (collapsedWord.length < 4 || collapsedWord === pre.parsed.streetWord || remCollapsed < 250) return null;
+  const collapsedParcels = await queryCountiesStrict(
+    pre.counties,
+    { houseNumber: pre.parsed.houseNumber, streetWord: collapsedWord },
+    { lookupParcels, timeoutMs: remCollapsed },
+  );
+  if (collapsedParcels === null) return { status: 'county_error', resolved: null };
+  const collapsedOut = summarizeParcelMatches(collapsedParcels, pre.parsed, locality);
+  return COLLAPSED_MATCH_STATUSES.has(collapsedOut.status) ? collapsedOut : null;
+}
+
 async function runCountyLookupPipeline(pre, locality, { lookupParcels, timeoutMs }) {
   const deadline = Date.now() + Math.max(250, Number(timeoutMs) || DEFAULT_TIMEOUT_MS);
   const exactParcels = await queryCountiesStrict(pre.counties, pre.parsed, { lookupParcels, timeoutMs: Math.max(250, deadline - Date.now()) });
   const exactOut = summarizeParcelMatches(exactParcels, pre.parsed, locality);
   if (exactOut.status !== 'not_found') return exactOut;
+  // Collapsed-whitespace lookup for ASR-split compound streets ("Oak Ridge"
+  // -> "OAKRIDGE", "La Costa" -> "LACOSTA"): exact letter sequence only.
+  const collapsedOut = await tryCollapsedStreetCountyLookup(pre, locality, deadline, { lookupParcels });
+  if (collapsedOut) return collapsedOut;
   if (pre.parsed.streetWord.length < 5 || /\d/.test(pre.parsed.coreText)) return exactOut;
   const remaining = deadline - Date.now();
   if (remaining < 250) return exactOut;

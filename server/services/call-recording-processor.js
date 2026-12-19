@@ -2665,10 +2665,21 @@ async function summarizePriorCall(contactPhone, currentCallId = null, conn = db,
   }
 }
 
-async function summarizeKnownCallerWithPropertyCount(customer) {
+async function summarizeKnownCallerWithPropertyCount(customer, callContactPhone = null) {
   const summary = summarizeKnownCaller(customer);
   if (!summary || !customer?.id) return summary;
   try {
+    const checkPhones = [...new Set([callContactPhone, customer.phone].filter(Boolean))];
+    const { knownCallerCustomers } = require('../utils/known-caller-phone');
+    let sharedPhoneFound = false;
+    for (const phoneToCheck of checkPhones) {
+      const matches = await knownCallerCustomers(db, phoneToCheck, ['id'], 2);
+      if (matches.some((r) => String(r.id) !== String(customer.id))) {
+        sharedPhoneFound = true;
+        break;
+      }
+    }
+    if (checkPhones.length > 0) summary.sharedPhoneAmbiguous = sharedPhoneFound;
     const row = await db('customer_properties').where({ customer_id: customer.id, active: true }).count('* as n').first();
     const n = Number(row?.n);
     if (Number.isFinite(n) && n > 0) {
@@ -2689,6 +2700,10 @@ function persistedKnownCallerPropertyCount(call) {
   const av = parseJsonObjectSafe(call?.ai_validation);
   const n = av?.known_caller_property_count;
   return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function persistedKnownCallerSharedPhone(call) {
+  return parseJsonObjectSafe(call?.ai_validation)?.known_caller_shared_phone === true;
 }
 
 // Short, PII-light caller hint for the extraction prompt. Returns null when the
@@ -3237,7 +3252,9 @@ function dateOnlyISO(v) {
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   return String(v).slice(0, 10);
 }
-function applyOnFileAddressVerdict(knownCaller, verdict) {
+const { isOpenProspectForOnFileAddressTrust } = require('./call-onfile-locality');
+
+function applyOnFileAddressVerdict(knownCaller, verdict, extraction = null) {
   if (!knownCaller) return knownCaller;
   const status = verdict?.status || null;
   knownCaller.onFileAddressVerdict = status
@@ -3248,7 +3265,7 @@ function applyOnFileAddressVerdict(knownCaller, verdict) {
       ...(status === STREET_LEVEL_FORM_STATUS && verdict?.streetLevel ? { streetLevel: verdict.streetLevel } : {}),
     }
     : null;
-  if (knownCaller.addressTrusted || knownCaller.pipelineStage !== 'new_lead') return knownCaller;
+  if (!isOpenProspectForOnFileAddressTrust(knownCaller, extraction)) return knownCaller;
   if (status === STREET_LEVEL_FORM_STATUS) return applyStreetLevelFormVerdict(knownCaller, verdict);
   if (!(status === 'validated_accept' && verdict?.inServiceArea === true)) return knownCaller;
   // A verdict carries the address it judged; the record must still match it.
@@ -3261,15 +3278,18 @@ function applyOnFileAddressVerdict(knownCaller, verdict) {
   return knownCaller;
 }
 
-// Runs the validation for a new lead, once per pass and only when routing
+// Runs the validation for an open prospect, once per pass and only when routing
 // can use the on-file lane (codex #4685 r2 P2): the call is not stating an
 // address of its own (that address takes the normal validation path), and
 // the record's street + ZIP are on file. The STORED state is validated as
 // stored — a non-Florida state fails closed rather than being rewritten to
 // FL, or Google would accept a synthesized Florida address the proof
 // snapshot never carried (codex #4685 r2 P1).
+// Owner-approved Phase 0 expansion (2026-12-18 "go all"): confirmed single-property
+// residential open prospects beyond new_lead (~2–5 calls/mo; $0.00/mo incremental spend
+// within Google Maps Platform's existing $200/mo free credit tier; unconfirmed calls skipped).
 async function trustValidatedNewLeadAddress(knownCaller, { validate = validateAddress, extraction = null, failOpen = true, isFormAddress = onFileAddressIsFromWebForm } = {}) {
-  if (!knownCaller || knownCaller.addressTrusted || knownCaller.pipelineStage !== 'new_lead') return knownCaller;
+  if (!isOpenProspectForOnFileAddressTrust(knownCaller, extraction)) return knownCaller;
   if (knownCaller.onFileAddressVerdict !== undefined) return knownCaller;   // already judged this pass
   const line1 = String(knownCaller.addressLine1 || '').trim();
   const zip = String(knownCaller.addressZip || '').trim();
@@ -3284,7 +3304,7 @@ async function trustValidatedNewLeadAddress(knownCaller, { validate = validateAd
   const rawState = String(knownCaller.addressState || '').trim();
   const storedState = rawState ? normalizeState(rawState) : '';
   if (rawState && storedState !== SERVICE_STATE) {
-    return applyOnFileAddressVerdict(knownCaller, { status: 'stored_state_outside_service_area', inServiceArea: false });
+    return applyOnFileAddressVerdict(knownCaller, { status: 'stored_state_outside_service_area', inServiceArea: false }, extraction);
   }
   const judgedState = storedState || SERVICE_STATE;
   const address = onFileAddressJudged(knownCaller, judgedState);
@@ -3296,7 +3316,7 @@ async function trustValidatedNewLeadAddress(knownCaller, { validate = validateAd
     verdict = await validate({ addressLines: lines, administrativeArea: SERVICE_STATE });
   } catch (err) {
     logger.warn(`[call-proc] on-file address validation skipped for new lead ${knownCaller.id}: ${err.message}`);
-    return applyOnFileAddressVerdict(knownCaller, { status: 'validator_error', inServiceArea: null, address });
+    return applyOnFileAddressVerdict(knownCaller, { status: 'validator_error', inServiceArea: null, address }, extraction);
   }
   // GATE_CALL_LEAD_FORM_ADDRESS_STREET_LEVEL: a confirmed booking on a web-form
   // lead's own typed address that Google resolved only to the street. Every
@@ -3306,10 +3326,10 @@ async function trustValidatedNewLeadAddress(knownCaller, { validate = validateAd
     if (evidence && await isFormAddress(knownCaller)) {
       return applyOnFileAddressVerdict(knownCaller, {
         status: STREET_LEVEL_FORM_STATUS, inServiceArea: true, address, streetLevel: evidence,
-      });
+      }, extraction);
     }
   }
-  return applyOnFileAddressVerdict(knownCaller, { status: verdict?.status || null, inServiceArea: verdict?.inServiceArea ?? null, address });
+  return applyOnFileAddressVerdict(knownCaller, { status: verdict?.status || null, inServiceArea: verdict?.inServiceArea ?? null, address }, extraction);
 }
 
 // The fail-open routing input for a known caller: null unless their on-file
@@ -3328,6 +3348,7 @@ function failOpenKnownCustomer(knownCaller) {
     addressCity: knownCaller.addressCity || null,
     addressZip: knownCaller.addressZip || null,
     ...(Number.isFinite(knownCaller.propertyCount) ? { propertyCount: knownCaller.propertyCount } : {}),
+    ...(knownCaller.sharedPhoneAmbiguous === true ? { sharedPhoneAmbiguous: true } : {}),
   };
 }
 
@@ -3421,17 +3442,62 @@ function knownCallerPropertyCountForAudit(knownCaller) {
   return Number.isFinite(knownCaller?.propertyCount) ? knownCaller.propertyCount : null;
 }
 
-function applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict, propertyCount }) {
+function knownCallerAuditFields(knownCaller) {
+  const out = { known_caller_property_count: knownCallerPropertyCountForAudit(knownCaller) };
+  if (knownCaller && typeof knownCaller.sharedPhoneAmbiguous === 'boolean') {
+    out.known_caller_shared_phone = knownCaller.sharedPhoneAmbiguous;
+  }
+  return out;
+}
+
+function applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict, propertyCount, sharedPhoneAmbiguous, extraction }) {
   if (!knownCaller) return;
-  const verdict = onFileAddressVerdict !== undefined ? onFileAddressVerdict : persistedOnFileAddressVerdict(call);
-  applyOnFileAddressVerdict(knownCaller, verdict);
   const replayCount = propertyCount !== undefined ? propertyCount : persistedKnownCallerPropertyCount(call);
   if (Number.isFinite(replayCount) && replayCount > 0) knownCaller.propertyCount = replayCount;
+  const replaySharedPhone = sharedPhoneAmbiguous !== undefined ? Boolean(sharedPhoneAmbiguous) : persistedKnownCallerSharedPhone(call);
+  if (replaySharedPhone) knownCaller.sharedPhoneAmbiguous = true;
+  const verdict = onFileAddressVerdict !== undefined ? onFileAddressVerdict : persistedOnFileAddressVerdict(call);
+  const effectiveExtraction = extraction !== undefined ? extraction : parseJsonObjectSafe(call?.ai_extraction_enriched);
+  applyOnFileAddressVerdict(knownCaller, verdict, effectiveExtraction);
+}
+
+function auditAgentCommitOptions({ call, gates, transcript, failOpenEnabled }) {
+  const readGate = (name) => (typeof gates?.isEnabled === 'function' ? gates.isEnabled(name) : isEnabled(name));
+  if (!failOpenEnabled || isOutboundCall(call) || !readGate('callAgentCommitBooking')) return {};
+  return {
+    agentCommitFailOpen: true,
+    answeredByHuman: call?.answered_by === 'human',
+    transcriptLabelsTrusted: readGate('callAgentCommitTrustedLabels'),
+    transcript: transcript !== undefined ? transcript : (call?.transcription || ''),
+    callStartedAt: callStartedAt(call) || call?.created_at || null,
+  };
+}
+
+function isHumanAnsweredCall(call) {
+  return Boolean(call && call.answered_by === 'human');
+}
+
+function onFileAddressFromKnownCaller(knownCaller) {
+  if (!knownCaller) return null;
+  const shared = typeof knownCaller.sharedPhoneAmbiguous === 'boolean' ? knownCaller.sharedPhoneAmbiguous : null;
+  return {
+    address_line1: knownCaller.addressLine1,
+    address_line2: knownCaller.addressLine2,
+    city: knownCaller.addressCity,
+    zip: knownCaller.addressZip,
+    shared_phone_ambiguous: shared,
+  };
+}
+
+function canonicalOnFileAddress(canonical, knownCaller) {
+  if (!canonical) return null;
+  const shared = typeof knownCaller?.sharedPhoneAmbiguous === 'boolean' ? knownCaller.sharedPhoneAmbiguous : null;
+  return { ...canonical, shared_phone_ambiguous: shared };
 }
 
 function buildFailOpenRoutingContext({
   call = {}, customer = null, contactPhone = null, failOpenEnabled = false, onFileAddressVerdict = undefined,
-  propertyCount = undefined,
+  propertyCount = undefined, extraction,
   unclearServiceAssessmentEnabled = false,
   // The transcript the routing decision is grounded in (default: the row's
   // own); `gates` lets a test inject the gate reads.
@@ -3445,7 +3511,7 @@ function buildFailOpenRoutingContext({
   // A new lead's trust comes from the verdict production persisted for this
   // call (ai_validation.on_file_address_validation), never from a fresh
   // network call and never from stored columns (codex #4685 r2 P1).
-  applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict, propertyCount });
+  applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict, propertyCount, extraction });
   return {
     knownCaller,
     options: {
@@ -3461,6 +3527,7 @@ function buildFailOpenRoutingContext({
       failOpen: !!failOpenEnabled,
       callerAni: contactPhone,
       knownCustomer: failOpenKnownCustomer(knownCaller),
+      ...auditAgentCommitOptions({ call, gates, transcript, failOpenEnabled }),
       // GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT, effective only with fail-open on
       // (the live pass's own two-gate predicate). Absent when off, so the
       // options shape the audits compare is unchanged gate-off.
@@ -13577,7 +13644,7 @@ const CallRecordingProcessor = {
           ? await db('customers').where({ id: customerLinkOverride.customer_id }).whereNull('deleted_at').first()
           : null)
         : await findCustomerForCallContact(contactPhone, {});
-      knownCaller = await summarizeKnownCallerWithPropertyCount(knownCustomer);
+      knownCaller = await summarizeKnownCallerWithPropertyCount(knownCustomer, contactPhone);
       knownCallerLastNameOnFile = !!knownCustomer
         && !require('./call-commitments').isMissingName(knownCustomer.last_name);
     } catch (e) {
@@ -13590,9 +13657,7 @@ const CallRecordingProcessor = {
     // instead of the customer's current columns. Reassigned to the
     // CANONICAL customer's row once Step 3 resolves it (below), so the
     // cards filed after that point carry the right property too.
-    let onFileAddress = knownCaller
-      ? { address_line1: knownCaller.addressLine1, address_line2: knownCaller.addressLine2, city: knownCaller.addressCity, zip: knownCaller.addressZip }
-      : null;
+    let onFileAddress = onFileAddressFromKnownCaller(knownCaller);
     // Every card this pass files is created after this instant — the
     // canonical re-stamp after Step 3 below is scoped to them.
     const cardsFiledSince = new Date();
@@ -15118,6 +15183,7 @@ const CallRecordingProcessor = {
             // could ground as a Waves commitment. Revisit when outbound speaker
             // identity is deterministic.
             agentCommitFailOpen: isEnabled('callAgentCommitBooking') && !isOutboundCall(call),
+            answeredByHuman: isHumanAnsweredCall(call),
             // Grounds the agent-commitment evidence quote against the labeled
             // source transcript — evidence objects are untrusted model output.
             transcript: transcription,
@@ -16807,7 +16873,7 @@ const CallRecordingProcessor = {
         const canonical = createdCustomerFromCall
           ? null
           : await db('customers').where({ id: customerId }).first('address_line1', 'address_line2', 'city', 'zip');
-        onFileAddress = canonical || null;
+        onFileAddress = canonicalOnFileAddress(canonical, knownCaller);
         await db('triage_items')
           .where({ call_log_id: call.id, status: 'open' })
           .where('created_at', '>=', cardsFiledSince)
@@ -26149,6 +26215,7 @@ const CallRecordingProcessor = {
           knownCustomer: failOpenKnownCustomer(knownCaller),
           // Inbound-only, mirroring the enforce lane (codex #4912 r1 P1).
           agentCommitFailOpen: isEnabled('callAgentCommitBooking') && !isOutboundCall(call),
+          answeredByHuman: isHumanAnsweredCall(call),
           transcript: transcription,
           transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'),
           // Inbound-only and behind the agent-commit gate, mirroring the
@@ -26224,7 +26291,7 @@ const CallRecordingProcessor = {
         // The on-file address verdict this pass judged a new lead by (null
         // when none was needed) — replayed by buildFailOpenRoutingContext so
         // the offline audits mirror the live lane (codex #4685 r2 P1).
-        on_file_address_validation: knownCaller?.onFileAddressVerdict || null, known_caller_property_count: knownCallerPropertyCountForAudit(knownCaller),
+        on_file_address_validation: knownCaller?.onFileAddressVerdict || null, ...knownCallerAuditFields(knownCaller),
         errors: v2Result.errors || null,
         generated_at: new Date().toISOString(),
       };
@@ -27827,6 +27894,7 @@ CallRecordingProcessor._test = {
   knownCallerAuditStamp,
   failOpenKnownCustomer,
   trustValidatedNewLeadAddress,
+  isOpenProspectForOnFileAddressTrust,
   applyOnFileAddressVerdict,
   onFileAddressIsFromWebForm,
   streetLevelMatch,
@@ -27916,6 +27984,7 @@ CallRecordingProcessor._test = {
   resolveCallBookingPropertyLinkage,
   demoteFailOpenOnV1AddressConflict,
   resolveOnFileAddressAuthority,
+  knownCallerAuditFields,
   buildFailOpenRoutingContext,
   commercialDictatedBookingActive,
   commercialAssessmentBookingActive,

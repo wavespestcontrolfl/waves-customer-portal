@@ -59,7 +59,7 @@ import {
 import Customer360Workspace from "../../components/admin/Customer360Workspace";
 import CustomerDirectoryTable from "../../components/admin/CustomerDirectoryTable";
 import { canMessageCustomer, useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
-import CustomerGeocodeReviewPanel, { confirmDiscardDraft } from "../../components/admin/CustomerGeocodeReviewPanel";
+import { confirmDiscardDraft } from "../../components/admin/CustomerGeocodeReviewPanel";
 import { registerLeaveGuard } from "../../lib/navigation-guard";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import AddressAutocomplete from "../../components/AddressAutocomplete";
@@ -1372,8 +1372,6 @@ function CustomerDirectoryView({
   onOpenCustomerProfile,
   startEdit,
   handleDeleteCustomer,
-  geocodeReviewRefreshToken,
-  onDraftActiveChange,
   isAdmin,
   editingId,
   customerEditor,
@@ -1397,18 +1395,6 @@ function CustomerDirectoryView({
   return (
     view === "directory" && (
       <>
-        {isAdmin && (
-          // The queue's own customer-name links already guard themselves
-          // against THIS row's draft (ReviewSummary's draftActive check) —
-          // raw openCustomerProfile, not the directory-level guarded one, so
-          // a confirmed discard here is never re-prompted by that guard.
-          <CustomerGeocodeReviewPanel
-            onSelectCustomer={openCustomerProfile}
-            refreshToken={geocodeReviewRefreshToken}
-            onResolved={loadCustomers}
-            onDraftActiveChange={onDraftActiveChange}
-          />
-        )}
         {preview || <>
         {count}
         {/* Desktop table header */}
@@ -2184,7 +2170,7 @@ function customerRouteSignature(searchParams, isAdmin) {
 function customerPanelsMounted(pathname, sig) {
   if (!CUSTOMER_ROUTE_PATHS.has(pathname)) return { queue: false, profile: false };
   return {
-    queue: sig.view === "directory" && (!sig.workspaceMode || !sig.customerId),
+    queue: false,
     profile: Boolean(sig.customerId),
   };
 }
@@ -2415,16 +2401,11 @@ export default function CustomersPageV2() {
   const [totalCustomers, setTotalCustomers] = useState(0);
   const [approximateCount, setApproximateCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
-  const [geocodeReviewRefreshToken, setGeocodeReviewRefreshToken] = useState(0);
-  const refreshCustomersAndGeocodeReview = () => {
-    loadCustomers();
-    setGeocodeReviewRefreshToken((current) => current + 1);
-  };
   const {
     editingId,
     startEdit,
     editor: customerEditor,
-  } = useCustomerEditor(refreshCustomersAndGeocodeReview, STAGES, feedbackEnabled);
+  } = useCustomerEditor(() => loadCustomers(), STAGES, feedbackEnabled);
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef(null);
 
@@ -2474,7 +2455,7 @@ export default function CustomersPageV2() {
   const attachNoticeTimerRef = useRef(null);
   useEffect(() => () => clearTimeout(attachNoticeTimerRef.current), []);
   const handleQuickAddCreated = (customer) => {
-    refreshCustomersAndGeocodeReview();
+    loadCustomers();
     if (view === "pipeline") loadPipeline();
     if (customer?.attachedToExistingAccount) {
       setAttachNotice(
@@ -2542,9 +2523,8 @@ export default function CustomersPageV2() {
   // Tracked per panel: in overlay mode both can hold a draft at once, and
   // closing one must not clear the other's warning.
   const draftActiveRef = useRef({ profile: false, queue: false });
-  const hasOpenDraft = () => draftActiveRef.current.profile || draftActiveRef.current.queue;
+  const hasOpenDraft = () => draftActiveRef.current.profile;
   const handleProfileDraftActiveChange = (active) => { draftActiveRef.current.profile = active; };
-  const handleQueueDraftActiveChange = (active) => { draftActiveRef.current.queue = active; };
   // Sign-out (AdminLayoutV2's handleLogout) navigates from a plain button —
   // no popstate, no <a href> click — so it reaches none of this page's own
   // guards below. Register with the shared cross-page registry
@@ -2858,7 +2838,7 @@ export default function CustomersPageV2() {
         const err = await r.json().catch(() => ({}));
         throw new Error(err.message || err.error || `HTTP ${r.status}`);
       }
-      refreshCustomersAndGeocodeReview();
+      loadCustomers();
     } catch (e) {
       window.alert("Delete failed: " + e.message);
     }
@@ -2972,7 +2952,7 @@ export default function CustomersPageV2() {
       // all. A second check here would double-prompt that same click.
       onSelect={openCustomerProfile}
       onClose={closeCustomerProfile}
-      onCustomerMutation={refreshCustomersAndGeocodeReview}
+      onCustomerMutation={() => loadCustomers()}
       onDraftActiveChange={handleProfileDraftActiveChange}
       initialTab={customerProfileRoute.initialTab}
       tabKey={customerProfileRoute.tabKey}
@@ -3117,8 +3097,6 @@ export default function CustomersPageV2() {
         onOpenCustomerProfile={guardedOpenCustomerProfile}
         startEdit={startEdit}
         handleDeleteCustomer={handleDeleteCustomer}
-        geocodeReviewRefreshToken={geocodeReviewRefreshToken}
-        onDraftActiveChange={handleQueueDraftActiveChange}
         isAdmin={isAdmin}
         editingId={editingId}
         customerEditor={customerEditor}

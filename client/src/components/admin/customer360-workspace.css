@@ -22,7 +22,7 @@
 .c360-additional-contacts a { color: #52525b; }
 .c360-embedded .c360-alerts { padding: 16px 28px; }
 .c360-embedded .c360-alerts > div { height: auto; min-height: 36px; padding: 6px 10px; font-size: 14px; white-space: normal; }
-.c360-section-navigation { display: flex; flex-shrink: 0; min-width: 0; border-bottom: 1px solid #e4e4e7; background: #fff; }
+.c360-section-navigation { display: flex; flex-shrink: 0; min-width: 0; border-bottom: 1px solid var(--border-default, #e4e4e7); background: var(--surface-primary, #fff); }
 /* Embedded workspaces own the sticky strip. Overlay tabs stay in normal flow
    beneath their separate persistent header and mobile action bar. */
 .c360-embedded .c360-section-navigation { position: sticky; top: 0; z-index: 20; padding-top: env(safe-area-inset-top, 0px); }
@@ -178,7 +178,7 @@
 .c360-service-records > summary { font-size: 16px; font-weight: 500; cursor: pointer; margin-bottom: 16px; }
 .c360-unread-count { background: #fff; color: #18181b; }
 .c360-recipient-overrides > summary { cursor: pointer; font-size: 15px; padding: 14px 0; }
-.c360-sticky-identity { position: sticky; top: 0; z-index: 21; background: #fff; padding: 8px 28px; border-bottom: 1px solid #e4e4e7; font-size: 14px; font-weight: 500; }
+.c360-sticky-identity { position: sticky; top: 0; z-index: 21; background: var(--surface-primary, #fff); padding: 8px 28px; border-bottom: 1px solid var(--border-default, #e4e4e7); font-size: 14px; font-weight: 500; }
 .c360-sticky-identity { display: none; }
 .c360-header-past .c360-sticky-identity { display: block; }
 .c360-header-past .c360-section-navigation { top: 38px; }

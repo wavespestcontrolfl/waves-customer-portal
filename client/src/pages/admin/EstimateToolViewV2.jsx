@@ -43,7 +43,8 @@ import { useIntelligenceBarActions, usePublishIntelligenceBarPageData } from "..
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { ActionFeedback, Button, Badge, Card, Checkbox, Field, Input, Select, Textarea, UiSurface, cn } from "../../components/ui";
 import { hasIncludedReentryGuarantee } from "@estimate-purchased-warranty";
-import { buildLinePriceOverridesPayload, overridableLines } from "../../lib/linePriceOverrides";
+import { buildLinePriceOverridesPayload } from "../../lib/linePriceOverrides";
+import LinePriceOverridesCard from "../../components/admin/LinePriceOverridesCard";
 import "../../styles/estimate-workflow.css";
 import { addressAskNotice, filterAddressAsks } from "../../lib/addressAsks";
 import { useAutoPropertyLookup, useQuoteDraftAutosave } from "../../lib/quoteDraftAutosave";
@@ -1924,107 +1925,18 @@ function mosquitoTierSelectionFlags(R, tier, index) {
 // regular estimate shows one button, not a second copy of every line.
 // Rendered in Pricing & terms beside the manual discount (both operator price
 // levers), not inside the collapsed "Estimator engine details".
-function LinePriceOverridesCard({ estimate, generating, onApply }) {
-  const { form } = useContext(FormCtx);
-  const lines = overridableLines(estimate);
-  const [drafts, setDrafts] = useState(() => form.linePriceOverrides || {});
-  const [opened, setOpened] = useState(false);
-  const [error, setError] = useState(null);
-  // Another estimate opened in place (grouped estimates' Edit) swaps the form
-  // and the result while this card stays mounted: start again from that
-  // estimate's applied overrides so typed amounts never carry across.
-  useEffect(() => {
-    setDrafts(form.linePriceOverrides || {});
-    setOpened(false);
-    setError(null);
-  }, [estimate, form.linePriceOverrides]);
-  const inUse = lines.some((line) => line.priceOverridden || String(drafts[line.service]?.price ?? "").trim() !== "");
-  if (lines.length === 0) return null;
-  if (!opened && !inUse) {
-    return (
-      <div>
-        <PanelTitle>Price Overrides (optional)</PanelTitle>
-        <Button variant="secondary" size="sm" onClick={() => setOpened(true)}>
-          Override a line price
-        </Button>
-      </div>
-    );
-  }
-  const update = (line, patch) => {
-    setError(null);
-    setDrafts((current) => ({
-      ...current,
-      [line.service]: { price: "", reason: "", ...current[line.service], ...patch, name: line.name },
-    }));
+function estimateFromEditSource(source, stale) {
+  if (!source?.result || stale) return null;
+  return {
+    ...source.result,
+    engineRequest: source.engineRequest,
+    ...(source.offerTiersAvailable === true ? { offerTiersAvailable: true } : {}),
+    ...(source.priceRaiseAvailable === true ? { priceRaiseAvailable: true } : {}),
+    ...(source.operatorSetupFeeWaiver?.waived === true ? { operatorSetupFeeWaived: true } : {}),
   };
-  const typed = buildLinePriceOverridesPayload(drafts);
-  const hasPending = typed.error !== null
-    || JSON.stringify(typed.payload) !== JSON.stringify(buildLinePriceOverridesPayload(form.linePriceOverrides).payload);
-  const apply = () => {
-    if (typed.error) {
-      setError(typed.error);
-      return;
-    }
-    onApply(drafts);
-  };
-  return (
-    <div>
-      <PanelTitle>Price Overrides (optional)</PanelTitle>
-      <div className="text-14 text-ink-secondary mb-3">
-        Replace the engine price of a one-time or specialty line for this estimate only. The typed amount is the line price the customer sees; a manual estimate discount still applies on top.
-      </div>
-      {lines.map((line) => {
-        const entry = drafts[line.service] || {};
-        const priceId = `estimate-line-override-${line.service}`;
-        const reasonId = `estimate-line-override-reason-${line.service}`;
-        return (
-          <div key={line.service} className="grid grid-cols-1 sm:grid-cols-[1fr_140px_1fr] gap-3 items-end mb-2">
-            <div className="text-14 text-zinc-900">
-              <div className="font-medium">{line.name}</div>
-              <div className="text-ink-secondary u-nums">
-                Engine price {fmtInt(line.enginePrice)}
-                {line.priceOverridden ? ` · currently ${fmtInt(line.price)}` : ""}
-              </div>
-            </div>
-            <Field label="Override ($)" id={priceId} className="mb-0">
-              <Input
-                id={priceId}
-                type="number"
-                min="0.01"
-                step="0.01"
-                placeholder="Engine price"
-                value={entry.price ?? ""}
-                onChange={(e) => update(line, { price: e.target.value })}
-              />
-            </Field>
-            <Field label="Reason (internal)" id={reasonId} className="mb-0">
-              <Input
-                id={reasonId}
-                type="text"
-                maxLength={300}
-                placeholder="e.g. carpenter ant infestation"
-                value={entry.reason ?? ""}
-                onChange={(e) => update(line, { reason: e.target.value })}
-              />
-            </Field>
-          </div>
-        );
-      })}
-      {hasPending && (
-        <Button
-          variant="secondary"
-          size="sm"
-          className="mt-2"
-          disabled={generating}
-          onClick={apply}
-        >
-          Apply overrides & regenerate
-        </Button>
-      )}
-      {error && <div role="alert" className="text-14 text-alert-fg mt-2">{error}</div>}
-    </div>
-  );
 }
+
+// Per-line operator price overrides / upward-only raises live in components/admin/LinePriceOverridesCard.jsx.
 
 function RoachOverrideAppliedNote({ estimate, variant }) {
   const item = (estimate?.oneTime?.items || []).find(
@@ -3501,14 +3413,7 @@ export default function EstimateToolViewV2({
         setPalmPricingV2Available(d.palmPricingV2 === true);
         setLoadedSavedPalmV2(savedPalmV2StampFromEditSource(d, seeded));
         setLoadedLegacyPalmNutrition(isLegacyPalmNutritionEditSource(d, seeded));
-        setEstimate(d.result && !stale
-          ? {
-            ...d.result,
-            engineRequest: d.engineRequest,
-            ...(d.offerTiersAvailable === true ? { offerTiersAvailable: true } : {}),
-            ...(d.operatorSetupFeeWaiver?.waived === true ? { operatorSetupFeeWaived: true } : {}),
-          }
-          : null);
+        setEstimate(estimateFromEditSource(d, stale));
         setSavedId(stale ? null : d.id); setExclusionStudio(normalizeStudioState(d.exclusionStudio)); fieldFinding.setFromEdit(d.fieldFinding);
         setReopenNotice(notice);
         setSavedViewUrl(estimatePreviewUrlFromSave(d));
@@ -5599,7 +5504,7 @@ export default function EstimateToolViewV2({
         );
         return null;
       }
-      // Per-line price overrides (any priced one-time / specialty line).
+      // Per-line price overrides / upward-only price raises.
       const linePriceOverridesBuilt = buildLinePriceOverridesPayload(
         overrides.linePriceOverrides ?? form.linePriceOverrides,
       );
@@ -6586,9 +6491,7 @@ export default function EstimateToolViewV2({
       setPalmPricingV2Available(source.palmPricingV2 === true);
       setLoadedSavedPalmV2(savedPalmV2StampFromEditSource(source, seeded));
       setLoadedLegacyPalmNutrition(isLegacyPalmNutritionEditSource(source, seeded));
-      setEstimate(source.result && !stale
-        ? { ...source.result, engineRequest: source.engineRequest, ...(source.offerTiersAvailable === true ? { offerTiersAvailable: true } : {}) }
-        : null);
+      setEstimate(estimateFromEditSource(source, stale));
 
     } catch (err) {
       setSaveError(err.message);
@@ -9836,6 +9739,7 @@ export default function EstimateToolViewV2({
             {E && (
               <LinePriceOverridesCard
                 estimate={E}
+                appliedOverrides={form.linePriceOverrides}
                 generating={generating}
                 onApply={(drafts) => {
                   set("linePriceOverrides", drafts);

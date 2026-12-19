@@ -218,19 +218,19 @@ describe('Review 5:00 PM ET cutoff ("same-day ok", owner 2026-12-18)', () => {
   });
 });
 
-describe('Wrap-up 1-tap safe pest chips (lock-screen privacy & GSM-7 1-segment guard)', () => {
-  test('extracts mud daubers chip from visit notes and excludes sensitive lock-screen pests', () => {
+describe('Wrap-up 1-tap pest chips (GSM-7 1-segment guard)', () => {
+  test('extracts pest chips from visit notes including roaches, rodents, fleas, and bed bugs (owner 2026-12-19)', () => {
     const sampleChips = PostVisitFollowUp.extractSafePestChips([
       'Quarterly Pest Control Service',
       'Paper Wasp, Yellowjacket, or Mud Dauber? A Florida Wasp Identification Guide',
     ]);
     expect(sampleChips.map((c) => c.key)).toEqual(['mud_daubers', 'wasps']);
 
-    // Sensitive pests must NEVER produce lock-screen chips
-    const sensitiveChips = PostVisitFollowUp.extractSafePestChips([
-      'German cockroach infestation in kitchen, bed bugs in master bedroom, rats and mice in attic, rodent trapping, fleas on carpet',
+    const pestChips = PostVisitFollowUp.extractSafePestChips([
+      'German cockroach infestation in kitchen, bed bugs in master bedroom, rats and mice in attic, fleas on carpet',
     ]);
-    expect(sensitiveChips).toEqual([]);
+    expect(pestChips.map((c) => c.key)).toEqual(['roaches', 'rodents', 'fleas', 'bed_bugs']);
+    expect(PostVisitFollowUp.extractSafePestChips(['Discussed the new service rate and pumice stone'])).toEqual([]);
   });
 
   test('every safe pest chip passes composerCopyViolations and fits 1 GSM-7 segment at day 0 and day 7', () => {

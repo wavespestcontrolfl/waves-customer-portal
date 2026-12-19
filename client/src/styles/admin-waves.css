@@ -22,6 +22,8 @@
   --waves-shadow-bar: 0 1px 3px rgba(27, 44, 91, 0.06);
   --waves-shadow-tabbar: 0 -2px 10px rgba(27, 44, 91, 0.06);
   --waves-shadow-panel: 0 1px 2px rgba(27, 44, 91, 0.04);
+  --nav-tree-line: #cbd9e6;
+  --nav-parent-open-bg: #eef4f9;
 }
 
 .admin-shell-v2 :is(.ui-command-title h1, .ui-record-title) { color: var(--waves-navy); }
@@ -123,21 +125,82 @@
 .admin-shell-v2 .admin-brand-header { border-color: var(--border-default); }
 .admin-shell-v2 .admin-brand-wordmark { color: var(--waves-navy); letter-spacing: -0.01em; }
 .admin-shell-v2 .admin-nav-section-label { color: var(--text-tertiary); }
+.admin-shell-v2 .admin-nav-section + .admin-nav-section {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 4px;
+}
+.admin-shell-v2 .admin-workspace-group + .admin-workspace-group { margin-top: 2px; }
 .admin-shell-v2 .admin-nav-item {
   color: var(--text-secondary);
   border-radius: 10px;
   transition: background-color 120ms ease, color 120ms ease;
 }
 .admin-shell-v2 .admin-nav-item:hover { background-color: var(--surface-hover); color: var(--waves-navy); }
-.admin-shell-v2 .admin-nav-item[aria-current="page"],
-.admin-shell-v2 .admin-nav-group-active {
+.admin-shell-v2 .admin-nav-group-open { background-color: var(--nav-parent-open-bg); }
+.admin-shell-v2 .admin-nav-group-open > .admin-nav-item {
+  color: var(--waves-navy);
+  font-weight: 600;
+}
+.admin-shell-v2 .admin-nav-group-open > .admin-nav-item:not(:hover):not(:active) { background-color: transparent; }
+.admin-shell-v2 .admin-nav-group-open > .admin-nav-item > svg:first-child { color: var(--waves-navy); }
+/* Closed parent holding the active page keeps Ocean accent without a double fill. */
+.admin-shell-v2 .admin-nav-group-active:not(.admin-nav-group-open) > .admin-nav-item {
+  color: var(--waves-ocean);
+  font-weight: 600;
+}
+.admin-shell-v2 .admin-nav-group-active:not(.admin-nav-group-open) > .admin-nav-item > svg:first-child {
+  color: var(--waves-ocean);
+}
+.admin-shell-v2 .admin-nav-item[aria-current="page"] {
   background-color: var(--waves-ice);
   color: var(--waves-ocean);
   font-weight: 600;
 }
-.admin-shell-v2 .admin-nav-item[aria-current="page"] svg,
-.admin-shell-v2 .admin-nav-group-active svg { color: var(--waves-ocean); }
-.admin-shell-v2 .admin-nav-children { border-left-color: var(--border-default); }
+.admin-shell-v2 .admin-nav-item[aria-current="page"] svg { color: var(--waves-ocean); }
+
+/* Curved elbow tree connectors anchored to the first text line so wrapping or
+   text zoom never detaches the branch, terminating cleanly on the last child. */
+.admin-shell-v2 .admin-nav-children {
+  --nav-tree-x: 24px;
+  --nav-tree-elbow-w: 12px;
+  --nav-tree-elbow-y: 18px;
+  position: relative;
+  margin: 2px 0 6px;
+}
+@media (max-width: 1023px), (any-pointer: coarse) {
+  .admin-shell-v2 .admin-nav-children { --nav-tree-elbow-y: 22px; }
+}
+.admin-shell-v2 .admin-nav-child-item {
+  position: relative;
+  padding-left: calc(var(--nav-tree-x) + var(--nav-tree-elbow-w) + 4px);
+}
+.admin-shell-v2 .admin-nav-child-item::before {
+  content: "";
+  position: absolute;
+  left: var(--nav-tree-x);
+  top: -2px;
+  width: var(--nav-tree-elbow-w);
+  height: calc(var(--nav-tree-elbow-y) + 2px);
+  border-left: 1.5px solid var(--nav-tree-line);
+  border-bottom: 1.5px solid var(--nav-tree-line);
+  border-bottom-left-radius: 8px;
+  pointer-events: none;
+}
+.admin-shell-v2 .admin-nav-child-item:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: var(--nav-tree-x);
+  top: calc(var(--nav-tree-elbow-y) - 8px);
+  bottom: -2px;
+  border-left: 1.5px solid var(--nav-tree-line);
+  pointer-events: none;
+}
+.admin-shell-v2 .admin-nav-child-icon {
+  color: var(--text-tertiary);
+  transition: color 120ms ease;
+}
+.admin-shell-v2 .admin-nav-child-link:hover .admin-nav-child-icon { color: var(--waves-navy); }
+.admin-shell-v2 .admin-nav-child-link[aria-current="page"] .admin-nav-child-icon { color: var(--waves-ocean); }
 
 /* Office phone Menu. The shell supplies light and dark theme colors. */
 .admin-shell-v2 .office-menu .admin-nav-item {
@@ -170,7 +233,13 @@
   font-size: 16px;
   line-height: 1.25;
 }
-.admin-shell-v2 .office-menu .admin-nav-item > svg:first-child { color: var(--waves-ocean); }
+.admin-shell-v2 .office-menu .admin-nav-group-header .admin-nav-item > svg:first-child,
+.admin-shell-v2 .office-menu :is(.office-menu-shortcuts, .office-menu-system) .admin-nav-item > svg:first-child { color: var(--waves-ocean); }
+.admin-shell-v2 .office-menu .admin-nav-children {
+  --nav-tree-x: 20px;
+  --nav-tree-elbow-w: 14px;
+  --nav-tree-elbow-y: 22px;
+}
 .admin-shell-v2 .office-menu-hint {
   display: block;
   font-size: 14px;
@@ -179,7 +248,17 @@
   margin-top: 2px;
   color: var(--text-secondary);
 }
-.admin-shell-v2 .office-menu .admin-nav-item:is(:hover, :active, [aria-expanded="true"]) {
+.admin-shell-v2 .office-menu .admin-nav-item:is(:hover, :active) {
+  background: var(--surface-hover);
+  color: var(--waves-ocean);
+}
+.admin-shell-v2 .office-menu .admin-nav-child-link:active .admin-nav-child-icon { color: var(--waves-ocean); }
+.admin-shell-v2 .office-menu .admin-nav-group-open > .admin-nav-item[aria-expanded="true"] {
+  background: transparent;
+  color: var(--waves-navy);
+  font-weight: 600;
+}
+.admin-shell-v2 .office-menu .admin-nav-group-open > .admin-nav-item[aria-expanded="true"]:is(:hover, :active) {
   background: var(--surface-hover);
   color: var(--waves-ocean);
 }
@@ -244,8 +323,25 @@
     --waves-shadow-bar: 0 1px 3px rgba(0, 0, 0, 0.35);
     --waves-shadow-tabbar: 0 -2px 10px rgba(0, 0, 0, 0.35);
     --waves-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --nav-tree-line: #363d48;
+    --nav-parent-open-bg: #22262c;
   }
   html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-workspace-nav { background: #14171a; }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-workspace-nav-action[aria-current="page"] {
+    background-color: var(--waves-ice);
+    border-color: var(--waves-ice-border);
+    color: var(--waves-ocean);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-section-tab[aria-selected="true"] {
+    border-bottom-color: var(--waves-ocean);
+    color: var(--waves-ocean);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-command-icon,
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-command-icon.bg-zinc-900.text-white {
+    background-color: var(--waves-ice);
+    border: 1px solid var(--waves-ice-border);
+    color: var(--waves-ocean);
+  }
   html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
     background-color: var(--waves-gold);
     border-color: var(--waves-gold-border);
@@ -257,6 +353,7 @@
 }
 
 .admin-shell-v2 .ui-command-icon { background: var(--waves-ocean); color: var(--surface-primary); border-radius: 10px; }
+.admin-shell-v2 [role="toolbar"] .ui-btn-primary { border-radius: 0; border-width: 0; }
 .admin-shell-v2 .ui-control:is(button, a):not(.ui-btn-primary, .tech-field *) { border-radius: 9px; }
 
 /* The fixed bar already names the five phone workspaces. Keep their headings

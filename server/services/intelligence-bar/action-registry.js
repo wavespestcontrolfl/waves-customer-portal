@@ -88,6 +88,7 @@ const MODULES = [
   ['create-invoice-tools', 'CREATE_INVOICE_TOOLS', 'executeCreateInvoiceTool'],
   ['bill-to-tools', 'BILL_TO_TOOLS', 'executeBillToTool'],
   ['service-contact-tools', 'SERVICE_CONTACT_TOOLS', 'executeServiceContactTool'],
+  ['lawn-irrigation-write-tools', 'LAWN_IRRIGATION_WRITE_TOOLS', 'executeLawnIrrigationWriteTool'],
   ['agent-review-tools', 'AGENT_REVIEW_TOOLS', 'executeAgentReviewTool'],
   ['dispatch-alert-tools', 'DISPATCH_ALERT_TOOLS', 'executeDispatchAlertTool'],
   ['family-link-tools', 'FAMILY_LINK_TOOLS', 'executeFamilyLinkTool'],

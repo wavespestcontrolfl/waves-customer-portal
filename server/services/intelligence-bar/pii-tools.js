@@ -74,6 +74,8 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'set_customer_service_contact',
   // get_lawn_stop_context names the customer and property irrigation settings.
   'get_lawn_stop_context',
+  // update_customer_irrigation previews name the customer, property address, and irrigation settings.
+  'update_customer_irrigation',
   // The Agent Review draft tools name the customer, a masked number and the message bodies.
   'list_agent_review_drafts',
   'approve_agent_review_draft',

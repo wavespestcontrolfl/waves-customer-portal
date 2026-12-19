@@ -8,7 +8,9 @@
  * - AI writes ONLY the middle sentence; greeting, Waves/tech name, and tracked
  *   review link stay server-locked.
  * - Hard daily cap (50 calls/ET day), deterministic negative-cue skip guard,
- *   lock-screen sensitive-pest blocklist, and full BANNED_RULES + 1-segment GSM-7 check.
+ *   and full BANNED_RULES + 1-segment GSM-7 check.
+ * - Owner ruling 2026-12-19: allow all pest names the tech enters (including
+ *   cockroaches, roaches, palmetto bugs, bed bugs, rats, mice, rodents, fleas).
  */
 const { TEXT_POLICIES } = require('../config/models');
 const { dispatchWithFallback } = require('./llm/call');
@@ -20,9 +22,6 @@ const MAX_DAILY_CALLS = 50;
 const MAX_OPTIONS = 5;
 const MIN_CUE_CHARS = 2;
 const MAX_CUE_CHARS = 160;
-
-// Sensitive pests excluded from lock-screen SMS wording.
-const SENSITIVE_LOCKSCREEN_PEST_RE = /\b(?:cock)?roach(?:es)?|palmetto\s*bugs?|bed\s*bugs?|rats?|mice|mouse|rodents?|fleas?\b/i;
 
 // Deterministic bad-cue pre-check: never polish an unhappy visit into a cheerful review ask.
 const NEGATIVE_CUE_RE = /\b(?:mad|angry|upset|furious|livid|yelled|yelling|complaint|complained|unhappy|dissatisfied|cancel(?:led|ed|ing)?|refund|damage[ds]?|broke|broken|stained|dead\s*(?:tree|plant|shrub|grass|lawn)|sick|illness|still\s+seeing|didn'?t\s+work|not\s+working|terrible|horrible|worst)\b/i;
@@ -37,7 +36,7 @@ const SYSTEM_PROMPT = [
   '3. Vary all 5 options in phrasing and angle (warm, casual, job-focused, appreciative, neighborly).',
   '4. NEVER include: greeting ("Hi Pat"), tech or company name, review link, "Google review", "5-star", "positive review", "if you are happy", discounts, prices, product names, "safe", "non-toxic", "EPA", "cleared", "eradicated", "eliminated", guarantees, or drying times.',
   '5. If delay_days > 0, NEVER use the word "today".',
-  '6. Lock-screen privacy: NEVER write "roaches", "cockroaches", "palmetto bugs", "bed bugs", "rats", "mice", "rodents", or "fleas" - soften to "the issue we treated" or "the spots we worked on".',
+  '6. Stay faithful to tech_cue: name the exact pest or work from tech_cue (fixing obvious typos like "cockraoch" to "cockroaches" or "roaches"). NEVER invent a location ("out back", "kitchen") or say "our crew" unless tech_cue mentions them.',
   '7. Bad-cue safety: If tech_cue mentions an angry/upset customer, damage, complaint, cancel, or unresolved bugs, return {"skip_reason": "<short plain reason>", "options": []}.',
 ].join('\n');
 
@@ -78,7 +77,7 @@ function filterVerifiedOptions(rawOptions, opts) {
     if (typeof item !== 'string') continue;
     const clean = PostVisitFollowUp.normalizeComposerText(item);
     const key = clean.toLowerCase();
-    if (!clean || seen.has(key) || SENSITIVE_LOCKSCREEN_PEST_RE.test(clean)) continue;
+    if (!clean || seen.has(key)) continue;
     const check = PostVisitFollowUp.composerCopyViolations(clean, {
       kind: 'review_ask',
       firstName: opts.firstName,
@@ -184,7 +183,6 @@ module.exports = {
   MAX_DAILY_CALLS,
   MAX_OPTIONS,
   SYSTEM_PROMPT,
-  SENSITIVE_LOCKSCREEN_PEST_RE,
   NEGATIVE_CUE_RE,
   formatCustomReviewEmailPreview,
   filterVerifiedOptions,

@@ -148,6 +148,7 @@ module.exports = {
   KNOWN_CALLER_PHONE_COLS,
   customerPhoneLookupKey,
   voiceKnownCallerPhoneClause,
+  knownCallerCustomers,
   findKnownCallerCustomer,
   findOnlyKnownCallerCustomer,
   knownCallerPhoneExists,
