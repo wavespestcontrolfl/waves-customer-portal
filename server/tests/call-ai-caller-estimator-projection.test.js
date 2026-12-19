@@ -261,4 +261,85 @@ describe('PR 2/2 — Estimator context-builder AI-relay isolation & existing-cus
     expect(queriedTables).not.toContain('sms_log');
     expect(queriedTables).not.toContain('estimates');
   });
+
+  test('resolveExtractionEmailLc checks homeowner email before assistant caller.email and buildCallContext fails closed on homeowner email match', async () => {
+    const emailLc = resolveExtractionEmailLc(
+      { caller: { email: 'assistant@example.com' }, secondary_contact: { email: 'homeowner@example.com' } },
+      'enriched',
+      { detected: true, homeowner: { email: 'homeowner@example.com' } },
+    );
+    expect(emailLc).toBe('homeowner@example.com');
+
+    const relayCall = {
+      id: 'call-relay-email-1',
+      twilio_call_sid: 'CA_RELAY_E1',
+      direction: 'inbound',
+      from_phone: '+13195550194',
+      to_phone: '+19412975749',
+      created_at: '2026-12-19T10:00:00Z',
+      transcription: "Staff: Waves Pest Control.\nCaller: Hi, I'm a virtual assistant calling on behalf of Pat Sample. Email is homeowner@example.com.",
+      v2_extraction_status: 'valid',
+      ai_extraction_enriched: {
+        caller: { first_name: 'Muse', email: 'assistant@example.com' },
+        secondary_contact: { first_name: 'Pat', last_name: 'Sample', email: 'homeowner@example.com' },
+        property: {},
+      },
+      metadata: {},
+    };
+    const seenBindings = [];
+    db.mockImplementation((table) => {
+      if (table === 'call_log') return mockKnexBuilder(() => [relayCall]);
+      if (table === 'customers') {
+        const chain = mockKnexBuilder(() => [{ id: 'live-cust-email-1' }]);
+        chain.whereRaw = jest.fn((sql, bindings) => { seenBindings.push({ sql, bindings }); return chain; });
+        return chain;
+      }
+      return mockKnexBuilder(() => []);
+    });
+
+    const ctx = await buildCallContext('call-relay-email-1');
+    expect(ctx.error).toBe('email_matches_existing_customer');
+    expect(seenBindings.some((b) => Array.isArray(b.bindings) && b.bindings.includes('homeowner@example.com'))).toBe(true);
+  });
+
+  test('address conflict check uses exact house-number boundary and does not cap candidates at 20', async () => {
+    const relayCall = {
+      id: 'call-relay-addr-25',
+      twilio_call_sid: 'CA_RELAY_A25',
+      direction: 'inbound',
+      from_phone: '+13195550194',
+      to_phone: '+19412975749',
+      created_at: '2026-12-19T10:00:00Z',
+      transcription: "Staff: Waves Pest Control.\nCaller: Hi, I'm a virtual assistant calling on behalf of Riley Sample for 10 Oak Ln.",
+      v2_extraction_status: 'valid',
+      ai_extraction_enriched: {
+        caller: { first_name: 'Muse' },
+        secondary_contact: { first_name: 'Riley', last_name: 'Sample' },
+        property: { service_address: { street_line_1: '10 Oak Ln' } },
+      },
+      metadata: {},
+    };
+    const twentyFiveCandidates = Array.from({ length: 24 }, (_, i) => ({ id: `other-${i}`, address_line1: `10 Pine Rd ${i}` }));
+    twentyFiveCandidates.push({ id: 'live-cust-25', address_line1: '10 Oak Ln' });
+    let limitCalled = false;
+    let regexPattern = null;
+    db.mockImplementation((table) => {
+      if (table === 'call_log') return mockKnexBuilder(() => [relayCall]);
+      if (table === 'customers') {
+        const chain = mockKnexBuilder(() => twentyFiveCandidates);
+        chain.limit = jest.fn(() => { limitCalled = true; return chain; });
+        chain.whereRaw = jest.fn((sql, bindings) => {
+          if (sql.includes('~')) regexPattern = bindings[0];
+          return chain;
+        });
+        return chain;
+      }
+      return mockKnexBuilder(() => []);
+    });
+
+    const ctx = await buildCallContext('call-relay-addr-25');
+    expect(ctx.error).toBe('email_matches_existing_customer');
+    expect(limitCalled).toBe(false);
+    expect(regexPattern).toBe('^10([^a-z0-9]|$)');
+  });
 });

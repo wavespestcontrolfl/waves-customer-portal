@@ -420,20 +420,35 @@ function extractAddressLookupKey(extraction, v1Raw) {
   return { normStreet, houseNum: match ? match[1] : '', rawZip };
 }
 
+async function hasLiveCustomerWithEmail(rawEmail) {
+  const { whereLiveCustomer } = require('../customer-stages');
+  const emailLc = String(rawEmail || '').trim().toLowerCase();
+  if (!emailLc) return false;
+  const owner = await whereLiveCustomer(db('customers'))
+    .whereRaw(
+      '(LOWER(TRIM(email)) = ? OR LOWER(TRIM(service_contact_email)) = ?'
+      + ' OR LOWER(TRIM(service_contact2_email)) = ? OR LOWER(TRIM(service_contact3_email)) = ?)',
+      [emailLc, emailLc, emailLc, emailLc],
+    )
+    .first('id');
+  return Boolean(owner);
+}
+
 async function hasLiveCustomerWithAddress(extraction, v1Raw) {
   const { whereLiveCustomer } = require('../customer-stages');
   const { normStreet, houseNum, rawZip } = extractAddressLookupKey(extraction, v1Raw);
   if (!houseNum) return false;
+  const exactHousePattern = `^${houseNum.toLowerCase()}([^a-z0-9]|$)`;
   const candidates = await whereLiveCustomer(db('customers'))
-    .whereRaw("LOWER(COALESCE(address_line1, '')) LIKE ?", [`${houseNum.toLowerCase()}%`])
+    .whereRaw("LOWER(LTRIM(COALESCE(address_line1, ''))) ~ ?", [exactHousePattern])
     .modify((q) => { if (rawZip) q.whereRaw("LEFT(regexp_replace(COALESCE(zip,''), '\\D', '', 'g'), 5) = ?", [rawZip]); })
-    .select('id', 'address_line1')
-    .limit(20);
+    .select('id', 'address_line1');
   return candidates.some((c) => normalizeStreetLine(c.address_line1) === normStreet);
 }
 
 async function findActiveCustomerConflictForAiRelay({ aiCallerRelay, extraction, v1Raw }) {
   if (await hasLiveCustomerWithPhone(aiCallerRelay.homeowner?.phone)) return 'phone';
+  if (await hasLiveCustomerWithEmail(aiCallerRelay.homeowner?.email)) return 'email';
   if (await hasLiveCustomerWithAddress(extraction, v1Raw)) return 'address';
   return null;
 }
@@ -498,11 +513,12 @@ async function verifyAiRelayNotExistingCustomer({ call, aiCallerRelay, extractio
 
 function resolveExtractionEmailLc(extraction, extractionSource, aiCallerRelay) {
   const isEnriched = extractionSource === 'enriched';
-  const enrichedEmail = isEnriched ? extraction?.caller?.email : null;
-  const relayEmail = aiCallerRelay?.detected
-    ? (aiCallerRelay.homeowner?.email || (isEnriched ? extraction?.secondary_contact?.email : null))
-    : null;
-  return String(enrichedEmail || relayEmail || '').trim().toLowerCase();
+  const enrichedCallerEmail = isEnriched ? extraction?.caller?.email : null;
+  if (aiCallerRelay?.detected) {
+    const relayEmail = aiCallerRelay.homeowner?.email || (isEnriched ? extraction?.secondary_contact?.email : null);
+    return String(relayEmail || enrichedCallerEmail || '').trim().toLowerCase();
+  }
+  return String(enrichedCallerEmail || '').trim().toLowerCase();
 }
 
 async function buildCallContext(callLogId) {

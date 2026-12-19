@@ -141,8 +141,7 @@ async function readUnclosedSingleVisitProjects(knex, now, resolveProfile) {
 
 const TOLL_FREE_10_SQL = "'^(800|833|844|855|866|877|888)[0-9]{7}$'";
 
-async function readAiCallerAnomalies(knex, now) {
-  const since = new Date(now.getTime() - SENT_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
+async function readTollFreeAnomalies(knex, since) {
   const findings = [];
   const tfCustomers = await knex('customers as cu')
     .whereNull('cu.deleted_at')
@@ -166,6 +165,30 @@ async function readAiCallerAnomalies(knex, now) {
   for (const r of tfEstimates) {
     findings.push({ key: `tf_est:${r.id}`, label: `Open ${r.status} estimate has toll-free phone: ${r.customer_name || 'Unknown'} (${r.customer_phone}, estimate ${r.id})` });
   }
+  return findings;
+}
+
+async function readRelayBotAniEstimates(knex, since) {
+  const rows = await knex('estimates as e')
+    .join('call_log as cl', knex.raw("cl.id::text = COALESCE(e.estimate_data->'estimatorEngine'->>'callLogId', '')"))
+    .whereIn('e.status', ['draft', 'sent', 'viewed'])
+    .whereNull('e.archived_at')
+    .where('e.created_at', '>=', since)
+    .whereRaw("cl.metadata->'ai_caller_relay'->>'detected' = 'true'")
+    .whereRaw("COALESCE(cl.direction, 'inbound') NOT LIKE 'outbound%'")
+    .whereRaw("LENGTH(regexp_replace(COALESCE(cl.from_phone, ''), '\\D', '', 'g')) >= 10")
+    .whereRaw("RIGHT(regexp_replace(COALESCE(e.customer_phone, ''), '\\D', '', 'g'), 10) = RIGHT(regexp_replace(COALESCE(cl.from_phone, ''), '\\D', '', 'g'), 10)")
+    .whereRaw("RIGHT(regexp_replace(COALESCE(e.customer_phone, ''), '\\D', '', 'g'), 10) <> RIGHT(regexp_replace(COALESCE(cl.metadata->'ai_caller_relay'->>'homeowner_phone', ''), '\\D', '', 'g'), 10)")
+    .orderBy('e.created_at', 'desc')
+    .limit(LISTED_MAX)
+    .select('e.id', 'e.customer_name', 'e.customer_phone', 'e.status', 'cl.id as call_id');
+  return rows.map((r) => ({
+    key: `ai_relay_est:${r.id}`,
+    label: `Open ${r.status} estimate carries AI-relay bot ANI: ${r.customer_name || 'Unknown'} (${r.customer_phone}, estimate ${r.id}, call ${r.call_id})`,
+  }));
+}
+
+async function readRelayLinkedCustomers(knex, since) {
   const relayCustomerRows = await knex('call_log as cl')
     .join('customers as cu', 'cu.id', 'cl.customer_id')
     .whereNull('cu.deleted_at')
@@ -185,10 +208,20 @@ async function readAiCallerAnomalies(knex, now) {
     .orderBy('cl.created_at', 'desc')
     .limit(LISTED_MAX)
     .select('cl.id as call_id', 'cu.id as customer_id', 'cu.first_name', 'cu.last_name', 'cu.phone');
-  for (const r of relayCustomerRows) {
-    findings.push({ key: `ai_relay_cust:${r.call_id}`, label: `AI-relay/third-party call linked customer: ${fullName(r)} (${r.phone}, call ${r.call_id})` });
-  }
-  return findings.slice(0, LISTED_MAX);
+  return relayCustomerRows.map((r) => ({
+    key: `ai_relay_cust:${r.call_id}`,
+    label: `AI-relay/third-party call linked customer: ${fullName(r)} (${r.phone}, call ${r.call_id})`,
+  }));
+}
+
+async function readAiCallerAnomalies(knex, now) {
+  const since = new Date(now.getTime() - SENT_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
+  const [tollFree, relayEstimates, relayCustomers] = await Promise.all([
+    readTollFreeAnomalies(knex, since),
+    readRelayBotAniEstimates(knex, since),
+    readRelayLinkedCustomers(knex, since),
+  ]);
+  return [...tollFree, ...relayEstimates, ...relayCustomers].slice(0, LISTED_MAX);
 }
 
 function prepayLine(row) {
