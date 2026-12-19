@@ -65,8 +65,8 @@ function assertCallInitiated(res, fallback) {
   if (res?.success === false) throw new Error(res.error || fallback);
 }
 
-function CallLogCustomerDrawer({ customerId, onClose }) {
-  if (!customerId) return null;
+function CallLogCustomerDrawer({ active = true, customerId, onClose }) {
+  if (!active || !customerId) return null;
   return (
     <Suspense fallback={null}>
       <Customer360ProfileV2 customerId={customerId} onClose={onClose} />
@@ -566,7 +566,7 @@ export function SandyTransferCard({ handoff }) {
   );
 }
 
-export default function CallLogTabV2() {
+export default function CallLogTabV2({ active }) {
   const navigate = useNavigate();
   const openMessages = useCustomerSms();
   const [calls, setCalls] = useState([]);
@@ -1947,7 +1947,7 @@ export default function CallLogTabV2() {
           )}
         </CardBody>{" "}
       </Card>{" "}
-      <CallLogCustomerDrawer customerId={selected360Id} onClose={() => setSelected360Id(null)} />
+      <CallLogCustomerDrawer active={active} customerId={selected360Id} onClose={() => setSelected360Id(null)} />
     </div>
   );
 }

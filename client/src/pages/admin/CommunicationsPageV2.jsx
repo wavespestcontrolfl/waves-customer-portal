@@ -403,7 +403,7 @@ function useVisitedTabs(initialTab, activeTab) {
 
 function CallsPanelMount({ isAdmin, visited, active }) {
   if (!isAdmin || !visited) return null;
-  return <div hidden={!active}><CallLogTabV2 /></div>;
+  return <div hidden={!active}><CallLogTabV2 active={active} /></div>;
 }
 const TABS = [
   // Only show primary tabs allowed by the verified role.
