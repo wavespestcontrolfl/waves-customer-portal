@@ -15,18 +15,11 @@ function LabelRow({ product }) {
   const labelLink = productLabelLink({ labelUrl: product.labelUrl, epaRegNumber: epa });
   return (
     <div className="rounded-[4px] bg-[#F4F4F5] p-3 space-y-1">
-      <div className="text-[16px] font-bold text-[#111827]">
-        {product.name}
-        {product.generic && <span className="font-normal text-[#52525B]">{formatGenericTag(product.generic)}</span>}
-      </div>
+      <div className="text-[16px] font-bold text-[#111827]">{product.name}{product.generic && <span className="font-normal text-[#52525B]">{formatGenericTag(product.generic)}</span>}</div>
       {EPA_REG_PATTERN.test(epa) && <div className="text-[14px] text-[#52525B] tabular-nums">EPA Reg. No. {epa}</div>}
       <div className="flex flex-wrap gap-4">
-        {labelLink
-          ? <a href={labelLink.href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[48px] items-center text-[14px] font-bold text-[#065A8C] underline">{labelLink.text}</a>
-          : <span className="inline-flex min-h-[48px] items-center text-[14px] text-[#52525B]">Label not on file</span>}
-        {product.sdsUrl
-          ? <a href={product.sdsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[48px] items-center text-[14px] font-bold text-[#065A8C] underline">SDS</a>
-          : <span className="inline-flex min-h-[48px] items-center text-[14px] text-[#52525B]">SDS not on file</span>}
+        {labelLink ? <a href={labelLink.href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[48px] items-center text-[14px] font-bold text-[#065A8C] underline">{labelLink.text}</a> : <span className="inline-flex min-h-[48px] items-center text-[14px] text-[#52525B]">Label not on file</span>}
+        {product.sdsUrl ? <a href={product.sdsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[48px] items-center text-[14px] font-bold text-[#065A8C] underline">SDS</a> : <span className="inline-flex min-h-[48px] items-center text-[14px] text-[#52525B]">SDS not on file</span>}
       </div>
     </div>
   );
@@ -39,12 +32,7 @@ function SopNotesSection({ mainGoal, visitNotes, programNotes }) {
     <section aria-label="Notes" className="space-y-2">
       <h3 className="m-0 text-[16px] font-bold text-[#111827]">Notes</h3>
       {mainGoal && <p className="m-0"><strong className="font-bold">Goal:</strong> {mainGoal}</p>}
-      {tellCustomer && (
-        <div className="rounded-[4px] bg-[#F4F4F5] p-3">
-          <div className="text-[14px] font-bold text-[#111827]">Tell the customer</div>
-          <p className="m-0 mt-1">{tellCustomer}</p>
-        </div>
-      )}
+      {tellCustomer && <div className="rounded-[4px] bg-[#F4F4F5] p-3"><div className="text-[14px] font-bold text-[#111827]">Tell the customer</div><p className="m-0 mt-1">{tellCustomer}</p></div>}
       {general && <p className="m-0 text-[#52525B]">{general}</p>}
       {programNotes.length > 0 && <ul className="m-0 list-disc pl-5 space-y-1 text-[#52525B]">{programNotes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
     </section>

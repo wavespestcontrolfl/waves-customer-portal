@@ -180,6 +180,14 @@ const LAWN_MIX_PLAN = {
       },
       tankAmounts: { fullTank: { amount: 22, unit: "fl oz" } },
     },
+    {
+      selected: false,
+      conditional: true,
+      raw: "Optional Spot Herbicide ($6.50)",
+      scope: "spot",
+      product: { id: "prod-cond-1", name: "Synthetic Spot Herbicide" },
+      tankAmounts: { fullTank: { amount: 4, unit: "fl oz" } },
+    },
   ],
 };
 
@@ -377,6 +385,17 @@ describe("ProtocolGlancePanel", () => {
     expect(screen.getByLabelText("Treatment area")).toBeInTheDocument();
     expect((await screen.findAllByText("Synthetic Turf Product")).length).toBeGreaterThan(0);
 
+    // Conditional lawn treatment selector is price-free and sends selectedConditionalProductIds to lawn-mix.
+    const condBox = await screen.findByRole("checkbox", { name: "Select Synthetic Spot Herbicide" });
+    expect(document.body.textContent).not.toMatch(/\$\s*\d/);
+    fireEvent.click(condBox);
+    await vi.waitFor(() => {
+      expect(fetch).toHaveBeenCalledWith(
+        expect.stringContaining("selectedConditionalProductIds=prod-cond-1"),
+        expect.any(Object),
+      );
+    });
+
     fireEvent.click(screen.getByRole("button", { name: "Tree & Shrub" }));
     fireEvent.click(await screen.findByRole("button", { name: "Apr" }));
     expect(await screen.findByTestId("tree-shrub-field-guide")).toBeInTheDocument();
@@ -399,5 +418,32 @@ describe("ProtocolGlancePanel", () => {
     );
     expect(await screen.findByRole("heading", { name: "German roach cleanout" })).toBeInTheDocument();
     expect(screen.getByTestId("glance-mix-amount")).toHaveTextContent("10 to 30 g");
+  });
+
+  it("clears loading state when switching back to a cached service while another fetch is still in flight", async () => {
+    let resolveCockroach;
+    const baseFetch = stubProtocolFetch("technician");
+    vi.stubGlobal("fetch", vi.fn((url, opts) => {
+      if (String(url).includes("program=cockroach")) {
+        return new Promise((resolve) => { resolveCockroach = resolve; });
+      }
+      return baseFetch(url, opts);
+    }));
+
+    render(<ProtocolGlancePanel />);
+    expect(await screen.findByRole("heading", { name: "General pest visit" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cockroach" }));
+    expect(await screen.findByText("Loading")).toBeInTheDocument();
+
+    // Switch back to already-cached Pest before Cockroach resolves.
+    fireEvent.click(screen.getByRole("button", { name: "Pest" }));
+    expect(await screen.findByRole("heading", { name: "General pest visit" })).toBeInTheDocument();
+    expect(screen.queryByText("Loading")).not.toBeInTheDocument();
+
+    // Late Cockroach response must not overwrite Pest.
+    resolveCockroach({ ok: true, json: async () => ({ program: COCKROACH_PROGRAM, viewerRole: "technician" }) });
+    await new Promise((r) => setTimeout(r, 15));
+    expect(screen.getByRole("heading", { name: "General pest visit" })).toBeInTheDocument();
   });
 });

@@ -102,13 +102,36 @@ function MixProductCard({ row, activeSprayer, selectedGallons, onSwitchSprayer }
   );
 }
 
+function LawnConditionalPicker({ items, selectedIds, onToggle }) {
+  const seen = new Set();
+  const options = (items || []).filter((i) => { const id = i?.conditional && i?.product?.id ? String(i.product.id) : ""; return id && !seen.has(id) && seen.add(id); });
+  if (!options.length) return null;
+  return (
+    <div className="rounded-[4px] bg-white p-3 space-y-2" role="group" aria-label="Optional lawn treatments">
+      <div className="text-[14px] font-bold text-[#111827]">Optional and spot treatments</div>
+      {options.map((item) => {
+        const id = String(item.product.id);
+        return (
+          <label key={id} className="flex min-h-[48px] items-start gap-3 py-1 cursor-pointer text-[14px] text-[#111827]">
+            <input type="checkbox" checked={selectedIds.includes(id) || Boolean(item.selected)} onChange={() => onToggle(id)} aria-label={`Select ${item.product.name}`} className="mt-1 h-5 w-5 shrink-0 accent-[#111827]" />
+            <span><strong className="font-bold">{item.product.name}</strong>{item.raw && <span className="block text-[#52525B]">{stripPriceTokens(item.raw)}</span>}</span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
 function LawnSection({ selectedKey, selectedMonth, safetyRules, onPlanChange }) {
   const [equipmentOptions, setEquipmentOptions] = useState([]);
   const [equipmentSystemId, setEquipmentSystemId] = useState("");
   const [lawnSqft, setLawnSqft] = useState(10000);
+  const [selectedConditionalIds, setSelectedConditionalIds] = useState([]);
   const [mixPlan, setMixPlan] = useState(null);
   const [mixLoading, setMixLoading] = useState(false);
   const [mixError, setMixError] = useState("");
+
+  useEffect(() => { setSelectedConditionalIds([]); }, [selectedKey, selectedMonth]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -122,6 +145,7 @@ function LawnSection({ selectedKey, selectedMonth, safetyRules, onPlanChange }) 
     const controller = new AbortController();
     const params = new URLSearchParams({ track: selectedKey, month: String(selectedMonth), lawnSqft: String(lawnSqft || 0) });
     if (equipmentSystemId) params.set("equipmentSystemId", equipmentSystemId);
+    if (selectedConditionalIds.length) params.set("selectedConditionalProductIds", selectedConditionalIds.join(","));
     setMixLoading(true);
     setMixError("");
     protocolFetch(`/admin/protocols/lawn-mix?${params.toString()}`, controller.signal)
@@ -129,31 +153,22 @@ function LawnSection({ selectedKey, selectedMonth, safetyRules, onPlanChange }) 
       .catch((err) => { if (!controller.signal.aborted) { setMixPlan(null); onPlanChange(null); setMixError(err?.message || "Could not load lawn mix plan."); } })
       .finally(() => { if (!controller.signal.aborted) setMixLoading(false); });
     return () => controller.abort();
-  }, [selectedKey, selectedMonth, equipmentSystemId, lawnSqft, onPlanChange]);
+  }, [selectedKey, selectedMonth, equipmentSystemId, lawnSqft, selectedConditionalIds, onPlanChange]);
 
-  const coverage = tankCoverageLines(mixPlan?.equipment);
-  const fallback = mixPlan?.equipment?.tankCoverageSqft ? `${Number(mixPlan.equipment.tankCoverageSqft).toLocaleString("en-US")} sq ft` : "Pick equipment";
+  const toggleConditional = (id) => setSelectedConditionalIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const displayPlan = useMemo(() => (mixPlan ? { ...mixPlan, items: (mixPlan.items || []).map((i) => ({ ...i, raw: stripPriceTokens(i.raw) })) } : null), [mixPlan]);
+  const coverage = tankCoverageLines(displayPlan?.equipment);
+  const fallback = displayPlan?.equipment?.tankCoverageSqft ? `${Number(displayPlan.equipment.tankCoverageSqft).toLocaleString("en-US")} sq ft` : "Pick equipment";
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 rounded-[4px] bg-white p-3">
-        <label className="block space-y-1">
-          <span className="block text-[14px] font-bold">Equipment</span>
-          <select aria-label="Equipment" value={equipmentSystemId} onChange={(e) => setEquipmentSystemId(e.target.value)} className="min-h-[48px] w-full rounded-[4px] border border-solid border-[#D4D4D8] bg-white px-3 text-[16px] text-[#111827]">
-            <option value="">Auto-select sprayer</option>
-            {equipmentOptions.map((r) => <option key={r.id} value={r.equipment_system_id}>{r.system_name} ({r.carrier_gal_per_1000} gal/1K)</option>)}
-          </select>
-        </label>
-        <label className="block space-y-1">
-          <span className="block text-[14px] font-bold">Treatment area (sq ft)</span>
-          <input type="number" min="0" step="500" aria-label="Treatment area" value={lawnSqft} onChange={(e) => setLawnSqft(e.target.value)} className="min-h-[48px] w-full rounded-[4px] border border-solid border-[#D4D4D8] bg-white px-3 text-[16px] text-[#111827] tabular-nums" />
-        </label>
-        <div className="rounded-[4px] bg-[#F4F4F5] p-3">
-          <div className="text-[14px] font-bold text-[#52525B]">Tank coverage</div>
-          <div className="mt-1 text-[14px] tabular-nums">{coverage.length ? coverage.map((l) => <div key={l}>{l}</div>) : fallback}</div>
-        </div>
+        <label className="block space-y-1"><span className="block text-[14px] font-bold">Equipment</span><select aria-label="Equipment" value={equipmentSystemId} onChange={(e) => setEquipmentSystemId(e.target.value)} className="min-h-[48px] w-full rounded-[4px] border border-solid border-[#D4D4D8] bg-white px-3 text-[16px] text-[#111827]"><option value="">Auto-select sprayer</option>{equipmentOptions.map((r) => <option key={r.id} value={r.equipment_system_id}>{r.system_name} ({r.carrier_gal_per_1000} gal/1K)</option>)}</select></label>
+        <label className="block space-y-1"><span className="block text-[14px] font-bold">Treatment area (sq ft)</span><input type="number" min="0" step="500" aria-label="Treatment area" value={lawnSqft} onChange={(e) => setLawnSqft(e.target.value)} className="min-h-[48px] w-full rounded-[4px] border border-solid border-[#D4D4D8] bg-white px-3 text-[16px] text-[#111827] tabular-nums" /></label>
+        <div className="rounded-[4px] bg-[#F4F4F5] p-3"><div className="text-[14px] font-bold text-[#52525B]">Tank coverage</div><div className="mt-1 text-[14px] tabular-nums">{coverage.length ? coverage.map((l) => <div key={l}>{l}</div>) : fallback}</div></div>
       </div>
       {mixError && <div role="alert" className="rounded-[4px] bg-[#FBEDEC] p-3 font-bold text-[#C8312F]">{mixError}</div>}
-      {mixLoading ? <div className="rounded-[4px] bg-white p-4 text-[#52525B]">Loading</div> : (mixPlan && <ProtocolTankSheet plan={mixPlan} safetyRules={safetyRules} />)}
+      {displayPlan && <LawnConditionalPicker items={displayPlan.items} selectedIds={selectedConditionalIds} onToggle={toggleConditional} />}
+      {mixLoading ? <div className="rounded-[4px] bg-white p-4 text-[#52525B]">Loading</div> : (displayPlan && <ProtocolTankSheet plan={displayPlan} safetyRules={safetyRules} />)}
     </div>
   );
 }
@@ -317,7 +332,7 @@ function useProtocolCatalog({ initialProgram, initialVisit, initialMonth, query 
       if (pick.visitIdx != null) setSelectedVisitIdx(pick.visitIdx);
     };
     const cached = cacheRef.current.get(key);
-    if (cached) { apply(cached); return; }
+    if (cached) { setLoadingProgram(false); apply(cached); return; }
     setLoadingProgram(true);
     try {
       const payload = await protocolFetch(`/admin/protocols/programs?${lawn ? "track" : "program"}=${encodeURIComponent(key)}`);
