@@ -28,8 +28,9 @@ const SAMPLE_PAYLOAD = {
       kind: "Plant nutrition",
       summary: "lb per palm",
       rates: [["Planting beds: 1–1½ lb / 100 sq ft", "Bag label"]],
-      mixRates: [{ dose: "Beds: 1 to 1¼ lb per 100 sq ft (county cap)", limit: "Never more than 1¼ lb per 100 sq ft." }],
+      mixRates: [{ dose: "Beds: 1 to 1¼ lb per 100 sq ft (county cap)", note: "At least 10 gal water per 1,000 sq ft", limit: "Never more than 1¼ lb per 100 sq ft." }],
       targets: "Palms and ornamentals",
+      apply: "Soil drench with minimum 1 qt water per ft height",
       limits: "Keep out of water",
     }],
   },
@@ -53,7 +54,7 @@ const SAMPLE_PAYLOAD = {
     },
   ],
   mixSafetyRules: [
-    { id: 10, verdict: "caution", productA: "Celsius WG", productB: "Atticus Sertay", reason: "No Sertay in Feb or Jun-Sep" },
+    { id: 10, verdict: "caution", jarTestRequired: true, productA: "Celsius WG", productB: "Atticus Sertay", reason: "No Sertay in Feb or Jun-Sep" },
   ],
   warnings: {
     permanentQuarantines: [{ name: "AzProp Select", epa: "89442-41", reason: "QUARANTINED" }],
@@ -79,6 +80,9 @@ describe("TruckCardsSection", () => {
     expect(screen.getAllByText(/2\.4 fl oz/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/6 fl oz/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/50,000 sq ft/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Soil drench with minimum 1 qt water/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/At least 10 gal water/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/JAR TEST FIRST/i).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByLabelText(/In stock only/i));
     expect(screen.queryByText(/Zero Stock Granular/i)).toBeNull();

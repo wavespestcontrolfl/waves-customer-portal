@@ -164,6 +164,7 @@ function TreeShrubSheet({ treeShrub, asOfDate }) {
                       {p.mixRates.map((m, idx) => (
                         <div key={`mr-${idx}`}>
                           <strong>Waves operational:</strong> {m.dose}
+                          {m.note && <span className="text-zinc-600"> · {m.note}</span>}
                           {m.limit && <span className="text-amber-800"> · {m.limit}</span>}
                         </div>
                       ))}
@@ -175,7 +176,7 @@ function TreeShrubSheet({ treeShrub, asOfDate }) {
                     </div>
                   )}
                 </td>
-                <td className="text-11 text-zinc-600">{[p.targets, p.limits].filter(Boolean).join(" · ")}</td>
+                <td className="text-11 text-zinc-600">{[p.targets, p.apply, p.limits].filter(Boolean).join(" · ")}</td>
               </tr>
             ))}
           </tbody>
@@ -257,6 +258,7 @@ function InventoryMixSheet({ rows, mixRules, asOfDate }) {
             {mixRules.map((rule) => (
               <div key={rule.id} className="rounded-sm border border-zinc-200 px-2 py-1">
                 <Badge tone={rule.verdict === "never" ? "alert" : "warn"}>{rule.verdict.toUpperCase()}</Badge>{" "}
+                {rule.jarTestRequired && <><Badge tone="warn">JAR TEST FIRST</Badge>{" "}</>}
                 <strong>{rule.productA}</strong> + <strong>{rule.productB}</strong> — {rule.reason}
               </div>
             ))}
