@@ -1,0 +1,107 @@
+# Isolated Waves Vision iPhone companion for Meta AI Glasses (Oakley Meta HSTN &
+# Meta Ray-Ban Display). Kept strictly separate from ios/WavesPay (Stripe Tap to Pay).
+name: WavesVision
+
+options:
+  bundleIdPrefix: com.wavespestcontrol
+  deploymentTarget:
+    iOS: "17.2"
+  developmentLanguage: en
+  groupSortPosition: top
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    DEVELOPMENT_TEAM: BMNXJ4Q89M
+    SWIFT_VERSION: "6.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.2"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    CLANG_ENABLE_MODULES: YES
+
+packages:
+  MetaWearablesDAT:
+    url: https://github.com/meta/meta-wearables-dat-ios
+    from: "1.2.0"
+
+targets:
+  WavesVision:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.2"
+    sources:
+      - path: Sources
+    entitlements:
+      path: Resources/WavesVision.entitlements
+    info:
+      path: Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Waves Vision
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: com.wavespestcontrol.wavesvision
+            CFBundleURLSchemes:
+              - wavesvision
+        MWDAT:
+          Analytics:
+            OptOut: true
+          AppLinkURLScheme: "wavesvision://"
+          ClientToken: "$(WAVES_META_CLIENT_TOKEN)"
+          MetaAppID: "$(WAVES_META_APP_ID)"
+          TeamID: "$(DEVELOPMENT_TEAM)"
+        UIBackgroundModes:
+          - processing
+          - audio
+          - bluetooth-central
+          - bluetooth-peripheral
+        NSBluetoothAlwaysUsageDescription: "Waves Vision links to your Meta glasses over Bluetooth for hands-free field tools."
+        NSBluetoothPeripheralUsageDescription: "Waves Vision links to your Meta glasses over Bluetooth for hands-free field tools."
+        NSLocalNetworkUsageDescription: "Waves Vision links to your Meta glasses over Wi-Fi for photo and silent recap video transfers."
+        NSBonjourServices:
+          - _bonjour._tcp
+        NSAccessorySetupKitSupports:
+          - WiFi
+        WiFiAwareServices:
+          _meta-datax._tcp:
+            Subscribable: {}
+        NSCameraUsageDescription: "Waves Vision captures exterior service photos and silent recap clips."
+        NSMicrophoneUsageDescription: "Waves Vision records solo walk-back voice closeout notes and Intelligence Bar queries."
+        NSLocationWhenInUseUsageDescription: "Waves Vision detects arrivals, locks visual cards while driving, and launches next-stop GPS."
+        NSFaceIDUsageDescription: "Waves Vision verifies Face ID before unlocking owner-level Intelligence Bar access."
+        WAVESVISION_API_BASE: "https://portal.wavespestcontrol.com/api"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wavespestcontrol.wavesvision
+        PRODUCT_NAME: WavesVision
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        WAVES_META_APP_ID: "0"
+        WAVES_META_CLIENT_TOKEN: "0"
+    dependencies:
+      - package: MetaWearablesDAT
+        product: MWDATCore
+      - package: MetaWearablesDAT
+        product: MWDATCamera
+      - package: MetaWearablesDAT
+        product: MWDATDisplay
+      - package: MetaWearablesDAT
+        product: MWDATMockDevice
+
+  WavesVisionTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.2"
+    sources:
+      - path: tests
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: WavesVision
