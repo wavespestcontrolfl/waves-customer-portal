@@ -201,7 +201,7 @@ describe('TechInstantAnswers read-aloud', () => {
     expect(screen.getByRole('button', { name: 'Read aloud' })).toBeInTheDocument();
   });
 
-  it('routes Read aloud through native glasses bridge and responds to Siri voiceCommand events', async () => {
+  it('routes Read aloud through native glasses bridge and resets speaking on speechFinished', async () => {
     const posted = [];
     window.webkit = {
       messageHandlers: {
@@ -209,13 +209,9 @@ describe('TechInstantAnswers read-aloud', () => {
           postMessage: (msg) => {
             posted.push(msg);
             setTimeout(() => {
-              if (msg.type === 'glassesConsumeVoiceCommand') {
+              if (msg.type === 'glassesSpeak') {
                 window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
-                  detail: { requestId: msg.requestId, status: 'ok' },
-                }));
-              } else if (msg.type === 'glassesSpeak') {
-                window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
-                  detail: { requestId: msg.requestId, status: 'failed', message: 'Glasses audio is silenced while driving.' },
+                  detail: { requestId: msg.requestId, status: 'ok', action: 'glassesSpeak' },
                 }));
               }
             }, 0);
@@ -225,9 +221,6 @@ describe('TechInstantAnswers read-aloud', () => {
     };
     const tf = vi.fn(async (path) => {
       if (path === '/tech/answers') return { kinds: KINDS };
-      if (path === '/tech/answers/departure_check') {
-        return { kind: 'departure_check', title: 'Departure check', lines: ['1 open service left'] };
-      }
       return NEXT_STOP_CARD;
     });
     const voiceEvents = [];
@@ -239,15 +232,16 @@ describe('TechInstantAnswers read-aloud', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Close stop' }));
       expect(voiceEvents).toEqual([{ command: 'close_stop', source: 'chip' }]);
 
-      act(() => {
-        window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
-          detail: { event: 'voiceCommand', command: 'what_remains', source: 'siriIntent' },
-        }));
-      });
-      await screen.findByText('1 open service left');
+      fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
+      await screen.findByText('Customer: Pat Sample');
       fireEvent.click(screen.getByRole('button', { name: 'Read aloud' }));
-      await screen.findByText('Glasses audio is silenced while driving.');
+      expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
       expect(posted.some((m) => m.type === 'glassesSpeak' && m.privateOnly === true)).toBe(true);
+
+      act(() => {
+        window.dispatchEvent(new CustomEvent('wavesadmin:glasses', { detail: { event: 'speechFinished' } }));
+      });
+      expect(screen.getByRole('button', { name: 'Read aloud' })).toBeInTheDocument();
     } finally {
       window.removeEventListener('waves:voice-command', onVoice);
       delete window.webkit;

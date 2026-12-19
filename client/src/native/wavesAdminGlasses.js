@@ -84,8 +84,24 @@ export async function isGlassesMicAvailable() {
  */
 export async function startNativeGlassesRecorder({ onComplete, onError }) {
   if (!(await isGlassesMicAvailable())) return null;
+  let timedOutOrFailed = false;
+  // Clean up any late-arriving native recording that started after our timeout.
+  const lateCancelUnsub = subscribeGlassesEvents((ev) => {
+    if (!timedOutOrFailed) return;
+    if (ev?.event === 'deviceState' && ev.recordingVoice) {
+      stopGlassesVoice().catch(() => {});
+    } else if (ev?.event === 'voiceFinished') {
+      lateCancelUnsub();
+    }
+  });
   const started = await startGlassesVoice();
-  if (started?.status !== 'ok') return null;
+  if (started?.status !== 'ok') {
+    timedOutOrFailed = true;
+    stopGlassesVoice().catch(() => {});
+    setTimeout(() => lateCancelUnsub(), 15000);
+    return null;
+  }
+  lateCancelUnsub();
 
   let settled = false;
   let state = 'recording';

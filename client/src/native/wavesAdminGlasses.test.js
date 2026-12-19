@@ -141,4 +141,28 @@ describe('wavesAdminGlasses native bridge', () => {
     expect(rec.state).toBe('inactive');
     expect(errMsg).toContain('Audio route changed');
   });
+
+  test('cancels failed/timed-out native voice startup before returning null for browser fallback', async () => {
+    window.webkit.messageHandlers.wavesAdmin.postMessage = (msg) => {
+      posted.push(msg);
+      setTimeout(() => {
+        if (msg.type === 'glassesStatus') {
+          window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
+            detail: { requestId: msg.requestId, status: 'ok', connected: true, glassesMicReady: true },
+          }));
+        } else if (msg.type === 'glassesStartVoice') {
+          window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
+            detail: { requestId: msg.requestId, status: 'failed', message: 'Timed out' },
+          }));
+        } else if (msg.type === 'glassesStopVoice') {
+          window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
+            detail: { requestId: msg.requestId, status: 'ok' },
+          }));
+        }
+      }, 0);
+    };
+    const rec = await startNativeGlassesRecorder({ onComplete: () => {}, onError: () => {} });
+    expect(rec).toBeNull();
+    expect(posted.some((m) => m.type === 'glassesStopVoice')).toBe(true);
+  });
 });

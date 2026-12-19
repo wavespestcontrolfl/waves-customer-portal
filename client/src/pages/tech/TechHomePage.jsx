@@ -55,6 +55,7 @@ import CalendarRemindersStrip, { EditReminderModal } from '../../components/sche
 import { computeTechInlineReminders } from '../../components/schedule/inlineReminders';
 import TechFieldVisit from './TechFieldVisit';
 import TechIntelligenceBar from '../../components/tech/TechIntelligenceBar';
+import { WAVES_VOICE_EVENT } from '../../components/tech/wavesVoiceCommands';
 import TechNoticeFeed from '../../components/tech/TechNoticeFeed';
 import { useTechBasePath } from '../../components/tech/techBasePath';
 import CreateProjectModal, { wdoFeeSeedFromVisit } from '../../components/tech/CreateProjectModal';
@@ -1231,6 +1232,14 @@ export default function TechHomePage({ section = 'today' }) {
     }
     setShowProjectPicker(true);
   }, [projectServices, openServiceReport, rescanIfUnread]);
+
+  useEffect(() => {
+    const onVoice = (ev) => {
+      if (ev?.detail?.command === 'close_stop') handleProjectQuickAction();
+    };
+    window.addEventListener(WAVES_VOICE_EVENT, onVoice);
+    return () => window.removeEventListener(WAVES_VOICE_EVENT, onVoice);
+  }, [handleProjectQuickAction]);
 
   const openFieldVisit = (stop) => {
     if (navigationBusy) return;

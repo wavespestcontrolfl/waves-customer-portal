@@ -10,8 +10,9 @@ import {
   isGlassesBridgeAvailable,
   speakOnGlasses,
   stopGlassesSpeech,
+  subscribeGlassesEvents,
 } from '../../native/wavesAdminGlasses';
-import { dispatchVoiceCommand, normalizeVoiceCommand, useGlassesVoiceCommands, WAVES_VOICE_COMMANDS } from './wavesVoiceCommands';
+import { dispatchVoiceCommand, normalizeVoiceCommand, WAVES_VOICE_COMMANDS } from './wavesVoiceCommands';
 
 const D = { bg: '#fafaf9', border: '#d6d3d1', teal: '#1c1917', text: '#1c1917', muted: '#57534e', white: '#ffffff' };
 const FONT = "'Roboto', system-ui, sans-serif";
@@ -108,19 +109,37 @@ function InstantAnswerChips({ kinds, busy, onOpen, onVoiceCommand }) {
   );
 }
 
-function speakNativeAnswer({ text, token, speechTokenRef, speakingRef, setSpeaking, setCard }) {
+function estimateSpeechMs(text) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean).length;
+  return Math.min(30000, Math.max(2500, words * 450 + 800));
+}
+
+function speakNativeAnswer({ text, token, speechTokenRef, speakingRef, nativeCleanupRef, setSpeaking, setCard }) {
+  nativeCleanupRef.current?.();
   speakingRef.current = true;
   setSpeaking(true);
+  const done = () => {
+    nativeCleanupRef.current?.();
+    if (speechTokenRef.current !== token) return;
+    speakingRef.current = false;
+    setSpeaking(false);
+  };
+  const timer = setTimeout(done, estimateSpeechMs(text));
+  const unsub = subscribeGlassesEvents((ev) => {
+    if (ev?.event === 'speechFinished') done();
+  });
+  nativeCleanupRef.current = () => {
+    clearTimeout(timer);
+    unsub();
+    nativeCleanupRef.current = null;
+  };
   speakOnGlasses(text, { privateOnly: true })
     .then((res) => {
       if (speechTokenRef.current !== token || res?.status === 'ok') return;
-      speakingRef.current = false;
-      setSpeaking(false);
+      done();
       if (res?.message) setCard((prev) => (prev ? { ...prev, lines: [...prev.lines, res.message] } : prev));
     })
-    .catch(() => {
-      if (speechTokenRef.current === token) { speakingRef.current = false; setSpeaking(false); }
-    });
+    .catch(done);
 }
 
 // techFetch is the bar's own fetch helper (bearer token, throws on non-2xx).
@@ -131,10 +150,12 @@ export default function TechInstantAnswers({ techFetch, expanded, response, load
   const [speaking, setSpeaking] = useState(false);
   const speakingRef = useRef(false);
   const speechTokenRef = useRef(0);
+  const nativeCleanupRef = useRef(null);
   const openReqRef = useRef(0);
 
   const cancelOwnedSpeech = useCallback(() => {
     speechTokenRef.current += 1;
+    nativeCleanupRef.current?.();
     if (!speakingRef.current) return;
     speakingRef.current = false;
     if (isGlassesBridgeAvailable()) stopGlassesSpeech().catch(() => {});
@@ -186,8 +207,6 @@ export default function TechInstantAnswers({ techFetch, expanded, response, load
     else dispatchVoiceCommand(cmd, source);
   }, [open]);
 
-  useGlassesVoiceCommands(runVoiceCommand);
-
   const closeCard = () => {
     openReqRef.current += 1;
     stopSpeaking();
@@ -209,7 +228,7 @@ export default function TechInstantAnswers({ techFetch, expanded, response, load
     const token = speechTokenRef.current + 1;
     speechTokenRef.current = token;
     if (isGlassesBridgeAvailable()) {
-      speakNativeAnswer({ text, token, speechTokenRef, speakingRef, setSpeaking, setCard });
+      speakNativeAnswer({ text, token, speechTokenRef, speakingRef, nativeCleanupRef, setSpeaking, setCard });
       return;
     }
     if (!browserSpeechSupported()) return;
