@@ -222,7 +222,15 @@ import AREA_SCOPES from "../../../../shared/treatment-area-scopes.json";
 import legacyCompletionAreas from "../../../../shared/legacy-completion-areas.json";
 import completionMarkerGrammar from "../../../../shared/completion-marker-grammar.json";
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
-import { AskedTimeBoxLegacy, ToldBadgeLegacy } from "../../components/schedule/DayOnlyPromiseLegacy";
+import { ToldBadgeLegacy } from "../../components/schedule/DayOnlyPromiseLegacy";
+import {
+  EditMoveNotificationSection,
+  moveTimePromiseBlocked,
+  editMoneyPreviewBlocked,
+  editTakePaymentBlocked,
+  buildRescheduleTimePromiseProps,
+  submitRescheduleBlocked,
+} from "../../components/schedule/TimePromiseChoice";
 import { usePropertyReminderAnswer } from "../../components/schedule/useHydratedOfficeService";
 import { askedTimeMoveFields } from "../../components/schedule/dayOnlyPromise";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
@@ -2122,6 +2130,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   // arrival time — admin chooses per save; default matches the drag-and-drop
   // reschedule modal (no text).
   const [notificationType, setNotificationType] = useState("none");
+  const [timePromisePicked, setTimePromisePicked] = useState(false);
   // "Customer asked for this time" for a save that moves the visit, pre-filled from the stored choice (true = checked).
   const [customerAskedTime, setCustomerAskedTime] = useState(service.customerAskedTime === true);
   // Collective series moves (GATE_ADMIN_COLLECTIVE_MOVE, owner ruling
@@ -4313,17 +4322,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     || !!service.lineDiscountType
     || (service.prepaidAmount != null && Number(service.prepaidAmount) > 0)
     || createInvoice !== createInvoiceSeedRef.current;
-  const moneyPreviewBlocksSave =
-    moneyPreviewLoading || (!moneyPreviewFresh && !(previewErroredForLatest && !saveTouchesMoney));
-  // GitHub Codex round 24 P1 (#4657, :3794): the failed-preview bypass
-  // above is justified by "this save cannot change money" — but
-  // saveTouchesMoney cannot see the per-click `takePayment` argument, and
-  // "Save & take payment" posts createInvoice true and moves into billing.
-  // That action always needs the server's confirmed figure (and a witness
-  // to send), whatever the form's money inputs did, so it never takes the
-  // bypass: a preview 5xx / network failure disables it until a fresh
-  // preview resolves, while the plain Save keeps the r14 exception.
-  const takePaymentBlocksSave = moneyPreviewLoading || !moneyPreviewFresh;
+  const timePromiseBlocksSave = moveTimePromiseBlocked({ service, moveNotifyOffered, picked: timePromisePicked });
+  const moneyPreviewBlocksSave = editMoneyPreviewBlocked({ timePromiseBlocksSave, moneyPreviewLoading, moneyPreviewFresh, previewErroredForLatest, saveTouchesMoney });
+  const takePaymentBlocksSave = editTakePaymentBlocked({ timePromiseBlocksSave, moneyPreviewLoading, moneyPreviewFresh });
   // null (not 0, not a stale figure) while unconfirmed — the render below
   // shows "Confirming…" rather than ever displaying a client-computed
   // guess as if it were the real total.
@@ -6381,27 +6382,23 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 </div>
               )}{" "}
               {moveNotifyOffered && (
-                <AskedTimeBoxLegacy id="edit-appt-asked-time" checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={saving} colors={D} style={{ marginBottom: 14 }} slot={{ date: form.scheduledDate, start: form.windowStart, reminder24hOn, originalDate: service.scheduledDate }} />
-              )}{" "}
-              {moveNotifyOffered && (
-                <div style={{ marginBottom: 14 }}>
-                  {" "}
-                  <label style={labelStyle}>Client booking notifications</label>{" "}
-                  <select
-                    value={notificationType}
-                    onChange={(e) => setNotificationType(e.target.value)}
-                    className="font-medium"
-                    style={inputStyle}
-                  >
-                    <option value="none">Don&rsquo;t send a notification</option>
-                    <option value="sms">Text message</option>
-                  </select>{" "}
-                  <div style={{ fontSize: 12, color: D.muted, marginTop: 6 }}>
-                    This save moves the appointment. This controls the
-                    immediate reschedule text; automated reminders will follow
-                    the new appointment time.
-                  </div>{" "}
-                </div>
+                <EditMoveNotificationSection
+                  service={service}
+                  form={form}
+                  seriesPreview={seriesPreview}
+                  reminder24hOn={reminder24hOn}
+                  notificationType={notificationType}
+                  setNotificationType={setNotificationType}
+                  customerAskedTime={customerAskedTime}
+                  setCustomerAskedTime={setCustomerAskedTime}
+                  saving={saving}
+                  comboMove={comboMove}
+                  picked={timePromisePicked}
+                  onPicked={() => setTimePromisePicked(true)}
+                  colors={D}
+                  labelStyle={labelStyle}
+                  inputStyle={inputStyle}
+                />
               )}{" "}
               <AutoDispatchLockBox
                 service={service}
@@ -9287,6 +9284,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
   // Immediate reschedule text — admin chooses per move ('none' | 'sms'),
   // matching the drag-and-drop RescheduleConfirmModal's default of no text.
   const [notificationType, setNotificationType] = useState("none");
+  const [timePromisePicked, setTimePromisePicked] = useState(false);
   // "Customer asked for this time" for the new slot, pre-filled from the stored choice.
   const [customerAskedTime, setCustomerAskedTime] = useState(service.customerAskedTime === true);
   const askedTimeFields = { customerAskedTime: customerAskedTime === true };
@@ -9418,7 +9416,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
   // any other error) reports as before. Gate off: unchanged.
   const [seriesConfirm, setSeriesConfirm] = useState(null);
   const submitReschedule = async (body) => {
-    if (sendingRef.current) return;
+    if (submitRescheduleBlocked(sendingRef.current, service, timePromisePicked)) return;
     sendingRef.current = true;
     setSending(true);
     try {
@@ -9560,16 +9558,11 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
 
   return (
     <RescheduleDialogView
-      service={service}
-      reason={reason}
-      setReason={setReason}
-      notes={notes}
-      setNotes={setNotes}
-      notificationType={notificationType}
-      setNotificationType={setNotificationType}
-      customerAskedTime={customerAskedTime}
-      setCustomerAskedTime={setCustomerAskedTime}
+      service={service} reason={reason} setReason={setReason} notes={notes} setNotes={setNotes}
+      notificationType={notificationType} setNotificationType={setNotificationType}
+      customerAskedTime={customerAskedTime} setCustomerAskedTime={setCustomerAskedTime}
       sending={sending}
+      timePromise={buildRescheduleTimePromiseProps({ service, sending, picked: timePromisePicked, setPicked: setTimePromisePicked })}
       seriesConfirm={seriesConfirm}
       seriesConfirmDate={seriesConfirmDate}
       confirmSeriesMove={confirmSeriesMove}
