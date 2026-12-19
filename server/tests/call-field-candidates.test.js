@@ -398,4 +398,29 @@ describe('expireStaleCandidates (owner 2026-12-19)', () => {
     expect(rows.find((r) => r.id === 'fresh-pending').status).toBe('pending');
     expect(rows.find((r) => r.id === 'old-accepted').status).toBe('accepted');
   });
+
+  test('does not poison tableCache after a transient schema probe failure', async () => {
+    __resetForTests();
+    const db = require('../models/db');
+    const prevHasTable = db.schema.hasTable;
+    let calls = 0;
+    db.schema.hasTable = jest.fn(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('transient DB outage');
+      return true;
+    });
+    const rows = [{ id: 'old-1', status: 'pending', created_at: new Date('2026-12-01T00:00:00Z') }];
+    const data = installDbStub(rows);
+    try {
+      const first = await expireStaleCandidates({ maxAgeDays: 14, now: new Date('2026-12-19T12:00:00Z') });
+      expect(first).toEqual({ expired: 0 });
+      const second = await expireStaleCandidates({ maxAgeDays: 14, now: new Date('2026-12-19T12:00:00Z') });
+      expect(second.expired).toBeGreaterThanOrEqual(0);
+      expect(calls).toBe(2);
+      expect(Array.isArray(data)).toBe(true);
+    } finally {
+      db.schema.hasTable = prevHasTable;
+      __resetForTests();
+    }
+  });
 });

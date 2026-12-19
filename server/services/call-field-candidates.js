@@ -25,9 +25,13 @@ let tableCache = new Map();
 
 async function tableExists(name, conn = db) {
   if (conn === db && tableCache.has(name)) return tableCache.get(name);
-  const exists = await conn.schema.hasTable(name).catch(() => false);
-  if (conn === db) tableCache.set(name, exists);
-  return exists;
+  try {
+    const exists = await conn.schema.hasTable(name);
+    if (conn === db && exists) tableCache.set(name, true);
+    return Boolean(exists);
+  } catch {
+    return false;
+  }
 }
 
 function findEvidence(v2Extraction, field) {
