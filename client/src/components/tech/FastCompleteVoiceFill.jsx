@@ -12,6 +12,9 @@ import useSpeechDictation from '../../hooks/useSpeechDictation';
 import useVoiceFill from '../../hooks/useVoiceFill';
 import { lawnRowWatch, planLawnVoiceFill, planVoiceFill, unresolvedChecks } from '../../lib/fast-complete-voice-plan';
 import { Button, Textarea } from '../ui';
+import { RecordingStatusPill } from './DictationButton';
+import NoteDictationAssist, { joinNoteText } from './NoteDictationAssist';
+import { dropMoneyChange, mergeMoneyWarnings, mergeSuggestions, replaceSuggestionWord } from '../admin/SmsDictationAssist';
 import '../../styles/tech-workflow.css';
 
 const VOICE_SHEET = 'pest_reservice';
@@ -119,30 +122,106 @@ export function useVoiceFillSheet({ enabled, request, serviceId, sheet }) {
 const clipExtension = (type) => (type.includes('mp4') ? 'mp4' : type.includes('ogg') ? 'ogg' : type.includes('wav') ? 'wav' : type.includes('mpeg') ? 'mp3' : 'webm');
 export const NOTE_CLIP_ERROR = "Couldn't hear that. Try again, or type it.";
 
+function buildNoteClipForm(blob, durationSeconds) {
+  const form = new FormData();
+  const type = (blob.type || 'audio/webm').split(';')[0];
+  if (Number.isFinite(durationSeconds) && durationSeconds > 0) form.append('duration_seconds', String(Math.round(durationSeconds)));
+  form.append('audio', blob, `note.${clipExtension(type)}`);
+  return form;
+}
+
+function buildNoteUndo(prevNote, setNote, text, rawText) {
+  if (typeof prevNote !== 'string' || typeof setNote !== 'function') return null;
+  return {
+    prevNote,
+    afterNote: joinNoteText(prevNote, text),
+    rawNote: typeof rawText === 'string' && rawText !== text ? joinNoteText(prevNote, rawText) : null,
+  };
+}
+
 // The note's mic on our own transcriber (owner ruling 2026-10-03), heard with the
-// sheet's product names: `onClip` for VisitNote (undefined with voice fill off, so
-// the mic is as it was), and a short message when a clip could not be heard.
-export function useNoteClip({ enabled, request, serviceId, onText }) {
-  const [state, setState] = useState({ error: '', unavailable: false });
+// sheet's product names: `onClip` for VisitNote (undefined with voice fill off), plus
+// in-memory manual resend on dropped clips, guarded Undo/Raw, money warnings, and chips.
+export function useNoteClip({ enabled, request, serviceId, onText, note, setNote }) {
+  const [state, setState] = useState({ error: '', unavailable: false, retrying: false });
+  const [pendingClip, setPendingClip] = useState(null);
+  const [assist, setAssist] = useState({ undo: null, money: null, suggestions: [] });
+  const refs = useRef({ note, setNote, mounted: true });
+  refs.current.note = note;
+  refs.current.setNote = setNote;
+  useEffect(() => { refs.current.mounted = true; return () => { refs.current.mounted = false; }; }, []);
+  useEffect(() => {
+    setPendingClip(null);
+    setAssist({ undo: null, money: null, suggestions: [] });
+    setState({ error: '', unavailable: false, retrying: false });
+  }, [serviceId]);
+  useEffect(() => {
+    if (typeof note !== 'string') return;
+    if (!note.trim()) setAssist({ undo: null, money: null, suggestions: [] });
+    else if (assist.undo && note !== assist.undo.afterNote) setAssist((p) => ({ ...p, undo: null }));
+  }, [note, assist.undo]);
+
+  const applyResponse = useCallback((data) => {
+    const text = String(data?.text || '').trim();
+    if (!text) return setState((p) => ({ ...p, error: "Didn't catch anything. Tap the mic and try again.", retrying: false }));
+    const nextUndo = buildNoteUndo(refs.current.note, refs.current.setNote, text, data?.rawText);
+    onText(text);
+    setAssist((p) => ({
+      undo: nextUndo || p.undo,
+      money: data?.money ? mergeMoneyWarnings(p.money, data.money) : p.money,
+      suggestions: data?.suggestions?.length ? mergeSuggestions(p.suggestions, data.suggestions) : p.suggestions,
+    }));
+    return setState((p) => ({ ...p, error: '', retrying: false }));
+  }, [onText]);
+
   const onClip = useCallback(async (blob, durationSeconds) => {
     if (!blob || !blob.size) return;
-    setState((prev) => ({ ...prev, error: '' }));
+    setState((p) => ({ ...p, error: '', retrying: true }));
     try {
-      const form = new FormData();
-      const type = (blob.type || 'audio/webm').split(';')[0];
-      if (Number.isFinite(durationSeconds) && durationSeconds > 0) form.append('duration_seconds', String(Math.round(durationSeconds)));
-      form.append('audio', blob, `note.${clipExtension(type)}`);
+      const form = buildNoteClipForm(blob, durationSeconds);
       const data = await request(`/admin/dispatch/${encodeURIComponent(serviceId)}/fast-complete/voice-fill/dictation`, { method: 'POST', body: form });
-      const text = String(data?.text || '').trim();
-      if (text) onText(text);
-      else setState((prev) => ({ ...prev, error: "Didn't catch anything. Tap the mic and try again." }));
+      if (!refs.current.mounted) return;
+      setPendingClip(null);
+      applyResponse(data);
     } catch (err) {
-      // Gate turned off since the sheet opened: the mic goes back to how it was.
-      setState(err?.status === 404 ? { error: '', unavailable: true } : { error: NOTE_CLIP_ERROR, unavailable: false });
+      if (!refs.current.mounted) return;
+      if (err?.status === 404) { setPendingClip(null); setState({ error: '', unavailable: true, retrying: false }); return; }
+      const retryable = !err?.status || err.status >= 500 || err.status === 408 || err.status === 429;
+      setPendingClip(retryable ? { blob, durationSeconds } : null);
+      setState({ error: NOTE_CLIP_ERROR, unavailable: false, retrying: false });
     }
-  }, [request, serviceId, onText]);
-  return { onClip: enabled && !state.unavailable ? onClip : undefined, error: state.error };
+  }, [request, serviceId, applyResponse]);
+
+  const restore = (nextText) => {
+    if (nextText != null && typeof refs.current.setNote === 'function' && refs.current.note === assist.undo?.afterNote) refs.current.setNote(nextText);
+    setAssist((p) => ({ ...p, undo: null }));
+  };
+  return {
+    onClip: enabled && !state.unavailable ? onClip : undefined,
+    error: state.error,
+    retrying: state.retrying,
+    hasPendingRetry: Boolean(pendingClip),
+    retryPending: () => { if (pendingClip) void onClip(pendingClip.blob, pendingClip.durationSeconds); },
+    discardPending: () => { setPendingClip(null); setState((p) => ({ ...p, error: '', retrying: false })); },
+    undo: assist.undo,
+    useRaw: () => restore(assist.undo?.rawNote),
+    undoLast: () => restore(assist.undo?.prevNote),
+    money: assist.money,
+    dismissMoney: () => setAssist((p) => ({ ...p, money: null })),
+    applyMoneyChange: (item) => {
+      if (typeof refs.current.setNote === 'function') refs.current.setNote(String(refs.current.note || '').replace(item.from, item.to));
+      setAssist((p) => ({ ...p, money: dropMoneyChange(p.money, item) }));
+    },
+    suggestions: assist.suggestions,
+    applySuggestion: (item, opt) => {
+      if (typeof refs.current.setNote === 'function') refs.current.setNote(replaceSuggestionWord(String(refs.current.note || ''), item.found, opt));
+      setAssist((p) => ({ ...p, suggestions: p.suggestions.filter((s) => s.found !== item.found) }));
+    },
+    dismissSuggestion: (found) => setAssist((p) => ({ ...p, suggestions: p.suggestions.filter((s) => s.found !== found) })),
+  };
 }
+
+export { NoteDictationAssist };
 
 // What the tech declined: a product the fill put on the sheet that the tech then
 // took off, with the note it was read from. Reading the same note again does not
@@ -449,13 +528,26 @@ function micLabel({ listening, uploading, filling }) {
 // The mic always records and sends the clip to our own transcriber (owner ruling
 // 2026-10-03): never the browser's speech recognition. Nothing is kept here.
 function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
-  const { listening, supported, toggle, starting, uploading } = useSpeechDictation(null, { clipHandler: onClip });
+  const { listening, recording, supported, toggle, abandon, starting, uploading, audioLevel, elapsedSeconds } = useSpeechDictation(null, { clipHandler: onClip });
   // A clip still being recorded or sent would miss the save.
   const pending = starting || listening || uploading;
   useEffect(() => {
     onPendingChange?.(pending);
     return () => onPendingChange?.(false);
   }, [pending, onPendingChange]);
+
+  const canCancel = Boolean(recording && typeof abandon === 'function');
+  useEffect(() => {
+    if (!canCancel) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      abandon();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [canCancel, abandon]);
 
   const label = micLabel({ listening, uploading, filling });
   return (
@@ -473,6 +565,12 @@ function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
           <MicIcon />
           {label}
         </Button>
+      )}
+      {canCancel && (
+        <div className="mt-2 flex items-center gap-2">
+          <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} migrated />
+          <span className="tech-visit-muted">Recording… tap button when done or × to cancel</span>
+        </div>
       )}
       {error && <p className="tech-visit-muted tech-visit-status--warn" role="status">{error}</p>}
     </section>
