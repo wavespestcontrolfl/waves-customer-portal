@@ -1317,7 +1317,8 @@ const CLASSIFY_RULES = [
   // Any severity; both clocks must be old (a card a person or a recurrence
   // touched restarts it). A missing updated_at reads as age 0: fail closed.
   { rule: QUIET_AGED_RULE, action: 'dismiss',
-    when: (item, ev, now) => QUIET_AGE_CODES.has(item.reason_code)
+    when: (item, ev, now) => (QUIET_AGE_CODES.has(item.reason_code)
+      || (item.reason_code === 'commercial_requires_quote' && item.severity === 'advisory'))
       && ageDays(item.created_at, now) >= QUIET_AGE_DAYS && ageDays(item.updated_at, now) >= QUIET_AGE_DAYS },
 ];
 

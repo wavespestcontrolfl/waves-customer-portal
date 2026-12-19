@@ -39,6 +39,7 @@ const logger = require('./logger');
 const { etDateString } = require('../utils/datetime-et');
 const { MAX_HEADLINE_CHARS, MAX_WHY_CHARS, cutAtWord, raiseAdminAlert } = require('./admin-alert-compose');
 const { loadUnpinnedUpcomingBookedVisits } = require('./geocode-review-alert');
+const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { dateOnlyString } = require('../utils/date-only');
 
 const HUMAN_HOLD_REASONS = Object.freeze([
@@ -376,7 +377,11 @@ async function readTriageHumanHolds(database) {
       'c_sms.first_name as sms_first_name', 'c_sms.last_name as sms_last_name',
       'c_rel.first_name as rel_first_name', 'c_rel.last_name as rel_last_name',
     );
-  return (rows || []).filter((r) => !(r.severity === 'advisory' && ADVISORY_EXCLUDED_HOLD_REASONS.has(r.reason_code)));
+  return (rows || []).filter((r) => {
+    if (r.severity === 'advisory' && ADVISORY_EXCLUDED_HOLD_REASONS.has(r.reason_code)) return false;
+    const cid = r.call_customer_id || r.sms_customer_id || r.related_customer_id;
+    return !cid || !isInternalTestCustomerId(cid);
+  });
 }
 
 // Permanent human-only holds (owner 2026-12-19): complaints/safety, emergencies,

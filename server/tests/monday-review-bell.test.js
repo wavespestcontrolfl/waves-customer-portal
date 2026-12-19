@@ -118,11 +118,13 @@ describe('one alert for a busy week', () => {
     expect(composeAdminAlert(spec).link).toBe('/admin/reviews');
   });
 
-  test('humanHolds keeps advisory complaints/cancellations, excludes demoted advisory commercial/emergency holds, deep-links to call, and never leaks free text', async () => {
+  test('humanHolds keeps advisory complaints/cancellations, excludes demoted advisory commercial/emergency holds and internal test accounts, deep-links to call, and never leaks free text', async () => {
+    const { INTERNAL_TEST_CUSTOMER_IDS } = require('../services/internal-test-customers');
     const prevGate = process.env.GATE_GEOCODE_REVIEW;
     process.env.GATE_GEOCODE_REVIEW = 'true';
     try {
       const triageRows = [
+        { id: 't-demo', call_log_id: 'call-demo', call_customer_id: INTERNAL_TEST_CUSTOMER_IDS[0], reason_code: 'prior_complaint_unresolved', severity: 'blocking', created_at: '2026-09-01T12:00:00Z', call_first_name: 'Demo', call_last_name: 'Account' },
         { id: 't-adv', call_log_id: 'call-adv', reason_code: 'commercial_requires_quote', severity: 'advisory', created_at: '2026-10-01T12:00:00Z', call_first_name: 'Skip', call_last_name: 'Advisory' },
         { id: 't-emg-adv', call_log_id: 'call-emg', reason_code: 'after_hours_emergency', severity: 'advisory', created_at: '2026-10-02T12:00:00Z', call_first_name: 'Booked', call_last_name: 'Emergency' },
         // Advisory prior_complaint_unresolved & advisory cancellation_request MUST remain visible!
