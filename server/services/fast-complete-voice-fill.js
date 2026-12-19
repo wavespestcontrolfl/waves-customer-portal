@@ -924,7 +924,7 @@ function nameEvidence(product, tokens) {
 const APPLICATION_WORDS = new Set([
   'used', 'use', 'using', 'applied', 'apply', 'applying', 'sprayed', 'spraying', 'put', 'putting', 'mixed', 'mix', 'mixing',
   'added', 'add', 'treated', 'treating', 'dusted', 'dusting', 'baited', 'baiting', 'laid', 'spread', 'injected', 'hit',
-  'drench', 'drenched', 'drenching', 'sprayed', 'foliar', 'broadcast', 'granules',
+  'drench', 'drenched', 'drenching', 'fog', 'fogged', 'fogging', 'mist', 'misted', 'misting', 'foliar', 'broadcast', 'granules',
   'same', 'usual',
 ]);
 const CONTEXT_WINDOW = 6;
