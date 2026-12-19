@@ -136,8 +136,8 @@ function formatDecimalSpoken(intWord, seq) {
   return digits ? `${intPart}.${digits}` : '';
 }
 
-function formatDictationNumbers(rawText) {
-  let text = String(rawText || '');
+function formatDictationNumbersLine(line) {
+  let text = String(line || '');
   if (!text) return text;
 
   // 1. Mixed half quantities: "one and a half gallons" -> "1.5 gallons" (never split compound hundreds like "one hundred and five and a half")
@@ -177,12 +177,13 @@ function formatDictationNumbers(rawText) {
     },
   );
 
-  // 5. Clock times with explicit AM/PM context (NEVER invent AM/PM when unstated)
+  // 5. Clock times with explicit AM/PM context (NEVER invent AM/PM when unstated or followed by a measurement/duration unit)
   const hourPat = '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)';
   const minPat = '(?:fifteen|thirty|forty[-\\s]five|forty|ten|twenty[-\\s]five|twenty|fifty|oh\\s+five|o\\s+five)';
+  const notUnitTrail = `(?!\\s+(?:${PROTECTED_UNIT_PAT}|acres?|percent|%)\\b)`;
 
   // "morning at seven [thirty]" / "afternoon at two [thirty]" / "evening at six"
-  const compoundMinTrail = '(?![-\\s]+(?:one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|fifty|a\\.?m\\.?|p\\.?m\\.?|o\'clock))';
+  const compoundMinTrail = `(?![-\\s]+(?:one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|fifty|a\\.?m\\.?|p\\.?m\\.?|o'clock))${notUnitTrail}`;
   text = text.replace(
     new RegExp(`\\b(morning|afternoon|evening)\\s+(at|around|by|before|after)\\s+(${hourPat})(?!\\s+(?:${minPat})\\s*(?:a\\.?m\\.?|p\\.?m\\.?|o'clock))(?:\\s+(${minPat}))?\\b${compoundMinTrail}`, 'gi'),
     (_, period, prep, hr, min) => {
@@ -237,6 +238,10 @@ function formatDictationNumbers(rawText) {
   return text;
 }
 
+function formatDictationNumbers(rawText) {
+  return String(rawText || '').split('\n').map(formatDictationNumbersLine).join('\n');
+}
+
 /** Keep SMS punctuation GSM-7 safe (160 chars/segment) without stripping accented names like José. */
 function normalizeSmsPunctuation(text) {
   return String(text || '')
@@ -256,7 +261,7 @@ const NEGATION_RE = /\b(?:not|never|no|none|don't|doesn't|didn't|won't|can't|cou
 
 const SELF_CORRECTION_NO_RE = /\bno,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)\b/gi;
 const PROTECTED_TOKEN_WITH_UNIT = `${PROTECTED_NUM_ATOM}(?:\\s*(?:${PROTECTED_UNIT_PAT})\\b)?`;
-const RATE_DENOM_LOOKAHEAD = `(?!\\s*(?:per\\b|/|an?\\s+(?:${PROTECTED_UNIT_PAT}|1,?000|thousand)\\b|each\\s+(?:${PROTECTED_UNIT_PAT})\\b))`;
+const RATE_DENOM_LOOKAHEAD = `(?!\\s*(?:/|(?:per|for|in|to|an?|each|every)\\s+(?:(?:each|every|one|an?|\\d[\\d,]*)\\s+)?(?:${PROTECTED_UNIT_PAT}|acres?|1,?000|thousand)\\b))`;
 const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(${PROTECTED_TOKEN_WITH_UNIT})${RATE_DENOM_LOOKAHEAD}\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually(?:,?\\s+(?:make\\s+that|let'?s\\s+do))?|scratch\\s+that)\\b(?=\\s*(?:,\\s*)?(${PROTECTED_TOKEN_WITH_UNIT})${RATE_DENOM_LOOKAHEAD})`, 'gi');
 
 const CANONICAL_PROTECTED_UNITS = {

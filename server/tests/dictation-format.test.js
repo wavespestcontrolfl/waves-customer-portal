@@ -51,6 +51,9 @@ describe('dictation-format (deterministic $0 layer)', () => {
   });
 
   test('formats gate codes with leading zeros, decimals, fractions, times, and units without guessing AM/PM', () => {
+    expect(formatDictationNumbers('Treated zone 2\npoint five ounces of Taurus SC.')).toBe('Treated zone 2\n0.5 ounces of Taurus SC.');
+    expect(formatDictationNumbers('Sprayed this morning at two gallons per acre.')).toBe('Sprayed this morning at 2 gallons per acre.');
+    expect(formatDictationNumbers('Checked back this morning after two hours.')).toBe('Checked back this morning after 2 hours.');
     expect(formatDictationNumbers('Gate code zero zero four seven')).toBe('Gate code 0047');
     expect(formatDictationNumbers('Gate code zero four five pound')).toBe('Gate code 045#');
     expect(formatDictationNumbers('Point zero six percent')).toBe('0.06%');
@@ -111,6 +114,9 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('Applied 2 gallons, actually 3 ounces per gallon along the fence.', 'Applied 2 gallons, 3 ounces per gallon along the fence.')).toBe(true);
     expect(validateProtectedFacts('Applied 2 gallons, actually 3 ounces a gallon along the fence.', 'Applied 3 ounces a gallon along the fence.')).toBe(false);
     expect(validateProtectedFacts('Applied 2 gallons, actually 3 ounces a gallon along the fence.', 'Applied 2 gallons, 3 ounces a gallon along the fence.')).toBe(true);
+    expect(validateProtectedFacts('Applied 2 gallons, actually 3 ounces for each gallon along the fence.', 'Applied 3 ounces for each gallon along the fence.')).toBe(false);
+    expect(validateProtectedFacts('Applied 2 gallons, actually 3 ounces in every gallon along the fence.', 'Applied 3 ounces in every gallon along the fence.')).toBe(false);
+    expect(validateProtectedFacts('Applied 2 gallons, actually 3 ounces for 1 gallon along the fence.', 'Applied 3 ounces for 1 gallon along the fence.')).toBe(false);
     expect(validateProtectedFacts('Applied one hundred and five ounces of Taurus SC.', 'Applied five ounces of Taurus SC.')).toBe(false);
     expect(validateProtectedFacts('Applied one hundred and five ounces of Taurus SC.', 'Applied one hundred and five gallons of Taurus SC.')).toBe(false);
     expect(validateProtectedFacts('Applied one hundred and five ounces and 3 gallons.', 'Applied 3 gallons and one hundred and five ounces.')).toBe(false);

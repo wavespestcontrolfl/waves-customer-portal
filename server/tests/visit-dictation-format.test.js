@@ -142,6 +142,27 @@ describe('visit-dictation-format', () => {
       products: [{ productId: 'p-taurus', amount: 2, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'Taurus SC was applied outside' }],
       unclear: [],
     }, ctx, bottleAcrossNewline.payload.text).products[0].amount).toBeNull();
+
+    const decimalAcrossNewline = formatVisitNoteTranscript('Treated zone 2 new line point five ounces of Taurus SC.');
+    expect(decimalAcrossNewline.payload.text).toBe('Treated zone 2\n0.5 ounces of Taurus SC.');
+    expect(validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 2.5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '0.5 ounces of Taurus SC' }],
+      unclear: [],
+    }, ctx, decimalAcrossNewline.payload.text).products[0].amount).toBeNull();
+
+    const fractionAcrossNewline = formatVisitNoteTranscript('Treated zone 2 new line one half ounce of Taurus SC.');
+    expect(fractionAcrossNewline.payload.text).toBe('Treated zone 2\n1/2 ounce of Taurus SC.');
+    expect(validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 0.5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '1/2 ounce of Taurus SC' }],
+      unclear: [],
+    }, ctx, fractionAcrossNewline.payload.text).products[0].amount).toBe(0.5);
+    expect(validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 2.5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '1/2 ounce of Taurus SC' }],
+      unclear: [],
+    }, ctx, fractionAcrossNewline.payload.text).products[0].amount).toBeNull();
+
+    const rateMorning = formatVisitNoteTranscript('Sprayed this morning at two gallons per acre.');
+    expect(rateMorning.payload.text).toBe('Sprayed this morning at 2 gallons per acre.');
   });
 
   test('loadVisitRecordName applies technicianCurrentVisitFilter for technician requests', async () => {
