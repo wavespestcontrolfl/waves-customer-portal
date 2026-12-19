@@ -1351,8 +1351,8 @@ if (config.nodeEnv === 'production') {
     {
       prefix: '/admin/today',
       manifest: '/tech-manifest.json',
-      title: 'Waves Tech',
-      appleTitle: 'Waves Tech',
+      title: 'Waves Admin',
+      appleTitle: 'Waves Admin',
       themeColor: '#18181B',
       htmlClass: 'admin-app',
     },
@@ -1372,8 +1372,8 @@ if (config.nodeEnv === 'production') {
     {
       prefix: '/tech',
       manifest: '/tech-manifest.json',
-      title: 'Waves Tech',
-      appleTitle: 'Waves Tech',
+      title: 'Waves Admin',
+      appleTitle: 'Waves Admin',
       themeColor: '#18181B',
     },
   ];
