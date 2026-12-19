@@ -82,29 +82,75 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
   margin-bottom: 4px;
 }
 .phone-visit-time { margin-left: auto; color: var(--waves-ocean); font-size: 14px; font-weight: 600; }
-.phone-stop-actions { display: flex; align-items: stretch; flex-wrap: wrap; gap: 6px; }
-.phone-stop-actions > span { display: contents; }
-.phone-stop-actions :is(a, button) { border-radius: 10px; padding: 0 6px; flex-direction: row; column-gap: 4px; }
-.phone-stop-actions :is(a, button) svg { flex-shrink: 0; }
-.phone-stop-actions a {
-  order: -1;
+.phone-stop-actions {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  padding: 2px 0 4px;
+}
+.phone-stop-actions::-webkit-scrollbar { display: none; }
+.phone-stop-actions > :is(a, button) {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  scroll-snap-align: start;
+  border-radius: 10px;
+  padding: 0 15px;
+  flex-direction: row;
+  column-gap: 6px;
   text-decoration: none;
+}
+.phone-stop-actions > :is(a, button) svg { flex-shrink: 0; }
+:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > a {
+  min-width: 122px;
   background: var(--waves-gold);
   color: var(--waves-gold-ink);
   border-color: var(--waves-gold-border);
 }
-.phone-stop-actions a:hover { background: var(--waves-gold-hover); }
-.phone-stop-actions a:active { background: var(--waves-gold-active); }
-.phone-stop-actions button { border-color: var(--border-strong); color: var(--waves-ocean); }
+:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > a:hover { background: var(--waves-gold-hover); }
+:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > a:active { background: var(--waves-gold-active); }
+:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button {
+  background: var(--surface-primary);
+  border-color: var(--border-strong);
+  color: var(--waves-ocean);
+}
+:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button.phone-en-route-btn {
+  min-width: 132px;
+  background: var(--waves-ice);
+  border-color: var(--waves-ice-border);
+  color: var(--waves-ocean);
+}
+:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button.phone-review-btn {
+  background: var(--waves-ice);
+  border-color: var(--waves-ice-border);
+  color: var(--waves-ocean);
+}
+:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] {
+  min-width: 46px;
+  width: 46px;
+  padding: 0;
+}
 @media (max-width: 359px) {
   .admin-phone-days { margin-inline: -12px; }
   .phone-day-tools { flex-wrap: nowrap; }
   [data-compact-day="true"] .open-hour-row { padding-inline: 6px !important; gap: 6px !important; }
   .phone-day-tools > span { flex-basis: 0; }
   .phone-day-tools button { padding-inline: 0; }
-  .phone-stop-actions { gap: 4px; }
-  .phone-stop-actions :is(a, button) { padding-inline: 3px; }
-  .phone-stop-actions :is(a, button:not([aria-haspopup="dialog"])) svg { display: none; }
+  .phone-stop-actions { gap: 6px; }
+  .phone-stop-actions > :is(a, button) { padding: 0 12px; }
+  :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > a { min-width: 104px; }
+  :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button.phone-en-route-btn { min-width: 118px; }
+  :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] { min-width: 44px; width: 44px; padding: 0; }
 }
 
 /* Today uses one live card in the same time slot as its booking controls. */
@@ -243,11 +289,6 @@ html.admin-app[data-admin-theme="dark"] .schedule-status-item--caution .schedule
 .phone-day-stop[data-next-visit] .phone-visit-rain .text-alert-fg { background: var(--surface-primary); padding-inline: 4px; border-radius: 4px; }
 .phone-next-note { display: block; margin-top: 7px; padding: 6px 9px; border-radius: 8px; font-size: 14px; background: #04395e; }
 .phone-next-warning { color: #78350f; background: #fef3c7; font-weight: 600; }
-.phone-review-tools { flex: 1 0 100%; order: 1; display: flex; gap: 6px; }
-.phone-stop-actions .phone-review-tools button:first-child {
-  background: var(--waves-ice); color: var(--waves-ocean); border-color: var(--waves-ice-border);
-  flex-direction: row; gap: 4px;
-}
 @media (max-width: 359px) {
   .phone-today-date svg:first-child { display: none; }
   .phone-day-tools .phone-today-date { gap: 1px; }

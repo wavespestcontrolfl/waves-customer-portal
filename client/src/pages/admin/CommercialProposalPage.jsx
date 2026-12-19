@@ -1265,7 +1265,7 @@ function CommercialProposalEditor() {
 
   // "Add program" opens a chooser: one button per template plus a blank row.
   const programChooser = (
-    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Choose a program to add">
+    <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Choose a program to add">
       {PROGRAM_TEMPLATES.map((t) => (
         <Button key={t.service} variant="secondary" size="sm" onClick={() => addProgramFromTemplate(t)}>
           {t.label} · {PROGRAM_FREQUENCY_PRESETS.find((f) => f.perYear === t.frequencyPerYear)?.label || `${t.frequencyPerYear} visits a year`}

@@ -408,8 +408,9 @@ describe("Customer360ProfileV2 embedded Quick access billing shortcuts", () => {
     const phone = rules.findLast((rule) => rule.media?.mediaText === "(max-width: 767px)");
     const styleFor = (selector) => Array.from(phone.cssRules).find((r) => r.selectorText === selector).style;
     const layout = styleFor(".c360-workspace .c360-glance-jumps");
-    expect(layout.display).toBe("grid");
-    expect(layout.getPropertyValue("grid-template-columns")).toMatch(/repeat\(2, *minmax\(0, *1fr\)\)/);
+    expect(layout.display).toBe("flex");
+    expect(layout.getPropertyValue("flex-wrap")).toBe("nowrap");
+    expect(layout.getPropertyValue("overflow-x")).toBe("auto");
     expect(styleFor(".c360-workspace .c360-glance-jump").getPropertyValue("min-height")).toBe("44px");
     expect(styleFor(".c360-workspace .c360-glance-jump[aria-haspopup]").display).not.toBe("none");
     for (const selector of [".c360-invoices-heading", ".c360-estimates"]) {

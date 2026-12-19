@@ -127,7 +127,7 @@ function RowActions({ row, opening, onBookRow, onDismiss }) {
   const secondaryLink = cn(buttonStyles({ variant: 'secondary', density: 'comfortable' }), 'no-underline');
   return (
     <div className="flex shrink-0 flex-col gap-2 md:items-end">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="u-mobile-slider flex items-center md:flex-wrap gap-2">
         {row.kind === 'move_day_only' ? (
           <a
             href={moveVisitHref(row)}
