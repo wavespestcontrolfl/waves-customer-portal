@@ -44,13 +44,15 @@ const {
   normalizeOccupancyAnswer,
   assertScopeAnswered,
 } = require('../services/property-lookup/business-scope');
-const { applyLiveManateePixelTurf, startManateePixelTurfPrefetch, reapplyStoredManateePixelTurf, resolvePixelTurfFieldsForEngine } = require('../services/property-lookup/manatee-pixel-turf');
+const { applyLiveManateePixelTurf, startManateePixelTurfPrefetch, attachDeferredManateePixelTurf, reapplyStoredManateePixelTurf, maybeScheduleCacheHitPixelTurfRetry, resolvePixelTurfFieldsForEngine } = require('../services/property-lookup/manatee-pixel-turf');
 const {
   attachFloodZoneToCachedLookup,
   attachWaterGisToCachedLookup,
   attachPoolPermitsToCachedLookup,
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,
+  attachPixelTurfToCachedLookup,
+  attachPixelTurfDiagToCachedLookup,
   applyVerifiedOverrides,
   getCachedLookup,
   getVerifiedOverrides,
@@ -1214,7 +1216,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
   await applyLiveManateePixelTurf(result, { prefetch: pixelTurfPrefetch }); result.meta.lookupMs = Date.now() - t0;
 
   // ── STEP 5: Persist ── (fail-open; never caches a failed lookup)
-  if (persist) await saveLookup(address, result, attemptId);
+  let saved = false; if (persist) saved = Boolean(await saveLookup(address, result, attemptId)); attachDeferredManateePixelTurf(address, result, pixelTurfPrefetch, { saved, attemptId, attachPixelTurf: attachPixelTurfToCachedLookup, attachDiag: attachPixelTurfDiagToCachedLookup });
 
   // Finalize the attempt stamp with WHY this lookup resolved or didn't —
   // "no parcel" used to bucket incomplete addresses, geocode failures, new
@@ -1372,7 +1374,8 @@ async function buildResultFromCachedLookup(address, row, verifiedOverrides, t0, 
       cachedAt: row.data_saved_at || row.updated_at || null,
     },
   };
-  reapplyStoredManateePixelTurf(result);
+  const pixelReapplied = reapplyStoredManateePixelTurf(result);
+  maybeScheduleCacheHitPixelTurfRetry(address, result, { reapplied: pixelReapplied, persist: options.persist, cacheOnly: options.cacheOnly, attemptId: row.payload_attempt_id, dataSavedAt: row.data_saved_at, attachPixelTurf: attachPixelTurfToCachedLookup, attachDiag: attachPixelTurfDiagToCachedLookup });
   return result;
 }
 

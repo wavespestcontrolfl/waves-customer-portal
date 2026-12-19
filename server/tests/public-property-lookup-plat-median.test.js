@@ -158,4 +158,14 @@ describe('publicEnrichedProfile — roof-style evidence stays staff-only (owner 
     expect(out).not.toHaveProperty('roofStyleHint');
     expect(out).not.toHaveProperty('roofTileStyle');
   });
+
+  test('pixelTurfDiag stays staff-only and never leaks to public property lookup', () => {
+    const out = publicEnrichedProfile({
+      homeSqFt: 2100,
+      estimatedTurfSf: 5200,
+      pixelTurfDiag: { status: 'timeout_deferred', reason: 'prefetch_tail_timeout', elapsedMs: 8000 },
+    });
+    expect(out.estimatedTurfSf).toBe(5200);
+    expect(out).not.toHaveProperty('pixelTurfDiag');
+  });
 });

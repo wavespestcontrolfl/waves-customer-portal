@@ -17,6 +17,8 @@ const {
   applyVerifiedOverrides,
   attachFloodZoneToCachedLookup,
   attachWaterGisToCachedLookup,
+  attachPixelTurfToCachedLookup,
+  attachPixelTurfDiagToCachedLookup,
   getCachedLookup,
   getStoredPropertyDimensions,
   getVerifiedOverrides,
@@ -785,5 +787,91 @@ describe('getStoredPropertyDimensions', () => {
 
     mockDbHandler = () => fakeTable({ row: { ...safeRow, verified_overrides: null } });
     await expect(getStoredPropertyDimensions('100 Oak St, Bradenton, FL 34210')).resolves.toBeNull();
+  });
+});
+
+describe('attachPixelTurfToCachedLookup & attachPixelTurfDiagToCachedLookup', () => {
+  test('merges _pixelTurf, _pixelTurfDiag, and enriched_snapshot atomically while guarding measuredTurfSf and attemptId', async () => {
+    const calls = { wheres: [], whereRaws: [], whereNotNulls: [], updates: [] };
+    mockDbHandler = () => ({
+      where(...args) { calls.wheres.push(args); return this; },
+      whereNotNull(col) { calls.whereNotNulls.push(col); return this; },
+      whereRaw(sql, bindings) { calls.whereRaws.push([sql, bindings]); return this; },
+      update: async (payload) => { calls.updates.push(payload); return 1; },
+    });
+
+    const ok = await attachPixelTurfToCachedLookup(
+      '100 Oak St, Bradenton, FL 34210',
+      { version: '2025-gbdt-v1', totalSf: 5200, inLotSf: 4800, stripSf: 400 },
+      {
+        attemptId: 'att-42',
+        diag: { status: 'ok', reason: 'deferred_saved' },
+        enrichedPatch: { estimatedTurfSf: 5200, turfMethod: 'manatee_aerial_pixel' },
+      },
+    );
+
+    expect(ok).toBe(true);
+    expect(calls.whereNotNulls).toEqual(['property_record']);
+    expect(calls.whereRaws).toEqual([[
+      "(NOT (property_record \\? '_pixelTurf') OR (COALESCE(property_record->'_pixelTurf'->>'version', '') <> '' AND property_record->'_pixelTurf'->>'version' <> ?))",
+      ['2025-gbdt-v1'],
+    ]]);
+    expect(calls.wheres).toContainEqual([{ payload_attempt_id: 'att-42' }]);
+    expect(calls.updates).toHaveLength(1);
+    expect(calls.updates[0].property_record.__raw).toBe('property_record || ?::jsonb');
+    expect(calls.updates[0].enriched_snapshot.__raw).toContain("COALESCE(verified_overrides, '{}'::jsonb) \\? 'measuredTurfSf'");
+  });
+
+  test('attachPixelTurfDiagToCachedLookup records attempt diagnostics via evidence helper', async () => {
+    const calls = { wheres: [], whereNulls: [], whereRaws: [], updates: [] };
+    mockDbHandler = () => ({
+      where(...args) { calls.wheres.push(args); return this; },
+      whereNull(col) { calls.whereNulls.push(col); return this; },
+      whereNotNull() { return this; },
+      whereRaw(sql) { calls.whereRaws.push(sql); return this; },
+      update: async (payload) => { calls.updates.push(payload); return 1; },
+    });
+
+    await attachPixelTurfDiagToCachedLookup(
+      '100 Oak St, Bradenton, FL 34210',
+      { status: 'fallback', reason: 'fetch_failed:HTTP 503' },
+      'att-42',
+    );
+    expect(calls.whereRaws).toEqual(['TRUE']);
+    expect(calls.wheres).toContainEqual([{ payload_attempt_id: 'att-42' }]);
+    expect(calls.updates).toHaveLength(1);
+  });
+
+  test('guards legacy null-attempt rows with payload_attempt_id IS NULL + data_saved_at and refuses unguarded writes', async () => {
+    const calls = { wheres: [], whereNulls: [], updates: [] };
+    mockDbHandler = () => ({
+      where(...args) { calls.wheres.push(args); return this; },
+      whereNull(col) { calls.whereNulls.push(col); return this; },
+      whereNotNull() { return this; },
+      whereRaw() { return this; },
+      update: async (payload) => { calls.updates.push(payload); return 1; },
+    });
+
+    const unguarded = await attachPixelTurfToCachedLookup(
+      '100 Oak St, Bradenton, FL 34210',
+      { version: '2025-gbdt-v1', totalSf: 5200 },
+      {},
+    );
+    expect(unguarded).toBe(false);
+    await attachPixelTurfDiagToCachedLookup(
+      '100 Oak St, Bradenton, FL 34210',
+      { status: 'fallback', reason: 'timeout' },
+      null,
+    );
+    expect(calls.updates).toHaveLength(0);
+
+    const legacyOk = await attachPixelTurfToCachedLookup(
+      '100 Oak St, Bradenton, FL 34210',
+      { version: '2025-gbdt-v1', totalSf: 5200 },
+      { attemptId: null, dataSavedAt: '2026-12-01T12:00:00.000Z' },
+    );
+    expect(legacyOk).toBe(true);
+    expect(calls.whereNulls).toContain('payload_attempt_id');
+    expect(calls.wheres).toContainEqual([{ data_saved_at: '2026-12-01T12:00:00.000Z' }]);
   });
 });
