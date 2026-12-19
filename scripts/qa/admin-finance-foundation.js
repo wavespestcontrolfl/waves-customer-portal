@@ -660,13 +660,18 @@ async function bankSection(page, name) {
   await page.waitForTimeout(100);
 }
 async function taxSection(page, group, leaf) {
+  assert.equal(
+    await page.getByRole("combobox", { name: /section/i }).count(),
+    0,
+    "No section combobox on Taxes",
+  );
   await page
     .getByRole("navigation", { name: "Taxes section", exact: true })
     .getByRole("button", { name: group, exact: true })
     .click();
   if (leaf)
     await page
-      .locator("main")
+      .getByRole("navigation", { name: "Tax sub-section", exact: true })
       .getByRole("button", { name: leaf, exact: true })
       .click();
   await page.waitForTimeout(150);
@@ -742,7 +747,7 @@ async function views(page, server, state, report, device) {
     );
   }
   await page.goto(`${server.baseUrl}/admin/tax`);
-  await page.getByText("Tax Collected YTD", { exact: true }).waitFor();
+  await page.getByText("Tax collected", { exact: true }).waitFor();
   await waitForFonts(page);
   for (const [group, leaf, key] of [
     ["Overview", null, "overview"],
@@ -885,11 +890,11 @@ async function workflows(page, server, state, report, device) {
       ),
   );
   await page.goto(`${server.baseUrl}/admin/tax`);
-  await page.getByText("Tax Collected YTD", { exact: true }).waitFor();
+  await page.getByText("Tax collected", { exact: true }).waitFor();
   await page.goBack();
-  await page.getByRole("heading", { name: "Banking", exact: true }).waitFor();
+  await page.getByRole("navigation", { name: "Banking section", exact: true }).waitFor();
   await page.goForward();
-  await page.getByText("Tax Collected YTD", { exact: true }).waitFor();
+  await page.getByText("Tax collected", { exact: true }).waitFor();
   for (const [group, label, key, fields] of [
     [
       "Expenses",
