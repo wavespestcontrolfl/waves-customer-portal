@@ -166,24 +166,28 @@ function normStreetKey(raw) {
   return String(raw || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+function streetMatchesCustomer(statedStreet, custStreet) {
+  if (!statedStreet) return true;
+  const statedNum = statedStreet.split(' ')[0];
+  const custNum = custStreet.split(' ')[0];
+  if (!statedNum || statedNum !== custNum) return false;
+  return custStreet.includes(statedStreet) || statedStreet.includes(custStreet);
+}
+
+function optionalFieldMatches(stated, onFile) {
+  return !stated || !onFile || stated === onFile;
+}
+
 function propertiesMatchForBooking(statedAddr, customer) {
-  if (!customer || !normStreetKey(customer.address_line1)) return false;
+  const custStreet = normStreetKey(customer && customer.address_line1);
+  if (!custStreet) return false;
   const sa = statedAddr || {};
   const statedStreet = normStreetKey(sa.street_line1 || sa.address_line1 || sa.street);
-  if (statedStreet) {
-    const custStreet = normStreetKey(customer.address_line1);
-    const statedNum = statedStreet.split(' ')[0];
-    const custNum = custStreet.split(' ')[0];
-    if (!statedNum || statedNum !== custNum) return false;
-    if (!custStreet.includes(statedStreet) && !statedStreet.includes(custStreet)) return false;
-  }
   const statedZip = String(sa.postal_code || sa.zip || '').trim().slice(0, 5);
   const custZip = String(customer.zip || '').trim().slice(0, 5);
-  if (statedZip && custZip && statedZip !== custZip) return false;
-  const statedCity = normalizeLocality(sa.city || '');
-  const custCity = normalizeLocality(customer.city || '');
-  if (statedCity && custCity && statedCity !== custCity) return false;
-  return true;
+  return streetMatchesCustomer(statedStreet, custStreet)
+    && optionalFieldMatches(statedZip, custZip)
+    && optionalFieldMatches(normalizeLocality(sa.city || ''), normalizeLocality(customer.city || ''));
 }
 
 function addressSnapshotMatchesCustomer(snapshot, customer) {

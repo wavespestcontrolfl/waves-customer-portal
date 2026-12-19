@@ -115,31 +115,43 @@ function serviceAddressOf(extraction) {
   return (prop && prop.service_address) || {};
 }
 
-function normalizePersistedRouting(call) {
-  const dec = parseJson(call && call.enforce_decision);
-  const aiVal = parseJson(call && call.ai_validation);
-  const aiRouting = (aiVal && aiVal.routing) || null;
-  const blocked = [
-    ...(Array.isArray(dec && dec.blocked_reasons) ? dec.blocked_reasons : []),
-    ...(aiRouting && aiRouting.reason ? [aiRouting.reason] : []),
-  ];
+function listOf(val) {
+  return Array.isArray(val) ? val : [];
+}
+
+function computeRoutingAllowed(dec, aiRouting) {
+  if (aiRouting && aiRouting.allowed === false) return false;
+  if (dec) return dec.auto_routed === true || dec.action === 'auto_book';
+  return Boolean(aiRouting && aiRouting.allowed === true);
+}
+
+function buildPersistedRoutingResult(dec, aiVal, aiRouting) {
+  const blocked = [...listOf(dec && dec.blocked_reasons)];
+  if (aiRouting && aiRouting.reason) blocked.push(aiRouting.reason);
   const blockingFlags = [
-    ...(Array.isArray(aiRouting && aiRouting.appointment_blocking_flags) ? aiRouting.appointment_blocking_flags : []),
-    ...(Array.isArray(aiVal && aiVal.appointment_blocking_flags) ? aiVal.appointment_blocking_flags : []),
+    ...listOf(aiRouting && aiRouting.appointment_blocking_flags),
+    ...listOf(aiVal.appointment_blocking_flags),
   ];
-  const flags = Array.isArray(aiRouting && aiRouting.flags) ? aiRouting.flags : [];
-  const decAllowed = dec ? (dec.auto_routed === true || dec.action === 'auto_book') : null;
-  const allowed = aiRouting && aiRouting.allowed === false
-    ? false
-    : Boolean(decAllowed != null ? decAllowed : (aiRouting && aiRouting.allowed === true));
-  const routingResult = dec || aiRouting || blockingFlags.length
-    ? { allowed, reason: orNull(aiRouting && aiRouting.reason), flags, blockedReasons: blocked, appointmentBlockingFlags: blockingFlags }
-    : null;
-  const av = parseJson(call && call.ai_address_validation)
-    || (aiVal && (aiVal.on_file_address_validation || aiVal.address_validation))
-    || null;
-  const knownCallerPropertyCount = Number(aiVal && aiVal.known_caller_property_count) || 0;
-  return { routingResult, addressValidation: av, knownCallerPropertyCount };
+  if (!dec && !aiRouting && !blockingFlags.length) return null;
+  return {
+    allowed: computeRoutingAllowed(dec, aiRouting),
+    reason: orNull(aiRouting && aiRouting.reason),
+    flags: listOf(aiRouting && aiRouting.flags),
+    blockedReasons: blocked,
+    appointmentBlockingFlags: blockingFlags,
+  };
+}
+
+function normalizePersistedRouting(call) {
+  const row = call || {};
+  const dec = parseJson(row.enforce_decision);
+  const aiVal = parseJson(row.ai_validation) || {};
+  const av = parseJson(row.ai_address_validation) || aiVal.on_file_address_validation || aiVal.address_validation || null;
+  return {
+    routingResult: buildPersistedRoutingResult(dec, aiVal, aiVal.routing || null),
+    addressValidation: av,
+    knownCallerPropertyCount: Number(aiVal.known_caller_property_count) || 0,
+  };
 }
 
 function requiresPositiveTerritory(offerKind) {
