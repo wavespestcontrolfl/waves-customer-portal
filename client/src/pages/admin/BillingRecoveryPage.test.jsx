@@ -122,8 +122,8 @@ describe("BillingRecoveryPage unsent drafts section", () => {
   it.each(["", "?feedback=1"])("lists unsent drafts with invoice links and the visit-marked-free tag for %s", async (query) => {
     const fetchMock = mockReads();
     renderPage(`/admin/billing-recovery${query}`);
-    expect(await screen.findByText("Bill made, never sent")).toBeInTheDocument();
-    expect(screen.getByText("The portal made these invoices as drafts. Nobody sent them, so the customer never got a bill.")).toBeInTheDocument();
+    expect(await screen.findByText("Unsent drafts")).toBeInTheDocument();
+    expect(screen.getByText("Review and send these drafts from Invoices.")).toBeInTheDocument();
     expect(await screen.findByText("Draft Customer")).toBeInTheDocument();
     expect(screen.getByText("Second Draft")).toBeInTheDocument();
     expect(screen.getByText("2 drafts · $184.30")).toBeInTheDocument();
@@ -236,7 +236,7 @@ describe("BillingRecoveryPage gated feedback and table controls", () => {
   it("announces a successful bill and refreshes every billing recovery source", async () => {
     const fetchMock = mockReads();
     renderPage("/admin/billing-recovery?feedback=1&tableControls=1");
-    fireEvent.click((await screen.findAllByRole("button", { name: "Bill" }))[0]);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
     expect(await screen.findByText("Draft invoice created. Review and send it from Invoices.")).toBeInTheDocument();
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/leaks?")).length).toBe(2));
     expect(fetchMock).toHaveBeenCalledWith(
@@ -252,7 +252,7 @@ describe("BillingRecoveryPage gated feedback and table controls", () => {
     // Legacy mode Bill
     let fetchMock = mockReads();
     renderPage("/admin/billing-recovery");
-    fireEvent.click((await screen.findAllByRole("button", { name: "Bill" }))[0]);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/unsent-drafts?")).length).toBe(2));
 
     // Mark free
@@ -291,7 +291,7 @@ describe("BillingRecoveryPage gated feedback and table controls", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     renderPage("/admin/billing-recovery?feedback=1");
-    fireEvent.click((await screen.findAllByRole("button", { name: "Bill" }))[0]);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
     fireEvent.change(screen.getByRole("combobox", { name: "Visit window" }), { target: { value: "30" } });
     expect(await screen.findByText("Thirty Day Customer")).toBeInTheDocument();
     pendingPost.resolve(response({ ok: true }));

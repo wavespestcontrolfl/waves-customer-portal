@@ -76,11 +76,11 @@ describe("Admin billing failure and draft boundaries", () => {
     });
     vi.stubGlobal("fetch", fetch);
     renderRecovery();
-    fireEvent.click(await screen.findByRole("button", { name: "Bill", exact: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Create draft", exact: true }));
     await screen.findByText("Invoice failed");
     if (nextAction === "change window") {
       fireEvent.change(screen.getByLabelText("Visit window"), { target: { value: "60" } });
-      await screen.findByRole("button", { name: "Bill", exact: true });
+      await screen.findByRole("button", { name: "Create draft", exact: true });
     } else {
       fireEvent.click(screen.getByRole("button", { name: "Mark free", exact: true }));
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Mark free", exact: true }));

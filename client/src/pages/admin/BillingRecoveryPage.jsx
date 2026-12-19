@@ -4,7 +4,7 @@
  * Three jobs:
  *   1. Surface completed visits that were never invoiced (the silent leak:
  *      priced, non-autopay, per-visit-billed customers whose completion missed
- *      the invoice gate). One-click "Bill" cuts a DRAFT invoice; "Mark free"
+ *      the invoice gate). "Create draft" creates a DRAFT invoice; "Mark free"
  *      records an intentionally-$0 visit (callback, in-window rodent trap check,
  *      waived inspection, follow-up, appointment service) so it leaves the queue
  *      and starts labeling the data.
@@ -26,11 +26,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Banknote } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import { CompactStatSummary, CompactStatItem } from "../../components/admin/CompactStatSummary";
 import {
-  Button, Badge, Card, CardHeader, CardTitle, CardBody,
-  Table, THead, TBody, TR, TH, TD, Select, Textarea,
+  MoneyHeader,
+  MoneyHelpNote,
+  MoneySectionCard,
+  MoneySummaryGrid,
+} from "../../components/admin/MoneyLayout";
+import {
+  Button, Badge, Select, Textarea,
   TablePagination, TableToolbar, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter,
   ActionFeedback, Field, Input, UiSurface, buttonStyles, cn,
 } from "../../components/ui";
@@ -104,10 +107,6 @@ async function adminFetch(path, options = {}) {
   return r.json();
 }
 
-function StatCard({ label, value, sub, alert }) {
-  return <CompactStatItem label={label} value={value == null ? "—" : formatMoney(value)} sub={sub} alert={alert} />;
-}
-
 // Status-only completions (no service_records row) can't be billed here —
 // the completion flow must mint the record first. Same deep link the tech
 // home uses: DispatchPageV2 consumes ?completeService= once and opens
@@ -133,21 +132,24 @@ function visitSearchText(visit) {
   ].filter(Boolean).join(" ").toLocaleLowerCase();
 }
 
+function openVisitDialog(event, open, visit) {
+  event.currentTarget.focus({ preventScroll: true });
+  open(visit);
+}
+
 function VisitRow({ visit, busy, billing, onBill, onFree, onElsewhere }) {
   const statusOnly = visit.leak_kind === "completed_no_service_record";
   const ago = daysSince(visit.completed_at);
   return (
-    <TR>
-      <TD>{visit.customer || "—"}</TD>
-      <TD data-label="Visit" className="text-ink-secondary u-nums">
-        <span>
-        {formatETDate(visit.completed_at)}
-        {ago != null && <span> · {ago}d ago</span>}
-        </span>
-      </TD>
-      <TD data-label="Service">
-        <div>
-        {visit.service_type || "—"}
+    <tr className="money-visit-row">
+      <td className="money-visit-identity">
+        <div className="money-visit-customer">{visit.customer || "—"}</div>
+        <div className="money-subline u-nums">
+          {formatETDate(visit.completed_at)}
+          {ago != null && <> · {ago}d ago</>}
+          {" · "}
+          {visit.service_type || "—"}
+        </div>
         {statusOnly && (
           <div className="text-ui-caption text-alert-fg mt-1">Completed by status only — no service record yet</div>
         )}
@@ -166,50 +168,53 @@ function VisitRow({ visit, busy, billing, onBill, onFree, onElsewhere }) {
             Prepay bill {visit.prepay_invoice_number} covers this visit — mark it billed elsewhere on that bill, do not bill it again
           </div>
         )}
-        </div>
-      </TD>
-      <TD data-label="Price" nums>{visit.price == null ? "—" : formatMoney(visit.price)}</TD>
-      <TD data-label="Actions" align="right">
-        <div className="ui-record-actions justify-end">
+      </td>
+      <td className="money-visit-price">{visit.price == null ? "—" : formatMoney(visit.price)}</td>
+      <td className="money-visit-actions-cell">
+        <div className="money-visit-actions">
           {statusOnly ? (
             <a
               href={completionDeepLink(visit)}
-              className={buttonStyles({ variant: "secondary", density: "comfortable" })}
+              className={cn(buttonStyles({ variant: "secondary", density: "comfortable" }), "money-visit-primary-action")}
               title="Opens this visit's completion on the dispatch day — completing it mints the service record and invoice"
             >
               Open completion
             </a>
           ) : (
             <Button
-              size="sm"
               variant="secondary"
+              className="money-visit-primary-action"
               loading={billing}
               disabled={busy || !visit.billable}
               onClick={() => onBill(visit)}
               title={!visit.billable ? "No completion record — cannot invoice" : undefined}
             >
-              Bill
+              Create draft
             </Button>
           )}
           {/* A status-only visit must finish its closeout first (the server refuses). */}
           {!statusOnly && (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={(event) => {
-              event.currentTarget.focus({ preventScroll: true });
-              onElsewhere(visit);
-            }}>
+            <button
+              type="button"
+              className="money-link-btn u-focus-ring"
+              disabled={busy}
+              onClick={(event) => openVisitDialog(event, onElsewhere, visit)}
+            >
               Billed elsewhere
-            </Button>
+            </button>
           )}
-          <Button size="sm" variant="ghost" disabled={busy} onClick={(event) => {
-            event.currentTarget.focus({ preventScroll: true });
-            onFree(visit);
-          }}>
+          <button
+            type="button"
+            className="money-link-btn u-focus-ring"
+            disabled={busy}
+            onClick={(event) => openVisitDialog(event, onFree, visit)}
+          >
             Mark free
-          </Button>
+          </button>
         </div>
-        {!statusOnly && !visit.billable && <p className="text-ui-caption text-ink-secondary">No completion record — cannot invoice</p>}
-      </TD>
-    </TR>
+        {!statusOnly && !visit.billable && <p className="text-ui-caption text-ink-secondary mt-1">No completion record — cannot invoice</p>}
+      </td>
+    </tr>
   );
 }
 
@@ -233,7 +238,7 @@ function VisitTable({ label, visits, controlsEnabled, busyId, freeFor, elsewhere
   return (
     <>
       {controlsEnabled && (
-        <div className="mb-3 grid gap-2">
+        <div className="money-card-section-pad grid gap-2">
           <TableToolbar label={label} search={search}
             onSearchChange={(value) => { setSearch(value); setPage(1); }}
             searchPlaceholder="Search customer, service, or invoice"
@@ -242,18 +247,26 @@ function VisitTable({ label, visits, controlsEnabled, busyId, freeFor, elsewhere
         </div>
       )}
       {displayed.length ? (
-        <Table layout="records" aria-label={controlsEnabled ? label : undefined}>
-          <THead><TR><TH>Customer</TH><TH>Visit</TH><TH>Service</TH><TH align="right">Price</TH><TH align="right">Action</TH></TR></THead>
-          <TBody>{displayed.map((visit) => (
+        <table className="money-visit-table" aria-label={label}>
+          <thead className="sr-only"><tr><th>Customer &amp; visit</th><th>Price</th><th>Action</th></tr></thead>
+          <tbody>{displayed.map((visit) => (
             <VisitRow key={visit.scheduled_service_id} visit={visit} busy={!!busyId}
               billing={busyId === visit.scheduled_service_id && !freeFor && !elsewhereFor}
               onBill={(selected) => onBill(selected, confirmBill ? { confirm: true } : undefined)}
               onFree={onFree} onElsewhere={onElsewhere} />
-          ))}</TBody>
-        </Table>
-      ) : <ActionFeedback className="justify-center py-6 text-center">No visits match these controls.</ActionFeedback>}
-      {controlsEnabled && <TablePagination label={label} page={page} totalPages={totalPages}
-        total={shown.length} pageSize={VISIT_PAGE_SIZE} onPageChange={setPage} itemLabel="visits" />}
+          ))}</tbody>
+        </table>
+      ) : (
+        <div className="money-card-section-pad">
+          <ActionFeedback className="justify-center py-4 text-center">No visits match these controls.</ActionFeedback>
+        </div>
+      )}
+      {controlsEnabled && (
+        <div className="money-card-section-pad">
+          <TablePagination label={label} page={page} totalPages={totalPages}
+            total={shown.length} pageSize={VISIT_PAGE_SIZE} onPageChange={setPage} itemLabel="visits" />
+        </div>
+      )}
     </>
   );
 }
@@ -264,41 +277,50 @@ function EmptyFeedback({ feedbackEnabled, children, className }) {
     : <div className={cn("text-ui-body text-ink-secondary", className)}>{children}</div>;
 }
 
+function countLabel(count, noun) {
+  if (count == null) return "—";
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
 function VisitQueues({ feedbackEnabled, controlsEnabled, loading, error, onRetry, data, busyId, freeFor, elsewhereFor, onBill, onFree, onElsewhere }) {
+  const leakCount = data?.leaks?.length || 0;
+  const reviewCount = data?.needs_review?.length || 0;
   return (
     <>
-      {feedbackEnabled && loading && <ActionFeedback className="mb-5 min-h-20">Loading uninvoiced visits and review queue…</ActionFeedback>}
+      {feedbackEnabled && loading && <ActionFeedback className="mb-4 min-h-20">Loading uninvoiced visits and review queue…</ActionFeedback>}
       {feedbackEnabled && error && (
-        <ActionFeedback error onRetry={onRetry} className="mb-5">
+        <ActionFeedback error onRetry={onRetry} className="mb-4">
           Uninvoiced visits and Needs review couldn't be loaded. Other billing recovery sections are still available.
         </ActionFeedback>
       )}
       {data && (
         <>
-          <Card className="mb-6">
-            <CardHeader><CardTitle>Uninvoiced completed visits</CardTitle></CardHeader>
-            <CardBody>
-              {data.leaks?.length ? (
-                <VisitTable label="Uninvoiced visits" visits={data.leaks} controlsEnabled={controlsEnabled}
-                  busyId={busyId} freeFor={freeFor} elsewhereFor={elsewhereFor}
-                  onBill={onBill} onFree={onFree} onElsewhere={onElsewhere} />
-              ) : (
-                <EmptyFeedback feedbackEnabled={feedbackEnabled} className="justify-center py-6 text-center">No uninvoiced visits in this window.</EmptyFeedback>
-              )}
-            </CardBody>
-          </Card>
-          {data.needs_review?.length > 0 && (
-            <Card className="mb-6">
-              <CardHeader>
-                <CardTitle>Needs review — recurring or partially prepaid</CardTitle>
-                <p className="text-ui-caption text-ink-secondary mt-1">These have a monthly rate, a partial prepayment, or bill per application — confirm they aren't already billed (cadence or completion auto-charge), and bill partial-prepay visits manually so the credit is applied.</p>
-              </CardHeader>
-              <CardBody>
-                <VisitTable label="Needs review visits" visits={data.needs_review} controlsEnabled={controlsEnabled}
-                  busyId={busyId} freeFor={freeFor} elsewhereFor={elsewhereFor} confirmBill
-                  onBill={onBill} onFree={onFree} onElsewhere={onElsewhere} />
-              </CardBody>
-            </Card>
+          <MoneySectionCard
+            title="Uninvoiced visits"
+            right={countLabel(leakCount, "visit")}
+          >
+            {leakCount ? (
+              <VisitTable label="Uninvoiced visits" visits={data.leaks} controlsEnabled={controlsEnabled}
+                busyId={busyId} freeFor={freeFor} elsewhereFor={elsewhereFor}
+                onBill={onBill} onFree={onFree} onElsewhere={onElsewhere} />
+            ) : (
+              <div className="money-row">
+                <EmptyFeedback feedbackEnabled={feedbackEnabled} className="w-full">No uninvoiced visits in this window.</EmptyFeedback>
+              </div>
+            )}
+          </MoneySectionCard>
+          {reviewCount > 0 && (
+            <MoneySectionCard
+              title="Needs review"
+              right={countLabel(reviewCount, "visit")}
+            >
+              <div className="money-warn">
+                Check monthly and per-application visits for automatic charges. Bill partial prepayments manually to apply the credit.
+              </div>
+              <VisitTable label="Needs review visits" visits={data.needs_review} controlsEnabled={controlsEnabled}
+                busyId={busyId} freeFor={freeFor} elsewhereFor={elsewhereFor} confirmBill
+                onBill={onBill} onFree={onFree} onElsewhere={onElsewhere} />
+            </MoneySectionCard>
           )}
         </>
       )}
@@ -309,121 +331,193 @@ function VisitQueues({ feedbackEnabled, controlsEnabled, loading, error, onRetry
 function UnsentDraftsSection({ feedbackEnabled, loading, error, onRetry, unsentDrafts }) {
   const drafts = unsentDrafts?.drafts || [];
   let body;
-  if (loading) body = feedbackEnabled
-    ? <ActionFeedback className="min-h-20">Loading unsent draft invoices…</ActionFeedback>
-    : <div role="status" className="text-ui-body text-ink-secondary py-4 text-center">Loading…</div>;
+  if (loading) body = (
+    <div className="money-card-section-pad">
+      {feedbackEnabled
+        ? <ActionFeedback className="min-h-20">Loading unsent draft invoices…</ActionFeedback>
+        : <div role="status" className="text-ui-body text-ink-secondary py-2">Loading…</div>}
+    </div>
+  );
   else if (error) body = (
-    <ActionFeedback error onRetry={onRetry}>Unsent draft invoices couldn't be loaded. Other billing recovery sections are still available.</ActionFeedback>
+    <div className="money-card-section-pad">
+      <ActionFeedback error onRetry={onRetry}>Unsent draft invoices couldn't be loaded. Other billing recovery sections are still available.</ActionFeedback>
+    </div>
   );
   else if (drafts.length) body = (
     <>
-      <p className="text-ui-label font-medium text-ink-secondary mb-3 u-nums">
-        {drafts.length} draft{drafts.length === 1 ? "" : "s"} · {formatMoney(unsentDrafts.summary?.total)}
-      </p>
-      <Table layout="records">
-        <THead><TR><TH>Customer</TH><TH>Visit</TH><TH>Service</TH><TH align="right">Amount</TH><TH align="right">Invoice</TH></TR></THead>
-        <TBody>{drafts.map((draft) => (
-          <TR key={draft.invoice_id}>
-            <TD>{`${draft.first_name || ""} ${draft.last_name || ""}`.trim() || "—"}</TD>
-            <TD data-label="Visit" className="text-ink-secondary u-nums">{draft.scheduled_date ? formatDateOnly(draft.scheduled_date) : formatETDate(draft.completed_at)}</TD>
-            <TD data-label="Service">
-              <div>
-                {draft.service_type || "—"}
-                {draft.visit_marked_free && <div className="mt-1"><Badge tone="neutral">visit marked free</Badge></div>}
-              </div>
-            </TD>
-            <TD data-label="Amount" nums>{formatMoney(draft.total)}</TD>
-            <TD data-label="Invoice" align="right">
-              <a href={`/admin/invoices?invoice=${encodeURIComponent(draft.invoice_id)}`} className="inline-flex items-center text-zinc-900 underline-offset-2 hover:underline u-focus-ring" data-ui-text-action>
-                {draft.invoice_number}
-              </a>
-            </TD>
-          </TR>
-        ))}</TBody>
-      </Table>
+      <div className="money-card-section-pad text-ink-secondary">
+        Review and send these drafts from Invoices.
+      </div>
+      {drafts.map((draft) => (
+        <div key={draft.invoice_id} className="money-row">
+          <div className="money-row-main">
+            <div className="money-row-label">{`${draft.first_name || ""} ${draft.last_name || ""}`.trim() || "—"}</div>
+            <div className="money-subline u-nums">
+              {draft.scheduled_date ? formatDateOnly(draft.scheduled_date) : formatETDate(draft.completed_at)}
+              {" · "}
+              {draft.service_type || "—"}
+            </div>
+            {draft.visit_marked_free && <div className="mt-1"><Badge tone="neutral">visit marked free</Badge></div>}
+          </div>
+          <div className="money-row-actions">
+            <span className="money-row-value">{formatMoney(draft.total)}</span>
+            <a
+              href={`/admin/invoices?invoice=${encodeURIComponent(draft.invoice_id)}`}
+              className="money-link-action u-focus-ring"
+              data-ui-text-action
+            >
+              {draft.invoice_number}
+            </a>
+          </div>
+        </div>
+      ))}
     </>
   );
-  else body = <EmptyFeedback feedbackEnabled={feedbackEnabled} className="justify-center py-4 text-center">No unsent drafts.</EmptyFeedback>;
+  else body = (
+    <div className="money-row">
+      <EmptyFeedback feedbackEnabled={feedbackEnabled} className="w-full">No unsent drafts.</EmptyFeedback>
+    </div>
+  );
 
   return (
-    <Card className="mb-6">
-      <CardHeader>
-        <CardTitle>Bill made, never sent</CardTitle>
-        <p className="text-ui-caption text-ink-secondary mt-1">The portal made these invoices as drafts. Nobody sent them, so the customer never got a bill.</p>
-      </CardHeader>
-      <CardBody>{body}</CardBody>
-    </Card>
+    <MoneySectionCard
+      title="Unsent drafts"
+      right={drafts.length ? `${countLabel(drafts.length, "draft")} · ${formatMoney(unsentDrafts.summary?.total)}` : undefined}
+    >
+      {body}
+    </MoneySectionCard>
   );
 }
 
 function AgingSection({ feedbackEnabled, loading, error, onRetry, aging }) {
   const buckets = aging?.aging || {};
   let body;
-  if (feedbackEnabled && loading) body = <ActionFeedback className="min-h-20">Loading accounts receivable aging…</ActionFeedback>;
+  if (feedbackEnabled && loading) body = (
+    <div className="money-card-section-pad">
+      <ActionFeedback className="min-h-20">Loading accounts receivable aging…</ActionFeedback>
+    </div>
+  );
   else if (feedbackEnabled && error) body = (
-    <ActionFeedback error onRetry={onRetry}>Accounts receivable aging couldn't be loaded. Visit recovery and at-risk MRR are still available.</ActionFeedback>
+    <div className="money-card-section-pad">
+      <ActionFeedback error onRetry={onRetry}>Accounts receivable aging couldn't be loaded. Visit recovery and at-risk MRR are still available.</ActionFeedback>
+    </div>
   );
   else body = (
     <>
-      <CompactStatSummary columns={4} className="mb-5">
-        <StatCard label="Current" value={buckets.current} />
-        <StatCard label="1–30 days" value={buckets.days_30} />
-        <StatCard label="31–60 days" value={buckets.days_60} />
-        <StatCard label="61–90+ days" value={buckets.days_90_plus} alert={buckets.days_90_plus > 0} />
-      </CompactStatSummary>
+      {[
+        ["Current", buckets.current, false],
+        ["1–30 days", buckets.days_30, false],
+        ["31–60 days", buckets.days_60, false],
+        ["61 days or more", buckets.days_90_plus, buckets.days_90_plus > 0],
+      ].map(([label, amount, alert]) => (
+        <div key={label} className="money-row">
+          <span className="money-subline">{label}</span>
+          <strong className={cn("money-row-value", alert && "text-alert-fg")}>
+            {amount == null ? "—" : formatMoney(amount)}
+          </strong>
+        </div>
+      ))}
       {aging?.top_balances?.length ? (
-        <Table layout="records">
-          <THead><TR><TH>Customer</TH><TH>Status</TH><TH>Due</TH><TH align="right">Amount</TH></TR></THead>
-          <TBody>{aging.top_balances.map((balance) => (
-            <TR key={balance.invoice_id}>
-              <TD>{balance.customer}</TD>
-              <TD data-label="Status"><span><Badge tone={String(balance.status).toLowerCase() === "overdue" ? "alert" : "neutral"}>{balance.status}</Badge></span></TD>
-              <TD data-label="Due" className="text-ink-secondary u-nums">{formatDateOnly(balance.due_date)}</TD>
-              <TD data-label="Amount" nums>{balance.amount == null ? "—" : formatMoney(balance.amount)}</TD>
-            </TR>
-          ))}</TBody>
-        </Table>
-      ) : <EmptyFeedback feedbackEnabled={feedbackEnabled} className="justify-center py-4 text-center">No outstanding balances.</EmptyFeedback>}
+        aging.top_balances.map((balance) => (
+          <div key={balance.invoice_id} className="money-row">
+            <div className="money-row-main">
+              <div className="money-payer-head">
+                <span className="money-row-label">{balance.customer}</span>
+                <Badge tone={String(balance.status).toLowerCase() === "overdue" ? "alert" : "neutral"}>{balance.status}</Badge>
+              </div>
+              <div className="money-subline u-nums">Due {formatDateOnly(balance.due_date)}</div>
+            </div>
+            <strong className="money-row-value">{balance.amount == null ? "—" : formatMoney(balance.amount)}</strong>
+          </div>
+        ))
+      ) : (
+        <div className="money-row">
+          <EmptyFeedback feedbackEnabled={feedbackEnabled} className="w-full">No outstanding balances.</EmptyFeedback>
+        </div>
+      )}
     </>
   );
-  return <Card><CardHeader><CardTitle>Accounts receivable aging</CardTitle></CardHeader><CardBody>{body}</CardBody></Card>;
+  return <MoneySectionCard title="Invoice aging">{body}</MoneySectionCard>;
 }
 
 function AtRiskSection({ feedbackEnabled, loading, error, onRetry, atRiskMrr }) {
   let body;
-  if (feedbackEnabled && loading) body = <ActionFeedback className="min-h-20">Loading at-risk MRR accounts…</ActionFeedback>;
+  if (feedbackEnabled && loading) body = (
+    <div className="money-card-section-pad">
+      <ActionFeedback className="min-h-20">Loading at-risk MRR accounts…</ActionFeedback>
+    </div>
+  );
   else if (feedbackEnabled && error) body = (
-    <ActionFeedback error onRetry={onRetry}>At-risk MRR accounts couldn't be loaded. Visit recovery and AR aging are still available.</ActionFeedback>
+    <div className="money-card-section-pad">
+      <ActionFeedback error onRetry={onRetry}>At-risk MRR accounts couldn't be loaded. Visit recovery and AR aging are still available.</ActionFeedback>
+    </div>
   );
-  else if (atRiskMrr?.accounts?.length) body = (
-    <Table layout="records">
-      <THead><TR><TH>Customer</TH><TH>Why at risk</TH><TH align="right">Monthly</TH></TR></THead>
-      <TBody>{atRiskMrr.accounts.map((account) => (
-        <TR key={account.id}>
-          <TD><a href={`/admin/customers?customerId=${account.id}`} className="inline-flex items-center text-zinc-900 underline-offset-2 hover:underline u-focus-ring" data-ui-text-action>
-            {`${account.firstName || ""} ${account.lastName || ""}`.trim() || "Unnamed account"}
-          </a></TD>
-          <TD data-label="Why at risk"><span className="inline-flex flex-wrap gap-1">
-            {account.causes.map((cause) => <Badge key={cause} tone="neutral">{AT_RISK_CAUSE_LABELS[cause] || cause}</Badge>)}
-          </span></TD>
-          <TD data-label="Monthly" nums>{account.monthlyRate == null ? "—" : formatMoney(account.monthlyRate)}</TD>
-        </TR>
-      ))}</TBody>
-    </Table>
+  else if (atRiskMrr?.accounts?.length) body = atRiskMrr.accounts.map((account) => (
+    <div key={account.id} className="money-row">
+      <div className="money-row-main">
+        <a
+          href={`/admin/customers?customerId=${account.id}`}
+          className="money-link-action u-focus-ring px-0"
+          data-ui-text-action
+        >
+          {`${account.firstName || ""} ${account.lastName || ""}`.trim() || "Unnamed account"}
+        </a>
+        <div className="flex flex-wrap gap-1 mt-1">
+          {account.causes.map((cause) => <Badge key={cause} tone="neutral">{AT_RISK_CAUSE_LABELS[cause] || cause}</Badge>)}
+        </div>
+      </div>
+      <strong className="money-row-value">{account.monthlyRate == null ? "—" : formatMoney(account.monthlyRate)}</strong>
+    </div>
+  ));
+  else if (atRiskMrr) body = (
+    <div className="money-row">
+      <EmptyFeedback feedbackEnabled={feedbackEnabled} className="w-full">No accounts at risk.</EmptyFeedback>
+    </div>
   );
-  else if (atRiskMrr) body = <EmptyFeedback feedbackEnabled={feedbackEnabled} className="justify-center py-4 text-center">Every recurring account is clear to bill.</EmptyFeedback>;
-  else body = <ActionFeedback error onRetry={onRetry}>At-risk accounts couldn't be loaded — refresh to retry.</ActionFeedback>;
+  else body = (
+    <div className="money-card-section-pad">
+      <ActionFeedback error onRetry={onRetry}>At-risk accounts couldn't be loaded — refresh to retry.</ActionFeedback>
+    </div>
+  );
 
   return (
-    <Card className="mt-6">
-      <CardHeader>
-        <CardTitle>At-risk MRR</CardTitle>
-        <p className="text-ui-caption text-ink-secondary mt-1">
-          Recurring accounts whose next monthly charge isn't expected to land. Same definition as the dashboard's MRR tile and its "MRR at risk" action item{atRiskMrr ? ` — ${formatMoney(atRiskMrr.atRisk)} across ${atRiskMrr.count} account${atRiskMrr.count === 1 ? "" : "s"}` : ""}.
-        </p>
-      </CardHeader>
-      <CardBody>{body}</CardBody>
-    </Card>
+    <MoneySectionCard
+      title="At-risk recurring accounts"
+      right={atRiskMrr ? `${formatMoney(atRiskMrr.atRisk)} · ${countLabel(atRiskMrr.count, "account")}` : undefined}
+    >
+      {body}
+    </MoneySectionCard>
+  );
+}
+
+function RecoverySummary({ summary, aging }) {
+  const money = (amount) => amount == null ? "—" : formatMoney(amount);
+  const visits = countLabel(summary?.leak_visits, "visit");
+  const customers = countLabel(summary?.leak_customers, "customer");
+  return (
+    <MoneySummaryGrid items={[
+      {
+        label: "Uninvoiced",
+        value: money(summary?.leak_dollars),
+        sub: summary ? `${visits} · ${customers}` : "—",
+      },
+      {
+        label: "Needs review",
+        value: money(summary?.review_dollars),
+        sub: countLabel(summary?.review_visits, "visit"),
+      },
+      {
+        label: "Outstanding",
+        value: money(aging?.total_outstanding),
+        sub: countLabel(aging?.invoice_count, "invoice"),
+      },
+      {
+        label: "Overdue",
+        value: money(aging?.total_overdue),
+        sub: "Included in total",
+        alert: aging?.total_overdue > 0,
+      },
+    ]} />
   );
 }
 
@@ -678,36 +772,34 @@ export default function BillingRecoveryPage() {
   const closeElsewhere = () => { if (!busyRef.current) setElsewhereFor(null); };
 
   return (
-    <UiSurface density="comfortable" className="max-w-[1300px] mx-auto">
-      <AdminCommandHeader title="Billing recovery" icon={Banknote} variant="workspace" />
-      <div className="flex flex-col sm:flex-row items-start justify-between gap-4 mb-5">
-        <div>
-          <p className="text-ui-body text-ink-secondary">
-            Completed visits that were never invoiced, plus aging receivables. Monthly-autopay visits are excluded — they bill separately; per-application visits surface under Needs review.
-          </p>
-        </div>
-        <Field label="Visit window" className="w-full sm:w-48 shrink-0">
-        <Select value={days} onChange={(e) => setDays(Number(e.target.value))}>
-          <option value={30}>Last 30 days</option>
-          <option value={60}>Last 60 days</option>
-          <option value={90}>Last 90 days</option>
-          <option value={365}>Last 365 days</option>
-        </Select>
-        </Field>
-      </div>
+    <UiSurface density="comfortable" className="money-page max-w-[1300px] mx-auto">
+      <MoneyHeader
+        title="Recovery"
+        icon={Banknote}
+        right={
+          <label>
+            <span className="sr-only">Visit window</span>
+            <Select className="money-window-select" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+              <option value={30}>Visits · 30 days</option>
+              <option value={60}>Visits · 60 days</option>
+              <option value={90}>Visits · 90 days</option>
+              <option value={365}>Visits · 365 days</option>
+            </Select>
+          </label>
+        }
+      />
 
       {!feedbackEnabled && error && (
-        <ActionFeedback error onRetry={loadLegacy} className="mb-5">{error}</ActionFeedback>
+        <ActionFeedback error onRetry={loadLegacy} className="mb-4">{error}</ActionFeedback>
       )}
-      {actionError && <ActionFeedback error className="mb-5">{actionError}</ActionFeedback>}
-      {feedbackEnabled && actionNotice && <ActionFeedback className="mb-5">{actionNotice}</ActionFeedback>}
+      {actionError && <ActionFeedback error className="mb-4">{actionError}</ActionFeedback>}
+      {feedbackEnabled && actionNotice && <ActionFeedback className="mb-4">{actionNotice}</ActionFeedback>}
 
-      <CompactStatSummary columns={4} className="mb-6">
-        <StatCard label="Uninvoiced (leak)" value={summary?.leak_dollars} sub={`${summary?.leak_visits ?? "—"} visits · ${summary?.leak_customers ?? "—"} customers`} />
-        <StatCard label="Needs review" value={summary?.review_dollars} sub={`${summary?.review_visits ?? "—"} recurring visits`} />
-        <StatCard label="AR outstanding" value={visibleAging?.total_outstanding} sub={`${visibleAging?.invoice_count ?? "—"} invoices`} />
-        <StatCard label="AR overdue" value={visibleAging?.total_overdue} alert={visibleAging?.total_overdue > 0} />
-      </CompactStatSummary>
+      <RecoverySummary summary={summary} aging={visibleAging} />
+
+      <MoneyHelpNote>
+        The date filter covers visits and drafts. Open invoices include all dates. Monthly autopay bills separately.
+      </MoneyHelpNote>
 
       {!feedbackEnabled && loading ? (
         <div role="status" className="text-ui-body text-ink-secondary min-h-[240px] py-10 text-center">Loading…</div>
