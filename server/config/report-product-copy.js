@@ -326,6 +326,15 @@ const REPORT_PRODUCT_COPY = [
     // 2026-09-28) — never render an empty/placeholder line for it.
     petsKids: 'Follows the spray it’s mixed into.',
   },
+  {
+    // Owner ruling 2026-12-19: Bora-Care wood treatment report wording
+    // (Nisus EPA 64405-1, 40% disodium octaborate tetrahydrate). Narrow
+    // wood-destroying-organism product — no "also labeled for N+ pests" line.
+    epaReg: '64405-1',
+    names: ['bora-care', 'boracare'],
+    howItWorks: 'A borate solution applied to bare structural wood that penetrates into the wood to protect treated framing against wood-destroying insects and decay fungi. Painted or sealed surfaces cannot absorb borate.',
+    petsKids: 'Keep people and pets out of treated wood and attic areas until surfaces have fully absorbed and dried.',
+  },
 ];
 
 const BY_EPA_REG = new Map();

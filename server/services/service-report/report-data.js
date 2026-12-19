@@ -14,6 +14,7 @@ const { buildPhotoFindings, photoFindingsSignatureState } = require('./lawn-phot
 const { METHOD_LABELS, renderTreatmentMap } = require('./treatment-map');
 const { detectServiceLine, getServiceLineConfig, getAdvisoryDefaults, isSprayApplicationMethod, isNonBaitPesticideProduct, isProductApplicationRow, isTermiteNoReentryServiceType } = require('./service-line-configs');
 const { isTermiteBaitServiceName, termiteBaitSnapshotOf, recordStage, isMonitoringServiceKey, TERMITE_BAIT_TYPED_TYPE } = require('./termite-report-v2');
+const { buildBoraCareSummary } = require('./boracare-report');
 const { cockroachSnapshotOf, resolveCockroachProgram, cockroachProgramSignature } = require('./cockroach-report-v2');
 const { customerVisiblePressureIndex } = require('../pest-pressure/display');
 const { loadActiveConfig, loadScoreForServiceRecord, loadHistoryForCustomer } = require('../pest-pressure/store');
@@ -4881,6 +4882,11 @@ function shouldRunLiveNarrative(opts) {
   return opts?.mode === 'live' && opts?.skipNarrativeGeneration !== true;
 }
 
+function attachBoraCareSummary(service, payload) {
+  const boraCareSummary = buildBoraCareSummary({ service, data: payload });
+  return boraCareSummary ? { ...payload, boraCareSummary } : payload;
+}
+
 async function buildReportV1Data(joinedService, token, knex = db, options = {}) {
   // Identity facts frozen at completion (report-identity-snapshot.js)
   // overlay the live customer/schedule/technician join; pre-snapshot
@@ -7227,7 +7233,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     }
   }
 
-  return {
+  return attachBoraCareSummary(service, {
     reportVersion: 'service_report_v1',
     reportV2,
     token,
@@ -7651,7 +7657,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
         moisture: service.soil_moisture,
       },
     },
-  };
+  });
 }
 
 // Pure — the termite bait-station pin-animation payload flag (owner ask

@@ -17,6 +17,7 @@ import {
   RodentInspectionScopeFooter,
   RodentInspectionSummaryAndTable,
 } from '../components/report/RodentInspectionPdfSections';
+import { BoraCarePdfSection, resolveBoraCareAreaLabel } from '../components/report/boracare/BoraCareReportCard';
 
 // Work-order style service report document (owner direction 2026-08-03,
 // modeled on the TruGreen WO / All U Need service-notification formats):
@@ -1163,16 +1164,14 @@ export default function ServiceReportDocument({ data, token }) {
                 paragraph prints as before. */}
             {summaryParagraphs.map((paragraph) => (
               <ReportText
-                key={paragraph}
-                text={paragraph}
-                sections={data.reportSections}
+                key={paragraph} text={paragraph} sections={data.reportSections}
                 style={{ margin: '3px 0', fontSize: 11.5, lineHeight: 1.5, color: INK }}
                 titleStyle={{ fontSize: 12, margin: '8px 0 2px', color: NAVY }}
               />
             ))}
           </div>
         )}
-
+        <BoraCarePdfSection summary={data.boraCareSummary} SectionHeader={SectionHeader} InfoRow={InfoRow} mutedColor={MUTED} />
         {/* GATE_LAWN_TECH_PARAGRAPH / GATE_TS_TECH_PARAGRAPH: the same frozen paragraph the
             web report prints under "What we applied today", word for word
             (lead.techParagraph for lawn, reportV2.techParagraph for tree & shrub).
@@ -1562,7 +1561,7 @@ export default function ServiceReportDocument({ data, token }) {
                             {!hideAreas && Array.isArray(app.targets) && app.targets.length > 0 && (
                               <div><strong style={{ color: INK, fontWeight: 600 }}>Target:</strong> {app.targets.join(', ')}</div>
                             )}
-                            {!hideAreas && (
+                            {resolveBoraCareAreaLabel(zoneNames(app, data.zones, data.serviceLine), data.boraCareSummary, { hideAreas }) && (
                               <div><strong style={{ color: INK, fontWeight: 600 }}>Areas:</strong> {zoneNames(app, data.zones, data.serviceLine)}</div>
                             )}
                             {(product.precaution_summary || product.reentry_summary) && (

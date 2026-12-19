@@ -1820,15 +1820,33 @@ const VISIT_LIMITS = {
   floors: [{ amount: 100, unit: 'lb' }, { amount: 640, unit: 'fl_oz' }, { amount: 50, unit: 'each' }],
   unknownDimensionCap: 50,
 };
+// Owner ruling 2026-12-19: Bora-Care attic jobs routinely apply 6–12+ gal of concentrate in a single visit.
+// Raise only Bora-Care's fluid ceiling from 5 gal (640 fl oz) to 15 gal (1,920 fl oz) concentrate so stock
+// deduction and job costing work while keeping every other liquid capped at 5 gal.
+const BORA_CARE_VISIT_LIMIT_FL_OZ = 1920;
+const BORA_CARE_LIMIT_EPA_REG = '64405-1';
+const BORA_CARE_LIMIT_NAME_RE = /\bbora[\s_-]*care\b/i;
+
+function isBoraCareLimitProduct(product) {
+  if (!product || typeof product !== 'object') return false;
+  const epa = String(product.epa_reg_number || product.epa_registration_number || product.epaReg || '').trim();
+  if (epa === BORA_CARE_LIMIT_EPA_REG) return true;
+  return BORA_CARE_LIMIT_NAME_RE.test(String(product.name || product.product_name || '').trim());
+}
 
 // What one line counts for against a visit limit, from its SUBMITTED unit alone (the catalog's stock unit is irrelevant, so a
 // blank or odd stock unit cannot split one product into groups): the amount converted to its dimension's base unit (fl oz,
 // lb, each) against that dimension's limit, or, for a unit with no known dimension, the submitted number against the cap
 // (its bucket is the unit string). Pure.
-function visitLimitShare({ amount, amountUnit }) {
+function visitLimitShare({ amount, amountUnit, product = null }) {
   for (const floor of VISIT_LIMITS.floors) {
     const value = convertInventoryQuantity(amount, amountUnit, floor.unit);
-    if (value != null) return { value, limit: floor.amount, bucket: floor.unit, baseUnit: floor.unit };
+    if (value != null) {
+      const limit = floor.unit === 'fl_oz' && isBoraCareLimitProduct(product)
+        ? BORA_CARE_VISIT_LIMIT_FL_OZ
+        : floor.amount;
+      return { value, limit, bucket: floor.unit, baseUnit: floor.unit };
+    }
   }
   return { value: amount, limit: VISIT_LIMITS.unknownDimensionCap, bucket: `unit:${String(amountUnit || '').trim().toLowerCase()}`, baseUnit: null };
 }
@@ -1890,7 +1908,7 @@ function visitLimitInput(submitted, catalogRow) {
   const amount = submitted.totalAmount;
   if (!catalogRow || !amount || !Number.isFinite(amount) || amount <= 0) return null;
   const amountUnit = baseQuantityUnit(submitted.amountUnit || submitted.rateUnit || null);
-  return { amount, amountUnit };
+  return { amount, amountUnit, product: catalogRow };
 }
 
 // The products whose lines TOGETHER are over its visit limit, as key (product id + dimension bucket) -> { amount, amountUnit,
@@ -1936,7 +1954,7 @@ async function vetProductAmounts(database, { products, skip = false, rowIdentity
   if (skip || !Array.isArray(products)) return null;
   const lines = products.filter((p) => p?.productId && p.totalAmount != null && p.totalAmount !== '');
   const ids = [...new Set(lines.map((p) => p.productId).filter((id) => UUID_SHAPE.test(id)))];
-  const rows = ids.length ? await database('products_catalog').whereIn('id', ids).select('id', 'name', 'inventory_unit') : [];
+  const rows = ids.length ? await database('products_catalog').whereIn('id', ids).select('id', 'name', 'inventory_unit', 'epa_reg_number') : [];
   const rowById = new Map(rows.map((row) => [canonicalProductId(row.id), row]));
   const nameOf = (line) => rowById.get(line.productId)?.name || line.name || line.product_name || 'a product';
   const invalid = normalizeProductAmounts(lines, nameOf);
@@ -1976,7 +1994,7 @@ async function vetProductAmounts(database, { products, skip = false, rowIdentity
 // Null when the line is not over.
 function implausibleDeduction(snapshot, inventoryProduct, productInput, overCeiling) {
   const { amount, amountUnit } = snapshot;
-  if (!(overCeiling ?? isOverVisitLimit(productInput, { amount, amountUnit }))) return null;
+  if (!(overCeiling ?? isOverVisitLimit(productInput, { amount, amountUnit, product: inventoryProduct }))) return null;
   const unitText = (unit) => String(unit || '').replace(/_/g, ' ');
   const onHand = inventoryProduct.inventory_on_hand != null ? Number(inventoryProduct.inventory_on_hand) : NaN;
   const stockBefore = Number.isFinite(onHand) ? onHand : null;
@@ -6745,7 +6763,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             const projectedRow = areaAddOnGovernedRate.productRowIdentity(addOnTags, p);
             if (projectedRows.has(projectedRow)) continue;
             projectedRows.add(projectedRow);
-            if (isOverVisitLimit(p, { amount: Number(p.totalAmount), amountUnit: baseQuantityUnit(p.amountUnit || p.rateUnit || null) })) continue;
+            if (isOverVisitLimit(p, { amount: Number(p.totalAmount), amountUnit: baseQuantityUnit(p.amountUnit || p.rateUnit || null), product: catalog })) continue;
             // Same normalization the persistence path uses: a "/gal" unit is
             // a mix concentration whose total is concentrate amount.
             const pounds = amountToPounds(p.totalAmount, baseQuantityUnit(p.amountUnit || p.rateUnit || null));
@@ -9490,7 +9508,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             }
             // The ONE decision for this line (owner 2026-11-26): a line over its product's ceiling is recorded in service_products
             // and the FDACS ledger as entered, and skipped by every derived sink: stock, movement, job cost and the nutrient ledger.
-            const overCeiling = isOverVisitLimit(p, { amount: appliedAmount, amountUnit: appliedAmountUnit });
+            const overCeiling = isOverVisitLimit(p, { amount: appliedAmount, amountUnit: appliedAmountUnit, product });
             const serviceProductInsert = {
               service_record_id: record.id,
               product_name: product.name,

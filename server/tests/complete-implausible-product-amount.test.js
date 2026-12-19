@@ -356,5 +356,33 @@ describe('a malformed amount is refused with a 400 for every role, and the parse
     expect(mockCalls).toEqual([]);
   });
 });
+
+describe('Bora-Care 15-gallon single-visit concentrate ceiling (owner 2026-12-19)', () => {
+  const BORACARE = '015bcd88-62a4-4912-8ae8-a7d1943da8be';
+  const TAURUS = '33333333-3333-4333-8333-333333333333';
+  const boraCareRow = { id: BORACARE, name: 'Bora-Care', inventory_unit: 'fl_oz', epa_reg_number: '64405-1' };
+  const taurusRow = { id: TAURUS, name: 'Taurus SC', inventory_unit: 'fl_oz', epa_reg_number: '53883-279' };
+
+  beforeEach(() => {
+    mockTables.products_catalog = [boraCareRow, taurusRow];
+  });
+
+  test('allows 7 gal and 15 gal Bora-Care concentrate to deduct stock and job cost', async () => {
+    expect(await marked([{ productId: BORACARE, totalAmount: 7, amountUnit: 'gal' }])).toEqual({ out: null, over: [false] });
+    expect(await marked([{ productId: BORACARE, totalAmount: 15, amountUnit: 'gal' }])).toEqual({ out: null, over: [false] });
+    expect(await marked([{ productId: BORACARE, totalAmount: 1920, amountUnit: 'fl_oz' }])).toEqual({ out: null, over: [false] });
+  });
+
+  test('flags Bora-Care concentrate above 15 gal (1,920 fl oz) and keeps other liquids capped at 5 gal (640 fl oz)', async () => {
+    expect(await marked([{ productId: BORACARE, totalAmount: 15.1, amountUnit: 'gal' }])).toEqual({ out: null, over: [true] });
+    expect(await marked([{ productId: TAURUS, totalAmount: 6, amountUnit: 'gal' }])).toEqual({ out: null, over: [true] });
+  });
+
+  test('exceedsVisitLimit applies the 15-gal ceiling only when the product is Bora-Care', () => {
+    expect(exceedsVisitLimit({ amount: 7, amountUnit: 'gal', product: boraCareRow })).toBe(false);
+    expect(exceedsVisitLimit({ amount: 15.1, amountUnit: 'gal', product: boraCareRow })).toBe(true);
+    expect(exceedsVisitLimit({ amount: 7, amountUnit: 'gal', product: taurusRow })).toBe(true);
+  });
+});
 // The end-to-end proofs (the completion succeeds for a technician and an admin with the line flagged, stock untouched; 400 for
 // a malformed amount; an identical retry replaying) are in complete-implausible-product-amount-postgres.test.js.

@@ -91,6 +91,7 @@ import {
   tracedVariantFallback,
 } from '../components/report/panels/serviceCoverageModel';
 import { PestLeadBody, PestLeadHeaderCard, PestLeadSwitch, pestLeadOrderActive, techNoteCoversPrimaryMove } from '../components/report/pestV2/PestLeadLayout';
+import BoraCareReportCard, { resolveBoraCareAreaLabel } from '../components/report/boracare/BoraCareReportCard';
 
 export {
   formatDate,
@@ -254,6 +255,7 @@ function CommercialPartnerLiveSlot({ data, token, mode }) {
 }
 
 function SpecialtyReportLiveSlot({ data, mode }) {
+  if (data?.boraCareSummary) return <BoraCareReportCard summary={data.boraCareSummary} />;
   if (mode !== 'live' || !data?.specialtyVisualV2?.family) return null;
   return <PreloadableSpecialtyReportSection visual={data.specialtyVisualV2} live />;
 }
@@ -1556,8 +1558,8 @@ export function applicationPurpose(app = {}, serviceLine = 'pest') {
     return 'Plant health treatment';
   }
   if (serviceLine === 'termite' || serviceLine === 'rodent') {
-    if (method.includes('station')) return 'Station service';
-    if (method.includes('bait')) return 'Bait placement';
+    const specialtyPurpose = termiteOrRodentPurpose(app, product, method);
+    if (specialtyPurpose) return specialtyPurpose;
   }
   if (method.includes('bait') || product.includes('bait') || product.includes('gel')) {
     const family = applicationPestFamily(app);
@@ -1571,6 +1573,26 @@ export function applicationPurpose(app = {}, serviceLine = 'pest') {
     return family ? `Targeted ${family.noun} treatment` : 'Space fog treatment';
   }
   return 'Treatment application';
+}
+
+const STATIC_APPLICATION_PURPOSE_COPY = Object.freeze({
+  'Lawn treatment application': 'Recorded as part of today’s lawn care visit and treatment plan.',
+  'Station service': 'Checked or serviced at the documented station locations.',
+  'Wood borate treatment': 'Applied to accessible bare wood framing so the borate penetrates and protects treated wood against wood-destroying insects and decay fungi.',
+  'Bait placement': 'Placed at documented activity or monitoring points.',
+  'Perimeter protection': 'Used along treated exterior zones to maintain the protective band.',
+  'Targeted bait placement': 'Placed at documented activity or monitoring points.',
+  'Space fog treatment': 'Applied as a fine mist within the treated areas documented for this visit.',
+  'Targeted treatment': 'Applied only where activity or conditions called for treatment.',
+  'Mosquito pressure reduction': 'Applied to reduce resting adult mosquito pressure around target areas.',
+});
+
+function termiteOrRodentPurpose(app = {}, product = '', method = '') {
+  const epa = String(app.product?.epa_reg || app.epaReg || '').trim();
+  if (epa === '64405-1' || /\bbora[\s_-]*care\b/i.test(product)) return 'Wood borate treatment';
+  if (method.includes('station')) return 'Station service';
+  if (method.includes('bait')) return 'Bait placement';
+  return null;
 }
 
 // Recorded per-application targets as customer-readable text. Targets arrive
@@ -1678,21 +1700,14 @@ export function applicationPurposeCopy(app = {}, serviceLine = 'pest', context =
     return nutrientDiagnosisCopy(app, context.diagnosis)
       || 'Used to support turf density, color, and recovery within the documented lawn program.';
   }
-  if (purpose === 'Lawn treatment application') return 'Recorded as part of today’s lawn care visit and treatment plan.';
-  if (purpose === 'Station service') return 'Checked or serviced at the documented station locations.';
-  if (purpose === 'Bait placement') return 'Placed at documented activity or monitoring points.';
-  if (purpose === 'Perimeter protection') return 'Used along treated exterior zones to maintain the protective band.';
+  if (STATIC_APPLICATION_PURPOSE_COPY[purpose]) return STATIC_APPLICATION_PURPOSE_COPY[purpose];
   const pestFamily = applicationPestFamily(app);
   if (pestFamily && purpose === `Targeted ${pestFamily.noun} bait`) {
     return `Placed in small amounts where ${pestFamily.plural} travel and hide, at the placement points documented for this visit.`;
   }
-  if (purpose === 'Targeted bait placement') return 'Placed at documented activity or monitoring points.';
   if (pestFamily && purpose === `Targeted ${pestFamily.noun} treatment`) {
     return `Applied as a fine mist within the treated areas for the ${pestFamily.plural} documented on this visit.`;
   }
-  if (purpose === 'Space fog treatment') return 'Applied as a fine mist within the treated areas documented for this visit.';
-  if (purpose === 'Targeted treatment') return 'Applied only where activity or conditions called for treatment.';
-  if (purpose === 'Mosquito pressure reduction') return 'Applied to reduce resting adult mosquito pressure around target areas.';
   const targets = (Array.isArray(app.targets) ? app.targets : []).filter(Boolean);
   const targetText = targets.length ? targets.join(', ').toLowerCase() : '';
   if (purpose === 'Systemic root-zone treatment') {
@@ -2953,7 +2968,7 @@ function ReentryReadinessCard({ context, mode, token }) {
           <div className="sr-cell-label">Precautions</div>
           <div className="sr-cell-value">{readiness.precautions}</div>
         </div>
-      ) : (
+      ) : targets.length === 0 && !context?.petAdvisory ? null : (
         <>
           <div className="readiness-facts">
             <div className="sr-cell">
@@ -3450,7 +3465,7 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
             const epa = applicationEpaReg(app);
             const purpose = applicationPurpose(app, data.serviceLine);
             const why = applicationPurposeCopy(app, data.serviceLine, { diagnosis: data.reportV2?.diagnosis });
-            const usedIn = hideAreas ? null : applicationZoneText(app, zoneById, data.serviceLine);
+            const usedIn = hideAreas ? null : resolveBoraCareAreaLabel(applicationZoneText(app, zoneById, data.serviceLine), data.boraCareSummary, { fallbackToTreatedAreas: true });
             const productSummary = applicationProductSummary(app);
             const precautionSummary = applicationPrecautionSummary(app);
             const reentrySummary = applicationReentrySummary(app);
@@ -3487,7 +3502,7 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
                         <div className="sr-cell-label">Purpose</div>
                         <p>{purpose}</p>
                       </div>
-                      {!hideAreas && (
+                      {usedIn && (
                         <div>
                           <div className="sr-cell-label">Used in</div>
                           <p>{usedIn}</p>
