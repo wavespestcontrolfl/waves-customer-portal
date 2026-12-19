@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, MapPin, MoreHorizontal, X } from 'lucide-react';
 import { Badge, cn } from '../ui';
 import { directionsHref } from '../../lib/directionsHref';
@@ -7,6 +8,7 @@ import {
   formatReminderWindow,
   reminderDurationMinutes,
 } from './inlineReminders';
+import { anchoredMenuStyle, useDismissFloatingMenu } from './InlineTechPicker';
 
 const DRIVE_BY_ACCENT = '#0284C7';
 const REMINDER_ACCENT = '#475569';
@@ -16,7 +18,7 @@ const ACTION_BTN_CLASS =
   'inline-flex flex-col items-center justify-center border-hairline border-solid border-zinc-300 rounded-xs text-zinc-900 bg-white hover:bg-zinc-50 active:bg-zinc-100 font-bold u-focus-ring disabled:opacity-50';
 const PRIMARY_BTN_CLASS =
   'inline-flex flex-col items-center justify-center border-hairline border-solid border-[#065A8C] rounded-xs text-white bg-[#065A8C] hover:bg-[#054A73] font-bold u-focus-ring disabled:opacity-50';
-const BTN_STYLE = { height: 56, gap: 2, flex: '1 1 72px', minWidth: 72 };
+const BTN_STYLE = { height: 56, gap: 2, flex: '0 0 auto', minWidth: 88, paddingInline: 14 };
 
 function kindMeta(item) {
   const isDriveBy = item?.kind === 'drive_by';
@@ -50,11 +52,39 @@ function ButtonLabel({ children }) {
   return <span className="block max-w-full text-center leading-tight" style={{ fontSize: 14 }}>{children}</span>;
 }
 
+function ReminderTechMenu({ anchor, reminder, technicians, onReassign, onClose }) {
+  const menuRef = useRef(null);
+  useDismissFloatingMenu(menuRef, onClose, true, anchor);
+  const rect = anchor.current?.getBoundingClientRect();
+  const hasLayoutRect = Boolean(rect && (rect.width > 0 || rect.height > 0));
+  const menu = (
+    <div
+      ref={menuRef}
+      role="menu"
+      className="z-[9999] rounded-xs border border-zinc-200 bg-white py-1 shadow-lg"
+      style={anchoredMenuStyle(rect, { minWidth: 180, maxHeight: 240 })}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {(technicians || []).map((t) => (
+        <button
+          key={t.id} type="button" role="menuitem" onClick={() => { onClose(); onReassign?.(reminder.id, t.id); }}
+          className={cn('flex w-full items-center justify-between px-3 py-2 text-left text-14 hover:bg-zinc-50', String(t.id) === String(reminder.assignedToId) ? 'font-bold text-[#065A8C]' : 'text-zinc-900')}
+        >
+          <span>{t.name}</span>
+          {String(t.id) === String(reminder.assignedToId) && <Check className="h-4 w-4" aria-hidden="true" />}
+        </button>
+      ))}
+    </div>
+  );
+  return hasLayoutRect && typeof document !== 'undefined' ? createPortal(menu, document.body) : menu;
+}
+
 function ReminderTechPickerButton({ reminder, technicians, busy, onReassign }) {
   const [open, setOpen] = useState(false);
+  const anchor = useRef(null);
   const techInitial = reminder.assignedToName ? String(reminder.assignedToName).trim().charAt(0).toUpperCase() : '';
   return (
-    <div className="relative flex" style={{ flex: '1 1 72px', minWidth: 72 }}>
+    <div className="relative flex" style={{ flex: '0 0 auto', minWidth: 84 }} ref={anchor}>
       <button
         type="button" disabled={busy} onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
         className={PRIMARY_BTN_CLASS} style={{ ...BTN_STYLE, fontSize: 14 }}
@@ -64,19 +94,7 @@ function ReminderTechPickerButton({ reminder, technicians, busy, onReassign }) {
         <span>{techInitial || '+'}</span>
         <ButtonLabel>{techInitial ? 'Tech' : 'Assign'}</ButtonLabel>
       </button>
-      {open && (
-        <div role="menu" className="absolute left-0 top-full z-30 mt-1 min-w-[180px] rounded-xs border border-zinc-200 bg-white py-1 shadow-lg" onClick={(e) => e.stopPropagation()}>
-          {(technicians || []).map((t) => (
-            <button
-              key={t.id} type="button" role="menuitem" onClick={() => { setOpen(false); onReassign?.(reminder.id, t.id); }}
-              className={cn('flex w-full items-center justify-between px-3 py-2 text-left text-14 hover:bg-zinc-50', String(t.id) === String(reminder.assignedToId) ? 'font-bold text-[#065A8C]' : 'text-zinc-900')}
-            >
-              <span>{t.name}</span>
-              {String(t.id) === String(reminder.assignedToId) && <Check className="h-4 w-4" aria-hidden="true" />}
-            </button>
-          ))}
-        </div>
-      )}
+      {open && <ReminderTechMenu anchor={anchor} reminder={reminder} technicians={technicians} onReassign={onReassign} onClose={() => setOpen(false)} />}
     </div>
   );
 }
@@ -179,23 +197,11 @@ export function TimeGridReminderBlock({
   );
 }
 
-function MobileMapAndEditGroup({ reminder, busy, onEdit, onStatusChange, done }) {
-  const showMap = Boolean(reminder.address);
-  const showMore = Boolean(onEdit);
+function MobileReminderIconButtons({ reminder, busy, onEdit, onStatusChange, done }) {
   const showDismiss = Boolean(onStatusChange) && !done;
-  if (!showMap && !showMore && !showDismiss) return null;
-  const iconCount = (showMore ? 1 : 0) + (showDismiss ? 1 : 0);
   return (
-    <span className="flex items-stretch gap-2" style={{ flex: showMap ? '1 1 124px' : `0 0 ${iconCount * 44 + Math.max(0, iconCount - 1) * 8}px` }}>
-      {showMap && (
-        <a
-          href={directionsHref(reminder.address)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
-          className={PRIMARY_BTN_CLASS} style={BTN_STYLE} title="Open in Google Maps" aria-label={`Open ${reminder.address} in Google Maps`}
-        >
-          <ButtonLabel>Map</ButtonLabel>
-        </a>
-      )}
-      {showMore && (
+    <>
+      {onEdit && (
         <button
           type="button" disabled={busy} onClick={(e) => { e.stopPropagation(); onEdit(reminder); }}
           className={ACTION_BTN_CLASS} style={{ height: 56, width: 44, flex: '0 0 44px' }} aria-label={`Edit ${reminder.title}`} title="Edit reminder"
@@ -211,18 +217,24 @@ function MobileMapAndEditGroup({ reminder, busy, onEdit, onStatusChange, done })
           <X size={18} strokeWidth={2} aria-hidden />
         </button>
       )}
-    </span>
+    </>
   );
 }
 
 function MobileReminderActions({ reminder, busy, onStatusChange, onEdit, onReassign, technicians, canAssign, done }) {
   const canAssignTech = Boolean(canAssign && technicians?.length && onReassign);
   const showDone = Boolean(onStatusChange) && !done;
-  if (!canAssignTech && !showDone && !reminder.address && !onEdit) return null;
+  const showMap = Boolean(reminder.address);
+  if (![canAssignTech, showDone, showMap, Boolean(onEdit)].some(Boolean)) return null;
   return (
-    <div className="flex items-stretch gap-2 flex-wrap" style={{ marginTop: 10 }}>
-      {canAssignTech && (
-        <ReminderTechPickerButton reminder={reminder} technicians={technicians} busy={busy} onReassign={onReassign} />
+    <div className="u-mobile-slider flex items-stretch gap-2 md:flex-wrap" style={{ marginTop: 10 }}>
+      {showMap && (
+        <a
+          href={directionsHref(reminder.address)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
+          className={`${PRIMARY_BTN_CLASS} box-border no-underline`} style={{ ...BTN_STYLE, minWidth: 112 }} title="Open in Google Maps" aria-label={`Open ${reminder.address} in Google Maps`}
+        >
+          <ButtonLabel>Map</ButtonLabel>
+        </a>
       )}
       {showDone && (
         <button
@@ -232,7 +244,10 @@ function MobileReminderActions({ reminder, busy, onStatusChange, onEdit, onReass
           <ButtonLabel>Done</ButtonLabel>
         </button>
       )}
-      <MobileMapAndEditGroup reminder={reminder} busy={busy} onEdit={onEdit} onStatusChange={onStatusChange} done={done} />
+      {canAssignTech && (
+        <ReminderTechPickerButton reminder={reminder} technicians={technicians} busy={busy} onReassign={onReassign} />
+      )}
+      <MobileReminderIconButtons reminder={reminder} busy={busy} onEdit={onEdit} onStatusChange={onStatusChange} done={done} />
     </div>
   );
 }

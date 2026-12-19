@@ -249,13 +249,58 @@
   .c360-workspace .c360-glance-item + .c360-glance-item { border-top: 1px solid var(--border-default); }
   .c360-workspace .c360-glance-value { text-align: right; }
   .c360-workspace .c360-glance-sub { display: none; }
-  .c360-workspace .c360-glance-jumps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 0; gap: 8px; }
-  .c360-workspace .c360-glance-jump { width: 100%; min-width: 0; min-height: 44px; padding-inline: 10px; gap: 6px; }
-  .c360-workspace .c360-glance-jump[aria-haspopup] { flex-wrap: wrap; }
+  .c360-workspace .c360-glance-jumps {
+    display: flex;
+    flex-wrap: nowrap;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    margin-top: 0;
+    gap: 8px;
+    padding: 2px 0 4px;
+  }
+  .c360-workspace .c360-glance-jumps::-webkit-scrollbar { display: none; }
+  .c360-workspace .c360-glance-jump {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 0;
+    min-height: 44px;
+    padding-inline: 14px;
+    gap: 6px;
+    white-space: nowrap;
+    scroll-snap-align: start;
+  }
+  .c360-workspace .c360-glance-jump[aria-haspopup] { flex-wrap: nowrap; }
+  .c360-billing-actions,
+  .c360-summary-actions {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    padding: 2px 0 4px;
+  }
+  .c360-billing-actions::-webkit-scrollbar,
+  .c360-summary-actions::-webkit-scrollbar { display: none; }
+  .c360-billing-actions > *,
+  .c360-summary-actions > * {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    scroll-snap-align: start;
+  }
 }
 @media (max-width: 359px) {
   .c360-workspace .c360-workspace-header { padding: 12px; }
-  .c360-workspace .c360-glance-jump { padding-inline: 4px; gap: 4px; }
+  .c360-workspace .c360-glance-jump { padding-inline: 12px; gap: 5px; }
   .c360-workspace .c360-workspace-actions > :is(button, a) { flex: 1 1 auto; padding-inline: 6px; gap: 4px; }
   .c360-workspace .c360-workspace-actions > :is(button, a) > svg { display: none; }
   .c360-workspace .ui-record-title { font-size: 18px; }
