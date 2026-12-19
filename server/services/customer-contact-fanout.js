@@ -393,17 +393,9 @@ async function propagateCustomerPhoneChange({ before, after }, conn = db) {
   const matchOld = (col) => (q) => q.whereRaw(`${PHONE_DIGITS_SQL(col)} IN (${digitPlaceholders})`, oldVariants);
 
   counts.leads += await matchOld('phone')(
-    conn('leads')
-      .where({ customer_id: customerId })
-      .whereNull('deleted_at')
+    conn('leads').where({ customer_id: customerId }).whereNull('deleted_at')
       .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_LEAD_STATUSES))
-  ).update({
-    phone: newPhone,
-    // Replacing a partner-referred lead's phone revokes any prior recipient's
-    // direct_homeowner_opt_in so the new number requires fresh consent.
-    partner_referral_meta: conn.raw("CASE WHEN (referral_partner_id IS NOT NULL OR partner_comms_hold = true) AND (partner_referral_meta->'direct_homeowner_opt_in') = 'true'::jsonb THEN jsonb_set(partner_referral_meta, '{direct_homeowner_opt_in}', 'false'::jsonb, false) ELSE partner_referral_meta END"),
-    updated_at: now,
-  });
+  ).update({ phone: newPhone, partner_referral_meta: conn.raw(require('./partner-referral-comms-hold').PARTNER_OPT_IN_REVOKE_SQL), updated_at: now });
 
   // Column-only for every estimate state including 'sending' — no phone lives
   // in estimate_data, so there is nothing an in-flight send could lose.

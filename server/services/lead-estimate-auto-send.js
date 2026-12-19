@@ -779,6 +779,21 @@ async function resolveAutoSendEligibility(database, estimate, config, now) {
   return base;
 }
 
+async function handleLeadEstimateSendError(database, claimed, now, error, results) {
+  if (require('./partner-referral-comms-hold').isPartnerHoldDefiniteAbort(error)) {
+    await releaseClaimedPartnerHold(database, claimed, now);
+    results.skipped += 1;
+    return;
+  }
+  await updateAutoSendMetadata(database, claimed, {
+    attemptedAt: now.toISOString(),
+    result: 'failed',
+    error: String(error.message || error).slice(0, 1000),
+  }, 'draft', { send_method: null });
+  results.failed += 1;
+  logger.error(`[lead-estimate-auto-send] estimate ${claimed.id} failed: ${error.message}`);
+}
+
 async function processLeadEstimateAutoSendBatch({
   database = db,
   now = new Date(),
@@ -830,24 +845,11 @@ async function processLeadEstimateAutoSendBatch({
         results.skipped += 1;
         continue;
       }
-      // The block is metadata only — it never writes status — and it lands
-      // only on the row as the candidate read saw it: same status (a
-      // concurrent gate-off manual send may have moved a fallback row to
-      // 'sending'/'sent'; resetting it to draft would re-deliver — pre-push
-      // codex P1) and, for an authority block, still not SERVER (an engine
-      // re-save since the read must not be stamped already_blocked). A
-      // zero-row result is skipped; the next scan judges the row afresh.
       const outcome = await blockAutoSendCandidate(database, estimate, now, eligibility);
       results[outcome] += 1;
       continue;
     }
 
-    // One auto-send per estimate GROUP per scan (codex #3248 r8): sending
-    // any member publishes its siblings, and two workers pre-claiming
-    // different members would deadlock into mutual aborts that stamp
-    // attemptedAt on both — permanently disqualifying the group. Skip a
-    // member whose group was already claimed this scan or has a mid-send
-    // member; the group send covers it, or the next scan retries.
     if (estimate.estimate_group_id) {
       if (claimedGroupIdsThisScan.has(String(estimate.estimate_group_id))) {
         results.skipped += 1;
@@ -880,20 +882,12 @@ async function processLeadEstimateAutoSendBatch({
       const sendResult = await sender(claimed, config.sendMethod, {
         idempotencyKey: `lead-estimate-auto-send:${claimed.id}`,
         now: () => now,
-        // This path claims the row before calling (codex #3248 r6 contract).
         callerPreClaimed: true,
-        // Automation policy for the group preflight: every published
-        // sibling must carry engine-authoritative pricing regardless of
-        // GATE_SEND_REQUIRES_SERVER_PRICING (pre-push codex P0).
         autoSend: true,
       });
       if (sendResult.sent) {
         const sentEstimate = await database('estimates').where({ id: claimed.id }).first();
         if (sentEstimate) {
-          // Preserve the status sendEstimateNow settled on — a customer who
-          // opens the link mid-send finalizes the row as `viewed`, so don't
-          // force it back to `sent` (which would drop it from viewed/follow-up
-          // metrics). updateAutoSendMetadata defaults status to sentEstimate.status.
           await updateAutoSendMetadata(database, sentEstimate, {
             attemptedAt: now.toISOString(),
             result: 'sent',
@@ -913,18 +907,7 @@ async function processLeadEstimateAutoSendBatch({
         results.failed += 1;
       }
     } catch (error) {
-      if (error?.code === 'PARTNER_REFERRAL_COMMS_HOLD' && error.definiteNotSent === true) {
-        await releaseClaimedPartnerHold(database, claimed, now);
-        results.skipped += 1;
-        continue;
-      }
-      await updateAutoSendMetadata(database, claimed, {
-        attemptedAt: now.toISOString(),
-        result: 'failed',
-        error: String(error.message || error).slice(0, 1000),
-      }, 'draft', { send_method: null });
-      results.failed += 1;
-      logger.error(`[lead-estimate-auto-send] estimate ${claimed.id} failed: ${error.message}`);
+      await handleLeadEstimateSendError(database, claimed, now, error, results);
     }
   }
 

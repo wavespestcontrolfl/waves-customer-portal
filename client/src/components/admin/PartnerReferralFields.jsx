@@ -81,7 +81,7 @@ export function PartnerReferralFields({ formData, setFormData }) {
   );
 }
 
-export function PartnerReferralBadge({ lead, onOptInRecorded }) {
+export function PartnerReferralBadge({ lead, onOptInRecorded, className = "" }) {
   const [saving, setSaving] = useState(false);
   const [recorded, setRecorded] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -102,7 +102,7 @@ export function PartnerReferralBadge({ lead, onOptInRecorded }) {
       });
       setRecorded(true);
       setConfirming(false);
-      onOptInRecorded?.(res?.lead || null);
+      onOptInRecorded?.(res?.lead);
     } catch {
       setErr("Could not save opt-in. Try again.");
     } finally {
@@ -111,7 +111,7 @@ export function PartnerReferralBadge({ lead, onOptInRecorded }) {
   };
 
   return (
-    <span className="inline-flex flex-wrap items-center gap-2">
+    <span className={`inline-flex flex-wrap items-center gap-2 ${className}`.trim()}>
       <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-amber-100 text-amber-900 border border-amber-300">
         {optIn ? `${label} · direct opt-in recorded` : `${label} · manual call only`}
       </span>

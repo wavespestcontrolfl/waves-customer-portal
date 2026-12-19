@@ -56,7 +56,20 @@ async function applyReferralPartnerUpdates(updates, database = db) {
   return null;
 }
 
-const withPartnerJoin = (q) => q.leftJoin('referral_partners', 'leads.referral_partner_id', 'referral_partners.id');
+async function validateLeadPutRelations(updates, existingLead) {
+  if (updates.customer_id && String(updates.customer_id) !== String(existingLead.customer_id || '')) {
+    if (Joi.string().uuid().validate(updates.customer_id).error) return { status: 400, error: 'Invalid customer id' };
+    const linkedCustomer = await db('customers').where('id', updates.customer_id).whereNull('deleted_at').first('id');
+    if (!linkedCustomer) return { status: 404, error: 'Customer not found' };
+  }
+  if (updates.assigned_to !== undefined && String(updates.assigned_to || '') !== String(existingLead.assigned_to || '')) {
+    if (updates.assigned_to && Joi.string().uuid().validate(updates.assigned_to).error) return { status: 400, error: 'Invalid technician id' };
+    const assignee = await assertAssignableTechnician(updates.assigned_to || null);
+    updates.assigned_to = assignee ? assignee.id : null;
+  }
+  return applyReferralPartnerUpdates(updates);
+}
+
 const PARTNER_LEAD_COLS = ['referral_partners.business_name as referral_partner_name', 'referral_partners.trade as referral_partner_trade'];
 
 async function loadLeadRelatedVisits(conn, lead) {
@@ -961,7 +974,8 @@ router.get('/', async (req, res, next) => {
     } = req.query;
     if (id && Joi.string().uuid().validate(id).error) return res.status(400).json({ error: 'Invalid lead id' });
 
-    let query = withPartnerJoin(db('leads').leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id'))
+    let query = db('leads')
+      .leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id').leftJoin('referral_partners', 'leads.referral_partner_id', 'referral_partners.id')
       .leftJoin('technicians', 'leads.assigned_to', 'technicians.id')
       // The initiating call's dialed number, for the website-only-line rule in
       // lead-source-evidence.js. twilio_call_sid is unique in call_log.
@@ -1185,7 +1199,8 @@ router.post('/', async (req, res, next) => {
 // GET /api/admin/leads/:id — single lead with activities
 router.get('/:id', async (req, res, next) => {
   try {
-    const lead = await withPartnerJoin(db('leads').leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id'))
+    const lead = await db('leads')
+      .leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id').leftJoin('referral_partners', 'leads.referral_partner_id', 'referral_partners.id')
       .leftJoin('technicians', 'leads.assigned_to', 'technicians.id')
       // The initiating call's dialed number, for the website-only-line rule in
       // lead-source-evidence.js. twilio_call_sid is unique in call_log.
@@ -1403,8 +1418,7 @@ router.put('/:id', async (req, res, next) => {
       'disqualification_reason', 'assigned_to', 'estimate_id', 'customer_id',
       'monthly_value', 'initial_service_value', 'waveguard_tier',
       'next_follow_up_at', 'notes',
-      'builder_warranty_provider', 'builder_warranty_expires_on',
-      'referral_partner_id', 'partner_referral_meta',
+      'builder_warranty_provider', 'builder_warranty_expires_on', 'referral_partner_id', 'partner_referral_meta',
     ];
     const existingLead = await db('leads').where('id', req.params.id).whereNull('deleted_at').first();
     if (!existingLead) return res.status(404).json({ error: 'Lead not found' });
@@ -1454,21 +1468,8 @@ router.put('/:id', async (req, res, next) => {
         updates.email = normalizedEmail;
       }
     }
-    // This PUT can also link a customer or set the assignee, so the convert and assign
-    // routes' rules hold here: a new customer link only to a live customer, and a new
-    // assignee only one the picker offers. A stored value echoed back is not a new write.
-    if (updates.customer_id && String(updates.customer_id) !== String(existingLead.customer_id || '')) {
-      if (Joi.string().uuid().validate(updates.customer_id).error) return res.status(400).json({ error: 'Invalid customer id' });
-      const linkedCustomer = await db('customers').where('id', updates.customer_id).whereNull('deleted_at').first('id');
-      if (!linkedCustomer) return res.status(404).json({ error: 'Customer not found' });
-    }
-    if (updates.assigned_to !== undefined && String(updates.assigned_to || '') !== String(existingLead.assigned_to || '')) {
-      if (updates.assigned_to && Joi.string().uuid().validate(updates.assigned_to).error) return res.status(400).json({ error: 'Invalid technician id' });
-      const assignee = await assertAssignableTechnician(updates.assigned_to || null);
-      updates.assigned_to = assignee ? assignee.id : null;
-    }
-    const partnerErr = await applyReferralPartnerUpdates(updates);
-    if (partnerErr) return res.status(partnerErr.status).json({ error: partnerErr.error });
+    const relationErr = await validateLeadPutRelations(updates, existingLead);
+    if (relationErr) return res.status(relationErr.status).json({ error: relationErr.error });
     updates.updated_at = new Date();
 
     const performedBy = staffName(req);
@@ -1498,27 +1499,7 @@ router.put('/:id', async (req, res, next) => {
       if (updates.email !== undefined && updates.email !== currentEmailKey) {
         updates.email_confirmed_at = new Date();
       }
-      // If a partner-referred/held lead's contact identity changes under the row lock
-      // without fresh direct_homeowner_opt_in === true on this request, revoke any
-      // carried-over consent so the replacement recipient never inherits permission.
-      const partnerLeadHeld = Boolean(
-        updates.referral_partner_id || updates.partner_comms_hold || current.referral_partner_id || current.partner_comms_hold,
-      );
-      if (partnerLeadHeld) {
-        const { last10Digits, parsePartnerReferralMeta } = require('../services/partner-referral-comms-hold');
-        const phoneChanged = updates.phone !== undefined && last10Digits(updates.phone) !== last10Digits(current.phone);
-        const emailChanged = updates.email !== undefined && (String(updates.email || '').trim().toLowerCase() || null) !== currentEmailKey;
-        const customerChanged = updates.customer_id !== undefined && String(updates.customer_id || '') !== String(current.customer_id || '');
-        const explicitFreshOptIn = req.body.partner_referral_meta && req.body.partner_referral_meta.direct_homeowner_opt_in === true;
-        if ((phoneChanged || emailChanged || customerChanged) && !explicitFreshOptIn) {
-          const nextMeta = { ...(parsePartnerReferralMeta(updates.partner_referral_meta !== undefined ? updates.partner_referral_meta : current.partner_referral_meta) || {}) };
-          if (nextMeta.direct_homeowner_opt_in === true) {
-            nextMeta.direct_homeowner_opt_in = false;
-            updates.partner_referral_meta = JSON.stringify(nextMeta);
-            updates.partner_comms_hold = true;
-          }
-        }
-      }
+      require('../services/partner-referral-comms-hold').revokePartnerOptInIfContactChanged(updates, current, req.body.partner_referral_meta);
       const statusChanged = updates.status && updates.status !== current.status;
       // Match booking/conversion semantics: first win owns the timestamp.
       // Reopening and retrying a manual win never re-dates earned revenue.

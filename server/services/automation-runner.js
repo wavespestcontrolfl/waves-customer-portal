@@ -297,16 +297,9 @@ async function automationDeliveryBlock({ enrollment, template, recipient, sendId
   }
   // A billing send checks suppression for the CURRENT billing recipient,
   // inside the shared billing email authority under its recipient lock; the
-  // address snapshotted at enrollment may no longer be the one it goes to.
-  const suppression = billingSend ? null : await activeAutomationSuppressionFor(template, recipient);
-  if (suppression) {
-    const reason = automationSuppressionReason(suppression);
-    return blockSendAndCancelEnrollment({ enrollment, sendId, reason, cancelReason: 'email_suppressed' });
-  }
+  const suppressionOrPartner = await suppressionOrPartnerDeliveryBlock({ template, enrollment, recipient, sendId, billingSend });
+  if (suppressionOrPartner) return suppressionOrPartner;
   if (requiresTermiteBond(template.key)) {
-    // Same termite-bond rule as enrollCustomer, re-read at delivery: an
-    // enrollment queued before that gate, or a bond cleared since, is
-    // cancelled here instead of sent.
     const bond = enrollment.customer_id
       ? await db('customers').where({ id: enrollment.customer_id }).first('termite_renewal_date')
       : null;
@@ -314,30 +307,33 @@ async function automationDeliveryBlock({ enrollment, template, recipient, sendId
     return blockSendAndCancelEnrollment({ enrollment, sendId,
       reason: 'No termite bond on file', cancelReason: 'not_termite_bond' });
   }
-  if (template.key === 'new_lead' || template.key === 'estimate_sent') {
-    const partnerHold = await checkPartnerReferralForDelivery(enrollment, recipient);
-    if (partnerHold.unavailable) {
-      return deferPaymentFailedForHold({
-        enrollment,
-        sendId,
-        reason: 'Partner referral consent check unavailable; email deferred',
-      });
-    }
-    if (partnerHold.held) {
-      return blockSendAndCancelEnrollment({
-        enrollment,
-        sendId,
-        reason: 'Partner-referred lead requires direct homeowner opt-in before automated email',
-        cancelReason: `${template.key}_partner_referral_hold`,
-      });
-    }
-  }
   if (template.key === 'estimate_sent') {
     const stop = await estimateSentStop(enrollment, step);
     if (stop) return blockSendAndCancelEnrollment({ enrollment, sendId, ...stop });
   }
   if (isNewLeadDripStep(template.key, step)) return newLeadDripBlock({ enrollment, sendId, recipient });
   if (template.key === 'referral_nudge') return referralNudgeBlock({ enrollment, sendId, nudge });
+  return null;
+}
+
+async function suppressionOrPartnerDeliveryBlock({ template, enrollment, recipient, sendId, billingSend }) {
+  const suppression = billingSend ? null : await activeAutomationSuppressionFor(template, recipient);
+  if (suppression) {
+    return blockSendAndCancelEnrollment({ enrollment, sendId, reason: automationSuppressionReason(suppression), cancelReason: 'email_suppressed' });
+  }
+  if (template.key !== 'new_lead' && template.key !== 'estimate_sent') return null;
+  const partnerHold = await checkPartnerReferralForDelivery(enrollment, recipient);
+  if (partnerHold.unavailable) {
+    return deferPaymentFailedForHold({ enrollment, sendId, reason: 'Partner referral consent check unavailable; email deferred' });
+  }
+  if (partnerHold.held) {
+    return blockSendAndCancelEnrollment({
+      enrollment,
+      sendId,
+      reason: 'Partner-referred lead requires direct homeowner opt-in before automated email',
+      cancelReason: `${template.key}_partner_referral_hold`,
+    });
+  }
   return null;
 }
 
@@ -618,8 +614,7 @@ async function enrollCustomer({ templateKey, customer, dbh = db, commsLockMode =
   const template = await dbh('automation_templates').where({ key: templateKey }).first();
   if (!template) throw new Error(`Unknown automation template: ${templateKey}`);
   if (!template.enabled) return { enrolled: false, reason: 'template disabled' };
-  if (!customer?.email) return { enrolled: false, reason: 'no email' };
-  const normalizedEmail = String(customer.email || '').trim().toLowerCase();
+  const normalizedEmail = String(customer?.email || '').trim().toLowerCase();
   if (!normalizedEmail) return { enrolled: false, reason: 'no email' };
   // A lead-email-only enrollment has no customer row, so it can have no
   // termite bond (see the post-lock check in runEnrollment).

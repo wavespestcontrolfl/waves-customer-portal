@@ -4,6 +4,12 @@ jest.mock('../services/collections/collection-hold', () => ({
   ...jest.requireActual('../services/collections/collection-hold'),
   messagingHeldByCollectionHold: jest.fn(async () => ({ held: false })),
 }));
+// Same for partner-referral comms hold (verified in partner-referral-comms-hold.test.js).
+jest.mock('../services/partner-referral-comms-hold', () => ({
+  ...jest.requireActual('../services/partner-referral-comms-hold'),
+  hasHeldPartnerReferralForEnrollment: jest.fn(async () => false),
+  checkPartnerReferralCommsHold: jest.fn(async () => ({ held: false, unavailable: false })),
+}));
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/sendgrid-mail', () => ({
   isConfigured: jest.fn(() => true),

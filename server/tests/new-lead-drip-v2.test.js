@@ -40,6 +40,11 @@ jest.mock('../services/collections/collection-hold', () => ({
   ...jest.requireActual('../services/collections/collection-hold'),
   messagingHeldByCollectionHold: jest.fn(async () => ({ held: false })),
 }));
+jest.mock('../services/partner-referral-comms-hold', () => ({
+  ...jest.requireActual('../services/partner-referral-comms-hold'),
+  hasHeldPartnerReferralForEnrollment: jest.fn(async () => false),
+  checkPartnerReferralCommsHold: jest.fn(async () => ({ held: false, unavailable: false })),
+}));
 jest.mock('../services/contact-notification-prefs', () => ({
   ...jest.requireActual('../services/contact-notification-prefs'),
   rerouteForContactEmailOptOut: jest.fn(async (_cid, email) => ({ email, rerouted: false })),

@@ -203,6 +203,95 @@ async function hasHeldPartnerReferralForEstimate(conn, estimate, opts = {}) {
   return verdict.held;
 }
 
+const PARTNER_OPT_IN_REVOKE_SQL = "CASE WHEN (referral_partner_id IS NOT NULL OR partner_comms_hold = true) AND (partner_referral_meta->'direct_homeowner_opt_in') = 'true'::jsonb THEN jsonb_set(partner_referral_meta, '{direct_homeowner_opt_in}', 'false'::jsonb, false) ELSE partner_referral_meta END";
+
+function isPartnerHoldDefiniteAbort(err) {
+  return Boolean(err && err.code === 'PARTNER_REFERRAL_COMMS_HOLD' && err.definiteNotSent === true);
+}
+
+function normalizeEmailKey(value) {
+  return String(value || '').trim().toLowerCase() || null;
+}
+
+function didLeadContactChange(updates, current) {
+  if (updates.phone !== undefined && last10Digits(updates.phone) !== last10Digits(current.phone)) return true;
+  if (updates.email !== undefined && normalizeEmailKey(updates.email) !== normalizeEmailKey(current.email)) return true;
+  return updates.customer_id !== undefined && String(updates.customer_id || '') !== String(current.customer_id || '');
+}
+
+function revokePartnerOptInIfContactChanged(updates, current, rawBodyMeta) {
+  const held = [updates.referral_partner_id, updates.partner_comms_hold, current.referral_partner_id, current.partner_comms_hold].some(Boolean);
+  if (!held || !didLeadContactChange(updates, current)) return;
+  if (rawBodyMeta?.direct_homeowner_opt_in === true) return;
+  const rawMeta = updates.partner_referral_meta === undefined ? current.partner_referral_meta : updates.partner_referral_meta;
+  const baseMeta = parsePartnerReferralMeta(rawMeta);
+  if (baseMeta?.direct_homeowner_opt_in === true) {
+    updates.partner_referral_meta = JSON.stringify({ ...baseMeta, direct_homeowner_opt_in: false });
+    updates.partner_comms_hold = true;
+  }
+}
+
+function wrapEstimateEmailPartnerFence(fenceOpts, { estimate, autoSend, database }) {
+  if (!autoSend) return fenceOpts;
+  const baseHandoff = fenceOpts?.withProviderHandoff;
+  return {
+    ...fenceOpts,
+    withProviderHandoff: (dispatch) => {
+      const wrapped = (conn, baseCheck) => dispatch(conn, async () => {
+        if (baseCheck) await baseCheck();
+        if (await hasHeldPartnerReferralForEstimate(conn || database, estimate)) {
+          throw Object.assign(new Error('Partner-referred lead requires direct homeowner opt-in before automated estimate email'), {
+            providerBoundaryBlocked: true,
+            code: 'PARTNER_REFERRAL_COMMS_HOLD',
+          });
+        }
+      });
+      return baseHandoff ? baseHandoff(wrapped) : wrapped(database, null);
+    },
+  };
+}
+
+function wrapAutoSendSmsPartnerOverrides(database, estimate, options, yardSmsOverrides) {
+  if (options.autoSend !== true) return yardSmsOverrides;
+  const existingPreCheck = yardSmsOverrides?.providerPreSendCheck;
+  return {
+    ...yardSmsOverrides,
+    providerPreSendCheck: async (ctx = {}) => {
+      if (existingPreCheck) {
+        const prev = await existingPreCheck(ctx);
+        if (prev && prev.ok === false) return prev;
+      }
+      if (await hasHeldPartnerReferralForEstimate(ctx.dbi || database, estimate)) {
+        return {
+          ok: false,
+          code: 'PARTNER_REFERRAL_COMMS_HOLD',
+          reason: 'Partner-referred lead requires direct homeowner opt-in before automated estimate SMS',
+        };
+      }
+      return { ok: true };
+    },
+  };
+}
+
+async function throwIfAllAutoSendChannelsPartnerHeld({
+  options, sentChannels, requestedChannels, channels, releaseGroupSiblingClaims, claimedGroupSiblings,
+}) {
+  if (
+    options.autoSend !== true
+    || sentChannels.length > 0
+    || requestedChannels.length === 0
+    || !requestedChannels.every((ch) => channels[ch]?.code === 'PARTNER_REFERRAL_COMMS_HOLD')
+  ) {
+    return;
+  }
+  await releaseGroupSiblingClaims(claimedGroupSiblings);
+  throw Object.assign(new Error('Partner-referred lead requires direct homeowner opt-in before automated estimate delivery'), {
+    statusCode: 409,
+    code: 'PARTNER_REFERRAL_COMMS_HOLD',
+    definiteNotSent: true,
+  });
+}
+
 async function hasHeldPartnerReferralForEnrollment(conn, { templateKey, leadId, estimateId, customer, normalizedEmail }) {
   if (templateKey !== 'new_lead' && templateKey !== 'estimate_sent') return false;
   return hasHeldPartnerReferralLead(conn, {
@@ -217,11 +306,17 @@ async function hasHeldPartnerReferralForEnrollment(conn, { templateKey, leadId, 
 module.exports = {
   ALLOWED_META_FLAGS,
   NOT_HELD_PARTNER_LEAD_ESTIMATE_SQL,
+  PARTNER_OPT_IN_REVOKE_SQL,
   last10Digits,
   cleanEmail,
   parsePartnerReferralMeta,
   sanitizePartnerReferralMeta,
   isPartnerReferralCommsHeld,
+  isPartnerHoldDefiniteAbort,
+  revokePartnerOptInIfContactChanged,
+  wrapEstimateEmailPartnerFence,
+  wrapAutoSendSmsPartnerOverrides,
+  throwIfAllAutoSendChannelsPartnerHeld,
   checkPartnerReferralCommsHold,
   hasHeldPartnerReferralLead,
   estimateHoldIdentifiers,

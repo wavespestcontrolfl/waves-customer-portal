@@ -2517,18 +2517,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                             : "--"}
                                         </span>
                                       </div>
-                                      {(lead.referral_partner_id ||
-                                        lead.partner_comms_hold === true) && (
-                                        <div>
-                                          <PartnerReferralBadge
-                                            lead={lead}
-                                            onOptInRecorded={() => {
-                                              loadLeads();
-                                            }}
-                                          />
-                                        </div>
-                                      )}
-                                      <div>
+                                      <PartnerReferralBadge lead={lead} onOptInRecorded={loadLeads} className="mt-1 flex" /><div>
                                         Builder Warranty:{" "}
                                         <span className="text-zinc-900">
                                           {lead.builder_warranty_provider ||

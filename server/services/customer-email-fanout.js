@@ -316,18 +316,9 @@ async function propagateCustomerEmailChange({
 
   // Snapshot copies exist only when there was an old value to copy.
   if (oldEmail) {
-    counts.leads += await conn('leads')
-      .where({ customer_id: customerId })
-      .whereRaw('LOWER(email) = ?', [oldEmail])
-      .whereNull('deleted_at')
-      .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_LEAD_STATUSES))
-      .update({
-        email: newEmail,
-        // Replacing a partner-referred lead's email revokes any prior recipient's
-        // direct_homeowner_opt_in so the new address requires fresh consent.
-        partner_referral_meta: conn.raw("CASE WHEN (referral_partner_id IS NOT NULL OR partner_comms_hold = true) AND (partner_referral_meta->'direct_homeowner_opt_in') = 'true'::jsonb THEN jsonb_set(partner_referral_meta, '{direct_homeowner_opt_in}', 'false'::jsonb, false) ELSE partner_referral_meta END"),
-        updated_at: now,
-      });
+    counts.leads += await conn('leads').where({ customer_id: customerId }).whereRaw('LOWER(email) = ?', [oldEmail])
+      .whereNull('deleted_at').where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_LEAD_STATUSES))
+      .update({ email: newEmail, partner_referral_meta: conn.raw(require('./partner-referral-comms-hold').PARTNER_OPT_IN_REVOKE_SQL), updated_at: now });
 
     // The propagated address is an ownership source for the bounce recovery
     // (estimates.customer_email, notification_prefs.billing_email): its key

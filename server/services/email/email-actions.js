@@ -2423,24 +2423,25 @@ async function verifyReplyForDelivery({
   return { abort: false, autoSend };
 }
 
+async function canAutoSendLeadReplyAtBoundary({ autoSend, email, replyAddress, inReplyTo, effectiveLeadId, leadCustomerId }) {
+  if (!autoSend || !inReplyTo || !email.gmail_thread_id) return false;
+  if (!SINGLE_PLAIN_MAILBOX_RE.test(String(replyAddress || '').trim())) return false;
+  const { hasHeldPartnerReferralLead } = require('../partner-referral-comms-hold');
+  if (await hasHeldPartnerReferralLead(db, {
+    leadId: effectiveLeadId,
+    customerId: leadCustomerId,
+    phones: [email?.extracted_data?.phone],
+    emails: [email?.from_address, replyAddress],
+  })) {
+    logger.info(`[email-actions] Partner referral hold active at Gmail delivery boundary (email ${email.id}) — downgrading to draft`);
+    return false;
+  }
+  return true;
+}
+
 async function deliverLeadReplyOrDraft({ email, replyAddress, replySubject, htmlWithSignature, inReplyTo, autoSend, leadId, leadCustomerId = null }) {
   const effectiveLeadId = leadId || email.lead_id || null;
-  const canSendSingle = autoSend
-    && Boolean(inReplyTo && email.gmail_thread_id)
-    && SINGLE_PLAIN_MAILBOX_RE.test(String(replyAddress || '').trim());
-  if (canSendSingle) {
-    // Recheck partner referral comms hold right at the Gmail delivery boundary so a
-    // hold added during thread reads or reply prep downgrades to a draft instead of sending.
-    const { hasHeldPartnerReferralLead } = require('../partner-referral-comms-hold');
-    if (await hasHeldPartnerReferralLead(db, {
-      leadId: effectiveLeadId,
-      customerId: leadCustomerId,
-      phones: [email?.extracted_data?.phone],
-      emails: [email?.from_address, replyAddress],
-    })) {
-      logger.info(`[email-actions] Partner referral hold active at Gmail delivery boundary (email ${email.id}) — downgrading to draft`);
-      return deliverLeadReplyOrDraft({ email, replyAddress, replySubject, htmlWithSignature, inReplyTo, autoSend: false, leadId, leadCustomerId });
-    }
+  if (await canAutoSendLeadReplyAtBoundary({ autoSend, email, replyAddress, inReplyTo, effectiveLeadId, leadCustomerId })) {
     // Flip claim from 'pending' -> 'pending_auto_send' BEFORE calling Gmail
     // (preserving emails.auto_action = 'lead_created' for reporting and retry
     // eligibility). If DB settlement fails after Gmail accepts the send,

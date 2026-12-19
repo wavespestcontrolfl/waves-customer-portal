@@ -726,6 +726,22 @@ async function checkExtensionGuards(est, conn = db) {
   }
 }
 
+async function checkRecipientOptOutAndPartnerHolds(est, email, customerPhone, ctx, conn, forUpdate) {
+  if (await isStaffDncBlocked(est, email, customerPhone, forUpdate ? null : ctx.dncCache, conn)) {
+    return { ok: false, reason: 'staff_dnc' };
+  }
+  if (await isEmailSuppressed(email, forUpdate ? null : ctx.suppressionCache, conn)) {
+    return { ok: false, reason: 'email_suppressed' };
+  }
+  if (await isMailboxOptedOut(est, email, forUpdate ? null : ctx.prefCache, conn)) {
+    return { ok: false, reason: 'email_opted_out' };
+  }
+  if (await hasHeldPartnerReferralForEstimate(conn, est, { extraPhone: customerPhone, email })) {
+    return { ok: false, reason: 'partner_referral_comms_hold' };
+  }
+  return null;
+}
+
 async function evaluateAsyncEligibility(est, syncResult, ctx, { conn = db, forUpdate = false } = {}) {
   const { email } = syncResult;
   const recipientCheck = await verifyRecipientCustomer(est, email, {
@@ -743,18 +759,8 @@ async function evaluateAsyncEligibility(est, syncResult, ctx, { conn = db, forUp
     return { ok: false, reason: 'cooldown_active' };
   }
 
-  if (await isStaffDncBlocked(est, email, recipientCheck.customerPhone, forUpdate ? null : ctx.dncCache, conn)) {
-    return { ok: false, reason: 'staff_dnc' };
-  }
-  if (await isEmailSuppressed(email, forUpdate ? null : ctx.suppressionCache, conn)) {
-    return { ok: false, reason: 'email_suppressed' };
-  }
-  if (await isMailboxOptedOut(est, email, forUpdate ? null : ctx.prefCache, conn)) {
-    return { ok: false, reason: 'email_opted_out' };
-  }
-  if (await hasHeldPartnerReferralForEstimate(conn, est, { extraPhone: recipientCheck.customerPhone, email })) {
-    return { ok: false, reason: 'partner_referral_comms_hold' };
-  }
+  const holdBlock = await checkRecipientOptOutAndPartnerHolds(est, email, recipientCheck.customerPhone, ctx, conn, forUpdate);
+  if (holdBlock) return holdBlock;
 
   const extGuard = await checkExtensionGuards(est, conn);
   if (!extGuard.ok) return extGuard;
