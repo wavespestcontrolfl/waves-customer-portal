@@ -495,9 +495,10 @@ const TRUSTED_MIDDLEWARE = new Set(['adminAuthenticate', 'requireAdmin', 'requir
 //   staffMaintenance           server/middleware/staff-maintenance.js:135 (env flag check, answers 503 or next)
 //   requireStaffTokenForLargeBody server/middleware/large-body-auth.js:54 (header and JWT checks only)
 //   express.json() verify hook server/middleware/link-worker-auth.js:75 rawBodyVerify (copies bytes onto req)
+//   adminTimingMiddleware      server/middleware/admin-timing.js:132 (read-only in-memory latency & query counter + Server-Timing header, zero DB writes)
 // npm library middleware (no application writes): cors() index.js:307, limiter (express-rate-limit, index.js:328),
 //   express.json() / express.urlencoded() / express.static() (index.js:637,677,678,683), morgan() (index.js:697, logs to logger).
-const TRUSTED_APP_MIDDLEWARE = new Set(['inline:helmet-selector', 'staffMaintenance', 'requireStaffTokenForLargeBody', 'cors()',
+const TRUSTED_APP_MIDDLEWARE = new Set(['inline:helmet-selector', 'staffMaintenance', 'requireStaffTokenForLargeBody', 'adminTimingMiddleware', 'cors()',
   'limiter', 'express.json()', 'express.urlencoded()', 'express.static()', 'morgan()']);
 // A helper that mints a link carrying its own credential (an S3 presigned
 // URL and friends). Found in getSignedUrl (@aws-sdk/s3-request-presigner),

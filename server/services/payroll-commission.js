@@ -2,18 +2,20 @@
  * Commission ledger into pay runs (owner rulings 2026-10-29, D5 part 3b-2 of the first-technician
  * pay plan). Dark behind GATE_PAYROLL_COMMISSION_LEDGER; needs GATE_PAYROLL_PAY_LINES.
  *
- * The rulings:
+ * The rulings (updated per Offer Letter v6/v7 & owner 2026-12-18 "ok do your picks"):
  *  - The technician earns 10% of what Waves COLLECTS for the NEW service only, in its first 12
- *    months, on work the technician brings in (estimates.sold_by_technician_id, part 3b-1). Paid
- *    in the next payroll after each payment, even after the technician leaves. Office-booked calls
- *    and web plans do not count. Collected = net of sales tax, the card surcharge and refunds.
- *  - A new customer pays on every payment on the new plan in its first 12 months. An existing
- *    customer's add-on pays only on the add-on's own invoice lines; a payment that covers several
- *    lines is split by each line's share.
+ *    months, on work the technician brings in (estimates.sold_by_technician_id, part 3b-1), for
+ *    payments collected while the technician is actively employed (technician_employment_periods /
+ *    employment_ended_on). Payments collected on or before the separation date still pay on the
+ *    next pay run even with no hours worked; payments collected after separation (or during an
+ *    inactive gap before a rehire) do not earn commission. Office-booked calls and web plans do not
+ *    count. Collected = net of sales tax, the card surcharge and refunds.
+ *  - A new customer pays on every eligible payment on the new plan in its first 12 months. An
+ *    existing customer's add-on pays only on the add-on's own invoice lines; a payment that covers
+ *    several lines is split by each line's share.
  *  - A prepaid year pays its 10% in the next payroll. A refund inside the 12 months comes off the
- *    technician's next commission, never below $0 and never from wages. After the technician
- *    leaves, payments keep paying until the 12 months end. A refund dated after the 12 months is not
- *    taken back.
+ *    technician's next commission, never below $0 and never from wages. A refund dated after the 12
+ *    months is not taken back.
  *
  * Refunds are read from the payment row (status, refund_amount, refunded_surcharge_cents). Waves keeps no reliable
  * refund date (payments.refunded_at is never written, and refund writers do not all stamp updated_at), so a refund
@@ -79,6 +81,7 @@ const {
 } = require('./payment-refund-facts');
 const { etDateString } = require('../utils/datetime-et');
 const { STAFF_TIME_ZONE, staffWeekStartForWorkDate } = require('../utils/staff-time-work-date');
+const { loadEmploymentStateByTech, isEmployedOnDate } = require('./technician-employment-periods');
 
 const SOURCE_TYPE = 'commission_payment';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -385,46 +388,191 @@ const depositKey = (estimateId, invoiceId) => `${String(estimateId).toLowerCase(
 // estimate, and each application, the pair (the deposit's estimate, the invoice), is a payment on that invoice, shared by every sale
 // with lines on it like any payment: payment_source 'estimate_deposit', payment_id = the estimate id, invoice_id = the invoice id.
 
+function allocateLegacyDeposits(ledger, invoiceNeeds) {
+  const { reconstructLegacyDepositAllocations } = require('./estimate-deposit-allocations');
+  const recordedByInv = new Map();
+  for (const [invoiceId, slices] of ledger.recordedByInvoice) {
+    recordedByInv.set(invoiceId, slices.map((s) => ({ depositId: s.deposit.id, sliceCents: s.sliceCents })));
+  }
+  const rawMap = reconstructLegacyDepositAllocations(
+    ledger.rows.map((r) => ({ id: r.id, appliedCents: r.applied, creditedInvoiceId: r.creditedInvoiceId })),
+    invoiceNeeds,
+    recordedByInv,
+  );
+  const byInvoice = new Map();
+  for (const [invoiceId, slices] of rawMap) {
+    const resolved = slices
+      .map((s) => ({ deposit: ledger.byDepositId.get(s.depositId), sliceCents: s.sliceCents }))
+      .filter((x) => x.deposit);
+    if (resolved.length) byInvoice.set(invoiceId, resolved);
+  }
+  return byInvoice;
+}
+
+async function attachLegacyFifoAllocations(trx, ledgers, estimateIds) {
+  const activeEstIds = estimateIds.filter((id) => ledgers.get(id)?.rows.length > 0);
+  if (!activeEstIds.length) return;
+  const estRows = await trx('estimates').whereIn('id', activeEstIds).select('id', 'customer_id');
+  const customerIds = [...new Set([
+    ...activeEstIds.flatMap((id) => ledgers.get(id).rows.map((r) => r.customerId)),
+    ...estRows.map((e) => e.customer_id),
+  ].filter(Boolean))];
+  const stampedInvIds = [...new Set(activeEstIds.flatMap((id) => ledgers.get(id).rows.map((r) => r.creditedInvoiceId)).filter(Boolean))];
+  if (!customerIds.length && !stampedInvIds.length) return;
+  const invRows = await trx('invoices')
+    .where(function matchCustomerOrStamped() {
+      if (customerIds.length) this.whereIn('customer_id', customerIds);
+      if (stampedInvIds.length) {
+        if (customerIds.length) this.orWhereIn('id', stampedInvIds);
+        else this.whereIn('id', stampedInvIds);
+      }
+    })
+    .whereNotIn('status', VOIDED_INVOICE)
+    .orderBy('created_at', 'asc')
+    .orderBy('id', 'asc')
+    .select('id', 'status', 'notes', 'line_items', 'created_at');
+  const needsByEst = new Map(activeEstIds.map((id) => [id, []]));
+  for (const inv of invRows) {
+    for (const [estId, cents] of depositApplications(inv)) {
+      if (needsByEst.has(estId) && cents > 0n) needsByEst.get(estId).push({ invoiceId: inv.id, cents });
+    }
+  }
+  for (const estId of activeEstIds) {
+    const ledger = ledgers.get(estId);
+    ledger.fifoByInvoice = allocateLegacyDeposits(ledger, needsByEst.get(estId) || []);
+  }
+}
+
 /**
- * What the deposit ledger says about an estimate's applied deposit money, per estimate: applied (credited_amount) and the
- * part a refund or dispute reversed. estimate_deposits records a refund or dispute on the
- * deposit row (refunded_amount, the face value returned; status 'refunded' when all of it went back) and leaves the
- * invoice's credit line for manual reconciliation (handleDepositChargeReversed). A refund returns the part never applied
- * (amount - credited_amount) first; only the rest reverses applied money.
+ * What the deposit ledger says about an estimate's applied deposit money, per estimate and per invoice:
+ * reads estimate_deposits (oldest-first) plus exact estimate_deposit_allocations rows recorded by
+ * consumeDepositCredit, falling back to deterministic oldest-first FIFO across non-void invoices for
+ * pre-migration rows so separate invoices never pool unrelated deposits' employment eligibility.
  */
 async function depositLedgers(trx, estimateIds) {
   const ids = [...new Set(estimateIds)];
-  const ledgers = new Map(ids.map((id) => [id, { applied: 0n, reversed: 0n }]));
-  const rows = ids.length ? await trx('estimate_deposits').whereIn('estimate_id', ids).whereIn('status', COLLECTED_DEPOSITS)
-    .select('estimate_id', 'status', 'amount', 'credited_amount', 'refunded_amount') : [];
+  const ledgers = new Map(ids.map((id) => [id, {
+    applied: 0n, reversed: 0n, rows: [], byDepositId: new Map(), recordedByInvoice: new Map(), fifoByInvoice: new Map(),
+  }]));
+  if (!ids.length) return ledgers;
+  const rows = await trx('estimate_deposits').whereIn('estimate_id', ids).whereIn('status', COLLECTED_DEPOSITS)
+    .orderBy('created_at', 'asc').orderBy('id', 'asc')
+    .select('id', 'estimate_id', 'customer_id', 'status', 'amount', 'credited_amount', 'refunded_amount', 'credited_invoice_id', 'received_at', 'created_at');
   for (const row of rows) {
     const ledger = ledgers.get(String(row.estimate_id).toLowerCase());
     const { applied, reversed } = depositReversal(row);
+    const rawTs = row.received_at || row.created_at || null;
+    const item = {
+      id: row.id, customerId: row.customer_id, applied, reversed,
+      creditedInvoiceId: row.credited_invoice_id || null,
+      receivedOn: rawTs ? etDateOf(rawTs) : null,
+    };
     ledger.applied += applied;
     ledger.reversed += reversed;
+    ledger.rows.push(item);
+    if (row.id) ledger.byDepositId.set(row.id, item);
   }
+  const allocs = await trx('estimate_deposit_allocations').whereIn('estimate_id', ids)
+    .orderBy('created_at', 'asc').orderBy('id', 'asc')
+    .select('deposit_id', 'estimate_id', 'invoice_id', 'allocated_cents');
+  for (const a of allocs) {
+    const ledger = ledgers.get(String(a.estimate_id).toLowerCase());
+    const deposit = ledger?.byDepositId.get(a.deposit_id);
+    if (!ledger || !deposit) continue;
+    const sliceCents = BigInt(a.allocated_cents || 0);
+    if (sliceCents <= 0n) continue;
+    if (!ledger.recordedByInvoice.has(a.invoice_id)) ledger.recordedByInvoice.set(a.invoice_id, []);
+    ledger.recordedByInvoice.get(a.invoice_id).push({ deposit, sliceCents });
+  }
+  await attachLegacyFifoAllocations(trx, ledgers, ids);
   return ledgers;
 }
 
 const dollarsOf = (cents) => (Number(cents) / 100).toFixed(2);
 
+function slicesForInvoice(ledger, invoiceId, cents) {
+  if (!ledger || cents <= 0n) return [];
+  const raw = [
+    ...(ledger.recordedByInvoice.get(invoiceId) || []),
+    ...(ledger.fifoByInvoice.get(invoiceId) || []),
+  ];
+  const out = [];
+  let remaining = cents;
+  for (const slice of raw) {
+    if (remaining <= 0n) break;
+    const take = slice.sliceCents < remaining ? slice.sliceCents : remaining;
+    if (take > 0n) {
+      out.push({ deposit: slice.deposit, sliceCents: take });
+      remaining -= take;
+    }
+  }
+  return out;
+}
+
 /**
- * One deposit application as a payment row (refundedNow, countedRefund and commissionOf read it): its cents, less the
- * same part of it the estimate's ledger shows reversed (reversed / applied, half-up). A voided invoice gave its credit
- * back to the deposit (restoreDepositCreditForVoidedInvoice), and an application the ledger shows no applied money
- * behind backs nothing, so either reads as refunded in full. Dated the day the invoice was made, never before the sale.
+ * One deposit application as a payment row (refundedNow, countedRefund and commissionOf read it):
+ * evaluates each exact deposit slice funding this invoice against the technician's employment intervals
+ * on that deposit's own received_at ET date. Ineligible slices are excluded from base_cents (separate from
+ * customer refunds, so the 12-month refund cutoff never preserves post-exit deposits). Dated on the day
+ * the invoice applied the deposit, never before the sale.
  */
-function applicationPayment(estimateId, invoice, cents, ledger, sale) {
-  const backed = ledger && ledger.applied > 0n && !VOIDED_INVOICE.includes(invoice.status);
-  const reversed = backed ? roundDiv(cents * ledger.reversed, ledger.applied) : cents;
+function sumEligibleDepositSlices(slices, made, techState, sale) {
+  let eligibleBase = 0n;
+  let eligibleRefund = 0n;
+  let allocatedTotal = 0n;
+  let latestReceivedOn = null;
+  for (const { deposit, sliceCents } of slices) {
+    allocatedTotal += sliceCents;
+    const receivedOn = deposit.receivedOn || made;
+    if (sale?.window_end && receivedOn > sale.window_end) continue;
+    if (techState && !isEmployedOnDate(techState, receivedOn)) continue;
+    const sliceRefund = deposit.applied > 0n ? roundDiv(sliceCents * deposit.reversed, deposit.applied) : sliceCents;
+    eligibleBase += sliceCents;
+    eligibleRefund += sliceRefund;
+    if (!latestReceivedOn || receivedOn > latestReceivedOn) latestReceivedOn = receivedOn;
+  }
+  return { eligibleBase, eligibleRefund, allocatedTotal, latestReceivedOn };
+}
+
+function hasEmployedDeposit(ledger, made, techState, sale) {
+  if (!techState) return true;
+  const rows = ledger?.rows || [];
+  if (!rows.length) return isEmployedOnDate(techState, made);
+  return rows.some((r) => {
+    const receivedOn = r.receivedOn || made;
+    return (!sale?.window_end || receivedOn <= sale.window_end) && isEmployedOnDate(techState, receivedOn);
+  });
+}
+
+function applicationPayment(estimateId, invoice, cents, ledger, sale, techState = null) {
   const made = etDateOf(invoice.created_at);
+  const basePayDate = made > sale.accepted_on ? made : sale.accepted_on;
+  const safeCents = cents > 0n ? cents : 0n;
+  const backed = Boolean(ledger && ledger.applied > 0n && !VOIDED_INVOICE.includes(invoice.status));
+  // Voided invoice or lost deposit backing stays a refund on full cents so the 12-month countedRefund cutoff
+  // continues to protect already-earned commissions against late voids; only employment ineligibility shrinks base_cents.
+  if (!backed || safeCents === 0n) {
+    return {
+      id: estimateId, status: 'paid', refund_amount: dollarsOf(safeCents), refunded_surcharge_cents: 0,
+      base_cents: safeCents.toString(), payment_on: basePayDate, deposit_eligible: false,
+      deposit_unbacked: true, deposit_eligible_any: hasEmployedDeposit(ledger, made, techState, sale),
+    };
+  }
+  const { eligibleBase, eligibleRefund, allocatedTotal, latestReceivedOn } = sumEligibleDepositSlices(
+    slicesForInvoice(ledger, invoice.id, safeCents), made, techState, sale,
+  );
+  const payDate = latestReceivedOn && latestReceivedOn > basePayDate ? latestReceivedOn : basePayDate;
+  const unbacked = safeCents > allocatedTotal ? safeCents - allocatedTotal : 0n;
+  const baseCents = eligibleBase + unbacked;
+  const refundCents = eligibleRefund + unbacked;
   return {
     id: estimateId,
     status: 'paid',
-    refund_amount: dollarsOf(reversed < cents ? reversed : cents),
+    refund_amount: dollarsOf(refundCents < baseCents ? refundCents : baseCents),
     refunded_surcharge_cents: 0,
-    base_cents: cents.toString(),
-    payment_on: made > sale.accepted_on ? made : sale.accepted_on,
+    base_cents: baseCents.toString(),
+    payment_on: payDate,
+    deposit_eligible: eligibleBase > 0n,
   };
 }
 
@@ -560,8 +708,18 @@ const paymentColumns = (trx) => ['p.id', 'p.customer_id', 'p.statement_id', 'p.s
   trx.raw('COALESCE(p.surcharge_amount_cents, 0) as surcharge_cents'),
   trx.raw('ROUND(p.amount * 100)::bigint as charged_cents'),
   trx.raw("NULLIF(p.metadata->>'invoice_id', '') as metadata_invoice_id"),
+  trx.raw("NULLIF(p.metadata->>'settled_event_at', '') as settled_event_at"),
   trx.raw("to_char(p.payment_date, 'YYYY-MM-DD') as payment_on"),
   trx.raw('COALESCE(p.base_amount_cents, ROUND(p.amount * 100))::bigint as base_cents')];
+
+function settledPaymentDateOf(payment) {
+  const raw = payment?.settled_event_at;
+  if (raw) {
+    const ms = Number.isFinite(Number(raw)) ? Number(raw) * (Number(raw) < 1e12 ? 1000 : 1) : Date.parse(raw);
+    if (Number.isFinite(ms)) return etDateOf(new Date(ms));
+  }
+  return payment?.payment_on || null;
+}
 
 /**
  * The payments inside the sale's window (up to the run's week) that have no entry yet: the sale's customers' payments,
@@ -593,7 +751,7 @@ async function loadNewPayments(trx, { customerIds, statementIds }, sale, weekEnd
  * pays one of the estimate's invoices (a statement payment can pay several). `skip` holds the payment ids and the
  * deposit keys (depositKey) already counted.
  */
-async function newFigures(trx, sale, weekEnd, skip) {
+async function newFigures(trx, sale, weekEnd, skip, techState = null) {
   const lineage = await lineageOf(trx, sale);
   const invoices = await estimateInvoices(trx, sale, lineage);
   if (!invoices.size) return [];
@@ -611,8 +769,8 @@ async function newFigures(trx, sale, weekEnd, skip) {
     .filter(({ estimateId, invoice }) => !skip.deposits.has(depositKey(estimateId, invoice.id)));
   const ledgers = await depositLedgers(trx, applications.map((application) => application.estimateId));
   for (const { estimateId, invoice, cents } of applications) {
-    const paid = applicationPayment(estimateId, invoice, cents, ledgers.get(estimateId), sale);
-    if (paid.payment_on <= to) add(paid, 'estimate_deposit', { invoice, part: null, of: null });
+    const paid = applicationPayment(estimateId, invoice, cents, ledgers.get(estimateId), sale, techState);
+    if (paid.deposit_eligible && paid.payment_on <= to) add(paid, 'estimate_deposit', { invoice, part: null, of: null });
   }
   const statementIds = [...new Set([...invoices.values()].map((invoice) => invoice.payer_statement_id).filter(Boolean).map(String))];
   const payments = await loadNewPayments(trx, { customerIds: lineage.customerIds, statementIds }, sale, weekEnd, [...skip.payments]);
@@ -621,6 +779,8 @@ async function newFigures(trx, sale, weekEnd, skip) {
     .select('id', 'customer_id', 'invoice_number', 'stripe_payment_intent_id');
   const totals = await statementTotals(trx, statementIds);
   for (const payment of payments) {
+    const settledOn = settledPaymentDateOf(payment) || payment.payment_on;
+    if (techState && !isEmployedOnDate(techState, settledOn)) continue;
     for (const paid of paidInvoices(payment, invoices, customerInvoices, totals)) add(payment, 'payment', paid);
   }
   return figures;
@@ -634,7 +794,7 @@ const moneyKey = (entry) => (entry.payment_source === 'estimate_deposit'
  * The payment rows and the deposit applications (applicationPayment) the entries follow now. Map moneyKey -> payment-like
  * row. An application whose invoice is gone backs nothing and is missing here, so it counts 0.
  */
-async function moneyOf(trx, sale, entries) {
+async function moneyOf(trx, sale, entries, techState = null) {
   const paymentIds = [...new Set(entries.filter((entry) => entry.payment_source === 'payment').map((entry) => entry.payment_id))];
   const applied = entries.filter((entry) => entry.payment_source === 'estimate_deposit');
   const payments = paymentIds.length ? await trx('payments as p').whereIn('p.id', paymentIds).select(paymentColumns(trx)) : [];
@@ -646,32 +806,64 @@ async function moneyOf(trx, sale, entries) {
   for (const entry of applied) {
     const invoice = byId.get(entry.invoice_id);
     const estimateId = String(entry.payment_id).toLowerCase();
-    if (invoice) money.set(moneyKey(entry), applicationPayment(estimateId, invoice, depositApplications(invoice).get(estimateId) || 0n, ledgers.get(estimateId), sale));
+    if (invoice) money.set(moneyKey(entry), applicationPayment(estimateId, invoice, depositApplications(invoice).get(estimateId) || 0n, ledgers.get(estimateId), sale, techState));
   }
   return money;
 }
 
 /**
  * The new figures of the entries a sale already has, from the snapshot each stored when its payment was first counted,
- * never from the current visits, add-on rows, invoice lines or statements. Only the payment's own status and refunds
- * move them. A payment that is gone, or has an uncounted status, counts 0 with the refund it deducted left as it was.
+ * never from the current visits, add-on rows, invoice lines or statements. Only the payment's own status, refunds,
+ * and employment-period eligibility move them. A payment that is gone, has an uncounted status, or falls outside the
+ * technician's employment periods counts 0 with the refund it deducted left as it was.
  */
-async function entryFigures(trx, sale, entries, weekEnd, today) {
-  const due = entries.filter((entry) => entry.payment_on <= weekEnd);
-  const money = due.length ? await moneyOf(trx, sale, due) : new Map();
-  return due.map((entry) => {
-    const previous = BigInt(entry.refund_counted_cents);
-    const payment = money.get(moneyKey(entry));
-    if (!payment || !COUNTED_STATUSES.includes(payment.status) || !settledStatementRow(payment)) {
-      return { entry, counted: 0n, commission: 0n, refund: previous };
+function snapOf(entry) {
+  return {
+    preTax: BigInt(entry.pre_tax_cents), tax: BigInt(entry.tax_cents),
+    own: BigInt(entry.share_own_cents), all: BigInt(entry.share_all_cents),
+    part: bigOrNull(entry.statement_part_cents), of: bigOrNull(entry.statement_total_cents),
+  };
+}
+
+function evaluateDepositEntry(entry, payment, sale, today) {
+  const previous = BigInt(entry.refund_counted_cents);
+  if (!payment || (!payment.deposit_unbacked && BigInt(payment.base_cents) === 0n)) {
+    return { entry, counted: 0n, commission: 0n, refund: previous, paymentOn: entry.payment_on };
+  }
+  // Voided or unbacked deposit application: employment ineligibility always takes effect immediately;
+  // otherwise within 12 months it zeroes out, and after 12 months preserves the earned base unchanged.
+  if (payment.deposit_unbacked) {
+    if (payment.deposit_eligible_any === false) {
+      return { entry, counted: 0n, commission: 0n, refund: previous, paymentOn: entry.payment_on };
     }
-    const snap = {
-      preTax: BigInt(entry.pre_tax_cents), tax: BigInt(entry.tax_cents), own: BigInt(entry.share_own_cents), all: BigInt(entry.share_all_cents),
-      part: bigOrNull(entry.statement_part_cents), of: bigOrNull(entry.statement_total_cents),
-    };
-    const refund = countedRefund(payment, previous, sale, today);
-    return { entry, refund, ...commissionOf(payment, refund, snap, sale.rate_bps) };
-  });
+    if (today > sale.window_end) {
+      return { entry, counted: BigInt(entry.counted_cents), commission: BigInt(entry.commission_cents), refund: previous, paymentOn: entry.payment_on };
+    }
+    return { entry, counted: 0n, commission: 0n, refund: BigInt(payment.base_cents), paymentOn: entry.payment_on };
+  }
+  const refund = countedRefund(payment, previous, sale, today);
+  return { entry, refund, paymentOn: entry.payment_on, ...commissionOf(payment, refund, snapOf(entry), sale.rate_bps) };
+}
+
+function evaluatePaymentEntry(entry, payment, sale, today, techState) {
+  const previous = BigInt(entry.refund_counted_cents);
+  const liveDate = payment?.payment_on || entry.payment_on;
+  const settledOn = settledPaymentDateOf(payment) || liveDate;
+  const outOfWindow = Boolean(liveDate < sale.accepted_on || liveDate > sale.window_end);
+  const ineligible = Boolean(techState && !isEmployedOnDate(techState, settledOn));
+  if (ineligible || outOfWindow || !payment || !COUNTED_STATUSES.includes(payment.status) || !settledStatementRow(payment)) {
+    return { entry, counted: 0n, commission: 0n, refund: previous, paymentOn: liveDate };
+  }
+  const refund = countedRefund(payment, previous, sale, today);
+  return { entry, refund, paymentOn: liveDate, ...commissionOf(payment, refund, snapOf(entry), sale.rate_bps) };
+}
+
+async function entryFigures(trx, sale, entries, weekEnd, today, techState = null) {
+  const due = entries.filter((entry) => entry.payment_on <= weekEnd);
+  const money = due.length ? await moneyOf(trx, sale, due, techState) : new Map();
+  return due.map((entry) => (entry.payment_source === 'estimate_deposit'
+    ? evaluateDepositEntry(entry, money.get(moneyKey(entry)), sale, today)
+    : evaluatePaymentEntry(entry, money.get(moneyKey(entry)), sale, today, techState)));
 }
 
 // ---- 4. Entries
@@ -691,7 +883,7 @@ const entryRow = (sale, figure) => ({
  * that attribution is fixed from then on. An entry follows its payment row (see countedRefund for which refunds count),
  * so a refund inside the 12 months comes off the next commission.
  */
-async function syncEntries(trx, sale, weekEnd, today) {
+async function syncEntries(trx, sale, weekEnd, today, techState = null) {
   const existing = await trx('commission_entries').where({ sale_id: sale.id })
     .select('id', 'payment_id', 'payment_source', 'invoice_id', 'counted_cents', 'commission_cents', 'refund_counted_cents', 'share_own_cents', 'share_all_cents',
       'pre_tax_cents', 'tax_cents', 'statement_part_cents', 'statement_total_cents', trx.raw("to_char(payment_on, 'YYYY-MM-DD') as payment_on"));
@@ -699,17 +891,19 @@ async function syncEntries(trx, sale, weekEnd, today) {
   const figures = await newFigures(trx, sale, weekEnd, {
     payments: new Set(ofSource('payment').map((entry) => entry.payment_id)),
     deposits: new Set(ofSource('estimate_deposit').map((entry) => depositKey(entry.payment_id, entry.invoice_id))),
-  });
+  }, techState);
   // A payment counted 0 (refunded in full when first seen) is written too, with its refund, so a later sync never takes
   // it for new money; if the refund is later reversed, the money kept counts again.
   const inserts = figures.map((figure) => entryRow(sale, figure));
   if (inserts.length) await trx('commission_entries').insert(inserts);
   let updated = 0;
-  for (const { entry, counted, commission, refund } of await entryFigures(trx, sale, existing, weekEnd, today)) {
+  for (const { entry, counted, commission, refund, paymentOn } of await entryFigures(trx, sale, existing, weekEnd, today, techState)) {
+    const nextDate = paymentOn || entry.payment_on;
     if (BigInt(entry.counted_cents) === counted && BigInt(entry.commission_cents) === commission
-      && BigInt(entry.refund_counted_cents) === refund) continue;
+      && BigInt(entry.refund_counted_cents) === refund && entry.payment_on === nextDate) continue;
     await trx('commission_entries').where({ id: entry.id }).update({
-      counted_cents: counted.toString(), commission_cents: commission.toString(), refund_counted_cents: refund.toString(), updated_at: trx.fn.now(),
+      counted_cents: counted.toString(), commission_cents: commission.toString(), refund_counted_cents: refund.toString(),
+      payment_on: nextDate, updated_at: trx.fn.now(),
     });
     updated += 1;
   }
@@ -871,10 +1065,12 @@ async function syncCommissionLines(trx, { weekEnd, lock = false, actorId = null 
   }
   const today = todayEt();
   const salesAdded = await addSales(trx, weekEnd);
+  const loadedSales = await loadSales(trx, weekEnd);
+  const employmentByTech = await loadEmploymentStateByTech(trx, loadedSales.map((s) => s.technician_id));
   let entriesAdded = 0;
   let entriesUpdated = 0;
-  for (const sale of await loadSales(trx, weekEnd)) {
-    const done = await syncEntries(trx, sale, weekEnd, today);
+  for (const sale of loadedSales) {
+    const done = await syncEntries(trx, sale, weekEnd, today, employmentByTech.get(sale.technician_id) || null);
     entriesAdded += done.added;
     entriesUpdated += done.updated;
   }

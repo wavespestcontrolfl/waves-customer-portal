@@ -37,7 +37,7 @@ const TECH = {
 
 function makeChain({ first, returning } = {}) {
   const chain = {};
-  for (const m of ['where', 'whereNot', 'whereRaw', 'forUpdate', 'update', 'onConflict']) chain[m] = jest.fn(() => chain);
+  for (const m of ['where', 'whereNot', 'whereNull', 'whereNotNull', 'whereRaw', 'orderBy', 'forUpdate', 'update', 'onConflict']) chain[m] = jest.fn(() => chain);
   chain.ignore = jest.fn(async () => undefined);
   chain.insert = jest.fn(() => chain);
   chain.returning = jest.fn(async () => returning);

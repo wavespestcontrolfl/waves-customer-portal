@@ -1952,6 +1952,14 @@ async function consumeDepositCredit({ estimateId, amount, invoiceId, trx = db })
         updated_at: trx.fn.now(),
       });
     if (!updatedCount) continue;
+    if (invoiceId) {
+      await trx('estimate_deposit_allocations').insert({
+        deposit_id: row.id,
+        estimate_id: estimateId,
+        invoice_id: invoiceId,
+        allocated_cents: takeCents,
+      });
+    }
     remainingCents -= takeCents;
   }
 
@@ -2017,6 +2025,12 @@ async function invoiceDepositCreditIsBacked(invoice, trx = db) {
 // terminal under us) raises the reconcile alert and then THROWS: callers
 // run this inside the void transaction, so the void rolls back rather than
 // committing beside a still-consumed ledger with no retry path — a blocked
+const {
+  reconstructLegacyDepositAllocations,
+  restoreRecordedAllocations,
+  restoreLegacyDeposits,
+} = require('./estimate-deposit-allocations');
+
 // void beats stranded money, and the human resolving the alert unblocks it.
 // Returns dollars restored on full success.
 async function restoreDepositCreditForVoidedInvoice({ invoice, trx = db }) {
@@ -2030,41 +2044,22 @@ async function restoreDepositCreditForVoidedInvoice({ invoice, trx = db }) {
   const creditLines = items.filter((item) => item?.category === 'deposit_credit');
   let totalRequestedCents = 0;
   let totalRestoredCents = 0;
+  const requestedByEstimate = new Map();
   for (const line of creditLines) {
     const requestedCents = Math.abs(Math.round(Number(line.amount ?? line.unit_price ?? 0) * 100));
     if (!(requestedCents > 0)) continue;
     totalRequestedCents += requestedCents;
-    const estimateId = line.estimate_id || null;
-    if (!estimateId) continue; // unstamped line — counted in the shortfall alert below
+    if (!line.estimate_id) continue; // unstamped line — counted in the shortfall alert below
+    requestedByEstimate.set(line.estimate_id, (requestedByEstimate.get(line.estimate_id) || 0) + requestedCents);
+  }
+  for (const [estimateId, requestedCents] of requestedByEstimate) {
     await acquireEstimateDepositLedgerLock(trx, estimateId);
-    let remainingCents = requestedCents;
-    const rows = await trx('estimate_deposits')
-      .where({ estimate_id: estimateId })
-      .whereIn('status', ['received', 'credited'])
-      .orderBy('updated_at', 'desc')
-      .select('id', 'status', 'credited_amount');
-    for (const row of rows) {
-      if (remainingCents <= 0) break;
-      const creditedCents = Math.round(Number(row.credited_amount || 0) * 100);
-      if (creditedCents <= 0) continue;
-      const giveCents = Math.min(creditedCents, remainingCents);
-      // CONDITIONAL: only restore the exact state the math used — reversal
-      // webhooks and concurrent consumes race this, and an unconditional
-      // write could resurrect refunded money. A lost row simply doesn't
-      // count toward the restored total.
-      const updatedCount = await trx('estimate_deposits')
-        .where({ id: row.id, status: row.status, credited_amount: row.credited_amount })
-        .update({
-          credited_amount: (creditedCents - giveCents) / 100,
-          // A fully-consumed row becomes available again for later
-          // roll-forwards or the terminal sweep.
-          ...(row.status === 'credited' ? { status: 'received', credited_invoice_id: null } : {}),
-          updated_at: trx.fn.now(),
-        });
-      if (!updatedCount) continue;
-      remainingCents -= giveCents;
-    }
-    totalRestoredCents += requestedCents - remainingCents;
+    const { recordedTotal, restoredCents: restoredRecorded } = await restoreRecordedAllocations(trx, invoice?.id, estimateId, requestedCents);
+    // Limit legacy restoration strictly to originally unrecorded credit so a failed recorded restore
+    // (e.g. deposit already refunded) never falls back to steal another invoice's deposit backing.
+    const legacyNeed = Math.max(0, requestedCents - recordedTotal);
+    const restoredLegacy = legacyNeed > 0 ? await restoreLegacyDeposits(trx, invoice, estimateId, legacyNeed) : 0;
+    totalRestoredCents += restoredRecorded + restoredLegacy;
   }
   if (totalRestoredCents < totalRequestedCents) {
     logger.error('[estimate-deposits] voided invoice deposit credit cannot be fully restored — void rolled back, manual reconciliation needed', {
@@ -2178,6 +2173,7 @@ module.exports = {
   summarizeEstimateDeposit,
   sendDepositReceiptEmailFallback,
   linkedScheduledServiceId,
+  reconstructLegacyDepositAllocations,
   restoreDepositCreditForVoidedInvoice,
   sweepTerminalEstimateDeposits,
   _private: {

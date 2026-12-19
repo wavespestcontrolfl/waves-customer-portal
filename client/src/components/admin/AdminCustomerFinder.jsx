@@ -91,7 +91,7 @@ function useCustomerSearch(trimmed, retryNonce, scope, recent) {
           ? await adminFetch(`/admin/schedule/list?search=${encodeURIComponent(trimmed)}&limit=5`, options)
           : scope === 'estimates'
           ? await adminFetch(`/admin/estimates?search=${encodeURIComponent(trimmed)}&limit=6`, options)
-          : await adminFetch(`/admin/customers?search=${encodeURIComponent(trimmed)}&limit=5`, options);
+          : await adminFetch(`/admin/customers?search=${encodeURIComponent(trimmed)}&limit=5&view=compact`, options);
         if (controller.signal.aborted) return;
         const rows = Array.isArray(data?.[scope]) ? data[scope] : [];
         const total = Number.isFinite(Number(data?.total)) ? Number(data.total) : rows.length;

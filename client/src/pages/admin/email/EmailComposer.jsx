@@ -64,7 +64,7 @@ export default function EmailComposer({ active, editor, onSent }) {
     const t = setTimeout(async () => {
       try {
         const r = await adminFetch(
-          `/api/admin/customers?search=${encodeURIComponent(q)}&limit=8&hasEmail=1`,
+          `/api/admin/customers?search=${encodeURIComponent(q)}&limit=8&hasEmail=1&view=compact`,
         );
         const d = await r.json();
         if (cancelled) return;

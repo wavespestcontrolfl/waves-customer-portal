@@ -1431,11 +1431,13 @@ function firstAddonPromptMember(memberBits) {
   return match ? { prompt: match.facts.addon_prompt, service: match.service } : null;
 }
 
-function AddonPromptBanner({ detail, memberBits, fallbackService, onLead }) {
+function AddonPromptBanner({ detail, memberBits, fallbackService, onLead, onSpotFlag }) {
   if (detail?.status !== 'ready') return null;
   const match = firstAddonPromptMember(memberBits);
   if (!match) return null;
   const { prompt, service } = match;
+  const targetService = service || fallbackService;
+  const useSpotFlag = Boolean(prompt.spotFlagBarEnabled === true && onSpotFlag && prompt.targetFamily);
   return (
     <div
       data-testid="visit-brief-addon-prompt"
@@ -1448,11 +1450,20 @@ function AddonPromptBanner({ detail, memberBits, fallbackService, onLead }) {
         Add-on opportunity · {prompt.headline}
       </div>
       <p style={{ ...factMutedStyle, margin: '4px 0 8px' }}>{prompt.detail}</p>
-      {onLead && (
+      {useSpotFlag ? (
         <button
           type="button"
           className="tf-button"
-          onClick={() => onLead(service || fallbackService, prompt.fieldLeadServiceType)}
+          onClick={() => onSpotFlag(targetService, prompt.targetFamily, prompt.fieldLeadServiceType)}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+        >
+          <Flag aria-hidden="true" size={14} /> Flag {prompt.targetLabel} + Photo
+        </button>
+      ) : onLead && (
+        <button
+          type="button"
+          className="tf-button"
+          onClick={() => onLead(targetService, prompt.fieldLeadServiceType)}
           style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
         >
           <Flag aria-hidden="true" size={14} /> Flag {prompt.targetLabel} Lead
@@ -1483,7 +1494,7 @@ function customerFlaggedGroupsOf(memberBits, isDrivewayGroup) {
   return out;
 }
 
-export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onProject, onZone, onLead, onOutcome = null, onEstimate = null, onTakePayment = null, techLine = null, request = null, onBusyChange = null, onGateChanged = null }) {
+export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onProject, onZone, onLead, onSpotFlag, onOutcome = null, onEstimate = null, onTakePayment = null, techLine = null, request = null, onBusyChange = null, onGateChanged = null }) {
   const isAdmin = useIsStaffAdmin();
   const service = stop.primary;
   const estimateService = stop.services.find((member) => !DEAD_ASSIGNMENT_STATUSES.has(member.status));
@@ -1734,7 +1745,7 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
         </div>
       )}
 
-      <AddonPromptBanner detail={detail} memberBits={memberBits} fallbackService={service} onLead={onLead} />
+      <AddonPromptBanner detail={detail} memberBits={memberBits} fallbackService={service} onLead={onLead} onSpotFlag={onSpotFlag} />
 
       <SectionLabel>Actions</SectionLabel>
       {stop.services.map((s) => (

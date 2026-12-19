@@ -501,4 +501,51 @@ describe("Email workspace feedback and request ownership", () => {
     await waitFor(() => expect(screen.queryByText("Could not download the attachment. Try again.")).not.toBeInTheDocument());
     expect(calls(`/attachment/${attachment.gmail_attachment_id}`)).toHaveLength(2);
   });
+
+  it("collapses Email activity by default on phones (<768px) and keeps HTML email iframe legible on a light paper surface", async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    overrides.set(`/api/admin/email/thread/${a.gmail_thread_id}`, () => response({
+      thread: [{ ...a, body_html: "<p>Fixture HTML message</p>", body_text: null }],
+    }));
+    try {
+      mount();
+      const summary = await screen.findByText("Email activity");
+      expect(summary.closest("details")).not.toHaveAttribute("open");
+      expect(screen.getByText(/0 unread · 2 today/)).toBeInTheDocument();
+
+      await open(a);
+      const frame = await screen.findByTitle("Email body");
+      expect(frame.getAttribute("srcdoc")).toContain("background: #FFFFFF");
+      expect(frame.getAttribute("srcdoc")).toContain("color-scheme: light");
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
+
+  it("auto-expands Email activity on phones when stats or daily digest fail to load", async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    overrides.set("/api/admin/email/stats", () => response({}, 503));
+    overrides.set("/api/admin/email/daily-digest", () => response({}, 503));
+    try {
+      mount();
+      await screen.findByText("Email counts are unavailable.");
+      await screen.findByText("Today's email activity is unavailable.");
+      const summary = screen.getByText("Email activity");
+      expect(summary.closest("details")).toHaveAttribute("open");
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
 });

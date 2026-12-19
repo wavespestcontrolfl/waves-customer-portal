@@ -17,7 +17,7 @@ const {
 const pricingEngine = require('../services/pricing-engine');
 const { breaksAlertRules } = require('../services/admin-alert-compose');
 
-function createFakeKnex({ customer = null, existingLead = null, visitDupLead = null, insertError = null } = {}) {
+function createFakeKnex({ customer = null, existingLead = null, visitDupLead = null, insertError = null, properties = [], visits = [] } = {}) {
   const inserts = [];
 
   function tableChain(table) {
@@ -27,6 +27,12 @@ function createFakeKnex({ customer = null, existingLead = null, visitDupLead = n
       whereNull: jest.fn(() => chain),
       whereIn: jest.fn(() => chain),
       whereRaw: jest.fn(() => chain),
+      limit: jest.fn(() => chain),
+      columnInfo: jest.fn(async () => ({
+        service_address_line1: {}, service_address_line2: {}, service_address_city: {}, service_address_zip: {},
+      })),
+      distinct: jest.fn(async () => (table === 'scheduled_services' ? visits : [])),
+      select: jest.fn(async () => (table === 'customer_properties' ? (properties || []) : [])),
       first: jest.fn(async () => {
         if (table === 'customers') return customer;
         if (table === 'leads') return existingLead;
@@ -162,6 +168,14 @@ describe('recordFieldSpotFlag', () => {
       note: 'Ant mounds along patio edge',
       serviceDate: '2026-12-01',
       technicianId: 'tech-2',
+      spottedBy: 'Jordan Lee',
+      premise: {
+        customer_id: 'cust-1',
+        address: '100 Pine St',
+        unit: null,
+        city: 'Sarasota',
+        zip: '34231',
+      },
     });
     expect(trx.inserts).toHaveLength(2);
     expect(trx.inserts[0]).toMatchObject({
@@ -192,6 +206,13 @@ describe('recordFieldSpotFlag', () => {
       serviceKey: 'pest_control',
       serviceDate: '2026-12-01',
       technicianId: 'tech-2',
+      premise: {
+        customer_id: 'cust-1',
+        address: '100 Pine St',
+        unit: null,
+        city: 'Sarasota',
+        zip: '34231',
+      },
       notes: 'Ant mounds along patio edge',
     });
   });
@@ -304,6 +325,7 @@ function createDraftFakeKnex({
   leadLinkUpdateCount = 1,
   linkedEstimateRow = null,
   estimatesById = {},
+  technicians = [{ id: 'tech-2', employment_type: 'w2', active: true }],
 } = {}) {
   const inserts = [];
   const updates = [];
@@ -320,6 +342,17 @@ function createDraftFakeKnex({
       whereNull: jest.fn(() => chain),
       whereIn: jest.fn((_col, vals) => { statusIn = vals; return chain; }),
       whereRaw: jest.fn((sql) => { if (String(sql).includes("lead_id")) rawLeadLookup = true; return chain; }),
+      whereExists: jest.fn((cb) => {
+        const sub = {
+          clauses: {},
+          select: jest.fn(() => sub),
+          from: jest.fn((t) => { sub.fromTable = t; return sub; }),
+          where: jest.fn((col, val) => { sub.clauses[col] = val; return sub; }),
+        };
+        if (typeof cb === 'function') cb.call(sub);
+        chain._existsSub = sub;
+        return chain;
+      }),
       forUpdate: jest.fn(() => { locks.push({ table, whereCond }); return chain; }),
       orderBy: jest.fn(() => chain),
       limit: jest.fn(() => chain),
@@ -347,10 +380,28 @@ function createDraftFakeKnex({
           catch: (fn) => Promise.resolve([1]).catch(fn),
         };
       }),
-      update: jest.fn(async (patch) => { updates.push({ table, patch }); return table === 'leads' ? leadLinkUpdateCount : 1; }),
+      update: jest.fn((patch) => {
+        let matched = true;
+        if (table === 'estimates' && chain._existsSub?.fromTable === 'technicians') {
+          const c = chain._existsSub.clauses;
+          matched = technicians.some((t) => (
+            String(t.id) === String(c['technicians.id'])
+            && t.employment_type === c['technicians.employment_type']
+            && t.active === c['technicians.active']
+          ));
+        }
+        if (matched) updates.push({ table, patch });
+        const result = table === 'leads' ? leadLinkUpdateCount : (matched ? 1 : 0);
+        return {
+          returning: jest.fn(async () => (matched ? [patch] : [])),
+          then: (res, rej) => Promise.resolve(result).then(res, rej),
+          catch: (fn) => Promise.resolve(result).catch(fn),
+        };
+      }),
     };
     return chain;
   });
+  k.raw = jest.fn((sql) => sql);
   k.transaction = jest.fn(async (fn) => {
     txCount += 1;
     try {
@@ -428,6 +479,22 @@ describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
     expect(estData.fieldSpotFlag.officeReviewRequired).toBe(true);
     expect(estData.estimatorEngine.lane).toBe('yellow');
     expect(estData.estimatorEngine.origin).toBe('field_spot_flag');
+
+    // Guard: completion retries prefer original spotFlag.technicianId over retrying actor and invoke gated autoFillSoldBy.
+    const autoFillSpy = jest.fn(async (_trx, est) => est);
+    const retryKnex = createDraftFakeKnex();
+    await prepareSpotFlagDraftQuote(retryKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', customerName: 'Alex Rivera',
+      serviceKey: 'lawn_care', service: 'Lawn Care', technicianId: 'tech-orig-7',
+    }, {
+      completed: { id: 'svc-1', customerId: 'cust-1' },
+      actor: { technicianId: 'admin-retry-9', technician: { name: 'Admin Retry' } },
+      deps: { ...realEngineDeps, autoFillSoldBy: autoFillSpy },
+    });
+    const retryInsert = retryKnex.inserts.find((i) => i.table === 'estimates');
+    expect(retryInsert.row.created_by_technician_id).toBe('tech-orig-7');
+    expect(autoFillSpy).toHaveBeenCalledTimes(1);
+    expect(autoFillSpy.mock.calls[0][1]).toMatchObject({ id: 'est-draft-1', customer_id: 'cust-1', sold_by_source: null });
     expect(estData.priorQualifyingServices).toEqual(['pest_control']);
     expect(knex.updates).toContainEqual({ table: 'leads', patch: { estimate_id: 'est-draft-1' } });
     expect(knex.inserts.some((i) => /sms|email|message|outbox/i.test(i.table))).toBe(false);
@@ -999,5 +1066,65 @@ describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
     expect(droppedData.fieldSpotFlag.photoKey).toBeUndefined();
     expect(buildTechSpotFlagResponse({ status: 'created', leadId: 'lead-1' }, { draftCreated: true, estimateId: 'est-draft-1' }, { techRole: 'technician' }))
       .toEqual({ status: 'created', leadId: 'lead-1', draftCreated: true });
+
+    // 7. Visited secondary property + unit stored immutably in activity metadata.premise; admin retry keeps original tech spottedBy
+    const secondaryTrx = createFakeKnex({
+      customer: {
+        id: 'cust-1', first_name: 'Alex', last_name: 'Rivera', phone: '+19415550199', email: 'alex@example.com',
+        address_line1: '100 Primary St', address_line2: null, city: 'Sarasota', zip: '34231', property_type: 'single_family',
+      },
+    });
+    const secRec = await recordFieldSpotFlag(secondaryTrx, {
+      completed: {
+        id: 'svc-sec', customerId: 'cust-1', date: '2026-12-18', propertyId: 'prop-2',
+        serviceAddress: { line1: '200 Rental Ave', line2: 'Unit B', city: 'Bradenton', zip: '34205' },
+      },
+      spotFlag: { serviceKey: 'mosquito', note: 'Standing water near patio' },
+      actor: { technicianId: 'tech-orig', technician: { name: 'Matt' } },
+    });
+    expect(secRec.status).toBe('created');
+    expect(secRec.spottedBy).toBe('Matt');
+    expect(secRec.premise).toEqual({
+      customer_id: 'cust-1', property_id: 'prop-2',
+      address: '200 Rental Ave Unit B', unit: 'Unit B', city: 'Bradenton', zip: '34205',
+    });
+    const secLead = secondaryTrx.inserts.find((i) => i.table === 'leads').row;
+    expect(secLead.address).toBe('200 Rental Ave Unit B');
+    const secActMeta = JSON.parse(secondaryTrx.inserts.find((i) => i.table === 'lead_activities').row.metadata);
+    expect(secActMeta.premise).toEqual(secRec.premise);
+
+    const retryKnex = createDraftFakeKnex();
+    const retryRes = await prepareSpotFlagDraftQuote(retryKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'mosquito', service: 'Mosquito Control',
+      technicianId: 'tech-orig', spottedBy: 'Matt', note: 'Damp side yard',
+    }, {
+      completed: { id: 'svc-9', customerId: 'cust-1', date: '2026-12-18' },
+      actor: { techRole: 'admin', technicianId: 'admin-1', technician: { name: 'Adam' } },
+      deps: realEngineDeps,
+    });
+    expect(retryRes).toEqual({ draftQuoteStatus: 'draft_created', draftCreated: true, estimateId: 'est-draft-1' });
+    const retryEst = retryKnex.inserts.find((i) => i.table === 'estimates').row;
+    expect(retryEst.created_by_technician_id).toBe('tech-orig');
+    const retryData = JSON.parse(retryEst.estimate_data);
+    expect(retryData.fieldSpotFlag.spottedBy).toBe('Matt');
+    expect(retryData.estimatorEngine.reviewNotes).toContain('Spotted on site by Matt');
+
+    // 8. Multi-home account with an unstamped visit (even with 0 customer_properties rows) leaves premise unset
+    const multiHomeTrx = createFakeKnex({
+      customer: {
+        id: 'cust-1', first_name: 'Alex', last_name: 'Rivera', phone: '+19415550199', email: 'alex@example.com',
+        address_line1: '100 Primary St', address_line2: null, city: 'Sarasota', zip: '34231', property_type: 'single_family',
+      },
+      visits: [{ service_address_line1: '900 Beach Condo Way', service_address_city: 'Sarasota', service_address_zip: '34242' }],
+    });
+    const multiRec = await recordFieldSpotFlag(multiHomeTrx, {
+      completed: { id: 'svc-unstamped', customerId: 'cust-1', date: '2026-12-18' },
+      spotFlag: { serviceKey: 'mosquito', note: 'Shaded deck' },
+      actor: { technicianId: 'tech-orig', technician: { name: 'Matt' } },
+    });
+    expect(multiRec.status).toBe('created');
+    expect(multiRec.premise).toBeUndefined();
+    const multiMeta = JSON.parse(multiHomeTrx.inserts.find((i) => i.table === 'lead_activities').row.metadata);
+    expect(multiMeta.premise).toBeUndefined();
   });
 });

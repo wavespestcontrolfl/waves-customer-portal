@@ -97,17 +97,23 @@ const {
   leadEstimateAutoSendConfigFromEnv,
   previewLeadEstimateAutoSendAudit,
 } = require('../services/lead-estimate-auto-send');
-const {
-  PRODUCT_REGISTRY_VERSION,
-  contentLibraryVersion,
-  protocolVersion,
-  TEMPLATE_VERSION,
-} = require('../services/lawn-service-outline');
-const { OUTLINE_PROGRAMS, outlineProgram } = require('../services/service-outline-programs');
 
 // ESTIMATE_LIST_LIMIT (the hard ceiling for limit=all list fetches) and SENT_ONLY_DELIVERY_ATTEMPT_STATUSES live with
 // the list's row selection in services/estimate-call-list.js, which the 9 AM Call today push shares.
-const { ESTIMATE_LIST_LIMIT, SENT_ONLY_DELIVERY_ATTEMPT_STATUSES, estimateListQuery, clickStatsByEstimateId } = require('../services/estimate-call-list');
+const {
+  ESTIMATE_LIST_LIMIT,
+  SENT_ONLY_DELIVERY_ATTEMPT_STATUSES,
+  estimateListQuery,
+  clickStatsByEstimateId,
+  lastCalledAtByEstimateId,
+  lastCallOutcomeByEstimateId,
+  stillDecidingByEstimateId,
+  callTodayFields,
+} = require('../services/estimate-call-list');
+const {
+  loadEstimateOutlineSummaries,
+  loadConfirmedAppointmentsForEstimates,
+} = require('../services/estimates/list-enrichment');
 const SENDABLE_ESTIMATE_STATUSES = new Set(['draft', 'scheduled', 'sending', 'sent', 'viewed', 'send_failed']);
 
 function hasDeclinedDeliveryEvidence(estimate = {}) {
@@ -5123,209 +5129,77 @@ router.get('/', async (req, res, next) => {
       estimates = await query.limit(lim).offset(offset);
     }
 
-    // Short-link click telemetry per estimate (summed counts, newest click), the read the Call today push shares.
     const ids = estimates.map((e) => e.id);
-    const clickStats = await clickStatsByEstimateId(db, ids);
-
-    // The newest outline per estimate and program: each program's packets (service-outline-programs.js: Tree & Shrub,
-    // Pest Control, Mosquito) apart; every other packet is lawn.
-    let outlineByEstimateId = new Map();
-    const programOutlines = new Map(Object.keys(OUTLINE_PROGRAMS).map((line) => [line, new Map()]));
-    const livePrograms = Object.entries(OUTLINE_PROGRAMS).filter(([, program]) => program.live());
-    if (ids.length) {
-      try {
-        const outlineRows = await db('service_outline_packets')
-          .whereIn('estimate_id', ids)
-          .orderBy('created_at', 'desc')
-          .select(
-            'id',
-            'estimate_id',
-            'service_line',
-            'status',
-            'validation_status',
-            'turf_type',
-            'sent_at',
-            'first_viewed_at',
-            'last_viewed_at',
-            'view_count',
-            'revoked_at',
-            'expires_at',
-            'created_at',
-            'summary_json',
-            'content_json',
-            'content_library_version',
-            'protocol_version',
-            'product_registry_version',
-            'template_version',
-          );
-        const outlineIds = outlineRows.map((row) => row.id).filter(Boolean);
-        let outlineEventStats = new Map();
-        if (outlineIds.length) {
-          const eventRows = await db('service_outline_events')
-            .whereIn('packet_id', outlineIds)
-            .whereIn('event_type', ['cta_clicked'])
-            .groupBy('packet_id')
-            .select('packet_id')
-            .count({ cta_click_count: '*' })
-            .max({ last_cta_clicked_at: 'created_at' });
-          outlineEventStats = new Map(eventRows.map((row) => [row.packet_id, row]));
-        }
-        for (const row of outlineRows) {
-          const program = outlineProgram(row.service_line);
-          const byEstimate = program ? programOutlines.get(row.service_line) : outlineByEstimateId;
-          if (!row.estimate_id || byEstimate.has(row.estimate_id)) continue;
-          const stats = outlineEventStats.get(row.id) || {};
-          const currentContentLibraryVersion = program ? program.contentLibraryVersion() : contentLibraryVersion();
-          const currentProtocolVersion = program ? program.protocolVersion() : protocolVersion();
-          const staleReasons = [
-            row.content_library_version !== currentContentLibraryVersion ? 'content library updated' : null,
-            row.protocol_version !== currentProtocolVersion ? 'protocol updated' : null,
-            row.product_registry_version !== PRODUCT_REGISTRY_VERSION ? 'product facts updated' : null,
-            row.template_version !== TEMPLATE_VERSION ? 'template updated' : null,
-          ].filter(Boolean);
-          byEstimate.set(row.estimate_id, {
-            id: row.id,
-            status: row.status,
-            validationStatus: row.validation_status,
-            turfType: row.turf_type,
-            sentAt: row.sent_at,
-            firstViewedAt: row.first_viewed_at,
-            lastViewedAt: row.last_viewed_at,
-            viewCount: row.view_count || 0,
-            revokedAt: row.revoked_at,
-            expiresAt: row.expires_at,
-            createdAt: row.created_at,
-            ctaClickCount: Number(stats.cta_click_count || 0),
-            lastCtaClickedAt: stats.last_cta_clicked_at || null,
-            productCardCount: Number(row.summary_json?.productCardCount || row.content_json?.productCards?.length || 0),
-            contentLibraryVersion: row.content_library_version,
-            protocolVersion: row.protocol_version,
-            productRegistryVersion: row.product_registry_version,
-            templateVersion: row.template_version,
-            currentContentLibraryVersion,
-            currentProtocolVersion,
-            currentProductRegistryVersion: PRODUCT_REGISTRY_VERSION,
-            currentTemplateVersion: TEMPLATE_VERSION,
-            stale: staleReasons.length > 0,
-            staleReasons,
-          });
-        }
-      } catch (err) {
-        logger.warn(`[admin-estimates] service outline summary unavailable: ${err.message}`);
-      }
-    }
-
-    // Cross-reference confirmed appointments so the UI can flag estimates
-    // whose customer is already on the schedule. Two paths in priority order:
-    //   1) Linked: call-recording-processor stitches the scheduled_services.id
-    //      it just created into estimate.estimate_data.scheduled_service_id
-    //      when the same call produced both. That's an exact match.
-    //   2) Fallback: the customer simply has *some* upcoming confirmed
-    //      service. Less precise (e.g. an unrelated quarterly visit), but
-    //      still a useful signal — flagged with linked:false so the UI can
-    //      soften the wording.
-    const customerIdsForAppt = [...new Set(estimates.map((e) => e.customer_id).filter(Boolean))];
-    const linkedSvcIds = new Set();
-    for (const e of estimates) {
-      let data = e.estimate_data;
-      if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
-      if (data?.scheduled_service_id) linkedSvcIds.add(data.scheduled_service_id);
-    }
-    const apptByLinkedId = new Map();
-    const apptBySourceEstimateId = new Map();
-    const nextApptByCustomer = new Map();
-    if (customerIdsForAppt.length || linkedSvcIds.size || ids.length) {
-      // Compare scheduled_date (YYYY-MM-DD in ET) against today in ET so a
-      // late-night UTC server doesn't show today's appointment as past.
-      const todayET = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
-      const apptRows = await db('scheduled_services')
-        .where('status', 'confirmed')
-        .where('scheduled_date', '>=', todayET)
-        .where(function () {
-          if (customerIdsForAppt.length) this.whereIn('customer_id', customerIdsForAppt);
-          if (linkedSvcIds.size) this.orWhereIn('id', [...linkedSvcIds]);
-          if (ids.length) this.orWhereIn('source_estimate_id', ids);
-        })
-        .orderBy('scheduled_date', 'asc')
-        .orderBy('window_start', 'asc')
-        .select('id', 'customer_id', 'source_estimate_id', 'scheduled_date', 'window_start', 'window_display', 'service_type');
-      for (const row of apptRows) {
-        apptByLinkedId.set(row.id, row);
-        if (row.source_estimate_id && !apptBySourceEstimateId.has(row.source_estimate_id)) {
-          apptBySourceEstimateId.set(row.source_estimate_id, row);
-        }
-        if (row.customer_id && !nextApptByCustomer.has(row.customer_id)) {
-          nextApptByCustomer.set(row.customer_id, row);
-        }
-      }
-    }
-
-    // Standing record-based flag for accepted estimates with zero live/completed non-assessment visits (owner 2026-12-07).
-    const unscheduledAcceptedIds = await require('../services/accepted-unscheduled-estimates').safeFindAcceptedUnscheduledIds(db, estimates, logger);
-
-    const pricingRiskById = new Map();
-    if (includePricingRisk && estimates.length) {
-      try {
-        const batch = await buildEstimatePricingRiskBatch(estimates);
-        for (const [id, risk] of batch.entries()) pricingRiskById.set(id, risk);
-      } catch (err) {
-        for (const estimate of estimates) {
-          pricingRiskById.set(estimate.id, {
-            status: 'warning',
-            hasRisk: true,
-            missingCogsCount: 0,
-            lowMarginCount: 0,
-            warningCount: 1,
-            margin: null,
-            estimatedCost: 0,
-            labels: ['Audit Unavailable'],
-            error: err.message,
-          });
-        }
-      }
-    }
-
-    // Parsed once: the per-application lines and the row payload read the same data.
+    // Parsed once: confirmed appointments, per-application lines, and the row payload share this map.
     const parsedDataById = new Map(estimates.map((e) => [e.id, parseEstimateData(e.estimate_data)]));
     // The /data gate, judged per row: its row verdicts (the staff draft preview,
-    // or a row the customer page shows), then the call-side verdict for the
-    // rows it would serve (callSideBlocksForEstimates, one batched read; fails
-    // closed). A blocked row is neither previewable nor acceptable.
+    // or a row the customer page shows), then the call-side verdict (one batched
+    // read; fails closed). A blocked row is neither previewable nor acceptable.
     const servedRows = estimates.filter((e) => adminDraftPreviewEligible(e, '1') || isEstimateCustomerViewable(e));
-    const callBlocks = await callSideBlocksForEstimates(db, servedRows.map((e) => ({ id: e.id, status: e.status, data: parsedDataById.get(e.id) })));
-    const staffPreviewableIds = new Set(servedRows.filter((e) => !callBlocks.has(e.id)).map((e) => e.id));
-    const perApplicationById = await perApplicationByEstimateId(estimates, parsedDataById, callBlocks);
-    const acceptanceRecordIds = await acceptanceRecordIdSet(estimates);
-    // GATE_COMMISSION_SOLD_BY: null (no read, no key) while the gate is off.
-    const soldByById = await loadSoldByForList(db, estimates);
-    // Call list: the newest outbound call to each VIEWED row's phone, one batched read.
-    // A failed read costs only the field (lastCalledAt stays null).
-    const { lastCalledAtByEstimateId, lastCallOutcomeByEstimateId, stillDecidingByEstimateId, callTodayFields } = require('../services/estimate-call-list');
-    let lastCalledById = new Map();
-    try {
-      lastCalledById = await lastCalledAtByEstimateId(db, estimates);
-    } catch (err) {
-      // Never err.message: a Knex error carries the SQL with its bindings, i.e. every customer
-      // phone in the batch's whereIn (AGENTS.md, PII in logs). The driver code is enough.
-      logger.warn(`[estimates] call-list lastCalledAt read failed (${err?.code || 'no code'})`);
-    }
-    // The newest call outcome tapped on each row (POST /:id/call-outcome), one batched read. A failed read marks every
-    // row callOutcomeUnknown, and the shared rule then keeps it off Call today: a row someone logged must not come
-    // back because the read failed (the 9 AM push sends nothing then).
-    let lastCallOutcomeById = null;
-    try {
-      lastCallOutcomeById = await lastCallOutcomeByEstimateId(db, estimates.map((e) => e.id));
-    } catch (err) {
-      logger.warn(`[estimates] call-list call outcome read failed (${err?.code || 'no code'})`);
-    }
-    // What each customer said would help them decide (the estimate page's "Not ready yet?" sheet), one batched read.
-    // A failed read costs only the field: the row then follows the plain 2h rule and shows no reason.
-    let stillDecidingById = new Map();
-    try {
-      stillDecidingById = await stillDecidingByEstimateId(db, estimates.map((e) => e.id));
-    } catch (err) {
-      logger.warn(`[estimates] call-list still-deciding read failed (${err?.code || 'no code'})`);
-    }
+    // Wave 1 (5 concurrent read-only enrichers — pool-friendly cap <= 5).
+    const [
+      clickStats,
+      { outlineByEstimateId, programOutlines, livePrograms },
+      { apptByLinkedId, apptBySourceEstimateId, nextApptByCustomer },
+      unscheduledAcceptedIds,
+      { staffPreviewableIds, perApplicationById },
+    ] = await Promise.all([
+      clickStatsByEstimateId(db, ids),
+      loadEstimateOutlineSummaries(db, ids, logger),
+      loadConfirmedAppointmentsForEstimates(db, estimates, ids, parsedDataById),
+      require('../services/accepted-unscheduled-estimates').safeFindAcceptedUnscheduledIds(db, estimates, logger),
+      (async () => {
+        const callBlocks = await callSideBlocksForEstimates(
+          db,
+          servedRows.map((e) => ({ id: e.id, status: e.status, data: parsedDataById.get(e.id) })),
+        );
+        return {
+          staffPreviewableIds: new Set(servedRows.filter((e) => !callBlocks.has(e.id)).map((e) => e.id)),
+          perApplicationById: await perApplicationByEstimateId(estimates, parsedDataById, callBlocks),
+        };
+      })(),
+    ]);
+
+    // Wave 2 (up to 6 concurrent read-only enrichers; most short-circuit when unused).
+    const pricingRiskById = new Map();
+    const [
+      ,
+      acceptanceRecordIds,
+      soldByById,
+      lastCalledById,
+      lastCallOutcomeById,
+      stillDecidingById,
+    ] = await Promise.all([
+      (async () => {
+        if (!includePricingRisk || !estimates.length) return;
+        try {
+          const batch = await buildEstimatePricingRiskBatch(estimates);
+          for (const [id, risk] of batch.entries()) pricingRiskById.set(id, risk);
+        } catch (err) {
+          for (const estimate of estimates) {
+            pricingRiskById.set(estimate.id, {
+              status: 'warning', hasRisk: true, missingCogsCount: 0, lowMarginCount: 0,
+              warningCount: 1, margin: null, estimatedCost: 0, labels: ['Audit Unavailable'], error: err.message,
+            });
+          }
+        }
+      })(),
+      acceptanceRecordIdSet(estimates),
+      loadSoldByForList(db, estimates),
+      lastCalledAtByEstimateId(db, estimates).catch((err) => {
+        // Never err.message: a Knex error carries the SQL with its bindings (customer phones).
+        logger.warn(`[estimates] call-list lastCalledAt read failed (${err?.code || 'no code'})`);
+        return new Map();
+      }),
+      lastCallOutcomeByEstimateId(db, ids).catch((err) => {
+        logger.warn(`[estimates] call-list call outcome read failed (${err?.code || 'no code'})`);
+        return null;
+      }),
+      stillDecidingByEstimateId(db, ids).catch((err) => {
+        logger.warn(`[estimates] call-list still-deciding read failed (${err?.code || 'no code'})`);
+        return new Map();
+      }),
+    ]);
 
     res.json({
       estimates: estimates.map(e => {

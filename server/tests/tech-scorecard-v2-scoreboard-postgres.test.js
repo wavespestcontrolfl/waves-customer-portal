@@ -43,6 +43,7 @@ jest.mock('../middleware/admin-auth', () => ({
 
 const { randomUUID } = require('node:crypto');
 const express = require('express');
+const { etDateString } = require('../utils/datetime-et');
 const v2Calc = require('../services/tech-scorecard-v2-calc');
 const v2Monthly = require('../services/tech-scorecard-v2-monthly');
 const reviewIncentives = require('../services/review-incentives');
@@ -340,5 +341,27 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     expect(ownResp.body.scoreboard.technician.id).toBe(techId);
     const otherResp = await api('GET', `/api/tech/rewards-scoreboard?technicianId=${noHireId}`, { role: 'technician', actor: techId });
     expect(otherResp.status).toBe(403);
+
+    // 5. Owner sets & clears monthly 79-point safety cap via real Postgres table and route; tech view omits owner note
+    const capMonth = etDateString(new Date()).slice(0, 7);
+    const setCap = await api('PUT', `/api/admin/tech-rewards-scoreboard/${techId}/safety-cap`, {
+      body: { month: capMonth, reason: 'wrong_product_application', note: 'Private owner HR note' },
+    });
+    expect(setCap.status).toBe(200);
+    expect(setCap.body).toMatchObject({ active: true, safetyCap: { reason: 'wrong_product_application', note: 'Private owner HR note' } });
+    const activeCap = await v2Monthly.readActiveSafetyCap(techId, capMonth, trx);
+    expect(activeCap).toMatchObject({ reason: 'wrong_product_application', note: 'Private owner HR note' });
+    v2Monthly.readMonthlyScorecard.mockResolvedValueOnce({ ...monthlyPayload(capMonth, 95, { safetyCapped: true }), safetyCap: activeCap });
+    const techCapped = await api('GET', `/api/tech/rewards-scoreboard?month=${capMonth}`, { role: 'technician', actor: techId });
+    expect(techCapped.status).toBe(200);
+    expect(techCapped.body.scoreboard.monthly.safetyCap).toMatchObject({ reason: 'wrong_product_application' });
+    expect(techCapped.body.scoreboard.monthly.safetyCap).not.toHaveProperty('note');
+
+    const clearCap = await api('PUT', `/api/admin/tech-rewards-scoreboard/${techId}/safety-cap`, {
+      body: { month: capMonth, clear: true },
+    });
+    expect(clearCap.status).toBe(200);
+    expect(clearCap.body).toEqual({ active: false, safetyCap: null });
+    expect(await v2Monthly.readActiveSafetyCap(techId, capMonth, trx)).toBeNull();
   });
 });

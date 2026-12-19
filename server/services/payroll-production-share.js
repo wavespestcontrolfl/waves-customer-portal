@@ -65,6 +65,7 @@ function snapshotOf({ weekStart, settings, result, stops, degraded = false, take
     barType: settings.barType,
     barPerUnitCents: settings.barCents,
     shifts: result.shifts,
+    barShifts: result.barShifts,
     creditedCents: result.creditedCents,
     barCents: result.barCents,
     aboveBarCents: result.aboveBarCents,
@@ -375,6 +376,10 @@ function waterfallBreakdownOf(snapshot) {
   return out;
 }
 
+function barShiftsField(snapshot) {
+  return snapshot.barShifts == null ? {} : { barShifts: Number(snapshot.barShifts) };
+}
+
 /**
  * What a check shows of its share: the figures a technician reads on the stub (no stop rows), and the stops that need review
  * (id and date only), so the owner can find them before he finalizes. {} for a check with no share figure. Pure.
@@ -395,6 +400,7 @@ function viewOf(row) {
       rateBps: Number(snapshot.rateBps || 0),
       barType: snapshot.barType || null,
       shifts: Number(snapshot.shifts || 0),
+      ...barShiftsField(snapshot),
       stopCount: Array.isArray(snapshot.stops) ? snapshot.stops.length : 0,
       needsReviewCount: review.length,
       ...waterfallBreakdownOf(snapshot),

@@ -34,7 +34,7 @@ const PLACEHOLDER = {
 
 function makeChain({ rows = [], first, returning = [] } = {}) {
   const chain = {};
-  for (const m of ['insert', 'orderBy', 'orderByRaw', 'select', 'update', 'where', 'whereNot', 'whereIn', 'whereNotIn', 'whereNotNull', 'whereRaw', 'forUpdate', 'leftJoin']) {
+  for (const m of ['insert', 'orderBy', 'orderByRaw', 'select', 'update', 'where', 'whereNot', 'whereIn', 'whereNotIn', 'whereNull', 'whereNotNull', 'whereRaw', 'forUpdate', 'leftJoin']) {
     chain[m] = jest.fn(() => chain);
   }
   chain.first = jest.fn(async () => first);
@@ -85,10 +85,39 @@ function installTransaction(techChains, { history = {}, futureVisits = [] } = {}
     if (table === 'audit_log') return makeChain({ returning: [{ id: 'audit-1' }] });
     if (table === 'scheduled_services as s') return makeChain({ rows: futureVisits });
     if (table === 'technician_capabilities') return capabilityChain();
+    if (table === 'technician_employment_periods') {
+      const c = makeChain({ rows: history.technician_employment_periods || [], first: history.open_period ?? null });
+      c.del = jest.fn(async () => 1);
+      return c;
+    }
     if (table !== 'technicians') throw new Error(`Unexpected transaction table: ${table}`);
-    const chain = queue.shift();
-    if (!chain) throw new Error('Unexpected technicians query');
-    return chain;
+    // Handle 1-key employment_ended_on mirror updates transparently without shifting test-queued chains.
+    const nextChain = queue[0];
+    if (!nextChain) throw new Error('Unexpected technicians query');
+    let shifted = false;
+    const consume = () => { if (!shifted) { shifted = true; queue.shift(); } return nextChain; };
+    return new Proxy(nextChain, {
+      get(target, prop) {
+        if (prop === 'where') {
+          return (...whereArgs) => new Proxy(target, {
+            get(_t2, p2) {
+              if (p2 === 'update') {
+                return async (patch) => {
+                  if (patch && Object.keys(patch).length === 1 && 'employment_ended_on' in patch) return 1;
+                  consume().where(...whereArgs);
+                  return nextChain.update(patch);
+                };
+              }
+              consume().where(...whereArgs);
+              const v2 = nextChain[p2];
+              return typeof v2 === 'function' ? v2.bind(nextChain) : v2;
+            },
+          });
+        }
+        const v = consume()[prop];
+        return typeof v === 'function' ? v.bind(nextChain) : v;
+      },
+    });
   });
   trx.raw = jest.fn(async () => undefined);
   trx.fn = { now: jest.fn(() => 'NOW') };

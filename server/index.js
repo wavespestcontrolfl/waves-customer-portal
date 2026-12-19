@@ -951,6 +951,9 @@ app.use('/api/customer/app-rating', require('./routes/customer-app-rating'));
 // Customer edits own name and email (GATE_CUSTOMER_PROFILE_EDIT, dark) — authenticated holder only.
 app.use('/api/customer/profile', require('./routes/customer-profile'));
 app.use('/api/tracking', trackingRoutes);
+const { adminTimingMiddleware, installKnexTiming } = require('./middleware/admin-timing');
+installKnexTiming(require('./models/db'));
+app.use('/api/admin', adminTimingMiddleware);
 app.use('/api/admin/auth', adminAuthRoutes);
 app.use('/api/admin/push', adminPushRoutes);
 app.use('/api/admin/visits', adminVisitsRoutes);

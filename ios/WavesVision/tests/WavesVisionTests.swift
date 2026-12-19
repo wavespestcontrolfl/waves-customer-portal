@@ -118,7 +118,7 @@ final class WavesVisionTests: XCTestCase {
             let path = req.url?.path ?? ""
             seenPaths.append(path)
             if path.hasSuffix("/tech/answers/access_notes") {
-                return (200, ["lines": ["Dog in yard"]])
+                return (200, ["lines": ["Dog in yard"], "visitId": "v1"])
             }
             if path.hasSuffix("/admin/access-codes/visits/v1") {
                 return (200, ["accessCodes": [["kind": "gate", "code": "#4829", "instructions": "Left lane"]]])
@@ -145,7 +145,8 @@ final class WavesVisionTests: XCTestCase {
         }
 
         let answers = try await api.fetchInstantAnswer(kind: "access_notes")
-        XCTAssertEqual(answers, ["Dog in yard"])
+        XCTAssertEqual(answers.lines, ["Dog in yard"])
+        XCTAssertEqual(answers.visitId, "v1")
 
         let codes = try await api.fetchVisualAccessCodes(visitId: "v1")
         XCTAssertEqual(codes, ["Gate: #4829 (Left lane)"])
@@ -204,5 +205,156 @@ final class WavesVisionTests: XCTestCase {
         } catch {
             XCTFail("Expected Wearables.configure() to succeed, got: \(error)")
         }
+    }
+
+    @MainActor
+    func testGlassesEngineMockPairsAllThreeMetaModels() {
+        let engine = GlassesEngine()
+        XCTAssertTrue(engine.isSDKConfigured, "Expected SDK configured: \(engine.statusLine)")
+        engine.startMockPair(model: .oakleyMetaHSTN)
+        XCTAssertTrue(engine.isConnected); XCTAssertFalse(engine.hasDisplay)
+        engine.startMockPair(model: .oakleyMetaVanguard)
+        XCTAssertTrue(engine.isConnected); XCTAssertFalse(engine.hasDisplay)
+        engine.startMockPair(model: .metaRayBanDisplay)
+        XCTAssertTrue(engine.isConnected); XCTAssertTrue(engine.hasDisplay)
+    }
+
+    @MainActor
+    func testDrivingLockClearsVisualGateCodesAndDisplayAndSignOutWipesSession() {
+        let engine = GlassesEngine()
+        engine.visualGateCodes = ["Gate: #4829"]
+        let beforeClear = engine.displayClearCount
+        engine.applySpeed(5.0) // ~11 mph
+        XCTAssertTrue(engine.isVisualLocked)
+        XCTAssertTrue(engine.visualGateCodes.isEmpty, "Visual gate codes must vanish once driving speed is reached")
+        XCTAssertGreaterThan(engine.displayClearCount, beforeClear, "Glasses HUD must be cleared when driving lock engages")
+
+        engine.user = VisionUser(id: "u1", name: "Admin", role: "admin")
+        engine.lastFaceIDAt = Date()
+        engine.draftNote = "Draft note"
+        engine.ibReply = "IB reply"
+        engine.signOut()
+        XCTAssertNil(engine.user)
+        XCTAssertNil(engine.lastFaceIDAt)
+        XCTAssertFalse(engine.ownerIBUnlocked)
+        XCTAssertTrue(engine.draftNote.isEmpty)
+        XCTAssertTrue(engine.ibReply.isEmpty)
+    }
+
+    @MainActor
+    func testDrivewayBriefDropsInstantAnswersForDifferentVisit() async {
+        let api = makeStubAPI { req in
+            let path = req.url?.path ?? ""
+            if path.hasSuffix("/tech/answers/access_notes") {
+                return (200, ["visitId": "other-stop", "lines": ["Other home dog warning"]])
+            }
+            return (200, ["visitId": "other-stop", "lines": ["Other home treatment"]])
+        }
+        let engine = GlassesEngine(api: api)
+        engine.stops = [VisionStop(id: "stop-a", customerId: "c1", customerName: "Stop A", address: "100 Main St", city: "Sarasota", serviceType: "Pest", status: "scheduled")]
+        await engine.speakDrivewayBrief()
+        XCTAssertTrue(engine.lastSpokenText.contains("Stop A"))
+        XCTAssertFalse(engine.lastSpokenText.contains("Other home"), "Cross-visit notes leaked: \(engine.lastSpokenText)")
+    }
+
+    @MainActor
+    func testActiveClipPreservesOriginStopAndFinishesWhileDrivingLocked() async throws {
+        var uploadedPaths: [String] = []
+        let api = makeStubAPI { req in
+            let path = req.url?.path ?? ""
+            uploadedPaths.append(path)
+            if path.hasSuffix("/recap-media/presign") {
+                return (200, ["mediaId": "m1", "uploadUrl": "https://upload.example.test/clip.mp4"])
+            }
+            return (200, ["ok": true])
+        }
+        let engine = GlassesEngine(api: api)
+        engine.stops = [
+            VisionStop(id: "stop-a", customerId: "c1", customerName: "Stop A", address: "100 Main St", city: "Sarasota", serviceType: "Pest", status: "scheduled"),
+            VisionStop(id: "stop-b", customerId: "c2", customerName: "Stop B", address: "200 Oak Ave", city: "Sarasota", serviceType: "Pest", status: "scheduled"),
+        ]
+        let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("clip-origin-\(UUID().uuidString).mp4")
+        let writer = try SilentVideoClipWriter(outputURL: outURL, width: 160, height: 120, maxSeconds: 5)
+        var pb: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, 160, 120, kCVPixelFormatType_32BGRA, nil, &pb)
+        var desc: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: try XCTUnwrap(pb), formatDescriptionOut: &desc)
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 24), presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        var sb: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: try XCTUnwrap(pb), formatDescription: try XCTUnwrap(desc), sampleTiming: &timing, sampleBufferOut: &sb)
+        if let sb { _ = writer.append(sb) }
+
+        engine.beginSilentClipForTesting(writer: writer, stopId: "stop-a")
+        engine.activeStopIndex = 1 // Operator advanced to Stop B
+        engine.applySpeed(8.0)     // Driving lock engaged mid-clip
+        await engine.toggleSilentRecapClip()
+
+        XCTAssertFalse(engine.isRecordingClip, "Active clip must finalize even while driving-locked")
+        XCTAssertTrue(uploadedPaths.contains("/api/tech/services/stop-a/recap-media/presign"), "Clip must upload to originating stop-a: \(uploadedPaths)")
+        XCTAssertFalse(uploadedPaths.contains("/api/tech/services/stop-b/recap-media/presign"), "Clip must NEVER upload to stop-b")
+    }
+
+    @MainActor
+    func testRestoreSessionLoadsAdminProfileAndSignOutDropsInFlightRoute() async {
+        let api = makeStubAPI { req in
+            let path = req.url?.path ?? ""
+            if path.hasSuffix("/admin/auth/me") {
+                return (200, ["id": "u-admin", "name": "Owner", "role": "admin"])
+            }
+            if path.hasSuffix("/admin/dispatch/") || path.contains("/admin/dispatch/") {
+                return (200, ["services": [[
+                    "id": "v1", "customerId": "c1", "customerName": "Sample Home",
+                    "address": "100 Oak St", "city": "Sarasota", "serviceType": "Pest", "status": "scheduled",
+                ]]])
+            }
+            return (200, [:])
+        }
+        let engine = GlassesEngine(api: api)
+        await engine.restoreSession()
+        XCTAssertEqual(engine.user?.role, "admin")
+        XCTAssertEqual(engine.stops.count, 1)
+
+        // Start a refresh and sign out before awaiting its completion.
+        let task = Task { await engine.refreshRoute() }
+        engine.signOut()
+        await task.value
+        XCTAssertTrue(engine.stops.isEmpty, "In-flight refresh must not repopulate stops after signOut()")
+    }
+
+    @MainActor
+    func testYardFindingIgnoresOtherStopDraftAndStopSwitchClearsGateCodes() async {
+        var sentLeadNote: String?
+        let api = makeStubAPI { req in
+            if (req.url?.path ?? "").hasSuffix("/tech/field-lead") {
+                if let stream = req.httpBodyStream {
+                    stream.open(); defer { stream.close() }
+                    var buf = [UInt8](repeating: 0, count: 4096)
+                    let n = stream.read(&buf, maxLength: buf.count)
+                    if n > 0, let obj = try? JSONSerialization.jsonObject(with: Data(buf.prefix(n))) as? [String: Any] {
+                        sentLeadNote = obj["notes"] as? String
+                    }
+                } else if let data = req.httpBody, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    sentLeadNote = obj["notes"] as? String
+                }
+                return (200, ["success": true])
+            }
+            return (200, ["accessCodes": [["kind": "gate", "code": "#1111"]]])
+        }
+        let engine = GlassesEngine(api: api)
+        engine.stops = [
+            VisionStop(id: "stop-a", customerId: "c1", customerName: "Stop A", address: "100 Main St", city: "Sarasota", serviceType: "Pest", status: "scheduled"),
+            VisionStop(id: "stop-b", customerId: "c2", customerName: "Stop B", address: "200 Oak Ave", city: "Sarasota", serviceType: "Pest", status: "scheduled"),
+        ]
+        engine.setDraftNoteForTesting("Stop A severe chinch bugs", stopId: "stop-a")
+        engine.visualGateCodes = ["Gate: #1111"]
+        let beforeClear = engine.displayClearCount
+        engine.launchNextStopGPS()
+
+        XCTAssertEqual(engine.activeStopIndex, 1)
+        XCTAssertTrue(engine.visualGateCodes.isEmpty, "Gate codes from stop A must clear on advancing to stop B")
+        XCTAssertGreaterThan(engine.displayClearCount, beforeClear, "HUD must clear when advancing stops")
+
+        await engine.stageYardFinding()
+        XCTAssertNotEqual(sentLeadNote, "Stop A severe chinch bugs", "Stop A draft note must never leak into Stop B field lead")
     }
 }

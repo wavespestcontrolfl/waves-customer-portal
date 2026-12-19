@@ -162,7 +162,7 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
     }
     let cancelled = false;
     const timer = setTimeout(() => {
-      adminFetch(`/admin/customers?search=${encodeURIComponent(term)}&limit=10`)
+      adminFetch(`/admin/customers?search=${encodeURIComponent(term)}&limit=10&view=compact`)
         .then((data) => {
           if (cancelled) return;
           setResults(Array.isArray(data?.customers) ? data.customers.filter((c) => c.id !== customerId) : []);

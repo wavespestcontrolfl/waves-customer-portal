@@ -99,6 +99,8 @@
       "what": "404 while GATE_HERMES_WATCHDOG is off (unobservable-when-dark) ahead of linkWorkerAuth — no audit row while dark" },
     { "name": "staffMaintenance", "module": "server/middleware/staff-maintenance.js",
       "what": "503 for staff HTTP requests during a maintenance window, next() otherwise — never serves" },
+    { "name": "adminTimingMiddleware", "module": "server/middleware/admin-timing.js",
+      "what": "read-only AsyncLocalStorage latency/query-count instrumentation on /api/admin — always calls next(), never serves data, and only emits Server-Timing/samples for authenticated matched non-auth routes" },
     { "name": "notFound", "module": "server/middleware/errors.js",
       "what": "terminal 404 JSON for unmatched routes — never serves data" },
     { "name": "errorHandler", "module": "server/middleware/errors.js",
