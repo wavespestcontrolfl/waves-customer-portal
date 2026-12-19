@@ -1,0 +1,220 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import { Badge, Button, Input, Select, cn } from "../../components/ui";
+
+const formatStatCount = (value) => (value == null ? "—" : String(value));
+const formatStockText = (p) =>
+  p.inventoryOnHand == null ? "—" : `${p.inventoryOnHand}${p.inventoryUnit ? ` ${p.inventoryUnit}` : ""}`;
+const isOpenOrUnknown = (value) => value == null || value > 0;
+
+export function ProductNameButton({ product, expanded, canAuthor }) {
+  return (
+    <button type="button" aria-label={product.name} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
+      <span className="inv-row-name">{product.name}</span>
+      <span className="inv-row-meta">
+        {[product.category, product.containerSize].filter(Boolean).join(" · ") || "—"}
+        {canAuthor && product.needsPricing && <span className="inv-meta-warn"> · Needs price</span>}
+      </span>
+    </button>
+  );
+}
+
+export function ProductStock({ product }) {
+  return (
+    <span className="inv-stock-cell-inner">
+      <span className="inv-stock-values">
+        <span className="inv-stock-qty">{formatStockText(product)}</span>
+        {product.lowStock && <span className="inv-stock-low text-alert-fg">Low stock</span>}
+      </span>
+      <ChevronRight size={16} aria-hidden="true" className="inv-row-chevron" />
+    </span>
+  );
+}
+
+function productFilters(products, canAuthor) {
+  return [
+    { key: "all", label: "Products", value: products.total },
+    { key: "low_stock", label: "Low Stock", value: products.lowStock, alert: products.lowStock > 0 },
+    ...(canAuthor ? [
+      { key: "priced", label: "Priced", value: products.priced },
+      { key: "needs_price", label: "Needs Price", value: products.needsPrice },
+    ] : []),
+  ];
+}
+
+function statRows(stats, isAdminRole) {
+  if (!stats) return { inline: [], extra: [], product: [] };
+  const approvals = stats.approvals?.pending;
+  const restock = stats.restockRequests?.open;
+  const product = productFilters(stats.products ?? {}, isAdminRole);
+  const queue = [
+    ...(isAdminRole ? [{ key: "approvals", label: "Pending Approvals", value: approvals, targetTab: "approvals", open: isOpenOrUnknown(approvals) }] : []),
+    { key: "restock", label: "Restock", value: restock, targetTab: "restock", open: isOpenOrUnknown(restock) },
+  ];
+  const adminExtra = isAdminRole ? [
+    { key: "vendors", label: "Vendors", value: stats.vendors?.total, targetTab: "vendors" },
+    { key: "scrape", label: "Scrape Jobs", value: stats.scrapeJobs?.completed, targetTab: "scrape" },
+  ] : [];
+  return { inline: queue.filter((i) => i.open), extra: [...queue.filter((i) => !i.open), ...adminExtra], product };
+}
+
+function CountTab({ label, value, showCount, active, alert, onClick }) {
+  return (
+    <button type="button" aria-pressed={active} onClick={onClick} className={cn("inv-tab-btn u-focus-ring", active && "inv-tab-active")}>
+      {label}
+      {showCount && <> <span className={cn("u-nums font-semibold", alert && "text-alert-fg")}>{formatStatCount(value)}</span></>}
+    </button>
+  );
+}
+
+export function CompactPhoneInventoryHeader({ visibleGroups, tab, leafLabel, onSelectTab, stats, isAdminRole, onAddProduct }) {
+  const detailsRef = useRef(null);
+  const { extra } = statRows(stats, isAdminRole);
+  const tabs = visibleGroups.flatMap((group) => group.tabs).filter((key) => !extra.some((item) => item.targetTab === key));
+  const pickTab = (nextTab) => { detailsRef.current.open = false; onSelectTab(nextTab); };
+  return (
+    <div className="inv-phone-header">
+      <details ref={detailsRef} className="inv-phone-menu" onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector("summary").focus();
+        }
+      }}>
+        <summary className="inv-phone-menu-trigger u-focus-ring">Inventory <ChevronDown size={16} aria-hidden="true" /></summary>
+        <div className="inv-phone-menu-panel">
+          <div role="navigation" aria-label="Inventory section">
+            {tabs.map((key) => (
+              <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => pickTab(key)} className={cn("inv-menu-item u-focus-ring", tab === key && "inv-menu-item-active")}>
+                {leafLabel(key)}
+              </button>
+            ))}
+          </div>
+          {extra.length > 0 && (
+            <div className="inv-menu-counts" role="region" aria-label="Inventory counts">
+              {extra.map((item) => (
+                <button key={item.key} type="button" onClick={() => pickTab(item.targetTab)} className="inv-menu-item u-focus-ring">
+                  <span className="u-nums font-semibold">{formatStatCount(item.value)}</span>&nbsp;{item.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </details>
+      {isAdminRole && (
+        <Button type="button" variant="primary" onClick={onAddProduct} className="inv-phone-add-btn">
+          <Plus size={15} aria-hidden="true" /> Add Product
+        </Button>
+      )}
+    </div>
+  );
+}
+
+export function InventoryStatsBar({ stats, tab, isAdminRole, hideMoreCounts = false, onSelectProductFilter, onSelectTab }) {
+  const [countsOpen, setCountsOpen] = useState(false);
+  const { inline, extra, product } = statRows(stats, isAdminRole);
+  const disclosureItems = hideMoreCounts ? [] : tab === "products" ? extra : [...product, ...extra];
+  if (inline.length === 0 && disclosureItems.length === 0) return null;
+  const openShortcut = (item) => {
+    setCountsOpen(false);
+    if (item.targetTab) onSelectTab(item.targetTab);
+    else onSelectProductFilter(item.key);
+  };
+
+  return (
+    <div className="inv-stats-wrap">
+      <div className="inv-stats-bar">
+        {inline.length > 0 && (
+          <div className="inv-alert-strip">
+            {inline.map((item, idx) => (
+              <span key={item.key} className="inv-alert-strip-item">
+                {idx > 0 && <span className="inv-alert-sep" aria-hidden="true">·</span>}
+                <button type="button" onClick={() => openShortcut(item)} className="inv-inline-link u-focus-ring">
+                  <span className="u-nums font-semibold">{formatStatCount(item.value)}</span> {item.label}
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        {disclosureItems.length > 0 && (
+          <button type="button" aria-expanded={countsOpen} onClick={() => setCountsOpen((o) => !o)} className={cn("inv-flat-toggle u-focus-ring", countsOpen && "inv-flat-toggle-open")}>
+            {tab === "products" ? "More counts" : "Counts"}
+          </button>
+        )}
+      </div>
+      {countsOpen && disclosureItems.length > 0 && (
+        <div className="inv-counts-strip" role="region" aria-label="Inventory counts">
+          {disclosureItems.map((item) => (
+            <button key={item.key} type="button" onClick={() => openShortcut(item)} className="inv-flat-link u-focus-ring">
+              <span className={cn("u-nums font-semibold", item.alert && "text-alert-fg")}>{formatStatCount(item.value)}</span> {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilterChange, catFilter, onCatFilterChange, categories, stats, canAuthor }) {
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const start = useRef(null);
+  useLayoutEffect(() => {
+    start.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+  }, [search, filter, catFilter, filtersOpen]);
+  const [all, low, ...pricing] = productFilters(stats?.products ?? {}, canAuthor);
+  const activePrice = pricing.find((item) => item.key === filter);
+  const extraCount = Number(Boolean(catFilter)) + Number(Boolean(activePrice));
+  const renderTab = ({ key, label, value, alert }) => (
+    <CountTab key={key} label={label} value={value} showCount={Boolean(stats)} active={filter === key}
+      alert={alert} onClick={() => onFilterChange?.(filter === key ? "all" : key)} />
+  );
+  const resetAll = () => {
+    onFilterChange?.("all");
+    onCatFilterChange("");
+    onSearchChange("");
+    setFiltersOpen(false);
+  };
+
+  return (
+    <>
+      <div ref={start} aria-hidden="true" className="md:scroll-mt-3" />
+      <div className="inv-search-sticky">
+        <div className="inv-search-field">
+          <Search size={16} aria-hidden="true" className="inv-search-icon" />
+          <Input aria-label="Search products" value={search} onChange={(e) => onSearchChange(e.target.value)} placeholder="Search product or ingredient" className="inv-search-input" />
+          {search && (
+            <Button type="button" variant="ghost" aria-label="Clear search" onClick={() => onSearchChange("")} className="inv-search-clear">
+              <X size={16} aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+        <div className="inv-tabs-row">
+          {renderTab({ ...all, label: "All" })}{renderTab(low)}
+          <button type="button" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((o) => !o)} className={cn("inv-tab-btn inv-tab-filters u-focus-ring", (filtersOpen || extraCount > 0) && "inv-tab-active")}>
+            <SlidersHorizontal size={15} aria-hidden="true" /> Filters{extraCount > 0 ? ` (${extraCount})` : ""}
+          </button>
+          {(filter !== "all" || catFilter || search) && <button type="button" onClick={resetAll} className="inv-tab-btn u-focus-ring">Reset</button>}
+        </div>
+      </div>
+      {!filtersOpen && <FilterMarkers category={catFilter} activePrice={activePrice} />}
+      {filtersOpen && (
+        <div className="inv-filters-panel" role="region" aria-label="Product filters">
+          <Select aria-label="Product category" value={catFilter} onChange={(e) => onCatFilterChange(e.target.value)} className="min-w-[180px] flex-[1_1_200px]">
+            <option value="">All Categories</option>
+            {categories.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.count})</option>)}
+          </Select>
+          {canAuthor && <div className="inv-filter-links">{pricing.map(renderTab)}</div>}
+        </div>
+      )}
+    </>
+  );
+}
+
+function FilterMarkers({ category, activePrice }) {
+  if (!category && !activePrice) return null;
+  return (
+    <div className="inv-active-markers">
+      {category && <Badge tone="neutral">Category: {category}</Badge>}
+      {activePrice && <Badge tone={activePrice.key === "priced" ? "neutral" : "warn"}>{activePrice.label}</Badge>}
+    </div>
+  );
+}

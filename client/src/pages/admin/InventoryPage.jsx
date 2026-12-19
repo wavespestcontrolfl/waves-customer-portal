@@ -21,11 +21,20 @@ import {
   ShieldCheck,
   Store,
 } from "lucide-react";
+import useIsMobile from "../../hooks/useIsMobile";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import ProductLabelReview from "../../components/admin/ProductLabelReview";
 import StickerMuleAutoOrderCard from "../../components/admin/StickerMuleAutoOrderCard";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
+import "./inventoryCompact.css";
+import {
+  CompactPhoneInventoryHeader,
+  InventoryStatsBar,
+  ProductsSearchToolbar,
+  ProductNameButton,
+  ProductStock,
+} from "./inventoryCompactHelpers";
 import {
   ActionFeedback,
   Badge,
@@ -334,6 +343,8 @@ export default function InventoryPage() {
     setTimeout(() => setToast(""), 3500);
   }, []);
 
+  const isMobile = useIsMobile();
+  const compactPhoneProducts = isMobile && tab === "products";
   const activeGroup =
     visibleGroups.find((g) => g.tabs.includes(tab)) || visibleGroups[0];
   const groupSections = visibleGroups.map((g) => {
@@ -357,11 +368,15 @@ export default function InventoryPage() {
   return (
     <UiSurface
       density="comfortable"
-      className="mx-auto max-w-[1300px] text-ui-body text-ink-primary"
+      className="inv-compact mx-auto max-w-[1300px] text-ui-body text-ink-primary"
     >
       {" "}
+      {compactPhoneProducts ? (
+        <CompactPhoneInventoryHeader visibleGroups={visibleGroups} tab={tab} leafLabel={leafLabel} onSelectTab={setTab} stats={stats} isAdminRole={isAdminRole} onAddProduct={() => setShowAddForm((s) => !s)} />
+      ) : (
       <AdminCommandHeader
         variant="workspace"
+        sticky={tab !== "products"}
         title="Inventory"
         icon={Package}
         sections={groupSections}
@@ -383,6 +398,7 @@ export default function InventoryPage() {
             : null
         }
       />
+      )}
       {activeGroup.tabs.length > 1 && (
         <div className="flex flex-wrap justify-center gap-[8px] mb-[16px]">
           {activeGroup.tabs.map((key) => {
@@ -407,100 +423,17 @@ export default function InventoryPage() {
           <LoadRetry what="inventory stats" error={statsError} onRetry={() => { setStatsError(null); loadStats(); }} />
         </div>
       )}
-      {stats && (
-        <div className="flex gap-[10px] mb-[20px] flex-wrap">
-          {[
-            {
-              label: "Products",
-              value: stats.products?.total,
-              filter: "all",
-            },
-            {
-              label: "Priced",
-              value: stats.products?.priced,
-              filter: "priced",
-              // The priced flag is owner-only; the server sends a technician null.
-              adminOnly: true,
-            },
-            {
-              label: "Needs Price",
-              value: stats.products?.needsPrice,
-              // Main: unconditional amber (routine, not a failure state).
-              tone: "warn",
-              filter: "needs_price",
-              adminOnly: true,
-            },
-            {
-              label: "Low Stock",
-              value: stats.products?.lowStock,
-              tone: stats.products?.lowStock > 0 ? "alert" : undefined,
-              filter: "low_stock",
-            },
-            {
-              label: "Vendors",
-              value: stats.vendors?.total,
-              action: () => setTab("vendors"),
-              adminOnly: true,
-            },
-            {
-              label: "Pending Approvals",
-              value: stats.approvals?.pending,
-              // Main: amber — routine queued work, not a failure.
-              tone: stats.approvals?.pending > 0 ? "warn" : undefined,
-              action: () => setTab("approvals"),
-              adminOnly: true,
-            },
-            {
-              label: "Restock",
-              value: stats.restockRequests?.open,
-              tone: stats.restockRequests?.open > 0 ? "warn" : undefined,
-              action: () => setTab("restock"),
-            },
-            {
-              label: "Scrape Jobs",
-              value: stats.scrapeJobs?.completed,
-              action: () => setTab("scrape"),
-              adminOnly: true,
-            },
-            // Shortcut cards into owner-only tabs are hidden for techs —
-            // clicking them would land on a tab the role can't open.
-          ]
-            .filter((s) => isAdminRole || !s.adminOnly)
-            .map((s) => (
-              <Button
-                type="button"
-                key={s.label}
-                onClick={() => {
-                  if (s.action) s.action();
-                  else if (s.filter) {
-                    setTab("products");
-                    setProductFilter(s.filter);
-                  }
-                }}
-                variant="secondary"
-                className={cn(
-                  "flex-[1_1_120px] min-w-[120px] min-h-20 flex-col pt-3 pb-2.5 text-center",
-                  s.tone === "alert" && "border-alert-fg",
-                  s.tone === "warn" && "border-warn-fg",
-                )}
-              >
-                {" "}
-                <div
-                  className={cn(
-                    "text-22 font-medium u-nums",
-                    s.tone === "alert" ? "text-alert-fg" : s.tone === "warn" ? "text-warn-fg" : "text-zinc-900",
-                  )}
-                >
-                  {/* null = the server could not read this count */}
-                  {s.value ?? "—"}
-                </div>{" "}
-                <div className="text-ui-body leading-tight text-ink-secondary mt-[2px] min-h-[2.25rem] flex items-start justify-center">
-                  {s.label}
-                </div>{" "}
-              </Button>
-            ))}
-        </div>
-      )}
+      <InventoryStatsBar
+        stats={stats}
+        tab={tab}
+        isAdminRole={isAdminRole}
+        hideMoreCounts={compactPhoneProducts}
+        onSelectProductFilter={(nextFilter) => {
+          setTab("products");
+          setProductFilter(nextFilter);
+        }}
+        onSelectTab={setTab}
+      />
       {tab === "products" && (
         <ProductsTab
           refreshId={inventoryRefresh}
@@ -511,6 +444,7 @@ export default function InventoryPage() {
           onFilterChange={setProductFilter}
           showAddForm={showAddForm}
           setShowAddForm={setShowAddForm}
+          stats={stats}
           canAuthor={isAdminRole}
         />
       )}
@@ -2502,6 +2436,7 @@ export function ProductsTab({
   onFilterChange,
   showAddForm,
   setShowAddForm,
+  stats = null,
   // Product create/edit/delete is owner-only (server 403s techs) — hide
   // the authoring affordances rather than rendering doomed forms.
   canAuthor = false,
@@ -2691,72 +2626,26 @@ export function ProductsTab({
   if (loading) return <ActionFeedback>Loading products...</ActionFeedback>;
   return (
     <div>
-      {" "}
-      <div className="flex gap-[6px] mb-[12px] flex-wrap">
-        {[
-          {
-            key: "all",
-            label: "All Products",
-          },
-          {
-            key: "priced",
-            label: "Priced",
-            ownerOnly: true,
-          },
-          {
-            key: "needs_price",
-            label: "Needs Price",
-            ownerOnly: true,
-          },
-          {
-            key: "low_stock",
-            label: "Low Stock",
-          },
-        ]
-          .filter((f) => canAuthor || !f.ownerOnly)
-          .map((f) => (
-          <Button
-            key={f.key}
-            onClick={() => {
-              onFilterChange?.(f.key);
-              setPage(1);
-            }}
-            variant="secondary" aria-pressed={filter === f.key}
-          >
-            {f.label}
-          </Button>
-        ))}
-      </div>{" "}
-      <div className="flex gap-[8px] mb-[12px] flex-wrap items-center">
-        {" "}
-        <Input
-          aria-label="Search products"
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setPage(1);
-          }}
-          placeholder="Search products..."
-          className="flex-[1] min-w-[200px]"
-        />{" "}
-        <Select
-          aria-label="Product category"
-          value={catFilter}
-          onChange={(e) => {
-            setCatFilter(e.target.value);
-            setPage(1);
-          }}
-          className="min-w-[150px]"
-        >
-          {" "}
-          <option value="">All Categories</option>
-          {categories.map((c) => (
-            <option key={c.name} value={c.name}>
-              {c.name} ({c.count})
-            </option>
-          ))}
-        </Select>{" "}
-      </div>
+      <ProductsSearchToolbar
+        search={search}
+        onSearchChange={(val) => {
+          setSearch(val);
+          setPage(1);
+        }}
+        filter={filter}
+        onFilterChange={(nextFilter) => {
+          onFilterChange?.(nextFilter);
+          setPage(1);
+        }}
+        catFilter={catFilter}
+        onCatFilterChange={(val) => {
+          setCatFilter(val);
+          setPage(1);
+        }}
+        categories={categories}
+        stats={stats}
+        canAuthor={canAuthor}
+      />
       {canAuthor && showAddForm && (
         <Card className="p-4 mb-[16px]">
           {" "}
@@ -2920,9 +2809,9 @@ export function ProductsTab({
           </div>{" "}
         </Card>
       )}
-      <div className="overflow-x-auto">
+      <div className="inv-products-table-wrap">
         {" "}
-        <Table className="w-full min-w-[1120px]">
+        <Table className="w-full inv-products-table">
           <THead>
             <TR>
               {[
@@ -2949,15 +2838,12 @@ export function ProductsTab({
               return [
                 <TR
                   key={p.id}
-                  onClick={() =>
-                    !isEditing && setExpanded(expanded === p.id ? null : p.id)
-                  }
-                  className={cn(
-                    isEditing ? "cursor-default" : "cursor-pointer",
-                    isEditing ? "bg-zinc-100" : isExpanded ? "bg-zinc-50" : undefined,
-                  )}
+                  data-expanded={isExpanded}
+                  data-editing={isEditing}
+                  onClick={isEditing ? undefined : () => setExpanded(isExpanded ? null : p.id)}
+                  className={cn("inv-product-row", isEditing ? "cursor-default bg-zinc-100" : "cursor-pointer", isExpanded && "bg-zinc-50")}
                 >
-                  <TD className="font-medium text-zinc-900">
+                  <TD className="inv-cell-name font-medium text-zinc-900" data-label="Product">
                     {isEditing ? (
                       <Input
                         value={editForm.name}
@@ -2971,10 +2857,10 @@ export function ProductsTab({
                         className="w-full"
                       />
                     ) : (
-                      p.name
+                      <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />
                     )}
                   </TD>
-                  <TD>
+                  <TD className="inv-cell-category" data-label="Category">
                     {isEditing ? (
                       <Input
                         value={editForm.category}
@@ -2991,7 +2877,7 @@ export function ProductsTab({
                       <Badge tone="neutral">{p.category}</Badge>
                     )}
                   </TD>
-                  <TD className="text-ink-secondary">
+                  <TD className="inv-cell-ingredient text-ink-secondary" data-label="Active Ingredient">
                     {isEditing ? (
                       <Input
                         value={editForm.activeIngredient}
@@ -3008,7 +2894,7 @@ export function ProductsTab({
                       p.activeIngredient || "—"
                     )}
                   </TD>
-                  <TD className="text-ink-secondary">
+                  <TD className="inv-cell-moa text-ink-secondary" data-label="MOA">
                     {isEditing ? (
                       <Input
                         value={editForm.moaGroup}
@@ -3025,7 +2911,7 @@ export function ProductsTab({
                       p.moaGroup || "—"
                     )}
                   </TD>
-                  <TD>
+                  <TD className="inv-cell-size" data-label="Size">
                     {isEditing ? (
                       <Input
                         value={editForm.containerSize}
@@ -3042,14 +2928,15 @@ export function ProductsTab({
                       p.containerSize || "—"
                     )}
                   </TD>
-                  <TD nums>
+                  <TD nums className="inv-cell-stock" data-label="Stock">
                     {isEditing ? (
                       <div
                         onClick={(e) => e.stopPropagation()}
-                        className="flex gap-[4px]"
+                        className="flex gap-[4px] inv-stock-edit-grid"
                       >
                         {" "}
                         <Input
+                          aria-label="On hand"
                           value={editForm.inventoryOnHand}
                           onChange={(e) =>
                             setEditForm((f) => ({
@@ -3063,6 +2950,7 @@ export function ProductsTab({
                           className="w-[76px]"
                         />{" "}
                         <Input
+                          aria-label="Stock unit"
                           value={editForm.inventoryUnit}
                           onChange={(e) =>
                             setEditForm((f) => ({
@@ -3074,6 +2962,7 @@ export function ProductsTab({
                           className="w-[56px]"
                         />{" "}
                         <Input
+                          aria-label="Low stock threshold"
                           value={editForm.lowStockThreshold}
                           onChange={(e) =>
                             setEditForm((f) => ({
@@ -3088,27 +2977,18 @@ export function ProductsTab({
                         />{" "}
                       </div>
                     ) : (
-                      <span>
-                        {p.inventoryOnHand != null
-                          ? `${p.inventoryOnHand} ${p.inventoryUnit || ""}`
-                          : "—"}
-                        {p.lowStock && (
-                          <Badge tone="alert" className="ml-[6px]">
-                            Low
-                          </Badge>
-                        )}
-                      </span>
+                      <ProductStock product={p} />
                     )}
                   </TD>
                   {canAuthor && (
                     <>
-                      <TD nums>{formatMoney(p.bestPrice)}</TD>
-                      <TD nums>
+                      <TD nums className="inv-cell-price" data-label="Best Price">{formatMoney(p.bestPrice)}</TD>
+                      <TD nums className="inv-cell-unit-cost" data-label="Unit Cost">
                         {formatUnitPriceList(p.unitPrices) ||
                           formatUnitCost(p.costPerUnit, p.costUnit)}
                       </TD>
-                      <TD>{p.bestVendor || "—"}</TD>
-                      <TD>
+                      <TD className="inv-cell-vendor" data-label="Vendor">{p.bestVendor || "—"}</TD>
+                      <TD className="inv-cell-status" data-label="Status">
                         {/* Main painted these amber vs green; both sides neutral
                             erased the at-a-glance signal. The kit has no success
                             tone, so Priced keeps neutral and Needs Price is warn. */}
@@ -3120,11 +3000,11 @@ export function ProductsTab({
                       </TD>
                     </>
                   )}
-                  <TD className="min-w-[128px]">
+                  <TD className="inv-cell-actions min-w-[128px]">
                     {" "}
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="flex gap-[4px]"
+                      className="flex flex-wrap gap-[4px]"
                     >
                       {canAuthor &&
                         (isEditing ? (
@@ -3140,7 +3020,7 @@ export function ProductsTab({
                               onClick={() => setEditing(null)}
                               variant="secondary"
                             >
-                              ×
+                              Cancel
                             </Button>{" "}
                           </>
                         ) : (
@@ -3186,17 +3066,22 @@ export function ProductsTab({
                                 onClick={() => setDeleting(p.id)}
                                 variant="secondary"
                               >
-                                ×
+                                Delete
                               </Button>
                             )}
                           </>
                         ))}
+                      {isExpanded && (
+                        <Button type="button" variant="secondary" className="inv-mobile-close-btn" onClick={() => setExpanded(null)}>
+                          Close
+                        </Button>
+                      )}
                     </div>{" "}
                   </TD>
                 </TR>,
                 isExpanded && (
-                  <TR key={`${p.id}-exp`}>
-                    <TD colSpan={10}>
+                  <TR key={`${p.id}-exp`} className="inv-expanded-row">
+                    <TD colSpan={canAuthor ? 11 : 7}>
                       {" "}
                       <ExpandedProduct
                         product={p}
@@ -4356,7 +4241,7 @@ function ExpandedProduct({
             {product.vendorPricing.map((vp, i) => (
               <div
                 key={i}
-                className="flex items-center gap-[12px] text-ui-body"
+                className="flex flex-wrap items-center gap-[12px] text-ui-body"
               >
                 {" "}
                 <span className="text-zinc-900 font-medium min-w-[140px]">
@@ -4430,7 +4315,7 @@ function ExpandedProduct({
       {/* Prices and stock are authored by the owner only (PUT .../pricing and
           POST .../adjust are admin-only): a technician reads them. */}
       {canAuthor && (
-        <div className="flex gap-[8px] items-end">
+        <div className="flex flex-wrap gap-[8px] items-end">
           {" "}
           <Field label="Vendor">
             <Select
@@ -4482,7 +4367,7 @@ function ExpandedProduct({
       {/* Stock adjustment and movement history are owner-only: movement rows
            carry costUsed (owner 2026-10-03, "narrow"). */}
       {canAuthor && (
-      <div className="grid grid-cols-[minmax(260px,380px)_1fr] gap-[12px] mt-[14px]">
+      <div className="grid grid-cols-1 md:grid-cols-[minmax(260px,380px)_minmax(0,1fr)] gap-[12px] mt-[14px]">
         {" "}
         {canAuthor && (
           <Card className="p-3">
@@ -4491,7 +4376,7 @@ function ExpandedProduct({
               Manual Adjustment
             </div>{" "}
 
-            <div className="grid grid-cols-2 gap-[8px]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-[8px]">
               {" "}
               <Select
                 value={adjustForm.movementType}

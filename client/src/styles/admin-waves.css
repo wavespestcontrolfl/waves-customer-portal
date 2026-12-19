@@ -219,7 +219,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.admin-shell-v2 .office-menu :is(.office-menu-shortcuts, .office-menu-system) .admin-nav-item {
+.admin-shell-v2 .office-menu .office-menu-system .admin-nav-item {
   justify-content: center;
   text-align: center;
   padding: 8px;
@@ -228,13 +228,6 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
   color: var(--text-primary);
   background: var(--surface-primary);
 }
-.admin-shell-v2 .office-menu .office-menu-shortcuts .admin-nav-item {
-  min-height: 56px;
-  color: var(--waves-ocean);
-  background: var(--waves-ice);
-  font-weight: 700;
-}
-.admin-shell-v2 .office-menu-shortcuts > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 .admin-shell-v2 .office-menu-system .admin-nav-item span { flex: initial; }
 .admin-shell-v2 .office-menu .admin-workspace-group { scroll-margin-bottom: var(--admin-float-bottom); }
 .admin-shell-v2 .office-menu button[aria-expanded] {
@@ -246,7 +239,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
   line-height: 1.25;
 }
 .admin-shell-v2 .office-menu .admin-nav-group-header .admin-nav-item > svg:first-child,
-.admin-shell-v2 .office-menu :is(.office-menu-shortcuts, .office-menu-system) .admin-nav-item > svg:first-child { color: var(--waves-ocean); }
+.admin-shell-v2 .office-menu .office-menu-system .admin-nav-item > svg:first-child { color: var(--waves-ocean); }
 .admin-shell-v2 .office-menu .admin-nav-children {
   --nav-tree-x: 20px;
   --nav-tree-elbow-w: 14px;
@@ -377,13 +370,17 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
     border: 1px solid var(--waves-ice-border);
     color: var(--waves-ocean);
   }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
+  /* Outrank the generic dark zinc utilities even on a hovered disabled button. */
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
     background-color: var(--waves-gold);
     border-color: var(--waves-gold-border);
     color: var(--waves-gold-ink);
   }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
     background-color: var(--waves-gold-hover);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]):active:not(:disabled) {
+    background-color: var(--waves-gold-active);
   }
 }
 
@@ -517,21 +514,21 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog input[type="checkbox"].appearance
 }
 
 /* A filter, view switch, or menu trigger stays secondary in every state. */
-:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(.ui-btn-secondary, .ui-btn-primary:is([aria-current], [aria-pressed], [aria-expanded], [role="tab"])):not(.tech-field, .tech-field *) {
+:is(.admin-shell-v2, :where(html.admin-app:has(.admin-shell-v2)) .ui-dialog) :is(.ui-btn-secondary, .ui-btn-primary:is([aria-current], [aria-pressed], [aria-expanded], [role="tab"])):not(.tech-field, .tech-field *) {
   background-color: var(--surface-primary);
   border-color: var(--border-strong);
   color: var(--waves-ocean);
   border-radius: 10px;
 }
-:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(.ui-btn-secondary, .ui-btn-primary:is([aria-current], [aria-pressed], [aria-expanded], [role="tab"])):not(.tech-field, .tech-field *):where(:hover:not(:disabled)) {
+:is(.admin-shell-v2, :where(html.admin-app:has(.admin-shell-v2)) .ui-dialog) :is(.ui-btn-secondary, .ui-btn-primary:is([aria-current], [aria-pressed], [aria-expanded], [role="tab"])):not(.tech-field, .tech-field *):where(:hover:not(:disabled)) {
   background-color: var(--surface-hover);
   border-color: var(--waves-ice-border);
 }
-:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(.ui-btn-secondary, .ui-btn-primary):not(.tech-field, .tech-field *):focus-visible {
+:is(.admin-shell-v2, :where(html.admin-app:has(.admin-shell-v2)) .ui-dialog) :is(.ui-btn-secondary, .ui-btn-primary):not(.tech-field, .tech-field *):focus-visible {
   outline: 2px solid var(--waves-ocean);
   outline-offset: -2px;
 }
-:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(.ui-btn-secondary, .ui-btn-primary):is([aria-current]:not([aria-current="false"]), [aria-pressed="true"], [aria-expanded="true"], [role="tab"][aria-selected="true"], [data-active="true"]):not(.tech-field, .tech-field *),
+:is(.admin-shell-v2, :where(html.admin-app:has(.admin-shell-v2)) .ui-dialog) :is(.ui-btn-secondary, .ui-btn-primary):is([aria-current]:not([aria-current="false"]), [aria-pressed="true"], [aria-expanded="true"], [role="tab"][aria-selected="true"], [data-active="true"]):not(.tech-field, .tech-field *),
 .admin-shell-v2 details[open] > summary.ui-btn-secondary {
   background-color: var(--waves-ice);
   border-color: var(--waves-ice-border);
@@ -592,3 +589,293 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog input[type="checkbox"].appearance
 .admin-shell-v2 .waves-tint-success { background-color: var(--waves-tint-success-bg); border-color: var(--waves-tint-success-border); color: var(--waves-tint-success-ink); }
 .admin-shell-v2 .waves-tint-warn { background-color: var(--waves-tint-warn-bg); border-color: var(--waves-tint-warn-border); color: var(--waves-tint-warn-ink); }
 .admin-shell-v2 .waves-tint-alert { background-color: var(--waves-tint-alert-bg); border: 1px solid var(--waves-tint-alert-border); border-radius: 10px; }
+
+/* Complete Service overlays opened inside Waves Admin V2 (Fast Complete lanes,
+   photos, photo marks, and treatment zone). Strictly scoped to .admin-shell-v2
+   so the separate /admin/today technician workspace keeps its own look. */
+.admin-shell-v2.tech-visit-surface:not(.tech-visit-surface--dark), .admin-shell-v2 .tech-visit-surface:not(.tech-visit-surface--dark), .admin-shell-v2.tech-tz-modal-root, .admin-shell-v2 .tech-lawn-sheet, .admin-shell-v2 .tech-wrapup {
+  --tech-page: var(--surface-page);
+  --tech-bg: var(--surface-primary);
+  --tech-card: var(--surface-primary);
+  --tech-input-bg: var(--surface-primary);
+  --tech-subtle: var(--surface-hover);
+  --tech-border: var(--border-default);
+  --tech-border-strong: var(--border-strong);
+  --tech-text: var(--waves-navy);
+  --tech-title-color: var(--waves-navy);
+  --tech-muted: var(--text-secondary);
+  --tech-faint: var(--text-tertiary);
+  --tech-section-color: var(--text-secondary);
+  --tech-accent: var(--waves-ocean);
+  --tech-focus: var(--waves-ocean);
+  --tech-link-color: var(--waves-ocean);
+  --tech-card-radius: 14px;
+  --tech-card-shadow: var(--waves-shadow-panel);
+  --tech-header-shadow: var(--waves-shadow-bar);
+  --tech-control-radius: 10px;
+  --tech-btn-radius: 10px;
+  --tech-btn-weight: 600;
+  --tech-btn-transform: none;
+  --tech-btn-tracking: 0;
+  --tech-btn-bg: var(--surface-primary);
+  --tech-btn-border: var(--border-default);
+  --tech-cta-bg: var(--waves-gold);
+  --tech-cta-bg-hover: var(--waves-gold-hover);
+  --tech-cta-border: var(--waves-gold-border);
+  --tech-cta-fg: var(--waves-gold-ink);
+  --tech-cta-disabled-bg: #e6eff6;
+  --tech-cta-disabled-border: #d7e4ef;
+  --tech-cta-disabled-fg: #64748b;
+  --tech-cta-disabled-opacity: 1;
+  --tech-selected-bg: var(--waves-ocean);
+  --tech-selected-border: var(--waves-ocean);
+  --tech-selected-fg: var(--surface-primary);
+  --tech-selected-subfg: var(--waves-ice);
+  --tech-inline-primary-bg: var(--waves-ocean);
+  --tech-inline-primary-border: var(--waves-ocean);
+  --tech-inline-primary-fg: var(--surface-primary);
+  --tech-warn-bg: #fef9c3;
+  --tech-warn-line: #eab308;
+  --tech-warn-text: #713f12;
+  --tech-error-text: #b91c1c;
+  --tech-error-bg: #fef2f2;
+  --tech-danger-bg: #dc2626;
+  --tech-danger-border: #b91c1c;
+  --tech-danger-fg: #ffffff;
+  --tech-wrapup-control-radius: 10px;
+  --tech-wrapup-btn-radius: 10px;
+  --tech-wrapup-btn-bg: var(--surface-primary);
+  --tech-wrapup-btn-border: var(--border-strong);
+  --tech-wrapup-btn-transform: none;
+  --tech-wrapup-btn-tracking: 0;
+  --tech-wrapup-btn-weight: 600;
+  --tech-wrapup-chip-border: var(--border-default);
+  --tech-wrapup-chip-bg: var(--surface-primary);
+  --tech-wrapup-preview-bg: var(--surface-page);
+  --tech-lawn-header-bg: var(--surface-primary);
+  --tech-lawn-header-border: var(--border-default);
+  --tech-lawn-card-radius: 14px;
+  --tech-lawn-control-radius: 10px;
+  --tech-lawn-btn-radius: 10px;
+  --tech-lawn-btn-bg: var(--surface-primary);
+  --tech-lawn-btn-border: var(--border-strong);
+  --tech-lawn-btn-weight: 600;
+  --tech-lawn-btn-transform: none;
+  --tech-lawn-btn-tracking: 0;
+  --tech-lawn-selected-bg: var(--waves-ocean);
+  --tech-lawn-selected-border: var(--waves-ocean);
+  --tech-lawn-selected-fg: var(--surface-primary);
+  --tech-lawn-selected-subfg: var(--waves-ice);
+  --tech-tz-btn-radius: 10px;
+  --tech-tz-btn-transform: none;
+  --tech-tz-btn-tracking: 0;
+  --tech-tz-secondary-bg: var(--surface-primary);
+  --tech-tz-secondary-border: var(--border-strong);
+}
+
+.admin-shell-v2 .ui-btn-primary.tech-visit-complete:disabled, .admin-shell-v2 .ui-btn-primary.tech-visit-primary:disabled {
+  background-color: var(--tech-cta-disabled-bg);
+  border-color: var(--tech-cta-disabled-border);
+  color: var(--tech-cta-disabled-fg);
+  opacity: var(--tech-cta-disabled-opacity);
+}
+
+@media not print {
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2.tech-visit-surface:not(.tech-visit-surface--dark), html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-visit-surface:not(.tech-visit-surface--dark), html.admin-app[data-admin-theme="dark"] .admin-shell-v2.tech-tz-modal-root, html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-lawn-sheet, html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-wrapup {
+    color-scheme: dark;
+    --tech-input-bg: #14171a;
+    --tech-text: var(--text-primary);
+    --tech-btn-border: var(--border-strong);
+    --tech-cta-disabled-bg: #22262c;
+    --tech-cta-disabled-border: #3d4450;
+    --tech-cta-disabled-fg: #9aa2af;
+    --tech-selected-fg: #111315;
+    --tech-selected-subfg: #1e293b;
+    --tech-inline-primary-fg: #111315;
+    --tech-warn-bg: rgba(217, 119, 6, 0.2);
+    --tech-warn-line: rgba(252, 211, 77, 0.45);
+    --tech-warn-text: #fcd34d;
+    --tech-error-text: #f87171;
+    --tech-error-bg: rgba(239, 68, 68, 0.16);
+    --tech-danger-border: #ef4444;
+    --tech-wrapup-chip-border: var(--border-strong);
+    --tech-wrapup-preview-bg: #14171a;
+    --tech-lawn-selected-fg: #111315;
+    --tech-lawn-selected-subfg: #1e293b;
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-btn-primary.tech-visit-complete:disabled, html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-btn-primary.tech-visit-primary:disabled {
+    background-color: var(--tech-cta-disabled-bg);
+    border-color: var(--tech-cta-disabled-border);
+    color: var(--tech-cta-disabled-fg);
+    opacity: var(--tech-cta-disabled-opacity);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action[aria-pressed="true"], html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action.tech-visit-product--added, html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action.tech-product-unit[aria-pressed="true"] {
+    background-color: var(--tech-selected-bg);
+    border-color: var(--tech-selected-border);
+    color: var(--tech-selected-fg);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action.tech-visit-product--stock {
+    background-color: var(--tech-warn-bg);
+    border-color: var(--tech-warn-line);
+    color: var(--tech-warn-text);
+  }
+
+  /* Rodent Inspection Mode in Waves Admin V2: preserves low-glare obsidian
+     surfaces with tinted Ocean selection and Gold primary CTA in both themes. */
+  .admin-shell-v2.tech-visit-surface.tech-visit-surface--dark, .admin-shell-v2 .tech-visit-surface.tech-visit-surface--dark, html.admin-app[data-admin-theme="dark"] .admin-shell-v2.tech-visit-surface.tech-visit-surface--dark, html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-visit-surface.tech-visit-surface--dark, .admin-shell-v2.tech-visit-surface.tech-visit-surface--dark .tech-wrapup, html.admin-app[data-admin-theme="dark"] .admin-shell-v2.tech-visit-surface.tech-visit-surface--dark .tech-wrapup {
+    color-scheme: dark;
+    --surface-page: #111315;
+    --surface-primary: #181b1f;
+    --surface-hover: #22262c;
+    --border-default: #2c313a;
+    --border-strong: #3d4450;
+    --text-primary: #f4f5f6;
+    --text-secondary: #b4bac4;
+    --text-tertiary: #9aa2af;
+    --waves-navy: #e2ecf8;
+    --waves-ocean: #7dd3fc;
+    --waves-ice: rgba(56, 189, 248, 0.18);
+    --waves-ice-border: rgba(125, 211, 252, 0.55);
+    --tech-page: #111315;
+    --tech-bg: #181b1f;
+    --tech-card: #181b1f;
+    --tech-input-bg: #14171a;
+    --tech-subtle: #22262c;
+    --tech-border: #2c313a;
+    --tech-border-strong: #3d4450;
+    --tech-text: #f4f5f6;
+    --tech-title-color: #e2ecf8;
+    --tech-muted: #b4bac4;
+    --tech-faint: #9aa2af;
+    --tech-section-color: #b4bac4;
+    --tech-accent: #7dd3fc;
+    --tech-focus: #7dd3fc;
+    --tech-link-color: #7dd3fc;
+    --tech-card-radius: 14px;
+    --tech-control-radius: 10px;
+    --tech-btn-radius: 10px;
+    --tech-btn-weight: 600;
+    --tech-btn-transform: none;
+    --tech-btn-tracking: 0;
+    --tech-btn-bg: #181b1f;
+    --tech-btn-border: #3d4450;
+    --tech-cta-bg: var(--waves-gold);
+    --tech-cta-bg-hover: var(--waves-gold-hover);
+    --tech-cta-border: var(--waves-gold-border);
+    --tech-cta-fg: var(--waves-gold-ink);
+    --tech-cta-disabled-bg: #22262c;
+    --tech-cta-disabled-border: #3d4450;
+    --tech-cta-disabled-fg: #9aa2af;
+    --tech-cta-disabled-opacity: 1;
+    --tech-selected-bg: rgba(56, 189, 248, 0.18);
+    --tech-selected-border: rgba(125, 211, 252, 0.55);
+    --tech-selected-fg: #e2ecf8;
+    --tech-selected-subfg: #b4bac4;
+    --tech-inline-primary-bg: rgba(56, 189, 248, 0.24);
+    --tech-inline-primary-border: rgba(125, 211, 252, 0.55);
+    --tech-inline-primary-fg: #e2ecf8;
+    --tech-warn-bg: rgba(217, 119, 6, 0.2);
+    --tech-warn-line: rgba(252, 211, 77, 0.45);
+    --tech-warn-text: #fcd34d;
+    --tech-error-text: #f87171;
+    --tech-error-bg: rgba(239, 68, 68, 0.16);
+    --tech-danger-bg: #dc2626;
+    --tech-danger-border: #ef4444;
+    --tech-danger-fg: #ffffff;
+    --tech-wrapup-control-radius: 10px;
+    --tech-wrapup-btn-radius: 10px;
+    --tech-wrapup-btn-bg: #181b1f;
+    --tech-wrapup-btn-border: #3d4450;
+    --tech-wrapup-btn-transform: none;
+    --tech-wrapup-btn-tracking: 0;
+    --tech-wrapup-btn-weight: 600;
+    --tech-wrapup-chip-border: #3d4450;
+    --tech-wrapup-chip-bg: #181b1f;
+    --tech-wrapup-preview-bg: #14171a;
+  }
+
+  /* Full CompletionPanel (desktop & mobile) and VisitCloseoutSheet opened inside Waves Admin V2. */
+  .admin-shell-v2.waves-complete-panel {
+    --cp-page: var(--surface-page);
+    --cp-card: var(--surface-primary);
+    --cp-input-bg: var(--surface-primary);
+    --cp-subtle: var(--surface-hover);
+    --cp-border: var(--border-default);
+    --cp-border-subtle: var(--border-subtle);
+    --cp-border-strong: var(--border-strong);
+    --cp-text: var(--waves-navy);
+    --cp-title: var(--waves-navy);
+    --cp-text-secondary: var(--text-secondary);
+    --cp-muted: var(--text-secondary);
+    --cp-faint: var(--text-secondary);
+    --cp-accent: var(--waves-ocean);
+    --cp-accent-bg: var(--waves-ice);
+    --cp-accent-border: var(--waves-ice-border);
+    --cp-selected-bg: var(--waves-ocean);
+    --cp-selected-border: var(--waves-ocean);
+    --cp-selected-fg: var(--surface-primary);
+    --cp-cta-bg: var(--waves-gold);
+    --cp-cta-bg-hover: var(--waves-gold-hover);
+    --cp-cta-border: var(--waves-gold-border);
+    --cp-cta-fg: var(--waves-gold-ink);
+    --cp-secondary-bg: var(--surface-primary);
+    --cp-secondary-border: var(--border-strong);
+    --cp-success: #15803d;
+    --cp-warn: #713f12;
+    --cp-warn-bg: #fef9c3;
+    --cp-error: #b91c1c;
+    --cp-error-bg: #fef2f2;
+    --cp-overlay-bg: rgba(243, 247, 250, 0.96);
+    --cp-card-radius: 14px;
+    --cp-control-radius: 10px;
+    --cp-chip-radius: 10px;
+    --cp-btn-radius: 10px;
+    --cp-btn-weight: 600;
+    --cp-btn-transform: none;
+    --cp-btn-tracking: 0;
+  }
+  .admin-shell-v2.waves-visit-closeout-sheet {
+    background: var(--surface-page);
+    border-color: var(--border-default);
+    color: var(--waves-navy);
+  }
+  .admin-shell-v2.waves-visit-closeout-sheet :is(h2, h3) { color: var(--waves-navy); }
+  .admin-shell-v2.waves-visit-closeout-sheet > :first-child, .admin-shell-v2.waves-visit-closeout-sheet > :last-child {
+    background: var(--surface-primary);
+    border-color: var(--border-default);
+  }
+  .admin-shell-v2.waves-visit-closeout-sheet section {
+    border-radius: 14px;
+    border-color: var(--border-default);
+    background: var(--surface-primary);
+    box-shadow: var(--waves-shadow-panel);
+  }
+  .admin-shell-v2.waves-visit-closeout-sheet .ui-btn-primary:disabled {
+    background-color: #e6eff6;
+    border-color: #d7e4ef;
+    color: #64748b;
+    opacity: 1;
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2.waves-complete-panel {
+    color-scheme: dark;
+    --cp-input-bg: #14171a;
+    --cp-text: var(--text-primary);
+    --cp-title: var(--waves-navy);
+    --cp-selected-fg: #111315;
+    --cp-warn: #fcd34d;
+    --cp-warn-bg: rgba(217, 119, 6, 0.2);
+    --cp-error: #f87171;
+    --cp-error-bg: rgba(239, 68, 68, 0.16);
+    --cp-overlay-bg: rgba(17, 19, 21, 0.96);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2.waves-visit-closeout-sheet {
+    color-scheme: dark;
+    color: var(--text-primary);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2.waves-visit-closeout-sheet .ui-btn-primary:disabled {
+    background-color: #22262c;
+    border-color: #3d4450;
+    color: #9aa2af;
+    opacity: 1;
+  }
+}

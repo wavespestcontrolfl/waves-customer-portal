@@ -160,6 +160,7 @@ const Customer360ProfileV2 = lazyPanel(
 );
 import { HOW_TO_CAPTION, HOW_TO_GUIDE_LINKS } from "../../lib/howToGuides";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import EmergencyContactsView from "../../components/tech/EmergencyContactsView";
 import {
   Badge,
   Button,
@@ -386,10 +387,43 @@ function findKnownWavesNumber(value) {
   return KNOWN_WAVES_NUMBERS.find((number) => phoneKey(number) === phoneKey(value)) || "";
 }
 
-const SIMPLE_TABS = { queue: WorkQueue, calls: CallLogTabV2, owed: OwedTabV2 };
+function EmergencyTabPanel() {
+  const outletContext = useOutletContext();
+  return (
+    <EmergencyContactsView
+      variant="communications"
+      active
+      reporterId={outletContext?.user?.id || null}
+    />
+  );
+}
+
+const SIMPLE_TABS = { queue: WorkQueue, owed: OwedTabV2, emergency: EmergencyTabPanel };
+
+function ConversationReadError({ error }) {
+  if (!error) return null;
+  return <ActionFeedback error className="mb-3">{error}</ActionFeedback>;
+}
+
+function useVisitedTabs(initialTab, activeTab) {
+  const [visited, setVisited] = useState(() => new Set([initialTab]));
+  useEffect(() => {
+    setVisited((prev) => (prev.has(activeTab) ? prev : new Set(prev).add(activeTab)));
+  }, [activeTab]);
+  return visited;
+}
+
+function CallsPanelMount({ isAdmin, visited, active }) {
+  if (!isAdmin || !visited) return null;
+  return <div hidden={!active}><CallLogTabV2 active={active} /></div>;
+}
 const TABS = [
   // Only show primary tabs allowed by the verified role.
   { key: "sms", label: "SMS", Icon: MessageSquare },
+  // Non-customer field emergency contact book (owner 2026-12-19): primary tab
+  // beside SMS for technicians, inside More for admins so the 4-tab admin bar
+  // stays uncrowded. Strictly isolated from customers, SMS search, and Twilio.
+  { key: "emergency", label: "Emergency", Icon: PhoneCall },
   { key: "queue", label: "Queue", Icon: Inbox, adminOnly: true },
   // Calls are owner-only (2026-10-02): a technician login gets no customer
   // calls — no call list, audio or transcript. The server refuses the reads.
@@ -421,6 +455,20 @@ const TABS = [
   },
 ];
 const PRIMARY_TAB_KEYS = new Set(["sms", "queue", "calls", "email"]);
+function isPrimaryCommunicationsTab(item, isAdminRole) {
+  return PRIMARY_TAB_KEYS.has(item.key) || (!isAdminRole && item.key === "emergency");
+}
+function parseCommunicationsHashTab(hashValue, tabs) {
+  const raw = String(hashValue || "").replace(/^#/, "");
+  if (!raw) return { nextTab: "sms", templateKind: null };
+  const nextTab = new URLSearchParams(raw).get("tab");
+  if (!nextTab) return null;
+  if (nextTab === "email_templates") return { nextTab: "templates", templateKind: "email" };
+  return {
+    nextTab: tabs.some((item) => item.key === nextTab) ? nextTab : "sms",
+    templateKind: nextTab === "templates" ? "sms" : null,
+  };
+}
 // The Portal and Messenger tabs. Each summary endpoint's count rides in the tab label. Listed in
 // nav-insertion order: `after` names the anchor tabs, the first one present wins.
 //  - Portal: what customers asked for inside the customer portal and nobody answered.
@@ -587,30 +635,28 @@ function StatCardV2({ label, value, sub, active, alert, onClick }) {
       type="button"
       onClick={onClick}
       disabled={!clickable}
+      aria-pressed={clickable ? Boolean(active) : undefined}
       className={cn(
-        "flex-1 min-w-[140px] bg-white border-hairline rounded-md p-3.5 text-left",
-        "transition-colors",
-        clickable && "hover:bg-zinc-50 cursor-pointer",
-        active ? "border-zinc-900" : "border-zinc-200",
+        "min-h-[44px] inline-flex items-center gap-2 px-3 py-2 rounded-[10px] border text-left text-14 transition-colors",
+        clickable && "cursor-pointer",
         !clickable && "cursor-default",
+        active
+          ? "bg-[color:var(--waves-ice)] border-[color:var(--waves-ice-border)] text-[color:var(--waves-ocean)] font-semibold"
+          : alert
+            ? "bg-[color:var(--waves-tint-alert-bg)] border-[color:var(--waves-tint-alert-border)] text-ink-primary hover:bg-[color:var(--surface-hover)]"
+            : "bg-[color:var(--surface-primary)] border-[color:var(--border-default)] text-ink-secondary hover:bg-[color:var(--surface-hover)]",
       )}
     >
-      {" "}
-      <div className="flex items-center gap-1.5 mb-1">
-        {" "}
-        <span className="text-11 uppercase tracking-label text-ink-tertiary">
-          {label}
-        </span>{" "}
-      </div>{" "}
-      <div
+      <span className="min-w-0 break-words">{label}</span>
+      <span
         className={cn(
-          "text-22 font-medium u-nums",
-          alert ? "text-alert-fg" : "text-zinc-900",
+          "u-nums font-semibold shrink-0",
+          alert ? "text-alert-fg" : active ? "text-[color:var(--waves-ocean)]" : "text-ink-primary",
         )}
       >
         {value}
-      </div>
-      {sub && <div className="text-11 text-ink-tertiary mt-0.5">{sub}</div>}
+      </span>
+      {sub && <span className="text-14 text-ink-tertiary">{sub}</span>}
     </button>
   );
 }
@@ -3816,7 +3862,7 @@ export function SmsTab({
       spam = 0;
     threads.forEach((t) => {
       if (t.unread) unread++;
-      if (t.unanswered) unanswered++;
+      if (matchesReplyFilter(t, true)) unanswered++;
       if (!t.customerName) unknown++;
       if (t.spamTagged) spam++;
     });
@@ -4779,19 +4825,12 @@ export function SmsTab({
       {/* Thread list / conversation / log */}
       {smsView === "conversation" && activeThread ? (
         <Card className="p-5">
-          <ConversationViewV2 key={smsThreadKey(activeThread.contactPhone)}
-            shortcuts={recordLinks.header} compact={compact}
-            olderHistory={renderLoadMore("Load older SMS history")}
-            thread={activeThread}
-            messages={activeThread.messages.slice().reverse()}
-            highlightMessageId={highlightMessageId}
-            onReply={handleThreadReply} onBack={returnToThreads}
-            onOpenProfile={(id) => setSelected360Id(id)}
-            // The server only allows admins to block numbers.
-            onMarkSpam={smsIsAdminRole ? handleTagSpam : undefined}
-            onNotSpam={smsIsAdminRole ? handleNotSpam : undefined}
-            onLiked={handleLiked} onTriageThread={handleTriageThread}
-            triageDisabled={smsIsTechnicianRole}
+          <ConversationReadError error={listReadError} />
+          <ConversationViewV2 key={smsThreadKey(activeThread.contactPhone)} shortcuts={recordLinks.header} compact={compact}
+            olderHistory={renderLoadMore("Load older SMS history")} thread={activeThread} messages={activeThread.messages.slice().reverse()}
+            highlightMessageId={highlightMessageId} onReply={handleThreadReply} onBack={returnToThreads} onOpenProfile={(id) => setSelected360Id(id)}
+            onMarkSpam={smsIsAdminRole ? handleTagSpam : undefined} onNotSpam={smsIsAdminRole ? handleNotSpam : undefined}
+            onLiked={handleLiked} onTriageThread={handleTriageThread} triageDisabled={smsIsTechnicianRole}
             triageBusy={triageBusyKey === smsThreadKey(activeThread.contactPhone)}
             isAdmin={smsIsAdminRole} onHouseholdChanged={(refreshed) => applyRefreshedHouseholdMessages(refreshed, setMessages, loadData, smsSearchRef)}
           />{" "}
@@ -4833,10 +4872,10 @@ export function SmsTab({
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2 mb-0.5">
                           <div className={cn("flex items-center gap-x-1.5 min-w-0", booking && "flex-wrap")}>
-                            {t.customerName && t.customerId ? (
+                            {t.customerName && profileCustomerIdOf(t) ? (
                               <button
                                 type="button"
-                                onClick={(e) => { e.stopPropagation(); setSelected360Id(t.customerId); }}
+                                onClick={(e) => { e.stopPropagation(); setSelected360Id(profileCustomerIdOf(t)); }}
                                 className={cn("text-16 md:text-14 hover:underline text-left text-zinc-900", nameStyle, hasUnseen ? "font-semibold" : "font-normal")}
                                 title="Open customer profile"
                               >
@@ -4962,9 +5001,6 @@ export default function CommunicationsPageV2() {
   const location = useLocation();
   const navigate = useNavigate();
   const [tab, setTab] = useState(() => new URLSearchParams(location.hash.replace(/^#/, "")).get("tab") || "sms");
-  const [smsVisited, setSmsVisited] = useState(tab === "sms");
-  const [emailVisited, setEmailVisited] = useState(tab === "email");
-  // SMS / Email are sub-views of the single Message Templates tab.
   const [templateKind, setTemplateKind] = useState("sms");
   // Server-verified role from the shell's Outlet context (never localStorage).
   const outletContext = useOutletContext();
@@ -5030,8 +5066,7 @@ export default function CommunicationsPageV2() {
   useEffect(() => {
     if (activeTab === "sms" && smsTargetKey) setOpenedSmsTarget(smsTargetKey);
   }, [activeTab, smsTargetKey]);
-  useEffect(() => { if (activeTab === "sms") setSmsVisited(true); }, [activeTab]);
-  useEffect(() => { if (activeTab === "email") setEmailVisited(true); }, [activeTab]);
+  const visitedTabs = useVisitedTabs(tab, activeTab);
   const selectTab = (nextTab) => {
     if (nextTab !== tab) refreshInboxCounts();
     setTab(nextTab);
@@ -5047,25 +5082,16 @@ export default function CommunicationsPageV2() {
   }, [tabs, tab]);
 
   useEffect(() => {
-    const applyHashTab = () => {
-      const raw = window.location.hash.replace(/^#/, "");
-      if (!raw) { setTab("sms"); return; }
-      const params = new URLSearchParams(raw);
-      const nextTab = params.get("tab");
-      if (!nextTab) return;
-      // Back-compat: the standalone Email Templates tab is now a sub-view of
-      // Message Templates, so #tab=email_templates still lands on it.
-      if (nextTab === "email_templates") {
-        setTemplateKind("email");
-        setTab("templates");
-        return;
-      }
-      if (nextTab === "templates") setTemplateKind("sms");
-      setTab(tabs.some((item) => item.key === nextTab) ? nextTab : "sms");
+    const applyHashTab = (hashValue) => {
+      const parsed = parseCommunicationsHashTab(hashValue, tabs);
+      if (!parsed) return;
+      if (parsed.templateKind) setTemplateKind(parsed.templateKind);
+      setTab(parsed.nextTab);
     };
-    applyHashTab();
-    window.addEventListener("hashchange", applyHashTab);
-    return () => window.removeEventListener("hashchange", applyHashTab);
+    applyHashTab(location.hash || window.location.hash);
+    const onHashChange = () => applyHashTab(window.location.hash);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
     // Router transitions can skip an intermediate channel URL. A new query
     // with the same final hash still needs to synchronize the rendered tab.
   }, [tabs, location]);
@@ -5079,12 +5105,12 @@ export default function CommunicationsPageV2() {
     [navSections],
   );
   const primaryNavSections = useMemo(
-    () => visibleNavSections.filter((t) => PRIMARY_TAB_KEYS.has(t.key)),
-    [visibleNavSections],
+    () => visibleNavSections.filter((t) => isPrimaryCommunicationsTab(t, isAdminRole)),
+    [visibleNavSections, isAdminRole],
   );
   const overflowNavSections = useMemo(
-    () => visibleNavSections.filter((t) => !PRIMARY_TAB_KEYS.has(t.key)),
-    [visibleNavSections],
+    () => visibleNavSections.filter((t) => !isPrimaryCommunicationsTab(t, isAdminRole)),
+    [visibleNavSections, isAdminRole],
   );
 
   const navigation = {
@@ -5103,7 +5129,7 @@ export default function CommunicationsPageV2() {
     <div className="bg-surface-page min-h-full font-sans text-zinc-900 max-w-[1300px] mx-auto">
       {" "}
       {isAdminRole && <LiveCallPanelV2 />}
-      {isAdminRole && emailVisited && <div hidden={activeTab !== "email"}>
+      {isAdminRole && visitedTabs.has("email") && <div hidden={activeTab !== "email"}>
         <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading email…</div>}>
           <EmailPage key={outletContext.user.id} active={activeTab === "email"} navigation={navigation} />
         </Suspense>
@@ -5118,7 +5144,8 @@ export default function CommunicationsPageV2() {
       />}
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 isAdminRole={isAdminRole} />}
-        {smsVisited && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} feedbackEnabled={feedbackEnabled} /></div>}
+        {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} feedbackEnabled={feedbackEnabled} /></div>}
+        <CallsPanelMount isAdmin={isAdminRole} visited={visitedTabs.has("calls")} active={activeTab === "calls"} />
         {SimpleTab && <SimpleTab />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {inboxTab && <inboxTab.Component onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}

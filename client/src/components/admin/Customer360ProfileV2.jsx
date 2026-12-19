@@ -91,6 +91,7 @@ import Customer360Summary from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
 import MistingRecordsPanel from "./MistingRecordsPanel";
 import useUnreadConversations, { notifyUnreadChanged } from "../../hooks/useUnreadConversations";
+import { isAcceptedSms } from "../../utils/sms-delivery";
 import { etParts, formatETDateOnly } from "../../lib/timezone";
 import { useCollectionHold } from "../../hooks/useCollectionHold";
 import { CollectionHoldStatus, HOLD_UNKNOWN_MESSAGE } from "./CollectionHoldNotice";
@@ -10359,7 +10360,7 @@ function CustomerConversation({
                 reactionBadges={likeView.badges}
               />
               {message.id === likeView.likeMessageId ? (
-                <OfficeLikeButton messageId={message.id} customerName={c?.first_name} onLiked={() => { setCommsLoaded(false); notifyUnreadChanged(); }} />
+                <OfficeLikeButton messageId={message.id} customerName={c?.firstName || c?.first_name} onLiked={() => { setCommsLoaded(false); notifyUnreadChanged(); }} />
               ) : null}
             </Fragment>
           );
@@ -11312,16 +11313,12 @@ function useTechnicianCustomerThread({ customerId, enabled, revision }) {
   };
 }
 
+function smsRefusalText(result) {
+  return result?.error || result?.reason || "SMS was not sent";
+}
+
 function useCustomerMessages({
-  profileReloadKey,
-  loading,
-  isAdmin,
-  embedded,
-  activeTab,
-  customerId,
-  customerIdRef,
-  data,
-  setData,
+  profileReloadKey, loading, isAdmin, embedded, activeTab, customerId, customerIdRef, data, setData,
 }) {
   const [commsChannel, setCommsChannel] = useState("all");
   const [commsRevision, setCommsRevision] = useState(0);
@@ -11382,7 +11379,7 @@ function useCustomerMessages({
     setSendingSms(true);
     setSmsErr("");
     try {
-      await adminFetch("/admin/communications/sms", {
+      const result = await adminFetch("/admin/communications/sms", {
         method: "POST",
         body: JSON.stringify({
           to: c.phone,
@@ -11391,6 +11388,11 @@ function useCustomerMessages({
           messageType: "manual",
         }),
       });
+      if (!isAcceptedSms(result)) {
+        if (stillViewing()) setSmsErr(smsRefusalText(result));
+        return;
+      }
+      notifyUnreadChanged();
       if (!stillViewing()) return;
       setSmsReply("");
       const [fresh] = await Promise.all([adminFetch(`/admin/customers/${customerId}`), history.reload()]);
@@ -11418,29 +11420,10 @@ function useCustomerMessages({
   }, [customerId]);
   return {
     composerProps: composerContext?.customerId === customerId ? composerContext.props : undefined,
-    commsChannel,
-    setCommsChannel,
-    commsHasMore: history.hasMore,
-    loadOlderComms: history.loadOlder,
-    retryComms: history.retry,
-    comms,
-    commsLoading,
-    commsErr,
-    commsLoaded,
-    commsComposerReady,
-    messageOpen,
-    linkRequest,
-    setCommsLoaded,
-    smsReply,
-    setSmsReply,
-    smsErr,
-    setSmsErr,
-    sendSms,
-    sendingSms,
-    openMessages,
-    setLinkRequest,
-    messageOpened,
-    setMessageOpen,
+    commsChannel, setCommsChannel, commsHasMore: history.hasMore, loadOlderComms: history.loadOlder,
+    retryComms: history.retry, comms, commsLoading, commsErr, commsLoaded, commsComposerReady,
+    messageOpen, linkRequest, setCommsLoaded, smsReply, setSmsReply, smsErr, setSmsErr,
+    sendSms, sendingSms, openMessages, setLinkRequest, messageOpened, setMessageOpen,
   };
 }
 

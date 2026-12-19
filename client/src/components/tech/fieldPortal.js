@@ -11,3 +11,25 @@ export const FieldPortalClassContext = createContext('');
 export function useFieldPortalClass() {
   return useContext(FieldPortalClassContext);
 }
+
+// Positive opt-in for portaled Complete Service overlays opened inside Waves
+// Admin V2 (`AdminLayoutV2` provides 'admin-shell-v2'; `/admin/today`'s
+// `TodayShell` explicitly resets it to '' so the separate field app keeps its
+// own design system per DECISIONS.md 2026-12-15). Standalone tests and legacy
+// `/tech/*` routes keep the '' default.
+export const AdminPortalShellContext = createContext('');
+
+export function useAdminPortalShellClass() {
+  return useContext(AdminPortalShellContext);
+}
+
+// Shared across FastCompleteFrame, TechServicePhotosModal, and TechPhotoMarksModal:
+// combines the portal shell classes and inspection-mode dark surface attributes.
+export function useTechSurfacePortal(darkSurface = false) {
+  const fieldClass = useContext(FieldPortalClassContext);
+  const adminClass = useContext(AdminPortalShellContext);
+  return {
+    portalClasses: [darkSurface && 'tech-visit-surface--dark', adminClass, fieldClass],
+    inspectionAttr: darkSurface ? 'true' : undefined,
+  };
+}

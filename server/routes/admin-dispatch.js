@@ -1975,7 +1975,20 @@ router.patch('/:serviceId/note', async (req, res, next) => {
     // technicianCurrentVisitFilter) rather than the live one — still
     // fenced to the technician's own, non-dead, in-window rows.
     await db.transaction(async (trx) => {
-      await lockOwnedLiveVisit(trx, req, req.params.serviceId, ['id'], { allowCompleted: true });
+      const lockedVisit = await lockOwnedLiveVisit(
+        trx,
+        req,
+        req.params.serviceId,
+        ['id', 'customer_id', 'property_id', 'scheduled_date', 'window_start', 'status', 'technician_id', 'notes'],
+        { allowCompleted: true },
+      );
+      await require('../services/scheduling/schedule-notes-and-alerts').assertSafeScheduleNoteWrite(
+        trx,
+        req,
+        lockedVisit,
+        text,
+        { mode: 'note_only', notesChanged: true },
+      );
       const updated = await trx('scheduled_services')
         .where({ id: req.params.serviceId })
         .update({ notes: text, updated_at: new Date() })
@@ -6688,7 +6701,7 @@ async function applySeriesMoveEffects({ result, serviceId, newDate, newWindow, n
         // count as a scheduling notice) never picks this series notice up,
         // and keeps enforcing the pre-move window after a customer-notified
         // series move (codex P1).
-        const notice = seriesNoticeIdentity({ result, newDate, startForText });
+        const notice = seriesNoticeIdentity({ result, newDate, startForText }); notice.slotMeta.staff_action_confirmation = STAFF_REPLY_CLEARING_SERIES_SURFACES.has(markers.source_surface);
         // sendOutcome: the sender reports a DEFERRED send (send window,
         // provider hold) separately from a definitive non-send, and
         // providerAccepted once ANY recipient's handoff succeeded — read in
@@ -6826,6 +6839,7 @@ const RECONCILE_SURFACES = ['dispatch_board', 'edit_modal', 'sms_reply', 'custom
 // Surfaces whose series text is an authenticated staff action (quiet-hours
 // exempt); every customer-driven surface stays inside the send window.
 const STAFF_SERIES_SURFACES = new Set(['dispatch_board', 'edit_modal', 'quick_move', 'rain_out_batch']);
+const STAFF_REPLY_CLEARING_SERIES_SURFACES = new Set(['dispatch_board', 'edit_modal']);
 // Which series_moves rows a reconcile pass selects by surface and age. Default
 // (gate off): every reconcile surface older than `olderThanMs`, exactly as
 // before. `heldTexts` (GATE_SERIES_MOVE_TEXT_COALESCE) adds staff moves whose

@@ -55,7 +55,8 @@ import {
   resolveDispatchStaff,
   useDispatchOnlineReplay,
 } from "./dispatchOfflineSupport";
-import { Droplets, Plus, Thermometer, Wind } from "lucide-react";
+import { Plus } from "lucide-react";
+import { ScheduleStatusBar } from "../../components/schedule/ScheduleStatusTicker";
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { withVisitProducts } from "../../components/schedule/VisitProductCatalog";
@@ -87,6 +88,11 @@ import { accessSheetFields } from "../../lib/schedule-access";
 import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBannerV2";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
 import ForgottenMoneyStrip from "./ForgottenMoneyStrip";
+import DispatchStagedHoldStrip, {
+  confirmEnRouteWithOpenOnSiteStop,
+  shouldMarkCompletionStatusDone,
+  useCompleteServiceDeepLink,
+} from "../../components/schedule/DispatchStagedHoldStrip";
 import GateCoverageBanner from "../../components/dispatch/GateCoverageBanner";
 import OnHoldStrip from "./OnHoldStrip";
 import CalendarRemindersStrip, { EditReminderModal, patchCalendarReminder } from "../../components/schedule/CalendarRemindersStrip";
@@ -426,9 +432,6 @@ function stripBookingLinkParams(searchParams) {
   return next;
 }
 
-// Board header Spray word colors and sentence-case labels: a rain Hold reads as an alert, a wind check as a caution.
-const SPRAY_STATUS_TONE = { HOLD: "text-alert-fg", "CHECK WIND": "text-amber-700" };
-const SPRAY_STATUS_LABEL = { GO: "Go", HOLD: "Hold", "CHECK WIND": "Check wind", UNKNOWN: "Unknown" };
 const holdRowToReschedule = (row) => ({
   id: row.id, customerId: row.customerId, customerName: row.customerName, serviceType: row.serviceType,
   scheduledDate: row.scheduledDate, windowStart: row.windowStart, windowEnd: row.windowEnd,
@@ -452,39 +455,6 @@ function phoneStopActions({ compactDay, services, date, stopMenuService, technic
   const visit = services.find((row) => row.id === stopMenuService.id && row.customerId === stopMenuService.customerId);
   if (!compactDayStop(visit, date)) return null;
   return { visit, technicians, onProtocol, onEnRoute: isToday(date) ? null : onEnRoute, onRefresh };
-}
-
-function DayWeather({ inlineToday, weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }) {
-  const separator = <span className="text-zinc-300" aria-hidden="true">·</span>;
-  return (
-    <div data-today-weather={inlineToday} className="-mx-4 md:-mx-6 mb-3 md:mb-4 bg-white border-y border-hairline border-zinc-200 px-4 md:px-6 py-2 flex items-center justify-center gap-2 text-14 font-medium text-zinc-700 overflow-x-auto whitespace-nowrap">
-      <span className="u-nums font-medium text-zinc-900">
-        {inlineToday && <Thermometer size={16} aria-hidden />}
-        {weatherTemp == null ? "Weather unavailable" : `${weatherTemp}°F`}
-      </span>
-      {windSpeed != null && <>
-        {separator}
-        <span className="u-nums">{inlineToday && <Wind size={16} aria-hidden />}{windSpeed} mph</span>
-      </>}
-      {rainProbability != null && <>
-        {separator}
-        <span className="u-nums">{inlineToday && <Droplets size={16} aria-hidden />}{rainProbability}% rain</span>
-      </>}
-      {separator}
-      <span className={cn("font-medium", SPRAY_STATUS_TONE[sprayStatus] || "text-zinc-900")}>
-        Spray: {SPRAY_STATUS_LABEL[sprayStatus] || sprayStatus}
-      </span>
-      {zoneRainAlerts.map(([zone, chance]) => (
-        <span key={zone} className="inline-flex items-center gap-2">
-          {separator}
-          <span className={cn("u-nums font-medium", chance >= 50 ? "text-alert-fg" : "text-amber-700")}
-            title={`${zoneLabels?.[zone] || zone}: ${chance}% chance of rain`}>
-            {zoneLabels?.[zone] || zone} {chance}%
-          </span>
-        </span>
-      ))}
-    </div>
-  );
 }
 
 function DispatchDateControls({ phoneDay, inlineToday, date, dateHeader, setDate, activeTab, setActiveTab, viewMode,
@@ -1154,27 +1124,6 @@ export default function DispatchPageV2({
     else setError(new Error("That appointment is no longer on this date. Find its current placement on the schedule."));
   }, [searchParams, setSearchParams, loading, data, date, viewMode, isAdminRole, hasScheduleError, offlineSnapshotAt]);
 
-  // C4 (universal one-time services, ratified Q9): /tech deep-links typed
-  // jobs here as ?completeService=<scheduledServiceId> instead of alert-
-  // bouncing. The param is consumed once (deleted immediately, same shape
-  // as ?customer below); the open itself happens after handleComplete is
-  // defined, keyed off this ref. The link opens the full form (a Fast
-  // Complete sheet's "Full form" escape). With &completeSheet=1 (the Today
-  // page, for the sheet only this page has: the Waves Assessment) it opens
-  // the visit as the Complete button does.
-  const pendingCompleteIdRef = useRef(null);
-  const pendingCompleteSheetRef = useRef(false);
-  useEffect(() => {
-    const id = searchParams.get("completeService");
-    if (!id) return;
-    pendingCompleteIdRef.current = id;
-    pendingCompleteSheetRef.current = searchParams.get("completeSheet") === "1";
-    const next = new URLSearchParams(searchParams);
-    next.delete("completeService");
-    next.delete("completeSheet");
-    setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
-
   useEffect(() => {
     const link = parseBookingLinkQuery(searchParams);
     if (!link) return;
@@ -1338,10 +1287,8 @@ export default function DispatchPageV2({
   };
   const closeFastSheet = (setSheetService) => (options) => {
     setSheetService(null);
-    if (options?.refresh) {
-      setScheduleRefreshKey((k) => k + 1);
-      void fetchSchedule(date, { silent: true });
-    }
+    if (options?.refresh) setScheduleRefreshKey((k) => k + 1);
+    void fetchSchedule(date, { silent: true });
   };
   // The props a Fast Complete sheet is opened with, for a schedule row: one builder per sheet
   // (the lawn sheet's, lawnSheetService, is shared with the Today page).
@@ -1425,37 +1372,14 @@ export default function DispatchPageV2({
     setCompletingService(service);
   }, [data?.visitCloseout, stationMapOff, stationSheetOn]);
 
-  // Second half of the ?completeService deep-link: once the day's schedule
-  // is loaded, open the completion for the pending id through
-  // handleComplete (so project-backed routing still applies). An id not on
-  // the loaded date alerts once instead of silently hanging.
-  useEffect(() => {
-    const id = pendingCompleteIdRef.current;
-    if (!id || !data) return;
-    pendingCompleteIdRef.current = null;
-    const asComplete = pendingCompleteSheetRef.current;
-    pendingCompleteSheetRef.current = false;
-    const svc = (data.services || []).find((s) => String(s.id) === String(id));
-    if (!svc) {
-      alert("That appointment isn't on this dispatch date — find it on the schedule to complete it.");
-    } else if (
-      ["completed", "cancelled", "skipped", "no_show"].includes(String(svc.status || "")) &&
-      !completedVisitOwesCompletion(svc)
-    ) {
-      // Defense in depth for the /tech deep-link (Codex P1): a stale or
-      // re-tapped URL must never reopen completion on a terminal visit —
-      // the endpoint would accept a duplicate submission. A completed visit
-      // owing its invoice-mint resume is the one exception: the server's
-      // idempotency machinery replays it instead of double-submitting.
-      alert(`That visit is already ${svc.status} — nothing to complete.`);
-    } else {
-      handleComplete(svc, { fullForm: !asComplete });
-    }
-  }, [data, handleComplete]);
+  useCompleteServiceDeepLink({
+    searchParams, setSearchParams, date, viewMode, setViewMode, setDate, data, loading, handleComplete, completedVisitOwesCompletion,
+  });
 
   const handleEnRoute = useCallback(
     async (service) => {
       if (blockOfflineEnRoute()) return false;
+      if (!confirmEnRouteWithOpenOnSiteStop(data, service)) return false;
       try {
         await adminFetch(`/admin/schedule/${service.id}/status`, {
           method: "PUT",
@@ -1468,23 +1392,13 @@ export default function DispatchPageV2({
         return false;
       }
     },
-    [handleStatusChange],
+    [data, handleStatusChange],
   );
 
-  // Post-response completion bookkeeping, shared by the POST path
-  // (handleCompleteSubmit) and the panel's status-poll resolution
-  // (onCompletionResult, codex P1 #3187 r11) — both must flip the status,
-  // invalidate the mobile week cache, and stage the payment handoff.
+  // Post-response completion bookkeeping across POST and staged/fast sheets.
   const applyCompletionResult = useCallback(
-    // `fallbackService`: the visit a caller other than CompletionPanel
-    // completed (the Tree & Shrub sheet), for a week-view row that is not in
-    // the selected day's list.
     (serviceId, r, body, fallbackService = null) => {
-      handleStatusChange(serviceId, "completed");
-      // The mobile week list serves rows from its own cached /week payload —
-      // completion was the one terminal transition that never invalidated
-      // it, leaving the completed stop tappable for a duplicate /complete
-      // submission (house review; same pattern as cancel/no-show/rain-out).
+      if (shouldMarkCompletionStatusDone(r)) handleStatusChange(serviceId, "completed");
       setScheduleRefreshKey((k) => k + 1);
       const invoiceWasAlreadyBundled =
         ["service_complete_with_invoice", "service_report_v1_with_invoice"].includes(r?.completionSmsType) &&
@@ -2163,6 +2077,7 @@ export default function DispatchPageV2({
         </div>,
         document.body,
       )}
+      <DispatchStagedHoldStrip services={services} operatorId={fastCompleteOperatorId} request={adminFetch} onOpenService={handleComplete} onCommitted={refreshScheduleSilently} />
       <ForgottenMoneyStrip enabled={verifiedRole === "admin"} refreshKey={scheduleRefreshKey} /><GateCoverageBanner enabled={verifiedRole === "admin"} refreshKey={scheduleRefreshKey} />
       {viewMode === "day" && verifiedRole === "admin" && <RecurringAlertsBannerV2 />}
 
@@ -2193,8 +2108,7 @@ export default function DispatchPageV2({
       {/* Board tab content */}
       {onDayBoard && (
         <div className="flex flex-col">
-          <DayWeather inlineToday={inlineToday} weatherTemp={weatherTemp} windSpeed={windSpeed} rainProbability={rainProbability}
-            sprayStatus={sprayStatus} zoneRainAlerts={zoneRainAlerts} zoneLabels={zoneLabels} />
+          <ScheduleStatusBar hidden={isMobile} weather={{ weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }} />
           {/* GATE_VISIT_HOLD: held visits drop below route stops on mobile so they do not push today's next stop down. */}
           <div className="order-last mt-3 md:order-none md:mt-0">
             <OnHoldStrip enabled={verifiedRole === "admin" && safeData.visitHold === true} refreshKey={scheduleRefreshKey}
@@ -2255,6 +2169,7 @@ export default function DispatchPageV2({
           <div>
             <MobileDispatchList
               mode="day" date={date} compactDay={compactDay} inlineVisit={routeLayout.inlineVisit} bookingHours={safeData.bookingHours || null}
+              dayWeather={{ weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }}
               outlet={outlet} place={place} dayReady={dayReady} offlineSnapshotAt={offlineSnapshotAt}
               onReschedule={setRescheduleService}
               canAssign={verifiedRole === "admin"}

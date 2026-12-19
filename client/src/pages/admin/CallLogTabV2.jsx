@@ -30,8 +30,9 @@ import {
   recipientSearchQuery,
   resolveRecipientSelection,
 } from "../../lib/comms-recipient-search";
-import { useState, useEffect, useMemo, useRef } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Suspense, useState, useEffect, useMemo, useRef } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { lazyPanel } from "../../components/LazyPanel";
 import { ArrowDown, ArrowUp, ArrowUpDown, CheckCircle2, ChevronDown, MessageSquare, PhoneCall, PhoneIncoming, PhoneOutgoing, Voicemail, XCircle } from "lucide-react";
 import {
   Badge,
@@ -43,6 +44,62 @@ import {
   cn,
 } from "../../components/ui";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
+
+const Customer360ProfileV2 = lazyPanel(() => import("../../components/admin/Customer360ProfileV2"));
+
+function CallCallerLabel({ customerId, displayName, className, onOpenCustomer }) {
+  if (!customerId) return <span className={className}>{displayName}</span>;
+  return (
+    <button
+      type="button"
+      onClick={() => onOpenCustomer(customerId)}
+      title="Open customer profile"
+      className={cn("appearance-none border-0 bg-transparent p-0 text-left text-ink-primary hover:underline cursor-pointer u-focus-ring", className)}
+    >
+      {displayName}
+    </button>
+  );
+}
+
+function assertCallInitiated(res, fallback) {
+  if (res?.success === false) throw new Error(res.error || fallback);
+}
+
+function CallLogCustomerDrawer({ active = true, customerId, onClose }) {
+  if (!active || !customerId) return null;
+  return (
+    <Suspense fallback={null}>
+      <Customer360ProfileV2 customerId={customerId} onClose={onClose} />
+    </Suspense>
+  );
+}
+
+function parseHashCallId(hash) {
+  try {
+    return new URLSearchParams(String(hash || "").replace(/^#/, "")).get("call") || null;
+  } catch {
+    return null;
+  }
+}
+
+function useFocusCallIdFromLocation() {
+  const location = useLocation();
+  const [focusCallId, setFocusCallId] = useState(() => parseHashCallId(location.hash || window.location.hash));
+  useEffect(() => {
+    setFocusCallId(parseHashCallId(location.hash || window.location.hash));
+  }, [location.hash, location.key]);
+  useEffect(() => {
+    const onHash = () => setFocusCallId(parseHashCallId(window.location.hash));
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  return focusCallId;
+}
+
+function scrollFocusedCallIntoView(active, focusCallId) {
+  if (active === false || !focusCallId) return;
+  document.getElementById(`call-intel-${focusCallId}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+}
 import { CallLogFilterBars, PhoneSectionDisclosure } from "./calls/CallLogPhoneControls";
 import CallTranscriptSync, {
   parseTranscriptSegments,
@@ -536,7 +593,18 @@ export function SandyTransferCard({ handoff }) {
   );
 }
 
-export default function CallLogTabV2() {
+function useRetainedCallsRefresh(active, search, loadCalls) {
+  const wasActiveRef = useRef(active !== false);
+  const latestRef = useRef({ search, loadCalls });
+  latestRef.current = { search, loadCalls };
+  useEffect(() => {
+    const isActive = active !== false;
+    if (!wasActiveRef.current && isActive) latestRef.current.loadCalls(String(latestRef.current.search || "").trim());
+    wasActiveRef.current = isActive;
+  }, [active]);
+}
+
+export default function CallLogTabV2({ active }) {
   const navigate = useNavigate();
   const openMessages = useCustomerSms();
   const [calls, setCalls] = useState([]);
@@ -570,6 +638,7 @@ export default function CallLogTabV2() {
   const [processResult, setProcessResult] = useState(null);
   const [routeFeedbackSavingId, setRouteFeedbackSavingId] = useState(null);
   const [routeFeedbackResult, setRouteFeedbackResult] = useState(null);
+  const [selected360Id, setSelected360Id] = useState(null);
   const didMountSearchRef = useRef(false);
   const callToSearchSeqRef = useRef(0);
   const callToAbortRef = useRef(null);
@@ -643,21 +712,10 @@ export default function CallLogTabV2() {
   const [transcriptHighlights, setTranscriptHighlights] = useState(() => new Map());
   // Deep link from the Owed tab (#tab=calls&call=<id>): open that call's
   // intelligence panel and scroll to it once the list has rendered.
-  const [focusCallId, setFocusCallId] = useState(() => {
-    try { return new URLSearchParams(window.location.hash.replace(/^#/, "")).get("call") || null; } catch { return null; }
-  });
+  const focusCallId = useFocusCallIdFromLocation();
   useEffect(() => {
-    const onHash = () => {
-      try { setFocusCallId(new URLSearchParams(window.location.hash.replace(/^#/, "")).get("call") || null); } catch { setFocusCallId(null); }
-    };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-  useEffect(() => {
-    if (!focusCallId) return;
-    const el = document.getElementById(`call-intel-${focusCallId}`);
-    if (el) el.scrollIntoView({ block: "start", behavior: "smooth" });
-  }, [focusCallId, calls]);
+    scrollFocusedCallIntoView(active, focusCallId);
+  }, [active, focusCallId, calls]);
   // A deep-linked call outside the loaded window (older than the default
   // 365 days, or past the newest 200) is fetched by exact id and pinned to
   // the top of the list so the link never opens an empty tab. One attempt
@@ -752,6 +810,7 @@ export default function CallLogTabV2() {
       callToAbortRef.current?.abort();
     };
   }, []);
+  useRetainedCallsRefresh(active, callLogSearch, loadCalls);
   // A call whose summary is still being written (awaitingSummary): reload until it lands. A hidden tab skips the
   // reload but keeps checking, and a failed reload still schedules the next one.
   const [summaryTick, setSummaryTick] = useState(0);
@@ -782,7 +841,7 @@ export default function CallLogTabV2() {
     setCalling(true);
     setCallResult(null);
     try {
-      await adminFetch("/admin/communications/call", {
+      const res = await adminFetch("/admin/communications/call", {
         method: "POST",
         body: JSON.stringify({
           to: callTo.trim(),
@@ -791,10 +850,8 @@ export default function CallLogTabV2() {
           customerIdHint: callToCustomerIdHint || undefined,
         }),
       });
-      setCallResult({
-        ok: true,
-        text: "Call initiated. Your phone will ring shortly.",
-      });
+      assertCallInitiated(res, "Call could not be initiated.");
+      setCallResult({ ok: true, text: "Call initiated. Your phone will ring shortly." });
       callToAbortRef.current?.abort();
       callToSearchSeqRef.current += 1;
       setCallToResults([]);
@@ -813,20 +870,12 @@ export default function CallLogTabV2() {
   const handleCallBack = async (call) => {
     const to = getCallBackTarget(call);
     if (!to || callbackCallingId) return;
-
     const displayName = getCallDisplayName(call);
-    if (
-      !window.confirm(
-        `Call ${displayName} at ${to}?\n\nWaves will call your phone first — press 1 to connect.`,
-      )
-    ) {
-      return;
-    }
-
+    if (!window.confirm(`Call ${displayName} at ${to}?\n\nWaves will call your phone first — press 1 to connect.`)) return;
     setCallbackCallingId(call.id);
     setCallbackResult(null);
     try {
-      await adminFetch("/admin/communications/call", {
+      const res = await adminFetch("/admin/communications/call", {
         method: "POST",
         body: JSON.stringify({
           to,
@@ -836,18 +885,11 @@ export default function CallLogTabV2() {
           relatedCallId: call.id,
         }),
       });
-      setCallbackResult({
-        ok: true,
-        callId: call.id,
-        text: "Callback initiated. Your phone will ring shortly.",
-      });
+      assertCallInitiated(res, "Callback could not be initiated.");
+      setCallbackResult({ ok: true, callId: call.id, text: "Callback initiated. Your phone will ring shortly." });
       setTimeout(() => loadCalls(callLogSearch.trim()), 3000);
     } catch (e) {
-      setCallbackResult({
-        ok: false,
-        callId: call.id,
-        text: `Callback failed: ${e.message}`,
-      });
+      setCallbackResult({ ok: false, callId: call.id, text: `Callback failed: ${e.message}` });
     } finally {
       setCallbackCallingId(null);
     }
@@ -1116,14 +1158,8 @@ export default function CallLogTabV2() {
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex min-w-0 items-center gap-2">
-                          <span className="text-14 text-ink-primary font-medium truncate">
-                            {getCallDisplayName(c)}
-                          </span>
-                          <Badge
-                            tone={c.direction === "outbound" ? "strong" : "neutral"}
-                          >
-                            {c.direction === "outbound" ? "Outbound" : "Inbound"}
-                          </Badge>
+                          <CallCallerLabel customerId={c.customer_id} displayName={getCallDisplayName(c)} className="text-14 text-ink-primary font-medium truncate" onOpenCustomer={setSelected360Id} />
+                          <Badge tone={c.direction === "outbound" ? "strong" : "neutral"}>{c.direction === "outbound" ? "Outbound" : "Inbound"}</Badge>
                           {isDeadAirVm(c) && (
                             <Badge tone="neutral">Dead air</Badge>
                           )}
@@ -1160,10 +1196,7 @@ export default function CallLogTabV2() {
                             ? ` (${Math.floor(c.recording_duration_seconds / 60)}:${String(c.recording_duration_seconds % 60).padStart(2, "0")})`
                             : ""}
                         </div>
-                        <AuthenticatedCallAudio
-                          recordingId={c.recording_sid || c.id}
-                          className="w-full h-8"
-                        />
+                        <AuthenticatedCallAudio active={active} recordingId={c.recording_sid || c.id} playOnLoad className="w-full h-8" />
                       </div>
                     )}
                     {transcriptPreview ? (
@@ -1580,7 +1613,7 @@ export default function CallLogTabV2() {
                         </span>
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-14 font-medium text-ink-primary">
-                            <span className="[overflow-wrap:anywhere]">{displayName}</span>
+                            <CallCallerLabel customerId={c.customer_id} displayName={displayName} className="[overflow-wrap:anywhere] font-medium" onOpenCustomer={setSelected360Id} />
                             {c.caller_history && (
                               <span className="rounded-sm border border-solid border-zinc-200 px-1.5 text-14 font-normal text-ink-secondary">
                                 {c.caller_history === "first" ? "First call on file" : "Returning caller"}
@@ -1819,16 +1852,11 @@ export default function CallLogTabV2() {
                         </div>{" "}
                         <AuthenticatedCallAudio
                           ref={playerRefFor(c.id)}
+                          active={active}
                           recordingId={c.recording_sid || c.id}
+                          playOnLoad
                           className="w-full h-8"
-                          // Only a row with a synced transcript pays for
-                          // timeupdate rerenders; gate off = no listener.
-                          onTimeUpdate={
-                            syncedSegmentsById.has(c.id)
-                              ? (seconds) =>
-                                  setPlaybackById((prev) => ({ ...prev, [c.id]: seconds * 1000 }))
-                              : undefined
-                          }
+                          onTimeUpdate={syncedSegmentsById.has(c.id) ? (seconds) => setPlaybackById((prev) => ({ ...prev, [c.id]: seconds * 1000 })) : undefined}
                         />{" "}
                       </div>
                     )}
@@ -1948,6 +1976,7 @@ export default function CallLogTabV2() {
           )}
         </CardBody>{" "}
       </Card>{" "}
+      <CallLogCustomerDrawer active={active} customerId={selected360Id} onClose={() => setSelected360Id(null)} />
     </div>
   );
 }

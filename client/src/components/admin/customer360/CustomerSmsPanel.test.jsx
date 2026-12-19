@@ -674,6 +674,97 @@ describe("CustomerSmsPanel", () => {
     expect(gateBtn).not.toBeDisabled();
   });
 
+  it("pins mobile sheet to visual viewport on composer focus, delays blur collapse, blurs on close, and keeps Send tap from blurring", async () => {
+    mobileState.isMobile = true;
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    adminFetch.mockResolvedValue({ comms: [] });
+    const onClose = vi.fn();
+    try {
+      render(<CustomerSmsPanel customer={CUSTOMER_A} quickReplies={buildScheduleQuickReplies("Avery")} layout="sheet" open onClose={onClose} />);
+      const dialog = await screen.findByRole("dialog", { name: "Messages with Avery Sample" });
+      const box = screen.getByLabelText(/Message to Avery Sample/);
+      const composer = dialog.querySelector(".customer-sms-composer");
+      const header = dialog.querySelector(".customer-sms-header");
+      const list = dialog.querySelector(".customer-sms-list");
+
+      // Visual-viewport sheet never relies on inline --keyboard-inset paddingBottom.
+      expect(composer.style.paddingBottom).toBe("");
+      expect(header).toHaveClass("touch-none");
+      expect(list).toHaveClass("overscroll-contain");
+      expect(dialog).not.toHaveAttribute("data-composer-focused");
+
+      // Focusing the textarea switches to the top-anchored mobile keyboard layout immediately.
+      fireEvent.focus(box);
+      expect(dialog).toHaveAttribute("data-composer-focused", "true");
+
+      // Mousedown on Send prevents blur so a tap never drops mid-re-layout.
+      fireEvent.change(box, { target: { value: "Heading over" } });
+      const sendBtn = screen.getByRole("button", { name: "Send text" });
+      const downEvt = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      sendBtn.dispatchEvent(downEvt);
+      expect(downEvt.defaultPrevented).toBe(true);
+
+      // Blur delays collapse by 150ms so switching controls doesn't flicker.
+      fireEvent.blur(box);
+      expect(dialog).toHaveAttribute("data-composer-focused", "true");
+      act(() => { vi.advanceTimersByTime(160); });
+      expect(dialog).not.toHaveAttribute("data-composer-focused");
+
+      // Refocus, then close via backdrop: active textarea blurs before onClose so iOS resets offsetTop.
+      box.focus();
+      expect(document.activeElement).toBe(box);
+      const backdrop = document.querySelector('div[aria-hidden="true"]');
+      expect(backdrop).toHaveClass("touch-none");
+      fireEvent.click(backdrop);
+      expect(document.activeElement).not.toBe(box);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows scroll affordances when quick replies overflow, scrolls on arrow click/wheel, resets on customer switch, and uses two rows above 6 chips", async () => {
+    adminFetch.mockResolvedValue({ comms: [] });
+    const manyChips = Array.from({ length: 8 }, (_, idx) => ({
+      id: `chip_${idx}`,
+      label: `Option ${idx + 1}`,
+      body: `Body ${idx + 1}.`,
+      fullText: `Hi Avery, it's Waves. Body ${idx + 1}.`,
+    }));
+    const { rerender } = render(
+      <CustomerSmsPanel customer={CUSTOMER_A} quickReplies={manyChips} layout="sheet" open onClose={vi.fn()} />,
+    );
+    const strip = await screen.findByRole("group", { name: "Quick replies" });
+    expect(strip).toHaveClass("quick-reply-strip--two-row");
+
+    Object.defineProperty(strip, "clientWidth", { configurable: true, value: 300 });
+    Object.defineProperty(strip, "scrollWidth", { configurable: true, value: 900 });
+    strip.scrollLeft = 0;
+    fireEvent.scroll(strip);
+
+    const rightArrow = screen.getByRole("button", { name: "Scroll quick replies right" });
+    expect(screen.queryByRole("button", { name: "Scroll quick replies left" })).not.toBeInTheDocument();
+
+    // Vertical wheel translates to horizontal scroll without blurring or sending.
+    const wheelEvt = new WheelEvent("wheel", { deltaY: 120, deltaX: 0, bubbles: true, cancelable: true });
+    strip.dispatchEvent(wheelEvt);
+    expect(strip.scrollLeft).toBe(120);
+    expect(wheelEvt.defaultPrevented).toBe(true);
+    fireEvent.scroll(strip);
+    expect(screen.getByRole("button", { name: "Scroll quick replies left" })).toBeInTheDocument();
+
+    // Right arrow advances scrollLeft; mousedown prevents focus loss.
+    const arrowDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    rightArrow.dispatchEvent(arrowDown);
+    expect(arrowDown.defaultPrevented).toBe(true);
+    fireEvent.click(rightArrow);
+    expect(strip.scrollLeft).toBeGreaterThan(120);
+
+    // Switching customer resets scrollLeft back to 0.
+    rerender(<CustomerSmsPanel customer={CUSTOMER_B} quickReplies={manyChips} layout="sheet" open onClose={vi.fn()} />);
+    await waitFor(() => expect(strip.scrollLeft).toBe(0));
+  });
+
   it("refuses to render or fetch for a technician without a customerId (never queries log?phone=)", async () => {
     adminFetch.mockResolvedValue({ messages: [] });
     render(
