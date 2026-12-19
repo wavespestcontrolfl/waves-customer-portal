@@ -124,7 +124,7 @@ describe("BillingRecoveryPage unsent drafts section", () => {
     expect(screen.getByText("2 drafts · $184.30")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "WPC-2026-0101" })).toHaveAttribute("href", "/admin/invoices?invoice=invoice-d1");
     expect(screen.getAllByText("visit marked free")).toHaveLength(1);
-    expect(screen.queryByText("No unsent drafts.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No unsent drafts older than 24 hours.")).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith("/api/admin/billing-recovery/unsent-drafts?days=90", expect.anything());
   });
 
@@ -139,7 +139,7 @@ describe("BillingRecoveryPage unsent drafts section", () => {
   it("shows the empty line when there are no unsent drafts", async () => {
     mockReads({ draftsPayload: { window_days: 90, summary: { count: 0, total: 0 }, drafts: [] } });
     renderPage();
-    expect(await screen.findByText("No unsent drafts.")).toBeInTheDocument();
+    expect(await screen.findByText("No unsent drafts older than 24 hours.")).toBeInTheDocument();
   });
 
   it("keeps the visit queues when the drafts read fails and retries only the drafts", async () => {
@@ -251,10 +251,32 @@ describe("BillingRecoveryPage section reads", () => {
       return answer(url, options);
     });
     renderPage();
-    expect(await screen.findByText("No unsent drafts.")).toBeInTheDocument();
+    expect(await screen.findByText("No unsent drafts older than 24 hours.")).toBeInTheDocument();
     fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
     expect(await screen.findByRole("alert")).toHaveTextContent("Unsent drafts couldn't be refreshed.");
-    expect(screen.queryByText("No unsent drafts.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No unsent drafts older than 24 hours.")).not.toBeInTheDocument();
+  });
+
+  it("keeps every row but states no section total when the whole refresh fails", async () => {
+    const fetchMock = mockReads();
+    const answer = fetchMock.getMockImplementation();
+    let drafted = false;
+    fetchMock.mockImplementation(async (url, options) => {
+      if (options?.method === "POST") { drafted = true; return response({ ok: true }); }
+      return drafted ? response({ error: "down" }, false) : answer(url, options);
+    });
+    renderPage();
+    const totals = ["2 drafts · $184.30", "$95.00/mo · 1 account"];
+    for (const total of totals) expect(await screen.findByText(total)).toBeInTheDocument();
+    const lateBucket = within(screen.getByText("1–30 days").parentElement);
+    expect(lateBucket.getByText("$80.00")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Create draft" })[0]);
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(4));
+    for (const total of [...totals, "1 visit"]) expect(screen.queryByText(total)).not.toBeInTheDocument();
+    expect(lateBucket.getByText("—")).toBeInTheDocument();
+    for (const name of ["Queue Customer", "Review Customer", "Draft Customer", "AR Customer", "Risk Account"]) {
+      expect(screen.getByText(name)).toBeInTheDocument();
+    }
   });
 
   it("announces a successful bill and refreshes every billing recovery source", async () => {

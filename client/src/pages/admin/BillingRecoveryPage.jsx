@@ -238,7 +238,7 @@ function VisitQueues({ read, ...rowProps }) {
     <>
       <MoneySectionCard
         title="Uninvoiced visits"
-        right={read.data ? countLabel(leaks.length, "visit") : undefined}
+        right={read.current ? countLabel(leaks.length, "visit") : undefined}
       >
         <SectionRead read={read} name="Visits">
           {leaks.length
@@ -249,7 +249,7 @@ function VisitQueues({ read, ...rowProps }) {
       {review.length > 0 && (
         <MoneySectionCard
           title="Needs review"
-          right={countLabel(review.length, "visit")}
+          right={read.current ? countLabel(review.length, "visit") : undefined}
         >
           <div className="money-warn">
             Check monthly and per-application visits for automatic charges. Bill partial prepayments manually to apply the credit.
@@ -294,12 +294,12 @@ function UnsentDraftsSection({ read }) {
       ))}
     </>
   );
-  else body = <EmptyRow read={read}>No unsent drafts.</EmptyRow>;
+  else body = <EmptyRow read={read}>No unsent drafts older than 24 hours.</EmptyRow>;
 
   return (
     <MoneySectionCard
       title="Unsent drafts"
-      right={drafts.length ? `${countLabel(drafts.length, "draft")} · ${formatMoney(read.data.summary?.total)}` : undefined}
+      right={read.current && drafts.length ? `${countLabel(drafts.length, "draft")} · ${formatMoney(read.data.summary?.total)}` : undefined}
     >
       <SectionRead read={read} name="Unsent drafts">{body}</SectionRead>
     </MoneySectionCard>
@@ -308,7 +308,7 @@ function UnsentDraftsSection({ read }) {
 
 function AgingSection({ read }) {
   const aging = read.data;
-  const buckets = aging?.aging || {};
+  const buckets = (read.current && aging.aging) || {};
   const body = (
     <>
       {[
@@ -374,7 +374,7 @@ function AtRiskSection({ read }) {
   return (
     <MoneySectionCard
       title="Monthly revenue at risk"
-      right={atRiskMrr ? `${formatMoney(atRiskMrr.atRisk)}/mo · ${countLabel(atRiskMrr.count, "account")}` : undefined}
+      right={read.current ? `${formatMoney(atRiskMrr.atRisk)}/mo · ${countLabel(atRiskMrr.count, "account")}` : undefined}
     >
       <SectionRead read={read} name="Accounts at risk">{body}</SectionRead>
     </MoneySectionCard>
