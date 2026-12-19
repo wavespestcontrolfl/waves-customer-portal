@@ -53,6 +53,11 @@ function installTransaction(techChains) {
   const queue = [...techChains];
   const trx = jest.fn((table) => {
     if (table === 'technician_capabilities') return makeChain();
+    if (table === 'technician_employment_periods') {
+      const c = makeChain({ first: null });
+      for (const m of ['whereNull', 'whereNotNull', 'whereNot', 'orderBy', 'insert', 'update', 'del']) c[m] = jest.fn(() => c);
+      return c;
+    }
     if (table === 'tech_voice_pins') { const c = makeChain(); c.del = jest.fn(async () => 0); return c; }
     if (table === 'audit_log') return makeChain({ returning: [{ id: 'audit-1' }] });
     if (['time_entries', 'scheduled_services', 'service_records', 'review_incentive_payouts', 'payroll_checks', 'payroll_pay_lines', 'payroll_time_off', 'payroll_w4_elections'].includes(table)) return makeChain({ first: undefined });

@@ -53,17 +53,19 @@ function installDb({ existing = null } = {}) {
   // The raw conditions of the duplicate probe, as register sent them.
   inserts.probes = [];
   db.fn = { now: jest.fn(() => 'NOW') };
-  db.mockImplementation(() => {
+  db.mockImplementation((table) => {
     const builder = {
       where: jest.fn(() => builder),
+      whereNull: jest.fn(() => builder),
       whereNotNull: jest.fn(() => builder),
       whereRaw: jest.fn((text, bindings) => { inserts.probes.push({ text, bindings }); return builder; }),
       whereIn: jest.fn(() => builder),
-      first: jest.fn(async () => existing),
+      orderBy: jest.fn(() => builder),
+      first: jest.fn(async () => (table === 'technician_employment_periods' ? null : existing)),
       insert: jest.fn((values) => {
-        // The technicians insert is a single row; the capabilities seed on
-        // the same trx is an array of five and is not what these tests count.
-        if (!Array.isArray(values)) inserts.push(values);
+        // The technicians insert is a single row; capabilities and employment periods
+        // seed on the same trx and are tracked separately.
+        if (table === 'technicians' && !Array.isArray(values)) inserts.push(values);
         return {
           // register seeds technician_capabilities on the same trx
           onConflict: jest.fn(() => ({ ignore: jest.fn(async () => undefined) })),

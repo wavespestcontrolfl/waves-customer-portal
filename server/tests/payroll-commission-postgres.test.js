@@ -1308,15 +1308,110 @@ postgres('payroll commission ledger', () => {
   });
 
   describe('technicians', () => {
-    it('pays a technician who has left, with no hours, until the 12 months end', async () => {
-      const tech = await readyTech('Sample Gone', { employment_status: 'inactive' });
+    it('pays pre-separation payments to an inactive technician with no hours, and cuts off payments collected after separation or during a rehire gap', async () => {
+      const tech = await readyTech('Sample Gone', {
+        employment_status: 'inactive',
+        hire_date: '2026-08-01',
+        employment_ended_on: '2026-09-17',
+      });
+      await trx('technician_employment_periods').insert({
+        technician_id: tech, started_on: '2026-08-01', ended_on: '2026-09-17',
+      });
       const cust = await customer();
       const est = await estimate(cust, tech);
+      // Collected while employed (2026-09-16 <= 2026-09-17): MUST still pay $50 even with zero hours in W1
       await payment(cust, await mintedInvoice(cust, est, { subtotal: '500.00' }), '2026-09-16', '500.00');
+      // Collected AFTER separation (2026-09-18 > 2026-09-17): MUST earn $0
+      await payment(cust, await mintedInvoice(cust, est, { subtotal: '400.00' }), '2026-09-18', '400.00');
       const created = await draft(W1);
       expect(created.status).toBe(201);
       expect(commissionOf(created.body.run, 'Sample Gone')).toBe(5000);
       expect((await finalize(created.body.run.id)).status).toBe(200);
+
+      // Rehire on 2026-09-22 opens a new period: gap payment on 2026-09-20 stays $0, post-rehire 2026-09-23 earns $30
+      await trx('technicians').where({ id: tech }).update({ employment_status: 'active', active: true, employment_ended_on: null });
+      await trx('technician_employment_periods').insert({
+        technician_id: tech, started_on: '2026-09-22', ended_on: null,
+      });
+      await payment(cust, await mintedInvoice(cust, est, { subtotal: '200.00' }), '2026-09-20', '200.00');
+      await payment(cust, await mintedInvoice(cust, est, { subtotal: '300.00' }), '2026-09-23', '300.00');
+      const run2 = await draft(W2);
+      expect(run2.status).toBe(201);
+      expect(commissionOf(run2.body.run, 'Sample Gone')).toBe(3000);
+    });
+
+    it('evaluates estimate_deposits per invoice allocation on each deposit received_at, keeps invoice application week for payment_on, and enforces exit cutoff past 12 months', async () => {
+      const tech = await readyTech('Sample DepositTech', {
+        employment_status: 'inactive',
+        hire_date: '2026-08-01',
+        employment_ended_on: '2026-09-15',
+      });
+      await trx('technician_employment_periods').insert({
+        technician_id: tech, started_on: '2026-08-01', ended_on: '2026-09-15',
+      });
+      const worker = await readyTech('Sample ActivePeer');
+      await approvedWeek(worker, W1);
+      await approvedWeek(worker, W2);
+      const cust = await customer();
+      const est = await estimate(cust, tech);
+      // Deposit 1 received BEFORE separation in W1 (2026-09-14 <= 2026-09-15); customer_id NULL tests new-customer legacy lookup
+      await trx('estimate_deposits').insert({
+        estimate_id: est, customer_id: null, amount: '100.00', credited_amount: '100.00', refunded_amount: '0.00',
+        stripe_payment_intent_id: `pi_dep_ok_${randomUUID().slice(0, 8)}`, status: 'credited',
+        received_at: '2026-09-14T15:00:00Z', created_at: '2026-09-14T15:00:00Z',
+      });
+      // Deposit 2 received AFTER separation (2026-09-18 > 2026-09-15)
+      const [dep2] = await trx('estimate_deposits').insert({
+        estimate_id: est, customer_id: cust, amount: '100.00', credited_amount: '100.00', refunded_amount: '0.00',
+        stripe_payment_intent_id: `pi_dep_post_${randomUUID().slice(0, 8)}`, status: 'credited',
+        received_at: '2026-09-18T15:00:00Z', created_at: '2026-09-18T15:00:00Z',
+      }).returning('id');
+      // Invoice 1 applied in W2 (different week than W1 receipt!) funded by pre-exit dep1 -> $10 in W2, $0 in W1
+      const inv1 = await mintedInvoice(cust, est, {
+        subtotal: '100.00', total: '0.00', created_at: '2026-09-22T15:00:00Z',
+        line_items: JSON.stringify([
+          { description: 'Service 1', amount: 100 },
+          { description: 'Deposit credit', category: 'deposit_credit', amount: -100, estimate_id: est },
+        ]),
+      });
+      // Invoice 2 funded by post-exit dep2 -> MUST earn $0 (never 50/50 pooled with inv1!)
+      const inv2 = await mintedInvoice(cust, est, {
+        subtotal: '100.00', total: '0.00', created_at: '2026-09-23T15:00:00Z',
+        line_items: JSON.stringify([
+          { description: 'Service 2', amount: 100 },
+          { description: 'Deposit credit', category: 'deposit_credit', amount: -100, estimate_id: est },
+        ]),
+      });
+      // Only inv2 has a recorded allocation; inv1 tests mixed pre-migration FIFO + NULL deposit customer_id fallback!
+      await trx('estimate_deposit_allocations').insert([
+        { deposit_id: idOf(dep2), estimate_id: est, invoice_id: inv2, allocated_cents: 10000 },
+      ]);
+
+      // W1 run omits Sample DepositTech check because inv1 applies the deposit in W2 (2026-09-22 > W1 weekEnd)
+      const run1 = await draft(W1);
+      expect(run1.status).toBe(201);
+      expect(byName(run1.body.run, 'Sample DepositTech')).toBeUndefined();
+      // W2 run pays full $10 for inv1 (payment_on = 2026-09-22) and $0 for post-exit inv2
+      const run2 = await draft(W2);
+      expect(run2.status).toBe(201);
+      expect(commissionOf(run2.body.run, 'Sample DepositTech')).toBe(1000);
+      const rows = await trx('commission_entries').where({ technician_id: tech });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].invoice_id).toBe(inv1);
+      expect(Number(rows[0].counted_cents)).toBe(10000);
+      expect(dateOnly(rows[0].payment_on)).toBe('2026-09-22');
+
+      // P0 #5: Retroactive separation correction AFTER 12-month window still zeroes post-exit deposit entry!
+      const [saleRow] = await trx('commission_sales').where({ technician_id: tech }).select('id');
+      await trx.raw('ALTER TABLE commission_sales DISABLE TRIGGER protect_commission_sales');
+      await trx('commission_sales').where({ id: saleRow.id }).update({ window_end: '2026-09-01' });
+      await trx.raw('ALTER TABLE commission_sales ENABLE TRIGGER protect_commission_sales');
+      await trx('technician_employment_periods').where({ technician_id: tech }).update({ ended_on: '2026-09-10' });
+      await trx('technicians').where({ id: tech }).update({ employment_ended_on: '2026-09-10' });
+      const resynced = await recompute(run2.body.run.id);
+      expect(resynced.status).toBe(200);
+      expect(byName(resynced.body.run, 'Sample DepositTech')).toBeUndefined();
+      expect(Number((await trx('commission_entries').where({ technician_id: tech }))[0].counted_cents)).toBe(0);
     });
 
     it('writes no sale for a 1099 technician, and never pays their sale as wages', async () => {
