@@ -18,6 +18,8 @@ const { shouldPromiseDayOnly } = require('./time-promise');
 const { renderSmsTemplate } = require('./sms-template-renderer');
 const { DAY_RESCHEDULED_KEY, DAY_SERIES_KEYS, renderDayRow } = require('./day-only-move-notice');
 const { buildRescheduleLink, smsLineFor, dayOnlyLineFor, RESCHEDULED_REPLY_LINE } = require('./reschedule-link');
+const { eligibility } = require('./reschedule-eligibility');
+const { tooSoonToSelfServeMove } = require('./reschedule-link-promises');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^(\d{1,2}):(\d{2})/;
@@ -77,19 +79,55 @@ async function lookupFirstName(conn, inputFirstName, customerId) {
   return String(cust?.first_name || '').trim() || 'there';
 }
 
+function startToMins(hhmm) {
+  const [h, m] = String(hhmm).split(':').map(Number);
+  return h * 60 + m;
+}
+
+function minsToHHMM(total) {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, total));
+  return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
+}
+
 async function resolvePreviewContext(conn, input) {
   const svc = (input.serviceId && conn)
-    ? await conn('scheduled_services').where({ id: input.serviceId }).first('customer_id', 'service_type', 'scheduled_date').catch(() => null)
+    ? await conn('scheduled_services')
+      .where({ id: input.serviceId })
+      .first('id', 'customer_id', 'service_type', 'scheduled_date', 'window_start', 'window_end', 'visit_id', 'status', 'source_action', 'customer_confirmed', 'office_move_approved_for')
+      .catch(() => null)
     : null;
   const customerId = input.customerId || svc?.customer_id || null;
   const serviceLabel = String(input.serviceType || svc?.service_type || '').trim();
   const rawOriginal = DATE_RE.test(String(input.originalDate || '')) ? String(input.originalDate).slice(0, 10) : null;
   const originalDate = rawOriginal || (svc?.scheduled_date ? dateOnlyStr(svc.scheduled_date) : null);
   const firstName = await lookupFirstName(conn, input.firstName, customerId);
-  return { firstName, serviceLabel: cleanServiceLabel(serviceLabel), customerId, originalDate, serviceId: input.serviceId || null };
+  return { firstName, serviceLabel: cleanServiceLabel(serviceLabel), customerId, originalDate, serviceId: input.serviceId || null, svc };
 }
 
-async function resolveMovePreviewUrl(serviceId, customerId) {
+async function resolveProjectedStopStart(conn, svc, requestedStart) {
+  if (!conn || !svc?.visit_id) return requestedStart;
+  const svcStart = normalizeStartHHMM(svc.window_start);
+  if (!svcStart) return requestedStart;
+  const members = await conn('scheduled_services')
+    .where({ visit_id: svc.visit_id })
+    .whereNotIn('status', ['cancelled', 'completed', 'skipped', 'no_show'])
+    .select('window_start')
+    .catch(() => []);
+  const starts = members.map((m) => normalizeStartHHMM(m.window_start)).filter(Boolean).sort();
+  if (starts.length < 2 || starts[0] >= svcStart) return requestedStart;
+  return minsToHHMM(startToMins(starts[0]) + (startToMins(requestedStart) - startToMins(svcStart)));
+}
+
+async function resolveMovePreviewUrl(svc, serviceId, customerId, dateStr, effectiveStart, now) {
+  const projected = {
+    ...(svc || { status: 'confirmed' }),
+    status: svc?.status || 'confirmed',
+    scheduled_date: dateStr,
+    window_start: effectiveStart,
+    window_end: null,
+  };
+  const verdict = eligibility(projected, now);
+  if (!verdict.ok || tooSoonToSelfServeMove(projected, verdict, now)) return null;
   if (!serviceId) return PREVIEW_LINK_PLACEHOLDER;
   try {
     const res = await buildRescheduleLink(serviceId, { customerId, previewOnly: true });
@@ -131,10 +169,10 @@ async function renderCreatePreview({ firstName, serviceLabel, apptTime, start, d
   };
 }
 
-async function renderSingleMovePreview({ firstName, serviceLabel, apptTime, start, dayOnly, serviceId, customerId }) {
+async function renderSingleMovePreview({ firstName, serviceLabel, apptTime, start, dayOnly, serviceId, customerId, svc, dateStr, now }) {
   const day = formatETDay(apptTime);
   const date = formatETDate(apptTime);
-  const url = await resolveMovePreviewUrl(serviceId, customerId);
+  const url = await resolveMovePreviewUrl(svc, serviceId, customerId, dateStr, start, now);
   if (dayOnly) {
     const dayBody = await renderDayRow(DAY_RESCHEDULED_KEY, {
       first_name: firstName,
@@ -210,7 +248,8 @@ async function buildSaveSmsPreview(conn, input = {}, now = new Date()) {
 
   const mode = input.timePromiseMode === 'agreed_time' ? 'agreed_time' : 'day_only';
   const ctx = await resolvePreviewContext(conn, input);
-  const apptTime = parseETDateTime(`${dateStr}T${start}:00`);
+  const effectiveStart = kind === 'create' ? start : await resolveProjectedStopStart(conn, ctx.svc, start);
+  const apptTime = parseETDateTime(`${dateStr}T${effectiveStart}:00`);
   if (!apptTime || Number.isNaN(apptTime.getTime())) return { enabled: true, error: 'Invalid date or time for preview.' };
 
   const reminder24hEnabled = await resolveReminder24hEnabled(conn, input, ctx.customerId);
@@ -221,15 +260,15 @@ async function buildSaveSmsPreview(conn, input = {}, now = new Date()) {
 
   let rendered;
   if (kind === 'series_move') {
-    rendered = await renderSeriesMovePreview({ firstName: ctx.firstName, dateStr, start, dayOnly });
+    rendered = await renderSeriesMovePreview({ firstName: ctx.firstName, dateStr, start: effectiveStart, dayOnly });
   } else if (kind === 'create') {
     rendered = await renderCreatePreview({
-      firstName: ctx.firstName, serviceLabel: ctx.serviceLabel, apptTime, start, dayOnly, customerId: ctx.customerId,
+      firstName: ctx.firstName, serviceLabel: ctx.serviceLabel, apptTime, start: effectiveStart, dayOnly, customerId: ctx.customerId,
     });
   } else {
     rendered = await renderSingleMovePreview({
-      firstName: ctx.firstName, serviceLabel: ctx.serviceLabel, apptTime, start, dayOnly,
-      serviceId: ctx.serviceId, customerId: ctx.customerId,
+      firstName: ctx.firstName, serviceLabel: ctx.serviceLabel, apptTime, start: effectiveStart, dayOnly,
+      serviceId: ctx.serviceId, customerId: ctx.customerId, svc: ctx.svc, dateStr, now,
     });
   }
 
@@ -262,13 +301,24 @@ function splitStrandedSeriesGroup(group, todayEt, plan) {
   if (siblings.length) plan.siblingsByWinnerId.set(String(winner.id), siblings);
 }
 
+function isIndependentRescheduleNotice(row) {
+  if (String(row.status || '').toLowerCase() === 'rescheduled') return true;
+  if (row.move_hold_until) return true;
+  if (row.rem_created_at && row.rem_updated_at) {
+    const delta = new Date(row.rem_updated_at).getTime() - new Date(row.rem_created_at).getTime();
+    if (Number.isFinite(delta) && delta > 5000) return true;
+  }
+  return false;
+}
+
 /**
  * Prevents recurring series confirmation bursts (e.g. 3 texts in 2 seconds
  * for upcoming visits of the same series during stranded-confirmation recovery).
- * Only deduplicates multiple stranded occurrences in the SAME recovery batch so
- * recurring children registered with sendConfirmation:false never suppress a
- * pending parent confirmation. Sibling suppression is deferred until the winner
- * actually delivers (sendConfirmationFn returns true).
+ * Only deduplicates multiple fresh initial-booking confirmations in the SAME
+ * recovery batch: recurring children with sendConfirmation:false never suppress
+ * a pending parent, and independently re-armed reschedule notices (move_hold_until,
+ * rescheduled status, or updated_at > created_at + 5s) are never suppressed.
+ * Sibling suppression is deferred until the winner actually delivers.
  */
 async function dedupeStrandedSeriesConfirmations(conn, strandedIds, now = new Date()) {
   const uniqueIds = [...new Set((strandedIds || []).filter(Boolean))];
@@ -278,15 +328,19 @@ async function dedupeStrandedSeriesConfirmations(conn, strandedIds, now = new Da
     return plan;
   }
 
-  const rows = await conn('scheduled_services')
-    .whereIn('id', uniqueIds)
-    .select('id', 'recurring_parent_id', 'is_recurring', 'scheduled_date');
+  const rows = await conn('scheduled_services as ss')
+    .leftJoin('appointment_reminders as ar', 'ar.scheduled_service_id', 'ss.id')
+    .whereIn('ss.id', uniqueIds)
+    .select(
+      'ss.id', 'ss.recurring_parent_id', 'ss.is_recurring', 'ss.scheduled_date', 'ss.status',
+      'ar.move_hold_until', 'ar.created_at as rem_created_at', 'ar.updated_at as rem_updated_at',
+    );
   const byId = new Map(rows.map((r) => [String(r.id), r]));
   const recurringGroups = new Map();
 
   for (const id of uniqueIds) {
     const row = byId.get(String(id));
-    if (!row || (!row.is_recurring && !row.recurring_parent_id)) {
+    if (!row || (!row.is_recurring && !row.recurring_parent_id) || isIndependentRescheduleNotice(row)) {
       plan.toSendIds.push(id);
       continue;
     }

@@ -61,14 +61,19 @@ const {
   recoverStrandedConfirmations,
 } = require('../services/save-sms-preview');
 
-function makeSeriesConn(scheduledRows, { stampedBatches = [] } = {}) {
+function makeSeriesConn(scheduledRows, { stampedBatches = [], visitMembers = [] } = {}) {
   return (table) => {
     const clean = String(table).split(/\s+/)[0];
     if (clean === 'scheduled_services') {
-      return {
+      const chain = {
+        leftJoin: () => chain,
         whereIn: () => ({ select: async () => scheduledRows }),
-        where: () => ({ first: async () => scheduledRows[0] || null }),
+        where: (cond) => ({
+          first: async () => scheduledRows[0] || null,
+          whereNotIn: () => ({ select: async () => (cond?.visit_id ? visitMembers : scheduledRows) }),
+        }),
       };
+      return chain;
     }
     if (clean === 'appointment_reminders') {
       return {
@@ -136,6 +141,26 @@ describe('save-sms-preview & GATE_SAVE_TIME_PROMISE_GUARD', () => {
     }, now);
     expect(singleReplyOnly.body).toContain('Need a different time? Reply here.');
 
+    // Move into self-serve cutoff (inside 2h before start) suppresses reschedule link even if buildRescheduleLink would return one
+    const insideCutoff = await buildSaveSmsPreview(null, {
+      kind: 'move', serviceId: 'svc-1', firstName: 'Alex', serviceType: 'Quarterly Pest Control Service',
+      date: '2026-12-18', originalDate: '2026-12-10', windowStart: '18:00',
+      timePromiseMode: 'agreed_time', reminder24hOn: true,
+    }, now);
+    expect(insideCutoff.body).toContain('Need a different time? Reply here.');
+
+    // Grouped visit member moving from 11:00 -> 13:00 while earliest member is 10:00 previews 12:00-2:00 PM landed stop window
+    const groupedConn = makeSeriesConn(
+      [{ id: 'svc-2', customer_id: 'c1', service_type: 'Mosquito', scheduled_date: '2026-12-10', window_start: '11:00', visit_id: 'v-1', status: 'confirmed' }],
+      { visitMembers: [{ window_start: '10:00' }, { window_start: '11:00' }] },
+    );
+    const grouped = await buildSaveSmsPreview(groupedConn, {
+      kind: 'move', serviceId: 'svc-2', firstName: 'Alex', serviceType: 'Mosquito',
+      date: '2026-12-20', originalDate: '2026-12-10', windowStart: '13:00',
+      timePromiseMode: 'agreed_time', reminder24hOn: true,
+    }, now);
+    expect(grouped.body).toContain('12');
+
     // Disabled templates must NOT invent fallback copy
     renderDayRow.mockResolvedValueOnce(null);
     renderSmsTemplate.mockResolvedValueOnce(null);
@@ -198,6 +223,15 @@ describe('save-sms-preview & GATE_SAVE_TIME_PROMISE_GUARD', () => {
     expect(realSend).toHaveBeenCalledTimes(2);
     expect(sentStamps).toHaveLength(1);
     expect(sentStamps[0].ids).toEqual(['svc-mar', 'svc-jun']);
+
+    // 3b. Independently re-armed reschedule notices (move_hold_until or updated_at > created_at + 5s) are NEVER suppressed
+    const reschedRows = [
+      { id: 'svc-r1', is_recurring: true, recurring_parent_id: null, scheduled_date: '2026-12-08', status: 'rescheduled', move_hold_until: null, rem_created_at: '2026-12-01T10:00:00Z', rem_updated_at: '2026-12-02T10:00:00Z' },
+      { id: 'svc-r2', is_recurring: true, recurring_parent_id: 'svc-r1', scheduled_date: '2027-03-09', status: 'confirmed', move_hold_until: '2026-12-01T21:00:00Z', rem_created_at: '2026-12-01T10:00:00Z', rem_updated_at: '2026-12-01T10:00:00Z' },
+    ];
+    const reschedPlan = await dedupeStrandedSeriesConfirmations(makeSeriesConn(reschedRows), ['svc-r1', 'svc-r2'], now);
+    expect(reschedPlan.toSendIds).toEqual(['svc-r1', 'svc-r2']);
+    expect(reschedPlan.toStampOnlyIds).toEqual([]);
 
     // 4. Gate OFF is a no-op
     delete process.env.GATE_SAVE_TIME_PROMISE_GUARD;
