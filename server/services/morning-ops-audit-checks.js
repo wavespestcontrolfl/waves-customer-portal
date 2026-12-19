@@ -6,6 +6,8 @@
  * instead of silently looking clean. Zero customer comms, zero writes, $0 API spend.
  */
 const { etDateString, addETDays, etParts } = require('../utils/datetime-et');
+const { toDateStr } = require('./auto-dispatch/dates');
+const { ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX } = require('./no-cost-visit-types');
 const { loadOwnerExceptionBrief } = require('./owner-exception-brief');
 const { findRecentSpendWriteBreaches } = require('./spend-write-guard');
 
@@ -23,6 +25,8 @@ const shortName = (first, last) => {
 const fmtUsd = (n) => `$${Math.round(Number(n || 0)).toLocaleString('en-US')}`;
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const addDaysStr = (nowDate, n) => etDateString(addETDays(nowDate, n));
+const ymd = (v) => toDateStr(v) || '';
+const isSoon = (dt, d2) => Boolean(dt && dt <= d2);
 
 async function runCheck(key, label, fn) {
   try {
@@ -78,18 +82,20 @@ async function checkUpcomingPrices(conn, nowDate, brief) {
       AND COALESCE(ss.prepaid_amount, 0) <= 0
       AND COALESCE(LOWER(c.billing_mode), '') NOT IN ('monthly', 'monthly_membership')
       AND COALESCE(ss.estimated_price, 0) <= 0
+      AND NOT (COALESCE(ss.service_type, '') ~* ?)
+      AND NOT EXISTS (SELECT 1 FROM visit_billing_dispositions vbd WHERE vbd.scheduled_service_id = ss.id)
       AND c.active = true AND c.deleted_at IS NULL AND c.churned_at IS NULL
     ORDER BY ss.scheduled_date ASC LIMIT 10
-  `, [today, d7]);
+  `, [today, d7, ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX]);
   for (const r of zeroRes?.rows || []) {
-    const urgent48h = String(r.scheduled_date).slice(0, 10) <= d2;
+    const dt = ymd(r.scheduled_date);
     items.push({
       key: `zero-visit:${r.id}`,
       bucket: 'office',
-      title: `$0 billable visit: ${shortName(r.first_name, r.last_name)} (${String(r.scheduled_date).slice(5, 10)})`,
+      title: `$0 billable visit: ${shortName(r.first_name, r.last_name)} (${dt.slice(5, 10)})`,
       detail: `${r.service_type || 'Visit'} has no price set`,
-      dollarImpact: 120,
-      urgent48h,
+      dollarImpact: 0,
+      urgent48h: isSoon(dt, d2),
       link: '/admin/dispatch',
     });
   }
@@ -104,13 +110,14 @@ async function checkUpcomingPrices(conn, nowDate, brief) {
     ORDER BY ss.scheduled_date ASC LIMIT 10
   `, [today, d30]);
   for (const r of clonedRes?.rows || []) {
+    const dt = ymd(r.scheduled_date);
     items.push({
       key: `cloned-setup:${r.id}`,
       bucket: 'adam',
-      title: `Cloned initial/setup visit: ${shortName(r.first_name, r.last_name)} (${String(r.scheduled_date).slice(5, 10)})`,
+      title: `Cloned initial/setup visit: ${shortName(r.first_name, r.last_name)} (${dt.slice(5, 10)})`,
       detail: `${r.service_type} (${fmtUsd(r.estimated_price)}) on recurring child`,
       dollarImpact: num(r.estimated_price),
-      urgent48h: String(r.scheduled_date).slice(0, 10) <= d2,
+      urgent48h: isSoon(dt, d2),
       link: '/admin/dispatch',
     });
   }
@@ -134,40 +141,44 @@ async function checkUpcomingIntervals(conn, nowDate) {
     ORDER BY ss.scheduled_date ASC LIMIT 10
   `, [today, d7]);
   for (const r of dupRes?.rows || []) {
+    const dt = ymd(r.scheduled_date);
     items.push({
-      key: `dup-visit:${r.customer_id}:${String(r.scheduled_date).slice(0, 10)}:${r.st}`,
+      key: `dup-visit:${r.customer_id}:${dt}:${r.st}`,
       bucket: 'office',
-      title: `Duplicate same-day visit: ${shortName(r.first_name, r.last_name)} (${String(r.scheduled_date).slice(5, 10)})`,
+      title: `Duplicate same-day visit: ${shortName(r.first_name, r.last_name)} (${dt.slice(5, 10)})`,
       detail: `${r.cnt} copies of ${r.st || 'service'} scheduled`,
-      dollarImpact: 120,
-      urgent48h: String(r.scheduled_date).slice(0, 10) <= d2,
+      dollarImpact: 0,
+      urgent48h: isSoon(dt, d2),
       link: '/admin/dispatch',
     });
   }
   const cutoff = new Date(nowDate.getTime() - 48 * 3600 * 1000);
   const estRes = await conn.raw(`
-    SELECT e.id, e.total_amount, c.first_name, c.last_name
+    SELECT e.id, COALESCE(e.onetime_total, e.annual_total, e.monthly_total, 0)::numeric AS est_total,
+           c.first_name, c.last_name
     FROM estimates e
     JOIN customers c ON c.id = e.customer_id
     WHERE e.status = 'accepted'
-      AND e.updated_at <= ?
-      AND e.updated_at >= NOW() - INTERVAL '30 days'
+      AND e.archived_at IS NULL
+      AND COALESCE(e.accepted_at, e.updated_at) <= ?
+      AND COALESCE(e.accepted_at, e.updated_at) >= NOW() - INTERVAL '30 days'
       AND c.active = true AND c.deleted_at IS NULL AND c.churned_at IS NULL
       AND NOT EXISTS (
         SELECT 1 FROM scheduled_services ss
         WHERE ss.customer_id = e.customer_id
-          AND ss.created_at >= e.updated_at - INTERVAL '2 days'
+          AND (e.property_id IS NULL OR ss.property_id IS NOT DISTINCT FROM e.property_id)
+          AND ss.created_at >= COALESCE(e.accepted_at, e.updated_at) - INTERVAL '2 days'
           AND COALESCE(ss.status, '') NOT IN ('cancelled', 'canceled')
       )
-    ORDER BY e.updated_at ASC LIMIT 10
+    ORDER BY COALESCE(e.accepted_at, e.updated_at) ASC LIMIT 10
   `, [cutoff]);
   for (const r of estRes?.rows || []) {
     items.push({
       key: `accepted-no-visit:${r.id}`,
       bucket: 'office',
       title: `Accepted quote missing Visit 1: ${shortName(r.first_name, r.last_name)}`,
-      detail: `${fmtUsd(r.total_amount)} accepted >48h ago with no visit booked`,
-      dollarImpact: num(r.total_amount),
+      detail: `${fmtUsd(r.est_total)} accepted >48h ago with no visit booked`,
+      dollarImpact: num(r.est_total),
       urgent48h: true,
       link: '/admin/estimates',
     });
@@ -190,13 +201,14 @@ async function checkChurnAndPins(conn, nowDate) {
     ORDER BY ss.scheduled_date ASC LIMIT 10
   `, [today]);
   for (const r of churnRes?.rows || []) {
+    const dt = ymd(r.scheduled_date);
     items.push({
       key: `churn-visit:${r.id}`,
       bucket: 'office',
-      title: `Churned account has visit: ${shortName(r.first_name, r.last_name)} (${String(r.scheduled_date).slice(5, 10)})`,
+      title: `Churned account has visit: ${shortName(r.first_name, r.last_name)} (${dt.slice(5, 10)})`,
       detail: 'Cancel or reactivate customer before dispatch',
-      dollarImpact: 100,
-      urgent48h: String(r.scheduled_date).slice(0, 10) <= d2,
+      dollarImpact: 0,
+      urgent48h: Boolean(dt && dt <= d2),
       link: '/admin/customers',
     });
   }
@@ -207,15 +219,16 @@ async function checkChurnAndPins(conn, nowDate) {
     LEFT JOIN customer_properties cp ON cp.id = ss.property_id
     WHERE ss.scheduled_date BETWEEN ? AND ?
       AND COALESCE(ss.status, 'pending') NOT IN ('cancelled', 'canceled', 'completed', 'skipped')
-      AND COALESCE(cp.latitude, c.latitude) IS NULL
+      AND (COALESCE(cp.latitude, c.latitude) IS NULL OR COALESCE(cp.longitude, c.longitude) IS NULL)
     ORDER BY ss.scheduled_date ASC LIMIT 10
   `, [today, d3]);
   for (const r of pinRes?.rows || []) {
+    const dt = ymd(r.scheduled_date);
     items.push({
       key: `unpinned-72h:${r.id}`,
       bucket: 'office',
-      title: `Unpinned visit in 72h: ${shortName(r.first_name, r.last_name)} (${String(r.scheduled_date).slice(5, 10)})`,
-      detail: 'Missing map pin for routing',
+      title: `Unpinned visit in 72h: ${shortName(r.first_name, r.last_name)} (${dt.slice(5, 10)})`,
+      detail: 'Missing map pin coordinates for routing',
       dollarImpact: 0,
       urgent48h: true,
       link: '/admin/dispatch',
@@ -233,7 +246,7 @@ async function checkYesterdayCloseout(conn, nowDate) {
     FROM scheduled_services ss
     JOIN customers c ON c.id = ss.customer_id
     WHERE ss.scheduled_date = ?
-      AND COALESCE(ss.status, 'pending') IN ('pending', 'confirmed', 'scheduled', 'en_route', 'in_progress')
+      AND COALESCE(ss.status, 'pending') IN ('pending', 'confirmed', 'en_route', 'on_site', 'rescheduled')
       AND ss.held_at IS NULL
     ORDER BY ss.id ASC LIMIT 15
   `, [yesterday]);
@@ -252,23 +265,18 @@ async function checkYesterdayCloseout(conn, nowDate) {
   }
   const uninvRes = await conn.raw(`
     SELECT COUNT(*)::int AS cnt, COALESCE(SUM(ss.estimated_price), 0)::numeric AS total
-    FROM scheduled_services ss
-    JOIN customers c ON c.id = ss.customer_id
-    WHERE ss.status = 'completed'
-      AND ss.scheduled_date >= ?::date - INTERVAL '60 days'
-      AND COALESCE(ss.estimated_price, 0) > 0
-      AND COALESCE(ss.is_callback, false) = false
-      AND COALESCE(ss.followup_included, false) = false
-      AND ss.prepaid_at IS NULL AND ss.annual_prepay_term_id IS NULL
+    FROM scheduled_services ss JOIN customers c ON c.id = ss.customer_id
+    WHERE ss.status = 'completed' AND ss.scheduled_date >= ?::date - INTERVAL '60 days'
+      AND COALESCE(ss.estimated_price, 0) > 0 AND COALESCE(ss.is_callback, false) = false
+      AND COALESCE(ss.followup_included, false) = false AND ss.prepaid_at IS NULL
+      AND ss.annual_prepay_term_id IS NULL AND COALESCE(ss.prepaid_amount, 0) <= 0
       AND COALESCE(LOWER(c.billing_mode), '') NOT IN ('monthly', 'monthly_membership')
-      AND NOT EXISTS (
-        SELECT 1 FROM invoices i
-        LEFT JOIN service_records sr ON sr.id = i.service_record_id
+      AND NOT (COALESCE(ss.service_type, '') ~* ?)
+      AND NOT EXISTS (SELECT 1 FROM visit_billing_dispositions vbd WHERE vbd.scheduled_service_id = ss.id)
+      AND NOT EXISTS (SELECT 1 FROM invoices i LEFT JOIN service_records sr ON sr.id = i.service_record_id
         WHERE (i.scheduled_service_id = ss.id OR sr.scheduled_service_id = ss.id)
-          AND i.archived_at IS NULL
-          AND COALESCE(i.status, '') NOT IN ('void', 'cancelled', 'canceled')
-      )
-  `, [today]);
+          AND i.archived_at IS NULL AND COALESCE(i.status, '') NOT IN ('void', 'cancelled', 'canceled'))
+  `, [today, ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX]);
   const uninv = uninvRes?.rows?.[0];
   if (num(uninv?.cnt) > 0) {
     items.push({
@@ -282,20 +290,22 @@ async function checkYesterdayCloseout(conn, nowDate) {
     });
   }
   const overdueRes = await conn.raw(`
-    SELECT COUNT(*)::int AS cnt, COALESCE(SUM(COALESCE(balance_due, total_amount)), 0)::numeric AS total
+    SELECT COUNT(*)::int AS cnt,
+           COALESCE(SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)), 0)::numeric AS open_total
     FROM invoices
     WHERE archived_at IS NULL
-      AND status IN ('sent', 'overdue', 'partial')
+      AND status IN ('sent', 'viewed', 'overdue')
+      AND GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0) > 0
       AND due_date < ?::date - INTERVAL '7 days'
   `, [today]);
   const ov = overdueRes?.rows?.[0];
   if (num(ov?.cnt) > 0) {
     items.push({
-      key: `overdue-invoices:${ov.cnt}:${Math.round(num(ov.total))}`,
+      key: `overdue-invoices:${ov.cnt}:${Math.round(num(ov.open_total))}`,
       bucket: 'office',
-      title: `${ov.cnt} invoice${num(ov.cnt) === 1 ? '' : 's'} >7d past due (${fmtUsd(ov.total)})`,
+      title: `${ov.cnt} invoice${num(ov.cnt) === 1 ? '' : 's'} >7d past due (${fmtUsd(ov.open_total)})`,
       detail: 'Open Invoices to follow up on collections',
-      dollarImpact: num(ov.total),
+      dollarImpact: num(ov.open_total),
       urgent48h: false,
       link: '/admin/invoices',
     });
@@ -307,9 +317,11 @@ async function checkPaymentsAndQuotes(conn, nowDate) {
   const cutoff24h = new Date(nowDate.getTime() - 24 * 3600 * 1000);
   const items = [];
   const draftRes = await conn.raw(`
-    SELECT COUNT(*)::int AS cnt, COALESCE(SUM(total_amount), 0)::numeric AS total
+    SELECT COUNT(*)::int AS cnt,
+           COALESCE(SUM(COALESCE(onetime_total, annual_total, monthly_total, 0)), 0)::numeric AS total
     FROM estimates
     WHERE status = 'draft'
+      AND archived_at IS NULL
       AND created_at <= ?
       AND created_at >= NOW() - INTERVAL '30 days'
   `, [cutoff24h]);
@@ -327,8 +339,9 @@ async function checkPaymentsAndQuotes(conn, nowDate) {
   }
   const zelleRes = await conn.raw(`
     SELECT COUNT(*)::int AS cnt
-    FROM admin_notifications
-    WHERE read_at IS NULL
+    FROM notifications
+    WHERE recipient_type = 'admin'
+      AND done_at IS NULL
       AND (LOWER(COALESCE(category, '')) LIKE '%zelle%' OR LOWER(COALESCE(metadata->>'dedupeKey', '')) LIKE '%zelle%')
   `);
   const zc = num(zelleRes?.rows?.[0]?.cnt);
@@ -355,7 +368,7 @@ function mapBriefHoldsAndPromises(brief) {
       bucket: isCommercial ? 'adam' : 'office',
       title: `${isCommercial ? 'Commercial quote' : 'Urgent call'}: ${shortName(c.first_name, c.last_name)}`,
       detail: 'Open Communications for call triage details',
-      dollarImpact: isCommercial ? 500 : 0,
+      dollarImpact: 0,
       urgent48h: true,
       link: '/admin/communications',
     });
@@ -378,8 +391,9 @@ async function checkHoldsPromisesComms(conn, nowDate, brief) {
   const items = mapBriefHoldsAndPromises(brief);
   const holdRes = await conn.raw(`
     SELECT id, category, created_at
-    FROM admin_notifications
-    WHERE read_at IS NULL
+    FROM notifications
+    WHERE recipient_type = 'admin'
+      AND done_at IS NULL
       AND (
         category IN ('complaint', 'safety', 'cancellation', 'refund', 'dispute', 'termite', 'wdo')
         OR LOWER(COALESCE(metadata->>'dedupeKey', '')) ~ '(complaint|safety|cancel|refund|dispute|termite|wdo|unpinned)'
@@ -413,12 +427,14 @@ async function checkRouteFillSetting(conn) {
   const rfRow = await conn('system_settings').where({ key: 'ads.route_fill.last' }).first('value');
   if (!rfRow?.value) return null;
   const rf = typeof rfRow.value === 'string' ? JSON.parse(rfRow.value) : rfRow.value;
-  if (!rf?.error && (!Array.isArray(rf?.problems) || rf.problems.length === 0)) return null;
+  const campaigns = Array.isArray(rf?.campaigns) ? rf.campaigns : [];
+  const badCampaigns = campaigns.filter((c) => c?.error || c?.push_error || c?.cpa_guard?.tripped || c?.monthly_cap_guard?.tripped);
+  if (!rf?.error && badCampaigns.length === 0) return null;
   return {
-    key: `ads-route-fill:${rf.error || rf.problems.length}`,
+    key: `ads-route-fill:${rf.error || badCampaigns.length}`,
     bucket: 'adam',
-    title: 'Ad Filler reported an error or problem',
-    detail: rf.error ? String(rf.error).slice(0, 80) : `${rf.problems.length} problem(s) in latest run`,
+    title: 'Ad Filler reported an error or spend guard trip',
+    detail: rf.error ? String(rf.error).slice(0, 80) : `${badCampaigns.length} campaign(s) tripped guard or failed push`,
     dollarImpact: 0,
     urgent48h: false,
     link: '/admin/ads',
@@ -434,11 +450,11 @@ async function checkAdsAndLeads(conn, nowDate) {
     .whereIn('status', ['failed', 'partial_success'])
     .where('validate_only', false)
     .where('created_at', '>=', since48h)
-    .count({ cnt: 'id' }).first().catch(() => ({ cnt: 0 }));
+    .count({ cnt: 'id' }).first();
   const mFail = await conn('meta_conversion_uploads')
     .where({ status: 'failed', test_mode: false })
     .where('created_at', '>=', since48h)
-    .count({ cnt: 'id' }).first().catch(() => ({ cnt: 0 }));
+    .count({ cnt: 'id' }).first();
   const convFails = num(gFail?.cnt) + num(mFail?.cnt);
   if (convFails > 0) {
     items.push({
@@ -471,7 +487,7 @@ async function checkAdsAndLeads(conn, nowDate) {
 
 async function checkSpendAndCrons(conn, nowDate) {
   const items = [];
-  const breaches = await findRecentSpendWriteBreaches(conn, { now: nowDate }).catch(() => ({ count: 0 }));
+  const breaches = await findRecentSpendWriteBreaches(conn, { now: nowDate });
   if (num(breaches?.count) > 0) {
     items.push({
       key: `spend-guard:${etDateString(nowDate)}:${breaches.count}`,
@@ -509,8 +525,9 @@ async function checkUnreadCriticalBells(conn, nowDate) {
   const cutoff3d = new Date(nowDate.getTime() - 72 * 3600 * 1000);
   const res = await conn.raw(`
     SELECT COUNT(*)::int AS cnt
-    FROM admin_notifications
-    WHERE read_at IS NULL
+    FROM notifications
+    WHERE recipient_type = 'admin'
+      AND done_at IS NULL
       AND created_at <= ?
       AND (
         category IN ('missed_call', 'payment', 'regulatory_email_alert')
@@ -523,7 +540,7 @@ async function checkUnreadCriticalBells(conn, nowDate) {
   const items = cnt > 0 ? [{
     key: `unread-critical-bells:${cnt}`,
     bucket: 'adam',
-    title: `${cnt} critical bell alert${cnt === 1 ? '' : 's'} unread >3 days`,
+    title: `${cnt} critical bell alert${cnt === 1 ? '' : 's'} open >3 days`,
     detail: 'Regulatory, security, payment, missed call, or accepted plan review',
     dollarImpact: 0,
     urgent48h: true,
@@ -543,16 +560,17 @@ async function checkMattLaunchWatch(conn, nowDate) {
       SELECT COUNT(*)::int AS cnt
       FROM scheduled_services ss
       JOIN technicians t ON t.id = ss.technician_id
-      WHERE ss.scheduled_date BETWEEN ? AND ?
+      WHERE ss.scheduled_date >= ?
+        AND ss.scheduled_date < ?
         AND COALESCE(ss.status, 'pending') NOT IN ('cancelled', 'canceled', 'completed', 'skipped')
-        AND LOWER(COALESCE(t.name, '')) NOT LIKE '%adam%'
+        AND LOWER(COALESCE(t.name, '')) LIKE '%matt%'
     `, [today, MATT_WATCH_SOLO_UNTIL]);
     const solo = num(soloRes?.rows?.[0]?.cnt);
     if (solo > 0) {
       items.push({
         key: `matt-early-solo:${solo}`,
         bucket: 'adam',
-        title: `${solo} solo stop${solo === 1 ? '' : 's'} assigned to Tech #2 before Jan 18`,
+        title: `${solo} solo stop${solo === 1 ? '' : 's'} assigned to Matt before Jan 18`,
         detail: 'Ride-along period runs through Jan 17',
         dollarImpact: 0,
         urgent48h: true,
@@ -582,7 +600,7 @@ async function loadChemAndStockLines(conn, today) {
   const lines = [];
   const negRes = await conn.raw(`
     SELECT COUNT(*)::int AS cnt FROM products_catalog WHERE active = true AND COALESCE(inventory_on_hand, 0) < 0
-  `).catch(() => ({ rows: [{ cnt: 0 }] }));
+  `);
   const negCnt = num(negRes?.rows?.[0]?.cnt);
   if (negCnt > 0) lines.push(`Negative stock: ${negCnt} active product(s) below 0.`);
   const chemRes = await conn.raw(`
@@ -591,7 +609,7 @@ async function loadChemAndStockLines(conn, today) {
     FROM service_records sr
     LEFT JOIN service_products sp ON sp.service_record_id = sr.id
     WHERE sr.service_date >= ?::date - INTERVAL '7 days' AND sr.status = 'completed'
-  `, [today]).catch(() => ({ rows: [{ total: 0, logged: 0 }] }));
+  `, [today]);
   const cTotal = num(chemRes?.rows?.[0]?.total);
   const cLogged = num(chemRes?.rows?.[0]?.logged);
   if (cTotal > 0) {
@@ -605,15 +623,13 @@ async function checkFridaySupplies(conn, nowDate) {
   const items = [];
   const shadowRows = await conn('auto_inventory_shadow_runs')
     .where({ run_date: today })
-    .select('product_id', 'recommended_order', 'recommended_qty', 'reasons')
-    .catch(() => []);
-  const ordered = shadowRows.filter((r) => r.recommended_order);
+    .select('product_id', 'recommended_containers', 'clamp_tripped', 'reasons');
+  const ordered = shadowRows.filter((r) => num(r.recommended_containers) > 0 && !r.clamp_tripped);
   const skipped = shadowRows.filter((r) => Array.isArray(r.reasons) && r.reasons.some((x) => String(x).startsWith('skip:')));
   const lines = [`Friday sweep (${today}): ${shadowRows.length} SKU checks, ${ordered.length} order rec(s), ${skipped.length} skipped.`];
   const siteoneJob = await conn('job_health')
     .where({ job_name: 'siteone-mac-order' })
-    .first('last_success_at', 'last_status')
-    .catch(() => null);
+    .first('last_success_at', 'last_status');
   const siteoneToday = siteoneJob?.last_success_at && etDateString(new Date(siteoneJob.last_success_at)) === today;
   lines.push(siteoneToday ? `SiteOne run: OK (${siteoneJob.last_status || 'success'}).` : 'SiteOne run: no result.');
   if (!siteoneToday && ordered.length > 0) {
@@ -632,22 +648,19 @@ async function checkFridaySupplies(conn, nowDate) {
 }
 
 async function checkFridayBellAdsHygiene(conn) {
-  const lines = [];
   const noisyRes = await conn.raw(`
     SELECT category, COUNT(*)::int AS cnt
-    FROM admin_notifications
-    WHERE read_at IS NOT NULL
-      AND metadata->>'readReason' = 'quiet-72h'
-      AND read_at >= NOW() - INTERVAL '7 days'
+    FROM notifications
+    WHERE recipient_type = 'admin'
+      AND done_by = 'quiet-72h'
+      AND done_at >= NOW() - INTERVAL '7 days'
     GROUP BY category ORDER BY cnt DESC LIMIT 3
-  `).catch(() => ({ rows: [] }));
+  `);
   const noisy = noisyRes?.rows || [];
-  lines.push(
-    noisy.length > 0
-      ? `Top quiet-72h expired bells (7d): ${noisy.map((r) => `${r.category} (${r.cnt})`).join(', ')}.`
-      : 'Top quiet-72h expired bells (7d): none.',
-  );
-  return { items: [], meta: { lines } };
+  const line = noisy.length > 0
+    ? `Top quiet-72h expired bells (7d): ${noisy.map((r) => `${r.category} (${r.cnt})`).join(', ')}.`
+    : 'Top quiet-72h expired bells (7d): none.';
+  return { items: [], meta: { lines: [line] } };
 }
 
 async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {

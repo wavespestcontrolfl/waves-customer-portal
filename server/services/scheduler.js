@@ -11323,9 +11323,10 @@ function initScheduledJobs() {
 
   // DAILY 5:30 AM ET (6:00 AM ET catch-up) — Morning Ops & Money Audit email
   // to contact@wavespestcontrol.com ($0 spend, idempotent per ET day; owner 2026-12-19).
-  const runMorningOpsAuditTick = () => runExclusive('morning-ops-audit-email', () => (
-    require('./morning-ops-audit-email').runMorningOpsAuditEmail({ nowDate: new Date() })
-  )).catch((err) => logger.error(`[morning-ops-audit] cron failed: ${err.message}`));
+  const runMorningOpsAuditTick = () => runExclusive('morning-ops-audit-email', async () => {
+    const res = await require('./morning-ops-audit-email').runMorningOpsAuditEmail({ nowDate: new Date() });
+    if (res && res.error === true) throw new Error('morning-ops audit email delivery failed');
+  }).catch((err) => logger.error(`[morning-ops-audit] cron failed: ${err.message}`));
   cron.schedule('30 5 * * *', runMorningOpsAuditTick, { timezone: 'America/New_York' });
   cron.schedule('0 6 * * *', runMorningOpsAuditTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('morning-ops-audit-email', runMorningOpsAuditTick);

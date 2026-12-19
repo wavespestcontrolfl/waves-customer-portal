@@ -36,24 +36,15 @@ const esc = (s) => String(s == null ? '' : s)
 const fmtDollars = (n) => `$${Math.round(Number(n || 0)).toLocaleString('en-US')}`;
 
 async function alreadySentToday(conn, todayEt) {
-  try {
-    const row = await conn('ops_email_send_state').where({ email_key: SEND_MARKER_KEY }).first('last_sent_at');
-    return Boolean(row?.last_sent_at && etDateString(new Date(row.last_sent_at)) === todayEt);
-  } catch (err) {
-    logger.warn(`[morning-ops-audit] marker read failed (${err.code || err.name || 'error'})`);
-    return false;
-  }
+  const row = await conn('ops_email_send_state').where({ email_key: SEND_MARKER_KEY }).first('last_sent_at');
+  return Boolean(row?.last_sent_at && etDateString(new Date(row.last_sent_at)) === todayEt);
 }
 
 async function stampSentToday(conn, nowDate) {
-  try {
-    await conn('ops_email_send_state')
-      .insert({ email_key: SEND_MARKER_KEY, last_sent_at: nowDate, updated_at: nowDate })
-      .onConflict('email_key')
-      .merge({ last_sent_at: nowDate, updated_at: nowDate });
-  } catch (err) {
-    logger.warn(`[morning-ops-audit] marker write failed (${err.code || err.name || 'error'})`);
-  }
+  await conn('ops_email_send_state')
+    .insert({ email_key: SEND_MARKER_KEY, last_sent_at: nowDate, updated_at: nowDate })
+    .onConflict('email_key')
+    .merge({ last_sent_at: nowDate, updated_at: nowDate });
 }
 
 async function loadAutoDispatchCrossCheck(conn, todayEt) {
