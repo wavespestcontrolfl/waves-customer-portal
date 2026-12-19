@@ -54,7 +54,12 @@ const { invoiceAmountDue, isInvoiceCollectibleStatus } = require('../services/in
 const { openInvoiceFacts } = require('../services/visit-context/balance');
 const { previewText } = require('../utils/visit-notes');
 const { compilePropertyAlerts } = require('../services/nextstop-alerts');
-const { loadLastServices } = require('../utils/last-line-service');
+const {
+  loadWalletMethodsForGap,
+  startDayViewBatches,
+  resolveBatchStopAutopay,
+  resolveBatchStopOpenInvoices,
+} = require('../services/scheduling/day-view-batches');
 const { FORMER_CUSTOMER_STAGES } = require('../services/customer-stages');
 const { seriesCustomerSkipReason, SERIES_CUSTOMER_COLUMNS } = require('../services/series-customer-eligibility');
 const MODELS = require('../config/models');
@@ -122,7 +127,7 @@ function fastCompleteReportOffered(completionProfile) {
 const trackTransitions = require('../services/track-transitions');
 const {
   normalizeServiceType, detectServiceCategory, serviceIcon, serviceColor,
-  isNewCustomer, safeDate,
+  safeDate,
 } = require('../utils/service-normalizer');
 const {
   etDateString, etParts, addETDays, addETMonthsByWeekday,
@@ -6715,10 +6720,13 @@ function unbilledVisitAlert({ hasChargeableMethod, prediction, willMint = null }
 // showing the original ambiguous "nothing bills" text with no warning and no
 // card-link action (Codex P1). One helper, so a third feed cannot drift.
 //
+// Payment-capture + unbilled-visit alerts for a schedule row.
 // Fails toward NOT flagging, like the reads it wraps: an unreadable wallet
 // yields noPaymentMethod null (never a false "no card on file"), and any
 // lookup error leaves the payload exactly as it was.
-async function enrichBillingLaneWithWalletGap({ billingLane, svc, alerts, completionContext = null, checkoutInvoice = null }) {
+async function enrichBillingLaneWithWalletGap({
+  billingLane, svc, alerts, completionContext = null, checkoutInvoice = null, preloadedPaymentMethodsPromise,
+}) {
   const customerId = svc?.customer_id;
   const achStatus = svc?.ach_status;
   // Auto Pay never collects a visit from a won Bill-by-invoice proposal
@@ -6784,10 +6792,7 @@ async function enrichBillingLaneWithWalletGap({ billingLane, svc, alerts, comple
   if (!needsWallet) return billingLane;
   let hasChargeableMethod = true;
   try {
-    const methods = await db('payment_methods')
-      .where({ customer_id: customerId, processor: 'stripe' })
-      .whereNotNull('stripe_payment_method_id')
-      .select('method_type', 'ach_status', 'exp_month', 'exp_year');
+    const methods = await loadWalletMethodsForGap(db, customerId, preloadedPaymentMethodsPromise);
     hasChargeableMethod = methods.some((m) => {
       if (isBankMethodType(m.method_type)) {
         if (achStatus && achStatus !== 'active') return false;
@@ -7421,6 +7426,26 @@ async function loadUnfinishedPriorVisits(req, date) {
   return rows.map(formatUnfinishedPriorVisitRow);
 }
 
+async function loadBatchCheckoutInvoices(serviceIds) {
+  const ids = [...new Set((serviceIds || []).filter(Boolean))];
+  const map = new Map();
+  if (!ids.length) return map;
+  const rows = await db('invoices')
+    .whereIn('scheduled_service_id', ids)
+    .whereNotIn('status', DEAD_ATTACHED_INVOICE_STATUSES)
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .select('id', 'scheduled_service_id', 'status', 'total', 'subtotal', 'discount_amount', 'token', 'invoice_number', 'line_items', 'credit_applied', 'amount_paid', 'payer_id', 'title', 'notes');
+  for (const row of rows || []) {
+    const key = String(row.scheduled_service_id);
+    if (!map.has(key)) {
+      const { scheduled_service_id: _svcId, ...invoice } = row;
+      map.set(key, invoice);
+    }
+  }
+  return map;
+}
+
 router.get('/', async (req, res, next) => {
   try {
     const date = req.query.date || etDateString();
@@ -7661,6 +7686,11 @@ router.get('/', async (req, res, next) => {
     const techRecheckCandidates = [];
     await require('../services/property-sizing-sync').attachPropertySizing(db, services);
     const PropertyPrefsStore = require('../services/property-preferences-store');
+    const {
+      lastServicesBatchPromise, completedVisitsBatchPromise, checkoutInvoicesBatchPromise,
+      prepaidAppliedBatchPromise, paymentMethodsBatchPromise, openInvoiceCandidatesPromise,
+    } = startDayViewBatches(db, services, loadBatchCheckoutInvoices);
+
     const enriched = await Promise.all(services.map(async (s) => {
       let prefs = null;
       let effectivePrefs = null;
@@ -7677,9 +7707,14 @@ router.get('/', async (req, res, next) => {
       // Paged same-line search — a fixed window silently lost history for
       // high-cadence customers (two weekly lines ≈ 104 rows between annual
       // termite visits).
-      const { lastService, lastLineService } = await loadLastServices(db, s.customer_id, s.service_type);
+      const lastServicesBatch = await lastServicesBatchPromise;
+      const { lastService, lastLineService } = await lastServicesBatch.resolve(s.customer_id, s.service_type);
 
-      const genuinelyNew = await isNewCustomer(db, s.customer_id);
+      const genuinelyNew = !s.customer_id
+        ? true
+        : lastServicesBatch.customersWithCompletedRecord.has(String(s.customer_id))
+          ? false
+          : !(await completedVisitsBatchPromise).has(String(s.customer_id));
 
       const normalizedType = normalizeServiceType(s.service_type);
       const category = detectServiceCategory(normalizedType);
@@ -7690,11 +7725,7 @@ router.get('/', async (req, res, next) => {
       const cleanedNotes = (s.notes || '').trim();
       let checkoutInvoice = null;
       try {
-        checkoutInvoice = await db('invoices')
-          .where({ scheduled_service_id: s.id })
-          .whereNotIn('status', DEAD_ATTACHED_INVOICE_STATUSES)
-          .orderBy('created_at', 'desc')
-          .first('id', 'status', 'total', 'subtotal', 'discount_amount', 'token', 'invoice_number', 'line_items', 'credit_applied', 'amount_paid', 'payer_id', 'title', 'notes');
+        checkoutInvoice = (await checkoutInvoicesBatchPromise).get(String(s.id)) || null;
       } catch { /* scheduled_service_id may be absent before migration */ }
       // Whether the visit's recorded prepayment has ALREADY been consumed by
       // this invoice (Charge-now's applyPrepaidCredit reduces invoices.total
@@ -7705,12 +7736,9 @@ router.get('/', async (req, res, next) => {
       let checkoutInvoicePrepaidApplied = false;
       if (checkoutInvoice && s.prepaid_amount != null && Number(s.prepaid_amount) > 0) {
         try {
-          checkoutInvoicePrepaidApplied = !!(await db('payments')
-            .where({ customer_id: s.customer_id, status: 'paid' })
-            .whereRaw("metadata::jsonb ->> 'source' = ?", ['scheduled_service_prepaid'])
-            .whereRaw("metadata::jsonb ->> 'invoice_id' = ?", [checkoutInvoice.id])
-            .whereRaw("metadata::jsonb ->> 'scheduled_service_id' = ?", [s.id])
-            .first('id'));
+          checkoutInvoicePrepaidApplied = Boolean(
+            s.customer_id && (await prepaidAppliedBatchPromise).has(`${s.customer_id}:${checkoutInvoice.id}:${s.id}`),
+          );
         } catch { /* fail toward not-applied — preview still nets the prepaid */ }
       }
 
@@ -7760,13 +7788,7 @@ router.get('/', async (req, res, next) => {
       });
 
       const zone = s.zone || getZone(s.city, s.zip);
-      const autopayActive = await customerOnAutopay({
-        id: s.customer_id,
-        autopay_enabled: s.autopay_enabled,
-        autopay_paused_until: s.autopay_paused_until,
-        autopay_payment_method_id: s.autopay_payment_method_id,
-        ach_status: s.ach_status,
-      });
+      const autopayActive = await resolveBatchStopAutopay(s, paymentMethodsBatchPromise);
       const lane = resolveBillingLane({
         billing_mode: s.billing_mode, waveguard_tier: s.waveguard_tier, monthly_rate: s.monthly_rate,
       });
@@ -7789,10 +7811,7 @@ router.get('/', async (req, res, next) => {
       // whether this month's dues actually collected. Non-blocking — a
       // failed read renders the card without these lines rather than
       // failing the whole schedule payload.
-      let openInvoices = { balance: 0, count: 0, overdue: false };
-      try {
-        openInvoices = await openInvoiceFacts(s.customer_id);
-      } catch { /* non-blocking */ }
+      const openInvoices = await resolveBatchStopOpenInvoices(s.customer_id, openInvoiceCandidatesPromise);
       let duesPaidThisMonth = null;
       // Visit-month dues for the coverage prediction — keyed on the VISIT's
       // date like completion is (a week spanning month-end must not read
@@ -7873,7 +7892,10 @@ router.get('/', async (req, res, next) => {
       // just any payment_methods row. Fail toward NOT flagging, like the
       // reads above: a wrong badge on a covered customer teaches the tech
       // to ignore it.
-      await enrichBillingLaneWithWalletGap({ billingLane, svc: s, alerts, completionContext: projectCompletionContext, checkoutInvoice });
+      await enrichBillingLaneWithWalletGap({
+        billingLane, svc: s, alerts, completionContext: projectCompletionContext, checkoutInvoice,
+        preloadedPaymentMethodsPromise: paymentMethodsBatchPromise,
+      });
 
       // Add-on verdicts are kept SEPARATE and handed to traceFeedFields
       // (codex P1 r7): collapsing first with combineRowVerdicts reintroduces
@@ -25833,7 +25855,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
       if (!PrevisitBrief.visitFactsGateEnabled()) return payload;
       try {
         const facts = await PrevisitBrief.deterministicVisitFacts(svc, undefined, { pastVisits: true, customerAsked: true });
-        const addonPrompt = await require('../services/tech-addon-prompt').techAddonPromptFacts(svc, db).catch(() => null);
+        const addonPrompt = await require('../services/tech-addon-prompt').techAddonPromptFacts(svc, db, { techRole: req.techRole }).catch(() => null);
         if (addonPrompt) facts.addon_prompt = addonPrompt;
         if (facts.customer_asked || facts.addon_prompt) customerAskedBound = true;
         // Re-verify the assignment AFTER the facts queries (Codex P1 on

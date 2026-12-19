@@ -48,6 +48,12 @@ const googleSignin = require('../services/staff-google-signin');
 const analyticsMath = require('../services/time-tracking-analytics');
 const { validDateOnly } = require('../utils/date-only');
 const { recordAuditEvent } = require('../services/audit-log');
+const { lockPayrollMutations } = require('../services/payroll-lock');
+const {
+  EmploymentPeriodError,
+  parseEmploymentEndedOnInput,
+  syncEmploymentPeriods,
+} = require('../services/technician-employment-periods');
 const {
   ALLOWED_DOC_CATEGORIES,
   validateStaffPhotoUpload,
@@ -125,7 +131,7 @@ const TECH_ROSTER_RESPONSE_FIELDS = [
 
 const ADMIN_TECH_RESPONSE_FIELDS = [
   ...TECH_ROSTER_RESPONSE_FIELDS,
-  'pay_rate', 'hire_date', 'job_title', 'employment_type',
+  'pay_rate', 'hire_date', 'employment_ended_on', 'job_title', 'employment_type',
   'address', 'dob', 'emergency_contact_name',
   'emergency_contact_phone', 'ssn_last4',
   'fl_applicator_license', 'license_expiry', 'license_categories',
@@ -1051,11 +1057,56 @@ function ssnLast4Error(body) {
   return digits.length === 4 ? null : 'SSN last 4 must be 4 digits';
 }
 
+function employmentEndedOnError(body) {
+  return parseEmploymentEndedOnInput(body.employmentEndedOn).error || null;
+}
+
+async function lockStaffAndPayroll(trx) {
+  // Canonical lock order matching job-offers.js: payroll mutations BEFORE staff identity.
+  await lockPayrollMutations(trx);
+  await lockTechnicianMutations(trx);
+}
+
+function handleTechWriteError(err, res, next) {
+  if (err instanceof EmploymentPeriodError) return res.status(400).json({ error: err.message });
+  const dup = uniqueViolationBody(err);
+  if (dup) return res.status(409).json(dup);
+  return next(err);
+}
+
+async function syncHiredTechPeriod(trx, target, hireDate) {
+  await syncEmploymentPeriods(trx, {
+    technicianId: target.id, previousStatus: 'prospective', nextStatus: 'active',
+    hireDate, createdAt: target.created_at || null, currentEmploymentEndedOn: target.employment_ended_on ?? null,
+  });
+}
+
+async function syncUpdatedTechPeriods(trx, target, updates, body) {
+  const prevStatus = target.employment_status || (target.active ? 'active' : 'inactive');
+  const nextStatus = updates.employment_status || prevStatus;
+  const parsedEndedOn = parseEmploymentEndedOnInput(body.employmentEndedOn);
+  const hireChanged = updates.hire_date !== undefined
+    && dateOnlyString(updates.hire_date) !== dateOnlyString(target.hire_date);
+  if (nextStatus === prevStatus && !hireChanged && !parsedEndedOn.provided) return;
+  const hireDate = updates.hire_date !== undefined ? updates.hire_date : target.hire_date;
+  await syncEmploymentPeriods(trx, {
+    technicianId: target.id,
+    previousStatus: prevStatus,
+    nextStatus,
+    hireDate,
+    hireDateChanged: hireChanged,
+    createdAt: target.created_at || null,
+    paidWeekMinimumLastDay: target.paid_week_minimum_last_day || null,
+    currentEmploymentEndedOn: target.employment_ended_on ?? null,
+    parsedEndedOn,
+  });
+}
+
 function profileFieldError(body) {
   if (body.name !== undefined && typeof body.name === 'string' && body.name.trim().length > 120) {
     return 'Name must be 120 characters or fewer';
   }
-  return [payRateError, hireDateError, dobError, employmentTypeError, jobTitleError, ssnLast4Error, supplyStoreError]
+  return [payRateError, hireDateError, employmentEndedOnError, dobError, employmentTypeError, jobTitleError, ssnLast4Error, supplyStoreError]
     .map((check) => check(body))
     .find(Boolean) || null;
 }
@@ -1296,16 +1347,24 @@ async function createTechnician(req, res, next) {
     applyPayrollProfileFields(insertRow, body);
 
     const outcome = await db.transaction(async (trx) => {
-      await lockTechnicianMutations(trx);
+      await lockStaffAndPayroll(trx);
       if (insertRow.email && await findTechnicianByMailbox(trx, insertRow.email)) {
         return { conflict: true };
       }
       if (await techLineHeldByAnother(trx, insertRow.twilio_number)) return { lineTaken: true };
       const [tech] = await trx('technicians').insert(insertRow).returning('*');
+      await syncEmploymentPeriods(trx, {
+        technicianId: tech.id,
+        previousStatus: null,
+        nextStatus: tech.employment_status,
+        hireDate: tech.hire_date,
+        createdAt: tech.created_at || null,
+        currentEmploymentEndedOn: tech.employment_ended_on ?? null,
+        parsedEndedOn: parseEmploymentEndedOnInput(body.employmentEndedOn),
+      });
       if (insertRow.pay_rate != null) {
         await auditPayRateChange(trx, req, { id: tech.id, pay_rate: null }, { pay_rate: insertRow.pay_rate });
       }
-      // Seed capabilities at review_required; pest-only titles start with lawn and exclusion off.
       await seedNewHireCapabilities(trx, tech.id, { jobTitle: tech.job_title });
       return { tech };
     });
@@ -1313,14 +1372,10 @@ async function createTechnician(req, res, next) {
     if (rejected) return rejected;
 
     const { tech } = outcome;
-    // Log id + structural state only; the row now carries payroll/PII
-    // so names stay out of logs per AGENTS.md.
     logger.info(`[team] Added technician id=${tech.id} (employment_status=${tech.employment_status}, field_dispatchable=${tech.field_dispatchable}, auto_flip_enabled=${tech.auto_flip_enabled})`);
     return res.json({ success: true, technician: sanitizeTechForAdmin(tech) });
   } catch (err) {
-    const dup = uniqueViolationBody(err);
-    if (dup) return res.status(409).json(dup);
-    return next(err);
+    return handleTechWriteError(err, res, next);
   }
 }
 
@@ -1368,9 +1423,7 @@ async function updateTechnician(req, res, next) {
     if (badBody) return res.status(400).json({ error: badBody });
 
     const outcome = await db.transaction(async (trx) => {
-      // Every Staff identity writer takes the table lock before a row lock.
-      // Keeping one global order avoids deadlocks with password reset/register.
-      await lockTechnicianMutations(trx);
+      await lockStaffAndPayroll(trx);
       const target = await trx('technicians')
         .where({ id: req.params.id })
         .forUpdate()
@@ -1443,17 +1496,14 @@ async function updateTechnician(req, res, next) {
       applyPayrollProfileFields(updates, body);
       updates.updated_at = new Date();
       await trx('technicians').where({ id: target.id }).update(updates);
+      await syncUpdatedTechPeriods(trx, target, updates, body);
       await auditPayRateChange(trx, req, target, updates);
 
       const revokeAccess = credentialsChanged || active === false;
       if (revokeAccess) await PushService.deactivateStaffUser(target.id, trx);
       const tech = await trx('technicians').where({ id: target.id }).first();
-      // Leaving the assignable pool through Edit — inactive, prospective, OR
-      // field eligibility removed — surfaces the same remaining-assignment
-      // list the DELETE path returns; visits are never touched here.
       const futureAssignedVisits = isAssignable(target) && !isAssignable(tech)
-        ? await listFutureAssignedVisits(trx, target.id)
-        : [];
+        ? await listFutureAssignedVisits(trx, target.id) : [];
       return {
         tech,
         futureAssignedVisits,
@@ -1501,9 +1551,7 @@ async function updateTechnician(req, res, next) {
       ...outcome.shiftReply,
     });
   } catch (err) {
-    const dup = uniqueViolationBody(err);
-    if (dup) return res.status(409).json(dup);
-    return next(err);
+    return handleTechWriteError(err, res, next);
   }
 }
 
@@ -1684,8 +1732,8 @@ async function hireTechnician(req, res, next) {
 
     const now = new Date();
     const outcome = await db.transaction(async (trx) => {
-      // Same global order as every staff identity writer: table lock, then row.
-      await lockTechnicianMutations(trx);
+      // Same global order as job-offers: payroll lock, then staff identity lock, then row.
+      await lockStaffAndPayroll(trx);
       const target = await trx('technicians')
         .where({ id: req.params.id })
         .forUpdate()
@@ -1722,11 +1770,9 @@ async function hireTechnician(req, res, next) {
         auth_token_version: Number(target.auth_token_version || 0) + 1,
         updated_at: now,
       });
-      if ('pay_rate' in parsed.patch) {
-        await auditPayRateChange(trx, req, target, parsed.patch);
-      }
+      await syncHiredTechPeriod(trx, target, parsed.hireDate);
+      if ('pay_rate' in parsed.patch) await auditPayRateChange(trx, req, target, parsed.patch);
       await PushService.deactivateStaffUser(target.id, trx);
-      // Ids only: no email, phone or pay in the audit row.
       await recordAuditEvent({
         actor_type: 'admin',
         actor_id: req.technicianId || null,
@@ -2337,7 +2383,7 @@ router.post(
 async function deactivateTechnician(req, res, next) {
   try {
     const outcome = await db.transaction(async (trx) => {
-      await lockTechnicianMutations(trx);
+      await lockStaffAndPayroll(trx);
       const target = await trx('technicians')
         .where({ id: req.params.id })
         .forUpdate()
@@ -2356,7 +2402,8 @@ async function deactivateTechnician(req, res, next) {
 
       // A prospective placeholder is offboarded the same way (it simply has
       // no sessions to revoke); an already-inactive row is a no-op.
-      const wasOnStaff = (target.employment_status || (target.active ? 'active' : 'inactive')) !== 'inactive';
+      const prevStatus = target.employment_status || (target.active ? 'active' : 'inactive');
+      const wasOnStaff = prevStatus !== 'inactive';
       if (wasOnStaff) {
         await trx('technicians').where({ id: target.id }).update({
           ...employmentPatch('inactive'),
@@ -2366,6 +2413,15 @@ async function deactivateTechnician(req, res, next) {
           password_reset_expires_at: null,
           password_reset_requested_at: null,
           updated_at: new Date(),
+        });
+        await syncEmploymentPeriods(trx, {
+          technicianId: target.id,
+          previousStatus: prevStatus,
+          nextStatus: 'inactive',
+          hireDate: target.hire_date,
+          createdAt: target.created_at || null,
+          paidWeekMinimumLastDay: target.paid_week_minimum_last_day || null,
+          currentEmploymentEndedOn: target.employment_ended_on ?? null,
         });
       }
       await trx('tech_voice_pins').where({ technician_id: target.id }).del();

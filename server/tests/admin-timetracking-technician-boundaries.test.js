@@ -97,10 +97,38 @@ function installTransaction(chains, { activeTimer } = {}) {
       seed.ignore = jest.fn(async () => undefined);
       return seed;
     }
+    if (table === 'technician_employment_periods') {
+      const c = makeChain({ first: null });
+      for (const m of ['whereNull', 'whereNotNull', 'whereNot', 'orderBy', 'insert', 'update', 'del']) c[m] = jest.fn(() => c);
+      return c;
+    }
     if (table !== 'technicians') throw new Error(`Unexpected transaction table: ${table}`);
-    const chain = queue.shift();
-    if (!chain) throw new Error('Unexpected technicians query');
-    return chain;
+    const nextChain = queue[0];
+    if (!nextChain) throw new Error('Unexpected technicians query');
+    let shifted = false;
+    const consume = () => { if (!shifted) { shifted = true; queue.shift(); } return nextChain; };
+    return new Proxy(nextChain, {
+      get(target, prop) {
+        if (prop === 'where') {
+          return (...whereArgs) => new Proxy(target, {
+            get(_t2, p2) {
+              if (p2 === 'update') {
+                return async (patch) => {
+                  if (patch && Object.keys(patch).length === 1 && 'employment_ended_on' in patch) return 1;
+                  consume().where(...whereArgs);
+                  return nextChain.update(patch);
+                };
+              }
+              consume().where(...whereArgs);
+              const v2 = nextChain[p2];
+              return typeof v2 === 'function' ? v2.bind(nextChain) : v2;
+            },
+          });
+        }
+        const v = consume()[prop];
+        return typeof v === 'function' ? v.bind(nextChain) : v;
+      },
+    });
   });
   trx.raw = jest.fn(async () => undefined);
   trx.fn = { now: jest.fn(() => 'NOW') };

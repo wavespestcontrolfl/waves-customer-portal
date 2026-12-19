@@ -192,6 +192,7 @@ describe('technician allow-list', () => {
       ['GET', `/${OTHER}`],
       ['GET', `/${OTHER}/year-statement`],
       ['PUT', `/${OTHER}/season-prize-choice`],
+      ['PUT', `/${OTHER}/safety-cap`],
       ['POST', '/truck-photo-checks/check-1/resolve'],
     ]) {
       expect(technicianMayReach(method, `/api/admin/tech-rewards-scoreboard${path}`)).toBe(false);
@@ -226,7 +227,7 @@ describe('admin preview, waiting-on-you, truck-photo resolve, and prize choice (
 
     const one = await get(adminBase, `/${OTHER}?month=2027-04`, 'admin');
     expect(one.status).toBe(200);
-    expect(scoreboardV2.getScoreboardV2).toHaveBeenCalledWith(OTHER, { month: '2027-04' });
+    expect(scoreboardV2.getScoreboardV2).toHaveBeenCalledWith(OTHER, { month: '2027-04', includeAdminNotes: true });
   });
 
   test('saves busy-season prize choice and resolves flagged truck photo check for owner only', async () => {
@@ -250,6 +251,8 @@ describe('admin preview, waiting-on-you, truck-photo resolve, and prize choice (
     // Technician is refused on all admin routes
     expect((await get(adminBase, '/waiting-on-you', 'technician')).status).toBe(403);
     expect((await req(adminBase, `/${OTHER}/season-prize-choice`, { method: 'PUT', role: 'technician', body: { seasonYear: 2027, choice: 'cash' } })).status).toBe(403);
+    expect((await req(adminBase, `/${OTHER}/safety-cap`, { method: 'PUT', role: 'technician', body: { month: '2027-08', reason: 'at_fault_accident' } })).status).toBe(403);
+    expect((await req(adminBase, `/${OTHER}/safety-cap`, { method: 'PUT', role: 'admin', body: { month: 'bad-month', reason: 'at_fault_accident' } })).status).toBe(400);
     expect((await req(adminBase, '/truck-photo-checks/check-1/resolve', { method: 'POST', role: 'technician', body: { decision: 'upheld' } })).status).toBe(403);
   });
 

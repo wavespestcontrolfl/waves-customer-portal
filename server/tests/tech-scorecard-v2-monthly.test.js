@@ -153,4 +153,46 @@ describe('tech-scorecard-v2-monthly', () => {
     await expect(readMonthlyScorecard('bad-id', '2027-03')).rejects.toThrow(MonthlyScorecardError);
     await expect(readSeasonScorecard(TECH_ID, 1999)).rejects.toThrow(MonthlyScorecardError);
   });
+
+  test('reads active tech_scorecard_safety_caps row and caps a Gold month at 79 ($0 bonus)', async () => {
+    const capRow = {
+      id: 'cap-1',
+      reason: 'wrong_product_application',
+      note: 'Applied non-label rate',
+      recorded_at: '2027-05-12T15:00:00.000Z',
+    };
+    const mockConn = jest.fn((table) => {
+      if (table === 'tech_scorecard_safety_caps') {
+        const chain = {
+          where: jest.fn(() => chain),
+          whereNull: jest.fn(() => chain),
+          first: jest.fn(async () => capRow),
+        };
+        return chain;
+      }
+      throw new Error(`Unexpected table ${table}`);
+    });
+    mockConn.raw = jest.fn()
+      .mockResolvedValueOnce({ rows: [{ visits: 100 }] })
+      .mockResolvedValueOnce({ rows: [{ total: 5 }] });
+    callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 1]]));
+    readArrivalOnTime.mockResolvedValueOnce({ status: 'scored', score: 100 });
+    readSiteOneProductUse.mockResolvedValueOnce({ status: 'scored', score: 100 });
+    readTruck.mockResolvedValueOnce(100);
+    readCloseoutInTwoHours.mockResolvedValueOnce({ status: 'scored', score: 100 });
+
+    const res = await readMonthlyScorecard(TECH_ID, '2027-05', { consecutiveGoldPrior: 2 }, mockConn);
+    expect(res.complete).toBe(true);
+    expect(res.uncappedScore).toBe(100);
+    expect(res.score).toBe(79);
+    expect(res.safetyCapped).toBe(true);
+    expect(res.safetyCap).toEqual({
+      id: 'cap-1',
+      reason: 'wrong_product_application',
+      note: 'Applied non-label rate',
+      recordedAt: '2027-05-12T15:00:00.000Z',
+    });
+    expect(res.tier).toBe('none');
+    expect(res.bonusCents).toBe(0);
+  });
 });

@@ -200,7 +200,7 @@ postgres('production share pay line', () => {
     const stub = (await api('GET', `/checks/${checkId}/stub`)).body.stub;
     expect(stub.earnings).toMatchObject({ productionShareCents: 16200, grossCents: 96200 });
     expect(stub.earnings.productionShare).toEqual({
-      creditedCents: 378000, barCents: 270000, aboveBarCents: 108000, rateBps: 1500, barType: 'per_shift', shifts: 3, shareCents: 16200,
+      creditedCents: 378000, barCents: 270000, aboveBarCents: 108000, rateBps: 1500, barType: 'per_shift', shifts: 3, barShifts: 3, shareCents: 16200,
     });
     // a check with no share has no share key on its stub
     expect((await api('GET', `/checks/${byName(done, 'Sample Bravo').id}/stub`)).body.stub.earnings).not.toHaveProperty('productionShareCents');
@@ -286,7 +286,7 @@ postgres('production share pay line', () => {
     const stub = (await api('GET', `/checks/${byName(done, 'Sample Alpha').id}/stub`)).body.stub;
     expect(stub.earnings).not.toHaveProperty('productionShareCents');
     expect(stub.earnings.productionShare).toEqual({
-      creditedCents: 50000, barCents: 90000, aboveBarCents: 0, rateBps: 1500, barType: 'per_shift', shifts: 1, shareCents: 0,
+      creditedCents: 50000, barCents: 90000, aboveBarCents: 0, rateBps: 1500, barType: 'per_shift', shifts: 1, barShifts: 1, shareCents: 0,
     });
     // no settings: no breakdown either
     const bravo = (await api('GET', `/checks/${byName(done, 'Sample Bravo').id}/stub`)).body.stub;

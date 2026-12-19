@@ -1468,32 +1468,39 @@ describe('consumeDepositCredit — partial application tracking', () => {
 
   // updateResults maps row id → affected count, mimicking the CONDITIONAL
   // update; 0 = the row was flipped under us by a reversal webhook.
-  function consumeDb({ rows, updates = [], updateResults = {} }) {
-    return () => ({
-      where(criteria) {
-        if (criteria && criteria.id) {
-          return {
-            update: async (payload) => {
-              updates.push({ id: criteria.id, criteria, payload });
-              return updateResults[criteria.id] ?? 1;
-            },
-          };
-        }
-        return this;
-      },
-      orderBy() { return this; },
-      select: async () => rows,
-    });
+  function consumeDb({ rows, updates = [], allocations = [], updateResults = {} }) {
+    return (table) => {
+      if (table === 'estimate_deposit_allocations') {
+        return { insert: async (payload) => { allocations.push(payload); return [payload]; } };
+      }
+      return {
+        where(criteria) {
+          if (criteria && criteria.id) {
+            return {
+              update: async (payload) => {
+                updates.push({ id: criteria.id, criteria, payload });
+                return updateResults[criteria.id] ?? 1;
+              },
+            };
+          }
+          return this;
+        },
+        orderBy() { return this; },
+        select: async () => rows,
+      };
+    };
   }
 
   it('allocates oldest-first; partial rows stay received with only the remainder available', async () => {
     const updates = [];
+    const allocations = [];
     mockDbHandler = consumeDb({
       rows: [
         { id: 'd1', amount: '50.00', credited_amount: '0.00' },
         { id: 'd2', amount: '70.00', credited_amount: '0.00' },
       ],
       updates,
+      allocations,
     });
 
     // Apply $80: d1 fully consumed ($50, flips credited), d2 partially ($30, stays received).
@@ -1506,6 +1513,10 @@ describe('consumeDepositCredit — partial application tracking', () => {
     expect(updates[1].id).toBe('d2');
     expect(updates[1].payload.credited_amount).toBe(30);
     expect(updates[1].payload.status).toBeUndefined();
+    expect(allocations).toEqual([
+      { deposit_id: 'd1', estimate_id: 'est-1', invoice_id: 'inv-1', allocated_cents: 5000 },
+      { deposit_id: 'd2', estimate_id: 'est-1', invoice_id: 'inv-1', allocated_cents: 3000 },
+    ]);
   });
 
   it('a row flipped to refunded mid-consume is NOT counted — allocated reflects only won rows', async () => {
@@ -1580,22 +1591,30 @@ describe('restoreDepositCreditForVoidedInvoice — void returns consumed dollars
   // Mirrors consumeDb: conditional updates report affected counts; 0 = the
   // row was flipped under us by a reversal webhook.
   function restoreDb({ rows, updates = [], updateResults = {} }) {
-    return () => ({
-      where(criteria) {
-        if (criteria && criteria.id) {
-          return {
-            update: async (payload) => {
-              updates.push({ id: criteria.id, criteria, payload });
-              return updateResults[criteria.id] ?? 1;
-            },
-          };
-        }
-        return this;
-      },
-      whereIn() { return this; },
-      orderBy() { return this; },
-      select: async () => rows,
-    });
+    return (table) => {
+      if (table === 'estimate_deposit_allocations' || table === 'invoices') {
+        return { where() { return this; }, whereIn() { return this; }, whereNotIn() { return this; }, orWhere() { return this; }, orderBy() { return this; }, select: async () => [] };
+      }
+      if (table === 'estimates') {
+        return { where() { return this; }, first: async () => null };
+      }
+      return {
+        where(criteria) {
+          if (criteria && criteria.id) {
+            return {
+              update: async (payload) => {
+                updates.push({ id: criteria.id, criteria, payload });
+                return updateResults[criteria.id] ?? 1;
+              },
+            };
+          }
+          return this;
+        },
+        whereIn() { return this; },
+        orderBy() { return this; },
+        select: async () => rows,
+      };
+    };
   }
 
   it('restores newest consumption first; a fully-consumed row flips back to received with no invoice stamp', async () => {
@@ -1652,6 +1671,49 @@ describe('restoreDepositCreditForVoidedInvoice — void returns consumed dollars
     expect(await restoreDepositCreditForVoidedInvoice({ invoice: voidedInvoice([]) })).toBe(0);
     expect(await restoreDepositCreditForVoidedInvoice({ invoice: { id: 'x', line_items: '{not json' } })).toBe(0);
     expect(mockTriggerNotification).not.toHaveBeenCalled();
+  });
+
+  it('legacy multi-invoice void restores the exact oldest-first deposit backing THAT invoice (not a newer post-exit deposit)', async () => {
+    const updates = [];
+    const EST_UUID = '11111111-1111-4111-8111-111111111111';
+    const inv1 = { ...voidedInvoice([creditLine(100, EST_UUID)]), id: 'inv-1', customer_id: 'cust-1', created_at: '2026-09-15T12:00:00Z' };
+    const inv2 = { ...voidedInvoice([creditLine(100, EST_UUID)]), id: 'inv-2', status: 'paid', customer_id: 'cust-1', created_at: '2026-09-16T12:00:00Z' };
+    mockDbHandler = (table) => {
+      if (table === 'estimate_deposit_allocations') {
+        return { where() { return this; }, orderBy() { return this; }, select: async () => [] };
+      }
+      if (table === 'estimates') {
+        return { where() { return this; }, first: async () => ({ customer_id: 'cust-1' }) };
+      }
+      if (table === 'invoices') {
+        return {
+          where(cb) { if (typeof cb === 'function') cb.call({ whereIn() { return this; }, whereNotIn() { return this; }, orWhere() { return this; } }); return this; },
+          orderBy() { return this; },
+          select: async () => [inv1, inv2],
+        };
+      }
+      return {
+        where(criteria) {
+          if (criteria && criteria.id) {
+            return { update: async (payload) => { updates.push({ id: criteria.id, payload }); return 1; } };
+          }
+          return this;
+        },
+        whereIn() { return this; },
+        orderBy() { return this; },
+        // Returned updated_at DESC with real JS Date objects (Fri sorts before Mon as string!) — voiding inv-1 MUST restore Monday's d1
+        select: async () => [
+          { id: 'd2', customer_id: 'cust-1', status: 'credited', credited_amount: '100.00', created_at: new Date('2026-09-18T10:00:00Z') }, // Fri
+          { id: 'd1', customer_id: 'cust-1', status: 'credited', credited_amount: '100.00', created_at: new Date('2026-09-14T10:00:00Z') }, // Mon
+        ],
+      };
+    };
+
+    const restored = await restoreDepositCreditForVoidedInvoice({ invoice: inv1 });
+    expect(restored).toBe(100);
+    expect(updates).toHaveLength(1);
+    expect(updates[0].id).toBe('d1');
+    expect(updates[0].payload).toMatchObject({ credited_amount: 0, status: 'received', credited_invoice_id: null });
   });
 });
 

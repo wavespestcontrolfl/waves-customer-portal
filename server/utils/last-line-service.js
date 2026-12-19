@@ -84,4 +84,61 @@ async function loadRecentLineServices(db, customerId, serviceType, { limit = 5, 
   return { last, lineRecords, visitLine };
 }
 
-module.exports = { loadLastServices, loadRecentLineServices, _test: { PAGE_SIZE, MAX_ROWS } };
+function rowMatchesServiceLine(row, visitLine) {
+  return (String(row.service_line || '').trim() || detectServiceLine(row.service_type)) === visitLine;
+}
+
+// Batched equivalent of loadLastServices for multi-stop day feeds: fetches up
+// to PAGE_SIZE newest completed service_records per customer in ONE window query
+// (same ORDER BY and column list as loadLastServices; strips `rn` and
+// `customer_id`). Falls back to loadLastServices ONLY for the rare customer who
+// hits all PAGE_SIZE rows without matching visitLine (preserving MAX_ROWS=500).
+async function loadBatchLastServices(db, stops) {
+  const uniqueCustomerIds = [...new Set((stops || []).map((s) => s?.customer_id).filter(Boolean))];
+  const rowsByCustomer = new Map();
+  if (uniqueCustomerIds.length) {
+    const { rows = [] } = await db.raw(`
+      SELECT customer_id, service_type, service_line, service_date, technician_notes
+      FROM (
+        SELECT customer_id, service_type, service_line, service_date, technician_notes,
+               ROW_NUMBER() OVER (
+                 PARTITION BY customer_id
+                 ORDER BY service_date DESC, created_at DESC, id DESC
+               ) AS rn
+        FROM service_records
+        WHERE customer_id = ANY(?::uuid[])
+          AND status = 'completed'
+      ) ranked
+      WHERE rn <= ?
+      ORDER BY customer_id, rn ASC
+    `, [uniqueCustomerIds, PAGE_SIZE]);
+    for (const row of rows) {
+      const key = String(row.customer_id);
+      if (!rowsByCustomer.has(key)) rowsByCustomer.set(key, []);
+      rowsByCustomer.get(key).push({
+        service_type: row.service_type,
+        service_line: row.service_line,
+        service_date: row.service_date,
+        technician_notes: row.technician_notes,
+      });
+    }
+  }
+  const customersWithCompletedRecord = new Set(rowsByCustomer.keys());
+  return {
+    rowsByCustomer,
+    customersWithCompletedRecord,
+    async resolve(customerId, serviceType) {
+      if (!customerId) return loadLastServices(db, customerId, serviceType);
+      const visitLine = detectServiceLine(serviceType);
+      const rows = rowsByCustomer.get(String(customerId)) || [];
+      const lastService = rows[0] || null;
+      const lastLineService = rows.find((r) => rowMatchesServiceLine(r, visitLine)) || null;
+      if (!lastLineService && rows.length >= PAGE_SIZE) {
+        return loadLastServices(db, customerId, serviceType);
+      }
+      return { lastService, lastLineService, visitLine };
+    },
+  };
+}
+
+module.exports = { loadLastServices, loadBatchLastServices, loadRecentLineServices, _test: { PAGE_SIZE, MAX_ROWS } };

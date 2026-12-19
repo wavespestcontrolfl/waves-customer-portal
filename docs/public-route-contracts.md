@@ -7094,7 +7094,7 @@ WDO estimate line (construction, foundation, an unconfirmed home size) are never
 The `tree_shrub_care` row contracted with the Light tier's retirement
 (2026-09-24): the sweep is now `standard`/`enhanced` only (`light` dropped
 from the tier sweep the same way the lawn row above dropped its retired
-6x column), and `notes` reads "6 or 9 applications per year by tier"
+6x column), and `notes` reads "6 or 9 applications per year depending on the schedule you choose"
 instead of the old 4/6/9 wording; since the 2026-09-27 typical-job
 narrowing above, the published low is Standard's list-price floor on a
 typical lot, not a bundle-discounted value.
@@ -7102,7 +7102,7 @@ Tree & shrub per application (2026-10-30, owner approved): the
 `tree_shrub_care` row is `unit: "per application"` (it was `"per month"`),
 `low`/`high` are the min/max `perApp` of the same standard/enhanced sweep
 (about $64-$140 on live config), and `notes` starts "Billed after each
-application; 6 or 9 applications per year by tier" followed by the monthly
+application; 6 or 9 applications per year depending on the schedule you choose" followed by the monthly
 figure only as an average, "($35-$93 a month, averaged over the year)",
 computed from the same sweep's `monthly` with the same outward rounding. New
 residential plans bill after each application (owner ruling 2026-07-09) and
@@ -11523,6 +11523,10 @@ Complete Service yard-finding customer photo publication, 9 AM ET follow-up & se
 - `GET /api/estimates/:token/data` (public token route): adds optional `fieldFindingPhoto` block ONLY when `GATE_FIELD_FINDING_ESTIMATE_PHOTOS` is `'pilot'` or `'true'`, office explicitly approved `showPhotoToCustomer === true`, photo was frozen at send (or verified staff preview / delivery PDF pass), not removed post-send, and estimate is not expired/declined/voided/archived. Mints a 20-minute presigned S3 URL at read time and never exposes raw S3 keys or internal technician notes; PDF render pass fails closed (`photoSignFailures: 1`) on S3 signing error. When `GATE_FIELD_FINDING_ESTIMATE_PHOTOS` is `'off'` (default), the key is omitted everywhere including already-sent estimates.
 - `POST /api/admin/estimates/:id/field-finding-photo` (admin-only `requireAdmin`): toggles `showPhotoToCustomer` (`403 GATE_DARK` while off), validates neutral observation presets (FL WDO guard — no termite diagnosis), checks optional `expectedEditVersion` (`409 ESTIMATE_REVIEW_STALE`) and returns updated `editVersion`, and supports instant post-send `removePhoto: true` takedown that clears `fieldFindingPhotoFrozen` and invalidates cached PDFs (`documentInputProjection`).
 - `GET /api/admin/estimates/:id/send-preview` & `POST /api/admin/estimates/:id/send` / scheduled estimate cron: returns `fieldFinding` preview metadata (next eligible 9:00 AM ET slot skipping Big-6 holidays, rental/different-payer privacy warning, marketing SMS eligibility), activates with-photo copy (`CUSTOMER_PHOTO_RENDERER_READY = true`) alongside Web + PDF `FieldFindingPhotoCard` renderers (`EstimateViewPage.jsx` + `EstimateProposalDocument.jsx`, failing PDF closed on image load error via `window.__WAVES_PDF_IMAGE_FAILURES`), stamps `originalScheduledAt` at schedule time, and revalidates completed-visit/active-customer/ownership at SMS and email provider boundaries.
+
+Admin API live timing & SQL query-count baseline (`server/middleware/admin-timing.js`, `server/routes/admin-usage.js`, `server/index.js`):
+- `adminTimingMiddleware` (mounted in `server/index.js` on `/api/admin` ahead of admin routers, registered as a read-only passthrough in `server/config/route-auth-guards.json` and trusted app middleware in `scripts/build-ib-admin-read-catalog.js`): attaches `Server-Timing` (`total;dur=..., db;dur=...;desc="queries=..."`) and records normalized Express route templates (`baseUrl + route.path`, zero query strings/IDs/PII) in a bounded in-memory ring buffer ONLY for authenticated matched staff routes (`req.technicianId` + `req.route`), excluding `/api/admin/auth/*` and all unauthenticated/404 requests.
+- `GET /api/admin/usage/timings` (admin-only `requireAdmin`, `Cache-Control: private, no-store`): read-only p50/p95 latency and SQL query-count summary. Zero public routes added or modified.
 
 Partner referral lead attribution & hard automated-comms hold (owner 2026-12-18 `"ok do tehse"`, migration `20261219024000_leads_referral_partner_id.js`, `server/services/partner-referral-comms-hold.js`, `server/services/lead-auto-reply.js`, `server/services/automation-runner.js`, `server/services/new-lead-drip-stops.js`, `server/services/lead-estimate-auto-send.js`, `server/services/estimator-engine/call-estimate-auto-send.js`, `server/services/estimate-follow-up.js`, `server/services/estimate-second-look.js`, `server/services/lead-followup-queue.js`, `server/routes/admin-leads.js`):
 - `POST /api/webhooks/leads` (`server/services/lead-auto-reply.js` `sendLeadAutoReplyOnce` / `claimLeadFirstTouch`): refuses automated SMS first-touch (`PARTNER_REFERRAL_COMMS_HOLD` inside both `providerPreSendCheck` and `withSmsHandoff`) whenever a matching lead carries `referral_partner_id IS NOT NULL` or durable `partner_comms_hold = true` without strict boolean `partner_referral_meta->'direct_homeowner_opt_in' = 'true'::jsonb`. Fails closed on lookup error; no public route payload shape changes.

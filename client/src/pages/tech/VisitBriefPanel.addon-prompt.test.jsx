@@ -115,4 +115,27 @@ describe('Visit Brief: Add-On Prompt', () => {
     fireEvent.click(screen.getByRole('button', { name: /Flag Lawn Care Lead/i }));
     expect(onLead).toHaveBeenCalledWith(sibling, 'Lawn');
   });
+
+  it('bridges to photo-backed spot-flag closeout when spotFlagBarEnabled is true and onSpotFlag is provided (zero prices)', () => {
+    const onLead = vi.fn();
+    const onSpotFlag = vi.fn();
+    render(
+      <VisitBriefPanel
+        stop={stop}
+        detail={{
+          status: 'ready',
+          byService: {
+            'svc-1': { estimate: null, brief: { brief: null, facts: { addon_prompt: { ...LAWN_PROMPT, spotFlagBarEnabled: true } } } },
+          },
+        }}
+        request={vi.fn(async () => ({}))}
+        onRetry={vi.fn()} onPhotos={vi.fn()} onProject={vi.fn()} onZone={vi.fn()} onLead={onLead} onSpotFlag={onSpotFlag}
+      />,
+    );
+    const box = screen.getByTestId('visit-brief-addon-prompt');
+    expect(box.textContent).not.toMatch(/\$/);
+    fireEvent.click(screen.getByRole('button', { name: /Flag Lawn Care \+ Photo/i }));
+    expect(onSpotFlag).toHaveBeenCalledWith(SERVICE, 'lawn_care', 'Lawn');
+    expect(onLead).not.toHaveBeenCalled();
+  });
 });

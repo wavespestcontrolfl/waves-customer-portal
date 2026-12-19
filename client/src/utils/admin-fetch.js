@@ -18,7 +18,7 @@
 // DispatchPageV2. The dozens of other inline copies still work — they just
 // don't get the 429 grace path. Migrate as touched.
 
-import { countRequestWait } from '../lib/portalVersion';
+import { countRequestWait, subscribeApiWrites, writesInFlight } from '../lib/portalVersion';
 import { getTransientRefreshError, handleAdminUnauthorized, refreshAdminSession } from '../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -103,10 +103,92 @@ async function buildFailedResponseError(r) {
   return err;
 }
 
-// redirectOn401: false hands a 401 back to the caller without navigating
-// (a caller that must first check the answer still belongs to the stored
-// token, e.g. the field workspace's staff check).
-export async function adminFetch(path, { redirectOn401 = true, ...options } = {}) {
+// Strictly opt-in (`dedup: true`) concurrent in-flight GET dedup (never caches
+// settled responses, default off so explicit refreshes / retries / reloads
+// always hit the server). Cleared on any non-GET mutation (both adminFetch and
+// raw /api/* writes watched by portalVersion) when a write starts AND settles,
+// disabled while any write is in flight, and bounded to DEDUP_MAX_AGE_MS so a
+// stalled request never suppresses later polls. Cloned per caller so one
+// consumer mutating its copy cannot corrupt another.
+const inFlightGets = new Map();
+const DEDUP_MAX_AGE_MS = 5000;
+let activeMutations = 0;
+
+if (typeof subscribeApiWrites === 'function') {
+  subscribeApiWrites(() => { inFlightGets.clear(); });
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  // Capture phase runs before component/hook bubble listeners (e.g.
+  // useUnreadConversations, NotificationBell) so an event-triggered refresh
+  // after a mutation or incoming push never joins a stale pre-event poll.
+  window.addEventListener('waves:sms-unread-changed', () => { inFlightGets.clear(); }, true);
+  window.addEventListener('waves:native-notification', () => { inFlightGets.clear(); }, true);
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') inFlightGets.clear();
+  }, true);
+}
+let swBound = null;
+function onServiceWorkerMessage(event) {
+  if (event?.data?.type === 'waves:push-received') inFlightGets.clear();
+}
+function ensureServiceWorkerPushListener() {
+  const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : null;
+  if (sw && sw !== swBound && typeof sw.addEventListener === 'function') {
+    sw.addEventListener('message', onServiceWorkerMessage, true);
+    swBound = sw;
+  }
+}
+ensureServiceWorkerPushListener();
+
+function clonePayload(value) {
+  if (value === null || typeof value !== 'object') return value;
+  if (typeof structuredClone === 'function') return structuredClone(value);
+  return JSON.parse(JSON.stringify(value));
+}
+
+function isGetMethod(options) {
+  return !options.method || String(options.method).toUpperCase() === 'GET';
+}
+
+function hasActiveWrite() {
+  return activeMutations > 0 || (typeof writesInFlight === 'function' && writesInFlight() > 0);
+}
+
+function isDedupableGet(options, dedup) {
+  return dedup === true
+    && isGetMethod(options)
+    && !hasActiveWrite()
+    && !options.signal
+    && options.body == null
+    && !options.headers;
+}
+
+export function clearInFlightAdminGets() {
+  inFlightGets.clear();
+}
+
+export const _clearInFlightAdminGets = clearInFlightAdminGets;
+
+async function handleUnauthorizedResponse(r, sentToken, { refreshedOnce, redirectOn401, signal }) {
+  const priorTransient = getTransientRefreshError(r);
+  if (priorTransient) throw priorTransient;
+  const serverCode = await readUnauthorizedCode(r);
+  if (serverCode === 'TOKEN_EXPIRED' && !refreshedOnce) {
+    const outcome = await tryRefreshForRetry(sentToken, signal);
+    if (outcome.status === 'refreshed') return 'retry';
+    if (outcome.status === 'transient') throw outcome.error;
+  }
+  if (redirectOn401) handleAdminUnauthorized(sentToken);
+  const err = new Error('Session expired');
+  err.status = 401;
+  err.code = serverCode;
+  throw err;
+}
+
+async function executeAdminFetch(path, { redirectOn401 = true, ...options } = {}) {
   let attempt = 0;
   let refreshedOnce = false;
 
@@ -123,33 +205,27 @@ export async function adminFetch(path, { redirectOn401 = true, ...options } = {}
     });
 
     if (r.status === 401) {
-      const priorTransient = getTransientRefreshError(r);
-      if (priorTransient) throw priorTransient;
-      const serverCode = await readUnauthorizedCode(r);
-      if (serverCode === 'TOKEN_EXPIRED' && !refreshedOnce) {
+      const action = await handleUnauthorizedResponse(r, sentToken, {
+        refreshedOnce, redirectOn401, signal: options.signal,
+      });
+      if (action === 'retry') {
         refreshedOnce = true;
-        const outcome = await tryRefreshForRetry(sentToken, options.signal);
-        if (outcome.status === 'refreshed') continue;
-        if (outcome.status === 'transient') throw outcome.error;
+        continue;
       }
-      if (redirectOn401) handleAdminUnauthorized(sentToken);
-      const err = new Error('Session expired');
-      err.status = 401;
-      err.code = serverCode;
-      throw err;
+    }
+
+    if (r.status === 429 && attempt < MAX_RETRIES) {
+      const wait = parseRetryAfter(r.headers.get('Retry-After'));
+      // 0–250ms jitter so 11 dashboard fetches don't synchronously
+      // re-fire on the exact same tick after the wait. The wait counts as
+      // the request still on its way, so an out-of-date tab's reload waits
+      // for the retry (lib/portalVersion.js).
+      await countRequestWait(delay(wait + Math.floor(Math.random() * 250)), `${API_BASE}${path}`, options);
+      attempt += 1;
+      continue;
     }
 
     if (r.status === 429) {
-      if (attempt < MAX_RETRIES) {
-        const wait = parseRetryAfter(r.headers.get('Retry-After'));
-        // 0–250ms jitter so 11 dashboard fetches don't synchronously
-        // re-fire on the exact same tick after the wait. The wait counts as
-        // the request still on its way, so an out-of-date tab's reload waits
-        // for the retry (lib/portalVersion.js).
-        await countRequestWait(delay(wait + Math.floor(Math.random() * 250)), `${API_BASE}${path}`, options);
-        attempt += 1;
-        continue;
-      }
       const err = new Error('Rate limited — please slow down for a moment.');
       err.status = 429;
       err.code = 'RATE_LIMITED';
@@ -163,6 +239,38 @@ export async function adminFetch(path, { redirectOn401 = true, ...options } = {}
     if (r.status === 204) return null;
     return r.json();
   }
+}
+
+// redirectOn401: false hands a 401 back to the caller without navigating
+// (a caller that must first check the answer still belongs to the stored
+// token, e.g. the field workspace's staff check).
+export async function adminFetch(path, { redirectOn401 = true, dedup = false, ...options } = {}) {
+  if (!isGetMethod(options)) {
+    activeMutations += 1;
+    inFlightGets.clear();
+    try {
+      return await executeAdminFetch(path, { redirectOn401, ...options });
+    } finally {
+      activeMutations = Math.max(0, activeMutations - 1);
+      inFlightGets.clear();
+    }
+  }
+  if (!isDedupableGet(options, dedup)) {
+    return executeAdminFetch(path, { redirectOn401, ...options });
+  }
+  ensureServiceWorkerPushListener();
+  const token = localStorage.getItem('waves_admin_token') || '';
+  const key = `${token}\0${redirectOn401 ? '1' : '0'}\0${path}`;
+  const now = Date.now();
+  let entry = inFlightGets.get(key);
+  if (!entry || now - entry.startedAt >= DEDUP_MAX_AGE_MS) {
+    const promise = executeAdminFetch(path, { redirectOn401, ...options }).finally(() => {
+      if (inFlightGets.get(key)?.promise === promise) inFlightGets.delete(key);
+    });
+    entry = { promise, startedAt: now };
+    inFlightGets.set(key, entry);
+  }
+  return clonePayload(await entry.promise);
 }
 
 export function isRateLimitError(err) {

@@ -72,17 +72,114 @@ async function findDuplicateSpotFlagLead(k, { customerId, clean, serviceId }) {
   return visitDup?.id || null;
 }
 
-function buildSpotFlagExtras({ clean, completed, actor }) {
+function buildSpotFlagExtras({ clean, completed, actor, premise }) {
   const photoKey = clean.photoId ? buildFieldFindingPhotoKey(completed.id, clean.photoId) : null;
   const serviceDate = dateOnlyString(completed.date);
   const technicianId = actor?.technicianId || null;
   return {
     ...(serviceDate ? { serviceDate } : {}),
     ...(technicianId ? { technicianId } : {}),
+    ...(premise?.address ? { premise } : {}),
     ...(clean.observationKey ? { observationKey: clean.observationKey, observationLabel: clean.observationLabel } : {}),
     ...(clean.grassType ? { grassType: clean.grassType } : {}),
     ...(photoKey ? { photoId: clean.photoId, photoKey } : {}),
   };
+}
+
+function buildPremiseRecord(customerId, propertyId, line1, line2, city, zip) {
+  const address = [line1, line2].filter(Boolean).join(' ').trim() || null;
+  return {
+    customer_id: customerId,
+    ...(propertyId ? { property_id: propertyId } : {}),
+    address,
+    unit: line2 || null,
+    city: city || null,
+    zip: zip || null,
+  };
+}
+
+async function readVisitPremise(k, serviceId) {
+  if (!serviceId) return null;
+  try {
+    return (await k('scheduled_services')
+      .where({ id: serviceId })
+      .first('property_id', 'source_estimate_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip')) || null;
+  } catch { return null; }
+}
+
+async function readPropertyPremise(k, customerId, propId) {
+  if (!propId) return null;
+  try {
+    const prop = await k('customer_properties')
+      .where({ id: propId, customer_id: customerId })
+      .first('address_line1', 'address_line2', 'city', 'zip');
+    return prop?.address_line1 ? { propertyId: propId, line1: prop.address_line1, line2: prop.address_line2, city: prop.city, zip: prop.zip } : null;
+  } catch { return null; }
+}
+
+async function readEstimatePremise(k, customerId, estimateId) {
+  if (!estimateId) return null;
+  try {
+    const est = await k('estimates').where({ id: estimateId, customer_id: customerId }).first('address');
+    if (!est?.address) return null;
+    const { parseDisplayAddress } = require('./lead-address-unverified');
+    const p = parseDisplayAddress(est.address);
+    return p.line1 ? { propertyId: null, line1: p.line1, line2: p.unit || null, city: p.city || null, zip: p.zip || null } : null;
+  } catch { return null; }
+}
+
+async function readSinglePropertyFallback(k, customer) {
+  if (!customer?.address_line1) return null;
+  const { normalizedStampedStreet } = require('./estimate-property-linkage');
+  const { customerHasOnlyPrimaryPremises } = require('./service-report/visit-property-scope');
+  const primary = normalizedStampedStreet(customer.address_line1, customer.address_line2, customer.city, customer.zip);
+  if (!primary) return null;
+  const proven = await customerHasOnlyPrimaryPremises(k, customer.id, customer, primary, { unresolvedFails: true }).catch(() => false);
+  if (!proven) return null;
+  return { propertyId: null, line1: customer.address_line1, line2: customer.address_line2, city: customer.city, zip: customer.zip };
+}
+
+function visitRowPremise(visit, completed) {
+  const sa = completed?.serviceAddress;
+  if (sa?.line1) return { propertyId: completed.propertyId || null, line1: sa.line1, line2: sa.line2, city: sa.city, zip: sa.zip };
+  if (!visit?.service_address_line1) return null;
+  return {
+    propertyId: visit.property_id || completed?.propertyId || null,
+    line1: visit.service_address_line1,
+    line2: visit.service_address_line2,
+    city: visit.service_address_city,
+    zip: visit.service_address_zip,
+  };
+}
+
+function pickPremiseIds(visit, completed) {
+  return {
+    propId: visit?.property_id || completed?.propertyId || null,
+    estId: visit?.source_estimate_id || completed?.sourceEstimateId || null,
+  };
+}
+
+async function loadVisitAddressSource(k, customer, completed) {
+  const visit = completed?.serviceAddress?.line1 ? null : await readVisitPremise(k, completed?.id);
+  const direct = visitRowPremise(visit, completed);
+  if (direct) return direct;
+  const { propId, estId } = pickPremiseIds(visit, completed);
+  if (propId) return readPropertyPremise(k, customer.id, propId);
+  return estId ? readEstimatePremise(k, customer.id, estId) : readSinglePropertyFallback(k, customer);
+}
+
+function leadAddressFields(premise, customer) {
+  return {
+    address: premise?.address || customer.address_line1 || null,
+    city: premise?.city || customer.city || null,
+    zip: premise?.zip || customer.zip || null,
+  };
+}
+
+async function resolveSpotFlagPremise(k, customer, completed) {
+  const src = await loadVisitAddressSource(k, customer, completed);
+  if (!src || !src.line1) return null;
+  return buildPremiseRecord(customer.id, src.propertyId, src.line1, src.line2, src.city || customer.city, src.zip || customer.zip);
 }
 
 function buildSpotFlagActivityRow({ leadId, actorName, clean, completed, extras }) {
@@ -102,20 +199,22 @@ function buildSpotFlagActivityRow({ leadId, actorName, clean, completed, extras 
 
 async function writeSpotFlagLead(k, { completed, clean, actor }) {
   const customer = await k('customers').where({ id: completed.customerId }).whereNull('deleted_at')
-    .first('id', 'first_name', 'last_name', 'phone', 'email', 'address_line1', 'city', 'zip', 'property_type');
+    .first('id', 'first_name', 'last_name', 'phone', 'email', 'address_line1', 'address_line2', 'city', 'zip', 'property_type', 'has_multi_home');
   if (!customer) return { status: 'no_customer' };
 
   const duplicateLeadId = await findDuplicateSpotFlagLead(k, { customerId: customer.id, clean, serviceId: completed.id });
   if (duplicateLeadId) return { status: 'duplicate', leadId: duplicateLeadId };
 
   const actorName = resolveActorName(actor);
+  const premise = await resolveSpotFlagPremise(k, customer, completed);
   const firstName = String(customer.first_name || '').trim() || 'Customer';
   const lastName = String(customer.last_name || '').trim();
   const isCommercial = isCommercialProperty({ propertyType: customer.property_type });
+  const loc = leadAddressFields(premise, customer);
   const [inserted] = await k('leads').insert({
     customer_id: customer.id, first_name: firstName, last_name: lastName,
-    phone: customer.phone || null, email: customer.email || null, address: customer.address_line1 || null,
-    city: customer.city || null, zip: customer.zip || null, lead_type: 'tech_spot_flag', service_interest: clean.label,
+    phone: customer.phone || null, email: customer.email || null, address: loc.address,
+    city: loc.city, zip: loc.zip, lead_type: 'tech_spot_flag', service_interest: clean.label,
     urgency: 'normal', is_residential: !isCommercial, is_commercial: isCommercial,
     first_contact_at: new Date(), first_contact_channel: 'field_spot_flag', status: 'new',
   }).returning('id');
@@ -123,13 +222,13 @@ async function writeSpotFlagLead(k, { completed, clean, actor }) {
   const leadId = typeof inserted === 'object' ? inserted?.id : inserted;
   if (!leadId) return { status: 'error' };
 
-  const extras = buildSpotFlagExtras({ clean, completed, actor });
+  const extras = buildSpotFlagExtras({ clean, completed, actor, premise });
   await k('lead_activities').insert(buildSpotFlagActivityRow({ leadId, actorName, clean, completed, extras }));
 
   return {
     status: 'created', leadId, customerId: customer.id, customerName: [firstName, lastName].filter(Boolean).join(' '),
-    phone: customer.phone || null, area: customer.city || null, zip: customer.zip || null,
-    serviceKey: clean.serviceKey, service: clean.label, note: clean.note, ...extras,
+    phone: customer.phone || null, area: loc.city, zip: loc.zip,
+    serviceKey: clean.serviceKey, service: clean.label, note: clean.note, spottedBy: actorName, ...extras,
   };
 }
 
@@ -143,7 +242,7 @@ function parseActivityMetadata(raw) {
   }
 }
 
-function recoveredMetaExtras(meta, serviceId) {
+function recoveredMetaExtras(meta, serviceId, performedBy = null) {
   const obs = meta.serviceKey ? cleanObservation(meta.serviceKey, meta.observationKey) : null;
   const grassType = meta.serviceKey ? cleanGrassNote(meta.serviceKey, meta.grassType) : null;
   const photoKey = safeFieldFindingPhotoKey(meta.photoKey, serviceId);
@@ -153,6 +252,7 @@ function recoveredMetaExtras(meta, serviceId) {
     ...(photoKey ? { photoId: cleanPhotoId(meta.photoId), photoKey } : {}),
     ...(meta.serviceDate ? { serviceDate: meta.serviceDate } : {}),
     ...(meta.technicianId ? { technicianId: meta.technicianId } : {}),
+    ...(performedBy ? { spottedBy: performedBy } : {}),
   };
 }
 
@@ -168,7 +268,7 @@ async function findSpotFlagForService(conn, serviceId) {
       .where('la.activity_type', 'created').where('l.lead_type', 'tech_spot_flag').whereNull('l.deleted_at')
       .whereRaw("la.metadata->>'source' = 'field_spot_flag'").whereRaw("la.metadata->>'serviceId' = ?", [String(serviceId)])
       .orderBy('la.created_at', 'desc')
-      .first('l.id as leadId', 'l.customer_id as customerId', 'l.first_name', 'l.last_name', 'l.phone', 'l.city', 'l.zip', 'l.service_interest as service', 'la.metadata');
+      .first('l.id as leadId', 'l.customer_id as customerId', 'l.first_name', 'l.last_name', 'l.phone', 'l.city', 'l.zip', 'l.service_interest as service', 'la.performed_by as performedBy', 'la.metadata');
     if (!row?.leadId) return null;
     const meta = parseActivityMetadata(row.metadata);
     const rawNote = typeof meta.notes === 'string' ? meta.notes : (typeof meta.note === 'string' ? meta.note : '');
@@ -177,7 +277,8 @@ async function findSpotFlagForService(conn, serviceId) {
       status: 'created', leadId: row.leadId, customerId: row.customerId, customerName,
       phone: row.phone || null, area: row.city || null, zip: row.zip || null,
       serviceKey: meta.serviceKey || null, service: row.service || 'Field Yard Observation',
-      note: rawNote.trim() || null, ...recoveredMetaExtras(meta, serviceId),
+      note: rawNote.trim() || null,
+      ...recoveredMetaExtras(meta, serviceId, row.performedBy),
     };
   } catch (err) {
     logger.warn(`[completion] field spot & flag lookup failed for service ${serviceId}: ${(err && (err.code || err.name)) || 'error'}`);

@@ -36,6 +36,8 @@ const db = require('../models/db');
 const { recordAuditEvent } = require('./audit-log');
 const { PayrollError } = require('./payroll-w4');
 const { lockPayrollMutations } = require('./payroll-runs');
+const { lockStaffIdentityWrites: lockTechnicianMutations } = require('../utils/staff-identity');
+const { EmploymentPeriodError, syncEmploymentPeriods } = require('./technician-employment-periods');
 const { etDateString, validCalendarDate } = require('../utils/datetime-et');
 const { addStaffWorkDays, staffWeekStartForWorkDate } = require('../utils/staff-time-work-date');
 const bank = require('./payroll-time-off-bank');
@@ -502,6 +504,25 @@ async function findFinalizedCheckOnOrAfter(trx, techId, week, includeUnpaidTimeO
     .whereRaw('unpaid_time_off @> ?::jsonb', [JSON.stringify([{ technicianId: techId }])]).first('id');
 }
 
+async function syncInactiveLastDayPeriod(trx, tech, lastDay) {
+  const techStatus = tech.employment_status || (tech.active ? 'active' : 'inactive');
+  if (!lastDay || lastDay === tech.last_day || techStatus !== 'inactive') return;
+  try {
+    await syncEmploymentPeriods(trx, {
+      technicianId: tech.id,
+      previousStatus: 'inactive',
+      nextStatus: 'inactive',
+      hireDate: tech.hire_date,
+      createdAt: tech.created_at || null,
+      currentEmploymentEndedOn: tech.employment_ended_on ?? null,
+      parsedEndedOn: { provided: true, value: lastDay },
+    });
+  } catch (err) {
+    if (err instanceof EmploymentPeriodError) throw new PayrollError(400, err.message);
+    throw err;
+  }
+}
+
 // The minimum paid hours of a full workweek, a setting (offer letter, "Hours and schedule"; payroll-week-minimum.js),
 // and the employee's last day when they leave (its week pays the scheduled days up to it; later weeks no minimum).
 // hours null clears the minimum (the last day stays on file): the pay run pays the hours on file and no more. A change of the last day is refused once a
@@ -514,12 +535,13 @@ async function setWeekMinimum(technicianId, input, actor, conn = db) {
   const shownLastDay = v.shown ? (v.shown.lastDay || null) : null;
   const effectiveWeek = v.fromWeek || staffWeekStartForWorkDate(etDateString());
   const row = await conn.transaction(async (trx) => {
-    // The lock finalizeRun takes: the setting never changes under a finalize. A draft read before the save is stale
-    // after it (the check and its token change).
+    // Canonical lock order (job-offers.js / admin-timetracking.js): payroll lock -> staff lock -> FOR UPDATE.
     await lockPayrollMutations(trx);
+    await lockTechnicianMutations(trx);
     const tech = await trx('technicians').where({ id: technicianId }).forUpdate()
-      .first('id', 'employment_type', 'paid_week_minimum_hours',
+      .first('id', 'employment_type', 'employment_status', 'active', 'created_at', 'paid_week_minimum_hours',
         trx.raw("to_char(paid_week_minimum_last_day, 'YYYY-MM-DD') AS last_day"),
+        trx.raw("to_char(employment_ended_on, 'YYYY-MM-DD') AS employment_ended_on"),
         // A hire date the calendar code cannot read is none, as the pay run reads it.
         trx.raw(`${require('./tech-rewards-pay-lines').HIRE_DATE_SQL} AS hire_date`));
     if (!tech) throw new PayrollError(404, 'Technician not found.');
@@ -559,6 +581,7 @@ async function setWeekMinimum(technicianId, input, actor, conn = db) {
     }
     await trx('technicians').where({ id: technicianId })
       .update({ paid_week_minimum_hours: v.hours, paid_week_minimum_last_day: lastDay, updated_at: trx.fn.now() });
+    await syncInactiveLastDayPeriod(trx, tech, lastDay);
     await recordAuditEvent({
       trx, critical: true, actor_type: 'admin', actor_id: actorId,
       action: 'payroll.week_minimum_changed', resource_type: 'technicians', resource_id: technicianId,
