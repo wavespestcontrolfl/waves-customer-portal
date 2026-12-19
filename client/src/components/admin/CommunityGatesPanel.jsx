@@ -362,19 +362,17 @@ export default function CommunityGatesPanel() {
   }, [q, status]);
 
   useEffect(() => { load(); }, [load]);
-
+  const loadRef = useRef(load); loadRef.current = load;
   const runMutation = async (fn, okText) => {
     setBusy(true); setFormError(""); setNotice(""); setError("");
     try {
       const res = await fn();
       setEditingId(""); setAddingNbId("");
       setNotice(typeof okText === "function" ? okText(res) : okText);
-      await load();
+      await loadRef.current();
     } catch (err) {
       setFormError(err.message || "Could not save gate change");
-    } finally {
-      setBusy(false);
-    }
+    } finally { setBusy(false); }
   };
 
   const scanGps = () => runMutation(

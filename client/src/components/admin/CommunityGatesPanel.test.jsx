@@ -148,3 +148,29 @@ it("GateCoverageBanner stays silent for technicians and links admins to ?view=ga
   rerender(<MemoryRouter><GateCoverageBanner enabled={false} /></MemoryRouter>);
   expect(screen.queryByTestId("gate-coverage-banner")).toBeNull();
 });
+
+it("reloads the latest filters when the user changes filters during a pending mutation", async () => {
+  let resolveMine;
+  mockAdminFetch.mockImplementation((path, opts) => {
+    if (path.startsWith("/admin/community-gates/mine") && opts?.method === "POST") {
+      return new Promise((resolve) => {
+        resolveMine = () => resolve({ ok: true, status: 200, json: async () => ({ tripsScanned: 5, gatesInserted: 1, gatesUpdated: 0, tracksSaved: 0 }) });
+      });
+    }
+    return okJson(SAMPLE_LIST);
+  });
+
+  render(<CommunityGatesPanel />);
+  await screen.findByText("Observed guardhouse");
+
+  fireEvent.click(screen.getByRole("button", { name: "Scan van GPS tracks" }));
+  fireEvent.change(screen.getByLabelText("Gate status"), { target: { value: "verified" } });
+  await waitFor(() => {
+    expect(mockAdminFetch).toHaveBeenCalledWith("/admin/community-gates?status=verified", {});
+  });
+
+  resolveMine();
+  await screen.findByText(/Scanned 5 van trips/i);
+  const getCalls = mockAdminFetch.mock.calls.filter(([p, o]) => p.startsWith("/admin/community-gates?") && !o?.method);
+  expect(getCalls[getCalls.length - 1][0]).toBe("/admin/community-gates?status=verified");
+});
