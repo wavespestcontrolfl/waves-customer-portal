@@ -201,12 +201,13 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
       'tax',
       expect.objectContaining({
         area: 'Billing',
-        action: 'review 1 late GL entry shifted into open period',
+        action: 'review 1 shifted GL entry',
         link: '/admin/accounting?tab=journal',
       }),
       expect.objectContaining({
         dedupeKey: 'gl-sync-shifted:2026-12-19',
         bellDefault: true,
+        fyiRow: true,
       }),
     );
     const [cat, spec] = mockRaiseAdminAlert.mock.calls[0];

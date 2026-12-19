@@ -143,7 +143,7 @@ async function runNightlyGlSync({ now = new Date(), days = 45, conn = db } = {})
     try {
       await raiseAdminAlert('tax', {
         area: 'Billing',
-        action: `review ${shifted.length} late GL entr${shifted.length === 1 ? 'y' : 'ies'} shifted into open period`,
+        action: `review ${shifted.length} shifted GL entr${shifted.length === 1 ? 'y' : 'ies'}`,
         why: 'Late items hit a closed period and shifted into open books.',
         severity: 'fyi',
         link: '/admin/accounting?tab=journal',
@@ -154,6 +154,7 @@ async function runNightlyGlSync({ now = new Date(), days = 45, conn = db } = {})
         dedupeKey,
         dedupeOpenOnly: false,
         bellDefault: true,
+        fyiRow: true,
         conn,
         metadata: {
           toDate,
