@@ -1352,6 +1352,7 @@ function applyPlaceInRouteOptions(options, service, best, config) {
     options.allowCoVisitSameHour = true;
     return;
   }
+  if (best && best.shared_hour_move === true) return;
   if (!Array.isArray(best && best.route_order_ids) || !best.route_order_ids.length) return;
   options.placeInRoute = true;
   options.placeInRouteOpts = placeInRouteOptsFor(service, best, config);

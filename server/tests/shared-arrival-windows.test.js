@@ -1095,36 +1095,65 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
     it('keeps distance-cap violations alertOnly on Night 1 and for office/customer-placed stops, while auto-placed stops after Night 1 remain movable', async () => {
       const { _internals: conflictInternals } = require('../services/auto-dispatch/current-conflict');
       const { mustMove } = require('../services/auto-dispatch/move-rules');
-      const makeMockDb = (initiatedBy) => () => ({
+      const makeMockDb = (row) => () => ({
         where: () => ({
           whereNotNull: () => ({
             orderBy: () => ({
-              first: async () => (initiatedBy ? { initiated_by: initiatedBy } : null),
+              first: async () => row,
             }),
           }),
         }),
       });
+      const svc = { id: 'svc-1', scheduled_date: '2026-12-22', window_start: '10:00:00' };
+      const matchAuto = { initiated_by: 'auto_dispatch', new_date: '2026-12-22', new_window: '10:00-11:00' };
+      const matchReplan = { initiated_by: 'day_replan', new_date: '2026-12-22', new_window: '10:00:00-11:00:00' };
+      const staleAuto = { initiated_by: 'auto_dispatch', new_date: '2026-12-22', new_window: '09:00-10:00' };
       // First night (2026-12-20 ET) is report-only even for auto_dispatch-placed visits
       expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb('auto_dispatch'), { id: 'svc-1' }, new Date('2026-12-20T09:10:00Z'),
+        makeMockDb(matchAuto), svc, new Date('2026-12-20T09:10:00Z'),
       )).toBe(true);
-      // After Night 1 (2026-12-21 ET): auto_dispatch / day_replan -> NOT alertOnly; office / null -> alertOnly
+      // After Night 1 (2026-12-21 ET): matching auto_dispatch / day_replan -> NOT alertOnly; stale/admin/null -> alertOnly
       expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb('auto_dispatch'), { id: 'svc-1' }, new Date('2026-12-21T09:10:00Z'),
+        makeMockDb(matchAuto), svc, new Date('2026-12-21T09:10:00Z'),
       )).toBe(false);
       expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb('day_replan'), { id: 'svc-1' }, new Date('2026-12-21T09:10:00Z'),
+        makeMockDb(matchReplan), svc, new Date('2026-12-21T09:10:00Z'),
       )).toBe(false);
       expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb('admin'), { id: 'svc-1' }, new Date('2026-12-21T09:10:00Z'),
+        makeMockDb(staleAuto), svc, new Date('2026-12-21T09:10:00Z'),
       )).toBe(true);
       expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb(null), { id: 'svc-1' }, new Date('2026-12-21T09:10:00Z'),
+        makeMockDb({ initiated_by: 'admin', new_date: '2026-12-22', new_window: '10:00-11:00' }), svc, new Date('2026-12-21T09:10:00Z'),
+      )).toBe(true);
+      expect(await conflictInternals.isDistanceCapAlertOnly(
+        makeMockDb(null), svc, new Date('2026-12-21T09:10:00Z'),
       )).toBe(true);
       // move-rules mustMove ignores alertOnly overlaps so customer/office stops are never forced off their hour
-      const svc = { id: 'svc-1', window_start: '10:00:00' };
       expect(mustMove(svc, { conflict: { kind: 'overlap', date: '2026-12-22', with: ['x'], alertOnly: true } })).toBe(false);
       expect(mustMove(svc, { conflict: { kind: 'overlap', date: '2026-12-22', with: ['x'] } })).toBe(true);
+    });
+
+    it('never clears a 2-hour job overlapping a later-hour stop in current-conflict', async () => {
+      jest.resetModules();
+      process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
+      const longJob = makeStop('long1', '09:00', { end: '11:00', est: 120, serviceType: 'Wood Treatment Service', routeOrder: 1 });
+      jest.doMock('../services/rebooker', () => ({
+        probeMoveConflicts: jest.fn().mockResolvedValue({
+          rows: [
+            { id: 'long1', technician_id: 'tech-1', customer_id: 'cust-a', window_start: '09:00:00', window_end: '11:00:00', estimated_duration_minutes: 120 },
+            { id: 'later10', technician_id: 'tech-1', customer_id: 'cust-b', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 35 },
+          ],
+        }),
+        occupancyProbeEnd: () => '11:00',
+      }));
+      const mockShared = require('../services/scheduling/shared-arrival-windows');
+      const spy = jest.spyOn(mockShared, 'verifyTechDaySharedHour').mockResolvedValue({ ok: true, reason: null });
+      const { _internals: conflictInternals } = require('../services/auto-dispatch/current-conflict');
+      const ids = await conflictInternals.overlappingStopIds(longJob, { db: {} }, new Set(['long1']), '2026-12-22');
+      expect(ids).toEqual(['later10']);
+      expect(spy).not.toHaveBeenCalled();
+      spy.mockRestore();
+      jest.dontMock('../services/rebooker');
     });
 
     it('enforces max 2 consecutive automatic shared hours in routeFitsSharedHour', () => {
@@ -1192,6 +1221,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         shift: null,
       });
       expect(occ.taken).toBe(false);
+      expect(occ.sharedHourMove).toBe(true);
       expect(Array.isArray(occ.routeOrderIds)).toBe(true);
       expect(occ.routeOrderIds).toHaveLength(2);
       expect(new Set(occ.routeOrderIds)).toEqual(new Set(['a', '__candidate__']));

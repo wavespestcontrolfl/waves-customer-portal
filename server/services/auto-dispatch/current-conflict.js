@@ -159,9 +159,14 @@ async function isDistanceCapAlertOnly(db, service, nowDate = new Date()) {
       .where({ scheduled_service_id: service.id })
       .whereNotNull('new_date')
       .orderBy('created_at', 'desc')
-      .first('initiated_by');
-    if (!latest?.initiated_by) return true;
-    return !AUTO_PLACED_INITIATORS.has(String(latest.initiated_by));
+      .first('initiated_by', 'new_date', 'new_window');
+    if (!latest?.initiated_by || !AUTO_PLACED_INITIATORS.has(String(latest.initiated_by))) return true;
+    const curDate = toDateStr(service.scheduled_date);
+    const curStart = service.window_start ? String(service.window_start).slice(0, 5) : null;
+    const logStart = latest.new_window ? String(latest.new_window).slice(0, 5) : null;
+    if (!curDate || toDateStr(latest.new_date) !== curDate) return true;
+    if (!curStart || logStart !== curStart) return true;
+    return false;
   } catch {
     return true;
   }
@@ -169,22 +174,22 @@ async function isDistanceCapAlertOnly(db, service, nowDate = new Date()) {
 
 async function filterSharedArrivalConflicts(db, service, conflictRows, dateStr, nowDate = new Date()) {
   if (!conflictRows.length) return { ids: [], alertOnly: false };
-  const { sharedArrivalWindowsLive, isHardConflictRow, verifyTechDaySharedHour } = require('../scheduling/shared-arrival-windows');
+  const { sharedArrivalWindowsLive, isHardConflictRow, canShareHour, verifyTechDaySharedHour } = require('../scheduling/shared-arrival-windows');
   const allIds = conflictRows.map((r) => String(r.id));
-  if (!sharedArrivalWindowsLive() || !service.technician_id || service.visit_id != null) {
+  const startMin = hhmmToMin(service.window_start);
+  if (!sharedArrivalWindowsLive() || !service.technician_id || service.visit_id != null || startMin == null || startMin % 60 !== 0 || !canShareHour(service)) {
     return { ids: allIds, alertOnly: false };
   }
-  const hard = conflictRows.filter((r) => isHardConflictRow(r, service.technician_id));
-  if (hard.length === conflictRows.length) return { ids: allIds, alertOnly: false };
-  const startMin = hhmmToMin(service.window_start);
-  if (startMin == null || startMin % 60 !== 0) return { ids: allIds, alertOnly: false };
+  const sameHourRows = conflictRows.filter((r) => !isHardConflictRow(r, service.technician_id) && hhmmToMin(r.window_start) === startMin);
+  if (!sameHourRows.length) return { ids: allIds, alertOnly: false };
+  const otherRows = conflictRows.filter((r) => !sameHourRows.includes(r));
   const verdict = await verifyTechDaySharedHour(db, {
     dateStr,
     techId: service.technician_id,
     hour: Math.floor(startMin / 60),
   });
-  if (verdict.ok) return { ids: hard.map((r) => String(r.id)), alertOnly: false };
-  if (hard.length === 0 && verdict.reason === 'shared_pair_too_far') {
+  if (verdict.ok) return { ids: otherRows.map((r) => String(r.id)), alertOnly: false };
+  if (otherRows.length === 0 && verdict.reason === 'shared_pair_too_far') {
     const alertOnly = await isDistanceCapAlertOnly(db, service, nowDate);
     return { ids: allIds, alertOnly };
   }
@@ -306,15 +311,15 @@ async function currentConflict(service, ctx, excludeIds) {
   if (blackout) return blackout;
   const unitIds = excludeIds || new Set([String(service.id)]);
   const overlap = await overlappingStopCheck(service, ctx, unitIds, dateStr);
-  if (overlap.ids.length) {
-    return {
-      kind: 'overlap',
-      date: dateStr,
-      with: overlap.ids,
-      ...(overlap.alertOnly ? { alertOnly: true } : {}),
-    };
+  if (overlap.ids.length && !overlap.alertOnly) {
+    return { kind: 'overlap', date: dateStr, with: overlap.ids };
   }
-  return (await mowingDayConflict(service, ctx.db, unitIds, dateStr)) || preferredDayConflict(service, ctx.db, dateStr);
+  const actionable = (await mowingDayConflict(service, ctx.db, unitIds, dateStr)) || (await preferredDayConflict(service, ctx.db, dateStr));
+  if (actionable) return actionable;
+  if (overlap.ids.length) {
+    return { kind: 'overlap', date: dateStr, with: overlap.ids, alertOnly: true };
+  }
+  return null;
 }
 
 // isOtherStop and samePlaceIdsAt are also the plan writers' taken-hour rule

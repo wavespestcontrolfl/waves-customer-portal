@@ -784,9 +784,9 @@ function evaluateSlotOccupancy(placement, occupied, sharedCtx = null) {
   }
   const shared = sharedSlotFit(placement, overlaps, sharedCtx);
   if (shared && shared.fits) {
-    return { taken: false, coVisitSameHour: false, routeOrderIds: shared.routeOrderIds };
+    return { taken: false, coVisitSameHour: false, sharedHourMove: true, routeOrderIds: shared.routeOrderIds };
   }
-  return { taken: true, coVisitSameHour: false, routeOrderIds: null };
+  return { taken: true, coVisitSameHour: false, sharedHourMove: false, routeOrderIds: null };
 }
 
 function slotTaken(placement, occupied, sharedCtx = null) {
@@ -809,8 +809,8 @@ function candidateRouteOrder(service, cand) {
 // mid-route insertion in both scoring and commit (apply.js placeInRoute); legacy
 // or mismatched candidates keep currentOrder on both sides.
 function certifiedRouteOrderIds(service, cand, stops, siblings) {
-  const allowedByCoVisit = cand?.co_visit_same_hour === true && siblings.length === 0;
-  if (isSamePlacement(service, cand) || (!canPlaceInRoute(siblings) && !allowedByCoVisit)) return null;
+  const allowedByShared = (cand?.co_visit_same_hour === true || cand?.shared_hour_move === true) && siblings.length === 0;
+  if (isSamePlacement(service, cand) || (!canPlaceInRoute(siblings) && !allowedByShared)) return null;
   if (!Array.isArray(cand.route_order_ids) || !cand.route_order_ids.length) return null;
   if ((stops || []).some((s) => s && s.technician_id == null)) return null;
   if (!routeOrderCovers(stops, cand.route_order_ids)) return null;
@@ -1126,7 +1126,9 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
     }
     const effectiveCand = occ.coVisitSameHour
       ? { ...cand, co_visit_same_hour: true, ...(occ.routeOrderIds ? { route_order_ids: occ.routeOrderIds } : {}) }
-      : cand;
+      : (occ.sharedHourMove
+        ? { ...cand, shared_hour_move: true, ...(occ.routeOrderIds ? { route_order_ids: occ.routeOrderIds } : {}) }
+        : cand);
     // A candidate certified only via mid-route insertion (cand.route_order_ids)
     // must still match the day's stops cleanly; if an unassigned stop or
     // between-read edit invalidated its order, drop it rather than keeping an
