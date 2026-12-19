@@ -147,7 +147,7 @@ export default function AdsResultsCard() {
               type="button"
               aria-pressed={p === period}
               onClick={() => setPeriod(p)}
-              className={`min-h-[44px] rounded-sm border-hairline [padding:0_12px] text-ui-body font-medium ${
+              className={`ui-btn-secondary min-h-[44px] rounded-sm border-hairline [padding:0_12px] text-ui-body font-medium ${
                 p === period ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-900 border-zinc-300"
               }`}
             >

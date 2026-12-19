@@ -1,5 +1,6 @@
 /* Waves Admin brand theme — scoped strictly to .admin-shell-v2 (never customer/tech/marketing). */
-.admin-shell-v2 {
+.admin-shell-v2,
+html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
   --surface-page: #f3f7fa;
   --surface-primary: #ffffff;
   --surface-hover: #edf5fb;
@@ -50,18 +51,18 @@
 }
 
 /* Primary CTA buttons inside Waves Admin only */
-.admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(button, a).ui-control.ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
   background-color: var(--waves-gold);
   border-color: var(--waves-gold-border);
   color: var(--waves-gold-ink);
   border-radius: 10px;
   font-weight: 600;
 }
-.admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(button, a).ui-control.ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
   background-color: var(--waves-gold-hover);
   border-color: var(--waves-gold-border);
 }
-.admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):active:not(:disabled) {
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(button, a).ui-control.ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):active:not(:disabled) {
   background-color: var(--waves-gold-active);
 }
 @media (max-width: 767px) {
@@ -303,13 +304,24 @@
   color: var(--waves-ocean);
   font-weight: 600;
 }
+.admin-shell-v2 .ui-line-tab-list { border-bottom-color: var(--border-default); }
+.admin-shell-v2 :is(.ui-line-tab, .ui-section-tab):not(.tech-field *) { color: var(--text-secondary); }
+.admin-shell-v2 :is(.ui-line-tab, .ui-section-tab):not(.tech-field *):hover:not(:disabled) { color: var(--waves-ocean); }
+.admin-shell-v2 :is(.ui-line-tab, .ui-section-tab):not(.tech-field *):focus-visible {
+  outline: 2px solid var(--waves-ocean);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+.admin-shell-v2 .ui-line-tab[aria-selected="true"],
 .admin-shell-v2 .ui-section-tab[aria-selected="true"] {
   border-bottom-color: var(--waves-ocean);
   color: var(--waves-ocean);
+  font-weight: 600;
 }
 
 @media not print {
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 {
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2,
+  html.admin-app[data-admin-theme="dark"]:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
     --surface-page: #111315;
     --surface-primary: #181b1f;
     --surface-hover: #22262c;
@@ -347,6 +359,7 @@
     border-color: var(--waves-ice-border);
     color: var(--waves-ocean);
   }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-line-tab[aria-selected="true"],
   html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-section-tab[aria-selected="true"] {
     border-bottom-color: var(--waves-ocean);
     color: var(--waves-ocean);
@@ -480,19 +493,58 @@
   .admin-shell-v2 .phone-lead-info > span:last-child:not(:first-child) { margin-left: auto; }
 }
 
-/* Selected controls should never compete with a primary action. */
-.admin-shell-v2 nav[aria-label="Lead tools"] .ui-btn-primary[aria-current],
-.admin-shell-v2 .ui-btn-primary:is([aria-current], [aria-pressed="true"], [role="tab"]):not(.tech-field *) {
+/* Dialog and Sheet portal to body. Only inherit the office theme with a mounted staff shell. */
+html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) > [data-modal-panel="true"] {
+  background-color: var(--surface-primary);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+@media (min-width: 768px) {
+  html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) > [data-modal-panel="true"] { border-radius: 14px; }
+}
+
+html.admin-app:has(.admin-shell-v2) .ui-dialog :is(.ui-dialog-title, legend):not(.tech-field *) { color: var(--waves-navy); }
+html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-field *) { border-radius: 14px; }
+html.admin-app:has(.admin-shell-v2) .ui-dialog input[type="checkbox"].appearance-none:checked:not(.tech-field *) {
   background-color: var(--waves-ocean);
   border-color: var(--waves-ocean);
-  color: var(--surface-primary);
 }
-.admin-shell-v2 .ui-btn-primary[aria-expanded]:not(.tech-field *) {
+html.admin-app:has(.admin-shell-v2) .ui-dialog input[type="checkbox"].appearance-none:checked:not(.tech-field *)::after {
+  border-color: var(--surface-primary);
+}
+
+/* A filter, view switch, or menu trigger stays secondary in every state. */
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(.ui-btn-secondary, .ui-btn-primary:is([aria-current], [aria-pressed], [aria-expanded], [role="tab"])):not(.tech-field, .tech-field *) {
   background-color: var(--surface-primary);
   border-color: var(--border-strong);
   color: var(--waves-ocean);
+  border-radius: 10px;
 }
-.admin-shell-v2 .ui-btn-primary[aria-expanded="true"]:not(.tech-field *) { background-color: var(--waves-ice); }
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(.ui-btn-secondary, .ui-btn-primary:is([aria-current], [aria-pressed], [aria-expanded], [role="tab"])):not(.tech-field, .tech-field *):where(:hover:not(:disabled)) {
+  background-color: var(--surface-hover);
+  border-color: var(--waves-ice-border);
+}
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(.ui-btn-secondary, .ui-btn-primary):not(.tech-field, .tech-field *):focus-visible {
+  outline: 2px solid var(--waves-ocean);
+  outline-offset: -2px;
+}
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(.ui-btn-secondary, .ui-btn-primary):is([aria-current]:not([aria-current="false"]), [aria-pressed="true"], [aria-expanded="true"], [role="tab"][aria-selected="true"], [data-active="true"]):not(.tech-field, .tech-field *),
+.admin-shell-v2 details[open] > summary.ui-btn-secondary {
+  background-color: var(--waves-ice);
+  border-color: var(--waves-ice-border);
+  color: var(--waves-ocean);
+  font-weight: 600;
+}
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(select, textarea, input:is([type="search"], [type="text"], [type="number"], :not([type]))).ui-control:not(:disabled, [aria-invalid="true"], .tech-field, .tech-field *) {
+  background-color: var(--surface-primary);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  border-radius: 10px;
+}
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(input, select, textarea).ui-control:not([aria-invalid="true"], .tech-field, .tech-field *):focus {
+  border-color: var(--waves-ocean);
+  --tw-ring-color: var(--waves-ice-border);
+}
 
 @media (max-width: 370px) {
   .admin-shell-v2 .ui-workspace-command[data-workspace="Schedule"] .ui-workspace-nav-action {
@@ -500,8 +552,8 @@
   }
 }
 
-/* Staff dialogs render in a portal, outside the navigation shell. */
 @media (max-width: 767px) {
+  :is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(.ui-btn-secondary, .ui-line-tab, .ui-section-tab):not(.tech-field, .tech-field *) { min-height: 44px; }
   html.admin-app:has(.admin-shell-v2) :is([data-modal-panel="true"], [role="dialog"]) :is(input, select, textarea):not([type="checkbox"], [type="radio"], [type="hidden"], [type="range"], [type="color"], [type="file"], [type="submit"], .tech-field *),
   .admin-shell-v2 .staff-settings :is(input, select, textarea).ui-control:not([type="checkbox"], [type="radio"], [type="hidden"]) {
     font-size: 16px;

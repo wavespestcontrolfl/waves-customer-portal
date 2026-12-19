@@ -306,8 +306,7 @@ function AwaitingApprovalFilterButton({ estimates, filter, setFilter, setPage })
       <Button
         type="button"
         size="sm"
-        variant={active ? "primary" : "secondary"}
-        aria-pressed={active}
+        variant="secondary" aria-pressed={active}
         onClick={() => {
           setFilter(active ? "all" : "awaiting_approval");
           setPage?.(1);
@@ -1307,7 +1306,7 @@ function WorkQueueRail({ value, onChange, counts }) {
       {" "}
       <Button
         type="button"
-        variant={value === "all" ? "primary" : "ghost"}
+        variant="secondary" aria-pressed={value === "all"}
         onClick={() => onChange("all")}
         className="w-full justify-between gap-2 text-left"
       >
@@ -1332,7 +1331,7 @@ function WorkQueueRail({ value, onChange, counts }) {
                 <Button
                   key={key}
                   type="button"
-                  variant={active ? "primary" : "ghost"}
+                  variant="secondary" aria-pressed={active}
                   onClick={() => onChange(key)}
                   className="w-full justify-between gap-2 text-left"
                 >
@@ -1636,7 +1635,7 @@ function EstimatePricingAuditModal({
                   <Button
                     key={item.key}
                     type="button"
-                    variant={focus === item.key ? "primary" : "secondary"}
+                    variant="secondary" aria-pressed={focus === item.key}
                     size="sm"
                     onClick={() => setFocus(item.key)}
                   >

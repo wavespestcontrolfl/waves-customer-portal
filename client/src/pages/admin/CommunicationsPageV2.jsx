@@ -4771,12 +4771,8 @@ export function SmsTab({
           <button
             type="button"
             onClick={returnToThreads}
-            className={cn(
-              "border-0 appearance-none px-3.5 py-2.5 md:py-1 min-h-[44px] md:min-h-0 text-14 md:text-12 normal-case md:uppercase tracking-normal md:tracking-label rounded-xs u-focus-ring transition-colors",
-              smsView === "threads" || smsView === "conversation"
-                ? "bg-zinc-900 text-white"
-                : "bg-transparent text-ink-secondary hover:bg-zinc-50",
-            )}
+            aria-pressed={smsView === "threads" || smsView === "conversation"}
+            className="ui-btn-secondary border-0 appearance-none px-3.5 py-2.5 md:py-1 min-h-[44px] md:min-h-0 text-14 normal-case tracking-normal rounded-xs u-focus-ring transition-colors"
           >
             Conversations
           </button>{" "}
@@ -4791,12 +4787,8 @@ export function SmsTab({
                 void loadData(smsSearchRef.current, { statusFilter: "all" });
               }
             }}
-            className={cn(
-              "border-0 appearance-none px-3.5 py-2.5 md:py-1 min-h-[44px] md:min-h-0 text-14 md:text-12 normal-case md:uppercase tracking-normal md:tracking-label rounded-xs u-focus-ring transition-colors",
-              smsView === "log"
-                ? "bg-zinc-900 text-white"
-                : "bg-transparent text-ink-secondary hover:bg-zinc-50",
-            )}
+            aria-pressed={smsView === "log"}
+            className="ui-btn-secondary border-0 appearance-none px-3.5 py-2.5 md:py-1 min-h-[44px] md:min-h-0 text-14 normal-case tracking-normal rounded-xs u-focus-ring transition-colors"
           >
             Log View
           </button>{" "}

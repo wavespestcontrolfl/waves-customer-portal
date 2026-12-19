@@ -1032,7 +1032,7 @@ function CustomersCommandHeader({ view, onViewChange, onAddCustomer, isAdmin, co
 function PhoneListOptions({ children }) {
   return (
     <details className="customer-list-options">
-      <summary className="u-focus-ring">List options</summary>
+      <summary className="ui-btn-secondary u-focus-ring">List options <ChevronDown size={16} aria-hidden /></summary>
       <div className="flex flex-wrap items-end gap-2 py-2">{children}</div>
     </details>
   );
@@ -1056,7 +1056,7 @@ function PhoneDirectoryControls({
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         {!onReset && results}
-        <Button variant="ghost" aria-expanded={expanded} aria-controls={optionsId}
+        <Button variant="secondary" aria-expanded={expanded} aria-controls={optionsId}
           onClick={() => setExpanded(!expanded)}>
           List options <ChevronDown size={16} aria-hidden />
         </Button>
@@ -1118,11 +1118,12 @@ function CustomerDirectoryToolbar({
       onClick={onFilter}
       aria-label="Filter customers"
       className="shrink-0 gap-2"
+      data-active={activeFilterCount > 0}
     >
       <Filter size={16} strokeWidth={1.75} />
       Filter
       {activeFilterCount > 0 && (
-        <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-full bg-zinc-900 text-white font-mono text-14">
+        <span className="customer-filter-count inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full font-mono text-14 font-semibold">
           {activeFilterCount}
         </span>
       )}
@@ -1185,12 +1186,10 @@ function FilterPill({ active, onClick, alert = false, children }) {
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "text-14 px-3 h-11 rounded-full border-hairline whitespace-nowrap transition-colors",
-        active
-          ? alert
-            ? "bg-alert-bg text-alert-fg border-alert-fg"
-            : "bg-zinc-900 text-white border-zinc-900"
-          : "bg-white text-ink-secondary border-zinc-200 hover:bg-zinc-50",
+        "u-focus-ring shrink-0 text-14 px-3 min-h-11 rounded-[10px] border-hairline whitespace-nowrap transition-colors",
+        active && alert
+          ? "bg-alert-bg text-alert-fg border-alert-fg font-semibold"
+          : "ui-btn-secondary",
       )}
     >
       {children}
@@ -1904,7 +1903,7 @@ function CustomerFiltersDialog({
           <div className="text-14 font-medium text-ink-secondary mb-1.5">
             Last visited
           </div>{" "}
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain pb-1 sm:flex-wrap">
             {[
               { v: "all", l: "Any" },
               { v: "30", l: "≤ 30 days" },
@@ -1930,7 +1929,7 @@ function CustomerFiltersDialog({
           <div className="text-14 font-medium text-ink-secondary mb-1.5">
             Cards on file
           </div>{" "}
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain pb-1 sm:flex-wrap">
             {[
               { v: "all", l: "Any" },
               { v: "has", l: "Has card" },
@@ -1951,7 +1950,7 @@ function CustomerFiltersDialog({
           <div className="text-14 font-medium text-ink-secondary mb-1.5">
             Status
           </div>{" "}
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain pb-1 sm:flex-wrap">
             {[
               { v: "all", l: "All" },
               { v: "active_customer", l: "Active" },
@@ -1981,7 +1980,7 @@ function CustomerFiltersDialog({
           <div className="text-14 font-medium text-ink-secondary mb-1.5">
             House notes
           </div>{" "}
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain pb-1 sm:flex-wrap">
             {[
               { v: "all", l: "Any" },
               { v: "missing", l: "Missing note" },
@@ -2004,7 +2003,7 @@ function CustomerFiltersDialog({
           <div className="text-14 font-medium text-ink-secondary mb-1.5">
             Tier
           </div>{" "}
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain pb-1 sm:flex-wrap">
             {[
               { v: "all", l: "All Tiers" },
               { v: "Platinum", l: "Platinum" },
@@ -3044,7 +3043,7 @@ export default function CustomersPageV2() {
             <h2 className="text-ui-label font-medium text-ink-primary mb-1.5">
               Stage
             </h2>{" "}
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="customer-stage-strip flex items-center gap-2 overflow-x-auto pb-1">
               {KANBAN_STAGES.map((key) => {
                 const stage = STAGE_MAP[key];
                 const count = (pipelineGroups[key] || []).length;
@@ -3053,22 +3052,13 @@ export default function CustomersPageV2() {
                   <button data-ui-text-action
                     key={key}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setPipelineStageMobile(key)}
-                    className={cn(
-                      "inline-flex items-center justify-between gap-2 ui-label px-3 h-11 rounded-sm border-hairline transition-colors u-focus-ring",
-                      active
-                        ? "bg-zinc-900 text-white border-zinc-900"
-                        : "bg-white text-ink-secondary border-zinc-300",
-                    )}
+                    className="ui-btn-secondary inline-flex shrink-0 items-center gap-2 text-14 font-medium px-3.5 min-h-11 border-hairline whitespace-nowrap transition-colors u-focus-ring"
                   >
                     {" "}
-                    <span className="truncate">{stage.label}</span>{" "}
-                    <span
-                      className={cn(
-                        "u-nums text-ui-caption flex-shrink-0",
-                        active ? "text-white/80" : "text-ink-tertiary",
-                      )}
-                    >
+                    <span>{stage.label}</span>{" "}
+                    <span className="u-nums text-14">
                       {count}
                     </span>{" "}
                   </button>

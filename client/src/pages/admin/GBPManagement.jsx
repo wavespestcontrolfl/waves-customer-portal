@@ -361,7 +361,7 @@ export default function GBPManagement() {
               setSelectedLocId(l.id);
               setSubTab("overview");
             }}
-            variant={loc?.id === l.id ? "primary" : "secondary"}
+            variant="secondary" aria-pressed={loc?.id === l.id}
             className="min-w-[170px] text-left flex-col items-start"
           >
             {" "}
@@ -380,7 +380,7 @@ export default function GBPManagement() {
               className={
                 "text-ui-body mt-[4px] " +
                 (loc?.id === l.id
-                  ? "text-white"
+                  ? "text-current"
                   : l.authError
                     ? "text-alert-fg"
                     : "text-ink-secondary")
@@ -425,7 +425,7 @@ export default function GBPManagement() {
             <Button
               key={g.key}
               onClick={() => setSubTab(g.tabs[0])}
-              variant={isActive ? "primary" : "secondary"}
+              variant="secondary" aria-pressed={isActive}
             >
               {g.label}
               {badge > 0 && <span>{badge}</span>}
@@ -442,7 +442,7 @@ export default function GBPManagement() {
               <Button
                 key={k}
                 onClick={() => setSubTab(k)}
-                variant={isActive ? "primary" : "secondary"}
+                variant="secondary" aria-pressed={isActive}
               >
                 {t.label}
                 {t.badge > 0 && <span>{t.badge}</span>}
@@ -1493,11 +1493,7 @@ function ChangeHistoryTab({
               onClick={() => {
                 setFilter(f === "all" ? "" : f);
               }}
-              variant={
-                (filter || "") === (f === "all" ? "" : f)
-                  ? "primary"
-                  : "secondary"
-              }
+              variant="secondary" aria-pressed={(filter || "") === (f === "all" ? "" : f)}
             >
               {f}
             </Button>
@@ -1946,7 +1942,7 @@ function NotificationsTab({ showToast }) {
                 <Button
                   key={f}
                   onClick={() => toggleField(f)}
-                  variant={active ? "primary" : "secondary"}
+                  variant="secondary" aria-pressed={active}
                 >
                   {f.replace(/_/g, " ")}
                 </Button>

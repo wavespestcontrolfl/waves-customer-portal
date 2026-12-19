@@ -8325,14 +8325,14 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
           return (
             <button
               key={h.id}
-              type="button"
+              type="button" aria-pressed={active}
               disabled={saving}
               onClick={() => {
                 if (saving) return;
                 if (draft) closeEditor();
                 setSelectedPropertyId(isPrimary ? null : h.id);
               }}
-              className={`px-2.5 py-1 rounded-xs text-ui-label border-hairline transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+              className={`ui-btn-secondary px-2.5 py-1 rounded-xs text-ui-label border-hairline transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                 active
                   ? "bg-zinc-900 text-white border-zinc-900 font-medium"
                   : "bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-50"
@@ -8780,12 +8780,8 @@ function CustomerProfileTimeline({
                 key={f.key}
                 onClick={() => setTimelineFilter(f.key)}
                 disabled={timelineError}
-                className={cn(
-                  "h-6 px-2.5 text-ui-caption ui-label font-medium rounded-xs border-hairline u-focus-ring transition-colors",
-                  timelineFilter === f.key
-                    ? "bg-zinc-900 text-white border-zinc-900"
-                    : "bg-white text-ink-secondary border-zinc-200 hover:bg-zinc-100",
-                )}
+                aria-pressed={timelineFilter === f.key}
+                className="ui-btn-secondary h-6 px-2.5 text-ui-caption ui-label font-medium rounded-xs border-hairline u-focus-ring transition-colors"
               >
                 {f.label}
               </button>

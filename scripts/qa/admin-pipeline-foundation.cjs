@@ -97,6 +97,7 @@ function bodyFor(url, method) {
   if (p === "/api/admin/usage/track") return { ok: true };
   if (p === "/api/admin/consultations/stats") return { booked: 0 };
   if (p === "/api/admin/leads") return { leads: [url.searchParams.get("id") === linkedLead.id ? linkedLead : lead], total: 1 };
+  if (p === "/api/admin/leads/followup-queue") return {};
   if (p === "/api/admin/leads/sources") return { sources: [source] };
   if (p === "/api/admin/customers") return { customers: [customer], total: 1 };
   if (p === "/api/admin/dispatch/technicians") return { technicians: [] };
@@ -470,28 +471,20 @@ async function main() {
       if (width < 768) assert.equal(await tools.innerText(), "Analytics");
       await page.getByText("Channel comparison").waitFor();
       await page.getByText("Organic", { exact: true }).waitFor();
-      assert.equal(await analyticsButton.getAttribute("aria-current"), "page");
-      assert.match(await analyticsButton.getAttribute("class"), /bg-zinc-900/);
-      await page.mouse.move(0, 0);
-      await analyticsButton.evaluate((node) =>
-        Promise.all(
-          node.getAnimations().map((animation) => animation.finished),
-        ),
-      );
-      assert.deepEqual(
-        await analyticsButton.evaluate((node) => {
-          const style = getComputedStyle(node);
-          return {
-            backgroundColor: style.backgroundColor,
-            color: style.color,
-          };
-        }),
-        {
-          backgroundColor: "rgb(6, 90, 140)",
-          color: "rgb(255, 255, 255)",
-        },
-        `Selected analytics control contrast at ${width}`,
-      );
+      async function assertCurrentTool(button, label) {
+        assert.equal(await button.getAttribute("aria-current"), "page");
+        await page.mouse.move(0, 0);
+        await button.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
+        assert.deepEqual(
+          await button.evaluate((node) => {
+            const style = getComputedStyle(node);
+            return [style.backgroundColor, style.color];
+          }),
+          ["rgb(227, 245, 253)", "rgb(6, 90, 140)"],
+          `Selected ${label} control at ${width}`,
+        );
+      }
+      await assertCurrentTool(analyticsButton, "Analytics");
       const analyticsShot = path.join(output, `leads-analytics-${width}.png`);
       await page.screenshot({ path: analyticsShot, fullPage: true });
       report.screenshots.push(analyticsShot);
@@ -506,6 +499,12 @@ async function main() {
         ),
         `Leads overflow at ${width}`,
       );
+      const followUp = page.getByRole("navigation", { name: "Lead tools" })
+        .getByRole("button", { name: "Follow-Up", exact: true });
+      await followUp.click();
+      await page.getByText("No unanswered hot clicks right now.", { exact: true }).waitFor();
+      await assertCurrentTool(followUp, "Follow-Up");
+      assert.deepEqual(await page.getByTestId("lead-followup-panel").evaluate(visibleTypography), []);
       if (leadsOnly) {
         report.scenarios.push({
           width,

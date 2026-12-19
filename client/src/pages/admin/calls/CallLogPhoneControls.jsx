@@ -52,7 +52,7 @@ export function CallLogFilterBars({
               aria-pressed={active}
               onClick={() => toggle(pill.key)}
               className={cn(
-                "inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-14 font-medium transition-colors u-focus-ring",
+                "ui-btn-secondary inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-14 font-medium transition-colors u-focus-ring",
                 active
                   ? "bg-zinc-900 text-white border border-zinc-900"
                   : "bg-white text-ink-primary border-hairline border-zinc-200 hover:bg-zinc-50",
@@ -62,7 +62,7 @@ export function CallLogFilterBars({
               <span
                 className={cn(
                   "font-mono u-nums text-13",
-                  active ? "text-zinc-300" : pill.alert ? "text-alert-fg font-semibold" : "text-ink-tertiary",
+                  active ? "text-current" : pill.alert ? "text-alert-fg font-semibold" : "text-ink-tertiary",
                 )}
               >
                 {pill.count}

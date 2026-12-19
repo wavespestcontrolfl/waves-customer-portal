@@ -307,7 +307,7 @@ function DashboardTab({ domain }) {
           <Button
             key={p}
             onClick={() => setPeriod(p)}
-            variant={period === p ? "primary" : "secondary"}
+            variant="secondary" aria-pressed={period === p}
           >
             {p === 7 ? "7 Days" : p === 28 ? "28 Days" : "90 Days"}
           </Button>
@@ -357,7 +357,7 @@ function DashboardTab({ domain }) {
               <Button
                 key={k}
                 onClick={() => setQueryFilter(k)}
-                variant={queryFilter === k ? "primary" : "secondary"}
+                variant="secondary" aria-pressed={queryFilter === k}
               >
                 {l}
               </Button>
@@ -1055,7 +1055,7 @@ function GeoGridTab() {
             <Button
               key={v}
               onClick={() => setView(v)}
-              variant={view === v ? "primary" : "secondary"}
+              variant="secondary" aria-pressed={view === v}
             >
               {v}
             </Button>
@@ -1537,7 +1537,7 @@ function RankingsMonitorTab() {
             <Button
               key={p}
               onClick={() => setPeriod(p)}
-              variant={period === p ? "primary" : "secondary"}
+              variant="secondary" aria-pressed={period === p}
             >
               {p === 7 ? "7 Days" : p === 28 ? "28 Days" : "3 Months"}
             </Button>
@@ -2707,7 +2707,7 @@ function BacklinksTab() {
               key={t.key}
               onClick={() => setSubTab(t.key)}
               className="whitespace-nowrap shrink-0"
-              variant={subTab === t.key ? "primary" : "secondary"}
+              variant="secondary" aria-pressed={subTab === t.key}
             >
               {t.label}
             </Button>
@@ -3061,7 +3061,7 @@ function LinkBuildingBoard({ canRun }) {
               key={v.key}
               onClick={() => setView(v.key)}
               className="whitespace-nowrap"
-              variant={view === v.key ? "primary" : "secondary"}
+              variant="secondary" aria-pressed={view === v.key}
             >
               {v.label}
             </Button>
@@ -6542,7 +6542,7 @@ function BySiteTab() {
           <Button
             key={d}
             onClick={() => setDays(d)}
-            variant={days === d ? "primary" : "secondary"}
+            variant="secondary" aria-pressed={days === d}
           >
             {d}d
           </Button>
@@ -6889,7 +6889,7 @@ function AnalyticsTab() {
           <Button
             key={d}
             onClick={() => setDays(d)}
-            variant={days === d ? "primary" : "secondary"}
+            variant="secondary" aria-pressed={days === d}
           >
             {d}d
           </Button>
@@ -7919,7 +7919,7 @@ function UrlIntelTab({ domain }) {
                 setSubTab(st.key);
                 setScanPage(0);
               }}
-              variant={subTab === st.key ? "primary" : "secondary"}
+              variant="secondary" aria-pressed={subTab === st.key}
             >
               {st.label}
             </Button>
@@ -8505,7 +8505,7 @@ function ActionsTab({ domain }) {
             <Button
               key={st.key}
               onClick={() => changeSubTab(st.key)}
-              variant={subTab === st.key ? "primary" : "secondary"}
+              variant="secondary" aria-pressed={subTab === st.key}
             >
               {st.label}
             </Button>
@@ -8977,7 +8977,7 @@ function IndexationTab({ domain }) {
           <Button
             key={st.key}
             onClick={() => setSubTab(st.key)}
-            variant={subTab === st.key ? "primary" : "secondary"}
+            variant="secondary" aria-pressed={subTab === st.key}
           >
             {st.label}
           </Button>

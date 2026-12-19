@@ -106,7 +106,9 @@ describe("Waves Admin shell chrome & scoping", () => {
       </>,
     );
     expect(screen.getByRole("button", { name: "Save" })).toHaveClass("ui-btn-primary");
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("ui-btn-secondary");
     expect(screen.getByRole("button", { name: "Cancel" })).not.toHaveClass("ui-btn-primary");
+    expect(screen.getByRole("button", { name: "Delete" })).not.toHaveClass("ui-btn-secondary");
     expect(screen.getByRole("button", { name: "More" })).not.toHaveClass("ui-btn-primary");
     expect(screen.getByRole("button", { name: "Delete" })).not.toHaveClass("ui-btn-primary");
   });

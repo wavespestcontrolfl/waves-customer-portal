@@ -1810,7 +1810,7 @@ export default function EmailTemplatesPanelV2() {
     <div className="space-y-4">
       <div className="flex gap-2 flex-wrap">
         <Button
-          variant={activeView === "templates" ? "primary" : "secondary"}
+          variant="secondary" aria-pressed={activeView === "templates"}
           size="sm"
           className="gap-2"
           onClick={() => setActiveView("templates")}
@@ -1829,7 +1829,7 @@ export default function EmailTemplatesPanelV2() {
           <Plus size={14} /> New Template
         </Button>
         <Button
-          variant={activeView === "history" ? "primary" : "secondary"}
+          variant="secondary" aria-pressed={activeView === "history"}
           size="sm"
           className="gap-2"
           onClick={() => setActiveView("history")}
@@ -1837,7 +1837,7 @@ export default function EmailTemplatesPanelV2() {
           <History size={14} /> Send History
         </Button>
         <Button
-          variant={activeView === "issues" ? "primary" : "secondary"}
+          variant="secondary" aria-pressed={activeView === "issues"}
           size="sm"
           className="gap-2"
           onClick={() => setActiveView("issues")}
@@ -1845,7 +1845,7 @@ export default function EmailTemplatesPanelV2() {
           <AlertTriangle size={14} /> Issues
         </Button>
         <Button
-          variant={activeView === "suppressions" ? "primary" : "secondary"}
+          variant="secondary" aria-pressed={activeView === "suppressions"}
           size="sm"
           className="gap-2"
           onClick={() => setActiveView("suppressions")}
@@ -1853,7 +1853,7 @@ export default function EmailTemplatesPanelV2() {
           <ShieldCheck size={14} /> Suppressions
         </Button>
         <Button
-          variant={activeView === "deliverability" ? "primary" : "secondary"}
+          variant="secondary" aria-pressed={activeView === "deliverability"}
           size="sm"
           className="gap-2"
           onClick={() => setActiveView("deliverability")}

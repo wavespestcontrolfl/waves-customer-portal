@@ -587,20 +587,13 @@ function ownValue(record, key) {
 function RailItem({ label, count, active, onClick }) {
   return (
     <Button
-      variant={active ? "primary" : "ghost"}
+      variant="secondary"
       onClick={onClick}
       aria-pressed={active}
-      className={
-        "mb-1 flex min-h-11 w-full items-center justify-between gap-2 rounded-sm px-3 text-left text-ui-body font-medium u-focus-ring " +
-        (active ? "bg-zinc-900 text-white" : "text-zinc-900 hover:bg-zinc-100")
-      }
+      className="mb-1 flex min-h-11 w-full items-center justify-between gap-2 px-3 text-left text-ui-body font-medium u-focus-ring"
     >
       <span className="truncate">{label}</span>
-      <span
-        className={
-          "u-nums shrink-0 " + (active ? "text-zinc-200" : "text-ink-secondary")
-        }
-      >
+      <span className="u-nums shrink-0">
         {count}
       </span>
     </Button>
@@ -1014,7 +1007,7 @@ function CompactCategoryChips({ counts, selectedView, onChange }) {
       {items.map((item) => (
         <Button
           key={item.key}
-          variant={selectedView === item.key ? "primary" : "secondary"}
+          variant="secondary" aria-pressed={selectedView === item.key}
           className="shrink-0"
           onClick={() => onChange(item.key)}
         >

@@ -2536,7 +2536,7 @@ export default function ReviewsPage() {
                 key={key}
                 type="button"
                 onClick={() => setActiveTab(key)}
-                variant={active ? "primary" : "secondary"}
+                variant="secondary" aria-pressed={active}
               >
                 <LeafIcon size={14} strokeWidth={1.9} />
                 {leaf.label}
