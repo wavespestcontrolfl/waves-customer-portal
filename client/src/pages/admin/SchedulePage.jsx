@@ -21,6 +21,7 @@ import {
   StationZoomStack,
 } from "../../components/StationMarkingControls";
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
+import { initialEditableServiceNotes, ScheduleAppointmentNoteField } from "../../components/schedule/ScheduleAppointmentNoteField";
 import OnSiteContactFields, { changedOnSitePatch, normalizeOnSiteDraft, onSiteContactPayload, savedServiceContactsOf } from "../../components/schedule/OnSiteContactFields";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
 import { useAdminPortalShellClass, useFieldPortalClass } from "../../components/tech/fieldPortal";
@@ -2017,7 +2018,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     })(),
     technicianId: service.technicianId || "",
     routeOrder: service.routeOrder || "",
-    notes: service.notes || "",
+    notes: initialEditableServiceNotes(service),
     // Per-job third-party Bill-To override + PO. Empty payerId = inherit the
     // customer's default payer (or self-pay). selfPayOverride pins the visit to
     // "customer pays (self)" so an account default payer is NOT inherited.
@@ -6698,33 +6699,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               {" "}
               <h2 data-editor-section="notes" tabIndex={-1} style={sectionTitleStyle}>Notes</h2>{" "}
               <label style={labelStyle}>Appointment notes</label>{" "}
-              <textarea value={form.notes} onChange={(e) => update("notes", e.target.value)} disabled={saving} rows={5} className="font-medium" style={{ ...inputStyle, resize: "vertical" }} />{" "}
+              <ScheduleAppointmentNoteField value={form.notes} service={service} disabled={saving} onChange={(v) => update("notes", v)} rows={5} className="font-medium" style={{ ...inputStyle, resize: "vertical" }} hintClassName="" hintStyle={{ fontSize: 12, color: D.muted, marginTop: 4 }} />{" "}
               <div style={{ marginTop: 14 }}><OnSiteContactFields value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(customer)} autoTextsEnabled={Boolean(service.onsiteContactAutoTextsEnabled)} mode="edit" disabled={saving} idPrefix="edit-appt-onsite" /></div>
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  cursor: "pointer",
-                  marginTop: 14,
-                  padding: "11px 12px",
-                  background: "#F9FAFB",
-                  border: `1px solid ${D.border}`,
-                  borderRadius: 4,
-                }}
-              >
-                {" "}
-                <input
-                  type="checkbox"
-                  checked={createInvoice}
-                  onChange={(e) => setCreateInvoice(e.target.checked)}
-                  style={{ width: 16, height: 16, accentColor: D.green }}
-                />{" "}
-                <span
-                  style={{ fontSize: 13, color: "#111827", fontWeight: 500 }}
-                >
-                  Create invoice on completion
-                </span>{" "}
+              <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", marginTop: 14, padding: "11px 12px", background: "#F9FAFB", border: `1px solid ${D.border}`, borderRadius: 4 }}>{" "}
+                <input type="checkbox" checked={createInvoice} onChange={(e) => setCreateInvoice(e.target.checked)} style={{ width: 16, height: 16, accentColor: D.green }} />{" "}
+                <span style={{ fontSize: 13, color: "#111827", fontWeight: 500 }}>Create invoice on completion</span>{" "}
               </label>
               <div style={{ marginTop: 14 }}>
                 <label style={labelStyle}>Bill to (third-party payer)</label>

@@ -1975,7 +1975,20 @@ router.patch('/:serviceId/note', async (req, res, next) => {
     // technicianCurrentVisitFilter) rather than the live one — still
     // fenced to the technician's own, non-dead, in-window rows.
     await db.transaction(async (trx) => {
-      await lockOwnedLiveVisit(trx, req, req.params.serviceId, ['id'], { allowCompleted: true });
+      const lockedVisit = await lockOwnedLiveVisit(
+        trx,
+        req,
+        req.params.serviceId,
+        ['id', 'customer_id', 'property_id', 'scheduled_date', 'window_start', 'status', 'technician_id', 'notes'],
+        { allowCompleted: true },
+      );
+      await require('../services/scheduling/schedule-notes-and-alerts').assertSafeScheduleNoteWrite(
+        trx,
+        req,
+        lockedVisit,
+        text,
+        { mode: 'note_only', notesChanged: true },
+      );
       const updated = await trx('scheduled_services')
         .where({ id: req.params.serviceId })
         .update({ notes: text, updated_at: new Date() })

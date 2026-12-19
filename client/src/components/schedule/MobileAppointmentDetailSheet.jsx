@@ -29,6 +29,7 @@ import CancelFeeNotice from './CancelFeeNotice';
 import SkipVisitOption from './SkipVisitOption';
 import VisitHoldControls, { OnHoldChip } from './VisitHoldControls';
 import ArrivalAlertHeader, { CustomerCallAction } from './ArrivalAlertHeader';
+import { ScheduleAppointmentNoteField, useSyncedAppointmentNote } from './ScheduleAppointmentNoteField';
 import { OnSiteContactSection } from './OnSiteContactRow';
 import MobileCustomerDetailSheet from './MobileCustomerDetailSheet';
 import RainOutSheet from './RainOutSheet';
@@ -232,10 +233,9 @@ export default function MobileAppointmentDetailSheet({
   notesEditable = true,
   onActiveFlowChange = null,
 }) {
-  const [note, setNote] = useState(service?.notes || '');
+  const { note, setNote, noteSavedAt, setNoteSavedAt, noteDirty: syncedNoteDirty } = useSyncedAppointmentNote(service);
   const [showOutcome, setShowOutcome] = useState(false);
   const [savingNote, setSavingNote] = useState(false);
-  const [noteSavedAt, setNoteSavedAt] = useState(null);
   const [actionBusy, setActionBusy] = useState('');
   // Cancel confirm panel — replaces the old window.confirm so the operator
   // always chooses whether the customer gets the cancellation text.
@@ -566,7 +566,7 @@ export default function MobileAppointmentDetailSheet({
     ? 'Continue project'
     : 'Complete project';
 
-  const noteDirty = notesEditable && (service?.notes || '') !== note;
+  const noteDirty = notesEditable && syncedNoteDirty;
   const activeFlowOpen = nestedOverlayOpen || Boolean(actionBusy) || savingNote || noteDirty;
   useLayoutEffect(() => {
     onActiveFlowChange?.(activeFlowOpen, service);
@@ -670,7 +670,7 @@ export default function MobileAppointmentDetailSheet({
 
   // Only attach notes when the server actually loaded them; otherwise preserve the caller's object
   // so reopening Details from Fast Complete never unlocks a blank editor that overwrites stored notes.
-  const serviceWithNote = () => (notesEditable ? { ...service, notes: note } : service);
+  const serviceWithNote = () => (notesEditable && !service?.notesRedacted ? { ...service, notes: note } : service);
 
   const completeService = () => {
     withSavedNote(() => onCompleteService?.(serviceWithNote()));
@@ -1118,13 +1118,15 @@ export default function MobileAppointmentDetailSheet({
           </div>
           {notesEditable ? (
             <>
-              <textarea
+              <ScheduleAppointmentNoteField
                 aria-label="Appointment note"
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
+                service={service}
+                onChange={setNote}
                 rows={4}
-                className="w-full bg-white border-hairline border-zinc-300 rounded-sm px-3 py-3 text-ink-primary focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900"
+                className="w-full bg-white border-hairline border-zinc-300 rounded-sm px-3 py-3 text-ink-primary focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900 disabled:opacity-60"
                 style={{ fontSize: 16, resize: 'vertical', minHeight: 96, fontFamily: 'inherit' }}
+                hintStyle={{ fontSize: 13 }}
               />
               <div className="flex items-center justify-between mt-2">
                 <span className="text-ink-tertiary" style={{ fontSize: 14 }}>
