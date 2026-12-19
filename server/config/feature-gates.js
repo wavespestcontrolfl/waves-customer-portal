@@ -6,6 +6,10 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_CALL_MISSED_INSTANT_SMS=true (owner 2026-12-18 "go all", est. Twilio SMS share of $0.11-$0.24/day / $3.16-$7.20/mo across Phase 2a, dark by default: 1-min unsigned "Waves" SMS on missed inbound calls / lead voicemails deduped against GATE_MISSED_CALL_TEXT_BACK & voicemail_sms_claims, under caller-local + ET quiet hours, 2/24h cap, STOP/past-decline vetoes & 1 open question; owner flips after $0 60d replay. Kill: unset.)
+ *   GATE_CALL_PRICE_LINK_SMS=true (owner 2026-12-18 "go all", est. Twilio SMS share of $0.11-$0.24/day / $3.16-$7.20/mo across Phase 2a, dark by default: unsigned "Waves" residential price link SMS when caller asks for a quote under Phase 2a quiet-hours/cap/STOP/past-decline guards; owner flips after $0 60d replay. Kill: unset.)
+ *   GATE_CALL_ROUTE_SLOT_OFFER=true (owner 2026-12-18 "go all", est. Twilio SMS share of $0.11-$0.24/day / $3.16-$7.20/mo across Phase 2a, dark by default: texts 2 nearby open route slots in 10-15 min on unbooked requested calls + live-recheck 1/2 reply booking [full sentences go to Messages inbox, 48h lawn rain holds, Sundays open, served SWFL only]; owner flips after $0 60d replay. Kill: unset.)
+ *   GATE_CALL_ADDRESS_CLARIFY_SMS=true (owner 2026-12-18 "go all", est. Twilio SMS share of $0.11-$0.24/day / $3.16-$7.20/mo across Phase 2a, dark by default: 1-fact unsigned "Waves" street-address clarify SMS when confirmed on-the-hour call is held strictly on missing/unverified address under Phase 2a guards; owner flips after $0 60d replay. Kill: unset.)
  *   GATE_DYNAMIC_SALES_LADDER=true (owner 2026-12-18 "ok do your picks", $0/mo vendor spend, dark by default: enables the first-dollar rolling 90-day dynamic sales commission ladder [10% Starter 0-4, 13% Builder 5-11, 16% Closer 12-23, 20% Top Producer 24+ on Pest/Mosquito; Lawn capped at 13%; Commercial/one-time flat 10%; 80+ monthly quality score gate with 10% floor; Visit #2 early-cancel guard; 50/50 annual prepay split; zero-pay route-cancel audit log] through the April 30, 2027 pilot. Read at call time via dynamicSalesLadderLive(), strict 'true'. Off = flat 10% legacy commission rules byte-identically and zero route-cancel audit writes. Money/commission gate — owner-flip only. Kill = unset.)
  *   GATE_ESTIMATE_PHOTO_WALKTHROUGH=true (owner 2026-12-18 "build now", $0/mo, dark by default: enables admin upload/edit/reorder/delete/publish of 1-6 EXIF-stripped site walkthrough photos per estimate [estimate_walkthrough_photos + frozen estimate_walkthrough_snapshots] and customer-facing display inside Estimate Glass service cards and EstimateProposalDocument PDF with instant live hide/delete pull and strict copy/no-annual-total validation. Read at call time via estimatePhotoWalkthroughLive(), strict 'true'. Off = admin routes answer 404 {enabled:false}, freeze skips, and public /data omits walkthroughPhotos byte-identically. Kill = unset.)
  *   GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI=true (owner 2026-12-18 "build now", paid Gemini vision spend ~$0.08-$0.45/mo at 20-100 photo quotes/mo, dark by default: enables admin "Draft captions" Gemini vision pass grounded in Waves live county protocols with DB-backed per-estimate [3] and daily [40] caps and mandatory staff review [reviewed_at] before publish. Separate from GATE_ESTIMATE_PHOTO_WALKTHROUGH so killing AI never pulls already-sent customer photos. Read at call time via estimatePhotoWalkthroughAiLive(), strict 'true'. Off = /analyze answers 404 {enabled:false} and zero model calls run. Kill = unset.)
@@ -10019,3 +10023,45 @@ function dynamicSalesLadderLive(env = process.env) {
 }
 // GATE_DYNAMIC_SALES_LADDER reader, on its own line so gate PRs never conflict.
 module.exports.dynamicSalesLadderLive = dynamicSalesLadderLive;
+
+// GATE_CALL_MISSED_INSTANT_SMS read at CALL time (owner 2026-12-18 "go all", Phase 2a, DARK by default).
+// Strict 'true'. Sends a 1-minute unsigned "Waves" SMS on missed inbound calls / lead voicemails not already
+// claimed by GATE_MISSED_CALL_TEXT_BACK or voicemail_sms_claims, under caller-local + ET 8 AM-8 PM quiet hours,
+// max 2 touches/24h, STOP/past-decline vetoes, and max 1 open question per phone. Spend + customer comms gate —
+// owner flips only after reviewing $0 60-day replay pack. Kill = unset.
+function callMissedInstantSmsLive(env = process.env) {
+  return env.GATE_CALL_MISSED_INSTANT_SMS === 'true';
+}
+// GATE_CALL_MISSED_INSTANT_SMS reader, on its own line so gate PRs never conflict.
+module.exports.callMissedInstantSmsLive = callMissedInstantSmsLive;
+
+// GATE_CALL_PRICE_LINK_SMS read at CALL time (owner 2026-12-18 "go all", Phase 2a, DARK by default).
+// Strict 'true'. Texts the public residential estimate pricing link when a caller asks for a quote and no visit
+// is booked, under shared Phase 2a guards (quiet hours, touch cap, STOP/past-decline, 1 open question, unsigned "Waves").
+// Spend + customer comms gate — owner flips only after reviewing $0 60-day replay pack. Kill = unset.
+function callPriceLinkSmsLive(env = process.env) {
+  return env.GATE_CALL_PRICE_LINK_SMS === 'true';
+}
+// GATE_CALL_PRICE_LINK_SMS reader, on its own line so gate PRs never conflict.
+module.exports.callPriceLinkSmsLive = callPriceLinkSmsLive;
+
+// GATE_CALL_ROUTE_SLOT_OFFER read at CALL time (owner 2026-12-18 "go all", Phase 2a, DARK by default).
+// Strict 'true'. Texts 2 nearby open route slots in 10-15 min on unbooked scheduling-request calls (respecting
+// 48h lawn rain holds, Sundays open, served SWFL territory, and shared SMS guards) and handles exact 1/2 reply
+// via live slot recheck before booking; full sentences fall through to Messages inbox. Spend + customer comms gate —
+// owner flips only after reviewing $0 60-day replay pack. Kill = unset.
+function callRouteSlotOfferLive(env = process.env) {
+  return env.GATE_CALL_ROUTE_SLOT_OFFER === 'true';
+}
+// GATE_CALL_ROUTE_SLOT_OFFER reader, on its own line so gate PRs never conflict.
+module.exports.callRouteSlotOfferLive = callRouteSlotOfferLive;
+
+// GATE_CALL_ADDRESS_CLARIFY_SMS read at CALL time (owner 2026-12-18 "go all", Phase 2a, DARK by default).
+// Strict 'true'. Sends a 1-fact street-address clarification text when a confirmed on-the-hour residential call
+// is held strictly on missing/unverified address, under shared SMS guards (quiet hours, touch cap, STOP/past-decline,
+// 1 open question, unsigned "Waves"). Spend + customer comms gate — owner flips only after replay pack. Kill = unset.
+function callAddressClarifySmsLive(env = process.env) {
+  return env.GATE_CALL_ADDRESS_CLARIFY_SMS === 'true';
+}
+// GATE_CALL_ADDRESS_CLARIFY_SMS reader, on its own line so gate PRs never conflict.
+module.exports.callAddressClarifySmsLive = callAddressClarifySmsLive;

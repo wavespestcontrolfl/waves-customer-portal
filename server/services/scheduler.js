@@ -1085,6 +1085,28 @@ async function runDaytimeHourlyAlertsTick() {
   }
 }
 
+async function runTwoMinuteLiveAndWideNetTick() {
+  try {
+    await runExclusive('visit-live-activity', async () => {
+      const result = await require('./visit-live-activity').sweep();
+      if (result.started || result.updated || result.ended || result.failed || result.channelsRemoved) {
+        logger.info(`[visit-live-activity] sweep: cards=${result.cards} started=${result.started} updated=${result.updated} ended=${result.ended} failed=${result.failed} channels_removed=${result.channelsRemoved}`);
+      }
+    });
+  } catch (err) {
+    logger.error(`[visit-live-activity] sweep failed: ${err.message}`);
+  }
+  // Phase 2a gated wide-net call SMS offers (DARK by default; exits with 0 DB queries when all 4 gates are off).
+  try {
+    const result = await require('./call-wide-net-sms').runCallWideNetSmsSweep();
+    if (result && !result.skipped && result.sent > 0) {
+      logger.info(`[call-wide-net-sms] sent=${result.sent}`);
+    }
+  } catch (err) {
+    logger.error(`[call-wide-net-sms] sweep failed (${err?.code || err?.name || 'error'})`);
+  }
+}
+
 function initScheduledJobs() {
   const { isEnabled, logGateStatus } = require('../config/feature-gates');
   logGateStatus();
@@ -1610,18 +1632,7 @@ function initScheduledJobs() {
   // step past its time limit ends the card), a visit that just went live with no card gets one, and the
   // Apple channels of long-ended cards are removed. Gate off = live cards are ended and nothing starts;
   // with no card and the gate off it is two empty reads.
-  cron.schedule('*/2 * * * *', async () => {
-    try {
-      await runExclusive('visit-live-activity', async () => {
-        const result = await require('./visit-live-activity').sweep();
-        if (result.started || result.updated || result.ended || result.failed || result.channelsRemoved) {
-          logger.info(`[visit-live-activity] sweep: cards=${result.cards} started=${result.started} updated=${result.updated} ended=${result.ended} failed=${result.failed} channels_removed=${result.channelsRemoved}`);
-        }
-      });
-    } catch (err) {
-      logger.error(`[visit-live-activity] sweep failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('*/2 * * * *', runTwoMinuteLiveAndWideNetTick, { timezone: 'America/New_York' });
 
   // EVERY 5 MIN — reconcile missed Realtime V2 staff callback cards/commitments (call-commitments-watchdog owns the 30-biz-min overdue bell).
   cron.schedule('*/5 * * * *', async () => {
