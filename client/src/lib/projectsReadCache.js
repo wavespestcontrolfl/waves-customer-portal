@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   deleteAdminCacheEntry,
   getAdminReadCacheContext,
@@ -42,69 +41,17 @@ export function writeCachedProjectTypes(types, ctx) {
   });
 }
 
-export function useProjectsDirectory({ filterStatus, filterType, wdoType, fetcher, readJson, mergeUnique }) {
-  const [projects, setProjects] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [typesRegistry, setTypesRegistry] = useState(null);
-  const [error, setError] = useState('');
-  const loadSeqRef = useRef(0);
-
-  const loadProjects = useCallback(async () => {
-    const seq = ++loadSeqRef.current;
-    const cacheKey = projectsListCacheKey(filterStatus, filterType);
-    const cacheCtx = getAdminReadCacheContext();
-    const cached = readCachedProjectsList(cacheKey);
-    if (cached) {
-      setProjects(cached);
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
-    setError('');
-    const qs = new URLSearchParams({ limit: '500' });
-    if (filterStatus) qs.set('status', filterStatus);
-    if (filterType) qs.set('project_type', filterType);
-    try {
-      const requests = [fetcher(`/admin/projects?${qs.toString()}`)];
-      if (!filterType) {
-        const wdoQs = new URLSearchParams(qs);
-        wdoQs.set('project_type', wdoType);
-        requests.push(fetcher(`/admin/projects?${wdoQs.toString()}`));
-      }
-      const responses = await Promise.all(requests);
-      const payloads = await Promise.all(responses.map((res) => readJson(res, 'Could not load projects')));
-      if (seq !== loadSeqRef.current) return;
-      const merged = mergeUnique(payloads.flatMap((data) => data.projects || []));
-      writeCachedProjectsList(cacheKey, merged, cacheCtx);
-      setProjects(merged);
-    } catch (e) {
-      if (seq !== loadSeqRef.current) return;
-      clearCachedProjectsList(cacheKey);
-      setError(e.message || 'Could not load projects');
-      setProjects([]);
-    } finally {
-      if (seq === loadSeqRef.current) setLoading(false);
-    }
-  }, [filterStatus, filterType, wdoType, fetcher, readJson, mergeUnique]);
-
-  useEffect(() => {
-    loadProjects();
-  }, [loadProjects]);
-
-  useEffect(() => {
-    const cachedTypes = readCachedProjectTypes();
-    if (cachedTypes) setTypesRegistry(cachedTypes);
-    const cacheCtx = getAdminReadCacheContext();
-    fetcher('/admin/projects/types')
-      .then((r) => readJson(r, 'Could not load project types'))
-      .then((d) => {
-        writeCachedProjectTypes(d.types, cacheCtx);
-        setTypesRegistry(d.types);
-      })
-      .catch((e) => setError(e.message || 'Could not load project types'));
-  }, [fetcher, readJson]);
-
-  return { projects, loading, typesRegistry, error, loadProjects };
+export function beginCachedProjectsLoad(filterStatus, filterType, setProjects, setLoading) {
+  const key = projectsListCacheKey(filterStatus, filterType);
+  const ctx = getAdminReadCacheContext();
+  const cached = readCachedProjectsList(key);
+  if (cached) {
+    setProjects(cached);
+    setLoading(false);
+  } else {
+    setLoading(true);
+  }
+  return { key, ctx };
 }
 
 export { getAdminReadCacheContext };
