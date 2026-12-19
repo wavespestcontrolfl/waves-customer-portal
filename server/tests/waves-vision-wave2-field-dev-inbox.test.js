@@ -175,10 +175,24 @@ describe('Field Dev Inbox (Waves Vision Wave 2C)', () => {
     ];
     const out = await executeFieldDevNotesTool('list_field_dev_notes', { status: 'open', target_lane: 'fable', limit: 5 }, { fullAccess: true });
     expect(out.count).toBe(1);
+    expect(out.has_more).toBe(false);
+    expect(out.speak).toContain('Showing 1 open field dev note(s)');
     expect(out.speak).toContain('Add turf moisture badge');
     expect(mockWhere).toHaveBeenCalledWith('status', 'open');
     expect(mockWhere).toHaveBeenCalledWith('target_lane', 'fable');
-    expect(mockLimit).toHaveBeenCalledWith(5);
+    expect(mockLimit).toHaveBeenCalledWith(6);
+
+    // When more matches exist than limit, report has_more without claiming the limited slice is the total.
+    mockListRows = [
+      { id: '1', category: 'bug', target_lane: 'neon', title: 'First', notes: null, context_ids: {}, status: 'open', created_at: '2026-12-19T08:02:00Z' },
+      { id: '2', category: 'bug', target_lane: 'neon', title: 'Second', notes: null, context_ids: {}, status: 'open', created_at: '2026-12-19T08:01:00Z' },
+      { id: '3', category: 'bug', target_lane: 'neon', title: 'Third', notes: null, context_ids: {}, status: 'open', created_at: '2026-12-19T08:00:00Z' },
+    ];
+    const limited = await executeFieldDevNotesTool('list_field_dev_notes', { limit: 2 }, { fullAccess: true });
+    expect(limited.count).toBe(2);
+    expect(limited.notes).toHaveLength(2);
+    expect(limited.has_more).toBe(true);
+    expect(limited.speak).toContain('Showing the latest 2 open field dev note(s) (more in inbox)');
 
     // Broad scope refuses inbox reads inside a customer-scoped task when ownerDirect is off.
     const scopedRefusal = await TaskContext.prepareReadInput({}, {
@@ -186,5 +200,25 @@ describe('Field Dev Inbox (Waves Vision Wave 2C)', () => {
       ownerDirect: false,
     }, { toolName: 'list_field_dev_notes', schema: {} });
     expect(scopedRefusal.code).toBe('customer_scope_required');
+  });
+
+  test('strips terminal control characters and truncates emoji boundaries without unpaired surrogates', async () => {
+    const emojiTitle = `${'a'.repeat(139)}😀tail`;
+    const emojiNote = `${'b'.repeat(179)}🚀${'c'.repeat(40)}`;
+    const preview = await executeFieldDevNotesTool('save_field_dev_note', {
+      category: 'idea',
+      title: `\u001b[31m${emojiTitle}\u0007`,
+      notes: `\u001b]0;pwn\u0007${emojiNote}`,
+    }, { fullAccess: true });
+    expect(preview.preview).toBe(true);
+     
+    expect(preview.title).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+     
+    expect(preview.notes).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+    // No unpaired UTF-16 surrogates anywhere in preview or effect lines.
+    const serialized = JSON.stringify(preview);
+    expect(serialized.isWellFormed()).toBe(true);
+    expect(preview.title.isWellFormed()).toBe(true);
+    expect(preview.effects.every((e) => e.text.isWellFormed())).toBe(true);
   });
 });

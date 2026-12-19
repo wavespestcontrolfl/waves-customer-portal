@@ -70,7 +70,16 @@ Use for: "read back my open field dev notes", "what bugs did I log for Neon toda
 ];
 
 const refusal = (error, code, extra = {}) => ({ error, code, ...extra });
-const cleanText = (value, max) => String(value == null ? '' : value).replace(/\s+/g, ' ').trim().slice(0, max);
+ 
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]+/g;
+const truncateCodePoints = (str, max) => {
+  const chars = Array.from(str);
+  return chars.length > max ? { text: chars.slice(0, max).join(''), truncated: true } : { text: str, truncated: false };
+};
+const cleanText = (value, max) => truncateCodePoints(
+  String(value == null ? '' : value).replace(CONTROL_CHAR_RE, ' ').replace(/\s+/g, ' ').trim(),
+  max,
+).text;
 
 function normalizeContextIds(raw) {
   if (raw == null) return { contextIds: {} };
@@ -113,9 +122,10 @@ function buildSavePreview(input) {
     ? Object.entries(contextIds).map(([k, v]) => `${k}=${v}`).join(', ')
     : 'none';
 
+  const notePreview = notes ? truncateCodePoints(notes, 180) : null;
   const effects = [
     { kind: 'operational', text: `Saves 1 ${category} note to Field Dev Inbox (lane: ${targetLane}): "${title}".` },
-    ...(notes ? [{ kind: 'operational', text: `Details: ${notes.slice(0, 180)}${notes.length > 180 ? '...' : ''}` }] : []),
+    ...(notePreview ? [{ kind: 'operational', text: `Details: ${notePreview.text}${notePreview.truncated ? '...' : ''}` }] : []),
     { kind: 'operational', text: `Referenced IDs: ${ctxSummary}. Capture-only — runs zero code or agents automatically.` },
     { kind: 'comms', text: 'Sends nothing to any customer and spends $0.' },
   ];
@@ -192,7 +202,7 @@ async function runListNotes(input) {
   let query = db('field_dev_notes')
     .select('id', 'category', 'target_lane', 'title', 'notes', 'context_ids', 'status', 'created_at')
     .orderBy('created_at', 'desc')
-    .limit(limit);
+    .limit(limit + 1);
   if (status !== 'all') query = query.where('status', status);
   if (input.category && CATEGORIES.includes(String(input.category).toLowerCase())) {
     query = query.where('category', String(input.category).toLowerCase());
@@ -200,11 +210,17 @@ async function runListNotes(input) {
   if (input.target_lane && TARGET_LANES.includes(String(input.target_lane).toLowerCase())) {
     query = query.where('target_lane', String(input.target_lane).toLowerCase());
   }
-  const rows = await query;
+  const fetched = await query;
+  const hasMore = fetched.length > limit;
+  const rows = hasMore ? fetched.slice(0, limit) : fetched;
+  const scopeLabel = status === 'all' ? '' : `${status} `;
+  const countPhrase = hasMore
+    ? `Showing the latest ${rows.length} ${scopeLabel}field dev note(s) (more in inbox).`
+    : `Showing ${rows.length} ${scopeLabel}field dev note(s).`;
   const speak = rows.length
-    ? `You have ${rows.length} ${status === 'all' ? '' : `${status} `}field dev note(s). Latest: ${rows[0].category} for ${rows[0].target_lane} — ${rows[0].title}.`
-    : `No ${status === 'all' ? '' : `${status} `}field dev notes found.`;
-  return { count: rows.length, status, notes: rows, speak };
+    ? `${countPhrase} Latest: ${rows[0].category} for ${rows[0].target_lane} — ${rows[0].title}.`
+    : `No ${scopeLabel}field dev notes found.`;
+  return { count: rows.length, has_more: hasMore, status, notes: rows, speak };
 }
 
 function pinnedDisplay(toolName, preview) {
