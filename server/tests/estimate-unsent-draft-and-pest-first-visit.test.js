@@ -15,7 +15,11 @@ jest.mock('../services/estimate-expiry-reply-guard', () => ({
   shouldPauseEstimateExpiry: jest.fn(async () => false),
 }));
 
+jest.mock('../services/notification-service', () => ({ notifyAdmin: jest.fn(async () => ({ id: 42, deduped: false })) }));
+
 const db = require('../models/db');
+const { notifyAdmin } = require('../services/notification-service');
+const { composeAdminAlert } = require('../services/admin-alert-compose');
 const { triggerNotification } = require('../services/notification-triggers');
 const { runEstimateExpiration, _private: { hadCustomerDeliveryOrView } } = require('../services/estimate-expiration');
 const {
@@ -101,20 +105,26 @@ describe('PR 1A: runUnsentDraftAgingAlert morning digest', () => {
       { id: '4', customer_id: 'c3', customer_name: 'Already Sent', customer_phone: '9415553333', service_interest: 'Pest', annual_total: 400, onetime_total: 0, created_at: '2026-12-16T08:00:00Z' },
       { id: '5', customer_id: null, customer_name: 'No Contact', customer_phone: null, customer_email: null, service_interest: 'Pest', annual_total: 400, onetime_total: 0, created_at: '2026-12-15T08:00:00Z' },
       { id: '6', customer_id: 'c-test', customer_name: 'Shakedown Test', customer_phone: '9415553489', service_interest: 'Pest', annual_total: 400, onetime_total: 0, created_at: '2026-12-15T08:00:00Z' },
+      { id: '7', customer_id: 'c4', customer_name: 'Followup Revision', customer_phone: '9415554444', service_interest: 'Lawn Care', annual_total: 600, onetime_total: 0, created_at: '2026-12-16T14:00:00Z' },
     ];
     const delivered = [
-      { id: 'sent-c3', customer_id: 'c3', customer_phone: '9415553333', created_at: '2026-12-16T12:00:00Z', status: 'sent' },
+      // Newer sent estimate supersedes c3's older draft ('4')
+      { id: 'sent-c3', customer_id: 'c3', customer_phone: '9415553333', created_at: '2026-12-16T12:00:00Z', sent_at: '2026-12-16T12:05:00Z', status: 'sent' },
+      // Older sent estimate MUST NOT suppress c4's newer follow-up draft ('7')
+      { id: 'older-sent-c4', customer_id: 'c4', customer_phone: '9415554444', created_at: '2026-12-14T09:00:00Z', sent_at: '2026-12-14T09:05:00Z', status: 'sent' },
     ];
 
     const out = filterActionableUnsentDrafts(drafts, delivered, now);
-    expect(out).toHaveLength(2);
-    // Dedupes c1 keeping newest ('2'), skips superseded c3, skips contactless & test customer
-    expect(out.map((i) => i.id)).toEqual(['3', '2']);
+    expect(out).toHaveLength(3);
+    // Dedupes c1 keeping newest ('2'), keeps c4's newer follow-up ('7'), skips superseded c3, skips contactless & test customer
+    expect(out.map((i) => i.id)).toEqual(['3', '7', '2']);
     expect(out[0]).toMatchObject({ id: '3', needsPrice: true, overdue: false });
-    expect(out[1]).toMatchObject({ id: '2', needsPrice: false, overdue: false });
+    expect(out[1]).toMatchObject({ id: '7', needsPrice: false, overdue: false });
+    expect(out[2]).toMatchObject({ id: '2', needsPrice: false, overdue: false });
   });
 
-  test('raises one deduped daily bell when actionable drafts exist', async () => {
+  test('raises one deduped daily bell validated through real composeAdminAlert and raiseAdminAlert', async () => {
+    notifyAdmin.mockClear();
     const draftRow = {
       id: 'd-old', customer_id: 'c9', customer_name: 'Casey Morgan',
       customer_phone: '9415559999', customer_email: 'casey@example.com',
@@ -129,18 +139,30 @@ describe('PR 1A: runUnsentDraftAgingAlert morning digest', () => {
       .mockReturnValueOnce(qDelivered)
       .mockReturnValueOnce(qOpenKeys);
     conn.raw = jest.fn((sql) => sql);
-    const raise = jest.fn(async () => ({ id: 42, deduped: false }));
 
-    const res = await runUnsentDraftAgingAlert({ now, conn, raise });
+    const res = await runUnsentDraftAgingAlert({ now, conn });
     expect(res).toMatchObject({ count: 1, overdueCount: 1, needsPriceCount: 1, outcome: 'raised' });
-    expect(raise).toHaveBeenCalledWith('estimate_stuck', expect.objectContaining({
-      headline: '1 unsent estimate draft waiting to send',
-      why: expect.stringContaining('needs price'),
-      link: '/admin/estimates?status=draft',
-    }), expect.objectContaining({
-      dedupeKey: 'unsent-estimate-drafts:2026-12-18',
-      bell: true,
-    }));
+    expect(notifyAdmin).toHaveBeenCalledWith(
+      'estimate_stuck',
+      'Estimates — 1 unsent draft waiting to send',
+      expect.stringContaining('needs price'),
+      expect.objectContaining({
+        dedupeKey: 'unsent-estimate-drafts:2026-12-18',
+        link: '/admin/estimates?filter=drafts',
+        bell: true,
+        metadata: expect.objectContaining({
+          area: 'Estimates',
+          severity: 'needs-you',
+          doneWhen: 'reviewed',
+          who: 'person',
+        }),
+      }),
+    );
+    expect(() => composeAdminAlert({
+      area: 'Estimates', severity: 'needs-you', action: '1 unsent draft waiting to send',
+      why: notifyAdmin.mock.calls[0][2], link: '/admin/estimates?filter=drafts',
+      subject: { type: 'check', id: 'unsent-estimate-drafts' }, doneWhen: 'reviewed', who: 'person',
+    })).not.toThrow();
   });
 });
 
@@ -204,6 +226,13 @@ describe('PR 1B: GATE_GENERAL_PEST_FIRST_VISIT_TREATS consultation suppression',
     ['Bed bugs / fleas / bees / wasps', { lead: { service_interest: 'Recurring Pest Control', notes: 'wasp nest and fleas' } }],
     ['Rodent / attic / exclusion', { lead: { service_interest: 'Recurring Pest Control', notes: 'noise in attic' } }],
     ['Commercial category', { lead: { service_interest: 'Quarterly Pest Control Service' }, estimate: { category: 'COMMERCIAL' } }],
+    ['Commercial lead flag (is_commercial=true)', { lead: { service_interest: 'Quarterly Pest Control Service', is_commercial: true, is_residential: false } }],
+    ['Non-residential lead flag (is_residential=false)', { lead: { service_interest: 'Recurring Pest Control', is_residential: false } }],
+    ['Commercial estimateData payload', { lead: { service_interest: 'Quarterly Pest Control Service' }, estimateData: { propertyType: 'commercial', services: { pest: { frequency: 'quarterly' } } } }],
+    ['Inspection cue in transcript_summary', { lead: { service_interest: 'Recurring Pest Control', transcript_summary: 'Caller asked for a free inspection before deciding' } }],
+    ['Plural swarmers cue', { lead: { service_interest: 'Recurring Pest Control', transcript_summary: 'Found swarmers around the patio light' } }],
+    ['Plural mosquitoes cue', { lead: { service_interest: 'Recurring Pest Control', transcript_summary: 'Heavy mosquitoes in the backyard' } }],
+    ['Plural rodents cue', { lead: { service_interest: 'Recurring Pest Control', transcript_summary: 'Hearing rodents above the garage' } }],
     ['Inspection / come look request', { lead: { service_interest: 'Recurring Pest Control', notes: 'wants someone to come look first' } }],
     ['Missing / blank service_interest', { lead: { service_interest: '' } }],
     ['Multi-service estimate lineItems', { lead: { service_interest: 'Quarterly Pest Control Service' }, estimateData: { engineResult: { lineItems: [{ service: 'pest_control' }, { service: 'lawn_care' }] } } }],

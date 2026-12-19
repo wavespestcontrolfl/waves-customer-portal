@@ -22,6 +22,7 @@
 // didn't mean to").
 const { RECURRING_PEST_PROGRAMS, normalizeServiceKey } = require('../config/recurring-pest-programs');
 const { generalPestFirstVisitTreatsLive } = require('../config/feature-gates');
+const { isCommercialEstimateData } = require('./estimate-delivery-options');
 
 function leadWantsRecurringPlan(lead) {
   const raw = lead?.service_interest;
@@ -47,7 +48,7 @@ const GENERAL_PEST_POSITIVE_LABELS = new Set([
 
 // Complex, specialty, multi-trade, or inspection-request cues that MUST keep
 // the free Waves Assessment consultation offer available (Fable 5.2 + Astra 6.3).
-const CONSULTATION_KEEP_CUE_RE = /\b(lawn|turf|grass|weed|chinch|fungus|sod|tree|shrub|ornamental|palm|termite|termites|wdo|wood[\s-]?destroying|swarm(?:er|s|ing)?|wings?|flying\s+ants?|wood|mud\s+tube|tenting|fumigat\w*|rodent|rat|rats|mice|mouse|attic|exclus\w*|squirrel|wildlife|mosquito|mist(?:ing)?|german\s+(?:cock)?roach\w*|bed\s*bug\w*|flea\w*|tick\w*|fire\s+ant\w*|bee\w*|wasp\w*|hornet\w*|yellow\s*jacket\w*|commercial|restaurant|warehouse|office|hoa|condo\s+association|multi[\s-]?family|inspect(?:ion|or)?|assess(?:ment)?|come\s+look|not\s+sure|uncertain|unknown|infestat\w*)\b/i;
+const CONSULTATION_KEEP_CUE_RE = /\b(lawns?|turf|grass|weeds?|chinch|fungus|sod|trees?|shrubs?|ornamentals?|palms?|termites?|wdo|wood[\s-]?destroying|swarm(?:ers?|s|ing)?|wings?|flying\s+ants?|wood|mud\s+tubes?|tenting|fumigat\w*|rodents?|rats?|mice|mouse|attics?|exclus\w*|squirrels?|wildlife|mosquitoe?s?|mist(?:ing)?|german\s+(?:cock)?roach\w*|bed\s*bugs?|fleas?|ticks?|fire\s+ants?|bees?|wasps?|hornets?|yellow\s*jackets?|commercial|restaurants?|warehouses?|offices?|businesses?|hoa|condo\s+associations?|multi[\s-]?family|inspect(?:ions?|ors?|ing)?|assess(?:ments?|ing)?|come\s+look|not\s+sure|uncertain|unknown|infestat\w*)\b/i;
 
 function parseEstimateDataObject(raw) {
   if (!raw) return null;
@@ -107,18 +108,18 @@ function textIndicatesStandardGeneralPestOnly(raw) {
   return GENERAL_PEST_POSITIVE_LABELS.has(normalizeServiceKey(trimmed));
 }
 
-function hasCommercialOrProposalFlag(estimate, data) {
+function hasCommercialOrProposalFlag(lead, estimate, data) {
+  if (lead?.is_commercial === true || lead?.is_residential === false) return true;
   const category = String(estimate && estimate.category ? estimate.category : '').trim().toUpperCase();
   if (category && category !== 'RESIDENTIAL') return true;
   if (!data) return false;
-  const inputs = data.engineInputs || data.inputs;
-  return Boolean((inputs && inputs.isCommercial === true) || (data.proposal && typeof data.proposal === 'object'));
+  return Boolean(isCommercialEstimateData(data) || (data.proposal && typeof data.proposal === 'object'));
 }
 
 function hasKeepCue(lead, estimate) {
   const l = lead || {};
   const e = estimate || {};
-  return [l.service_interest, e.service_interest, e.notes, l.notes]
+  return [l.service_interest, l.transcript_summary, l.notes, e.service_interest, e.notes]
     .some((v) => typeof v === 'string' && CONSULTATION_KEEP_CUE_RE.test(v));
 }
 
@@ -148,7 +149,7 @@ function shouldSuppressGeneralPestConsultation({ lead = null, estimate = null, e
   if (!generalPestFirstVisitTreatsLive()) return false;
   const rawData = estimateData || (estimate ? estimate.estimate_data : null);
   const data = parseEstimateDataObject(rawData);
-  if (hasCommercialOrProposalFlag(estimate, data) || hasKeepCue(lead, estimate)) return false;
+  if (hasCommercialOrProposalFlag(lead, estimate, data) || hasKeepCue(lead, estimate)) return false;
   const structuredVerdict = structuredServicesGeneralPestOnly(data);
   if (structuredVerdict !== null) return structuredVerdict && !hasCompoundInterest(lead, estimate);
   return textInterestsMatchGeneralPest(lead, estimate);

@@ -536,14 +536,16 @@ function draftHasPrice(row) {
 function isSupersededDraft(draft, deliveredRows) {
   const createdMs = new Date(draft.created_at).getTime();
   if (!Number.isFinite(createdMs)) return false;
-  const windowStart = createdMs - 7 * 24 * 60 * 60 * 1000;
   const custId = draft.customer_id ? String(draft.customer_id).toLowerCase() : null;
   const phone10 = normalizePhoneDigits10(draft.customer_phone);
   const email = normalizeEmailLower(draft.customer_email);
   return deliveredRows.some((other) => {
     if (!other || String(other.id) === String(draft.id)) return false;
-    const otherMs = new Date(other.created_at).getTime();
-    if (!Number.isFinite(otherMs) || otherMs < windowStart) return false;
+    const timestamps = [other.created_at, other.sent_at, other.viewed_at]
+      .map((v) => (v ? new Date(v).getTime() : NaN))
+      .filter(Number.isFinite);
+    const otherNewestMs = timestamps.length ? Math.max(...timestamps) : NaN;
+    if (!Number.isFinite(otherNewestMs) || otherNewestMs <= createdMs) return false;
     if (custId && other.customer_id && String(other.customer_id).toLowerCase() === custId) return true;
     if (phone10 && normalizePhoneDigits10(other.customer_phone) === phone10) return true;
     if (email && normalizeEmailLower(other.customer_email) === email) return true;
@@ -586,32 +588,42 @@ function filterActionableUnsentDrafts(rawDrafts, deliveredRows, now) {
     .map((row) => toActionableDraft(row, nowMs));
 }
 
+function buildUnsentDraftWhy(items, overdueCount, needsPriceCount) {
+  const parts = [];
+  if (overdueCount > 0) parts.push(`${overdueCount} past 72h`);
+  if (needsPriceCount > 0) parts.push(`${needsPriceCount} need${needsPriceCount === 1 ? 's' : ''} price`);
+  const suffix = parts.length ? ` (${parts.join(', ')})` : '';
+  const safeNames = items.slice(0, 4)
+    .map((i) => String(i.customerName || '').replace(/[.?!]/g, '').trim())
+    .filter((n) => n && !breaksAlertRules(n));
+  const candidate = safeNames.length
+    ? cutAtWord(`Drafts older than 24h${suffix}: ${safeNames.join(', ')}.`, MAX_WHY_CHARS)
+    : '';
+  if (candidate && !breaksAlertRules(candidate)) return candidate;
+  return cutAtWord(`${items.length} unsent draft${items.length === 1 ? '' : 's'} older than 24h${suffix}.`, MAX_WHY_CHARS);
+}
+
 function buildUnsentDraftDigestSpec(items, dateEt) {
   const overdueCount = items.filter((i) => i.overdue).length;
   const needsPriceCount = items.filter((i) => i.needsPrice).length;
   const count = items.length;
-  const headline = `${count} unsent estimate draft${count === 1 ? '' : 's'} waiting to send`;
-  const parts = [];
-  if (overdueCount > 0) parts.push(`${overdueCount} past 72h`);
-  if (needsPriceCount > 0) parts.push(`${needsPriceCount} need${needsPriceCount === 1 ? 's' : ''} price`);
-  const topNames = items.slice(0, 4).map((i) => `${i.customerName}${i.needsPrice ? ' (needs price)' : ''}`).join(', ');
-  const suffix = parts.length ? ` (${parts.join(', ')})` : '';
-  const why = cutAtWord(`Drafts older than 24h${suffix}: ${topNames}.`, MAX_WHY_CHARS);
   const detailLines = items.slice(0, 10).map((i) => {
     const tags = [i.overdue ? 'OVERDUE 72h+' : `${i.ageHours}h`, i.needsPrice ? 'needs price' : null].filter(Boolean).join(', ');
     return `- ${i.customerName} (${i.serviceInterest}) — ${tags}`;
   });
+  const spec = {
+    area: 'Estimates',
+    severity: 'needs-you',
+    action: `${count} unsent draft${count === 1 ? '' : 's'} waiting to send`,
+    why: buildUnsentDraftWhy(items, overdueCount, needsPriceCount),
+    link: '/admin/estimates?filter=drafts',
+    subject: { type: 'check', id: 'unsent-estimate-drafts' },
+    doneWhen: 'reviewed',
+    who: 'person',
+  };
   return {
-    spec: {
-      headline,
-      why,
-      area: 'Pipeline',
-      actionLabel: 'Review drafts',
-      link: '/admin/estimates?status=draft',
-      subject: { type: 'check', id: 'unsent-estimate-drafts' },
-      doneWhen: 'reviewed',
-      who: 'person',
-    },
+    spec,
+    ...composeAdminAlert(spec),
     detail: detailLines.join('\n'),
     meta: { as_of_date_et: dateEt, count, overdueCount, needsPriceCount },
   };
@@ -658,16 +670,19 @@ async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = r
     return { dateEt, count: 0, overdueCount: 0, needsPriceCount: 0, outcome: 'clean', closed };
   }
 
-  const deliveredSince = new Date(lookback.getTime() - 7 * 24 * 60 * 60 * 1000);
   const deliveredRows = await conn('estimates')
     .whereNull('archived_at')
-    .where('created_at', '>=', deliveredSince)
+    .where(function () {
+      this.where('created_at', '>=', lookback)
+        .orWhere('sent_at', '>=', lookback)
+        .orWhere('viewed_at', '>=', lookback);
+    })
     .where(function () {
       this.whereNotNull('sent_at')
         .orWhereNotNull('viewed_at')
         .orWhereIn('status', ['sent', 'viewed', 'accepted']);
     })
-    .select('id', 'customer_id', 'customer_phone', 'customer_email', 'created_at', 'status');
+    .select('id', 'customer_id', 'customer_phone', 'customer_email', 'created_at', 'sent_at', 'viewed_at', 'status');
 
   const items = filterActionableUnsentDrafts(rawDrafts, Array.isArray(deliveredRows) ? deliveredRows : [], now);
   if (items.length === 0) {
