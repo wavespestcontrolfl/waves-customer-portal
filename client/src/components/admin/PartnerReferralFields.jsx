@@ -83,12 +83,13 @@ export function PartnerReferralFields({ formData, setFormData }) {
 
 export function PartnerReferralBadge({ lead, onOptInRecorded, className = "" }) {
   const [saving, setSaving] = useState(false);
-  const [recorded, setRecorded] = useState(false);
+  const [recordedKey, setRecordedKey] = useState(null);
   const [confirming, setConfirming] = useState(null);
   const [err, setErr] = useState("");
 
   if (!lead?.referral_partner_id && lead?.partner_comms_hold !== true) return null;
-  const optIn = recorded || lead.partner_referral_meta?.direct_homeowner_opt_in === true;
+  const consentKey = leadConsentVersionKey(lead);
+  const optIn = lead.partner_referral_meta?.direct_homeowner_opt_in === true || recordedKey === consentKey;
   const label = lead.referral_partner_name ? `Partner: ${lead.referral_partner_name}` : "Partner referral";
 
   const handleRecordOptIn = async () => {
@@ -103,7 +104,7 @@ export function PartnerReferralBadge({ lead, onOptInRecorded, className = "" }) 
           seen_contact: confirming,
         }),
       });
-      setRecorded(true);
+      setRecordedKey(consentKey);
       setConfirming(null);
       onOptInRecorded?.(res?.lead);
     } catch {
@@ -150,4 +151,10 @@ export function PartnerReferralBadge({ lead, onOptInRecorded, className = "" }) 
       {err && <span className="text-xs text-red-700">{err}</span>}
     </span>
   );
+}
+
+function leadConsentVersionKey(lead) {
+  return [lead?.id, lead?.updated_at, lead?.phone, lead?.email, lead?.customer_id, lead?.partner_referral_meta?.direct_homeowner_opt_in]
+    .map((v) => String(v ?? ""))
+    .join("|");
 }

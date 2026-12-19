@@ -63,7 +63,7 @@ describe("PartnerReferralFields & PartnerReferralBadge", () => {
       lead: { id: "lead-99", partner_referral_meta: { homeowner_permission_confirmed: true, direct_homeowner_opt_in: true } },
     });
     const onOptInRecorded = vi.fn();
-    render(
+    const { rerender } = render(
       <PartnerReferralBadge
         lead={{
           id: "lead-99",
@@ -90,5 +90,22 @@ describe("PartnerReferralFields & PartnerReferralBadge", () => {
     ));
     expect(onOptInRecorded).toHaveBeenCalled();
     expect(screen.getByText("Partner: Suncoast Mowing · direct opt-in recorded")).toBeTruthy();
+
+    rerender(
+      <PartnerReferralBadge
+        lead={{
+          id: "lead-99",
+          phone: "+19415550999",
+          updated_at: "2026-12-19T00:05:00.000Z",
+          referral_partner_id: 3,
+          referral_partner_name: "Suncoast Mowing",
+          partner_comms_hold: true,
+          partner_referral_meta: { homeowner_permission_confirmed: true, direct_homeowner_opt_in: false },
+        }}
+        onOptInRecorded={onOptInRecorded}
+      />,
+    );
+    expect(screen.getByText("Partner: Suncoast Mowing · manual call only")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Record homeowner opt-in" })).toBeTruthy();
   });
 });
