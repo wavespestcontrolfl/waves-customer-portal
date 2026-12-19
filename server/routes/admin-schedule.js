@@ -29188,7 +29188,7 @@ router.post('/generate-report', async (req, res) => {
     const {
       scheduledServiceId, lawnAssessmentId, customerName, serviceType, technicianName, serviceDate, arrivalTime,
       serviceNotes: rawServiceNotes, productsApplied, products,
-      areasServiced, actionsCompleted, observations, recommendations,
+      areasServiced, actionsCompleted, observations: rawObservations, recommendations: rawRecommendations,
       customerInteraction, customerConcern, pestActivityRating, photoCount,
       photoCaptions, photoSummary, includeCustomerComms, structuredFindings, companionFindings, typedActivityScore, treeShrubReview,
       // The promise check: [{ id, mark, stillLeft? }] (visit-promises.js).
@@ -29205,7 +29205,7 @@ router.post('/generate-report', async (req, res) => {
       stationChecks,
       // Retired "Next steps" chip picker (2026-09-27): ignored by design.
     } = req.body;
-    const { serviceNotes, extractedOfficeField } = require('../utils/closeout-voice-split').splitReportNotes(rawServiceNotes);
+    const { serviceNotes, observations, recommendations, extractedOfficeField } = require('../utils/closeout-voice-split').splitReportNotes(rawServiceNotes, rawObservations, rawRecommendations);
     // GATE_REPORT_WRITER_RULES, read once per request. It applies only to
     // writers in its scope (never lawn or tree/shrub/palm — owner
     // 2026-09-30, another lane owns them); see report-writer-rules.js.

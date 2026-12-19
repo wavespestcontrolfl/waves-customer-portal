@@ -27,13 +27,15 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
     expect(noColon.officeNote).toBe('customer asked to call before next visit');
   });
 
-  test('bounds explicit office note across multiline headings and space-joined follow-up treatment clips', () => {
-    const multiClip = [
+  test('keeps everything after an explicit office marker private until an explicit customer section heading', () => {
+    const withSection = [
+      'WHAT WE DID',
       'Treated exterior foundation. Office note: gate latch sticks on north side.',
-      'Placed Advion Ant Gel under kitchen sink.',
+      'NEXT STEPS',
+      'Keep mulch pulled back from siding.',
     ].join('\n');
-    const out = splitExplicitOfficeNote(multiClip);
-    expect(out.customerNote).toBe('Treated exterior foundation.\nPlaced Advion Ant Gel under kitchen sink.');
+    const out = splitExplicitOfficeNote(withSection);
+    expect(out.customerNote).toBe('WHAT WE DID\nTreated exterior foundation.\nNEXT STEPS\nKeep mulch pulled back from siding.');
     expect(out.officeNote).toBe('gate latch sticks on north side.');
 
     // Standalone headings (with period or newline) carry office classification without false-positiving prose.
@@ -54,14 +56,10 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
     expect(prosePeriod.hasExplicitMarker).toBe(false);
     expect(prosePeriod.customerNote).toBe('Checked the office note. Treated patio.');
 
-    // Space-joined later treatment clip stays in customerNote, AND a second office marker after it still splits out!
-    const spaceJoined = splitExplicitOfficeNote('Treated exterior. Office note: two dogs loose. Applied Taurus SC 1 gallon around garage.');
-    expect(spaceJoined.officeNote).toBe('two dogs loose.');
-    expect(spaceJoined.customerNote).toBe('Treated exterior. Applied Taurus SC 1 gallon around garage.');
-
-    const alternating = splitExplicitOfficeNote('Office note: call first. Applied bait. Internal note: card declined.');
-    expect(alternating.customerNote).toBe('Applied bait.');
-    expect(alternating.officeNote).toBe('call first.\ncard declined.');
+    // Fail-closed: treatment-like verbs ("Applied credit...") after an office marker NEVER leak back to customer copy.
+    const billingVerb = splitExplicitOfficeNote('Office note: Call manager. Applied credit to the wrong account. Send to collections.');
+    expect(billingVerb.customerNote).toBe('');
+    expect(billingVerb.officeNote).toBe('Call manager. Applied credit to the wrong account. Send to collections.');
   });
 
   test('does NOT treat commercial "for the office" or prose "checked the office note" as internal markers', () => {
@@ -135,6 +133,8 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
     // Negated requests (including send prohibitions, curly apostrophes, and individually negated services) never match.
     expect(extractSpokenEstimateIntent('Customer does not want an estimate for mosquito control.').primary).toBeNull();
     expect(extractSpokenEstimateIntent('Do not send a mosquito quote.').primary).toBeNull();
+    expect(extractSpokenEstimateIntent('Customer asked us not to send a quote for lawn care.').primary).toBeNull();
+    expect(extractSpokenEstimateIntent('Customer already received a quote for mosquito control.').primary).toBeNull();
     expect(extractSpokenEstimateIntent('Customer doesn\u2019t want a quote for lawn care.').primary).toBeNull();
     expect(extractSpokenEstimateIntent('Estimated 4 gallons of Bifen around the lawn perimeter.').primary).toBeNull();
     expect(extractSpokenEstimateIntent('Quoted the old price from last summer.').primary).toBeNull();
@@ -154,9 +154,17 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
     expect(saved).toContain('gate latch broken on west side.');
     expect(saved.length).toBeGreaterThan(800);
 
-    const reportSplit = splitReportNotes('Treated perimeter. Office note: customer prefers morning calls.');
+    const reportSplit = splitReportNotes(
+      'Treated perimeter. Office note: customer prefers morning calls.',
+      ['[Found] Office note: call collections', 'Observed ants by garage'],
+      ['Office note: bill card on file'],
+    );
     expect(reportSplit.serviceNotes).toBe('Treated perimeter.');
-    expect(reportSplit.extractedOfficeField).toEqual({ extractedOfficeNote: 'customer prefers morning calls.' });
+    expect(reportSplit.observations).toEqual(['Observed ants by garage']);
+    expect(reportSplit.recommendations).toEqual([]);
+    expect(reportSplit.extractedOfficeField).toEqual({
+      extractedOfficeNote: 'customer prefers morning calls.\ncall collections\nbill card on file',
+    });
   });
 
   test('passes top-level service directly to handoffContextField so barAvailable and ownedServiceKeys apply', async () => {
@@ -166,7 +174,7 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
       const isWrapper = arg && Object.prototype.hasOwnProperty.call(arg, 'eligible');
       const svc = isWrapper ? arg.service : arg;
       if (!svc?.customerId) return {};
-      return { fieldFindingContext: { ownedServiceKeys: ['pest_control'], barEnabled: true } };
+      return { fieldFindingContext: { ownedServiceKeys: ['pest_control'], ownedLookupOk: true, barEnabled: true } };
     });
     const prev = process.env.GATE_ONE_BREATH_CLOSEOUT;
     process.env.GATE_ONE_BREATH_CLOSEOUT = 'pilot';
@@ -230,12 +238,12 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
       'Treated exterior foundation and swept eaves.',
       '',
       'WHAT WE FOUND',
-      'Office note: Call first.',
-      'Card declined. Send to collections.',
+      'Office note: Call manager.',
+      'Applied credit to the wrong account. Send to collections.',
     ].join('\n');
     const split = splitExplicitOfficeNote(raw);
-    expect(split.officeNote).toBe('Call first.\nCard declined. Send to collections.');
-    expect(split.customerNote).not.toMatch(/call first|card declined|collections/i);
+    expect(split.officeNote).toBe('Call manager.\nApplied credit to the wrong account. Send to collections.');
+    expect(split.customerNote).not.toMatch(/call manager|applied credit|collections/i);
     expect(technicianReportCustomerCopy(split.customerNote)).toBeNull();
   });
 
@@ -271,6 +279,15 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
       });
       expect(missingCtx.extras.estimateIntent.primary).toBeNull();
       expect(missingCtx.extras.estimateIntent.barAvailable).toBe(false);
+
+      spy.mockResolvedValueOnce({ fieldFindingContext: { ownedServiceKeys: [], ownedLookupOk: false, barEnabled: true } });
+      const failedOwned = await buildCloseoutVoiceExtras({
+        serviceId: 'svc-3',
+        note: 'Customer wants a quote for mosquito control.',
+        req: { techRole: 'admin' },
+        knex,
+      });
+      expect(failedOwned.extras.estimateIntent.primary).toBeNull();
 
       const failingKnex = jest.fn(() => ({
         leftJoin: jest.fn().mockReturnThis(),

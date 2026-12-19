@@ -858,6 +858,15 @@ function adminFetch(path, options = {}) {
 
 const extractedOfficeText = (v) => (typeof v === "string" ? v.trim() : "");
 const extractedOfficeBodyField = (v) => (extractedOfficeText(v) ? { extractedOfficeNote: extractedOfficeText(v) } : {});
+function mergeExtractedOfficeNotes(prev, next) {
+  const lines = extractedOfficeText(prev).split("\n").map((l) => l.trim()).filter(Boolean);
+  const seen = new Set(lines.map((l) => l.toLowerCase()));
+  for (const line of extractedOfficeText(next).split("\n").map((l) => l.trim()).filter(Boolean)) {
+    const key = line.toLowerCase();
+    if (!seen.has(key)) { seen.add(key); lines.push(line); }
+  }
+  return lines.join("\n");
+}
 
 async function generateAiReport(payload) {
   const r = await fetch(`${API_BASE}/admin/schedule/generate-report`, {
@@ -16777,7 +16786,7 @@ export function CompletionPanel({
       preGenerationNotesRef.current = notes;
       preGenerationChipDetachedRef.current = chipLinesDetached;
     }
-    generatedReportTextRef.current = String(reportText || "").trim(); extractedOfficeNoteRef.current = extractedOfficeText(extractedOfficeNote) || extractedOfficeNoteRef.current;
+    generatedReportTextRef.current = String(reportText || "").trim(); extractedOfficeNoteRef.current = mergeExtractedOfficeNotes(extractedOfficeNoteRef.current, extractedOfficeNote);
     installedReportDraftRef.current = generatedReportTextRef.current || null;
     setGeneratedReportCleared(false);
     if (!chipLinesDetached) {

@@ -27,9 +27,9 @@ const UNMARKED_INTERNAL_RE = /\b(?:invoices?|invoiced|billing|card\s+on\s+file|b
 
 const SENTENCE_SPLIT_RE = /(?<=[.!?])\s+|\n+/;
 
-const ESTIMATE_INTENT_RE = /\b(?:wants?\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|send\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote)|(?:estimate|quote)\s+(?:for|on)|needs?\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote)|asked\s+(?:for|about)\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|pricing\s+for|price\s+for|interested\s+in\s+(?:getting\s+|adding\s+)?(?:an?\s+)?(?:[a-z&]+\s+){0,2}(?:estimate|quote|service|treatment|plan|control|care))\b/i;
+const ESTIMATE_INTENT_RE = /\b(?:wants?\s+(?:an?\s+|to\s+get\s+an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|would\s+like\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|send\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote)|needs?\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote)|asked\s+(?:us\s+to\s+send\s+|for|about)\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|requested\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|(?:prepare|create|stage|give|get)\s+(?:them\s+|her\s+|him\s+|the\s+customer\s+)?(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote)|looking\s+for\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|interested\s+in\s+(?:getting\s+|adding\s+)?(?:an?\s+)?(?:[a-z&]+\s+){0,2}(?:estimate|quote|service|treatment|plan|control|care))\b/i;
 
-const ESTIMATE_NEGATION_RE = /\b(?:does(?:n't|\s+not)\s+(?:want|need)|did(?:n't|\s+not)\s+(?:want|need|ask)|do(?:n't|\s+not)\s+(?:want|need|send|quote|estimate|add|create|stage)|no\s+(?:estimate|quote|pricing)|not\s+(?:interested|looking)|never\s+(?:send|quote|estimate)|declined|refused|skip\s+(?:the\s+)?(?:estimate|quote))\b/i;
+const ESTIMATE_NEGATION_RE = /\b(?:does(?:n't|\s+not)\s+(?:want|need)|did(?:n't|\s+not)\s+(?:want|need|ask)|do(?:n't|\s+not)\s+(?:want|need|send|quote|estimate|add|create|stage)|asked\s+(?:us\s+|me\s+)?not\s+to|told\s+(?:us\s+|me\s+)?not\s+to|said\s+(?:not\s+to|no\b)|prefer(?:s|red)?\s+not\s+to|\bnot\s+to\s+(?:send|quote|estimate|add|create|stage)|no\s+(?:estimate|quote|pricing)|not\s+(?:interested|looking)|never\s+(?:send|quote|estimate)|declined|refused|skip\s+(?:the\s+)?(?:estimate|quote)|already\s+(?:has|have|had|got|received|sent|quoted|estimated|signed|approved)|previous(?:ly)?\s+(?:quoted|estimated|received|sent)|received\s+(?:an?|the)\s+(?:[a-z&]+\s+){0,2}(?:quote|estimate)|last\s+(?:visit|time|week|month|year)\s+(?:we\s+)?(?:quoted|sent|gave))\b/i;
 const LOCAL_SERVICE_NEGATION_RE = /\b(?:not|no|without|except|never|don't\s+need|do\s+not\s+need|already\s+have|skip)\s+(?:a\s+|an\s+|the\s+|any\s+|for\s+)?$/i;
 const NEGATED_CLAUSE_SPLIT_RE = /,\s*(?=(?:not|no|except|without|but\s+(?:not|no))\b)/i;
 
@@ -64,52 +64,16 @@ function findExplicitOfficeMarker(segment) {
   return null;
 }
 
-function splitOfficeTailForResumedTreatment(officeClause) {
-  const sentences = officeClause.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
-  if (sentences.length < 2) return { office: officeClause, resumedCustomer: '' };
-  const resumeIdx = sentences.findIndex((s, i) => i > 0 && TREATMENT_RESUME_RE.test(s));
-  if (resumeIdx < 0) return { office: officeClause, resumedCustomer: '' };
-  return {
-    office: sentences.slice(0, resumeIdx).join(' ').trim(),
-    resumedCustomer: sentences.slice(resumeIdx).join(' ').trim(),
-  };
-}
-
-const TREATMENT_RESUME_RE = /^(?:also\s+|then\s+|next\s+|after\s+that\s+|i\s+|we\s+)?(?:applied|sprayed|treated|placed|baited|dusted|fogged|swept|broadcast|spot[- ]treated|put\s+down|used\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|ten|half|quarter|point|\.\d))\b/i;
 const CUSTOMER_SECTION_HEADING_RE = /^(?:what\s+we\s+(?:did|found)|next\s+steps|recommendations|observations|\[(?:protocol|found|next)\])/i;
 
 function splitSegmentByMarker(segment) {
-  let rest = String(segment || '').trim();
-  const customers = [];
-  const offices = [];
-  let matched = false;
-  let endsWithEmptyHeading = false;
-
-  while (rest) {
-    const match = findExplicitOfficeMarker(rest);
-    if (!match) {
-      customers.push(rest);
-      break;
-    }
-    matched = true;
-    const before = rest.slice(0, match.index).replace(/[\s,;:-]+$/, '').trim();
-    if (before) customers.push(before);
-    const after = trimClause(rest.slice(match.index + match[0].length));
-    if (!after) {
-      endsWithEmptyHeading = true;
-      break;
-    }
-    const { office, resumedCustomer } = splitOfficeTailForResumedTreatment(after);
-    if (office) offices.push(office);
-    rest = resumedCustomer;
-  }
-
-  return {
-    customer: customers.join(' ').trim(),
-    office: offices.join('\n').trim(),
-    matched,
-    endsInOffice: endsWithEmptyHeading || (matched && !customers.length && Boolean(offices.length)) || (matched && !rest),
-  };
+  const rest = String(segment || '').trim();
+  if (!rest) return { customer: '', office: '', matched: false };
+  const match = findExplicitOfficeMarker(rest);
+  if (!match) return { customer: rest, office: '', matched: false };
+  const customer = rest.slice(0, match.index).replace(/[\s,;:-]+$/, '').trim();
+  const office = trimClause(rest.slice(match.index + match[0].length));
+  return { customer, office, matched: true };
 }
 
 function findUnmarkedInternalChecks(customerText) {
@@ -140,17 +104,20 @@ function consumeOfficeContinuation(seg, officeParts) {
   const nested = splitSegmentByMarker(seg);
   if (!nested.matched) {
     officeParts.push(seg);
-    return true;
+    return;
   }
   if (nested.customer) officeParts.push(nested.customer);
   if (nested.office) officeParts.push(nested.office);
-  return nested.endsInOffice;
 }
 
 /**
  * Splits explicit internal markers ("office note ...", "internal note ...")
  * segment-by-segment into `officeNote` while keeping customer-safe segments in
  * `customerNote` and flagging unmarked internal topics as `internalChecks`.
+ *
+ * Fail-closed: once an explicit office marker begins, every following clause
+ * and line stays private in `officeNote` until an explicit customer report
+ * section heading (e.g. WHAT WE DID, WHAT WE FOUND, NEXT STEPS, [Found]).
  */
 function splitExplicitOfficeNote(rawNote) {
   const text = String(rawNote || '').trim();
@@ -163,15 +130,15 @@ function splitExplicitOfficeNote(rawNote) {
   let inOfficeBlock = false;
 
   for (const seg of segments) {
-    if (inOfficeBlock && !TREATMENT_RESUME_RE.test(seg) && !CUSTOMER_SECTION_HEADING_RE.test(seg)) {
-      inOfficeBlock = consumeOfficeContinuation(seg, officeParts);
+    if (inOfficeBlock && !CUSTOMER_SECTION_HEADING_RE.test(seg)) {
+      consumeOfficeContinuation(seg, officeParts);
       continue;
     }
     inOfficeBlock = false;
     const part = splitSegmentByMarker(seg);
     if (part.matched) {
       hasExplicitMarker = true;
-      inOfficeBlock = part.endsInOffice;
+      inOfficeBlock = true;
     }
     if (part.customer) customerParts.push(part.customer);
     if (part.office) officeParts.push(part.office);
@@ -271,7 +238,7 @@ async function loadVisitEstimateScope(serviceId, req, knex) {
       { techRole: req?.techRole },
     );
     const ff = ctx?.fieldFindingContext;
-    if (!ff || !Array.isArray(ff.ownedServiceKeys)) return ineligible;
+    if (!ff || ff.ownedLookupOk !== true || !Array.isArray(ff.ownedServiceKeys)) return ineligible;
     return { eligible: true, ownedServiceKeys: ff.ownedServiceKeys, isReservice: false, barAvailable: ff.barEnabled === true };
   } catch {
     return ineligible;
@@ -302,13 +269,33 @@ function stripOfficeNoteForCustomer(value) {
   return typeof value === 'string' ? splitExplicitOfficeNote(value).customerNote : value;
 }
 
-/** Splits report-generation serviceNotes into customer-safe text plus additive extractedOfficeField. */
-function splitReportNotes(rawServiceNotes) {
-  if (typeof rawServiceNotes !== 'string') return { serviceNotes: rawServiceNotes, extractedOfficeField: {} };
-  const split = splitExplicitOfficeNote(rawServiceNotes);
+function splitReportList(items) {
+  if (!Array.isArray(items)) return { cleaned: items, office: '' };
+  const cleaned = [];
+  let office = '';
+  for (const item of items) {
+    if (typeof item !== 'string') { cleaned.push(item); continue; }
+    const split = splitExplicitOfficeNote(item);
+    office = mergeOfficeNotes(office, split.officeNote);
+    const customer = split.customerNote.replace(/^\[(?:protocol|found|next)\]\s*$/i, '').trim();
+    if (customer) cleaned.push(customer);
+  }
+  return { cleaned, office };
+}
+
+/** Splits report-generation serviceNotes, observations, and recommendations into customer-safe text plus extractedOfficeField. */
+function splitReportNotes(rawServiceNotes, rawObservations, rawRecommendations) {
+  const base = typeof rawServiceNotes === 'string'
+    ? splitExplicitOfficeNote(rawServiceNotes)
+    : { customerNote: rawServiceNotes, officeNote: '' };
+  const obs = splitReportList(rawObservations);
+  const recs = splitReportList(rawRecommendations);
+  const office = mergeOfficeNotes(mergeOfficeNotes(base.officeNote, obs.office), recs.office);
   return {
-    serviceNotes: split.customerNote,
-    extractedOfficeField: split.officeNote ? { extractedOfficeNote: split.officeNote } : {},
+    serviceNotes: base.customerNote,
+    observations: obs.cleaned,
+    recommendations: recs.cleaned,
+    extractedOfficeField: office ? { extractedOfficeNote: office } : {},
   };
 }
 
