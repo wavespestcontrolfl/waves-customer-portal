@@ -19,32 +19,152 @@ import WebKit
 // Each request gets exactly one answer, in the web view that asked.
 @MainActor
 final class NativeBridge {
-    static let messageTypes: Set<String> = ["capabilities", "handoffOpen"]
+    static let messageTypes: Set<String> = [
+        "capabilities", "handoffOpen",
+        "glassesStatus", "glassesPair", "glassesSpeak", "glassesStopSpeaking",
+        "glassesCapturePhoto", "glassesStartClip", "glassesStopClip",
+        "glassesStartVoice", "glassesStopVoice", "glassesMockPair",
+    ]
     static let capabilities = ["handoffOpen"]
 
     static let capabilitiesEvent = "wavesadmin:capabilities"
     static let handoffEvent = "wavesadmin:handoff"
+    static let glassesEvent = "wavesadmin:glasses"
 
     private let lock: HandoffLock
     // Owns the shared busy state: app.cardSaveOpen is true from the moment a
     // save opens until it ends, whatever the outcome.
     private let app: AppState
+    private let glasses: GlassesBridge
+    private weak var portalPage: WKWebView?
     private var saveCardController: UIViewController?
     private var customerHandoff: CustomerHandoff?
 
-    init(lock: HandoffLock? = nil, app: AppState) {
+    init(lock: HandoffLock? = nil, app: AppState, glasses: GlassesBridge = .shared) {
         self.lock = lock ?? HandoffLock.shared
         self.app = app
+        self.glasses = glasses
+        self.glasses.onHardwareEvent = { [weak self] detail in
+            guard let self, !self.lock.isActive else { return }
+            Self.dispatch(Self.glassesEvent, detail, requestId: nil, to: self.portalPage)
+        }
+    }
+
+    func attachPortalPage(_ page: WKWebView) {
+        portalPage = page
+        glasses.resumePassiveListenersIfConnected()
+    }
+
+    func signOut() {
+        glasses.signOut()
     }
 
     func handle(_ body: [String: Any], from page: WKWebView) {
         let requestId = body["requestId"] as? String
         switch body["type"] as? String {
         case "capabilities":
-            let offered = HandoffLock.ownerCheckAvailable() ? Self.capabilities : []
+            var offered = HandoffLock.ownerCheckAvailable() ? Self.capabilities : []
+            if glasses.isSDKConfigured {
+                glasses.resumePassiveListenersIfConnected()
+                offered.append("glasses")
+            }
             Self.dispatch(Self.capabilitiesEvent, ["capabilities": offered], requestId: requestId, to: page)
         case "handoffOpen":
             openHandoff(body, requestId: requestId, from: page)
+        case let t? where t.hasPrefix("glasses"):
+            handleGlasses(type: t, body: body, requestId: requestId, from: page)
+        default:
+            break
+        }
+    }
+
+    // MARK: - Meta AI glasses bridge
+
+    private func handleGlasses(type: String, body: [String: Any], requestId: String?, from page: WKWebView) {
+        portalPage = page
+        func reply(_ detail: [String: Any]) {
+            Self.dispatch(Self.glassesEvent, detail, requestId: requestId, to: page)
+        }
+        guard !lock.isActive else {
+            return reply(["status": "failed", "action": type, "message": "Glasses are paused during customer hand-off."])
+        }
+        glasses.resumePassiveListenersIfConnected()
+        switch type {
+        case "glassesStatus":
+            var d = glasses.statusPayload(); d["status"] = "ok"; d["action"] = type; reply(d)
+        case "glassesPair":
+            Task {
+                do { try await glasses.startRegistration(); reply(["status": "ok", "action": type]) }
+                catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
+            }
+        case "glassesSpeak":
+            let ok = glasses.speak((body["text"] as? String) ?? "")
+            reply(["status": ok ? "ok" : "failed", "action": type])
+        case "glassesStopSpeaking":
+            glasses.stopSpeaking(); reply(["status": "ok", "action": type])
+        case "glassesCapturePhoto":
+            Task {
+                do {
+                    let jpg = try await glasses.capturePhoto()
+                    reply(["status": "ok", "action": type, "contentType": "image/jpeg", "dataBase64": jpg.base64EncodedString()])
+                } catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
+            }
+        case "glassesStartClip":
+            let maxSec = (body["maxSeconds"] as? NSNumber)?.doubleValue
+            Task {
+                do {
+                    try await glasses.startSilentClip(maxSeconds: maxSec) { [weak page] res in
+                        switch res {
+                        case .success(let clip):
+                            Self.dispatch(Self.glassesEvent, [
+                                "event": "clipFinished", "status": "ok", "contentType": "video/mp4",
+                                "durationMs": clip.durationMs, "dataBase64": clip.data.base64EncodedString(),
+                            ], requestId: nil, to: page)
+                        case .failure(let err):
+                            Self.dispatch(Self.glassesEvent, ["event": "clipFinished", "status": "failed", "message": err.localizedDescription], requestId: nil, to: page)
+                        }
+                    }
+                    reply(["status": "ok", "action": type])
+                } catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
+            }
+        case "glassesStopClip":
+            Task {
+                do {
+                    let clip = try await glasses.stopSilentClip()
+                    reply(["status": "ok", "action": type, "contentType": "video/mp4", "durationMs": clip.durationMs, "dataBase64": clip.data.base64EncodedString()])
+                } catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
+            }
+        case "glassesStartVoice":
+            Task {
+                do {
+                    try await glasses.startSoloVoice { [weak page] res in
+                        switch res {
+                        case .success(let v):
+                            Self.dispatch(Self.glassesEvent, [
+                                "event": "voiceFinished", "status": "ok", "contentType": "audio/mp4",
+                                "durationSeconds": v.durationSeconds, "dataBase64": v.data.base64EncodedString(),
+                            ], requestId: nil, to: page)
+                        case .failure(let err):
+                            Self.dispatch(Self.glassesEvent, ["event": "voiceFinished", "status": "failed", "message": err.localizedDescription], requestId: nil, to: page)
+                        }
+                    }
+                    reply(["status": "ok", "action": type])
+                } catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
+            }
+        case "glassesStopVoice":
+            do {
+                let v = try glasses.stopSoloVoice()
+                reply(["status": "ok", "action": type, "contentType": "audio/mp4", "durationSeconds": v.durationSeconds, "dataBase64": v.data.base64EncodedString()])
+            } catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
+        case "glassesMockPair":
+            #if DEBUG
+            do {
+                var d = try glasses.mockPair(modelName: (body["model"] as? String) ?? "adventurer")
+                d["status"] = "ok"; d["action"] = type; reply(d)
+            } catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
+            #else
+            reply(["status": "failed", "action": type, "message": "Mock pairing is debug-only."])
+            #endif
         default:
             break
         }
@@ -72,12 +192,14 @@ final class NativeBridge {
             runSaveCard: { [weak self] token, onOutcome in self?.runSaveCard(token: token, onOutcome: onOutcome) },
             onEnded: { [weak self, weak page] detail in
                 self?.customerHandoff = nil
+                self?.glasses.resumePassiveListenersIfConnected()
                 Self.dispatch(Self.handoffEvent, detail, requestId: requestId, to: page)
             }
         )
         guard handoff.present() else {
             return failed("Waves Admin could not open the card screen. Try again.")
         }
+        glasses.pauseForHandoff()
         customerHandoff = handoff
     }
 

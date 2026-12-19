@@ -424,4 +424,38 @@ postgres('estimate draft retire (PostgreSQL)', () => {
       .update({ archived_at: null });
     expect(restored).toBe(1);
   });
+
+  test('malformed and uppercase lead_id mirrors keep exact parity without throwing and avoid leads cross-join', async () => {
+    const c = await customer();
+    const liveLeadId = randomUUID();
+    await mockPg('leads').insert({
+      id: liveLeadId, estimate_id: null, status: 'new', first_name: 'Fixture', last_name: 'Mirror',
+    });
+    const heldByMirror = await estimate(c, { createdAt: minutesAgo(200), data: { lead_id: liveLeadId } });
+    const emptyLeadId = await estimate(c, { createdAt: minutesAgo(200), data: { lead_id: '' } });
+    const garbageLeadId = await estimate(c, { createdAt: minutesAgo(200), data: { lead_id: 'abc-not-a-uuid' } });
+    // Uppercase UUID never matched `l.id::text = ...` (canonical lowercase), so it must still retire.
+    const upperLeadId = await estimate(c, { createdAt: minutesAgo(200), data: { lead_id: liveLeadId.toUpperCase() } });
+    await estimate(c, { status: 'sent', createdAt: minutesAgo(60), sentAt: minutesAgo(50) });
+
+    const res = await retireDraftsReplacedBySentEstimate();
+    expect(res.retired).toBe(3);
+    expect((await row(heldByMirror)).archived_at).toBeNull();
+    expect((await row(emptyLeadId)).archived_at).not.toBeNull();
+    expect((await row(garbageLeadId)).archived_at).not.toBeNull();
+    expect((await row(upperLeadId)).archived_at).not.toBeNull();
+
+    // Seed filler leads + ANALYZE so Postgres chooses leads_pkey Index Cond instead of a tiny-table scan.
+    const fillerLeads = Array.from({ length: 120 }, (_, i) => ({
+      id: randomUUID(), estimate_id: null, status: 'new', first_name: 'Filler', last_name: `L${i}`,
+    }));
+    await mockPg('leads').insert(fillerLeads);
+    await mockPg.raw('ANALYZE leads');
+
+    const { DRAFT_ELIGIBLE_SQL } = require('../services/estimate-draft-retire');
+    const plan = (await mockPg.raw(`EXPLAIN SELECT id FROM estimates WHERE ${DRAFT_ELIGIBLE_SQL}`))
+      .rows.map((r) => r['QUERY PLAN']).join('\n');
+    expect(plan).toMatch(/(Hash|Index) Cond:.*estimate_data ->> 'lead_id'|leads_pkey/);
+    expect(plan).not.toMatch(/Join Filter:.*estimate_data ->> 'lead_id'/);
+  });
 });

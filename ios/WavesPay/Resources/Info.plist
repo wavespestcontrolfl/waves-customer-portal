@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.10</string>
+	<string>1.11</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -30,19 +30,47 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>12</string>
+	<string>13</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>MWDAT</key>
+	<dict>
+		<key>Analytics</key>
+		<dict>
+			<key>OptOut</key>
+			<true/>
+		</dict>
+		<key>AppLinkURLScheme</key>
+		<string>wavespay://meta-dat</string>
+		<key>ClientToken</key>
+		<string>$(WAVES_META_CLIENT_TOKEN)</string>
+		<key>MetaAppID</key>
+		<string>$(WAVES_META_APP_ID)</string>
+		<key>TeamID</key>
+		<string>$(DEVELOPMENT_TEAM)</string>
+	</dict>
+	<key>NSAccessorySetupKitSupports</key>
+	<array>
+		<string>WiFi</string>
+	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Bluetooth is not used by Waves Admin, but the Stripe Terminal SDK requires this key.</string>
+	<string>Waves Admin links to Meta AI glasses over Bluetooth for hands-free field tools and satisfies Stripe Terminal.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>Waves Admin links to Meta AI glasses over Bluetooth for hands-free field tools.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_bonjour._tcp</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Take photos and videos for service reports.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Waves Admin uses Face ID to unlock the admin screens when a customer hands the phone back.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Waves Admin connects to Meta AI glasses over local Wi-Fi to transfer service photos and silent clips.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Waves Admin uses your location for Tap to Pay on iPhone, which needs it to approve card payments, and for field tools.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Record sound with service report videos.</string>
+	<string>Record sound with service report videos and hands-free Meta glasses field notes.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Attach photos and videos to service reports.</string>
 	<key>STRIPE_TERMINAL_LOCATION_ID</key>
@@ -53,7 +81,11 @@
 		<false/>
 	</dict>
 	<key>UIBackgroundModes</key>
-	<array/>
+	<array>
+		<string>audio</string>
+		<string>bluetooth-central</string>
+		<string>bluetooth-peripheral</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
@@ -69,5 +101,13 @@
 	</array>
 	<key>WAVESPAY_API_BASE</key>
 	<string>https://portal.wavespestcontrol.com/api</string>
+	<key>WiFiAwareServices</key>
+	<dict>
+		<key>_meta-datax._tcp</key>
+		<dict>
+			<key>Subscribable</key>
+			<dict/>
+		</dict>
+	</dict>
 </dict>
 </plist>

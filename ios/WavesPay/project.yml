@@ -10,7 +10,7 @@ name: WavesPay
 options:
   bundleIdPrefix: com.wavespestcontrol
   deploymentTarget:
-    iOS: "16.7"
+    iOS: "17.2"
   developmentLanguage: en
   groupSortPosition: top
   generateEmptyDirectories: true
@@ -19,7 +19,7 @@ settings:
   base:
     DEVELOPMENT_TEAM: BMNXJ4Q89M
     SWIFT_VERSION: "5.9"
-    IPHONEOS_DEPLOYMENT_TARGET: "16.7"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.2"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     CLANG_ENABLE_MODULES: YES
 
@@ -27,12 +27,15 @@ packages:
   StripeTerminal:
     url: https://github.com/stripe/stripe-terminal-ios
     from: "5.6.0"
+  MetaWearablesDAT:
+    url: https://github.com/meta/meta-wearables-dat-ios
+    from: "1.2.0"
 
 targets:
   WavesPay:
     type: application
     platform: iOS
-    deploymentTarget: "16.7"
+    deploymentTarget: "17.2"
     sources:
       - path: Sources
       - path: Resources/Assets.xcassets
@@ -44,8 +47,8 @@ targets:
       path: Resources/Info.plist
       properties:
         CFBundleDisplayName: Waves Admin
-        CFBundleShortVersionString: "1.10"
-        CFBundleVersion: "12"
+        CFBundleShortVersionString: "1.11"
+        CFBundleVersion: "13"
         LSRequiresIPhoneOS: true
         UILaunchScreen:
           UIColorName: ""
@@ -59,19 +62,34 @@ targets:
           - CFBundleURLName: com.wavespestcontrol.wavespay
             CFBundleURLSchemes:
               - wavespay
+        MWDAT:
+          Analytics:
+            OptOut: true
+          AppLinkURLScheme: "wavespay://meta-dat"
+          ClientToken: "$(WAVES_META_CLIENT_TOKEN)"
+          MetaAppID: "$(WAVES_META_APP_ID)"
+          TeamID: "$(DEVELOPMENT_TEAM)"
         NSLocationWhenInUseUsageDescription: "Waves Admin uses your location for Tap to Pay on iPhone, which needs it to approve card payments, and for field tools."
         # The staff pages upload photos and videos with the camera and library.
         NSCameraUsageDescription: "Take photos and videos for service reports."
         # Hand-off lock: Face ID (or the passcode) takes the phone back.
         NSFaceIDUsageDescription: "Waves Admin uses Face ID to unlock the admin screens when a customer hands the phone back."
-        NSMicrophoneUsageDescription: "Record sound with service report videos."
+        NSMicrophoneUsageDescription: "Record sound with service report videos and hands-free Meta glasses field notes."
         NSPhotoLibraryUsageDescription: "Attach photos and videos to service reports."
-        # Stripe Terminal iOS 5.x validateInfoPlistForDiscoveryConfiguration
-        # aborts unless these keys exist even for Tap-to-Pay-only apps. Empty
-        # UIBackgroundModes array + a Bluetooth usage string satisfy the check
-        # without enabling any actual background behavior.
-        NSBluetoothAlwaysUsageDescription: "Bluetooth is not used by Waves Admin, but the Stripe Terminal SDK requires this key."
-        UIBackgroundModes: []
+        NSBluetoothAlwaysUsageDescription: "Waves Admin links to Meta AI glasses over Bluetooth for hands-free field tools and satisfies Stripe Terminal."
+        NSBluetoothPeripheralUsageDescription: "Waves Admin links to Meta AI glasses over Bluetooth for hands-free field tools."
+        NSLocalNetworkUsageDescription: "Waves Admin connects to Meta AI glasses over local Wi-Fi to transfer service photos and silent clips."
+        NSBonjourServices:
+          - _bonjour._tcp
+        NSAccessorySetupKitSupports:
+          - WiFi
+        WiFiAwareServices:
+          _meta-datax._tcp:
+            Subscribable: {}
+        UIBackgroundModes:
+          - audio
+          - bluetooth-central
+          - bluetooth-peripheral
         # Override per environment if needed. Leave empty to use the default
         # baked into API.swift (https://portal.wavespestcontrol.com/api).
         WAVESPAY_API_BASE: "https://portal.wavespestcontrol.com/api"
@@ -85,10 +103,32 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Resources/WavesPay.entitlements
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
-        CURRENT_PROJECT_VERSION: 12
-        MARKETING_VERSION: "1.10"
+        CURRENT_PROJECT_VERSION: 13
+        MARKETING_VERSION: "1.11"
+        WAVES_META_APP_ID: "0"
+        WAVES_META_CLIENT_TOKEN: "0"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
     dependencies:
       - package: StripeTerminal
         product: StripeTerminal
+      - package: MetaWearablesDAT
+        product: MWDATCore
+      - package: MetaWearablesDAT
+        product: MWDATCamera
+      - package: MetaWearablesDAT
+        product: MWDATInputs
+      - package: MetaWearablesDAT
+        product: MWDATMockDevice
+
+  WavesPayGlassesTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.2"
+    sources:
+      - path: Tests/WavesPayGlassesTests.swift
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: WavesPay
