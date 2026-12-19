@@ -8,11 +8,6 @@
  * content_json JSONB blob over the wire.
  */
 const {
-  lastCalledAtByEstimateId,
-  lastCallOutcomeByEstimateId,
-  stillDecidingByEstimateId,
-} = require('../estimate-call-list');
-const {
   PRODUCT_REGISTRY_VERSION,
   contentLibraryVersion,
   protocolVersion,
@@ -204,39 +199,7 @@ async function loadConfirmedAppointmentsForEstimates(db, estimates, ids, parsedD
   return { apptByLinkedId, apptBySourceEstimateId, nextApptByCustomer };
 }
 
-async function loadSafeLastCalledAt(db, estimates, logger) {
-  try {
-    return await lastCalledAtByEstimateId(db, estimates);
-  } catch (err) {
-    // Never err.message: a Knex error carries the SQL with its bindings, i.e.
-    // every customer phone in the batch's whereIn (AGENTS.md, PII in logs).
-    logger.warn(`[estimates] call-list lastCalledAt read failed (${err?.code || 'no code'})`);
-    return new Map();
-  }
-}
-
-async function loadSafeLastCallOutcome(db, ids, logger) {
-  try {
-    return await lastCallOutcomeByEstimateId(db, ids);
-  } catch (err) {
-    logger.warn(`[estimates] call-list call outcome read failed (${err?.code || 'no code'})`);
-    return null;
-  }
-}
-
-async function loadSafeStillDeciding(db, ids, logger) {
-  try {
-    return await stillDecidingByEstimateId(db, ids);
-  } catch (err) {
-    logger.warn(`[estimates] call-list still-deciding read failed (${err?.code || 'no code'})`);
-    return new Map();
-  }
-}
-
 module.exports = {
   loadEstimateOutlineSummaries,
   loadConfirmedAppointmentsForEstimates,
-  loadSafeLastCalledAt,
-  loadSafeLastCallOutcome,
-  loadSafeStillDeciding,
 };

@@ -100,13 +100,19 @@ const {
 
 // ESTIMATE_LIST_LIMIT (the hard ceiling for limit=all list fetches) and SENT_ONLY_DELIVERY_ATTEMPT_STATUSES live with
 // the list's row selection in services/estimate-call-list.js, which the 9 AM Call today push shares.
-const { ESTIMATE_LIST_LIMIT, SENT_ONLY_DELIVERY_ATTEMPT_STATUSES, estimateListQuery, clickStatsByEstimateId, callTodayFields } = require('../services/estimate-call-list');
+const {
+  ESTIMATE_LIST_LIMIT,
+  SENT_ONLY_DELIVERY_ATTEMPT_STATUSES,
+  estimateListQuery,
+  clickStatsByEstimateId,
+  lastCalledAtByEstimateId,
+  lastCallOutcomeByEstimateId,
+  stillDecidingByEstimateId,
+  callTodayFields,
+} = require('../services/estimate-call-list');
 const {
   loadEstimateOutlineSummaries,
   loadConfirmedAppointmentsForEstimates,
-  loadSafeLastCalledAt,
-  loadSafeLastCallOutcome,
-  loadSafeStillDeciding,
 } = require('../services/estimates/list-enrichment');
 const SENDABLE_ESTIMATE_STATUSES = new Set(['draft', 'scheduled', 'sending', 'sent', 'viewed', 'send_failed']);
 
@@ -5180,9 +5186,19 @@ router.get('/', async (req, res, next) => {
       })(),
       acceptanceRecordIdSet(estimates),
       loadSoldByForList(db, estimates),
-      loadSafeLastCalledAt(db, estimates, logger),
-      loadSafeLastCallOutcome(db, ids, logger),
-      loadSafeStillDeciding(db, ids, logger),
+      lastCalledAtByEstimateId(db, estimates).catch((err) => {
+        // Never err.message: a Knex error carries the SQL with its bindings (customer phones).
+        logger.warn(`[estimates] call-list lastCalledAt read failed (${err?.code || 'no code'})`);
+        return new Map();
+      }),
+      lastCallOutcomeByEstimateId(db, ids).catch((err) => {
+        logger.warn(`[estimates] call-list call outcome read failed (${err?.code || 'no code'})`);
+        return null;
+      }),
+      stillDecidingByEstimateId(db, ids).catch((err) => {
+        logger.warn(`[estimates] call-list still-deciding read failed (${err?.code || 'no code'})`);
+        return new Map();
+      }),
     ]);
 
     res.json({
