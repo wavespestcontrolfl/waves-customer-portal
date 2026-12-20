@@ -67,7 +67,7 @@ const saveNewCustomer = async () => {
   fireEvent.change(first, { target: { value: 'Pat' } });
   fireEvent.change(last, { target: { value: 'Example' } });
   fireEvent.change(phone, { target: { value: '9415550100' } });
-  fireEvent.change(screen.getByPlaceholderText('Search services'), { target: { value: 'Quarterly' } });
+  fireEvent.change(screen.getByLabelText('Search services'), { target: { value: 'Quarterly' } });
   fireEvent.click(await screen.findByRole('button', { name: /Quarterly Pest Control/i }));
   const save = screen.getByRole('button', { name: 'Schedule appointment' });
   await waitFor(() => expect(save.disabled).toBe(false));

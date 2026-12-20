@@ -235,7 +235,7 @@ import { usePropertyReminderAnswer } from "../../components/schedule/useHydrated
 import { askedTimeMoveFields } from "../../components/schedule/dayOnlyPromise";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import useDictationPending from "../../hooks/dictationPending";
-import { Mic, MicOff } from "lucide-react";
+import { Check, Mic, MicOff } from "lucide-react";
 import ProjectFindingFieldInput from "../../components/tech/ProjectFindingFieldInput";
 import TechTreatmentZoneModal from "../../components/tech/TechTreatmentZoneModal";
 import EstimateProvenanceCard from "../../components/schedule/EstimateProvenanceCard";
@@ -20013,7 +20013,7 @@ export function CompletionPanel({
             animation: "slideIn 0.25s ease",
           }}
         >
-          {submitError && <div ref={submitErrorRef} tabIndex={-1} role="alert" style={{ padding: 20, fontSize: 14, color: "#C8312F" }}>{submitError}</div>}
+          {submitError && <div ref={submitErrorRef} tabIndex={-1} role="alert" style={{ padding: 20, fontSize: 14, color: M.err }}>{submitError}</div>}
           {success && (
             <div
               ref={successRef}
@@ -20043,13 +20043,13 @@ export function CompletionPanel({
               <div
                 style={{
                   margin: "auto",
+                  overflowWrap: "anywhere",
                   display: "flex",
                   flexDirection: "column",
                   alignItems: "center",
                   width: "100%",
                 }}
               >
-              {" "}
               <div
                 style={{
                   width: 64,
@@ -20060,16 +20060,16 @@ export function CompletionPanel({
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  fontSize: 32,
                   marginBottom: 16,
                 }}
               >
-                </div>{" "}
+                <Check size={32} aria-hidden="true" />
+              </div>{" "}
               <div
                 style={{
                   fontFamily: font,
                   fontSize: 20,
-                  fontWeight: 500,
+                  fontWeight: 600,
                   color: M.ink,
                 }}
               >
@@ -20078,7 +20078,7 @@ export function CompletionPanel({
               <div
                 style={{
                   fontFamily: font,
-                  fontSize: 13,
+                  fontSize: 14,
                   color: M.ink3,
                   marginTop: 6,
                   textAlign: "center",
@@ -20114,7 +20114,7 @@ export function CompletionPanel({
                       borderRadius: 10,
                       padding: "10px 12px",
                       marginTop: 10,
-                      maxWidth: 360,
+                      maxWidth: "min(100%, 360px)",
                       textAlign: "left",
                       lineHeight: 1.4,
                     }}
@@ -20130,7 +20130,7 @@ export function CompletionPanel({
                 <div
                   style={{
                     fontFamily: font,
-                    fontSize: 13,
+                    fontSize: 14,
                     color: M.ink3,
                     marginTop: 8,
                     textAlign: "center",
@@ -20152,7 +20152,7 @@ export function CompletionPanel({
                 <button
                   type="button"
                   onClick={() => onClose(true)}
-                  style={{ ...secondaryPill, marginTop: 16 }}
+                  style={{ ...primaryPill, marginTop: 16, maxWidth: 360 }}
                 >
                   Done
                 </button>
@@ -20185,7 +20185,7 @@ export function CompletionPanel({
                   <button
                     type="button"
                     onClick={() => onClose(true)}
-                    style={secondaryPill}
+                    style={primaryPill}
                   >
                     Done
                   </button>
@@ -20460,7 +20460,7 @@ export function CompletionPanel({
                 <div
                   style={{
                     fontFamily: font,
-                    fontSize: 13,
+                    fontSize: 14,
                     color: M.ink,
                     lineHeight: 1.4,
                   }}
@@ -20552,7 +20552,7 @@ export function CompletionPanel({
                     key={i}
                     style={{
                       fontFamily: font,
-                      fontSize: 12,
+                      fontSize: 14,
                       color: M.ink3,
                       lineHeight: 1.35,
                       marginTop: i === 0 ? 0 : 6,
@@ -20711,7 +20711,7 @@ export function CompletionPanel({
                       alignItems: "center",
                       gap: 6,
                       fontFamily: font,
-                      fontSize: 12,
+                      fontSize: 14,
                       color: M.ink2,
                       background: M.muted,
                       border: `1px solid ${M.hairline}`,
@@ -20772,7 +20772,7 @@ export function CompletionPanel({
                 {completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Additional work{selectedProtocolActionCount ? ` · ${selectedProtocolActionCount} recorded` : ""}</summary>}
               <Field label="Protocol actions">
                 {!specialtyCompletion && protocolActionsLoading ? (
-                  <div style={{ fontFamily: font, fontSize: 13, color: M.ink4 }}>
+                  <div style={{ fontFamily: font, fontSize: 14, color: M.ink4 }}>
                     Loading protocol actions...
                   </div>
                 ) : (
@@ -20787,7 +20787,7 @@ export function CompletionPanel({
                       <div
                         style={{
                           fontFamily: font,
-                          fontSize: 12,
+                          fontSize: 14,
                           color: M.ink4,
                           marginBottom: 8,
                         }}
@@ -20829,7 +20829,7 @@ export function CompletionPanel({
                       <div
                         style={{
                           fontFamily: font,
-                          fontSize: 12,
+                          fontSize: 14,
                           color: M.ink3,
                           marginTop: 6,
                         }}
@@ -21006,7 +21006,7 @@ export function CompletionPanel({
                   alignItems: "center",
                   gap: 8,
                   fontSize: 14,
-                  color: "#71717A",
+                  color: M.ink3,
                   cursor: "pointer",
                   marginTop: -12,
                   marginBottom: 20,
@@ -21023,7 +21023,7 @@ export function CompletionPanel({
             )}
             {!quickComplete && <StandardWordingCard wording={standardWording} />}
             {!quickComplete && generatedReportCleared && (
-              <div style={{ fontSize: 13, color: "#B45309", marginTop: -12, marginBottom: 16 }}>
+              <div style={{ fontSize: 14, color: M.warn, marginTop: -12, marginBottom: 16 }}>
                 Findings changed after the AI report was generated — the draft
                 was cleared. Generate again to include the updated findings.
               </div>
@@ -21080,7 +21080,7 @@ export function CompletionPanel({
                     yardMode={isMosquitoTrace}
                   />
                 )}
-                <span style={{ fontSize: 14, color: "var(--muted, #667085)", marginLeft: 10 }}>
+                <span style={{ fontSize: 14, color: M.ink3, marginLeft: 10 }}>
                   {traceOutlineMode
                     ? (isMosquitoTrace
                       ? "Auto-trace the yard — lawn and landscape beds — on the satellite photo; it renders as the treated-area outline on the customer report."
@@ -21200,7 +21200,7 @@ export function CompletionPanel({
                       {photoAnalyzing ? "Analyzing…" : "Analyze photos with AI"}
                     </button>
                     {photoAiError && (
-                      <div style={{ fontSize: 14, color: "#C2410C", marginTop: 6 }}>
+                      <div style={{ fontSize: 14, color: M.warn, marginTop: 6 }}>
                         {photoAiError}
                       </div>
                     )}
@@ -21272,7 +21272,7 @@ export function CompletionPanel({
             )}
             {((stationEditsBlocked && !stationEditsBlockTransient)
               || (stationFeatureOn && stationRegistryNoteVisible)) && (
-              <div style={{ fontSize: 14, color: "#b45309", marginTop: 6 }}>
+              <div style={{ fontSize: 14, color: M.warn, marginTop: 6 }}>
                 {stationEditsBlocked ? (
                   <>
                     Existing {stationProgram === "trapping" ? "traps" : "stations"} couldn&apos;t
@@ -21609,7 +21609,7 @@ export function CompletionPanel({
                             <span
                               style={{
                                 width: "100%",
-                                fontSize: 12,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 color: M.ink3,
                               }}
@@ -21885,8 +21885,8 @@ export function CompletionPanel({
                 <div
                   style={{
                     marginTop: 6,
-                    fontSize: 12,
-                    color: M.muted,
+                    fontSize: 14,
+                    color: M.ink3,
                     fontFamily: font,
                     textAlign: "center",
                   }}
@@ -21908,12 +21908,12 @@ export function CompletionPanel({
                   style={{
                     padding: "12px 16px",
                     marginBottom: 8,
-                    background: "#FFF7ED",
-                    border: "1px solid #FDBA74",
+                    background: M.warnBg,
+                    border: `1px solid ${M.warn}`,
                     borderRadius: 12,
                     fontFamily: font,
                     fontSize: 14,
-                    color: "#9A3412",
+                    color: M.warn,
                   }}
                 >
                   {payerBanner}
@@ -21950,7 +21950,7 @@ export function CompletionPanel({
                     <span
                       style={{
                         display: "block",
-                        fontSize: 12,
+                        fontSize: 14,
                         color: M.ink3,
                         marginTop: 2,
                       }}
@@ -22324,7 +22324,7 @@ export function CompletionPanel({
                     <span
                       style={{
                         display: "block",
-                        fontSize: 12,
+                        fontSize: 14,
                         color: M.ink3,
                         marginTop: 2,
                       }}
@@ -22400,7 +22400,7 @@ export function CompletionPanel({
                 <div
                   style={{
                     fontFamily: font,
-                    fontSize: 13,
+                    fontSize: 14,
                     color: M.ink3,
                     marginTop: 2,
                   }}
@@ -22413,12 +22413,11 @@ export function CompletionPanel({
                     onClick={() => setShowNextVisitNote(true)}
                     style={{
                       ...tertiaryPill,
-                      height: 36,
                       padding: "0 14px",
                       marginTop: 10,
                       width: "auto",
                       border: `1px solid ${M.hairline}`,
-                      fontSize: 12,
+                      fontSize: 14,
                     }}
                   >
                     Needs adjustment?
