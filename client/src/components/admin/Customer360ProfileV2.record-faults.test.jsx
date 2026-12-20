@@ -115,12 +115,13 @@ describe('Customer record faults (audit 2026-12-19)', () => {
   it('keeps the edit form open until a delete is answered, so a refusal is seen', async () => {
     let refuse;
     installFetch({ routes: { 'DELETE /customer-a': () => new Promise((resolve) => { refuse = () => resolve(new Response(JSON.stringify({ error: 'customer_still_billing_or_scheduled', message: 'This customer still has a visit.' }), { status: 409, headers: { 'Content-Type': 'application/json' } })); }) } });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     await openRecord('overview');
     fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit customer' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete customer' }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Delete customer' })).getByRole('button', { name: 'Delete customer' }));
+    await waitFor(() => expect(refuse).toBeTypeOf('function'));
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
     fireEvent.keyDown(document.activeElement, { key: 'Escape' });
     expect(screen.getByRole('dialog', { name: 'Edit customer' })).toBeInTheDocument();
     refuse();
