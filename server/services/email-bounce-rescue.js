@@ -1110,22 +1110,31 @@ const EMAIL_TALK_PATTERN = 'e-?mail|@|\\mdot\\M\\s*(com|net|org|edu)';
 async function relookAfterNewCalls({ limit = RELOOK_BATCH, rescueFn = rescueBouncedAddress } = {}) {
   if (!rescueEnabled() || !callBounceSelfFixLive()) return { skipped: 'gated_off' };
   const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+  // Split from_phone / to_phone into two EXISTS probes and add the implied
+  // last-10 equality matching call_log_{from,to}_phone_last10_index so
+  // Postgres probes the phone indexes instead of scanning every call_log
+  // transcript. Exact `cl.{from,to}_phone = c.phone` stays in place so match
+  // semantics are byte-for-byte identical.
+  const laterEmailCallOn = (phoneColumn) => function laterEmailCall() {
+    this.select(db.raw('1')).from('call_log as cl')
+      .whereRaw(`cl.${phoneColumn} = c.phone`)
+      .whereRaw(`right(regexp_replace((cl.${phoneColumn})::text, '\\D', '', 'g'), 10) = right(regexp_replace((c.phone)::text, '\\D', '', 'g'), 10)`)
+      .whereNotNull('cl.transcription')
+      // A processing verdict after the last look: a call still in
+      // processing (no processed_at) waits for its verdict.
+      .whereRaw('cl.processed_at > r.updated_at')
+      .whereRaw('cl.transcription ~* ?', [EMAIL_TALK_PATTERN])
+      .modify((qb) => whereNotSandboxCall(qb, 'cl.source'));
+  };
   const rows = await db('email_bounce_rescues as r')
     .join('customers as c', 'c.id', 'r.customer_id')
     .where('r.status', 'no_candidate')
     .whereNull('c.deleted_at')
     .whereNotNull('c.phone')
     .whereRaw('LOWER(c.email) = LOWER(r.bounced_email)')
-    .whereExists(function laterEmailCall() {
-      this.select(db.raw('1')).from('call_log as cl')
-        .where((w) => w.whereRaw('cl.from_phone = c.phone').orWhereRaw('cl.to_phone = c.phone'))
-        .whereNotNull('cl.transcription')
-        // A processing verdict after the last look: a call still in
-        // processing (no processed_at) waits for its verdict.
-        .whereRaw('cl.processed_at > r.updated_at')
-        .whereRaw('cl.transcription ~* ?', [EMAIL_TALK_PATTERN])
-        .modify((qb) => whereNotSandboxCall(qb, 'cl.source'));
-    })
+    .where((calls) => calls
+      .whereExists(laterEmailCallOn('from_phone'))
+      .orWhereExists(laterEmailCallOn('to_phone')))
     .orderBy('r.updated_at')
     .limit(limit)
     .select('r.id', 'r.bounced_email');
