@@ -141,11 +141,15 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
     await outbound('appointment_reminder', 'See you at nine');
     await outbound('review_request', 'How did we do');
     await outbound('billing_notice', 'Synthetic balance');
+    // A plural inside the kind ("series_") keeps its separator, so the words after it stay words.
+    await outbound('reschedule_series_confirmation', 'Your plan moved');
     const found = async (search) => (await getLog(`?search=${encodeURIComponent(search)}`)).body.messages.map((row) => row.body).sort();
     expect(await found('Reminders')).toEqual(['See you at nine']);
     expect(await found('review request')).toEqual(['How did we do']);
     expect(await found('inbound')).toEqual(['Synthetic question']);
-    expect(await found('outbound')).toEqual(['How did we do', 'See you at nine', 'Synthetic balance']);
+    expect(await found('confirmation')).toEqual(['Your plan moved']);
+    expect(await found('series')).toEqual(['Your plan moved']);
+    expect(await found('outbound')).toEqual(['How did we do', 'See you at nine', 'Synthetic balance', 'Your plan moved']);
     expect(await found('Bill')).toEqual([]);
   });
 

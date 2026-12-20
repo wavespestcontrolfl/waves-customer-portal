@@ -164,6 +164,25 @@ it("opens the whole chat from a search, marks the found text, and reads only the
   expect(bodies("/messages/read")).toEqual([expect.objectContaining({ messageIds: ["a2", "a"], readBefore: "2024-07-02T12:00:00Z" })]);
 });
 
+it("pages a chat opened from a search back through its own texts, not through the search", async () => {
+  const reads = [];
+  readLog = (url) => {
+    const [phone, search, page] = ["phone", "search", "page"].map((key) => url.searchParams.get(key));
+    reads.push({ phone, search, page });
+    if (!phone) return response({ messages: search ? [whole()[1]] : messages, hasMore: false, page: 1 });
+    if (page === "1") return response({ messages: whole(), hasMore: true, page: 1 });
+    return response({ messages: [inbound("a0", "The first text of all", alice, { createdAt: "2024-01-02T12:00:00Z" })], hasMore: false, page: 2 });
+  };
+  await setup(); await searchFor("gate");
+  fireEvent.click(screen.getByText("Please check the gate")); await tick();
+  expect(document.getElementById("sms-message-a0")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Load older SMS history" })); await tick();
+  expect(reads.filter((read) => read.page === "2")).toEqual([{ phone: alice, search: null, page: "2" }]);
+  expect(document.getElementById("sms-message-a0")).toHaveTextContent("The first text of all");
+  expect(document.getElementById("sms-message-a2")).toHaveTextContent("Dog is friendly");
+  expect(screen.queryByRole("button", { name: "Load older SMS history" })).not.toBeInTheDocument();
+});
+
 it.each(["fails", "is left with Back"])("reads nothing when the whole chat from a search %s", async (how) => {
   const late = held();
   readLog = (url) => (url.searchParams.get("phone") ? late.promise

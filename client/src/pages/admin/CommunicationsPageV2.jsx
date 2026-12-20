@@ -1716,6 +1716,12 @@ const isFullPhone = (phone) => String(phone || "").replace(/\D/g, "").length >= 
 // The open chat, when it is the one being texted.
 const chatWith = (thread, phone) => (thread && smsThreadKey(thread.contactPhone) === smsThreadKey(phone) ? thread : null);
 
+// The pages of a chat that a search opened, while that chat is on screen.
+function openChatPages(pages, view, thread, scope) {
+  const same = view === "conversation" && pages?.phone === thread?.contactPhone && pages?.search === scope?.search;
+  return same ? pages : null;
+}
+
 function openingPreview(thread, route) {
   const { lastMessage, lastDirection, lastTimestamp, contactPhone, customerName } = thread;
   return { id: thread.messages[0].id, key: smsThreadKey(contactPhone), route,
@@ -1752,6 +1758,8 @@ export function SmsTab({
   const messages = useMemo(() => inboxRows.filter((m) => !m.inboxPreview), [inboxRows]);
   const [opening, setOpening] = useState(null);
   const [readyToOpen, setReadyToOpen] = useState(null);
+  // The pages of a chat that a search opened: it goes back through its own texts, not through the search.
+  const [chatPages, setChatPages] = useState(null);
   const [loading, setLoading] = useState(!customer);
   const [smsLoadError, setSmsLoadError] = useState("");
   const [smsRefreshing, setSmsRefreshing] = useState(false);
@@ -3887,18 +3895,33 @@ export function SmsTab({
     return true;
   });
 
+  const readChatPage = (phone, page, signal) => adminFetch(
+    `/admin/communications/log?limit=${SMS_LOG_PAGE_SIZE}&page=${page}&phone=${encodeURIComponent(phone)}`, { signal },
+  ).catch(() => null);
+  const loadOlderInChat = async (pages) => {
+    const page = pages.page + 1;
+    const data = await readChatPage(pages.phone, page);
+    if (!validLogPage(data)) {
+      setSmsLoadError("Older messages could not be loaded. Try again.");
+      return;
+    }
+    setMessages((prev) => mergeSmsMessages(prev, data.messages));
+    setChatPages((now) => (now === pages ? { ...pages, page, hasMore: !!data.hasMore } : now));
+  };
+  const ownPages = openChatPages(chatPages, smsView, activeThread, smsLoadedScope);
+  const moreToLoad = ownPages ? ownPages.hasMore : smsHasMore;
   const handleLoadMoreSmsHistory = async () => {
-    if (smsLoadingMore || !smsHasMore) return;
+    if (smsLoadingMore || !moreToLoad) return;
     setSmsLoadingMore(true);
     try {
-      await loadData(smsSearch.trim(), replyPages.nextPage(inboxRows, smsPage));
+      await (ownPages ? loadOlderInChat(ownPages) : loadData(smsSearch.trim(), replyPages.nextPage(inboxRows, smsPage)));
     } finally {
       setSmsLoadingMore(false);
     }
   };
 
   const renderLoadMore = (label) =>
-    smsHasMore ? (
+    moreToLoad ? (
       <div className="pt-4 flex justify-center">
         <Button
           type="button"
@@ -3927,8 +3950,7 @@ export function SmsTab({
     const matchedId = thread.messages.find((m) => String(m.body || "").toLowerCase().includes(text))?.id;
     const open = { ...openingPreview(thread, location.key), matchedId };
     setOpening(open);
-    const data = await adminFetch(`/admin/communications/log?limit=${SMS_LOG_PAGE_SIZE}&phone=${encodeURIComponent(thread.contactPhone)}`,
-      { signal: controller.signal }).catch(() => null);
+    const data = await readChatPage(thread.contactPhone, 1, controller.signal);
     if (smsRequestRef.current !== controller) return;
     smsRequestRef.current = null;
     setOpening(null);
@@ -3939,7 +3961,7 @@ export function SmsTab({
       return;
     }
     setMessages((prev) => mergeSmsMessages(prev, data.messages));
-    setReadyToOpen(open);
+    setReadyToOpen({ ...open, pages: { phone: thread.contactPhone, search: smsLoadedScope.search, page: 1, hasMore: !!data.hasMore } });
   };
 
   function openRow(thread) {
@@ -3953,7 +3975,8 @@ export function SmsTab({
     } else openConversation(thread);
   }
 
-  function openConversation(thread, matchedId) {
+  function openConversation(thread, { matchedId, pages = null } = {}) {
+    setChatPages(pages);
     const openedThread = { ...thread };
     scrollTargetRef.current = matchedId || phoneReadingTarget(openedThread, compact);
     if (matchedId) setHighlightMessageId(matchedId);
@@ -3970,7 +3993,7 @@ export function SmsTab({
     if (!active || sending || uploading || hearing || location.key !== readyToOpen.route || smsView !== "threads") return;
     const match = completeThreads.find((t) => smsThreadKey(t.contactPhone) === readyToOpen.key
       && t.messages.some((m) => m.id === readyToOpen.id));
-    if (match) openConversation(match, readyToOpen.matchedId);
+    if (match) openConversation(match, readyToOpen);
     else setSmsLoadError("This conversation changed. Refresh the inbox and try again.");
   }, [readyToOpen]);
 
