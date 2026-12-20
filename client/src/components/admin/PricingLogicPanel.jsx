@@ -288,12 +288,9 @@ function ValueCell({ value: stored, label, locked, onSave }) {
     : <EditCell value={value} disabled={disabled} locked={locked} onSave={save} />;
 }
 
-function ConfigCard({ config, locked, onSave }) {
+function ConfigCard({ config, locked, onSave, draft, onDraft }) {
   const data = config.data;
   const [expanded, setExpanded] = useState(false);
-  const [rawEdit, setRawEdit] = useState(false);
-  const [rawText, setRawText] = useState("");
-  const [rawFrom, setRawFrom] = useState(null); // the copy the text was made from
 
   const setAtPath = (object, path, value) => {
     if (!path.length) return value;
@@ -304,7 +301,7 @@ function ConfigCard({ config, locked, onSave }) {
   };
   const handlePathUpdate = (path, value) => onSave(config, () => setAtPath(data, path, value));
   const handleRawSave = async () => {
-    if (await onSave(config, () => JSON.parse(rawText), rawFrom)) setRawEdit(false);
+    if (await onSave(config, () => JSON.parse(draft.text), draft.from)) onDraft(null);
   };
 
   const renderArray = (array, parentPath = null) => {
@@ -327,9 +324,9 @@ function ConfigCard({ config, locked, onSave }) {
   return <Card>
     <CardHeader className="flex flex-wrap items-center justify-between gap-3">
       <button type="button" onClick={() => setExpanded(!expanded)} className="flex min-h-11 flex-1 items-center gap-2 text-left text-ui-body font-medium text-zinc-900 u-focus-ring" aria-expanded={expanded}>{expanded ? <ChevronDown size={17} aria-hidden /> : <ChevronRight size={17} aria-hidden />}{config.name}</button>
-      {expanded && canEditPricing() && <Button variant="secondary" size="sm" disabled={locked} onClick={() => { setRawEdit(!rawEdit); if (!rawEdit) { setRawText(JSON.stringify(data, null, 2)); setRawFrom(data); } }}>{rawEdit ? "Structured" : "Raw JSON"}</Button>}
+      {expanded && canEditPricing() && <Button variant="secondary" size="sm" disabled={locked} onClick={() => onDraft(draft ? null : { text: JSON.stringify(data, null, 2), from: data })}>{draft ? "Structured" : "Raw JSON"}</Button>}
     </CardHeader>
-    {expanded && <CardBody className="space-y-3">{rawEdit ? <><Textarea aria-label="Configuration JSON" value={rawText} disabled={locked} onChange={(event) => setRawText(event.target.value)} rows={Math.min(20, rawText.split("\n").length + 1)} className="u-nums" /><div className="flex gap-2"><Button onClick={handleRawSave} loading={locked}>Save</Button><Button variant="secondary" disabled={locked} onClick={() => setRawEdit(false)}>Cancel</Button></div></> : isObject ? Object.entries(data).map(([key, value]) => renderValue(key, value)) : Array.isArray(data) ? renderArray(data) : <pre className="overflow-auto rounded-md bg-zinc-50 p-3 text-ui-body text-zinc-700 u-nums">{JSON.stringify(data, null, 2)}</pre>}</CardBody>}
+    {expanded && <CardBody className="space-y-3">{draft ? <><Textarea aria-label="Configuration JSON" value={draft.text} disabled={locked} onChange={(event) => onDraft({ ...draft, text: event.target.value })} rows={Math.min(20, draft.text.split("\n").length + 1)} className="u-nums" /><div className="flex gap-2"><Button onClick={handleRawSave} loading={locked}>Save</Button><Button variant="secondary" disabled={locked} onClick={() => onDraft(null)}>Cancel</Button></div></> : isObject ? Object.entries(data).map(([key, value]) => renderValue(key, value)) : Array.isArray(data) ? renderArray(data) : <pre className="overflow-auto rounded-md bg-zinc-50 p-3 text-ui-body text-zinc-700 u-nums">{JSON.stringify(data, null, 2)}</pre>}</CardBody>}
   </Card>;
 }
 
@@ -488,6 +485,9 @@ export default function PricingLogicPanel() {
   const [activeTab, setActiveTab] = useState("global");
   const { failures, clearFailures, ...saves } = useSaves();
   const { configs, loading, loadError, loadConfigs, retry, saveData } = usePriceSettings(saves);
+  // Text edits that are not saved yet, each with the copy it was made from. They stay
+  // when another category opens.
+  const [drafts, setDrafts] = useState({});
   // Opening a category reads the prices again: a rule saved under WaveGuard can
   // change a Rodent setting, and prices also change outside this page.
   useEffect(() => { loadConfigs(); }, [loadConfigs, activeTab]);
@@ -503,7 +503,7 @@ export default function PricingLogicPanel() {
       {activeTab === "lawn" && <LawnBracketsTab {...saves} />}
       {activeTab === "waveguard" && <DiscountRulesTab {...saves} />}
       {OwnPage && <OwnPage />}
-      {!OwnPage && filteredConfigs.length > 0 && <div className="space-y-3"><h2 className="text-18 font-medium text-zinc-900">{activeTab === "waveguard" ? "Tier configuration" : activeTab === "lawn" ? "Lawn pricing config" : `${sectionLabel} configuration`}</h2>{filteredConfigs.map((config) => <ConfigCard key={config.config_key} config={config} locked={saves.locked} onSave={saveData} />)}</div>}
+      {!OwnPage && filteredConfigs.length > 0 && <div className="space-y-3"><h2 className="text-18 font-medium text-zinc-900">{activeTab === "waveguard" ? "Tier configuration" : activeTab === "lawn" ? "Lawn pricing config" : `${sectionLabel} configuration`}</h2>{filteredConfigs.map((config) => <ConfigCard key={config.config_key} config={config} locked={saves.locked} onSave={saveData} draft={drafts[config.config_key]} onDraft={(draft) => setDrafts((all) => ({ ...all, [config.config_key]: draft }))} />)}</div>}
       {!OwnPage && !loadError && filteredConfigs.length === 0 && activeTab !== "lawn" && activeTab !== "waveguard" && <ActionFeedback>No configuration data for this category yet. Run the pricing_config migration to seed data.</ActionFeedback>}
       {["global", "waveguard", "lawn"].includes(activeTab) && <AuditLog />}
     </>}
