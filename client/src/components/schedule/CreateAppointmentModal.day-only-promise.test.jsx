@@ -74,7 +74,7 @@ async function mountWithService(query = 'Re-Service') {
     onCreated={vi.fn()}
     onChange={vi.fn()}
   />);
-  fireEvent.change(screen.getByPlaceholderText('Search services'), { target: { value: query } });
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search services' }), { target: { value: query } });
   fireEvent.click(await screen.findByRole('button', { name: new RegExp(query, 'i') }));
 }
 
@@ -141,7 +141,7 @@ describe('the New Appointment time picker', () => {
     await mountWithService();
     await screen.findByLabelText(BOX);
     fireEvent.click(screen.getByLabelText('Clear selected customer'));
-    fireEvent.change(screen.getByPlaceholderText('Search by name or phone...'), { target: { value: 'Grace' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search customers' }), { target: { value: 'Grace' } });
     fireEvent.click(await screen.findByRole('button', { name: /Grace/ }));
     await waitFor(() => expect(hint().textContent).toContain('Promise the day only'));
     releaseA();

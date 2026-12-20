@@ -1,3 +1,4 @@
+import { SearchInput } from '../ui';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // client/src/components/schedule/CreateAppointmentModal.jsx
 //
@@ -6063,13 +6064,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                   input — not to the whole block (the "+ New customer"
                   button used to push the dropdown below itself). */}
               <div style={{ position: 'relative' }}>
-                <input
+                <SearchInput
                   ref={searchRef}
-                  type="text"
                   value={customerSearch}
                   onChange={(e) => doSearch(e.target.value)}
-                  placeholder="Search by name or phone..."
-                  style={inputStyle}
+                  aria-label="Search customers"
                   // iOS Safari treats a bare <input type="text"> as a generic field
                   // and offers password / card / address autofill via the QuickType
                   // bar. That bar overlaps the results dropdown and auto-corrects
@@ -7058,17 +7057,17 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setLineDiscountOpenIdx((current) => (current === idx ? null : current)); }}
                   >
                     {serviceFieldLabel('Discount')}
-                    <input
-                      value={lineDiscountQueries[svc.lineId || idx] || ''}
-                      onChange={(e) => {
-                        setLineDiscountQueries((prev) => ({ ...prev, [svc.lineId || idx]: e.target.value }));
-                        if (lineDiscountPresets.length > 0) setLineDiscountOpenIdx(idx);
-                      }}
-                      onFocus={() => { if (lineDiscountPresets.length > 0) setLineDiscountOpenIdx(idx); }}
-                      placeholder={lineDiscountPresets.length === 0 ? 'No invoice discounts are available' : `Search discounts${svc.name ? ` for ${svc.name}` : ''}...`}
-                      disabled={lineDiscountPresets.length === 0}
-                      style={{ ...inputStyle, fontSize: isMobile ? 15 : 12, minHeight: isMobile ? 42 : 36, padding: isMobile ? '10px 12px' : '8px 10px', opacity: lineDiscountPresets.length === 0 ? 0.65 : 1 }}
-                    />
+                    {lineDiscountPresets.length === 0 ? <span className="text-sm text-ink-secondary">No invoice discounts are available</span> : (
+                      <SearchInput
+                        value={lineDiscountQueries[svc.lineId || idx] || ''}
+                        onChange={(e) => {
+                          setLineDiscountQueries((prev) => ({ ...prev, [svc.lineId || idx]: e.target.value }));
+                          setLineDiscountOpenIdx(idx);
+                        }}
+                        onFocus={() => setLineDiscountOpenIdx(idx)}
+                        aria-label={`Search discounts${svc.name ? ` for ${svc.name}` : ''}`}
+                      />
+                    )}
                     {lineDiscountOpenIdx === idx && (
                       <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: D.card, border: `1px solid ${D.border}`, borderRadius: 8, zIndex: 18, maxHeight: 220, overflow: 'auto', marginTop: 4, boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}>
                         {matchingLineDiscounts(idx).length === 0 ? (
@@ -7125,12 +7124,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           {/* Search box — shown initially (no services yet) or when adding another */}
           {(services.length === 0 || addingService) && (
             <div style={{ borderTop: services.length > 0 ? `1px solid ${D.border}` : 'none', paddingTop: services.length > 0 ? 12 : 0 }}>
-              <input
-                type="text"
+              <SearchInput
                 value={serviceSearch}
                 onChange={(e) => setServiceSearch(e.target.value)}
-                placeholder={services.length === 0 ? 'Search services' : 'Search to add service'}
-                style={inputStyle}
+                aria-label={services.length === 0 ? 'Search services' : 'Search to add service'}
                 autoFocus={addingService}
                 // See customer-search input for the iOS autofill rationale.
                 name="appt-service-search"

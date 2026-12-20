@@ -1,5 +1,6 @@
+// admin-ui-standard: v1
 import { useState } from 'react';
-import { ChevronLeft, ChevronRight, MoreHorizontal, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { etDateString, formatETDateOnly } from '../../lib/timezone';
 import MobileDayStrip from './MobileDayStrip';
 import ScheduleClientSearch from './ScheduleClientSearch';
@@ -26,15 +27,12 @@ export default function PhoneScheduleDay({ date, onSelect, onShiftDay, onWeek, o
         <button type="button" aria-label="Search appointments" aria-expanded={panel === 'search'} onClick={() => toggle('search')}>
           <Search size={19} aria-hidden />
         </button>
-        <button type="button" aria-label="Day tools" aria-expanded={panel === 'tools'} onClick={() => toggle('tools')}>
-          <MoreHorizontal size={20} aria-hidden />
-        </button>
       </div>
-      {panel === 'search' && <ScheduleClientSearch autoFocus placeholder="Search by client name…" className="my-2" onSelect={(visit) => {
+      {panel === 'search' && <ScheduleClientSearch autoFocus className="my-2" onSelect={(visit) => {
         setPanel(null);
         onAppointment(visit);
       }} />}
-      {panel === 'tools' && <div className="my-2 u-mobile-slider flex items-center md:flex-wrap md:justify-end gap-2 [&_button]:min-h-11">{children}</div>}
+      <div className="my-2 flex gap-2 empty:hidden [&>button]:flex-1">{children}</div>
       <MobileDayStrip date={date} compact onSelect={onSelect} />
     </div>
   );

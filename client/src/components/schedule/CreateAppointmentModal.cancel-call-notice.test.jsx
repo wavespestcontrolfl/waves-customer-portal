@@ -105,7 +105,7 @@ describe('Canceled on a call notice', () => {
     const fetcher = installFetch();
     mount();
     await screen.findByTestId('cancel-call-notice');
-    fireEvent.change(screen.getByPlaceholderText('Search services'), { target: { value: 'One-Time' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search services' }), { target: { value: 'One-Time' } });
     fireEvent.click(await screen.findByRole('button', { name: /One-Time Pest Control/i }));
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
     await waitFor(() => expect(submit.disabled).toBe(false));

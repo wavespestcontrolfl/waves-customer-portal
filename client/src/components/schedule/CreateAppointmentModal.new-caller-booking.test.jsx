@@ -75,7 +75,7 @@ function mount(props = {}) {
 }
 
 async function addService(term = 'Assessment', name = /Waves Assessment/i) {
-  fireEvent.change(await screen.findByPlaceholderText(/^Search (services|to add service)$/), { target: { value: term } });
+  fireEvent.change(await screen.findByRole('searchbox', { name: /^Search (services|to add service)$/ }), { target: { value: term } });
   fireEvent.click(await screen.findByRole('button', { name }));
 }
 
@@ -200,7 +200,7 @@ describe('CreateAppointmentModal new-caller Book', () => {
     fireEvent.click(book);
     await waitFor(() => expect(quoteReads).toBe(2));
     // The office picks a line discount while Book re-reads the price. Book's body cannot carry a discount.
-    fireEvent.focus(screen.getByPlaceholderText(/Search discounts for WDO Inspection Service/));
+    fireEvent.focus(screen.getByRole('searchbox', { name: /Search discounts for WDO Inspection Service/ }));
     fireEvent.click(await screen.findByRole('button', { name: /Neighbor credit/ }));
     held.forEach((release) => release());
     await new Promise((resolve) => { setTimeout(resolve, 20); });
