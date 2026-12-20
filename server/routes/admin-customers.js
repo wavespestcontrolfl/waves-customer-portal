@@ -6,6 +6,7 @@ const {
   matchedHomeAddressSql,
   resolveMatchedContact,
 } = require('../services/customer-list-search');
+const { applyCustomerDirectoryFilters } = require('../services/customer-status-search');
 const express = require('express');
 const Joi = require('joi');
 const { normalizeContactRole } = require('../constants/contact-roles');
@@ -2987,7 +2988,7 @@ router.get('/', async (req, res, next) => {
     // working large customer bases.
     const {
       search, stage, tier, tag, source, area, city,
-      cards, hasBalance, hasEmail, lastVisited, homeNotes,
+      cards, hasBalance, hasEmail, lastVisited, homeNotes, section,
       sort = 'name', order = 'asc',
     } = req.query;
     const page = Math.max(1, parseInt(req.query.page) || 1);
@@ -3019,7 +3020,7 @@ router.get('/', async (req, res, next) => {
     // searchHomes + searchContacts: an office search also matches a customer's
     // other homes and secondary/service-contact numbers; techSafeListFilters
     // drops both (a tech must never see sibling homes or secondary contacts).
-    const allFilters = { searchHomes: true, searchContacts: true, search, stage, tier, tag, source, area, city, cards, hasBalance, hasEmail, lastVisited, homeNotes, ...healthValidation.value, retentionSince: new Date(Date.now() - 30 * 86400000) };
+    const allFilters = { searchHomes: true, searchContacts: true, searchStatus: req.query.searchStatus === '1', section, search, stage, tier, tag, source, area, city, cards, hasBalance, hasEmail, lastVisited, homeNotes, ...healthValidation.value, retentionSince: new Date(Date.now() - 30 * 86400000) };
     const filters = isTechRequest ? techSafeListFilters(allFilters) : allFilters;
     const effectiveSort = isTechRequest ? techSafeSort(sort) : sort;
     const healthColumns = await getHealthScoreColumns();
@@ -3028,7 +3029,12 @@ router.get('/', async (req, res, next) => {
 
     const touchSql = lastTouchSql();
     const withListColumns = buildCustomerListColumnSelector({ compactEligible, touchSql, healthColumns });
-    let query = withListColumns(scopeTechAssigned(applyCustomerListFilters(db('customers').whereNull('customers.deleted_at'), filters, healthColumns)));
+    // The rows, the count and the sound-alike rows all read through this one query.
+    const directory = (chosen) => scopeTechAssigned(applyCustomerDirectoryFilters(
+      db('customers').whereNull('customers.deleted_at'), chosen,
+      (narrowed, extra) => applyCustomerListFilters(narrowed, extra, healthColumns),
+    ));
+    let query = withListColumns(directory(filters));
 
     // Keep first-name browsing and explicit metric sorts; when searching by
     // name, prefer close identity matches to incidental address/email hits.
@@ -3050,10 +3056,7 @@ router.get('/', async (req, res, next) => {
 
     const loadFacets = !isTechRequest && !compactEligible;
     const [total, customers, facets] = await Promise.all([
-      scopeTechAssigned(applyCustomerListFilters(
-        db('customers').whereNull('customers.deleted_at'),
-        filters, healthColumns,
-      )).count('* as count').first(),
+      directory(filters).count('* as count').first(),
       query.limit(limit).offset(offset),
       loadCustomerDirectoryFacets(loadFacets),
     ]);
@@ -3075,10 +3078,7 @@ router.get('/', async (req, res, next) => {
     const fuzzy = await appendApproximateCustomers({
       page, search: filters.search, totalCount, exactRows: customers, mappedRows,
       // The directory's own filters and the technician's scope, no text search.
-      unsearched: () => scopeTechAssigned(applyCustomerListFilters(
-        db('customers').whereNull('customers.deleted_at'),
-        { ...filters, search: undefined, searchHomes: false }, healthColumns,
-      )),
+      unsearched: () => directory({ ...filters, search: undefined, searchHomes: false }),
       withListColumns,
       suggest: req.query.suggest === '1',
       compact: compactEligible,

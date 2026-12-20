@@ -200,7 +200,6 @@ function problemOf(err, visit = false) {
   if (err.status === 422 && err.code === 'office_prices') return { office: true, text: 'The office needs to price this one.' };
   if (err.status === 429 && err.code === 'daily_limit') return { office: true, final: true, text: err.message };
   if (err.status === 404 && visit && err.enabled !== false) return { final: true, text: 'This visit is no longer on your route.' };
-  if (err.status === 502) return { text: 'The property lookup is not available right now. Try again.' };
   return { text: err.status && err.message ? err.message : RETRY };
 }
 

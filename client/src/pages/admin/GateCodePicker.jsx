@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, Field, Input,
+  ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, Field, SearchInput,
 } from "../../components/ui";
 
 export const SEARCH_DEBOUNCE_MS = 250;
@@ -55,7 +55,7 @@ export function NeighborhoodPicker({ idPrefix, onSearch, onPick, busy, initialLo
   return (
     <div className="grid gap-2">
       <Field id={`${idPrefix}-search`} label="Search neighborhoods">
-        <Input type="search" value={term} onChange={handleTermChange} autoComplete="off" disabled={busy} />
+        <SearchInput aria-label="Search neighborhoods" value={term} onChange={handleTermChange} autoComplete="off" disabled={busy} />
       </Field>
       {loading && <div className="text-ui-body text-ink-secondary">Loading…</div>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}

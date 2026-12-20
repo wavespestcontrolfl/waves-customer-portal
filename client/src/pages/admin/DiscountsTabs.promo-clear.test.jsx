@@ -49,14 +49,16 @@ describe("DiscountsSection promo code", () => {
     expect(body).toHaveProperty("promo_code", null);
   });
 
-  it("sends the code unchanged when it is kept", async () => {
+  it("leaves a kept code out of the save", async () => {
     stubDiscounts([
       { id: 7, discount_key: "summer", name: "Summer", discount_type: "percentage", amount: 10, promo_code: "SUMMER25", is_active: true },
     ]);
     render(<DiscountsSection />);
     await openEdit();
+    expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Summer sale" } });
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
 
-    expect((await savedPut()).body.promo_code).toBe("SUMMER25");
+    expect((await savedPut()).body).toEqual({ name: "Summer sale" });
   });
 });

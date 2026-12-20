@@ -101,11 +101,18 @@ describe('CreateAppointmentModal service picker', () => {
     const calls = installFetch([WDO_SVC]);
     render(<CreateAppointmentModal defaultDate="2026-12-05" onClose={vi.fn()} onCreated={vi.fn()} />);
 
-    const input = screen.getByPlaceholderText('Search services');
+    const customer = screen.getByRole('searchbox', { name: 'Search customers by name or phone' });
+    const input = screen.getByRole('searchbox', { name: 'Search services' });
+    for (const field of [customer, input]) {
+      expect(field.hasAttribute('placeholder')).toBe(false);
+      expect(field.autocomplete).toBe('off');
+      expect(field.getAttribute('autocorrect')).toBe('off');
+    }
     fireEvent.change(input, { target: { value: 'termite insp' } });
 
     await waitFor(() => {
-      expect(screen.getByText('WDO Inspection Service')).toBeTruthy();
+      const row = screen.getByText('WDO Inspection Service').closest('button');
+      expect(row.style.color).toBe('var(--text-primary)');
     });
 
     const serviceUrl = calls.find((u) => u.includes('/admin/services?'));
@@ -127,7 +134,7 @@ describe('CreateAppointmentModal service picker', () => {
     installFetch([WDO_SVC]);
     render(<CreateAppointmentModal defaultDate="2026-12-05" onClose={vi.fn()} onCreated={vi.fn()} />);
 
-    const input = screen.getByPlaceholderText('Search services');
+    const input = screen.getByLabelText('Search services');
     fireEvent.change(input, { target: { value: 'termite bond' } });
     await waitFor(() => expect(screen.getByText('WDO Inspection Service')).toBeTruthy());
     expect(screen.queryByTestId('member-termite-inspection-hint')).toBeNull();
@@ -141,7 +148,7 @@ describe('CreateAppointmentModal service picker', () => {
     installFetch(EXTRA_SERVICES);
     render(<CreateAppointmentModal defaultDate="2026-12-05" onClose={vi.fn()} onCreated={vi.fn()} />);
 
-    const input = screen.getByPlaceholderText('Search services');
+    const input = screen.getByLabelText('Search services');
     fireEvent.change(input, { target: { value: 'termite' } });
 
     await waitFor(() => {

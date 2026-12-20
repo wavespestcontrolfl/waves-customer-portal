@@ -441,14 +441,11 @@ async function main() {
         `New lead dialog text below 14px at ${width}`,
       );
       await newLead.getByRole("button", { name: "Close" }).click();
-      if (width < 768) {
-        await page.getByRole("button", { name: /Filters/ }).click();
-        await page
-          .getByRole("combobox", { name: "View", exact: true })
-          .selectOption("board");
-      } else
+      // The drag board is for a mouse. A phone always shows the list.
+      if (width >= 768) {
         await page.getByRole("button", { name: "Board", exact: true }).click();
-      await page.getByRole("region", { name: "Lead board" }).waitFor();
+        await page.getByRole("region", { name: "Lead board" }).waitFor();
+      }
       const tools = page.getByRole("button", { name: /^Tools(, |$)/ });
       if (width < 768) await tools.click();
       await page.getByRole("button", { name: "Sources", exact: true }).click();

@@ -50,7 +50,7 @@ const NOW = Date.parse('2026-10-15T16:00:00Z');
 // Accepted Monday 2026-08-10 (ET): the 12 months run through 2027-08-09.
 const ACCEPTED = '2026-08-10T15:00:00Z';
 
-const GATES = ['GATE_PAYROLL', 'GATE_PAYROLL_PAY_LINES', 'GATE_PAYROLL_REVIEW_BONUS_IMPORT', 'GATE_PAYROLL_COMMISSION_LEDGER',
+const GATES = ['GATE_DYNAMIC_SALES_LADDER', 'GATE_PAYROLL', 'GATE_PAYROLL_PAY_LINES', 'GATE_PAYROLL_REVIEW_BONUS_IMPORT', 'GATE_PAYROLL_COMMISSION_LEDGER',
   'GATE_PAYROLL_FORM_FIGURES', 'GATE_PAYROLL_TIME_OFF', 'GATE_SHIFT_CLOSE_REVIEW'];
 const UUID_G = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
@@ -195,6 +195,118 @@ postgres('payroll commission ledger', () => {
   afterAll(async () => {
     if (server) await new Promise((resolve) => server.close(resolve));
     if (database) await database.destroy();
+  });
+
+  describe('verified sale locks', () => {
+    const { verifyCommissionPlan } = require('../services/verified-commission-plan');
+    const { readTechnicianLadderSnapshot } = require('../services/dynamic-sales-ladder');
+    const { syncCommissionLines } = require('../services/payroll-commission');
+    const activate = () => trx('system_settings').insert({
+      key: 'tech_rewards.sales_pilot', value: JSON.stringify({ effectiveOn: '2026-08-01', noticeRef: 'document-1' }),
+    });
+    const terms = {
+      actorId: ADMIN_ID, evidenceRef: 'office-record-1', origin: 'logged_referral',
+      priceListVerified: true, originationVerified: true, serviceCategory: 'pest', isRecurring: true, isAnnualPrepay: false,
+    };
+    const sold = { sold_by_set_at: '2026-08-09T10:00Z', sold_by_set_by: ADMIN_ID };
+    const sync = () => syncCommissionLines(trx, { weekEnd: '2026-09-20' });
+    const snapshot = (id) => readTechnicianLadderSnapshot(id, { asOfDate: '2026-08-16' }, trx);
+    beforeEach(() => { process.env.GATE_DYNAMIC_SALES_LADDER = 'true'; });
+
+    it('uses the verified lock for accepted and self-booked payroll sales, never an unverified or mismatched sale', async () => {
+      const tech = await readyTech('Test seller', { hire_date: '2026-08-01' });
+      const cust = await customer();
+      await activate();
+      const accepted = await estimate(cust, tech, sold);
+      const booked = await estimate(cust, tech, { ...sold, accepted_at: null, source: 'quote_wizard' });
+      await visit(cust, booked, { created_at: '2026-08-11T12:00Z' });
+      const wrong = await estimate(cust, tech, sold);
+      const missing = await estimate(cust, tech, { sold_by_source: 'creator' });
+      const annual = await estimate(cust, tech, sold);
+      const plan = { technician_id: tech, customer_id: cust, service_category: 'pest', accepted_on: '2026-08-10' };
+      await trx('commission_plan_events').insert([
+        { ...plan, estimate_id: accepted, locked_rate_bps: 1600 },
+        { ...plan, estimate_id: booked, accepted_on: '2026-08-11', locked_rate_bps: 2000 },
+        { ...plan, estimate_id: wrong, accepted_on: '2026-08-08', locked_rate_bps: 2000 },
+        { ...plan, estimate_id: annual, is_annual_prepay: true, locked_rate_bps: 2000 },
+      ]);
+      const { setEstimateSoldBy } = require('../services/estimate-sold-by');
+      await expect(setEstimateSoldBy({ database: trx, estimateId: booked, technicianId: null, actorId: ADMIN_ID }))
+        .rejects.toMatchObject({ statusCode: 409 });
+      const inv = await mintedInvoice(cust, accepted);
+      await payment(cust, inv, '2026-09-16', '100.00');
+      await sync();
+      const sales = await trx('commission_sales').where({ technician_id: tech }).select('estimate_id', 'rate_bps');
+      expect(Object.fromEntries(sales.map((s) => [s.estimate_id, s.rate_bps]))).toEqual({ [accepted]: 1600, [booked]: 2000 });
+      expect(await trx('commission_sales').where({ estimate_id: missing }).first()).toBeUndefined();
+      expect(Number((await trx('commission_entries').where({ invoice_id: inv }).first()).commission_cents)).toBe(1600);
+      await sync();
+      expect(await trx('commission_sales').where({ technician_id: tech })).toHaveLength(2);
+    });
+
+    it('preserves verified pilot rates and holds annual or unverified sales after the gate closes', async () => {
+      const tech = await readyTech('Paused seller', { hire_date: '2026-08-01' });
+      const cust = await customer();
+      await activate();
+      for (let i = 0; i < 5; i += 1) {
+        await verifyCommissionPlan(trx, { ...terms, estimateId: await estimate(cust, tech, sold), isAnnualPrepay: i === 0 });
+      }
+      await estimate(cust, tech, sold);
+      delete process.env.GATE_DYNAMIC_SALES_LADDER;
+      expect((await snapshot(tech)).gateEnabled).toBe(false);
+      await sync();
+      expect(await trx('commission_sales').where({ technician_id: tech }).orderBy('rate_bps').pluck('rate_bps'))
+        .toEqual([1000, 1000, 1000, 1300]);
+    });
+
+    it('compares canonical administrator identities when refusing self-approval', async () => {
+      const tech = await readyTech('Test admin', { role: 'admin', hire_date: '2026-08-01' });
+      const estimateId = await estimate(await customer(), tech, sold);
+      await expect(verifyCommissionPlan(trx, { ...terms, actorId: tech.toUpperCase(), estimateId }))
+        .rejects.toThrow(/own sale/);
+    });
+
+    it('locks 10/13/16/20 at acceptance, honors caps, and updates verified progress without rewriting history', async () => {
+      await activate();
+      const tech = await readyTech('Test seller', { hire_date: '2026-08-01' });
+      const cust = await customer();
+      const verify = (estimateId, more) => verifyCommissionPlan(trx, { ...terms, estimateId, ...more });
+      const ids = [];
+      for (let count = 1; count <= 24; count += 1) {
+        const id = await estimate(cust, tech, sold);
+        ids.push(id);
+        const result = await verify(id);
+        expect(result.rateBps).toBe(count < 5 ? 1000 : count < 12 ? 1300 : count < 24 ? 1600 : 2000);
+      }
+      expect(await verify(ids[23])).toEqual({ recorded: false, rateBps: 2000 });
+      expect((await verify(await estimate(cust, tech, sold), { serviceCategory: 'tree_shrub' })).rateBps).toBe(1300);
+      expect((await verify(await estimate(cust, tech, sold), { serviceCategory: 'commercial' })).rateBps).toBe(1000);
+      expect((await snapshot(tech)).effectivePlans90d).toBe(25);
+      await verify(ids[0], { cancelledOn: '2026-08-14', cancelReason: 'other' });
+      await verify(ids[1], { cancelledOn: '2026-08-14', cancelReason: 'home_sold' });
+      await verify(ids[2], { firstCompletedOn: '2026-08-10', secondPaidOn: '2026-08-12', cancelledOn: '2026-08-15', cancelReason: 'other' });
+      expect(await snapshot(tech)).toMatchObject({ effectivePlans90d: 22, earlyCancels90d: 1, exemptCancels90d: 1 });
+      expect((await trx('commission_plan_events').where({ estimate_id: ids[23] }).first()).locked_rate_bps).toBe(2000);
+      expect(await trx('audit_log').where({ resource_id: ids[23], action: 'commission.verified' })).toHaveLength(1);
+    });
+
+    it('requires evidence, prevents self-approval and keeps shadow sales at 10% without a written start or live gate', async () => {
+      const tech = await readyTech('Test seller', { hire_date: '2026-08-01' });
+      const cust = await customer();
+      const id = await estimate(cust, tech, sold);
+      const verify = (estimateId, more) => verifyCommissionPlan(trx, { ...terms, estimateId, ...more });
+      await expect(verify(id, { actorId: tech })).rejects.toThrow(/administrator/);
+      await expect(verify(id, { priceListVerified: false })).rejects.toThrow(/price/);
+      await expect(verify(await estimate(cust, tech, { sold_by_source: 'creator' }))).rejects.toThrow(/origination/);
+      await expect(verify(await estimate(cust, tech, { sold_by_set_at: '2026-09-01T12:00Z' }))).rejects.toThrow(/origination/);
+      await expect(verify(id, { secondPaidOn: '2026-08-11' })).rejects.toThrow(/visit order/);
+      expect((await snapshot(tech)).effectivePlans90d).toBe(0);
+      for (let i = 0; i < 4; i += 1) await verify(await estimate(cust, tech, sold));
+      expect(await verify(id)).toMatchObject({ previewBps: 1300, rateBps: 1000 });
+      await activate();
+      delete process.env.GATE_DYNAMIC_SALES_LADDER;
+      expect(await verify(await estimate(cust, tech, sold))).toMatchObject({ previewBps: 1300, rateBps: 1000 });
+    });
   });
 
   describe('a new customer', () => {

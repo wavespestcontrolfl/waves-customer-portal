@@ -61,6 +61,7 @@ describe('Close, already counted', () => {
     mount();
     expect(await screen.findByRole('button', { name: 'Receive' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Close, already counted' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close request' }));
     await waitFor(() => expect(actionBodies()).toHaveLength(1));
     expect(actionBodies()[0]).toMatchObject({ action: 'close_counted' });
     expect(actionBodies()[0].confirm).toBeUndefined();
@@ -72,6 +73,7 @@ describe('Close, already counted', () => {
     installFetch({ action: () => reply({ success: true, request: { id: requestId, status: 'received' } }) });
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Close, already counted' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close request' }));
     await waitFor(() => expect(actionBodies()).toHaveLength(1));
     expect(actionBodies()[0]).toMatchObject({ action: 'close_counted' });
   });

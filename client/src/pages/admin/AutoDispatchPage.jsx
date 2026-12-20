@@ -294,7 +294,7 @@ export default function AutoDispatchPage({ embedded = false }) {
     </div> : <AdminCommandHeader title="Auto-Dispatch" icon={Route} actions={[
       { key: "dryrun", label: running ? "Running…" : "Run dry-run", onClick: triggerDryRun, disabled: running, icon: Play },
     ]} />}
-    <p>Supervise recurring appointment optimization. <Link to="/admin/dispatch" style={linkStyle}>Open dispatch board</Link></p>
+    <Link to="/admin/dispatch" className="inline-flex min-h-11 items-center" style={linkStyle}>Open dispatch board</Link>
     <div style={{ ...panelStyle, padding: 14, marginBottom: 16 }}>
       <h3 style={{ margin: "0 0 8px", fontSize: 14, fontWeight: 500 }}>Current operation</h3>
       {list.automation ? <>

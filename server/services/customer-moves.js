@@ -492,6 +492,21 @@ function alertWhy(normalized, hasAddress, verdict) {
   return cutAtWord(`${city}${area}.`, MAX_WHY_CHARS);
 }
 
+function moveBellRang(notif) {
+  return Boolean(notif?.id) && !notif.suppressed && (!notif.deduped || (notif.refreshed === true && notif.rung !== false));
+}
+
+function pushMoveAsk({ move, customer }) {
+  const { pushPortalAsk, shortName } = require('./portal-ask-push');
+  void pushPortalAsk({
+    itemKey: `moving:${move.id}`,
+    title: 'Review a customer move',
+    body: `${shortName(customer.first_name, customer.last_name)} submitted move details in the portal`,
+    link: `/admin/customers?customerId=${encodeURIComponent(move.customer_id)}`,
+    customerId: move.customer_id,
+  });
+}
+
 async function raiseMoveAlert({ move, customer, request, normalized, hasAddress, verdict, description, submittedAt = new Date() }) {
   const name = [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || 'a customer';
   const action = `review ${name}'s move`;
@@ -533,6 +548,9 @@ async function raiseMoveAlert({ move, customer, request, normalized, hasAddress,
     logger.error(`[customer-moves] admin alert did not persist for move ${move.id}; the office item ${request.id} is durable`);
   } else if (notif.suppressed) {
     logger.warn(`[customer-moves] admin alert suppressed (${notif.reason || 'no reason'}) for move ${move.id}; the office item ${request.id} is durable`);
+  } else if (moveBellRang(notif)) {
+    // Runs post-commit (submitMove calls raiseMoveAlert after saveSubmit commits).
+    pushMoveAsk({ move, customer });
   }
 }
 

@@ -9,7 +9,7 @@ import {
   Card,
   Checkbox,
   Field,
-  Input,
+  Input, SearchInput,
   Select,
   Textarea,
   UiSurface,
@@ -110,7 +110,6 @@ function CapturePhotoTips({ open, onToggle }) {
         <span>45° angle, 6–8 ft of turf, avoid shadows and feet.</span>
         <Button
           type="button"
-          variant="secondary"
           size="sm"
           aria-expanded={open}
           onClick={onToggle}
@@ -533,7 +532,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
         step !== "select" && (
           <Button
             onClick={backToSelect}
-            variant="secondary"
+            variant="ghost"
             className="mb-3 gap-1.5"
           >
             <ArrowLeft size={14} aria-hidden="true" /> Back
@@ -558,10 +557,9 @@ export default function LawnAssessmentPanel({ embedded = false }) {
       {/* STEP 1: Select Customer */}
       {step === "select" && (
         <div>
-          <Input
+          <SearchInput
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search today's lawn customers..."
             aria-label="Search today's lawn customers"
           />{" "}
           <div className="mt-3 grid grid-cols-1 gap-2">
@@ -604,7 +602,6 @@ export default function LawnAssessmentPanel({ embedded = false }) {
                     </span>
                   )}
                   <Button
-                    variant="secondary"
                     density="touch"
                     onClick={() => {
                       setSelectedCustomer(c);
@@ -614,7 +611,6 @@ export default function LawnAssessmentPanel({ embedded = false }) {
                     Profile
                   </Button>
                   <Button
-                    variant="secondary"
                     density="touch"
                     onClick={() => {
                       loadHistory(c.id);
@@ -680,9 +676,9 @@ export default function LawnAssessmentPanel({ embedded = false }) {
                 />{" "}
                 <Button
                   onClick={() => removePhoto(i)}
-                  variant="danger"
+                  variant="ghost"
                   aria-label={`Remove photo ${i + 1}`}
-                  className="absolute right-1 top-1 !h-11 !min-h-11 !w-11 !min-w-11 !rounded-full !p-0"
+                  className="absolute right-1 top-1 !h-11 !min-h-11 !w-11 !min-w-11 !rounded-full !p-0 !bg-[var(--surface-primary)] !text-[color:var(--text-primary)] !text-22 shadow-sm"
                 >
                   ×
                 </Button>{" "}
@@ -691,7 +687,6 @@ export default function LawnAssessmentPanel({ embedded = false }) {
             {photos.length < 3 && (
               <Button
                 onClick={() => fileRef.current?.click()}
-                variant="secondary"
                 className="aspect-[4/3] h-auto flex-col border-dashed text-ui-body"
               >
                 {" "}
@@ -950,7 +945,6 @@ export default function LawnAssessmentPanel({ embedded = false }) {
             <Button
               onClick={() => setStep("capture")}
               disabled={assessmentConfirmed || confirming}
-              variant="secondary"
             >
               Retake
             </Button>{" "}

@@ -235,7 +235,7 @@ import { usePropertyReminderAnswer } from "../../components/schedule/useHydrated
 import { askedTimeMoveFields } from "../../components/schedule/dayOnlyPromise";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import useDictationPending from "../../hooks/dictationPending";
-import { Mic, MicOff } from "lucide-react";
+import { Check, Mic, MicOff } from "lucide-react";
 import ProjectFindingFieldInput from "../../components/tech/ProjectFindingFieldInput";
 import TechTreatmentZoneModal from "../../components/tech/TechTreatmentZoneModal";
 import EstimateProvenanceCard from "../../components/schedule/EstimateProvenanceCard";
@@ -265,6 +265,7 @@ import { completionInvoiceFields } from "../../lib/completion-invoice-fields";
 import { NEXT_VISIT_NOTE_MAX, nextVisitNoteFields } from "../../lib/completion-next-visit-note";
 import { derivePanelSkipCardState, normalizeSkipCardCharge } from "../../lib/fast-complete-wrap-up";
 import { SkipCardChargeSlot } from "../../components/tech/FastCompleteWrapUp";
+import CompleteServiceContactBlock from "../../components/tech/CompleteServiceContactBlock";
 import { rankTechTips, techTipSubtext, techTipSentLabel, pickableTipIds, rotatedTipGroups, techTipYardLine, techTipSourceLabels } from "../../lib/tech-tips";
 import { LAWN_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS, productControlsTargets, productTargetsNutrition } from "../../lib/lawn-targets";
 import { directionsHref } from "../../lib/directionsHref";
@@ -12343,6 +12344,44 @@ const SUBMIT_PREVIEW_TIMEOUT_MS = 8000;
 
 const maxCompletionPhotosFor = (treeShrubCloseoutOn) => (treeShrubCloseoutOn ? 5 : 10);
 
+function DesktopCompletionHeading({ service, admin, onPrepared, onViewDetails, onClose }) {
+  const D = CP_DESKTOP;
+  const customerId = service.customerId || service.customer_id;
+  const nameStyle = { fontSize: 14, color: D.text, fontWeight: 500 };
+  const secondary = { fontSize: 12, color: D.muted, marginTop: 2 };
+  return (
+    <>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: admin ? 0 : 8 }}>
+        <div id={`completion-panel-title-${service.id}`} style={{ fontSize: 18, fontWeight: 500, color: D.heading }}>
+          {onPrepared ? "Service form" : "Complete Service"}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {admin && onViewDetails && (
+            <button type="button" className="waves-cs-details" onClick={() => onViewDetails(service)}>Details</button>
+          )}
+          <button type="button" aria-label="Close complete service"
+            onClick={(event) => { event.stopPropagation(); onClose(false); }}
+            style={{ background: "none", border: "none", color: D.muted, fontSize: 24, cursor: "pointer", padding: 4 }}>
+            &times;
+          </button>
+        </div>
+      </div>
+      {!admin && (
+        <>
+          {customerId ? (
+            <a href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}
+              style={{ ...nameStyle, display: "block", textDecoration: "underline", cursor: "pointer" }}>
+              {service.customerName}
+            </a>
+          ) : <div style={nameStyle}>{service.customerName}</div>}
+          <div style={secondary}>{service.address}</div>
+          <div style={secondary}>{service.serviceType}</div>
+        </>
+      )}
+    </>
+  );
+}
+
 export function CompletionPanel({
   service,
   products,
@@ -12373,7 +12412,9 @@ export function CompletionPanel({
   // flag cache a member lawn visit would otherwise fetch the plan without
   // completion defaults, seed ungoverned rows when the flag flips, and keep
   // them as "manual" once the governed defaults arrive (Codex r13 P1).
-  const panelPortalClass = [useAdminPortalShellClass(), useFieldPortalClass(), "waves-complete-panel"].filter(Boolean).join(" ");
+  const adminShellClass = useAdminPortalShellClass();
+  const isAdminV2 = Boolean(adminShellClass);
+  const panelPortalClass = [adminShellClass, useFieldPortalClass(), "waves-complete-panel"].filter(Boolean).join(" ");
   const { enabled: completionImprovements, ready: completionFlagReady } = useFeatureFlagReady("lawn-completion-improvements");
   const [notes, setNotes] = useState("");
   const [completionPricing, setCompletionPricing] = useState(null);
@@ -12407,26 +12448,28 @@ export function CompletionPanel({
   // A finding-field mic (DictationButton) recording or transcribing: its words are still on the
   // way, so Generate and Complete wait for them like they do for the notes mic above.
   const anyDictationPending = useDictationPending();
-  // Customer email isn't on the schedule payload (only name/phone are), so fetch
-  // it for the header contact card's tap-to-email link. The same fetch surfaces
-  // the account's default payer for the third-party-billing banner below.
-  const [customerEmail, setCustomerEmail] = useState("");
+  // Reuse the payer lookup for contact details. A new visit must never
+  // display the previous customer's phone or email, even before effects run.
+  const cid = service.customerId || service.customer_id;
+  const [profile, setProfile] = useState({});
+  const contact = profile.id === cid ? profile.contact : null;
+  const customerEmail = contact?.email;
+  const adminContact = isAdminV2 && <CompleteServiceContactBlock service={service} contact={contact} />;
   const [customerDefaultPayerId, setCustomerDefaultPayerId] = useState(null);
   useEffect(() => {
     let live = true;
-    setCustomerEmail(""); // clear stale email before (re)fetching for a new service
+    setProfile({});
     setCustomerDefaultPayerId(null);
-    const cid = service.customerId || service.customer_id;
     if (!cid) return undefined;
     adminFetch(`/admin/customers/${cid}`)
       .then((d) => {
         if (!live) return;
-        setCustomerEmail(d?.customer?.email || "");
+        setProfile({ id: cid, contact: d?.customer });
         setCustomerDefaultPayerId(d?.customer?.payerId || null);
       })
-      .catch(() => { if (live) setCustomerEmail(""); });
+      .catch(() => { if (live) setProfile({}); });
     return () => { live = false; };
-  }, [service.customerId, service.customer_id]);
+  }, [cid]);
   // Third-party Bill-To: when this visit resolves to a payer (per-job override,
   // else the account default unless the visit is pinned to self-pay), the
   // invoice routes to the payer's AP inbox and the tech must NOT collect on
@@ -20013,7 +20056,7 @@ export function CompletionPanel({
             animation: "slideIn 0.25s ease",
           }}
         >
-          {submitError && <div ref={submitErrorRef} tabIndex={-1} role="alert" style={{ padding: 20, fontSize: 14, color: "#C8312F" }}>{submitError}</div>}
+          {submitError && <div ref={submitErrorRef} tabIndex={-1} role="alert" style={{ padding: 20, fontSize: 14, color: M.err }}>{submitError}</div>}
           {success && (
             <div
               ref={successRef}
@@ -20043,13 +20086,13 @@ export function CompletionPanel({
               <div
                 style={{
                   margin: "auto",
+                  overflowWrap: "anywhere",
                   display: "flex",
                   flexDirection: "column",
                   alignItems: "center",
                   width: "100%",
                 }}
               >
-              {" "}
               <div
                 style={{
                   width: 64,
@@ -20060,16 +20103,16 @@ export function CompletionPanel({
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  fontSize: 32,
                   marginBottom: 16,
                 }}
               >
-                </div>{" "}
+                <Check size={32} aria-hidden="true" />
+              </div>{" "}
               <div
                 style={{
                   fontFamily: font,
                   fontSize: 20,
-                  fontWeight: 500,
+                  fontWeight: 600,
                   color: M.ink,
                 }}
               >
@@ -20078,7 +20121,7 @@ export function CompletionPanel({
               <div
                 style={{
                   fontFamily: font,
-                  fontSize: 13,
+                  fontSize: 14,
                   color: M.ink3,
                   marginTop: 6,
                   textAlign: "center",
@@ -20114,7 +20157,7 @@ export function CompletionPanel({
                       borderRadius: 10,
                       padding: "10px 12px",
                       marginTop: 10,
-                      maxWidth: 360,
+                      maxWidth: "min(100%, 360px)",
                       textAlign: "left",
                       lineHeight: 1.4,
                     }}
@@ -20130,7 +20173,7 @@ export function CompletionPanel({
                 <div
                   style={{
                     fontFamily: font,
-                    fontSize: 13,
+                    fontSize: 14,
                     color: M.ink3,
                     marginTop: 8,
                     textAlign: "center",
@@ -20152,7 +20195,7 @@ export function CompletionPanel({
                 <button
                   type="button"
                   onClick={() => onClose(true)}
-                  style={{ ...secondaryPill, marginTop: 16 }}
+                  style={{ ...primaryPill, marginTop: 16, maxWidth: 360 }}
                 >
                   Done
                 </button>
@@ -20185,7 +20228,7 @@ export function CompletionPanel({
                   <button
                     type="button"
                     onClick={() => onClose(true)}
-                    style={secondaryPill}
+                    style={primaryPill}
                   >
                     Done
                   </button>
@@ -20343,11 +20386,11 @@ export function CompletionPanel({
                 </div>{" "}
               </div>
             )}
-            {/* Customer contact card — name + tap-to-navigate / call / email */}
+            {adminContact || (
             <div style={{ marginBottom: 20, lineHeight: 1.5, overflowWrap: "anywhere" }}>
-              {(service.customerId || service.customer_id) ? (
+              {cid ? (
                 <a
-                  href={`/admin/customers?customerId=${encodeURIComponent(service.customerId || service.customer_id)}`}
+                  href={`/admin/customers?customerId=${encodeURIComponent(cid)}`}
                   style={{
                     display: "block",
                     fontFamily: font,
@@ -20401,6 +20444,7 @@ export function CompletionPanel({
                 </a>
               ) : null}
             </div>
+            )}
             <CompletionPricingCard service={service} adminFetch={adminFetch}
               onReviewChange={setCompletionPricing} reloadKey={pricingReloadKey}
               allowDiscounts={visitOutcome === "completed" && !backfillCloseout}
@@ -20460,7 +20504,7 @@ export function CompletionPanel({
                 <div
                   style={{
                     fontFamily: font,
-                    fontSize: 13,
+                    fontSize: 14,
                     color: M.ink,
                     lineHeight: 1.4,
                   }}
@@ -20552,7 +20596,7 @@ export function CompletionPanel({
                     key={i}
                     style={{
                       fontFamily: font,
-                      fontSize: 12,
+                      fontSize: 14,
                       color: M.ink3,
                       lineHeight: 1.35,
                       marginTop: i === 0 ? 0 : 6,
@@ -20711,7 +20755,7 @@ export function CompletionPanel({
                       alignItems: "center",
                       gap: 6,
                       fontFamily: font,
-                      fontSize: 12,
+                      fontSize: 14,
                       color: M.ink2,
                       background: M.muted,
                       border: `1px solid ${M.hairline}`,
@@ -20772,7 +20816,7 @@ export function CompletionPanel({
                 {completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Additional work{selectedProtocolActionCount ? ` · ${selectedProtocolActionCount} recorded` : ""}</summary>}
               <Field label="Protocol actions">
                 {!specialtyCompletion && protocolActionsLoading ? (
-                  <div style={{ fontFamily: font, fontSize: 13, color: M.ink4 }}>
+                  <div style={{ fontFamily: font, fontSize: 14, color: M.ink4 }}>
                     Loading protocol actions...
                   </div>
                 ) : (
@@ -20787,7 +20831,7 @@ export function CompletionPanel({
                       <div
                         style={{
                           fontFamily: font,
-                          fontSize: 12,
+                          fontSize: 14,
                           color: M.ink4,
                           marginBottom: 8,
                         }}
@@ -20829,7 +20873,7 @@ export function CompletionPanel({
                       <div
                         style={{
                           fontFamily: font,
-                          fontSize: 12,
+                          fontSize: 14,
                           color: M.ink3,
                           marginTop: 6,
                         }}
@@ -21006,7 +21050,7 @@ export function CompletionPanel({
                   alignItems: "center",
                   gap: 8,
                   fontSize: 14,
-                  color: "#71717A",
+                  color: M.ink3,
                   cursor: "pointer",
                   marginTop: -12,
                   marginBottom: 20,
@@ -21023,7 +21067,7 @@ export function CompletionPanel({
             )}
             {!quickComplete && <StandardWordingCard wording={standardWording} />}
             {!quickComplete && generatedReportCleared && (
-              <div style={{ fontSize: 13, color: "#B45309", marginTop: -12, marginBottom: 16 }}>
+              <div style={{ fontSize: 14, color: M.warn, marginTop: -12, marginBottom: 16 }}>
                 Findings changed after the AI report was generated — the draft
                 was cleared. Generate again to include the updated findings.
               </div>
@@ -21080,7 +21124,7 @@ export function CompletionPanel({
                     yardMode={isMosquitoTrace}
                   />
                 )}
-                <span style={{ fontSize: 14, color: "var(--muted, #667085)", marginLeft: 10 }}>
+                <span style={{ fontSize: 14, color: M.ink3, marginLeft: 10 }}>
                   {traceOutlineMode
                     ? (isMosquitoTrace
                       ? "Auto-trace the yard — lawn and landscape beds — on the satellite photo; it renders as the treated-area outline on the customer report."
@@ -21200,7 +21244,7 @@ export function CompletionPanel({
                       {photoAnalyzing ? "Analyzing…" : "Analyze photos with AI"}
                     </button>
                     {photoAiError && (
-                      <div style={{ fontSize: 14, color: "#C2410C", marginTop: 6 }}>
+                      <div style={{ fontSize: 14, color: M.warn, marginTop: 6 }}>
                         {photoAiError}
                       </div>
                     )}
@@ -21272,7 +21316,7 @@ export function CompletionPanel({
             )}
             {((stationEditsBlocked && !stationEditsBlockTransient)
               || (stationFeatureOn && stationRegistryNoteVisible)) && (
-              <div style={{ fontSize: 14, color: "#b45309", marginTop: 6 }}>
+              <div style={{ fontSize: 14, color: M.warn, marginTop: 6 }}>
                 {stationEditsBlocked ? (
                   <>
                     Existing {stationProgram === "trapping" ? "traps" : "stations"} couldn&apos;t
@@ -21609,7 +21653,7 @@ export function CompletionPanel({
                             <span
                               style={{
                                 width: "100%",
-                                fontSize: 12,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 color: M.ink3,
                               }}
@@ -21885,8 +21929,8 @@ export function CompletionPanel({
                 <div
                   style={{
                     marginTop: 6,
-                    fontSize: 12,
-                    color: M.muted,
+                    fontSize: 14,
+                    color: M.ink3,
                     fontFamily: font,
                     textAlign: "center",
                   }}
@@ -21908,12 +21952,12 @@ export function CompletionPanel({
                   style={{
                     padding: "12px 16px",
                     marginBottom: 8,
-                    background: "#FFF7ED",
-                    border: "1px solid #FDBA74",
+                    background: M.warnBg,
+                    border: `1px solid ${M.warn}`,
                     borderRadius: 12,
                     fontFamily: font,
                     fontSize: 14,
-                    color: "#9A3412",
+                    color: M.warn,
                   }}
                 >
                   {payerBanner}
@@ -21950,7 +21994,7 @@ export function CompletionPanel({
                     <span
                       style={{
                         display: "block",
-                        fontSize: 12,
+                        fontSize: 14,
                         color: M.ink3,
                         marginTop: 2,
                       }}
@@ -22324,7 +22368,7 @@ export function CompletionPanel({
                     <span
                       style={{
                         display: "block",
-                        fontSize: 12,
+                        fontSize: 14,
                         color: M.ink3,
                         marginTop: 2,
                       }}
@@ -22400,7 +22444,7 @@ export function CompletionPanel({
                 <div
                   style={{
                     fontFamily: font,
-                    fontSize: 13,
+                    fontSize: 14,
                     color: M.ink3,
                     marginTop: 2,
                   }}
@@ -22413,12 +22457,11 @@ export function CompletionPanel({
                     onClick={() => setShowNextVisitNote(true)}
                     style={{
                       ...tertiaryPill,
-                      height: 36,
                       padding: "0 14px",
                       marginTop: 10,
                       width: "auto",
                       border: `1px solid ${M.hairline}`,
-                      fontSize: 12,
+                      fontSize: 14,
                     }}
                   >
                     Needs adjustment?
@@ -22714,61 +22757,13 @@ export function CompletionPanel({
         {/* Header */}
         <div
           style={{
-            padding: "20px 24px",
+            padding: isAdminV2 ? "14px 24px" : "20px 24px",
             borderBottom: `1px solid ${D.border}`,
             flexShrink: 0,
           }}
         >
-          {" "}
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              marginBottom: 8,
-            }}
-          >
-            {" "}
-            <div
-              id={`completion-panel-title-${service.id}`}
-              style={{ fontSize: 18, fontWeight: 500, color: D.heading }}
-            >
-              {onPrepared ? "Service form" : "Complete Service"}
-            </div>{" "}
-            <button
-              type="button"
-              aria-label="Close complete service"
-              onClick={(event) => { event.stopPropagation(); onClose(false); }}
-              style={{
-                background: "none",
-                border: "none",
-                color: D.muted,
-                fontSize: 24,
-                cursor: "pointer",
-                padding: 4,
-              }}
-            >
-              &times;
-            </button>{" "}
-          </div>{" "}
-          {(service.customerId || service.customer_id) ? (
-            <a
-              href={`/admin/customers?customerId=${encodeURIComponent(service.customerId || service.customer_id)}`}
-              style={{ display: "block", fontSize: 14, color: D.text, fontWeight: 500, textDecoration: "underline", cursor: "pointer" }}
-            >
-              {service.customerName}
-            </a>
-          ) : (
-            <div style={{ fontSize: 14, color: D.text, fontWeight: 500 }}>
-              {service.customerName}
-            </div>
-          )}{" "}
-          <div style={{ fontSize: 12, color: D.muted, marginTop: 2 }}>
-            {service.address}
-          </div>{" "}
-          <div style={{ fontSize: 12, color: D.muted, marginTop: 2 }}>
-            {service.serviceType}
-          </div>
+          <DesktopCompletionHeading service={service} admin={isAdminV2} onPrepared={onPrepared}
+            onViewDetails={onViewDetails} onClose={onClose} />
           {/* Service duration — prominent display */}
           {onSiteTime && (
             <div
@@ -22831,7 +22826,8 @@ export function CompletionPanel({
           </div>
         )}
         {/* Body */}
-        <div style={{ flex: 1, padding: 24, overflowY: "auto" }}>
+        <div style={{ flex: 1, minHeight: 0, padding: 24, overflowY: "auto" }}>
+          {adminContact}
           <CompletionPricingCard service={service} adminFetch={adminFetch}
               onReviewChange={setCompletionPricing} reloadKey={pricingReloadKey}
               allowDiscounts={visitOutcome === "completed" && !backfillCloseout}

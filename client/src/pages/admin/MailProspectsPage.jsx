@@ -268,7 +268,7 @@ export default function MailProspectsPage({ embedded = false }) {
 
       <div className="mb-3 flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="View">
         {VIEWS.map((entry) => (
-          <Button key={entry.key} size="sm" variant={view === entry.key ? "primary" : "secondary"} aria-pressed={view === entry.key} onClick={() => setView(entry.key)}>
+          <Button key={entry.key} size="sm" aria-pressed={view === entry.key} onClick={() => setView(entry.key)}>
             {entry.label}
           </Button>
         ))}

@@ -253,7 +253,7 @@ function EntrySheetCard({ sheet }) {
       <CardBody className="flex flex-col gap-3 min-w-0" data-testid="entry-sheet">
         <div className="flex flex-wrap items-center gap-2">
           <strong className="flex-1 min-w-[200px]">{sheet.tax_year} FreeTaxUSA entry sheet</strong>
-          <Button variant="secondary" size="sm" onClick={copySheet}>{copied ? "Copied" : "Copy entry sheet"}</Button>
+          <Button size="sm" onClick={copySheet}>{copied ? "Copied" : "Copy entry sheet"}</Button>
           <Button variant="ghost" size="sm" onClick={() => window.print()}>Print</Button>
         </div>
         <div className="text-sm text-ink-secondary">
@@ -444,7 +444,7 @@ export default function ReturnTab() {
               )}
               <div className="flex flex-wrap items-center gap-2">
                 {filed ? (
-                  <Button variant="secondary" disabled={busy} onClick={() => run(() => post(`${T}/tax-years/${year}/unfile`, {}))}>Unmark filed</Button>
+                  <Button variant="ghost" disabled={busy} onClick={() => run(() => post(`${T}/tax-years/${year}/unfile`, {}))}>Unmark filed</Button>
                 ) : (
                   <Button variant="primary" disabled={busy || !detail || dirty} onClick={() => run(() => post(`${T}/tax-years/${year}/file`, { fingerprint: ret.fingerprint }))}>Mark filed</Button>
                 )}

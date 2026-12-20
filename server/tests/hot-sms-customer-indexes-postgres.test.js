@@ -45,6 +45,16 @@ postgres('hot sms_log and customers LOWER(email) indexes (PostgreSQL)', () => {
       await trx.raw('SET LOCAL enable_seqscan = off');
       const cutoff = new Date(Date.now() - 10 * 60000);
 
+      // Earlier suites leave a few rows in these tables, and on a table that small another
+      // index can be the cheaper one. Ordinary rows leave only the expected index cheap.
+      await trx.raw(`INSERT INTO sms_log (direction, from_phone, to_phone, status, created_at)
+        SELECT 'outbound', '+19415550100', '+19415550101', CASE WHEN n % 2 = 0 THEN 'sending' ELSE 'sent' END, now() - interval '1 day'
+        FROM generate_series(1, 2000) n`);
+      await trx.raw(`INSERT INTO customers (first_name, phone, email)
+        SELECT 'Synth', '+1941555' || lpad(n::text, 4, '0'), 'filler-' || n || '@example.invalid' FROM generate_series(1, 500) n`);
+      await trx.raw('ANALYZE sms_log');
+      await trx.raw('ANALYZE customers');
+
       // 1. Reply reservation sweep (sms-auto-send.js:1526).
       const replyQ = trx('sms_log')
         .where({ direction: 'outbound' })
@@ -154,6 +164,10 @@ postgres('hot sms_log and customers LOWER(email) indexes (PostgreSQL)', () => {
       expect(estPlan).toContain('estimates_wedged_pending_invalidation_idx');
 
       // 2. call_log spoken-notes pending sweep (live-call-spoken-notes.js:224).
+      // Filled for the same reason as the first test.
+      await trx.raw(`INSERT INTO call_log (direction, from_phone, to_phone, status, created_at)
+        SELECT 'inbound', '+19415550100', '+19415550101', 'completed', now() - interval '1 hour' FROM generate_series(1, 2000) n`);
+      await trx.raw('ANALYZE call_log');
       const callQ = trx('call_log')
         .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`)
         .whereRaw(

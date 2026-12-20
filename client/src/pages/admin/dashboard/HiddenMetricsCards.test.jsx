@@ -67,13 +67,13 @@ describe("WeeklyBiCard", () => {
         }}
       />,
     );
-    expect(screen.getByText("Week of 2026-11-23")).toBeInTheDocument();
+    expect(screen.getByText("Week of Nov 23, 2026")).toBeInTheDocument();
     expect(screen.getByText("Revenue rose 12% week over week.")).toBeInTheDocument();
     expect(screen.queryByText(/Follow up on 4 unpaid invoices/)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /View 2 action items/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Show 2 action items/ }));
     expect(screen.getByText("Follow up on 4 unpaid invoices")).toBeInTheDocument();
-    expect(screen.getByText("Tuesday voicemail rate spiked to 35%.")).toBeInTheDocument();
+    expect(screen.getByText(/Tuesday voicemail rate spiked to 35%\./)).toBeInTheDocument();
   });
 });
 

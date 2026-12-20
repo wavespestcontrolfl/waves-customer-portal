@@ -2,6 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Pricing writes are admin-only server-side (requireAdmin on the three
@@ -36,7 +37,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 async function renderPanel() {
-  render(<PricingLogicPanel />);
+  render(<MemoryRouter initialEntries={["/admin/pricing-logic?service=global"]}><PricingLogicPanel /></MemoryRouter>);
   await waitFor(() => expect(screen.getByText("Loaded Labor Rate")).toBeInTheDocument());
 }
 
@@ -44,8 +45,6 @@ describe("PricingLogicPanel role gate", () => {
   it("technician sees read-only values: no edit affordance, no Raw JSON toggle", async () => {
     mockGetAdminUser.mockReturnValue({ role: "technician" });
     await renderPanel();
-
-    fireEvent.click(screen.getByText("Loaded Labor Rate"));
 
     const cell = screen.getByTitle("Read-only — pricing edits are admin-only");
     fireEvent.click(cell);
@@ -57,8 +56,6 @@ describe("PricingLogicPanel role gate", () => {
   it("admin keeps the full editing surface", async () => {
     mockGetAdminUser.mockReturnValue({ role: "admin" });
     await renderPanel();
-
-    fireEvent.click(screen.getByText("Loaded Labor Rate"));
     expect(screen.getByText("Raw JSON")).toBeInTheDocument();
 
     const cell = screen.getByTitle("Click to edit");
