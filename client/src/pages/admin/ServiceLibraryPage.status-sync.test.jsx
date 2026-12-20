@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -296,6 +296,16 @@ describe("ServiceLibraryPage status sync", () => {
     await waitFor(() => expect(screen.getByRole("spinbutton", { name: "Price" })).toHaveValue(55));
     expect(screen.getByText("Latest values loaded")).toBeInTheDocument();
     expect(puts).toEqual([]);
+  });
+
+  it("lists only what the search finds on a desktop, and leaves the open form beside it", async () => {
+    stubCatalog(base);
+    await openService();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "nothing like it" } });
+    const list = screen.getByRole("region", { name: "Services" });
+    expect(list).toHaveTextContent("0 services");
+    expect(within(list).queryByText(base.name)).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(base.name);
   });
 
   it("keeps the tablet form open when a save takes the service out of the search", async () => {

@@ -26,6 +26,7 @@ import { SERVICE_CATEGORY_LABELS as CATEGORY_LABELS } from "../../constants/serv
 import { changedFields } from "../../lib/formChanges";
 import { buildMobileServicePayload } from "../../lib/serviceLibraryPayload";
 import SaveActions from "../../pages/admin/service-library/SaveActions";
+import useRecords from "../../pages/admin/service-library/useRecords";
 import { cleanSearchInput, matchesRecordQuery } from "@search-query";
 import { filterAndRankServices } from "@service-search";
 import { rankDiscounts } from "../../lib/catalog-search";
@@ -49,7 +50,7 @@ async function aFetch(path, opts = {}) {
   return response.json();
 }
 
-async function fetchAllServices(params = new URLSearchParams()) {
+async function fetchAllServices(params) {
   const rows = [];
   let offset = 0;
   let total = 0;
@@ -323,32 +324,14 @@ function CategoryDetail({ group }) {
 }
 
 // ── Discounts view ──────────────────────────────────────────────────────
+const fetchDiscounts = () =>
+  aFetch("/admin/discounts").then((data) => (Array.isArray(data) ? data : []));
+
 function DiscountsView({ onBack }) {
-  const [discounts, setDiscounts] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { records: discounts, loading, error: loadError, reload: load } = useRecords(fetchDiscounts);
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState(null);
   const [creating, setCreating] = useState(false);
-  const [loadError, setLoadError] = useState("");
-
-  const load = useCallback(() => {
-    setLoading(true);
-    setLoadError("");
-    return aFetch("/admin/discounts")
-      .then((d) => {
-        // Endpoint returns a raw array.
-        setDiscounts(Array.isArray(d) ? d : d.discounts || []);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setLoadError(err?.message || "Failed to load discounts");
-        setLoading(false);
-      });
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
 
   const formatAmount = (d) => {
     const amt = Number(d.amount || 0);
@@ -646,37 +629,22 @@ function useMobileCatalogHeaderAction(onSecondaryNav, setCreating, setExpandedId
   return onAdd;
 }
 
+const STATUS_PARAMS = {
+  active: { is_active: "true" },
+  inactive: { is_active: "false" },
+  archived: { is_archived: "true" },
+};
+
 function AllServicesView({ onOpenCategories, onSecondaryNav }) {
-  const [services, setServices] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState(null);
   const [status, setStatus] = useState("active");
   const [creating, setCreating] = useState(false);
-  const [loadError, setLoadError] = useState("");
   const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, setCreating, setExpandedId);
-
-  const load = useCallback(() => {
-    setLoading(true);
-    setLoadError("");
-    const params = new URLSearchParams();
-    if (status === "active") params.set("is_active", "true");
-    if (status === "inactive") params.set("is_active", "false");
-    if (status === "archived") params.set("is_archived", "true");
-    return fetchAllServices(params)
-      .then((rows) => {
-        setServices(rows);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setLoadError(err?.message || "Failed to load services");
-        setLoading(false);
-      });
-  }, [status]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  // The list is hidden while it is read, and only the newest read counts, so the service under an
+  // open editor never changes.
+  const fetchShown = useCallback(() => fetchAllServices(STATUS_PARAMS[status]), [status]);
+  const { records: services, loading, error: loadError, reload: load } = useRecords(fetchShown);
 
   const formatDuration = (m) => {
     const n = Number(m || 0);

@@ -17,7 +17,7 @@ export default function SaveActions({ outdated, onLoadLatest, label, onSave, sav
         </Button>
       )}
       {onCancel && (
-        <Button variant="ghost" onClick={onCancel}>
+        <Button variant="ghost" onClick={onCancel} disabled={saving && !outdated}>
           Cancel
         </Button>
       )}

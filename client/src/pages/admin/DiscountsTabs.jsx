@@ -244,12 +244,14 @@ function DiscountsSection() {
     try {
       await af(`/admin/discounts/${d.id}`, {
         method: "PUT",
-        body: JSON.stringify({ is_active: !d.is_active }),
+        body: JSON.stringify({ is_active: !d.is_active, expected_updated_at: d.updated_at }),
       });
       show(`${d.name} is ${d.is_active ? "off" : "on"}`);
       await load();
     } catch (error) {
       showError(error);
+      // Show the new terms before it can be switched again.
+      if (error.code === "record_changed") await load();
     } finally {
       setPending(null);
     }

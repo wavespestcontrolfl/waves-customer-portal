@@ -18,6 +18,27 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// A server that refuses a save made on an older copy than its own. `theySave` is someone else's save.
+function stubSharedDiscount(opened) {
+  let row = { ...opened, updated_at: "2026-12-19T15:00:00.000Z" };
+  const saves = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url, options) => {
+      if (!options?.method) return { ok: true, json: async () => [row] };
+      const { expected_updated_at: version, ...body } = JSON.parse(options.body);
+      if (version !== row.updated_at)
+        return { ok: false, status: 409, json: async () => ({ error: "This discount changed since you opened it.", code: "record_changed" }) };
+      saves.push(body);
+      return { ok: true, json: async () => row };
+    }),
+  );
+  const theySave = (patch) => {
+    row = { ...row, ...patch, updated_at: "2026-12-19T15:05:00.000Z" };
+  };
+  return { saves, theySave };
+}
+
 describe("DiscountsSection", () => {
   it("keeps the complete create payload while using the shared form controls", async () => {
     vi.stubGlobal(
@@ -196,24 +217,10 @@ describe("DiscountsSection", () => {
   });
 
   it("never saves a dollar amount onto a discount someone else made a percentage", async () => {
-    const opened = { id: 7, discount_key: "summer", name: "Summer", discount_type: "fixed_amount", amount: "10.00", is_active: true, updated_at: "2026-12-19T15:00:00.000Z" };
-    const latest = { ...opened, discount_type: "percentage", updated_at: "2026-12-19T15:05:00.000Z" };
-    let row = opened;
-    const saves = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (_url, options) => {
-        if (!options?.method) return { ok: true, json: async () => [row] };
-        const body = JSON.parse(options.body);
-        if (body.expected_updated_at !== row.updated_at)
-          return { ok: false, status: 409, json: async () => ({ error: "This discount changed since you opened it.", code: "record_changed" }) };
-        saves.push(body);
-        return { ok: true, json: async () => row };
-      }),
-    );
+    const { saves, theySave } = stubSharedDiscount({ id: 7, discount_key: "summer", name: "Summer", discount_type: "fixed_amount", amount: "10.00", is_active: true });
     render(<DiscountsSection />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    row = latest;
+    theySave({ discount_type: "percentage" });
     fireEvent.change(screen.getByRole("spinbutton", { name: "Amount ($)" }), { target: { value: "50" } });
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
 
@@ -229,7 +236,22 @@ describe("DiscountsSection", () => {
 
     fireEvent.change(amount, { target: { value: "5" } });
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
-    await waitFor(() => expect(saves).toEqual([{ amount: "5", expected_updated_at: latest.updated_at }]));
+    await waitFor(() => expect(saves).toEqual([{ amount: "5" }]));
+  });
+
+  it("does not switch on a discount whose terms someone else changed, and shows the new terms", async () => {
+    const { saves, theySave } = stubSharedDiscount({ id: 7, name: "Summer", discount_type: "percentage", amount: "8.00", is_active: false });
+    render(<DiscountsSection />);
+    const off = await screen.findByRole("button", { name: "Off" });
+    theySave({ amount: "80.00" });
+    fireEvent.click(off);
+    expect(await screen.findByRole("alert")).toHaveTextContent("This discount changed since you opened it.");
+    expect(await screen.findByText(/80/)).toBeInTheDocument();
+    expect(saves).toEqual([]);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Off" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Off" }));
+    await waitFor(() => expect(saves).toEqual([{ is_active: true }]));
   });
 
   describe("while the latest values are being read", () => {

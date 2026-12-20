@@ -16517,20 +16517,28 @@
       "status": "unmapped"
     },
     {
-      "id": "60b4057760bff2c6ecbe2a7d",
+      "id": "ed750287cf9de27b57323ce4",
       "module": "MobileServiceLibrary.jsx",
       "ui": {
         "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 440,
-        "handler": "DiscountsView"
+        "line": 328,
+        "handler": "fetchDiscounts"
       },
       "operation": {
         "method": "GET",
         "endpoint": "/admin/discounts",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "wP7M0rvNk8XSnOwZqE9_x7ZRl1ICJZOXKcEN9pxTxaM",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "wP7M0rvNk8XSnOwZqE9_x7ZRl1ICJZOXKcEN9pxTxaM",
+      "evidence": [
+        "client/src/pages/admin/service-library/useRecords.test.jsx",
+        "client/src/components/admin/MobileServiceLibrary.test.jsx"
+      ],
+      "exception": {
+        "review": "Services -> Discounts on a phone: the same admin list read, moved out of the component so the shared useRecords hook can drop a reply that is not the newest.",
+        "reason": "Read-only admin list, request unchanged. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "60bdf6ebfa3de0145c440d2b",
@@ -25399,7 +25407,7 @@
       "module": "DiscountsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/DiscountsTabs.jsx",
-        "line": 239,
+        "line": 245,
         "handler": "toggleActive"
       },
       "operation": {
@@ -25407,8 +25415,16 @@
         "endpoint": "/admin/discounts/:param",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "-AYxzxtdD8rVomiUflLsTayrWUvMvMo-AfTld572JSY",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "-wt2q1Tq81nM3ovxA4EGxkl8XRZEBRRuMsT2WGGGqSQ",
+      "evidence": [
+        "client/src/pages/admin/DiscountsTabs.test.jsx",
+        "server/tests/admin-discounts-validation.test.js"
+      ],
+      "exception": {
+        "review": "Services -> Discounts: the same admin On/Off switch; the request now also names the copy it was clicked on (expected_updated_at), so the server refuses it when the discount changed since.",
+        "reason": "Operator-only switch on the existing admin route. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "96dacbbda069d1f2ffbd4134",

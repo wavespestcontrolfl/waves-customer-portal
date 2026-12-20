@@ -9,7 +9,7 @@ function recordChanged(what) {
   );
 }
 
-// A request that names no copy (a phone editor, an On/Off switch) is not checked.
+// A request that names no copy (a page that was open before this check) is not checked.
 function assertCurrentCopy(what, row, opened) {
   if (!opened) return;
   const openedAt = Date.parse(opened);

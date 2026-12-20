@@ -1147,8 +1147,8 @@ export default function ServiceLibraryPage() {
   const found = filterAndRankServices(services.filter(viewPredicate), search, {
     includeDescription: true,
   });
-  // The open service stays listed, so a change to it never closes its form on a tablet.
-  const viewFiltered = [...new Set([...found, selectedSvc])].filter(Boolean);
+  // On a tablet the form opens inside the list, so the open service stays in it until it is closed.
+  const foundAndOpen = [...new Set([...found, selectedSvc])].filter(Boolean);
   const {
     actions: secondaryActions,
     sections: secondarySections = [],
@@ -1285,7 +1285,7 @@ export default function ServiceLibraryPage() {
             <Card className="overflow-hidden">
               <ServiceRows
                 loading={loading}
-                services={viewFiltered}
+                services={foundAndOpen}
                 selectedId={selectedId}
                 showNew={showNew}
                 onSelect={(service) => {
@@ -1391,14 +1391,14 @@ export default function ServiceLibraryPage() {
                   />
                 </Field>
                 <div className="u-nums mt-2 text-ui-caption text-ink-secondary">
-                  {viewFiltered.length}{" "}
-                  {viewFiltered.length === 1 ? "service" : "services"}
+                  {found.length}{" "}
+                  {found.length === 1 ? "service" : "services"}
                 </div>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto">
                 <ServiceRows
                   loading={loading}
-                  services={viewFiltered}
+                  services={found}
                   selectedId={selectedId}
                   showNew={showNew}
                   onSelect={(service) => {

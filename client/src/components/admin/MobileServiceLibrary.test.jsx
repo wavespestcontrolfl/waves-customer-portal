@@ -2,6 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -133,6 +134,23 @@ describe("MobileServiceLibrary", () => {
       expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
       expect(fetch.mock.calls.filter(([, options]) => options?.method)).toEqual([]);
     });
+  });
+
+  it("shows no list until the newest read is here, so no editor opens on a copy about to be replaced", async () => {
+    const opened = { id: "fixture", name: "Fixture Pest Service", pricing_type: "fixed", base_price: "89.00", is_active: true, updated_at: "2026-12-19T15:00:00.000Z" };
+    const replies = [];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise((resolve) => replies.push(resolve))));
+    const answer = (index, service) =>
+      act(async () => replies[index]({ ok: true, json: async () => ({ services: [service], total: 1 }) }));
+    render(<MobileServiceLibrary initialView="services" />);
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(replies).toHaveLength(2);
+
+    await answer(0, opened);
+    expect(screen.queryByRole("button", { name: /Fixture Pest Service/ })).not.toBeInTheDocument();
+    await answer(1, { ...opened, base_price: "95.00", updated_at: "2026-12-19T15:05:00.000Z" });
+    fireEvent.click(screen.getByRole("button", { name: /Fixture Pest Service/ }));
+    expect(screen.getByRole("spinbutton", { name: "Base price ($)" })).toHaveValue(95);
   });
 
   it("does not turn a cleared discount amount into zero", async () => {
@@ -293,7 +311,7 @@ describe("MobileServiceLibrary", () => {
   it.each([
     ["discounts", "Add"],
     ["services", "Add Service"],
-  ])("shows the existing saving label in the %s editor", async (view, openName) => {
+  ])("shows the existing saving label in the %s editor, and cannot be closed meanwhile", async (view, openName) => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url, options) => {
@@ -315,6 +333,7 @@ describe("MobileServiceLibrary", () => {
     expect(
       await screen.findByRole("button", { name: "Saving…" }),
     ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 
   it("hands Add Service to the shared header on catalog subview, closes expanded rows, and clears on subview changes", async () => {
@@ -353,7 +372,6 @@ describe("MobileServiceLibrary", () => {
     fireEvent.click(rowToggle);
     expect(rowToggle).toHaveAttribute("aria-expanded", "true");
     // Triggering the shared header action opens the create form and closes the expanded row.
-    const { act } = await import("@testing-library/react");
     act(() => {
       lastRegistration.actions[0].onClick();
     });
