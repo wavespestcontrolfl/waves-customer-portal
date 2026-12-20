@@ -30,6 +30,7 @@ import {
   InventorySectionHeader,
   LoadRetry,
   ProductsSearchToolbar,
+  ProductForm,
   ProductNameButton,
   ProductStock,
   adminFetch,
@@ -2326,9 +2327,13 @@ function UnitReviewTab({ showToast }) {
 }
 
 // ══════════════════════════════════════════════════════════════
-// PRODUCTS TAB — with inline editing
+// PRODUCTS TAB
 // ══════════════════════════════════════════════════════════════
 const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", low_stock: "&stock=low" };
+const NEW_PRODUCT = {
+  name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "oz",
+  inventoryOnHand: "", inventoryUnit: "", lowStockThreshold: "",
+};
 export function ProductsTab({
   refreshId,
   onUpdate,
@@ -2380,16 +2385,27 @@ export function ProductsTab({
   // The values the open edit row started from (saveEdit sends only changes).
   const editStart = useRef({});
   const [vendors, setVendors] = useState([]);
-  const [newProduct, setNewProduct] = useState({
-    name: "",
-    category: "",
-    activeIngredient: "",
-    moaGroup: "",
-    defaultUnit: "oz",
-    inventoryOnHand: "",
-    inventoryUnit: "",
-    lowStockThreshold: "",
-  });
+  const [newProduct, setNewProduct] = useState(NEW_PRODUCT);
+  const [saving, setSaving] = useState(false);
+  const hasName = (form) => {
+    if (!form.name.trim()) showToast("Product name required");
+    return Boolean(form.name.trim());
+  };
+  const addProduct = async () => {
+    if (!hasName(newProduct)) return;
+    setSaving(true);
+    try {
+      await adminFetch("/admin/inventory", { method: "POST", body: JSON.stringify(newProduct) });
+      showToast("Product added");
+      setNewProduct(NEW_PRODUCT);
+      setShowAddForm(false);
+      reload();
+    } catch (e) {
+      showToast(`Failed: ${e.message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
   const [deleting, setDeleting] = useState(null);
   const [page, setPage] = useState(1);
   const [totalProducts, setTotalProducts] = useState(0);
@@ -2483,6 +2499,7 @@ export function ProductsTab({
     setEditForm(form);
   };
   const saveEdit = async (id) => {
+    if (!hasName(editForm)) return;
     // The row was filled from the list as it loaded, and a visit closeout
     // since then may have used stock, so an untouched count sent back would
     // undo that usage. Send only what changed; a changed count names the
@@ -2499,6 +2516,7 @@ export function ProductsTab({
     }
     if ("inventoryOnHand" in changes)
       changes.inventoryOnHandBefore = start.inventoryOnHand;
+    setSaving(true);
     try {
       await adminFetch(`/admin/inventory/${id}`, {
         method: "PUT",
@@ -2518,6 +2536,8 @@ export function ProductsTab({
         setEditing(null);
         load();
       }
+    } finally {
+      setSaving(false);
     }
   };
   if (loadError)
@@ -2551,166 +2571,9 @@ export function ProductsTab({
         onSelectTab={onSelectTab}
       />
       {canAuthor && showAddForm && (
-        <Card className="p-4 mb-[16px]">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 mb-[10px]">
-            New Product
-          </div>{" "}
-          <div className="grid gap-3 mb-[10px] md:grid-cols-3">
-            {" "}
-            <Field label="Product name" required>
-              <Input
-                value={newProduct.name}
-                onChange={(e) =>
-                  setNewProduct((p) => ({
-                    ...p,
-                    name: e.target.value,
-                  }))
-                }
-                placeholder="Product name"
-              />
-            </Field>{" "}
-            <Field label="Category">
-              <Input
-                value={newProduct.category}
-                onChange={(e) =>
-                  setNewProduct((p) => ({
-                    ...p,
-                    category: e.target.value,
-                  }))
-                }
-                placeholder="Category"
-              />
-            </Field>{" "}
-            <Field label="Active ingredient">
-              <Input
-                value={newProduct.activeIngredient}
-                onChange={(e) =>
-                  setNewProduct((p) => ({
-                    ...p,
-                    activeIngredient: e.target.value,
-                  }))
-                }
-                placeholder="Active ingredient"
-              />
-            </Field>{" "}
-          </div>{" "}
-          <div className="grid gap-3 md:grid-cols-3">
-            {" "}
-            <Field label="MOA/FRAC group">
-              <Input
-                value={newProduct.moaGroup}
-                onChange={(e) =>
-                  setNewProduct((p) => ({
-                    ...p,
-                    moaGroup: e.target.value,
-                  }))
-                }
-                placeholder="MOA/FRAC group"
-              />
-            </Field>{" "}
-            <Field label="Default unit">
-              <Select
-                value={newProduct.defaultUnit}
-                onChange={(e) =>
-                  setNewProduct((p) => ({
-                    ...p,
-                    defaultUnit: e.target.value,
-                  }))
-                }
-              >
-                {" "}
-                <option value="oz">oz</option>
-                <option value="ml">ml</option>
-                <option value="gal">gal</option>
-                <option value="lb">lb</option>
-                <option value="g">g</option>
-                <option value="each">each</option>{" "}
-              </Select>
-            </Field>{" "}
-            <div className="grid grid-cols-3 gap-2">
-              {" "}
-              <Field label="Stock">
-                <Input
-                  value={newProduct.inventoryOnHand}
-                  onChange={(e) =>
-                    setNewProduct((p) => ({
-                      ...p,
-                      inventoryOnHand: e.target.value,
-                    }))
-                  }
-                  type="number"
-                  step="0.0001"
-                  placeholder="Stock"
-                />
-              </Field>{" "}
-              <Field label="Unit">
-                <Input
-                  value={newProduct.inventoryUnit}
-                  onChange={(e) =>
-                    setNewProduct((p) => ({
-                      ...p,
-                      inventoryUnit: e.target.value,
-                    }))
-                  }
-                  placeholder="unit"
-                />
-              </Field>{" "}
-              <Field label="Low at">
-                <Input
-                  value={newProduct.lowStockThreshold}
-                  onChange={(e) =>
-                    setNewProduct((p) => ({
-                      ...p,
-                      lowStockThreshold: e.target.value,
-                    }))
-                  }
-                  type="number"
-                  step="0.0001"
-                  placeholder="low"
-                />
-              </Field>{" "}
-            </div>{" "}
-          </div>{" "}
-          <div className="flex gap-[6px] mt-[8px]">
-            {" "}
-            <Button
-              onClick={async () => {
-                if (!newProduct.name.trim()) {
-                  showToast("Product name required");
-                  return;
-                }
-                try {
-                  await adminFetch("/admin/inventory", {
-                    method: "POST",
-                    body: JSON.stringify(newProduct),
-                  });
-                  showToast("Product added");
-                  setNewProduct({
-                    name: "",
-                    category: "",
-                    activeIngredient: "",
-                    moaGroup: "",
-                    defaultUnit: "oz",
-                    inventoryOnHand: "",
-                    inventoryUnit: "",
-                    lowStockThreshold: "",
-                  });
-                  setShowAddForm(false);
-                  reload();
-                } catch (e) {
-                  showToast("Failed: " + e.message);
-                }
-              }}
-              variant="primary"
-              className="flex-[1]"
-            >
-              Save
-            </Button>{" "}
-            <Button onClick={() => setShowAddForm(false)} variant="secondary">
-              Cancel
-            </Button>{" "}
-          </div>{" "}
+        <Card className="mb-4">
+          <ProductForm title="New product" form={newProduct} setForm={setNewProduct} saving={saving}
+            onCancel={() => setShowAddForm(false)} onSave={addProduct} />
         </Card>
       )}
       <div className="inv-products-table-wrap">
@@ -2737,90 +2600,39 @@ export function ProductsTab({
           </THead>
           <TBody>
             {products.map((p) => {
-              const isEditing = editing === p.id;
-              const isExpanded = expanded === p.id && !isEditing;
-              const textCell = (field, width, shown) => isEditing ? (
-                <Input
-                  value={editForm[field]}
-                  onChange={(e) => setEditForm((f) => ({ ...f, [field]: e.target.value }))}
-                  onClick={(e) => e.stopPropagation()}
-                  className={width}
-                />
-              ) : shown;
+              if (editing === p.id) return (
+                <TR key={p.id} className="inv-expanded-row">
+                  <TD colSpan={11}>
+                    <ProductForm title={p.name} form={editForm} setForm={setEditForm} saving={saving}
+                      onCancel={() => setEditing(null)} onSave={() => saveEdit(p.id)} />
+                  </TD>
+                </TR>
+              );
+              const isExpanded = expanded === p.id;
               return [
                 <TR
                   key={p.id}
                   data-expanded={isExpanded}
-                  data-editing={isEditing}
-                  onClick={isEditing ? undefined : () => setExpanded(isExpanded ? null : p.id)}
-                  className={cn("inv-product-row", isEditing ? "cursor-default bg-zinc-100" : "cursor-pointer", isExpanded && "bg-zinc-50")}
+                  onClick={() => setExpanded(isExpanded ? null : p.id)}
+                  className={cn("inv-product-row cursor-pointer", isExpanded && "bg-zinc-50")}
                 >
                   <TD className="inv-cell-name font-medium text-zinc-900" data-label="Product">
-                    {textCell("name", "w-full", <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />)}
+                    <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />
                   </TD>
                   <TD className="inv-cell-category" data-label="Category">
-                    {textCell("category", "w-[100px]", <Badge tone="neutral">{p.category}</Badge>)}
+                    <Badge tone="neutral">{p.category}</Badge>
                   </TD>
                   <TD className="inv-cell-ingredient text-ink-secondary" data-label="Active Ingredient">
-                    {textCell("activeIngredient", "w-full", p.activeIngredient || "—")}
+                    {p.activeIngredient || "—"}
                   </TD>
                   <TD className="inv-cell-moa text-ink-secondary" data-label="MOA">
-                    {textCell("moaGroup", "w-[80px]", p.moaGroup || "—")}
+                    {p.moaGroup || "—"}
                   </TD>
                   <TD className="inv-cell-size" data-label="Size">
-                    {textCell("containerSize", "w-[80px]", p.containerSize || "—")}
+                    {p.containerSize || "—"}
                   </TD>
                   <TD nums className="inv-cell-stock" data-label="Stock">
-                    {isEditing ? (
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className="flex gap-[4px] inv-stock-edit-grid"
-                      >
-                        {" "}
-                        <Input
-                          aria-label="On hand"
-                          value={editForm.inventoryOnHand}
-                          onChange={(e) =>
-                            setEditForm((f) => ({
-                              ...f,
-                              inventoryOnHand: e.target.value,
-                            }))
-                          }
-                          type="number"
-                          step="0.0001"
-                          placeholder="Stock"
-                          className="w-[76px]"
-                        />{" "}
-                        <Input
-                          aria-label="Stock unit"
-                          value={editForm.inventoryUnit}
-                          onChange={(e) =>
-                            setEditForm((f) => ({
-                              ...f,
-                              inventoryUnit: e.target.value,
-                            }))
-                          }
-                          placeholder="unit"
-                          className="w-[56px]"
-                        />{" "}
-                        <Input
-                          aria-label="Low stock threshold"
-                          value={editForm.lowStockThreshold}
-                          onChange={(e) =>
-                            setEditForm((f) => ({
-                              ...f,
-                              lowStockThreshold: e.target.value,
-                            }))
-                          }
-                          type="number"
-                          step="0.0001"
-                          placeholder="low"
-                          className="w-[66px]"
-                        />{" "}
-                      </div>
-                    ) : (
-                      <ProductStock product={p} />
-                    )}
+                    <ProductStock product={p} />
                   </TD>
                   {canAuthor && (
                     <>
@@ -2848,24 +2660,7 @@ export function ProductsTab({
                       onClick={(e) => e.stopPropagation()}
                       className="flex flex-wrap gap-[4px]"
                     >
-                      {canAuthor &&
-                        (isEditing ? (
-                          <>
-                            {" "}
-                            <Button
-                              onClick={() => saveEdit(p.id)}
-                              variant="primary"
-                            >
-                              Save
-                            </Button>{" "}
-                            <Button
-                              onClick={() => setEditing(null)}
-                              variant="secondary"
-                            >
-                              Cancel
-                            </Button>{" "}
-                          </>
-                        ) : (
+                      {canAuthor && (
                           <>
                             {" "}
                             <Button
@@ -2882,7 +2677,7 @@ export function ProductsTab({
                               Delete
                             </Button>
                           </>
-                        ))}
+                        )}
                       {isExpanded && (
                         <Button type="button" variant="secondary" className="inv-mobile-close-btn" onClick={() => setExpanded(null)}>
                           Close
