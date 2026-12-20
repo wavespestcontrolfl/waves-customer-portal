@@ -5,6 +5,7 @@
 const CAPABILITIES_EVENT = 'wavesadmin:capabilities';
 const GLASSES_EVENT = 'wavesadmin:glasses';
 const MIC_READY_TTL_MS = 5 * 60 * 1000;
+const MIC_READY_REFRESH_MS = 4 * 60 * 1000;
 let nextReqSeq = 1;
 
 let passiveState = {
@@ -79,6 +80,23 @@ function requestNative(eventName, payload, timeoutMs = 20000) {
   });
 }
 
+function bindPassiveListeners(handler) {
+  const unsubGlasses = subscribeGlassesEvents((ev) => {
+    if (ev?.event === 'deviceState') updateMicReady(ev, handler);
+  });
+  const onResume = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (passiveState.handler === handler) warmGlassesCapability();
+  };
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onResume);
+  if (typeof window !== 'undefined') window.addEventListener('focus', onResume);
+  return () => {
+    unsubGlasses();
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onResume);
+    if (typeof window !== 'undefined') window.removeEventListener('focus', onResume);
+  };
+}
+
 export async function checkGlassesCapability() {
   const handler = syncPassiveHandler();
   if (!handler) return false;
@@ -89,11 +107,7 @@ export async function checkGlassesCapability() {
     if (passiveState.handler === handler) {
       passiveState.glassesCap = supported;
       passiveState.capPromise = null;
-      if (supported && !passiveState.unsubEvents) {
-        passiveState.unsubEvents = subscribeGlassesEvents((ev) => {
-          if (ev?.event === 'deviceState') updateMicReady(ev, handler);
-        });
-      }
+      if (supported && !passiveState.unsubEvents) passiveState.unsubEvents = bindPassiveListeners(handler);
     }
     return supported;
   });
@@ -124,7 +138,7 @@ export function warmGlassesCapability() {
   if (!handler) return;
   const refreshStatus = () => {
     if (passiveState.handler !== handler || passiveState.statusPromise) return;
-    if (passiveState.micReadyAt && Date.now() - passiveState.micReadyAt < MIC_READY_TTL_MS) return;
+    if (passiveState.micReadyAt && Date.now() - passiveState.micReadyAt < MIC_READY_REFRESH_MS) return;
     passiveState.statusPromise = getGlassesStatus()
       .catch(() => {})
       .finally(() => { if (passiveState.handler === handler) passiveState.statusPromise = null; });
@@ -137,11 +151,14 @@ export function warmGlassesCapability() {
 /**
  * Synchronous 0ms check for the mic tap hot path: true ONLY when native 'glasses'
  * capability was confirmed AND glasses were passively reported connected and ready.
+ * Proactively refreshes in the background once past MIC_READY_REFRESH_MS or expired.
  */
 export function isGlassesMicReadySync() {
   if (!syncPassiveHandler()) return false;
-  if (passiveState.glassesCap !== true || !passiveState.micReady) return false;
-  return Date.now() - passiveState.micReadyAt < MIC_READY_TTL_MS;
+  if (passiveState.glassesCap !== true) return false;
+  const age = passiveState.micReadyAt ? Date.now() - passiveState.micReadyAt : Infinity;
+  if (age >= MIC_READY_REFRESH_MS) warmGlassesCapability();
+  return passiveState.micReady && age < MIC_READY_TTL_MS;
 }
 export const pairGlasses = () => requestNative(GLASSES_EVENT, { type: 'glassesPair' }, 30000);
 export const speakOnGlasses = (text, { privateOnly = true } = {}) => requestNative(GLASSES_EVENT, {

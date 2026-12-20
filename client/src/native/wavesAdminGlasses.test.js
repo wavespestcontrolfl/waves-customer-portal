@@ -197,11 +197,27 @@ describe('wavesAdminGlasses native bridge', () => {
     expect(posted.some((m) => m.type === 'glassesStatus')).toBe(false);
   });
 
-  test('warmGlassesCapability tracks passive mic readiness and clears on disconnect event', async () => {
+  test('warmGlassesCapability tracks passive mic readiness, clears on disconnect, and refreshes when stale', async () => {
     expect(isGlassesMicReadySync()).toBe(false);
     warmGlassesCapability();
     await new Promise((r) => setTimeout(r, 20));
     expect(isGlassesMicReadySync()).toBe(true);
+
+    // Simulate 6 minutes elapsing without a deviceState event: sync check returns false
+    // without blocking and kicks off a background glassesStatus refresh for the next tap.
+    const realNow = Date.now;
+    const baseNow = realNow();
+    Date.now = () => baseNow + 6 * 60 * 1000;
+    try {
+      const beforeCount = posted.filter((m) => m.type === 'glassesStatus').length;
+      expect(isGlassesMicReadySync()).toBe(false);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(posted.filter((m) => m.type === 'glassesStatus').length).toBeGreaterThan(beforeCount);
+      expect(isGlassesMicReadySync()).toBe(true);
+    } finally {
+      Date.now = realNow;
+    }
+
     window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
       detail: { event: 'deviceState', connected: false, glassesMicReady: false },
     }));

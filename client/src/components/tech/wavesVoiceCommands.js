@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import {
-  checkGlassesCapability,
   consumePendingGlassesVoiceCommand,
   isGlassesBridgeAvailable,
   subscribeGlassesEvents,
@@ -65,21 +64,12 @@ export function useGlassesVoiceCommands(onCommand) {
   useEffect(() => {
     if (!isGlassesBridgeAvailable() || typeof onCommand !== 'function') return undefined;
     let alive = true;
-    let unsub = () => {};
-    checkGlassesCapability()
-      .then((supported) => {
-        if (!alive || !supported) return undefined;
-        unsub = subscribeGlassesEvents((ev) => {
-          if (alive && ev?.event === 'voiceCommand' && ev.command) onCommand(ev.command, ev.source || 'siriIntent');
-        });
-        return consumePendingGlassesVoiceCommand()
-          .then((res) => { if (alive && res?.command) onCommand(res.command, 'siriIntent'); });
-      })
+    consumePendingGlassesVoiceCommand()
+      .then((res) => { if (alive && res?.command) onCommand(res.command, 'siriIntent'); })
       .catch(() => {});
-    return () => {
-      alive = false;
-      unsub();
-    };
+    return subscribeGlassesEvents((ev) => {
+      if (alive && ev?.event === 'voiceCommand' && ev.command) onCommand(ev.command, ev.source || 'siriIntent');
+    });
   }, [onCommand]);
 }
 
