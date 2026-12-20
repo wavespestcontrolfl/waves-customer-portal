@@ -6046,7 +6046,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       }
       // The lawn assessment confirmation is a FORM gate; an invoice-issued
       // closeout has no form behind it and renders no report (pre-push P1).
-      if (canLinkLawnAssessmentRecord && !issuedInvoiceCloseout) {
+      if (canLinkLawnAssessmentRecord && !issuedInvoiceCloseout && !noTreatmentCloseout) {
         const lawnAssessmentCompletionBlock = await preflightLawnAssessmentCompletion({
           knex: db,
           serviceId: svc.id,

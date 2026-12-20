@@ -423,8 +423,10 @@ postgres('invoice issued ⇒ visit completed through the canonical completion (P
       profile: { project_type: 'rodent_trapping', companion_types: JSON.stringify([{ type: 'rodent_exclusion' }]) } }],
     ['a lawn visit with a tree and shrub companion', { serviceType: 'Fixture Monthly Lawn Care Service', category: 'lawn',
       profile: { companion_types: JSON.stringify([{ type: 'tree_shrub' }]) } }],
-  ])('No treatment needed closes %s without companion findings or photos', async (_label, { profile, ...visit }) => {
+    ['a lawn visit with an analyzed, unconfirmed assessment', { serviceType: 'Fixture Monthly Lawn Care Service', category: 'lawn', unconfirmedAssessment: true }],
+  ])('No treatment needed closes %s without its form', async (_label, { profile, unconfirmedAssessment, ...visit }) => {
     await fixture({ ...visit, day: etDateString(), profile: { completion_mode: 'service_report', creates_service_record: true, ...profile } });
+    if (unconfirmedAssessment) await mockPg('lawn_assessments').insert({ id: randomUUID(), customer_id: f.customerId, service_id: f.serviceId, service_date: f.day, confirmed_by_tech: false });
     await mockPg('invoices').where({ id: f.invoiceId }).del();
     const { completeScheduledService } = require('../services/complete-scheduled-service');
     const done = await completeScheduledService({ serviceId: f.serviceId, idempotencyKey: randomUUID(),

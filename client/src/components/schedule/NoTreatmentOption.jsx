@@ -26,7 +26,8 @@ import { attachedVisitInvoice } from './visitInvoice';
 // The first confirm fixes the attempt (its Idempotency-Key, its words and its
 // review link) for the life of the sheet, so the box locks once sent. A retry
 // repeats only what has not happened yet: a closed visit is never closed
-// again, and a refused text is sent again with the same words.
+// again, and a refused text is sent again with the same words. A text whose
+// send got no definite answer is never sent again from here.
 
 function carriesMoney(service) {
   return !!attachedVisitInvoice(service) || Number(service.prepaidAmount ?? service.checkoutPrepaidCredit) > 0;
@@ -40,8 +41,11 @@ function newAttemptKey(serviceId) {
 async function post(path, body, headers) {
   const r = await adminFetch(path, { method: 'POST', headers, body });
   const json = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(json?.error || json?.reason || `HTTP ${r.status}`);
-  return json;
+  if (r.ok) return json;
+  const refusal = new Error(json?.error || json?.reason || `HTTP ${r.status}`);
+  // The server answered and nothing left: a refusal before the send, or the provider's definite no.
+  refusal.nothingSent = json?.deliveryOutcome ? json.deliveryOutcome === 'not_sent' : r.status < 500;
+  throw refusal;
 }
 
 async function reviewLinkFor(service) {
@@ -84,7 +88,10 @@ async function runAttempt(service, attempt) {
   try {
     await textCustomer(service, attempt);
   } catch (err) {
-    throw new Error(`The visit is complete, but the text was not sent: ${err.message}`);
+    if (err.nothingSent) throw new Error(`The visit is complete, but the text was not sent: ${err.message}`);
+    // No answer, or the provider may hold the text: a second send could reach the customer twice.
+    attempt.textUncertain = true;
+    throw new Error('The visit is complete. The text may have gone out, so it was not sent again. Check the customer\'s messages before texting them.');
   }
 }
 
@@ -173,7 +180,7 @@ export default function NoTreatmentOption({ service, disabled = false, canAddRev
         </DialogBody>
         <DialogFooter className="grid grid-cols-2">
           <Button type="button" variant="ghost" disabled={busy} onClick={leave}>Back</Button>
-          <Button type="button" disabled={busy || !text.trim()} onClick={confirm}>{busy ? 'Completing' : 'Complete visit'}</Button>
+          <Button type="button" disabled={busy || !text.trim() || !!attempt.current?.textUncertain} onClick={confirm}>{busy ? 'Completing' : 'Complete visit'}</Button>
         </DialogFooter>
       </Dialog>
     </>

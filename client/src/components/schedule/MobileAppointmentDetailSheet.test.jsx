@@ -508,7 +508,7 @@ describe('mobile access to appointment availability', () => {
   it('says the visit is complete when only the text fails, and a retry sends the same text without closing the visit again', async () => {
     let textFails = true;
     const fetchMock = noTreatmentFetch({
-      '/admin/communications/sms': () => (textFails ? { ok: false, status: 502, body: { error: 'The text could not be sent.' } } : {}),
+      '/admin/communications/sms': () => (textFails ? { ok: false, status: 422, body: { deliveryOutcome: 'not_sent', reason: 'The text could not be sent.' } } : {}),
     });
     vi.stubGlobal('fetch', fetchMock);
     const onDone = vi.fn();
@@ -526,6 +526,26 @@ describe('mobile access to appointment availability', () => {
       const texts = sentTo(fetchMock, '/admin/communications/sms').map((s) => s.body);
       expect(texts).toHaveLength(2);
       expect(texts[0]).toEqual(texts[1]);
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    ['the provider may hold the text', async () => ({ ok: false, status: 502, json: async () => ({ deliveryOutcome: 'uncertain', reason: 'Provider timed out.' }) })],
+    ['the send got no answer', async () => { throw new Error('Failed to fetch'); }],
+  ])('does not offer a second send when %s', async (_label, smsAnswer) => {
+    const fetchMock = vi.fn().mockImplementation(async (url) => (String(url).endsWith('/admin/communications/sms')
+      ? smsAnswer()
+      : { ok: true, status: 200, json: async () => ({ success: true }) }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      openNoTreatment('Fleas are gone.', vi.fn());
+      fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
+      expect((await screen.findByRole('alert')).textContent).toMatch(/^The visit is complete\. The text may have gone out, so it was not sent again\./);
+      expect(screen.getByRole('button', { name: 'Complete visit' }).disabled).toBe(true);
+      expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/admin/communications/sms'))).toHaveLength(1);
     } finally {
       cleanup();
       vi.unstubAllGlobals();
