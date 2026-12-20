@@ -966,16 +966,7 @@ export default function App() {
               <Route path="truck-check" element={<Suspense fallback={<RouteFallback label="Loading truck check…" />}><TechTruckCheckPage /></Suspense>} />
             </Route>
           </Route>
-          <Route
-            path="/*"
-            element={
-              <ProtectedRoute>
-                <Suspense fallback={<div style={{background:'#EDF4FA',minHeight:'100vh'}}/>}>
-                  <PortalPage />
-                </Suspense>
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/*" element={<ProtectedRoute><Suspense fallback={<div style={{background:'#EDF4FA',minHeight:'100vh'}}/>}><PortalPage /></Suspense></ProtectedRoute>} />
         </Routes>
         </RoutesErrorBoundary>
         </PortalUpdateGate>
