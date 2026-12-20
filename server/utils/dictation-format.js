@@ -106,7 +106,8 @@ const BARE_DECIMAL_LEAD_IN_RE = /^(?:apply|applied|use|used|using|mix|mixed|add|
 
 function replaceSpokenDecimals(text) {
   return text.replace(DECIMAL_UNIT_RE, (match, prevWord, seq, unit, offset, full) => {
-    if (LARGE_PREFIX_RE.test(full.slice(0, offset))) return match;
+    const before = full.slice(0, offset);
+    if (LARGE_PREFIX_RE.test(before) || (/(?:^|[.!?;,]\s*)at\s+$/i.test(before) && /^one$/i.test(prevWord || ''))) return match;
     const digits = seq.toLowerCase().split(/\s+/).map((w) => DIGIT_WORDS[w] ?? '').join('');
     if (!digits) return match;
     const suffix = unit.toLowerCase() === 'percent' ? '%' : ` ${unit}`;
@@ -227,7 +228,7 @@ const COMMITMENT_WORD_RE = /^(?:may|might|could|should|would|can|will|shall|must
 const NAME_LEAD_IN_RE = /^(?:hi|hey|hello|dear|thanks|thank|mr|mrs|ms|miss|dr|named)$/i;
 const PROTECTED_NON_NAME_RE = /^(?:january|february|march|april|may|june|july|august|september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|yesterday|morning|afternoon|evening|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion)$/i;
 const DAY_VALUE_RE = /^(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow)$/;
-const FILLER_WORDS = new Set(['um', 'uh', 'er', 'erm', 'ah', 'uhh', 'umm', 'hmm', 'like']);
+const FILLER_WORDS = new Set(['um', 'uh', 'er', 'erm', 'ah', 'uhh', 'umm', 'hmm']);
 const CORRECTION_PAIR_UNITS = new Set(['am', 'pm', 'percent', 'gallon', 'gallons', 'gal', 'gals', 'ounce', 'ounces', 'oz', 'pound', 'pounds', 'lb', 'lbs', 'minute', 'minutes', 'min', 'mins', 'hour', 'hours', 'hr', 'hrs', 'day', 'days', 'week', 'weeks', 'month', 'months', 'dollar', 'dollars']);
 const NUMERIC_TOKEN_RE = /^(?:-?\$?-?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[.:/]\d+)*%?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)$/;
 const SELF_CORRECTION_MARKERS = [['no', 'wait'], ['no', 'actually'], ['no', 'sorry'], ['no', 'make', 'that'], ['no', 'scratch', 'that'], ['scratch', 'that']];
@@ -244,15 +245,17 @@ function tokenizeWithBreaks(text, keepCase = false) {
     .flatMap((part) => part.split(/(?<=[A-Za-z0-9])-(?=[A-Za-z0-9])/));
   const tokens = [];
   const sentenceBreakBefore = new Set();
+  const commaAfter = new Set();
   let endedSentence = false;
   for (const part of parts) {
     const clean = cleanWordToken(part);
     if (!clean) continue;
     if (endedSentence) sentenceBreakBefore.add(tokens.length);
+    if (/,$/.test(part)) commaAfter.add(tokens.length);
     tokens.push(clean);
     endedSentence = /[.!?]["')\]]*$/.test(part);
   }
-  return { tokens, sentenceBreakBefore };
+  return { tokens, sentenceBreakBefore, commaAfter };
 }
 
 const tokenizeWords = (text) => tokenizeWithBreaks(text, false).tokens;
@@ -338,7 +341,7 @@ function isVerifiedNameReplacement(rawTokens, lowerTokens, idx, afterTok, nameSe
  * self-corrections. Any reordered or substituted content word (such as moving
  * "Do not" between clauses or turning "may" into "will") is rejected.
  */
-function preservesWordOrder(b, rawB, a, spans, verifiedNames) {
+function preservesWordOrder(b, rawB, a, spans, verifiedNames, commaAfter) {
   if (!a.length) return false;
   const correctionByStart = new Map(spans.map((s) => [s.start, s.end]));
   const nameSet = buildNameSet(verifiedNames);
@@ -346,7 +349,7 @@ function preservesWordOrder(b, rawB, a, spans, verifiedNames) {
   const tokenMatches = (bi, tok) => b[bi] === tok || isVerifiedNameReplacement(rawB, b, bi, tok, nameSet);
   const skipTarget = (bi) => {
     if (FILLER_WORDS.has(b[bi])) return bi + 1;
-    if (b[bi] === 'you' && b[bi + 1] === 'know') return bi + 2;
+    if (b[bi] === 'you' && b[bi + 1] === 'know' && commaAfter.has(bi - 1) && commaAfter.has(bi + 1)) return bi + 2;
     return -1;
   };
   const match = (ai, bi) => {
@@ -385,12 +388,12 @@ function validateProtectedFacts(before, after, { verifiedNames = [] } = {}) {
     afterCounts.set(tok, n - 1);
   }
 
-  const { tokens: beforeTokens, sentenceBreakBefore } = tokenizeWithBreaks(b, false);
+  const { tokens: beforeTokens, sentenceBreakBefore, commaAfter } = tokenizeWithBreaks(b, false);
   const afterTokens = tokenizeWords(a);
   const correctionSpans = findSelfCorrectionSpans(beforeTokens, sentenceBreakBefore);
   if (countFactualNegations(afterTokens) < countFactualNegations(beforeTokens, correctionSpans)) return false;
 
-  return preservesWordOrder(beforeTokens, tokenizeRawWords(b), afterTokens, correctionSpans, verifiedNames);
+  return preservesWordOrder(beforeTokens, tokenizeRawWords(b), afterTokens, correctionSpans, verifiedNames, commaAfter);
 }
 
 function formatDictationDeterministic(rawText, { channel = 'general' } = {}) {

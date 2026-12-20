@@ -62,18 +62,21 @@ export function dropMoneyChange(prev, item) {
   return changes.length || ambiguous.length ? { changes, ambiguous } : null;
 }
 
-const AMOUNT_PREFIX_GUARD = "(?<!\\b(?:hundred|thousand|million|billion|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:\\s+and)?[\\s-])(?<!\\w)";
+const AMOUNT_NUM_WORDS = "hundred|thousand|million|billion|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety";
+const AMOUNT_PREFIX_GUARD = `(?<!\\b(?:${AMOUNT_NUM_WORDS})(?:\\s+and)?[\\s-])(?<!\\w)`;
+const AMOUNT_SUFFIX_GUARD = `(?!\\w)(?![\\s-]+(?:and\\s+)?(?:${AMOUNT_NUM_WORDS})\\b)`;
 
 function replaceMoneyPhrase(text, from, to) {
   const escaped = String(from || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (!escaped) return text;
-  const re = new RegExp(`${AMOUNT_PREFIX_GUARD}${escaped}(?!\\w)`);
+  const suffix = /\b(?:dollars?|bucks?|cents?)$/i.test(from) ? "(?!\\w)" : AMOUNT_SUFFIX_GUARD;
+  const re = new RegExp(`${AMOUNT_PREFIX_GUARD}${escaped}${suffix}`);
   return re.test(text) ? text.replace(re, to) : text;
 }
 
 export function replaceSuggestionWord(text, found, replacement) {
   const escaped = String(found).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`(?<!\\w)${escaped}(?!\\w|\\.\\d)`);
+  const re = new RegExp(`(?<!\\w)${escaped}(?!\\w|\\.\\d|\\s*(?:[aApP]\\.?[mM]\\.?|o'?clock))`);
   return re.test(text) ? text.replace(re, replacement) : text;
 }
 

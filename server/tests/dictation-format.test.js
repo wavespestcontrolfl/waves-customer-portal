@@ -48,6 +48,7 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(formatDictationNumbers('At this point two treatments should be enough')).toBe('At this point 2 treatments should be enough');
     expect(formatDictationNumbers('At this point five ounces is enough')).toBe('At this point 5 ounces is enough');
     expect(formatDictationNumbers('The entry point five feet above the ground')).toBe('The entry point 5 feet above the ground');
+    expect(formatDictationNumbers('At one point five gallons were left')).toBe('At one point 5 gallons were left');
     expect(formatDictationNumbers('See you tomorrow morning at seven thirty AM.')).toBe('See you tomorrow morning at seven thirty AM.');
     expect(formatDictationNumbers('See you tomorrow morning at seven thirty-five.')).toBe('See you tomorrow morning at seven thirty-five.');
     expect(formatDictationNumbers('Used one and a half gallons in fifteen minutes')).toBe('Used 1.5 gallons in 15 minutes');
@@ -66,6 +67,8 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('Gate code 0047, $61.33, I did not treat the backyard.', 'Gate code 0047, $61.33. I did not treat the backyard.')).toBe(true);
     expect(validateProtectedFacts('Um treated the kitchen, uh, for ghost ants', 'Treated the kitchen for ghost ants.')).toBe(true);
     expect(validateProtectedFacts('Hello, you know, on my way', 'Hello, on my way.')).toBe(true);
+    expect(validateProtectedFacts('Would you like service tomorrow?', 'Would you service tomorrow?')).toBe(false);
+    expect(validateProtectedFacts('Do you know if we treated?', 'Do if we treated?')).toBe(false);
     expect(validateProtectedFacts('Hi Thomas, see you at 7 AM.', 'Hi Toma, see you at 7 AM.', { verifiedNames: ['Toma Popescu', 'Toma'] })).toBe(true);
     expect(validateProtectedFacts('See you at 2 PM, no wait 3 PM.', 'See you at 3 PM.')).toBe(true);
     expect(validateProtectedFacts('Gate code 0047', 'Gate code 47')).toBe(false);

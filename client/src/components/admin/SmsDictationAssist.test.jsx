@@ -330,6 +330,8 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
       .toBe("I sprayed at 1.5 ounces per gallon. I'll return at 1 PM.");
     expect(replaceSuggestionWord("I sprayed at 1.5 ounces per gallon.", 'at 1', 'at 1 PM'))
       .toBe("I sprayed at 1.5 ounces per gallon.");
+    expect(replaceSuggestionWord("Come at 1 PM. Return at 1.", 'at 1', 'at 1 AM'))
+      .toBe("Come at 1 PM. Return at 1 AM.");
   });
 
   test('money fix targets the standalone amount even when a larger amount precedes it, and Undo restores replaced-selection warnings', async () => {
