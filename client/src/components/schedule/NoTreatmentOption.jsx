@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Textarea } from '../ui';
 import DictationButton from '../tech/DictationButton';
+import useDictationPending from '../../hooks/dictationPending';
 import { adminFetch } from '../../lib/adminFetch';
 import { attachedVisitInvoice } from './visitInvoice';
 
@@ -38,9 +39,9 @@ function carriesMoney(service) {
 }
 
 // An open visit closed one service at a time by this route: not a project-backed completion (its own
-// closeout) and not a grouped visit (closed as a group).
+// closeout) and not a grouped visit (closed as a group). The step ends in a text, so it needs a number to text.
 function offeredFor(service, visit) {
-  return visit.canCompleteService && !visit.projectBackedCompletion && !visit.isStoredVisitGroup && !carriesMoney(service);
+  return visit.canCompleteService && !!service.customerPhone && !visit.projectBackedCompletion && !visit.isStoredVisitGroup && !carriesMoney(service);
 }
 
 function newAttemptKey(serviceId) {
@@ -123,6 +124,8 @@ export default function NoTreatmentOption({ service, visit, beforeOpen, onActive
   const [error, setError] = useState('');
   const attempt = useRef(null);
   const locked = busy || !!attempt.current;
+  // Words still being transcribed have not reached the box: completing now would send the text without them.
+  const dictationPending = useDictationPending();
   // Reported only once the step has been opened, so the sheet's other flows keep their own say until then.
   const opened = useRef(false);
   useEffect(() => {
@@ -188,14 +191,12 @@ export default function NoTreatmentOption({ service, visit, beforeOpen, onActive
           </div>
           {error && <div role="alert" className="mt-2 text-ui-caption text-alert-fg">{error}</div>}
           {visit.adminActions && (
-            <div className="mt-4">
-              <Checkbox id="no-treatment-review" checked={addReviewLink} disabled={locked} onChange={(e) => setAddReviewLink(e.target.checked)} label="Add review link" />
-            </div>
+            <div className="mt-4"><Checkbox id="no-treatment-review" checked={addReviewLink} disabled={locked} onChange={(e) => setAddReviewLink(e.target.checked)} label="Add review link" /></div>
           )}
         </DialogBody>
         <DialogFooter className="grid grid-cols-2">
           <Button type="button" variant="ghost" disabled={busy} onClick={leave}>Back</Button>
-          <Button type="button" disabled={busy || !text.trim() || !!attempt.current?.textUncertain} onClick={confirm}>{busy ? 'Completing' : 'Complete visit'}</Button>
+          <Button type="button" disabled={busy || dictationPending || !text.trim() || !!attempt.current?.textUncertain} onClick={confirm}>{busy ? 'Completing' : 'Complete visit'}</Button>
         </DialogFooter>
       </Dialog>
     </>

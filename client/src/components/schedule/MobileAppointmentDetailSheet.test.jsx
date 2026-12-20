@@ -33,6 +33,7 @@ vi.mock('../../lib/cardHoldCancel', () => ({
 
 import MobileAppointmentDetailSheet from './MobileAppointmentDetailSheet';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
+import { setDictationPending } from '../../hooks/dictationPending';
 
 window.scrollTo = vi.fn();
 
@@ -40,6 +41,7 @@ const baseService = {
   id: 55,
   customerId: 9,
   customerName: 'Test Customer',
+  customerPhone: '(941) 555-0144',
   serviceType: 'WDO Inspection',
   scheduledDate: '2026-07-13',
   scheduledTime: '10:00',
@@ -580,7 +582,24 @@ describe('mobile access to appointment availability', () => {
       cleanup();
       render(<MobileAppointmentDetailSheet service={visit} isStoredVisitGroup onClose={vi.fn()} />);
       expect(screen.queryByRole('button', { name: 'No treatment needed' })).toBeNull();
+      // The step ends in a text: with no number to text, it is not offered.
+      cleanup();
+      render(<MobileAppointmentDetailSheet service={{ ...visit, customerPhone: '' }} onClose={vi.fn()} />);
+      expect(screen.queryByRole('button', { name: 'No treatment needed' })).toBeNull();
     } finally {
+      cleanup();
+    }
+  });
+
+  it('holds Complete visit while dictated words are still being transcribed', () => {
+    try {
+      openNoTreatment('Fleas are gone.');
+      act(() => setDictationPending('test-mic', true));
+      expect(screen.getByRole('button', { name: 'Complete visit' }).disabled).toBe(true);
+      act(() => setDictationPending('test-mic', false));
+      expect(screen.getByRole('button', { name: 'Complete visit' }).disabled).toBe(false);
+    } finally {
+      setDictationPending('test-mic', false);
       cleanup();
     }
   });
