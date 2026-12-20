@@ -41,7 +41,7 @@ describe('EmergencyContactsView', () => {
     expect(links.some((a) => a.getAttribute('href')?.startsWith('sms:'))).toBe(false);
 
     // Manual area filter narrows ER list without GPS prompts.
-    fireEvent.click(screen.getByRole('button', { name: 'Port Charlotte' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Port Charlotte' }));
     expect(screen.getByText('AdventHealth Port Charlotte')).toBeInTheDocument();
     expect(screen.getByText('HCA Florida Fawcett Hospital')).toBeInTheDocument();
     expect(screen.queryByText('Manatee Memorial Hospital')).not.toBeInTheDocument();

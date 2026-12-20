@@ -23,6 +23,7 @@ import {
 } from "../../../components/ui";
 import { etDateString } from "../../../lib/timezone";
 import { getJson, postJson, formatCents, parseDollarsToCents } from "./api";
+import { MobileCreateAction } from "../../../components/admin/AdminMobileActionSlot";
 
 const JOURNAL_PAGE_SIZE = 50;
 
@@ -338,9 +339,9 @@ export default function JournalEntriesTab({ onChanged }) {
             <Button onClick={() => { setFormError(""); setXferOpen(true); }} className="flex-1 sm:flex-none">
               Record Transfer / Card Payment
             </Button>
-            <Button variant="primary" onClick={() => { setFormError(""); setJeOpen(true); }} className="flex-1 sm:flex-none">
+            <MobileCreateAction variant="primary" onClick={() => { setFormError(""); setJeOpen(true); }} className="flex-1 sm:flex-none">
               New Journal Entry
-            </Button>
+            </MobileCreateAction>
           </div>
         </CardBody>
       </Card>

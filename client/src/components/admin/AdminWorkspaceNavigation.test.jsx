@@ -67,7 +67,7 @@ describe('workspace navigation (5 flat groups)', () => {
   it('closes an auto-opened group when navigation leaves it, and keeps groups opened by hand', async () => {
     render(<Fixture route="/admin/invoices" />);
     expect(screen.getByRole('link', { name: 'Recovery' })).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Field Ops' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Field' }));
     expect(screen.getByRole('link', { name: 'Inventory' })).toBeVisible();
     fireEvent.click(screen.getByRole('link', { name: 'Dashboard' }));
     await waitFor(() => expect(screen.getByTestId('route')).toHaveTextContent('/admin/dashboard'));
@@ -103,7 +103,7 @@ describe('workspace navigation (5 flat groups)', () => {
   it('persists expansion per account, drops retired group keys, and scopes technician access', () => {
     localStorage.setItem('waves_admin_navigation:fixture-admin', '{broken');
     const view = render(<Fixture />);
-    fireEvent.click(screen.getByRole('button', { name: 'Field Ops' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Field' }));
     expect(screen.getByRole('link', { name: 'Inventory' })).toBeVisible();
     view.unmount();
     const reload = render(<Fixture />);

@@ -18,6 +18,7 @@ import {
 } from "../../components/ui";
 import { useState, useEffect, useCallback, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
+import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import {
   BarChart3,
   Bot,
@@ -859,7 +860,7 @@ function EquipmentTab() {
             Section 179 & MACRS tracking
           </div>{" "}
         </div>{" "}
-        <Button
+        <MobileCreateAction
           onClick={() => setShowAdd(!showAdd)}
           type="button"
           variant="primary"
@@ -867,7 +868,7 @@ function EquipmentTab() {
           disabled={!!pendingAction}
         >
           + Add Equipment
-        </Button>{" "}
+        </MobileCreateAction>{" "}
       </div>
       {/* Summary */}
       <div
@@ -892,7 +893,7 @@ function EquipmentTab() {
         />{" "}
       </div>
       {showAdd && (
-        <div
+        <MobileInlineFormReveal><div
           style={{
             background: "#F4F4F5",
             border: "1px solid #18181B44",
@@ -1122,7 +1123,7 @@ function EquipmentTab() {
           >
             Cancel
           </Button>{" "}
-        </div>
+        </div></MobileInlineFormReveal>
       )}
       {!equipment.some((e) => e.active) && (
         <Card className="p-6 text-zinc-500">
@@ -1438,7 +1439,7 @@ function ExpensesTab() {
             {`AI-categorize (${uncategorizedCount} uncategorized shown)`}
           </Button>
         )}{" "}
-        <Button
+        <MobileCreateAction
           onClick={() => setShowAdd(!showAdd)}
           type="button"
           variant="primary"
@@ -1446,7 +1447,7 @@ function ExpensesTab() {
           disabled={!!pendingAction}
         >
           + Add Expense
-        </Button>{" "}
+        </MobileCreateAction>{" "}
       </div>{" "}
       <div
         style={{
@@ -1470,7 +1471,7 @@ function ExpensesTab() {
         />{" "}
       </div>
       {showAdd && (
-        <div
+        <MobileInlineFormReveal><div
           style={{
             background: "#F4F4F5",
             border: "1px solid #18181B44",
@@ -1600,7 +1601,7 @@ function ExpensesTab() {
           >
             Cancel
           </Button>{" "}
-        </div>
+        </div></MobileInlineFormReveal>
       )}
       {/* Category summary */}
       {summary.length > 0 && (
@@ -6879,7 +6880,7 @@ export default function TaxPage() {
     <UiSurface
       density="comfortable"
       className="money-page ui-workspace mx-auto max-w-[1300px] text-ui-body"
-    >
+    ><MobileActionScope>
       <MoneyHeader
         title="Taxes"
         icon={Receipt}
@@ -7130,6 +7131,6 @@ export default function TaxPage() {
       {activeTab === "pnl" && <PnlTab />}
       {activeTab === "exports" && <ExportsTab />}
       {activeTab === "ar" && <AccountsReceivableTab />}
-    </UiSurface>
+    </MobileActionScope></UiSurface>
   );
 }

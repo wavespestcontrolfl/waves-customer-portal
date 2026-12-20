@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { BadgeCheck, Camera, ClipboardList, FileText, Gauge, ShieldCheck } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
 import {
   ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle,
@@ -537,7 +538,7 @@ export default function CompliancePage() {
     if (nextTab === "dashboard") nextParams.delete("tab"); else nextParams.set("tab", nextTab);
     setSearchParams(nextParams);
   };
-  return <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary">
+  return <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary"><MobileActionScope>
     <AdminCommandHeader variant="workspace" title="Compliance" icon={ShieldCheck} sections={visibleTabs}
       activeKey={tab} onSectionChange={selectTab} ariaLabel="Compliance section" hideSectionPicker
       navGridClassName={isAdmin ? "grid-cols-2 lg:grid-cols-6" : "grid-cols-2 lg:grid-cols-4"} />
@@ -547,5 +548,5 @@ export default function CompliancePage() {
     {tab === "licenses" && <LicensesTab token={token} />}
     {tab === "credentials" && isAdmin && <CredentialsPage embedded />}
     {tab === "field-ai" && isAdmin && <FieldAiScoreboardTab token={token} />}
-  </UiSurface>;
+    </MobileActionScope></UiSurface>;
 }

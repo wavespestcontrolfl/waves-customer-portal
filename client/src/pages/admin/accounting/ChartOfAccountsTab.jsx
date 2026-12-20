@@ -22,6 +22,7 @@ import {
   TD,
 } from "../../../components/ui";
 import { getJson, postJson, formatCents, ACCOUNT_TYPE_LABELS, ACCOUNT_TYPE_ORDER } from "./api";
+import { MobileCreateAction } from "../../../components/admin/AdminMobileActionSlot";
 
 const REGISTER_PAGE_SIZE = 100;
 
@@ -213,7 +214,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
               ))}
             </Select>
           </div>
-          <Button variant="primary" onClick={() => setCreateOpen(true)}>New Account</Button>
+          <MobileCreateAction variant="primary" onClick={() => setCreateOpen(true)}>New Account</MobileCreateAction>
         </CardBody>
       </Card>
 

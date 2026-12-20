@@ -180,7 +180,7 @@ describe("Unified SMS + Portal + Messenger safety guards", () => {
     expect(calls.some((c) => c.path.endsWith("/communications/sms") && c.method === "POST")).toBe(false);
 
     // 3. Return to All, open incoming Portal request (auto-opens reply box with instant-text notice), and reply in Portal.
-    fireEvent.click(screen.getByRole("button", { name: "Back to all messages" }));
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
     fireEvent.click(await screen.findByTestId(`unified-portal-row-request-${PORTAL_REQ_ID}`));
     const portalBox = await screen.findByRole("textbox", { name: "Answer in the portal" }, { timeout: 10000 });
     expect(portalBox).toHaveValue("");
@@ -199,7 +199,7 @@ describe("Unified SMS + Portal + Messenger safety guards", () => {
     });
 
     // 4. Return to SMS: unsent SMS draft is untouched and zero SMS sends fired.
-    fireEvent.click(screen.getByRole("button", { name: "Back to all messages" }));
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
     expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("SMS draft for Alex");
     expect(calls.some((c) => c.path.endsWith("/communications/sms") && c.method === "POST")).toBe(false);
   }, 20000);

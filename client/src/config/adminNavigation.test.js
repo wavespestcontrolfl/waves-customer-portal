@@ -126,7 +126,7 @@ describe("getAdminMobileMenu", () => {
     expect(menu.systemLinks.map(({ id }) => id)).toEqual(["agents", "settings"]);
   });
 
-  it("moves Today out of Field Ops and Quotes into Sales Extras when Field view is on", () => {
+  it("moves Today out of Field and Quotes into Sales when Field view is on", () => {
     const menu = getAdminMobileMenu("admin", { fieldView: true });
     expect(menu.quickAccess).toBeUndefined();
     expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)).not.toContain("today");
@@ -346,11 +346,11 @@ describe("isPathAdminOnly casing (Codex #5573 r11)", () => {
   });
 });
 
-describe("shared Field Ops item list", () => {
-  it("shares the same eight Field Ops ids across desktop, more sections, and phone menu with Today prefix", () => {
+describe("shared Field item list", () => {
+  it("shares the same eight Field ids across desktop, more sections, and phone menu with Today prefix", () => {
     const expected = ["jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"];
     const desktopFieldOps = getAdminWorkspaceGroups("admin").find(({ id }) => id === "fieldOps").items.map(({ id }) => id);
-    const moreFieldOps = ADMIN_MOBILE_MORE_SECTIONS.find(({ section }) => section === "Field Ops").items.map(({ id }) => id);
+    const moreFieldOps = ADMIN_MOBILE_MORE_SECTIONS.find(({ section }) => section === "Field").items.map(({ id }) => id);
     const phoneDefaultFieldOps = getAdminMobileMenu("admin", { fieldView: false }).businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id);
     const phoneFieldViewFieldOps = getAdminMobileMenu("admin", { fieldView: true }).businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id);
     const techPhoneFieldOps = getAdminMobileMenu("technician").businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id);
