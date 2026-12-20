@@ -99,8 +99,10 @@ describe("Pricing admin new UI foundation", () => {
     expect(held[0].body.data).toEqual({ value: 42, enabled: true });
     expect(screen.getByRole("button", { name: "Margins" })).toHaveAttribute("aria-current", "page");
     expect(marginRequests()).toEqual([]);
+    expect(screen.getByLabelText("Lot SqFt")).toBeDisabled(); // the numbers must match the boxes
     await held[0].land({ success: true });
     expect(await marginTable()).toBeVisible();
+    expect(screen.getByLabelText("Lot SqFt")).toBeEnabled();
   });
 
   it("Margins waits just the same when it opens with the browser's Back button", async () => {
