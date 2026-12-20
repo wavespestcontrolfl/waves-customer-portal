@@ -22,6 +22,7 @@ const MIGRATED_ADMIN_FILES = [
   'components/dispatch/DayScorecardPanel.jsx',
   'components/techRewards/Scoreboard.jsx',
   'components/techRewards/TechLeanScoreboardCards.jsx',
+  'pages/admin/SmsUnifiedChannelsBar.jsx',
 ];
 
 const readSrc = (rel) => readFileSync(resolve(SRC_ROOT, rel), 'utf8');
