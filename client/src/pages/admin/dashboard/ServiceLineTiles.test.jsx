@@ -60,7 +60,7 @@ describe("ServiceLineTiles", () => {
   test("shows a retry button when the feed failed", () => {
     const retry = vi.fn();
     render(<ServiceLineTiles data={null} pending={false} onRetry={retry} />);
-    expect(screen.getByRole("alert")).toHaveTextContent("unavailable");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load service line numbers.");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(retry).toHaveBeenCalledOnce();
   });

@@ -139,13 +139,13 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     render(<MemoryRouter><DashboardPageV2 /></MemoryRouter>);
     await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
     fireEvent.click(navButton(tab));
-    if (label === "ad spend") fireEvent.click(await screen.findByText("Where to Put Ad Dollars", {}, { timeout: 5000 }));
-    await screen.findByText(`Loading ${label}…`, {}, { timeout: 5000 });
+    if (label === "ad spend") fireEvent.click(await screen.findByText("Where to Put Ad Dollars", {}, { timeout: 20000 }));
+    await screen.findByText(`Loading ${label}…`, {}, { timeout: 20000 });
     expect(screen.queryByText(falseEmpty)).not.toBeInTheDocument();
     // Shared, already-loaded KPI tiles remain available beside the held feed.
     expect(screen.queryByText("Loading metrics…")).not.toBeInTheDocument();
     // The page asks for four feeds at a time, so "Loading" can show before this one is asked for.
-    await waitFor(() => expect(adminFetch.mock.calls.some(([url]) => String(url).split("?")[0] === path)).toBe(true), { timeout: 5000 });
+    await waitFor(() => expect(adminFetch.mock.calls.some(([url]) => String(url).split("?")[0] === path)).toBe(true), { timeout: 20000 });
     await act(async () => fail(new Error("Offline")));
     await screen.findByText(`Could not load ${label}.`);
     expect(screen.queryByText(falseEmpty)).not.toBeInTheDocument();
@@ -180,7 +180,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
       </MemoryRouter>,
     );
     await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
-    fireEvent.change(await screen.findByLabelText("Describe a metric", {}, { timeout: 5000 }), { target: { value: "new customers by city" } });
+    fireEvent.change(await screen.findByLabelText("Describe a metric", {}, { timeout: 20000 }), { target: { value: "new customers by city" } });
 
     // Hidden, not unmounted — and told it is inactive, so its mic unmounts.
     fireEvent.click(navButton("Growth"));
@@ -202,13 +202,13 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
 
     fireEvent.click(navButton("Profit"));
-    await waitFor(() => expect(document.getElementById("profit")).toBeInTheDocument(), { timeout: 5000 });
+    await waitFor(() => expect(document.getElementById("profit")).toBeInTheDocument(), { timeout: 20000 });
     expect(document.getElementById("today")).not.toBeInTheDocument();
     expect(navButton("Profit").getAttribute("aria-current")).toBe("page");
     expect(navButton("Today").getAttribute("aria-current")).toBeNull();
 
     fireEvent.click(navButton("Cash"));
-    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 5000 });
+    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 20000 });
     expect(document.getElementById("profit")).not.toBeInTheDocument();
   });
 

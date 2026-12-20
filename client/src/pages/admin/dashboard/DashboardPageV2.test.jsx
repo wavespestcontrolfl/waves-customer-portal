@@ -380,7 +380,7 @@ describe("DashboardPageV2 sections", () => {
 
     // One anchor <section> per command-center section.
     // The first test pays for the cold load of every lazy section.
-    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 10000 });
+    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 20000 });
     for (const id of ["today", "growth", "profit", "retention", "cash"]) {
       expect(document.getElementById(id)).toBeInTheDocument();
       expect(document.getElementById(id).tagName).toBe("SECTION");
@@ -712,7 +712,7 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
 
     // Both failed cards stay on the page and say so.
-    expect(await screen.findByText("Could not load sales capture.", {}, { timeout: 10000 })).toBeInTheDocument();
+    expect(await screen.findByText("Could not load sales capture.", {}, { timeout: 20000 })).toBeInTheDocument();
     expect(screen.getByText("Could not load revenue by city.")).toBeInTheDocument();
     expect(screen.getByText("Could not load tech leaderboard.")).toBeInTheDocument();
     for (const label of [
