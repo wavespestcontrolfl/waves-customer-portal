@@ -12,6 +12,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, ChevronDown, Clock, FilePlus2, Network, Trash2, Search, SlidersHorizontal } from "lucide-react";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
+import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import { LeadVisitDisclosure } from "../../components/admin/SourceVisitLinks";
 import useIsMobile from "../../hooks/useIsMobile";
@@ -39,15 +40,16 @@ import {
   TR,
   Textarea,
   UiSurface,
+  cn,
 } from "../../components/ui";
 import { leadAddressUnverifiedNotice } from "../../lib/leadAddressUnverified";
 import { quizAnswerLine } from "../../lib/leadQuizAnswers";
-import { etDateString, formatETDateTime } from "../../lib/timezone";
+import { etDateString, etNowMinutes, formatETDateTime } from "../../lib/timezone";
 import { isConsultationVisit } from "../../lib/consultationVisit";
 import ConsultationStatsPanel from "./ConsultationStatsPanel";
 import LeadFollowUpPanel from "../../components/admin/LeadFollowUpPanel";
 import ActionSlider from "../../components/admin/ActionSlider";
-import { leadAppointmentDraft } from "../../lib/leadAppointmentDraft";
+import { appointmentStartTimes, leadAppointmentDraft, withAppointmentService } from "../../lib/leadAppointmentDraft";
 import { leadServiceAddress } from "../../utils/format-address";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -990,7 +992,7 @@ function LeadField({
     control
   );
 }
-function LeadDialog({ title, onClose, size, children }) {
+function LeadDialog({ title, onClose, size, error, children }) {
   return (
     <Dialog open onClose={onClose} size={size}>
       <DialogHeader className="flex items-center justify-between gap-3">
@@ -999,8 +1001,83 @@ function LeadDialog({ title, onClose, size, children }) {
           ×
         </Button>
       </DialogHeader>
-      <DialogBody>{children}</DialogBody>
+      <DialogBody>
+        {children}
+        {error && <p role="alert" className="m-0 mt-3 text-ui-body text-alert-fg">{error}</p>}
+      </DialogBody>
     </Dialog>
+  );
+}
+const CUSTOMER_MATCH_NOTE = {
+  error: "Customer search failed. Type again to retry.",
+  none: "No customer found. Use Add appointment to create one.",
+};
+// Convert links a lead to a customer that already exists. It opens on the lead's own phone or name, so the match is
+// usually one tap away.
+function LeadCustomerPicker({ lead, selectedId, onPick }) {
+  const [query, setQuery] = useState(lead?.phone || (lead && leadName(lead)) || "");
+  const [customers, setCustomers] = useState([]);
+  const [note, setNote] = useState(null);
+  const linkedId = lead?.customer_id;
+  useEffect(() => {
+    const term = query.trim();
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const data = term.length < 2
+        ? { customers: [], short: true }
+        : await adminFetch(`/admin/customers?search=${encodeURIComponent(term)}&limit=8&suggest=1&view=compact`)
+          .catch(() => null);
+      if (cancelled) return;
+      const rows = data?.customers || [];
+      setCustomers(rows);
+      setNote(data?.short || rows.length ? null : data ? "none" : "error");
+      const linked = rows.find((row) => row.id === linkedId);
+      if (linked) onPick((current) => current || linked.id);
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query, linkedId, onPick]);
+  return (
+    <div className="mb-3 grid gap-2">
+      <Field label="Customer" required>
+        <Input
+          type="search"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            // Never convert to a customer that is not on screen: the pick goes, and so do the rows of the old search.
+            setCustomers([]);
+            onPick(null);
+          }}
+        />
+      </Field>
+      <div role="group" aria-label="Matching customers" className="grid gap-2">
+        {renderWithDidYouMean(customers, (customer) => {
+          const picked = customer.id === selectedId;
+          return (
+            <button
+              type="button"
+              aria-pressed={picked}
+              onClick={() => onPick(customer.id)}
+              className={cn(
+                "min-h-11 w-full cursor-pointer rounded-md border border-solid px-3 py-2 text-left font-sans text-ui-body u-focus-ring",
+                picked
+                  ? "border-[var(--waves-ice-border)] bg-[var(--waves-ice)] font-medium text-[var(--waves-ocean)]"
+                  : "border-zinc-200 bg-white text-zinc-900",
+              )}
+            >
+              {[customer.firstName, customer.lastName].filter(Boolean).join(" ") || customer.companyName || "Customer"}
+              <span className="block text-ink-secondary">
+                {[customer.phone, customer.address].filter(Boolean).join(" · ")}
+              </span>
+            </button>
+          );
+        }, { style: { padding: 0, border: 0, background: "none", color: "var(--text-secondary)" } })}
+      </div>
+      {note && <p role="status" className="m-0 text-ui-body text-ink-secondary">{CUSTOMER_MATCH_NOTE[note]}</p>}
+    </div>
   );
 }
 function DeleteLeadDialog({ lead, onClose, onDelete }) {
@@ -1127,6 +1204,23 @@ function SpeedToLeadTimer({ firstContactAt }) {
     </span>
   );
 }
+// What each popup needs before it can save. The server files a blank new lead, answers a blank source with a raw
+// database error, and lets a blank cost overwrite the month's cost with zero.
+const LEAD_FORM_READY = {
+  newLead: (form) => ["first_name", "last_name", "phone", "email", "address"].some((key) => form[key]?.trim()),
+  newSource: (form) => Boolean(form.name?.trim() && form.source_type),
+  logCost: (form) => Boolean(form.cost_amount),
+  convert: (form) => Boolean(form.customer_id),
+  lost: (form) => Boolean(form.reason),
+  callback: (form) => Boolean(form.date && form.time) && !callbackHasPassed(form),
+};
+// The server files a callback time that has passed, and then nobody is reminded of it.
+function callbackHasPassed({ date, time }) {
+  if (!date || !time) return false;
+  const [hour, minute] = time.split(":").map(Number);
+  return date < etDateString() || (date === etDateString() && hour * 60 + minute <= etNowMinutes());
+}
+const leadFormBlocked = (kind, form, saving) => saving || !(LEAD_FORM_READY[kind]?.(form) ?? true);
 const LOST_REASONS = [
   {
     value: "price",
@@ -1227,21 +1321,22 @@ function leadPageSizeFromParams(params) {
   );
 }
 
+// A link to one lead, a search or a source report looks at every stage unless it names one; the plain list shows open leads.
+function leadStatusFromParams(params, drill) {
+  const status = params.get("leadStatus");
+  if (status === "all") return "";
+  if (["open", ...STATUSES].includes(status)) return status;
+  if (["lead", "leadId", "search"].some((key) => params.has(key))) return "";
+  return drill?.status ?? "open";
+}
+
 function leadFiltersFromParams(params) {
   const drill = readSourceDrillParams(params);
-  const status = params.get("leadStatus");
-  const hasLinkedLead = params.has("lead") || params.has("leadId");
   const tableControlsEnabled = params.get("tableControls") === "1";
   return {
-    status:
-      status === "all"
-        ? ""
-        : ["open", ...STATUSES].includes(status)
-          ? status
-          : hasLinkedLead
-            ? ""
-            : (drill?.status ?? "open"),
-    search: params.get("leadSearch") || "",
+    status: leadStatusFromParams(params, drill),
+    // `search` is what links send (Agent Ops: "follow up with this number").
+    search: params.get("leadSearch") || params.get("search") || "",
     sort: params.get("leadSort") || "first_contact_at",
     page: Math.max(1, Number.parseInt(params.get("leadPage"), 10) || 1),
     pageSize: tableControlsEnabled ? leadPageSizeFromParams(params) : 50,
@@ -1348,6 +1443,19 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const openedLinkedLeadRef = useRef(null);
   const [showModal, setShowModal] = useState(null);
   const [formData, setFormData] = useState({});
+  const [formError, setFormError] = useState("");
+  // What happened to a lead that may no longer be on screen: { text, error }.
+  const [notice, setNotice] = useState(null);
+  const noticeRef = useRef(null);
+  useEffect(() => { if (notice) noticeRef.current?.scrollIntoView?.({ block: "nearest" }); }, [notice]);
+  // A popup opens clean: the last one's error is not this one's, and the last result has been read.
+  useEffect(() => {
+    setFormError("");
+    if (showModal || callbackForm?.leadId || apptForm?.leadId) setNotice(null);
+  }, [showModal, callbackForm?.leadId, apptForm?.leadId]);
+  const pickConvertCustomer = useCallback((pick) => setFormData((f) => ({
+    ...f, customer_id: typeof pick === "function" ? pick(f.customer_id) : pick,
+  })), []);
   const [contactMatches, setContactMatches] = useState(null);
   const tableControlsEnabled = searchParams.get("tableControls") === "1";
   const [visibleLeadColumns, setVisibleLeadColumns] = useState(
@@ -1392,7 +1500,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           const next =
             typeof updater === "function" ? updater(current) : updater;
           const updated = new URLSearchParams(params);
-          ["from", "to", "status", "lead", "leadId"].forEach((key) =>
+          ["from", "to", "status", "lead", "leadId", "search"].forEach((key) =>
             updated.delete(key),
           );
           if (!next.source_name) updated.delete("period_label");
@@ -1659,16 +1767,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     }
   }, []);
   const loadTechs = useCallback(async () => {
-    try {
-      const data = await adminFetch("/admin/customers?limit=1");
-      // Try fetching technicians directly
-      const t = await adminFetch("/admin/dispatch/technicians").catch(() => ({
-        technicians: [],
-      }));
-      setTechs(t.technicians || []);
-    } catch (e) {
-      setTechs([]);
-    }
+    const data = await adminFetch("/admin/dispatch/technicians").catch(() => ({}));
+    setTechs(data.technicians || []);
   }, []);
   const loadServices = useCallback(async () => {
     try {
@@ -1854,9 +1954,10 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         method: "PUT",
         body: { status, seen_status: seenStatus, seen_updated_at: seenUpdatedAt },
       });
-      loadLeads();
+      setNotice(null);
+      refreshOpenLead(leadId);
     } catch (e) {
-      alert("Status update failed: " + e.message);
+      setNotice({ error: true, text: `Stage not changed: ${e.message}` });
     }
   };
   const deleteLead = async (lead) => {
@@ -1872,7 +1973,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       loadAnalytics();
       loadSources();
     } catch (e) {
-      alert("Delete failed: " + e.message);
+      setDeleteTarget(null);
+      setNotice({ error: true, text: `Lead not deleted: ${e.message}` });
     }
   };
   const retryCurrentTab = () => {
@@ -1892,8 +1994,14 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       loadAnalytics();
     }
   };
+  // Refreshes the open lead's history in place; expandLead would close the lead that is already open.
+  const refreshOpenLead = (leadId) => {
+    loadLeads();
+    if (String(expandedLeadRef.current) === String(leadId)) loadLeadActivities(leadId, { silent: true });
+  };
   const submitForm = async () => {
     setLoading(true);
+    setFormError("");
     try {
       if (showModal === "newLead") {
         await adminFetch("/admin/leads", { method: "POST", body: formData });
@@ -1905,28 +2013,23 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         });
         loadSources();
       } else if (showModal === "convert") {
-        if (!formData.customer_id) {
-          alert("Customer ID is required to convert a lead.");
-          setLoading(false);
-          return;
-        }
         await adminFetch(`/admin/leads/${formData.leadId}/convert`, {
           method: "POST",
           body: formData,
         });
-        loadLeads();
+        refreshOpenLead(formData.leadId);
       } else if (showModal === "lost") {
         await adminFetch(`/admin/leads/${formData.leadId}/lost`, {
           method: "POST",
           body: formData,
         });
-        loadLeads();
+        refreshOpenLead(formData.leadId);
       } else if (showModal === "assign") {
         await adminFetch(`/admin/leads/${formData.leadId}/assign`, {
           method: "POST",
           body: { technician_id: formData.technician_id },
         });
-        loadLeads();
+        refreshOpenLead(formData.leadId);
       } else if (showModal === "builderWarranty") {
         await adminFetch(`/admin/leads/${formData.leadId}`, {
           method: "PUT",
@@ -1936,7 +2039,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               formData.builder_warranty_expires_on || "",
           },
         });
-        loadLeads();
+        refreshOpenLead(formData.leadId);
       } else if (showModal === "logCost") {
         await adminFetch(`/admin/leads/sources/${formData.sourceId}/cost`, {
           method: "POST",
@@ -1951,7 +2054,20 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       setShowModal(null);
       setFormData({});
     } catch (e) {
-      alert("Error: " + e.message);
+      setFormError(e.message);
+    }
+    setLoading(false);
+  };
+  const saveCallback = async (lead) => {
+    setLoading(true);
+    setFormError("");
+    try {
+      const { date, time, notes } = callbackForm;
+      await adminFetch(`/admin/leads/${lead.id}/schedule-callback`, { method: "POST", body: { date, time, notes } });
+      setCallbackForm(null);
+      refreshOpenLead(lead.id);
+    } catch (e) {
+      setFormError(e.message);
     }
     setLoading(false);
   };
@@ -2958,30 +3074,26 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                             }
                                           />
                                         )}
-                                      <div className="mt-[10px]">
-                                        {" "}
+                                      {lead.phone && (
                                         <Button
-                                          variant={"primary"}
-                                          onClick={() =>
-                                            messageLead(
-                                              lead,
-                                              meta.suggestedReply,
-                                            )
-                                          }
+                                          className="mt-[10px]"
+                                          onClick={() => messageLead(lead, meta.suggestedReply)}
                                         >
                                           Review reply
-                                        </Button>{" "}
-                                      </div>{" "}
+                                        </Button>
+                                      )}
                                     </div>
                                   );
                                 })()}
                                 {callbackForm &&
                                   callbackForm.leadId === lead.id && (
-                                    <LeadDialog title="Schedule callback" onClose={() => setCallbackForm(null)}>
+                                    <LeadDialog title="Schedule callback" onClose={() => setCallbackForm(null)}
+                                      error={callbackHasPassed(callbackForm) ? "That time has passed." : formError}>
                                       <div className="flex gap-[8px] mb-[8px]">
                                         {" "}
                                         <Input
                                           type="date"
+                                          min={etDateString()}
                                           value={callbackForm.date}
                                           onChange={(e) =>
                                             setCallbackForm((prev) => ({
@@ -3019,30 +3131,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                         <Button
                                           variant="primary"
                                           className="w-full"
-                                          disabled={
-                                            !callbackForm.date ||
-                                            !callbackForm.time
-                                          }
-                                          onClick={async () => {
-                                            try {
-                                              await adminFetch(
-                                                `/admin/leads/${lead.id}/schedule-callback`,
-                                                {
-                                                  method: "POST",
-                                                  body: {
-                                                    date: callbackForm.date,
-                                                    time: callbackForm.time,
-                                                    notes: callbackForm.notes,
-                                                  },
-                                                },
-                                              );
-                                              setCallbackForm(null);
-                                              loadLeads();
-                                              expandLead(lead);
-                                            } catch (e) {
-                                              alert("Failed: " + e.message);
-                                            }
-                                          }}
+                                          disabled={leadFormBlocked("callback", callbackForm, loading)}
+                                          onClick={() => saveCallback(lead)}
                                         >
                                           Save
                                         </Button>{" "}
@@ -3057,7 +3147,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                     </LeadDialog>
                                   )}
                                 {apptForm && apptForm.leadId === lead.id && (
-                                  <LeadDialog title="Add appointment" onClose={() => setApptForm(null)}>
+                                  <LeadDialog title="Add appointment" error={formError} onClose={() => setApptForm(null)}>
                                     <div className="flex gap-[8px] mb-[8px]">
                                       <Input
                                         type="date"
@@ -3086,42 +3176,16 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                         className="flex-[1]"
                                       >
                                         <option value="">Time…</option>
-                                        {/* All 24 hours, mirroring the shared
-                                            CreateAppointmentModal's HOURLY_TIME_OPTIONS —
-                                            the endpoint accepts any HH:00. */}
-                                        {Array.from(
-                                          {
-                                            length: 24,
-                                          },
-                                          (_, h) => {
-                                            const value = `${String(h).padStart(2, "0")}:00`;
-                                            const hour12 = h % 12 || 12;
-                                            const label = `${hour12}:00 ${h >= 12 ? "PM" : "AM"}`;
-                                            return (
-                                              <option key={value} value={value}>
-                                                {label}
-                                              </option>
-                                            );
-                                          },
-                                        )}
+                                        {appointmentStartTimes(apptForm.serviceId, services).map((time) => (
+                                          <option key={time.value} value={time.value}>{time.label}</option>
+                                        ))}
                                       </Select>
                                     </div>
                                     <div className="flex gap-[8px] mb-[8px]">
                                       <Select
                                         value={apptForm.serviceId}
-                                        onChange={(e) => {
-                                          const sid = e.target.value;
-                                          const svc = services.find(
-                                            (s) => String(s.id) === sid,
-                                          );
-                                          setApptForm((prev) => ({
-                                            ...prev,
-                                            serviceId: sid,
-                                            serviceType: svc
-                                              ? svc.name
-                                              : lead.service_interest || "",
-                                          }));
-                                        }}
+                                        onChange={(e) => setApptForm((prev) =>
+                                          withAppointmentService(prev, e.target.value, services, lead))}
                                         className="flex-[2]"
                                       >
                                         <option value="">
@@ -3184,7 +3248,10 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                           !(apptForm.serviceType || "").trim()
                                         }
                                         onClick={async () => {
+                                          // As it was when this popup opened, not as the list shows it now.
+                                          const { lead } = apptForm;
                                           setApptSaving(true);
+                                          setFormError("");
                                           try {
                                             const submitAppt = (extra) =>
                                               adminFetch(
@@ -3193,7 +3260,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                                   method: "POST",
                                                   body: {
                                                     ...extra,
-                                                  // the lead as this page shows it: a request the
+                                                  // the lead as this popup showed it: a request the
                                                   // customer's booking closed since is refused
                                                   seen_status: lead.status,
                                                   seen_updated_at: lead.updated_at,
@@ -3330,23 +3397,17 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                                 return;
                                               }
                                             }
-                                            // Advisory schedule-overlap notes
-                                            // — the booking committed
-                                            // (conflicts no longer block
-                                            // staff saves); say what stacks.
-                                            if (
-                                              Array.isArray(booked?.warnings) &&
-                                              booked.warnings.length
-                                            ) {
-                                              alert(
-                                                `Appointment booked.\n\n${booked.warnings.join("\n\n")}`,
-                                              );
-                                            }
+                                            // A won lead leaves the open list, so say
+                                            // it is booked, with the schedule overlap
+                                            // notes (conflicts never block staff saves).
+                                            setNotice({ text: [
+                                              `Appointment booked for ${leadName(lead) || "this lead"}.`,
+                                              ...(booked?.warnings || []),
+                                            ].join("\n") });
                                             setApptForm(null);
-                                            loadLeads();
-                                            expandLead(lead);
+                                            refreshOpenLead(lead.id);
                                           } catch (e) {
-                                            alert("Failed: " + e.message);
+                                            setFormError(e.message);
                                           }
                                           setApptSaving(false);
                                         }}
@@ -4431,11 +4492,14 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // ═════════════════════════════════════════════════════════════════════════
   // MODALS
   // ═════════════════════════════════════════════════════════════════════════
+  const saveOff = leadFormBlocked(showModal, formData, loading);
+  // The Follow-Up panel loads and reports for itself.
+  const tabLoadError = { pipeline: pipelineLoadError, sources: loadError, analytics: loadError }[tab];
   const renderModal = () => {
     if (!showModal) return null;
     if (showModal === "newLead")
       return (
-        <LeadDialog title="New lead" onClose={() => setShowModal(null)}>
+        <LeadDialog title="New lead" error={formError} onClose={() => setShowModal(null)}>
           {" "}
           <div className="flex gap-[12px] flex-wrap">
             {" "}
@@ -4636,7 +4700,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               </div>{" "}
             </div>{" "}
           </details>
-          <Button onClick={submitForm} disabled={loading}>
+          <Button onClick={submitForm} disabled={saveOff}>
             {loading ? "Saving..." : "Create Lead"}
           </Button>{" "}
         </LeadDialog>
@@ -4645,6 +4709,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       return (
         <LeadDialog
           title="Builder termite warranty"
+          error={formError}
           onClose={() => setShowModal(null)}
         >
           {" "}
@@ -4673,7 +4738,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           <div className="text-ui-body text-ink-secondary mb-[12px]">
             Clearing both fields removes the warranty from this lead.
           </div>{" "}
-          <Button onClick={submitForm} disabled={loading}>
+          <Button onClick={submitForm} disabled={saveOff}>
             {loading ? "Saving..." : "Save"}
           </Button>{" "}
         </LeadDialog>
@@ -4682,20 +4747,15 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       return (
         <LeadDialog
           title="Convert to customer"
+          error={formError}
           onClose={() => setShowModal(null)}
         >
           {" "}
-          <LeadField
-            label="Customer ID (required)"
-            value={formData.customer_id}
-            onChange={(v) =>
-              setFormData((f) => ({
-                ...f,
-                customer_id: v,
-              }))
-            }
-            placeholder="Existing customer UUID"
-          />{" "}
+          <LeadCustomerPicker
+            lead={leads.find((lead) => lead.id === formData.leadId)}
+            selectedId={formData.customer_id}
+            onPick={pickConvertCustomer}
+          />
           <LeadField
             label="Monthly Value ($)"
             value={formData.monthly_value}
@@ -4731,7 +4791,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           />{" "}
           <Button
             onClick={submitForm}
-            disabled={loading}
+            disabled={saveOff}
             variant="primary"
           >
             {loading ? "Converting..." : "Convert"}
@@ -4740,7 +4800,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       );
     if (showModal === "lost")
       return (
-        <LeadDialog title="Mark lead lost" onClose={() => setShowModal(null)}>
+        <LeadDialog title="Mark lead lost" error={formError} onClose={() => setShowModal(null)}>
           {" "}
           <LeadField
             label="Reason"
@@ -4782,7 +4842,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           </Field>{" "}
           <Button
             onClick={submitForm}
-            disabled={loading || !formData.reason}
+            disabled={saveOff}
           >
             Mark lost
           </Button>{" "}
@@ -4790,7 +4850,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       );
     if (showModal === "assign")
       return (
-        <LeadDialog title="Assign lead" onClose={() => setShowModal(null)}>
+        <LeadDialog title="Assign lead" error={formError} onClose={() => setShowModal(null)}>
           {" "}
           <LeadField
             label="Technician"
@@ -4813,10 +4873,11 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       );
     if (showModal === "newSource")
       return (
-        <LeadDialog title="Add lead source" onClose={() => setShowModal(null)}>
+        <LeadDialog title="Add lead source" error={formError} onClose={() => setShowModal(null)}>
           {" "}
           <LeadField
             label="Name"
+            required
             value={formData.name}
             onChange={(v) =>
               setFormData((f) => ({
@@ -4827,6 +4888,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           />{" "}
           <LeadField
             label="Source Type"
+            required
             value={formData.source_type}
             onChange={(v) =>
               setFormData((f) => ({
@@ -4905,28 +4967,30 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             }
             type="number"
           />{" "}
-          <Button onClick={submitForm} disabled={loading}>
+          <Button onClick={submitForm} disabled={saveOff}>
             {loading ? "Creating..." : "Create Source"}
           </Button>{" "}
         </LeadDialog>
       );
     if (showModal === "logCost")
       return (
-        <LeadDialog title="Log source cost" onClose={() => setShowModal(null)}>
+        <LeadDialog title="Log source cost" error={formError} onClose={() => setShowModal(null)}>
           {" "}
           <LeadField
             label="Month"
             value={formData.month}
+            // One cost a month and category: any day picked files under the 1st.
             onChange={(v) =>
               setFormData((f) => ({
                 ...f,
-                month: v,
+                month: v && `${v.slice(0, 7)}-01`,
               }))
             }
             type="date"
           />{" "}
           <LeadField
             label="Cost Amount ($)"
+            required
             value={formData.cost_amount}
             onChange={(v) =>
               setFormData((f) => ({
@@ -4966,7 +5030,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           />{" "}
           <Button
             onClick={submitForm}
-            disabled={loading}
+            disabled={saveOff}
             variant="primary"
           >
             {loading ? "Logging..." : "Log Cost"}
@@ -5011,11 +5075,10 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         onChange={setTab}
         phone={phone}
       />
-      {(tab === "pipeline" ? pipelineLoadError : loadError) && (
+      {tabLoadError && (
         <ActionFeedback error className="mb-4">
           Pipeline data failed to load:{" "}
-          {(tab === "pipeline" ? pipelineLoadError : loadError).message ||
-            String(tab === "pipeline" ? pipelineLoadError : loadError)}
+          {tabLoadError.message || String(tabLoadError)}
           <Button
             type="button"
             onClick={retryCurrentTab}
@@ -5025,6 +5088,11 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             Retry
           </Button>{" "}
         </ActionFeedback>
+      )}
+      {notice && (
+        <div ref={noticeRef} className="mb-4 scroll-mt-20 whitespace-pre-line">
+          <ActionFeedback error={notice.error}>{notice.text}</ActionFeedback>
+        </div>
       )}
       {tab === "pipeline" && renderPipeline()}
       {tab === "followup" && (
