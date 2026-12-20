@@ -182,7 +182,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     typeof window !== "undefined" &&
     typeof window.MediaRecorder === "function" &&
     !!navigator.mediaDevices?.getUserMedia;
-  const { serverMode, liveWords, dropServerMode } = useServerDictationMode({ clipMode, recorderSupported });
+  const { serverMode, liveWords, tidyAvailable, dropServerMode } = useServerDictationMode({ clipMode, recorderSupported });
 
   // What this mic's words are for: the customer and visit ids of its field. A
   // recording snapshots it at the tap (`toggleUpload`), and a transcript that
@@ -368,7 +368,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
         const answer = await transcribeClipWithResend(blob, durationSeconds, clip, token, canResend, unmountSignalRef.current);
         if (!answer || !stillWanted()) return;
         const meta = buildTranscriptMeta(answer);
-        if ((answer.text || answer.commands?.sendNow) && onTranscriptRef.current) {
+        if (answer.text && onTranscriptRef.current) {
           onTranscriptRef.current(answer.text, ...(meta ? [meta] : []));
         }
       } catch (e) {
@@ -803,5 +803,5 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     }
   }, [cancelOpening, clearLive, dropRecorder]);
 
-  return { listening, recording: Boolean((activeStream || nativeRecording) && listening), supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds };
+  return { listening, recording: Boolean((activeStream || nativeRecording) && listening), supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds, tidyAvailable };
 }

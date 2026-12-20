@@ -1853,7 +1853,7 @@ export function SmsTab({
   const smsDict = useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody, disabled: sending });
   const { listening, supported: dictationSupported, toggle: toggleDictation, cancel: cancelDictation, starting: dictationStarting } = smsDict.dictation;
   // The mic is open, opening or its clip is being transcribed: words are on the way, so Send waits.
-  const hearing = listening || dictationStarting || smsDict.dictation.uploading;
+  const hearing = smsDict.hearing;
   // Leaving the tab ends the mic: a recording stops (its words still land), and
   // a mic still waiting for the permission prompt never starts in the hidden tab.
   useEffect(() => {
@@ -4396,7 +4396,6 @@ export function SmsTab({
           />
           </Field>
           <GreetingNameNote check={nameCheck} disabled={rewritingSms || sending} />
-          <SmsDictationAssist dict={smsDict} msgBody={msgBody} nameCheck={nameCheck} sendTiming={sendTiming} busyFlags={[sending, uploading, rewritingSms, aiDrafting, hearing, insertingResched, insertingReservice, insertingMoving, insertingCustomerLink]} onConfirmVoiceSend={handleSend} />
           <div className="mt-2 flex items-center gap-2">
             <Button
               variant="secondary"
@@ -4422,7 +4421,7 @@ export function SmsTab({
               <SmsMicButton
                 dictation={smsDict.dictation}
                 listening={listening}
-                disabled={rewritingSms}
+                disabled={rewritingSms || smsDict.busy}
                 onClick={toggleDictation}
               />
             )}
@@ -4518,6 +4517,7 @@ export function SmsTab({
             </div>
             )}{" "}
           </div>
+          <SmsDictationAssist dict={smsDict} busyFlags={[sending, uploading, rewritingSms, aiDrafting, hearing, insertingResched, insertingReservice, insertingMoving, insertingCustomerLink]} />
         </div>
         {/* Attachment tray */}
         {attachments.length > 0 && (
