@@ -2513,6 +2513,30 @@ describe('admin silent reschedule re-anchor (owner 2026-12-20)', () => {
     expect(eff).toBe(priorEmailPromise);
   });
 
+  test('grouped stop with separately confirmed windows preserves an unmoved sibling promised earlier than the moved sibling', () => {
+    // Service A promised Tue 9 AM and admin-moved to Fri noon; Service B promised Fri 11 AM (unmoved).
+    const svcA = { id: 'sib-a', status: 'confirmed', scheduled_date: '2026-11-20', window_start: '12:00:00' };
+    const svcB = { id: 'sib-b', status: 'confirmed', scheduled_date: '2026-11-20', window_start: '11:00:00' };
+    const promA = { visit_id: 'sib-a', start_at: '2026-11-17T14:00:00.000Z', communicated_at: '2026-11-16T15:00:00.000Z', source: 'message', source_id: 'm-a' };
+    const promB = { visit_id: 'sib-b', start_at: '2026-11-20T16:00:00.000Z', communicated_at: '2026-11-19T15:00:00.000Z', source: 'message', source_id: 'm-b' };
+    const adminMoves = new Map([['sib-a', {
+      id: 'log-a', created_at: '2026-11-17T12:00:00.000Z', new_date: '2026-11-20', new_window: '12:00-13:00',
+    }]]);
+    const fri131pm = new Date('2026-11-20T18:31:00.000Z');
+    const eff = effectiveTrackingPromise({
+      members: [svcA, svcB],
+      promise: promA,
+      candidates: [promA, promB],
+      adminReschedules: adminMoves,
+      now: fri131pm,
+    });
+    expect(eff).toBe(promB);
+    const live = evaluateNoShow({ visit: svcB, promise: eff, now: fri131pm });
+    expect(live).not.toBeNull();
+    expect(live.stage).toBe(2);
+    expect(live.promised_window.start_at).toBe('2026-11-20T16:00:00.000Z');
+  });
+
   test('loadAdminReschedules scopes strictly to admin initiators (excludes auto_dispatch, day_replan, tech) and IS DISTINCT FROM', async () => {
     expect(ADMIN_RESCHEDULE_INITIATORS).toEqual(['admin', 'admin_ib', 'admin_bulk']);
     const calls = {};

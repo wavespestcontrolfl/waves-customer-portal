@@ -132,22 +132,40 @@ function findSupersedingAdminMove(liveMembers, adminReschedules, promiseAt, prom
   }
   return latestMove ? { move: latestMove, anchorStart: anchorStarts.length ? Math.min(...anchorStarts) : null } : null;
 }
+function reanchorSinglePromise(member, cand, adminReschedules, nowMs) {
+  const move = latestAdminMoveAfter(member, adminReschedules, instant(cand?.communicated_at), nowMs);
+  if (!move) return cand;
+  const anchor = adminMoveAnchorMs(move, member);
+  const promisedStart = instant(cand?.start_at);
+  if (anchor === undefined || (anchor !== null && anchor === promisedStart)) return cand;
+  return {
+    ...cand,
+    start_at: anchor != null ? new Date(anchor).toISOString() : null,
+    communicated_at: move.created_at,
+    source: 'admin_reschedule',
+    source_id: move.id || cand.source_id,
+  };
+}
+function pickEarliestEffective(candidates, liveMembers, adminReschedules, nowMs) {
+  const byId = new Map(liveMembers.map((m) => [String(m.id), m]));
+  const resolved = candidates.map((cand) => {
+    const member = byId.get(String(cand?.visit_id || ''));
+    return member ? reanchorSinglePromise(member, cand, adminReschedules, nowMs) : cand;
+  });
+  const withStart = resolved.filter((c) => Number.isFinite(instant(c?.start_at)));
+  if (withStart.length) return withStart.reduce((a, b) => (instant(a.start_at) <= instant(b.start_at) ? a : b));
+  return resolved.reduce((a, b) => (instant(a?.communicated_at) >= instant(b?.communicated_at) ? a : b));
+}
 // Re-anchor arrival tracking to the admin move's recorded slot after an
 // explicit human admin reschedule (owner 2026-12-20). Keeps told-visits /
 // auto-dispatch promise reads untouched, blocks tech self-moves from hijacking
-// an earlier admin move, preserves unmoved grouped siblings, and restores the
-// original promise if moved back to that slot.
-function effectiveTrackingPromise(opts) {
-  const { members, visit, promise, adminReschedules, now } = opts || {};
-  if (!promise || !(adminReschedules instanceof Map) || !adminReschedules.size) return promise;
-  const sourceMembers = Array.isArray(members) && members.length ? members : (visit ? [visit] : []);
-  const liveMembers = sourceMembers.filter((m) => ACTIVE_TRACKING_STATUSES.has(m?.status));
-  if (!liveMembers.length) return promise;
-  const promisedStart = instant(promise.start_at);
-  const nowMs = instant(now || new Date());
-  const match = findSupersedingAdminMove(liveMembers, adminReschedules, instant(promise.communicated_at), promisedStart, nowMs);
-  if (!match) return promise;
-  if (match.anchorStart !== null && match.anchorStart === promisedStart) return promise;
+// an earlier admin move, preserves unmoved grouped siblings (including
+// separately confirmed windows), and restores the original promise if moved back.
+function isMultiCandidateStop(candidates, promise) {
+  return Array.isArray(candidates) && candidates.length > 1 && !promise.grouped && promise.start_at != null;
+}
+function reanchorPromiseFromMatch(promise, match, promisedStart) {
+  if (!match || (match.anchorStart !== null && match.anchorStart === promisedStart)) return promise;
   return {
     ...promise,
     start_at: match.anchorStart != null ? new Date(match.anchorStart).toISOString() : null,
@@ -155,6 +173,20 @@ function effectiveTrackingPromise(opts) {
     source: 'admin_reschedule',
     source_id: match.move.id || promise.source_id,
   };
+}
+function effectiveTrackingPromise(opts) {
+  const { members, visit, promise, candidates, adminReschedules, now } = opts || {};
+  if (!promise || !(adminReschedules instanceof Map) || !adminReschedules.size) return promise;
+  const sourceMembers = Array.isArray(members) && members.length ? members : (visit ? [visit] : []);
+  const liveMembers = sourceMembers.filter((m) => ACTIVE_TRACKING_STATUSES.has(m?.status));
+  if (!liveMembers.length) return promise;
+  const nowMs = instant(now || new Date());
+  if (isMultiCandidateStop(candidates, promise)) {
+    return pickEarliestEffective(candidates, liveMembers, adminReschedules, nowMs);
+  }
+  const promisedStart = instant(promise.start_at);
+  const match = findSupersedingAdminMove(liveMembers, adminReschedules, instant(promise.communicated_at), promisedStart, nowMs);
+  return reanchorPromiseFromMatch(promise, match, promisedStart);
 }
 async function loadAssignableTechIds(conn, techIds) {
   const ids = [...new Set((techIds || []).filter(Boolean).map(String))];

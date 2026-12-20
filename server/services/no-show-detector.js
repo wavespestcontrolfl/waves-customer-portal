@@ -1485,7 +1485,9 @@ async function listNoShows(conn, { now = new Date(), limit = 100 } = {}) {
     // representative is available even when it was not itself recalled.
     const r = members.some((m) => candidateIds.has(String(m.id))) ? representativeOf(members) : null;
     if (!r) return null;
-    const promise = effectiveTrackingPromise({ members, promise: stopPromise(members, promises, now), adminReschedules, now });
+    let stopCandidates = null;
+    const basePromise = stopPromise(members, promises, now, { onCandidates: (own) => { stopCandidates = own; } });
+    const promise = effectiveTrackingPromise({ members, promise: basePromise, candidates: stopCandidates, adminReschedules, now });
     const hasAssignableTech = !!(r.technician_id && assignableTechIds.has(String(r.technician_id)));
     const stopEvents = members.flatMap((m) => promises.get(String(m.id)) || []);
     const stopArrivals = members.flatMap((m) => arrivalHistory.get(String(m.id)) || []);
@@ -1678,7 +1680,9 @@ async function evaluateStopMembers(trx, { serviceId, visit, members, now, ignore
   const [known, arrivals, moves, recipientTech] = trx.isTransaction
     ? [await reads[0](), await reads[1](), await reads[2](), await reads[3]()]
     : await Promise.all(reads.map((read) => read()));
-  const promise = effectiveTrackingPromise({ members, promise: stopPromise(members, known, now), adminReschedules: moves, now });
+  let stopCandidates = null;
+  const basePromise = stopPromise(members, known, now, { onCandidates: (own) => { stopCandidates = own; } });
+  const promise = effectiveTrackingPromise({ members, promise: basePromise, candidates: stopCandidates, adminReschedules: moves, now });
   const live = evaluateNoShow({
     visit: stopState(members, { now, since: promise?.start_at }), promise, now, ignoreHorizon,
     stage1Minutes: stage1MinutesFor(isAssignable(recipientTech)),
