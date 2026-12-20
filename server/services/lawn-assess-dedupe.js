@@ -37,7 +37,7 @@ function parseClampedTurfHeight(value) {
 }
 
 function matchesPendingRun(row, {
-  fingerprint, notesPresent, notesHash, turfHeightIn, promptVersion, requireReferee, photoCount,
+  fingerprint, notesPresent, notesHash, turfHeightIn, promptVersion, photoCount,
 }) {
   if (photoCount != null && !persistedPhotoIdsComplete(row.photo_ids, photoCount)) return false;
   const rec = parseJsonObj(row.reconciliation);
@@ -45,7 +45,6 @@ function matchesPendingRun(row, {
   if (Boolean(row.technician_notes_present) !== notesPresent) return false;
   if (notesPresent && rec?.notes_hash !== notesHash) return false;
   if (promptVersion && row.prompt_version !== promptVersion) return false;
-  if (requireReferee && rec?.referee_applied !== true) return false;
   const vc = parseJsonObj(row.vision_context);
   return parseClampedTurfHeight(vc?.turfHeightIn) === parseClampedTurfHeight(turfHeightIn);
 }
@@ -63,7 +62,7 @@ function extractRecentAssessParams(req, { parseAssessModes, visitAssessmentLive,
   if (req.method !== 'POST') return null;
   const body = req.body || {};
   const { preSprayMode, techScoringMode } = parseAssessModes(body);
-  if (!visitAssessmentLive() || techScoringMode) return null;
+  if (!visitAssessmentLive() || techScoringMode || (!preSprayMode && refereeLive())) return null;
   if (!body.customerId || !body.serviceId || !Array.isArray(body.photos) || !body.photos.length) return null;
   return {
     customerId: body.customerId,
@@ -71,8 +70,6 @@ function extractRecentAssessParams(req, { parseAssessModes, visitAssessmentLive,
     photos: body.photos,
     technicianNotes: body.technicianNotes,
     turfHeightIn: body.turfHeightIn,
-    preSprayMode,
-    refereeLive: Boolean(refereeLive()),
   };
 }
 
@@ -82,7 +79,7 @@ async function findRecentMatchingPendingAssess(deps, req, params) {
     technicianServicesCustomer, technicianCurrentVisitFilter,
   } = deps;
   const {
-    customerId, serviceId, photos, technicianNotes, turfHeightIn, preSprayMode, refereeLive,
+    customerId, serviceId, photos, technicianNotes, turfHeightIn,
   } = params;
   if (!(await technicianServicesCustomer(req, customerId))) return null;
   const svc = await technicianCurrentVisitFilter(
@@ -109,7 +106,6 @@ async function findRecentMatchingPendingAssess(deps, req, params) {
     notesHash,
     turfHeightIn,
     promptVersion,
-    requireReferee: !preSprayMode && refereeLive,
     photoCount: photos.length,
   })) return null;
   const assessment = await db('lawn_assessments').where({ id: latest.id }).first();

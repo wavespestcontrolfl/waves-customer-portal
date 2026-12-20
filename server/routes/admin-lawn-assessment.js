@@ -144,7 +144,13 @@ async function analyzeOrBuildTechVisit({ db, scale2Live, customerId, serviceId, 
   const visitAnalysis = await visitAssessment.analyzeVisit({
     photos, priorPhotos, visionContext, shotList: shotListEnabled, scale2, timeoutMs, skipReferee,
   });
-  return { visitAnalysis, ...visitResult.photoRowInputs(visitAnalysis) };
+  const checked = visitInput.validateVisitPhotos(photos, { shotList: shotListEnabled });
+  const enrichedAnalysis = {
+    ...visitAnalysis,
+    photoFingerprint: visitAssessment.visitPhotoFingerprint(photos, checked.zones || []),
+    notesHash: visitAssessment.notesFingerprint(visionContext?.technicianNotes),
+  };
+  return { visitAnalysis: enrichedAnalysis, ...visitResult.photoRowInputs(visitAnalysis) };
 }
 
 async function attachRunPhotosAndLighting({ visitRun, photoRowsByIndex, db, techScoringMode, photos, zones }) {

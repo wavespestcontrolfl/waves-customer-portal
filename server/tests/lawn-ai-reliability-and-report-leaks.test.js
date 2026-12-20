@@ -285,7 +285,7 @@ describe('Lawn AI reliability & customer report leak guards', () => {
       expect(parseClampedTurfHeight('abc')).toBeNull();
     });
 
-    test('requires matching photo fingerprint, notes hash, clamped turf height, prompt version, referee, and persisted photo_ids', () => {
+    test('requires matching photo fingerprint, notes hash, clamped turf height, prompt version, and persisted photo_ids', () => {
       const noteHash = notesFingerprint('chinch bugs near driveway');
       const baseRow = {
         prompt_version: 'lawn-visit-v1-shot-list-lighting-scale2',
@@ -295,7 +295,6 @@ describe('Lawn AI reliability & customer report leak guards', () => {
         reconciliation: JSON.stringify({
           photo_fingerprint: 'fp-1',
           notes_hash: noteHash,
-          referee_applied: true,
         }),
       };
       const baseQuery = {
@@ -304,7 +303,6 @@ describe('Lawn AI reliability & customer report leak guards', () => {
         notesHash: noteHash,
         turfHeightIn: '4',
         promptVersion: 'lawn-visit-v1-shot-list-lighting-scale2',
-        requireReferee: true,
         photoCount: 2,
       };
 
@@ -317,8 +315,6 @@ describe('Lawn AI reliability & customer report leak guards', () => {
       expect(matchesPendingRun(baseRow, { ...baseQuery, notesPresent: false, notesHash: null })).toBe(false);
       expect(matchesPendingRun(baseRow, { ...baseQuery, turfHeightIn: '3.5' })).toBe(false);
       expect(matchesPendingRun(baseRow, { ...baseQuery, promptVersion: 'other-version' })).toBe(false);
-      expect(matchesPendingRun({ ...baseRow, reconciliation: JSON.stringify({ photo_fingerprint: 'fp-1', notes_hash: noteHash }) }, baseQuery)).toBe(false);
-      expect(matchesPendingRun({ ...baseRow, reconciliation: JSON.stringify({ photo_fingerprint: 'fp-1', notes_hash: noteHash }) }, { ...baseQuery, requireReferee: false })).toBe(true);
     });
   });
 });

@@ -35,7 +35,6 @@ function initialReconciliation(assessment, analysis) {
     ...(analysis.scoreSource ? { score_source: analysis.scoreSource } : {}),
     ...(analysis.photoFingerprint ? { photo_fingerprint: analysis.photoFingerprint } : {}),
     ...(analysis.notesHash ? { notes_hash: analysis.notesHash } : {}),
-    ...(analysis.refereeApplied ? { referee_applied: true } : {}),
   };
 }
 
