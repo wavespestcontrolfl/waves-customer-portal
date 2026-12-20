@@ -122,6 +122,49 @@ describe("silent refresh on 401 TOKEN_EXPIRED", () => {
   });
 });
 
+describe("resend after a rate limit", () => {
+  const signIn = (technicianId, exp = 4102444800) => (
+    ["h", btoa(JSON.stringify({ type: "access", technicianId, role: "admin", tokenVersion: 1, exp })), "s"].join(".")
+  );
+  const sendThenSignIn = async (nextToken, options) => {
+    vi.useFakeTimers();
+    try {
+      localStorage.setItem("waves_admin_token", signIn("tech-1"));
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce({ ok: false, status: 429, headers: new Headers({ "Retry-After": "1" }) })
+        .mockResolvedValue({ ok: true, status: 200, json: async () => ({ ok: true }) });
+      vi.stubGlobal("fetch", fetchMock);
+      const answer = adminFetch("/admin/example", options).catch((error) => error);
+      await vi.advanceTimersByTimeAsync(100);
+      localStorage.setItem("waves_admin_token", nextToken);
+      await vi.advanceTimersByTimeAsync(2000);
+      return { answer: await answer, sent: fetchMock.mock.calls.map(([, init]) => init.headers.Authorization) };
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+  const write = { method: "POST", body: "{}" };
+
+  it.each([
+    ["another staff member signs in", signIn("tech-2")],
+    ["the staff member signs out", ""],
+  ])("does not resend a write when %s during the wait", async (_, nextToken) => {
+    const { answer, sent } = await sendThenSignIn(nextToken, write);
+    expect(sent).toEqual([`Bearer ${signIn("tech-1")}`]);
+    expect(answer).toMatchObject({ status: 429, code: "RATE_LIMITED" });
+  });
+
+  it.each([
+    ["a write from an unchanged sign-in", signIn("tech-1"), write],
+    ["a write whose session was renewed for the same staff member", signIn("tech-1", 4102448400), write],
+    ["a read, whoever is signed in now", signIn("tech-2"), undefined],
+  ])("still resends %s once", async (_, nextToken, options) => {
+    const { answer, sent } = await sendThenSignIn(nextToken, options);
+    expect(sent).toEqual([`Bearer ${signIn("tech-1")}`, `Bearer ${nextToken}`]);
+    expect(answer).toEqual({ ok: true });
+  });
+});
+
 describe("concurrent in-flight GET dedup", () => {
   it("coalesces concurrent opt-in identical GETs into one fetch and returns independent clones", async () => {
     localStorage.setItem("waves_admin_token", "tok-1");
