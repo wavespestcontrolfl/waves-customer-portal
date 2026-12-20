@@ -223,21 +223,20 @@ function applyUpperBound(query, until) {
   return until ? query.where('date', '<=', until) : query;
 }
 
-function performanceTotals(rows) {
-  const totals = {
-    clicks: rows.reduce((s, r) => s + (r.clicks || 0), 0),
-    impressions: rows.reduce((s, r) => s + (r.impressions || 0), 0),
-    brandedClicks: rows.reduce((s, r) => s + (r.branded_clicks || 0), 0),
-    nonbrandClicks: rows.reduce((s, r) => s + (r.nonbrand_clicks || 0), 0),
-    brandedImpressions: rows.reduce((s, r) => s + (r.branded_impressions || 0), 0),
-    nonbrandImpressions: rows.reduce((s, r) => s + (r.nonbrand_impressions || 0), 0),
-  };
-  totals.ctr = totals.impressions > 0 ? totals.clicks / totals.impressions : 0;
-  return totals;
-}
-
-function syncedDays(rows) {
-  return new Set(rows.map((row) => dateOnlyString(row.date)).filter(Boolean)).size;
+// A day counts only if every property contributing to either window synced.
+function domainCoverage(current, previous) {
+  const domains = new Set([...current, ...previous].map((row) => normalizeDomain(row.domain)));
+  function completeDays(rows) {
+    const byDate = new Map();
+    for (const row of rows) {
+      const day = dateOnlyString(row.date);
+      if (!day) continue;
+      if (!byDate.has(day)) byDate.set(day, new Set());
+      byDate.get(day).add(normalizeDomain(row.domain));
+    }
+    return [...byDate.values()].filter((sites) => sites.size === domains.size).length;
+  }
+  return { syncedDays: completeDays(current), previousSyncedDays: completeDays(previous) };
 }
 
 async function resolveSummaryWindow(periodDays, domain, options) {
@@ -764,7 +763,8 @@ class SearchConsoleService {
    * @param {string|null} domain — filter to a specific domain (e.g., 'bradentonflpestcontrol.com'), or null for all/default
    */
   async getPerformanceSummary(periodDays = 28, domain = null, options = {}) {
-    const { since, until, prevSince, prevUntil, completeWindow } = await resolveSummaryWindow(periodDays, domain, options);
+    const window = await resolveSummaryWindow(periodDays, domain, options);
+    const { since, until, prevSince } = window;
 
     // Current period sitewide
     const current = await applyUpperBound(applyDomainFilter(db('gsc_performance_daily')
@@ -776,8 +776,20 @@ class SearchConsoleService {
       .where('date', '<', since)
       .where('device', 'all'), domain);
 
-    const cur = performanceTotals(current);
-    const prev = performanceTotals(previous);
+    const sum = (rows) => ({
+      clicks: rows.reduce((s, r) => s + (r.clicks || 0), 0),
+      impressions: rows.reduce((s, r) => s + (r.impressions || 0), 0),
+      brandedClicks: rows.reduce((s, r) => s + (r.branded_clicks || 0), 0),
+      nonbrandClicks: rows.reduce((s, r) => s + (r.nonbrand_clicks || 0), 0),
+      brandedImpressions: rows.reduce((s, r) => s + (r.branded_impressions || 0), 0),
+      nonbrandImpressions: rows.reduce((s, r) => s + (r.nonbrand_impressions || 0), 0),
+    });
+
+    const cur = sum(current);
+    const prev = sum(previous);
+
+    cur.ctr = cur.impressions > 0 ? cur.clicks / cur.impressions : 0;
+    prev.ctr = prev.impressions > 0 ? prev.clicks / prev.impressions : 0;
 
     // Top queries
     const topQueries = await applyUpperBound(applyDomainFilter(db('gsc_queries')
@@ -897,12 +909,7 @@ class SearchConsoleService {
       declining,
       cwv,
       indexIssues,
-      period: completeWindow
-        ? {
-          days: periodDays, since, until, prevSince, prevUntil,
-          completeWindow: true, syncedDays: syncedDays(current), previousSyncedDays: syncedDays(previous),
-        }
-        : { days: periodDays, since },
+      period: window.completeWindow ? { ...window, ...domainCoverage(current, previous) } : { days: periodDays, since },
     };
   }
 
@@ -943,4 +950,5 @@ module.exports._internals = {
   classifyGscPageSegment,
   summarizeGscSegments,
   resolveCompleteGscWindow,
+  domainCoverage,
 };

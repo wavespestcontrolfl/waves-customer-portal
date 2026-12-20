@@ -96,6 +96,34 @@ describe('SEO complete 28d window, dedupe, and Activity link', () => {
     expect(deduped[0].page_or_query).toBe('/termite-sarasota-fl/');
   });
 
+  test('a synced domain cannot cover another missing a day or a whole comparison window', () => {
+    const { domainCoverage } = SearchConsole._internals;
+    const main = { date: '2026-12-17', domain: 'wavespestcontrol.com' };
+    const spoke = { ...main, domain: 'parrishpestcontrol.com' };
+    const previous = [main, spoke].map(row => ({ ...row, date: '2026-12-16' }));
+    expect(domainCoverage([spoke, spoke], previous)).toEqual({ syncedDays: 0, previousSyncedDays: 1 });
+    expect(domainCoverage([main, spoke], [previous[0]])).toEqual({ syncedDays: 1, previousSyncedDays: 0 });
+    expect(domainCoverage([main, spoke], previous)).toEqual({ syncedDays: 1, previousSyncedDays: 1 });
+  });
+
+  test('similar actions on two different network homepages are independent', () => {
+    const recommendation = { category: 'local', page_or_query: 'https://bradentonflpestcontrol.com/', action: 'Add local FAQ' };
+    const other = { ...recommendation, page_or_query: 'https://www.parrishpestcontrol.com/' };
+    expect(SEOAdvisor.dedupeSeoRecommendations([other], [recommendation])).toEqual([other]);
+    expect(SEOAdvisor.dedupeSeoRecommendations([other, recommendation])).toEqual([other, recommendation]);
+  });
+
+  test('repeat self-booking counts as booked but only a new customer or real lead adds a lead', async () => {
+    const row = { lead_source: 'organic', funnel_stage: 'booked', self_booked_appointment_id: 'a',
+      lead_id: null, lead_date: '2026-12-17', customer_since: '2026-12-17T02:00:00Z' };
+    const chain = { select: jest.fn().mockResolvedValue([
+      row, { ...row, lead_id: 'linked' }, { ...row, customer_since: '2026-12-17T10:00:00Z' },
+    ]) };
+    for (const key of ['leftJoin', 'where', 'whereNull', 'whereIn', 'whereRaw']) chain[key] = jest.fn().mockReturnThis();
+    const outcomes = await SEOAdvisor.loadOrganicOutcomes('2026-11-20', '2026-12-17', () => chain);
+    expect(outcomes.organic).toMatchObject({ leads: 2, booked: 3 });
+  });
+
   test('sendSummary links to SEO Advisor instead of /admin/ads', async () => {
     mockRecordOwnerAlert.mockClear();
     await SEOAdvisor.sendSummary({

@@ -18,6 +18,7 @@ const logger = require('../logger');
 const SearchConsole = require('./search-console-v2');
 const MODELS = require('../../config/models');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
+const { dateOnlyString } = require('../../utils/date-only');
 const { publicPortalUrl } = require('../../utils/portal-url');
 const { dispatchWithFallback } = require('../llm/call');
 
@@ -51,10 +52,11 @@ const ORGANIC_LEAD_SOURCES = ['waves_website', 'domain_website', 'google_busines
 const canonicalPriority = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
 
 function normalizeRecKey(rec) {
-  const target = String(rec?.page_or_query || '').toLowerCase().replace(/^https?:\/\/[^/]+/, '').replace(/[^a-z0-9/]+/g, ' ').trim();
+  const target = String(rec?.page_or_query || '').trim().toLowerCase()
+    .replace(/^(?:https?:)?\/\/(?:www\.)?/, '').replace(/^\//, 'wavespestcontrol.com/').replace(/\/$/, '');
   const action = String(rec?.action || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 80);
   const category = String(rec?.category || '').toLowerCase().trim();
-  return { targetKey: target ? `${category}|${target}` : null, actionKey: action || null };
+  return { targetKey: target ? `${category}|${target}` : null, actionKey: target ? null : action || null };
 }
 
 function dedupeSeoRecommendations(recommendations, priorRecs = []) {
@@ -78,6 +80,7 @@ async function loadOrganicOutcomes(since, until, conn = db) {
   try {
     const q = conn('ad_service_attribution as asa')
       .leftJoin('leads as l', 'l.id', 'asa.lead_id')
+      .leftJoin('customers as c', 'c.id', 'asa.customer_id')
       .where('asa.lead_date', '>=', since)
       .whereNull('asa.campaign_id')
       .whereIn('asa.lead_source', ORGANIC_LEAD_SOURCES)
@@ -87,11 +90,14 @@ async function loadOrganicOutcomes(since, until, conn = db) {
       .whereNull('asa.fbclid').whereNull('asa.fbc');
     if (until) q.where('asa.lead_date', '<=', until);
     // These are channel records, not conversions attributed to a search or page.
-    const rows = await q.select('asa.lead_source', 'asa.funnel_stage', 'asa.estimate_amount');
+    const rows = await q.select('asa.lead_source', 'asa.funnel_stage', 'asa.estimate_amount',
+      'asa.self_booked_appointment_id', 'asa.lead_id', 'asa.lead_date', 'c.created_at as customer_since');
     const bySource = {};
     for (const row of rows) {
       const bucket = bySource[row.lead_source] ||= { leads: 0, estimatesWithAmount: 0, booked: 0 };
-      bucket.leads++;
+      const repeat = row.self_booked_appointment_id && !row.lead_id && row.customer_since
+        && etDateString(new Date(row.customer_since)) < dateOnlyString(row.lead_date);
+      if (!repeat) bucket.leads++;
       if (Number(row.estimate_amount) > 0) bucket.estimatesWithAmount++;
       if (['booked', 'completed'].includes(row.funnel_stage)) bucket.booked++;
     }
