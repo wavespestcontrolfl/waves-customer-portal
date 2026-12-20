@@ -264,8 +264,7 @@ describe('TechHomePage — tracking card actions & deep link', () => {
 
     cleanup();
     mount('/admin/today?alertVisit=missing-id', 'admin');
-    const missing = await screen.findByTestId('arrival-alert-missing-sheet');
-    expect(missing).toHaveTextContent(/no longer on today/i);
+    await waitFor(() => expect(screen.getByTestId('arrival-alert-missing-sheet')).toHaveTextContent(/no longer on today/i));
     expect(screen.getByRole('button', { name: 'Back to Today' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open Dispatch' })).toBeInTheDocument();
   });
