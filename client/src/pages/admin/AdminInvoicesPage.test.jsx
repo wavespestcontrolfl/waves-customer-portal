@@ -533,16 +533,26 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
       batchSendToast({ sent_count: 1, total: 2, failed_count: 0, skipped_count: 1 }, "invoice"),
     ).toBe("Sent 1 of 2 invoices (1 skipped — already sent or on its way)");
     const skipped = [{ reason: "receipt_already_sent" }, { reason: "receipt_may_have_arrived" }];
+    const failed = [{ reason: "receipt_may_have_arrived" }, { error: "email: bounced" }];
     expect(
-      batchSendToast({ sent_count: 1, total: 3, skipped_count: 2, skipped }, "receipt"),
-    ).toBe("Sent 1 of 3 receipts (1 skipped — already sent, sending now or not paid) (1 not sent again — the last one may have arrived)");
+      batchSendToast({ sent_count: 1, total: 5, skipped_count: 2, skipped, failed_count: 2, failed }, "receipt"),
+    ).toBe("Sent 1 of 5 receipts (1 skipped — already sent, sending now or not paid) (1 failed) (2 may have arrived — check before you send again)");
   });
 
   it("a receipt another send delivered, or will deliver, never reads as failed", () => {
     expect(paymentRecordedToast({ alreadySent: true }, { email: true, sms: true })).toEqual(["Payment recorded · receipt already sent", "ok"]);
     expect(noticeApplyReceiptNote({ alreadySent: true })).toBe(" — receipt already sent");
+    // An earlier send ended without an answer from its provider.
+    const unsure = { alreadySent: true, mayHaveArrived: true };
+    expect(paymentRecordedToast(unsure, { email: true, sms: true })).toEqual([expect.stringContaining("may have arrived already"), "error"]);
+    expect(noticeApplyReceiptNote(unsure)).toContain("may have arrived already");
     expect(noticeApplyReceiptNote({ queued: true })).toBe(" — receipt on its way");
     expect(noticeApplyReceiptNote({ email: { ok: false }, sms: null })).toBe(" — receipt not delivered");
+    // The provider did not answer: the receipt may be with the customer, so it never reads as not delivered.
+    const noAnswer = { ok: false, deliveryOutcome: "uncertain" };
+    expect(noticeApplyReceiptNote({ email: noAnswer, sms: null })).toContain("may have arrived already");
+    expect(noticeApplyReceiptNote({ email: { ok: false }, sms: noAnswer })).toContain("may have arrived already");
+    expect(noticeApplyReceiptNote({ email: { ok: true }, sms: noAnswer })).toBe(" — receipt sent (email)");
   });
 
   it("invoiceSentToast names a leg that did not go out, and only a leg that was meant to", () => {

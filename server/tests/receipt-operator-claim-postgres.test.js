@@ -188,7 +188,7 @@ postgres('operator receipt claim on PostgreSQL', () => {
   test('a completed or failed job holds no claim and is not touched', async () => {
     for (const status of ['completed', 'failed']) {
       const invoiceId = await seedJob({ status });
-      expect(await claimReceiptJobForOperatorSend(invoiceId)).toEqual({ id: null, mayHaveArrived: false });
+      expect(await claimReceiptJobForOperatorSend(invoiceId)).toMatchObject({ id: null, mayHaveArrived: false });
       await releaseOperatorReceiptClaim({ id: null });
       expect(await job(invoiceId)).toMatchObject({ status, locked_by: null });
     }
@@ -298,7 +298,7 @@ postgres('operator receipt claim on PostgreSQL', () => {
     expect(await job(invoiceId)).toMatchObject({ status: 'completed' });
     expect(await claimReceiptJobForOperatorSend(invoiceId, { sawUnsent: true })).toEqual({ alreadySent: true });
     // An operator who saw it already receipted is resending on purpose.
-    expect(await claimReceiptJobForOperatorSend(invoiceId, { sawUnsent: false })).toEqual({ id: null, mayHaveArrived: false });
+    expect(await claimReceiptJobForOperatorSend(invoiceId, { sawUnsent: false })).toMatchObject({ id: null, mayHaveArrived: false });
   });
 
   test('the drain completes the job while the claim waits on its lock: the claim re-reads the stamp after locking and refuses', async () => {
@@ -545,7 +545,7 @@ postgres('operator receipt claim on PostgreSQL', () => {
       await releaseOperatorReceiptClaim(claim, { emailDelivered: false, emailResult: { ok: false, error: 'timeout' }, holdForReconciliation: true });
       expect(await job(invoiceId)).toMatchObject({ status: 'failed', locked_by: null, locked_at: null, email_result: { ok: false, error: 'timeout' }, last_error: expect.stringMatching(/held for reconciliation/) });
       expect((await claimDueReceiptDeliveryJobs({ limit: 50 })).map((j) => j.invoice_id)).not.toContain(invoiceId);
-      expect(await claimReceiptJobForOperatorSend(invoiceId)).toEqual({ id: null, mayHaveArrived: true });
+      expect(await claimReceiptJobForOperatorSend(invoiceId)).toMatchObject({ id: null, mayHaveArrived: true });
     });
 
     test('a job another path enqueued during the claim is held too', async () => {
@@ -572,7 +572,14 @@ postgres('operator receipt claim on PostgreSQL', () => {
       expect(await job(invoiceId)).toMatchObject({ status: 'failed', source: raced.enqueued ? 'stripe_webhook' : 'operator_send', locked_by: null, last_error: expect.stringMatching(/held for reconciliation/) });
       // Nothing for the drain, and a later operator send still works (a finished job is simply not claimed).
       expect((await claimDueReceiptDeliveryJobs({ limit: 50 })).map((j) => j.invoice_id)).not.toContain(invoiceId);
-      expect(await claimReceiptJobForOperatorSend(invoiceId)).toEqual({ id: null, mayHaveArrived: true });
+      expect(await claimReceiptJobForOperatorSend(invoiceId)).toMatchObject({ id: null, mayHaveArrived: true });
+    });
+
+    test.each([[false, true], [true, false]])('a job that had already finished: an unknown outcome is written on it (email delivered %s, held %s)', async (emailDelivered, held) => {
+      const invoiceId = await seedJob({ status: 'failed' });
+      const claim = await claimReceiptJobForOperatorSend(invoiceId);
+      expect(await releaseOperatorReceiptClaim(claim, { emailDelivered, holdForReconciliation: true })).toBe('none');
+      expect(await claimReceiptJobForOperatorSend(invoiceId)).toMatchObject({ id: null, mayHaveArrived: held });
     });
 
     test('a delivered email still completes the job — hold only applies to an undelivered one', async () => {

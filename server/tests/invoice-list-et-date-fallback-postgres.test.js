@@ -16,6 +16,7 @@ describeOrSkip('InvoiceService.list — Eastern-day fallback for an invoice with
   let customerId;
   let eveningId;
   let datedId;
+  let januaryId;
 
   beforeAll(async () => {
     [{ id: customerId }] = await db('customers')
@@ -56,9 +57,24 @@ describeOrSkip('InvoiceService.list — Eastern-day fallback for an invoice with
         created_at: '2026-10-30T01:30:00Z',
       })
       .returning('id');
+    [{ id: januaryId }] = await db('invoices')
+      .insert({
+        customer_id: customerId,
+        invoice_number: `T-${tag}-january`,
+        token: `tok-${tag}-january`,
+        title: 'a single-digit day',
+        line_items: JSON.stringify([]),
+        subtotal: 37,
+        total: 37,
+        status: 'sent',
+        service_date: '2026-01-02',
+        created_at: '2026-01-02T15:00:00Z',
+      })
+      .returning('id');
   });
 
   afterAll(async () => {
+    if (januaryId) await db('invoices').where({ id: januaryId }).del();
     if (eveningId) await db('invoices').where({ id: eveningId }).del();
     if (datedId) await db('invoices').where({ id: datedId }).del();
     if (customerId) await db('customers').where({ id: customerId }).del();
@@ -84,6 +100,8 @@ describeOrSkip('InvoiceService.list — Eastern-day fallback for an invoice with
     ['Oct. 30', ['dated']], ['2026-10-30', ['dated']], ['10/30/2026', ['dated']],
     ['$1,250', ['dated']], ['1250.00', ['dated']], ['$10.00', ['evening']],
     ['Oct 31', []], ['$99', []],
+    // The whole day only: 10/2 is inside 10/29, 10/3 inside 10/30 and 1/2 inside 11/20.
+    ['Oct 2', []], ['10/3', []], ['0/30/2026', []], ['Jan 2', ['january']], ['01/02/2026', ['january']], ['1/2/26', ['january']],
   ])('search %s finds %j', async (search, names) => {
     const { invoices } = await InvoiceService.list({ customerId, search, limit: 10 });
     expect(invoices.map((i) => i.invoice_number)).toEqual(names.map((name) => `T-${tag}-${name}`));

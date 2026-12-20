@@ -4,11 +4,15 @@ const db = require("../models/db");
 const { applyListSearch } = require("./list-search-sql");
 
 // The list is searched word by word, so a typed "Dec 19" becomes "12/19": its 19 alone would match phones and invoice numbers.
+// The day is matched whole, between "=" signs, or "Jan 2" would also find 11/20 and 10/1/2026.
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const MONTH_DAY_RE =
   /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.? (\d{1,2})\b/gi;
+const DAY_RE = /(?<![\d/])(\d{1,2})\/(\d{1,2})(\/\d{4}|\/\d{2})?(?![\d/])/g;
 const datesAsNumbers = (term) =>
-  term.replace(MONTH_DAY_RE, (typed, month, day) => `${MONTHS.indexOf(month.slice(0, 3).toLowerCase()) + 1}/${day}`);
+  term
+    .replace(MONTH_DAY_RE, (typed, month, day) => `${MONTHS.indexOf(month.slice(0, 3).toLowerCase()) + 1}/${day}`)
+    .replace(DAY_RE, (typed, month, day, year = "") => `=${Number(month)}/${Number(day)}${year}=`);
 const logger = require("./logger");
 const TaxCalculator = require("./tax-calculator");
 const { REPLAY_HOLD_CODES, isReplayHold, billingLegDeliveryState, billingLegContactTime, previouslySettledBillingLegs } = require("./messaging/billing-channel-routing");
@@ -11332,7 +11336,7 @@ const InvoiceService = {
             // The number, amount and date a row shows, in the ways people type them.
             "'#' || invoices.invoice_number",
             "to_char(invoices.total, 'FM$999,999,990.00 ') || to_char(invoices.total, 'FM$999999990.00')",
-            `to_char(${dateColumn}, 'FMMM/FMDD/YYYY FMMM/FMDD/YY YYYY-MM-DD')`,
+            `to_char(${dateColumn}, '=FMMM/FMDD=FMMM/FMDD/YYYY=FMMM/FMDD/YY= YYYY-MM-DD')`,
             "invoices.title",
             "customers.first_name",
             "customers.last_name",
