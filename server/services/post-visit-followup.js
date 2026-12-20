@@ -250,11 +250,13 @@ function followupBodyWithVisit({ rendered, visit, slot, dayKey }) {
   return { body, attachVisitId: visit.visitId, attachVisitKey: visit.key };
 }
 
-// Before a queued text goes: the visit it names must still be live on the day and hour the text says.
+// Before a queued text goes: the visit it names must still be live on the day and hour the text says, and that
+// day must still be ahead - a text held or retried into the visit day would announce a visit already under way.
 async function attachedVisitStop(meta, conn) {
   if (!meta.attach_visit_id) return null;
   const visit = await loadAttachedVisit(conn, { visitId: meta.attach_visit_id, customerId: meta.customer_id });
-  return visit && attachedVisitKey(visit) === meta.attach_visit_key ? null : 'attached_visit_changed';
+  if (!visit || attachedVisitKey(visit) !== meta.attach_visit_key) return 'attached_visit_changed';
+  return dateOnlyString(visit.scheduled_date) > etDateString(new Date()) ? null : 'attached_visit_day_reached';
 }
 
 function nextValidSendDayET(startYmd) {
@@ -653,7 +655,7 @@ async function loadCustomerComposerDetails(customerId, serviceId, database) {
   const emailContact = require('./customer-contact').getServiceContact(customer);
   const contactEmail = emailContact?.email || customer.email || '';
   const emailRecipientName = emailContact?.name || customer.name || recipient.name || '';
-  return { recipient, pending, customerId: customer.id, customerEmail: String(contactEmail).trim(), emailRecipientName, customerFirstName: customer.first_name, customerLastName: customer.last_name };
+  return { recipient, pending, customerId: customer.id, customerEmail: String(contactEmail).trim(), emailRecipientName, customerFirstName: customer.first_name, customerLastName: customer.last_name, customerTier: customer.waveguard_tier || null };
 }
 
 async function loadCompletionComposerContext(serviceId, database) {
@@ -837,7 +839,7 @@ async function previewComposerContext({ serviceId, isAdmin }, conn = db) {
   return {
     ...base, ...aiFields, pendingFollowups, composerPestChips,
     composerServiceId: String(serviceId),
-    composerCustomer: { id: ctx.customerId, firstName: ctx.customerFirstName, lastName: ctx.customerLastName },
+    composerCustomer: { id: ctx.customerId, firstName: ctx.customerFirstName, lastName: ctx.customerLastName, tier: ctx.customerTier },
     composerFirstName: firstToken(ctx.recipient.name),
     composerTechName: firstToken(ctx.visit?.tech_name),
     composerClosing: require('./review-ask-drafter').__private.pickDay0Closing({ customerId: ctx.customerId }),

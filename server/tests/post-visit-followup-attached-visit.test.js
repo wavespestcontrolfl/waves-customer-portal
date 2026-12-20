@@ -114,5 +114,12 @@ describe('follow-up text naming a booked visit', () => {
     ])('a visit %s stops the text', async (_label, row) => {
       expect(await recheckPostVisitFollowup(liveMeta, connWith([completed, null, row]))).toEqual({ eligible: false, reason: 'attached_visit_changed' });
     });
+
+    test('a text delayed into the visit day does not go, though the visit never moved', async () => {
+      const today = require('../utils/datetime-et').etDateString(new Date());
+      const todayMeta = { ...meta, attach_visit_key: `${today}|08:00:00` };
+      expect(await recheckPostVisitFollowup(todayMeta, connWith([completed, null, { ...live, scheduled_date: today }])))
+        .toEqual({ eligible: false, reason: 'attached_visit_day_reached' });
+    });
   });
 });
