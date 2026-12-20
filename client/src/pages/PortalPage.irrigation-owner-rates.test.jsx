@@ -44,6 +44,53 @@ describe('portal derived irrigation line follows the server rate table', () => {
     const line = await waitFor(() => screen.getByText(/works out to about 1" a week/));
     expect(line).toHaveTextContent('your Weekly Inches entry above is what we\'ll use');
   });
+
+  it.each([
+    [0.25, 10],
+    [0.13, 15],
+  ])('accepts %s weekly inches and %s minutes per zone, saves, and reopens with saved values', async (inches, minutes) => {
+    let savedPrefs = { ...SPRAY_PREFS, irrigationInchesPerWeek: null, irrigationRunMinutes: null };
+    api.getPropertyPreferences.mockImplementation(async () => ({ preferences: savedPrefs, hasLawnCare: true }));
+    api.updatePropertyPreferences.mockImplementation(async (payload) => {
+      savedPrefs = { ...savedPrefs, ...payload };
+      return { saved: true, preferences: savedPrefs };
+    });
+
+    const { unmount } = render(<PropertyTab customer={lawnCustomer} />);
+    const inchesInput = await screen.findByRole('spinbutton', { name: 'Weekly irrigation inches' });
+    const minutesInput = screen.getByRole('spinbutton', { name: /Total minutes each zone runs/ });
+
+    expect(inchesInput).toHaveAttribute('step', '0.01');
+    expect(inchesInput).toHaveAttribute('inputMode', 'decimal');
+    expect(inchesInput).toHaveAttribute('min', '0');
+    expect(inchesInput).toHaveAttribute('max', '5');
+    expect(minutesInput).toHaveAttribute('step', '1');
+    expect(minutesInput).toHaveAttribute('inputMode', 'numeric');
+    expect(minutesInput).toHaveAttribute('min', '1');
+    expect(minutesInput).toHaveAttribute('max', '240');
+
+    fireEvent.change(inchesInput, { target: { value: String(inches) } });
+    fireEvent.change(minutesInput, { target: { value: String(minutes) } });
+    expect(inchesInput.checkValidity()).toBe(true);
+    expect(inchesInput.validity.stepMismatch).toBe(false);
+    expect(minutesInput.checkValidity()).toBe(true);
+    expect(minutesInput.validity.stepMismatch).toBe(false);
+
+    fireEvent(window, new CustomEvent('waves:property-switching', { detail: { waiters: [] } }));
+    await waitFor(() => expect(api.updatePropertyPreferences).toHaveBeenCalledWith(expect.objectContaining({
+      irrigationInchesPerWeek: inches,
+      irrigationRunMinutes: minutes,
+    })));
+
+    unmount();
+    render(<PropertyTab customer={lawnCustomer} />);
+    const reopenedInches = await screen.findByRole('spinbutton', { name: 'Weekly irrigation inches' });
+    const reopenedMinutes = screen.getByRole('spinbutton', { name: /Total minutes each zone runs/ });
+    expect(reopenedInches).toHaveValue(inches);
+    expect(reopenedMinutes).toHaveValue(minutes);
+    expect(reopenedInches.checkValidity()).toBe(true);
+    expect(reopenedMinutes.checkValidity()).toBe(true);
+  });
 });
 
 describe('water source (phase 2 of "water you saved")', () => {

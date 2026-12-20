@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The lead's inline Add Appointment form: past days are not offered, technicians show by
+// The lead's Add appointment popup: past days are not offered, technicians show by
 // name, and the note under the form matches what the server does for a Waves Assessment
 // (books it without winning the lead). Synthetic data only.
 import React from 'react';
@@ -41,11 +41,11 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function openAppointmentForm() {
   render(<MemoryRouter initialEntries={['/admin/pipeline']}><LeadsSection /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect', exact: true }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Add Appt' }));
-  return screen.getByText('Add Appointment').parentElement;
+  fireEvent.click(await screen.findByRole('button', { name: 'Add appointment' }));
+  return screen.getByRole('dialog', { name: 'Add appointment' });
 }
 
-describe('lead Add Appointment form', () => {
+describe('lead Add appointment form', () => {
   it('offers today (ET) or later only', async () => {
     const form = await openAppointmentForm();
     expect(form.querySelector('input[type="date"]')).toHaveAttribute('min', etDateString());

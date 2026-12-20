@@ -64,6 +64,7 @@
     {"id":"c08c1df72a4d89583b68f55f","module":"CustomerDocumentsSection.jsx","ui":{"file":"client/src/components/admin/CustomerDocumentsSection.jsx","line":330,"handler":"handleView"},"operation":{"method":"GET","endpoint":"/admin/customers/:param/documents/:param/download-url","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"eMB1sUbm6_RkKVfG_pj0L37i9bxIAlqOaHfw-soGTuM","evidence":["server/tests/customer-documents.test.js","client/src/components/admin/CustomerDocumentsSection.test.jsx"],"exception":{"review":"Customer document upload + dark-gated email UI (owner 2026-12-15 EMAIL TOO): source review plus backend route/service guard tests (PR #9474) and client RTL interaction tests.","reason":"Read-only lookup minting a 300-second private S3 signed URL so an admin can inspect an uploaded customer document in a new browser tab; zero mutations."}},
     {"id":"d171ebe0b3160c558cbb383e","module":"CustomerDocumentsSection.jsx","ui":{"file":"client/src/components/admin/CustomerDocumentsSection.jsx","line":117,"handler":"handleSubmit"},"operation":{"method":"POST","endpoint":"/admin/customers/:param/documents","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"GuGKUA7KLr7uksBdhE6Q6r7RndDmNwVPDpSf77NAi-w","evidence":["server/tests/customer-documents.test.js","client/src/components/admin/CustomerDocumentsSection.test.jsx"],"exception":{"review":"Customer document upload + dark-gated email UI (owner 2026-12-15 EMAIL TOO): source review plus backend route/service guard tests (PR #9474) and client RTL interaction tests.","reason":"Multipart binary file upload (PDF/JPG/PNG up to 7 MB) from local disk inside Customer 360 Contracts tab; saves silently with zero customer comms and hard-excludes WDO/reports/invoices. Binary file upload is outside Intelligence Bar text tool scope."}},
     {"id":"da0efe02e53be8e27a2d1c98","module":"CustomerDocumentsSection.jsx","ui":{"file":"client/src/components/admin/CustomerDocumentsSection.jsx","line":262,"handler":"useCustomerDocuments"},"operation":{"method":"GET","endpoint":"/admin/customers/:param/documents","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"BdCFwqRyC42kEN_didJi2bY56ZiogGWMWAvbzuxzmNA","evidence":["server/tests/customer-documents.test.js","client/src/components/admin/CustomerDocumentsSection.test.jsx"],"exception":{"review":"Customer document upload + dark-gated email UI (owner 2026-12-15 EMAIL TOO): source review plus backend route/service guard tests (PR #9474) and client RTL interaction tests.","reason":"Read-only admin lookup listing a customer’s uploaded documents and GATE_CUSTOMER_DOC_UPLOAD_EMAIL status on the Customer 360 Contracts tab; zero mutations. Intelligence Bar parity remains unsupported and unverified."}},
+    {"id":"69e3a30975f495aba37ab885","module":"AdminBellPanel.jsx","ui":{"file":"client/src/components/admin/AdminBellPanel.jsx","line":311,"handler":"AdminBellPanel"},"operation":{"method":"GET","endpoint":"/admin/dispatch","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"HrLQIsrDh9pAgDI9rdS7VbfRAawf8pm10T-3F_x_83w","exception":{"review":"PR #9811. AdminBellPanel opens Schedule follow-ups for admins through the existing bell navigation handler.","reason":"This control navigates within the admin app. The destination uses existing separately tracked read and hold actions. The shortcut performs no API operation."}},
     {
       "id": "ee542f4900aa942100ee6ed4",
       "module": "HouseholdLinkStrip.jsx",
@@ -5383,6 +5384,30 @@
       },
       "baselineFingerprint": "xBcBd_05jojWMbODX7x8AIwzDVnBCCz19HPlZWS3sl0",
       "status": "unmapped"
+    },
+    {
+      "id": "1f872fca8e1d7e3d022dd7cd",
+      "module": "DispatchPageV2.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/DispatchPageV2.jsx",
+        "line": 649,
+        "handler": "useScheduleCustomer"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/customers",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "qAlT82P7OavERHESHskeqpCNSAgapdgkiZfQtUbBCes",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/DispatchPageV2.navigation.test.jsx"
+      ],
+      "exception": {
+        "review": "Selecting a customer name on the office schedule opens that customer’s existing Customer 360 profile. Technicians retain their schedule sidebar.",
+        "reason": "React Router changes the page. The link adds no API request, permission or Intelligence Bar action."
+      }
     },
     {
       "id": "1f962a49fe6493f7a3ddcefc",
@@ -12245,7 +12270,7 @@
       "module": "InventoryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 4369,
+        "line": 5334,
         "handler": "load"
       },
       "operation": {
@@ -12253,8 +12278,16 @@
         "endpoint": "/admin/inventory",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "IiQTe8coZUNFvqaZpBBRsNt02grNXMF0TCuxfi8UsSY",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "CtN0MbxLCVN1_fmRdg1Xlau6CGn6usFBvYEtbXrsR2M",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/InventoryPage.delete-confirm.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Inventory lane): the Product usage picker reads the whole catalog (limit 1000) instead of the first 200 products by name. Endpoint and method are unchanged.",
+        "reason": "Read-only catalog list that fills a picker on the Product usage tab. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "49399cb882cfd8765b2c4c5a",
@@ -16440,20 +16473,30 @@
       "status": "unmapped"
     },
     {
-      "id": "600e50e7c262d571ec993bfa",
+      "id": "f989aa92ace4a62d6a272d9a",
       "module": "InventoryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 2621,
-        "handler": "ProductsTab"
+        "line": 2534,
+        "handler": "deleteProduct"
       },
       "operation": {
         "method": "DELETE",
         "endpoint": "/admin/inventory/:param",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "Lr8637_OVuWQJErPLdM7VaBxORzaTB3l_2grChZLNB8",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "mY1hMQemA5qBCQq5P2cjHflNJV6DLH4aW2YfkXPEJ7c",
+      "tools": [],
+      "evidence": [
+        "server/tests/admin-inventory-product-delete.test.js",
+        "server/tests/admin-inventory-products-postgres.test.js",
+        "client/src/pages/admin/InventoryPage.delete-confirm.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Inventory lane): request and route traced in-session against server/routes/admin-inventory.js DELETE /:id (requireAdmin). The request moved from the row's inline button into deleteProduct, behind a dialog that names the product. The route now refuses a product that has stock, service, usage, protocol, restock or purchase records.",
+        "reason": "Operator-only catalog delete, one product at a time, behind an on-screen confirm. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "60338ebe71eba625c33e4e7c",
@@ -24097,7 +24140,7 @@
       "module": "InventoryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 4437,
+        "line": 5407,
         "handler": "deleteRow"
       },
       "operation": {
@@ -24105,8 +24148,16 @@
         "endpoint": "/admin/inventory/service-usage/:param",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "5uihzkxWQPq3KTt2UKnBBMUa-r000PFQKAimW1U4cyg",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "0aXjeiNkMiedWYKLjRGuNDTqqzEqETG7cOqWy9e3f9c",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/InventoryPage.delete-confirm.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Inventory lane): same endpoint and method; the request now runs from a dialog that names the product and the service instead of on one tap.",
+        "reason": "Operator-only removal of one product usage line, behind an on-screen confirm. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "8efc01e0a5c9ca95b63c5050",
@@ -44197,7 +44248,9 @@
     {"id":"9c152daf82ca316b868cbfd9","module":"ReviewPraiseCardInline.jsx","ui":{"file":"client/src/components/admin/ReviewPraiseCardInline.jsx","line":10,"handler":"adminRequest"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"hILBO9-rxGWc9TheAGDxJ-j3PvDKX5Qwz0heibzcpRk","evidence":["server/tests/review-praise-card.test.js","client/src/components/admin/ReviewPraiseCardInline.test.jsx"],"exception":{"review":"Owner 2026-12-18 (do all + flipoped and go): admin-only inline 1-tap praise review approval card behind dark GATE_REVIEW_PRAISE_CARD.","reason":"Interactive customer-comms approval card inside Messages & Customer 360 with unpaid-bill/open-stop warnings and server-locked link; stays interactive in thread rather than an Intelligence Bar command."}},
     {"id":"e1c8a8c0feea17f8e24e8973","module":"ReviewPraiseCardInline.jsx","ui":{"file":"client/src/components/admin/ReviewPraiseCardInline.jsx","line":110,"handler":"PraiseCardItem"},"operation":{"method":"GET","endpoint":"/admin/reviews/praise-cards/:param/approve","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"2N4y2wWJG-jWiL0CiiHxSmOdwPz2qx1rJ5B0wZ9Ef9k","evidence":["server/tests/review-praise-card.test.js","client/src/components/admin/ReviewPraiseCardInline.test.jsx"],"exception":{"review":"Owner 2026-12-18 (do all + flipoped and go): admin-only inline 1-tap praise review approval card behind dark GATE_REVIEW_PRAISE_CARD.","reason":"Interactive customer-comms approval card inside Messages & Customer 360 with unpaid-bill/open-stop warnings and server-locked link; stays interactive in thread rather than an Intelligence Bar command."}},
     {"id":"3e8e80b0c508327c87497599","module":"EstimateWalkthroughPhotosPanel.jsx","ui":{"file":"client/src/components/admin/EstimateWalkthroughPhotosPanel.jsx","line":26,"handler":"apiJson"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"1d_wW2iLYm413a-7S88LWhuNFPHxjyphg17WF5pN4vw","evidence":["client/src/components/admin/EstimateWalkthroughPhotosPanel.test.jsx","client/src/components/estimate/WalkthroughPhotosStrip.test.jsx"],"exception":{"review":"Site walkthrough photo admin uploader & caption editor (owner 2026-12-18 \"build now\"): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Interactive multipart photo upload, caption editing, ordering, and explicit publish controls on Admin Estimates over dark-gated /admin/estimates/:id/walkthrough-photos; no Intelligence Bar chat parity claim."}},
-    {"id":"eb6b394facae3d4f6741951b","module":"EstimateWalkthroughPhotosPanel.jsx","ui":{"file":"client/src/components/admin/EstimateWalkthroughPhotosPanel.jsx","line":300,"handler":"EstimateWalkthroughPhotosPanel"},"operation":{"method":"GET","endpoint":"/admin/estimates/:param/walkthrough-photos","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"S97zyRZQ1ItJWxvTmaORQkNnRkNR3-WDMyfjYLvOAg4","evidence":["client/src/components/admin/EstimateWalkthroughPhotosPanel.test.jsx","client/src/components/estimate/WalkthroughPhotosStrip.test.jsx"],"exception":{"review":"Site walkthrough photo admin uploader & caption editor (owner 2026-12-18 \"build now\"): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Interactive multipart photo upload, caption editing, ordering, and explicit publish controls on Admin Estimates over dark-gated /admin/estimates/:id/walkthrough-photos; no Intelligence Bar chat parity claim."}}
+    {"id":"eb6b394facae3d4f6741951b","module":"EstimateWalkthroughPhotosPanel.jsx","ui":{"file":"client/src/components/admin/EstimateWalkthroughPhotosPanel.jsx","line":300,"handler":"EstimateWalkthroughPhotosPanel"},"operation":{"method":"GET","endpoint":"/admin/estimates/:param/walkthrough-photos","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"S97zyRZQ1ItJWxvTmaORQkNnRkNR3-WDMyfjYLvOAg4","evidence":["client/src/components/admin/EstimateWalkthroughPhotosPanel.test.jsx","client/src/components/estimate/WalkthroughPhotosStrip.test.jsx"],"exception":{"review":"Site walkthrough photo admin uploader & caption editor (owner 2026-12-18 \"build now\"): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Interactive multipart photo upload, caption editing, ordering, and explicit publish controls on Admin Estimates over dark-gated /admin/estimates/:id/walkthrough-photos; no Intelligence Bar chat parity claim."}},
+    {"id":"bfee0bc66f842dfc08c973de","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolIntelligenceBar.jsx","line":41,"handler":"downloadServicePdf"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"gwd_XWEf0Ro71MakbUVU7DU4PayYWOJNn_Y9t91JPxc","evidence":["server/tests/admin-protocols-service-library.test.js","client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Technician service SOP library, read-only GET /admin/protocols/programs, December 19, 2026.","reason":"A signed-in staff member explicitly selects a service and saves the matching PDF in the browser. The conversational assistant cannot initiate browser downloads."}},
+    {"id":"fac70b3db68771f9f6e90720","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolIntelligenceBar.jsx","line":30,"handler":"useLibraryData"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"OUGX_aj0IgDuzl3xwdfk6O4VdIug1dkOceFoJ8CBF9Y","evidence":["server/tests/admin-protocols-service-library.test.js","client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Technician service SOP library, read-only GET /admin/protocols/programs, December 19, 2026.","reason":"The Protocols bar reads a service list, a visit, and reviewed label sources directly. No free-form assistant tool calls or automatic prompts are added."}}
   ],
   "backend": {
     "server/routes/admin-ads.js": {

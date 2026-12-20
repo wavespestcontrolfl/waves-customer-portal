@@ -129,6 +129,34 @@ describe('MobilePaymentSheet Invoice tender request contract (fourth round-1 P2 
     });
   }
 
+
+  it.each([['Cash', 'Tender'], ['Check', 'Record Payment']])(
+    '%s keeps focus and a pending payment inside the form until acknowledgement',
+    async (method, action) => {
+      stubAdmin();
+      let answer;
+      vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { answer = resolve; })));
+      const onPrepaidRecorded = vi.fn();
+      renderSheet({ onPrepaidRecorded });
+      fireEvent.click(screen.getByText(method));
+      fireEvent.click(screen.getByText(action));
+      const entry = method === 'Cash' ? screen.getByText('1') : screen.getByPlaceholderText('Optional Note');
+      expect(entry).toBeDisabled();
+      expect(screen.getByLabelText('Back')).toBeDisabled();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(screen.queryByLabelText('Back')).toBeInTheDocument();
+      fireEvent.keyDown(document, { key: 'Tab' });
+      expect(screen.getByRole('dialog')).toContainElement(document.activeElement);
+
+      answer({ ok: true, json: async () => ({ invoice: { id: 'inv-1' }, receipt: { manual: true } }) });
+      await screen.findByText('Done');
+      expect(entry).toBeDisabled();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(onPrepaidRecorded).toHaveBeenCalledTimes(1);
+      expect(screen.queryByLabelText('Back')).not.toBeInTheDocument();
+    },
+  );
+
   it('a fresh invoice send states firstDelivery: true — no internal legacy no-body request', async () => {
     stubAdmin();
     let capturedBody = null;

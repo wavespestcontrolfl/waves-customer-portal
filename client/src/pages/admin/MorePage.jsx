@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useId, useState, useSyncExternalStore } from "react";
 import { clearStaffDeviceData, getAdminAuthToken, notifyServerLogout, releaseWebPushOnSignOut } from "../../lib/adminAuth";
 import { fieldViewReadiness, subscribeFieldViewReadiness, warmFieldViewLanding } from "../../lib/fieldView";
@@ -73,10 +74,10 @@ function DarkModeRow({ navigation }) {
   );
 }
 
-function MenuItemRow({ item, active }) {
+function MenuItemRow({ item }) {
   const Icon = item.icon;
   return (
-    <WorkspaceLink item={item} source="more" active={active}>
+    <WorkspaceLink item={item} source="more">
       {Icon && <Icon size={18} strokeWidth={1.75} className="shrink-0" aria-hidden />}
       <span className="min-w-0 flex-1">{item.label}</span>
     </WorkspaceLink>
@@ -91,8 +92,7 @@ const OFFICE_HINTS = {
   team: "Staff, recruiting",
 };
 
-function MenuDirectory({ menu, navigation, office }) {
-  const activeId = office ? null : navigation.selection.itemId;
+function MenuDirectory({ menu, office }) {
   return (
     <div className={office ? "office-menu" : undefined}>
       <UiSurface className={office ? "admin-waves-panel p-1.5" : "admin-waves-panel space-y-1 p-2.5"} density="comfortable">
@@ -109,7 +109,7 @@ function MenuDirectory({ menu, navigation, office }) {
       {menu.systemLinks.length > 0 && (
         <UiSurface className={office ? "mt-3" : "admin-waves-panel mt-3 space-y-1 p-2.5"} density="comfortable">
           <section aria-label="System" className={office ? "office-menu-system grid grid-cols-2 gap-2" : undefined}>
-            {menu.systemLinks.map((item) => <MenuItemRow key={item.id} item={item} active={activeId === item.id} />)}
+            {menu.systemLinks.map((item) => <MenuItemRow key={item.id} item={item} />)}
           </section>
         </UiSurface>
       )}
@@ -151,7 +151,7 @@ export default function MorePage() {
       <AdminCommandHeader title="Menu" icon={Menu} sticky={false} variant="workspace" className={office ? "!mb-0" : undefined} />
 
       {navigation && menu && (
-        <MenuDirectory menu={menu} navigation={navigation} office={office} />
+        <MenuDirectory menu={menu} office={office} />
       )}
 
       {!navigation && (

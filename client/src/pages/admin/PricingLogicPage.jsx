@@ -293,7 +293,7 @@ export default function PricingLogicPage({ embedded = false, onSecondaryNav } = 
   if (embedded) return <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">{content}</UiSurface>;
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary">
-      <AdminCommandHeader variant="workspace" title="Pricing" icon={Calculator} sections={PRICING_SECTIONS} activeKey={activeSection} onSectionChange={handleSectionChange} navGridClassName="grid-cols-2 md:grid-cols-4" />
+      <AdminCommandHeader hideSectionPicker variant="workspace" title="Pricing" icon={Calculator} sections={PRICING_SECTIONS} activeKey={activeSection} onSectionChange={handleSectionChange} navGridClassName="grid-cols-2 md:grid-cols-4" />
       {content}
     </UiSurface>
   );

@@ -112,6 +112,7 @@ import React, {
   useMemo,
   useRef,
 } from "react";
+import { createPortal } from "react-dom";
 import { lazyPanel } from "../../components/LazyPanel";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
 import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines, buildCustomerLinkPrefill, CUSTOMER_LINK_NOTES, reviewEmailNote } from "../../lib/composerLinks";
@@ -413,9 +414,9 @@ function useVisitedTabs(initialTab, activeTab) {
   return visited;
 }
 
-function CallsPanelMount({ isAdmin, visited, active }) {
+function CallsPanelMount({ isAdmin, visited, active, mobileActionTarget }) {
   if (!isAdmin || !visited) return null;
-  return <div hidden={!active}><CallLogTabV2 active={active} /></div>;
+  return <div hidden={!active}><CallLogTabV2 active={active} mobileActionTarget={active ? mobileActionTarget : null} /></div>;
 }
 const TABS = [
   // Only show primary tabs allowed by the verified role.
@@ -1566,10 +1567,11 @@ function canMarkInboxRead({ smsIsTechnicianRole, hasMessages, smsSearch, smsFilt
     && smsLoadedScope?.search === "" && smsLoadedScope.statusFilter !== "unanswered";
 }
 
-function SmsInboxToolbar({ phone, filters, search, composerForcedOpen, composerOpen, onToggleCompose, refreshing, onRefresh, loadError, statsError }) {
-  const compose = <Button variant="primary" className="md:hidden staff-inbox-new-text" aria-expanded={composerOpen} aria-controls="sms-compose-v2" onClick={onToggleCompose}>
+function SmsInboxToolbar({ active, mobileActionTarget, phone, filters, search, composerForcedOpen, composerOpen, onToggleCompose, refreshing, onRefresh, loadError, statsError }) {
+  const toggle = <Button variant="primary" className="md:hidden staff-inbox-new-text" aria-expanded={composerOpen} aria-controls="sms-compose-v2" onClick={onToggleCompose}>
     {composerForcedOpen ? "View composer" : composerOpen ? "Hide composer" : "New text"}
   </Button>;
+  const compose = active && mobileActionTarget ? createPortal(toggle, mobileActionTarget) : toggle;
   const feedback = <>
     {loadError && <ActionFeedback error onRetry={onRefresh}>{loadError}</ActionFeedback>}
     {statsError && <ActionFeedback error>Activity counts are unavailable. Previously loaded counts may be out of date.</ActionFeedback>}
@@ -1762,7 +1764,7 @@ function openingPreview(thread, route) {
 }
 
 export function SmsTab({
-  active,
+  active, mobileActionTarget,
   customer = null,
   customerMessages = [],
   customerReadScope = null,
@@ -4061,7 +4063,7 @@ export function SmsTab({
       )}
       {!customer && (
         <>
-          <SmsInboxToolbar {...layout.toolbar} composerForcedOpen={composerForcedOpen} composerOpen={composerOpen} onToggleCompose={toggleCompose}
+          <SmsInboxToolbar {...layout.toolbar} active={active} mobileActionTarget={mobileActionTarget} composerForcedOpen={composerForcedOpen} composerOpen={composerOpen} onToggleCompose={toggleCompose}
             refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
             loadError={smsLoadError} statsError={smsStatsError} />
           <ThreadBookingLink view={smsView} thread={activeThread} {...recipientIdentity} />
@@ -5002,6 +5004,7 @@ export default function CommunicationsPageV2() {
   const navigate = useNavigate();
   const [tab, setTab] = useState(() => new URLSearchParams(location.hash.replace(/^#/, "")).get("tab") || "sms");
   const [templateKind, setTemplateKind] = useState("sms");
+  const [mobileActionSlot, setMobileActionSlot] = useState(null);
   // Server-verified role from the shell's Outlet context (never localStorage).
   const outletContext = useOutletContext();
   const isAdminRole = outletContext?.user?.role === "admin";
@@ -5114,7 +5117,7 @@ export default function CommunicationsPageV2() {
   );
 
   const navigation = {
-    title: "Communications",
+    title: "Communications", hideSectionPicker: true,
     icon: MessageSquare,
     sections: primaryNavSections,
     overflowSections: overflowNavSections,
@@ -5127,15 +5130,14 @@ export default function CommunicationsPageV2() {
 
   return (
     <div className="bg-surface-page min-h-full font-sans text-zinc-900 max-w-[1300px] mx-auto">
-      {" "}
       {isAdminRole && <LiveCallPanelV2 />}
+      <div ref={setMobileActionSlot} className="md:hidden comms-mobile-action-slot" />
       {isAdminRole && visitedTabs.has("email") && <div hidden={activeTab !== "email"}>
         <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading email…</div>}>
           <EmailPage key={outletContext.user.id} active={activeTab === "email"} navigation={navigation} />
         </Suspense>
       </div>}
-      {activeTab !== "email" && <AdminCommandHeader
-        {...navigation}
+      {activeTab !== "email" && <AdminCommandHeader {...navigation}
         secondarySections={tab === "templates" ? TEMPLATE_KINDS : []}
         secondaryActiveKey={templateKind}
         onSecondaryChange={setTemplateKind}
@@ -5144,8 +5146,8 @@ export default function CommunicationsPageV2() {
       />}
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 isAdminRole={isAdminRole} />}
-        {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} feedbackEnabled={feedbackEnabled} /></div>}
-        <CallsPanelMount isAdmin={isAdminRole} visited={visitedTabs.has("calls")} active={activeTab === "calls"} />
+        {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} feedbackEnabled={feedbackEnabled} mobileActionTarget={mobileActionSlot} /></div>}
+        <CallsPanelMount isAdmin={isAdminRole} visited={visitedTabs.has("calls")} active={activeTab === "calls"} mobileActionTarget={mobileActionSlot} />
         {SimpleTab && <SimpleTab />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {inboxTab && <inboxTab.Component onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}

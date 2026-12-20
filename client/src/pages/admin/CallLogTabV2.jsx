@@ -604,7 +604,7 @@ function useRetainedCallsRefresh(active, search, loadCalls) {
   }, [active]);
 }
 
-export default function CallLogTabV2({ active }) {
+export default function CallLogTabV2({ active, mobileActionTarget }) {
   const navigate = useNavigate();
   const openMessages = useCustomerSms();
   const [calls, setCalls] = useState([]);
@@ -1357,7 +1357,7 @@ export default function CallLogTabV2({ active }) {
         </Card>
       )}
       </PhoneSectionDisclosure>
-      <PhoneSectionDisclosure title="Make a Call" meta="Dial">
+      <PhoneSectionDisclosure title="Make a Call" meta="Dial" mobileActionTarget={mobileActionTarget}>
       {/* Make a Call */}
       <Card>
         {" "}
