@@ -236,6 +236,25 @@ describe("MobileServiceLibrary", () => {
     );
   });
 
+  it("drops a category filter that none of the shown services has", async () => {
+    const active = [{ id: "lawn", name: "Fixture Lawn Service", category: "lawn_care", is_active: true }];
+    const inactive = [{ id: "pest", name: "Fixture Pest Service", category: "pest_control", is_active: false }];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url) => ({
+        ok: true,
+        json: async () => ({ services: String(url).includes("is_active=false") ? inactive : active }),
+      })),
+    );
+    render(<MobileServiceLibrary />);
+    await screen.findByRole("button", { name: /Fixture Lawn Service/ });
+    fireEvent.change(screen.getByRole("combobox", { name: "Category" }), { target: { value: "lawn_care" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Inactive" }));
+    expect(await screen.findByRole("button", { name: /Fixture Pest Service/ })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Category" })).toHaveValue("");
+  });
+
   it("navigates back from Discounts to the catalog", async () => {
     const onBackToCatalog = vi.fn();
     vi.stubGlobal(

@@ -509,7 +509,9 @@ function AllServicesView({ onSecondaryNav }) {
   const found = cleanedQuery
     ? filterAndRankServices(services, cleanedQuery, { includeDescription: true })
     : [...services].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
-  const inCategory = found.filter((s) => !category || (s.category || "other") === category);
+  // A category none of the shown services has is no filter, so the list always matches the dropdown.
+  const shownCategory = services.some((s) => (s.category || "other") === category) ? category : "";
+  const inCategory = found.filter((s) => !shownCategory || (s.category || "other") === shownCategory);
   const list = withOpenRecord(services, inCategory, expandedId);
 
   return (
@@ -540,7 +542,7 @@ function AllServicesView({ onSecondaryNav }) {
         onChange={setQuery}
         placeholder="Search All Services"
       />
-      <CategoryFilter services={services} value={category} onChange={setCategory} />
+      <CategoryFilter services={services} value={shownCategory} onChange={setCategory} />
       <div className="mb-3 grid grid-cols-4 gap-2" role="group" aria-label="Service status">
         {[
           ["active", "Active"],
