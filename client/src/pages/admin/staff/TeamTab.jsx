@@ -5,6 +5,7 @@ import useModalFocus from "../../../hooks/useModalFocus";
 import ServiceLinesCard from "../ServiceLinesCard";
 import TerritoryReadoutCard from "../TerritoryReadoutCard";
 import AddressAutocomplete from "../../../components/AddressAutocomplete";
+import { AdminMobileAction } from "../../../components/admin/AdminMobileActionSlot";
 import { TECH_LINE_NUMBERS } from "../../../constants/techLines";
 import { etDateString, formatETDate } from "../../../lib/timezone";
 import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
@@ -254,7 +255,7 @@ function TechEstimatePermissionSwitches({ form, setForm }) {
   );
 }
 
-export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onOpenPayroll = null }) {
+export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onOpenPayroll = null, mobileActionTarget }) {
   const [techs, setTechs] = useState([]);
   const [loading, setLoading] = useState(true);
   // A failed roster read is not an empty team: the empty-state invitation to
@@ -628,6 +629,13 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
     (shiftHoursEnabled && !!shiftHoursProblem(form)) ||
     !!rampProblem;
 
+  const openAdd = () => {
+    setShowAdd(true);
+    setEditingId(null);
+    setForm(EMPTY_TECH_FORM);
+    setShowPayrollSection(false);
+  };
+
   return (
     <div>
       {" "}
@@ -644,17 +652,11 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
           Technicians
         </div>{" "}
         {isAdmin && (
-          <button
-            onClick={() => {
-              setShowAdd(true);
-              setEditingId(null);
-              setForm(EMPTY_TECH_FORM);
-              setShowPayrollSection(false);
-            }}
-            style={sBtn(D.teal, D.white)}
-          >
-            + Add Technician
-          </button>
+          <AdminMobileAction target={mobileActionTarget} label="Add Technician" onClick={openAdd}>
+            <button onClick={openAdd} style={sBtn(D.teal, D.white)}>
+              + Add Technician
+            </button>
+          </AdminMobileAction>
         )}{" "}
       </div>
       {loadFailed && (

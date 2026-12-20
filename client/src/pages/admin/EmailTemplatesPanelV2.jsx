@@ -31,6 +31,7 @@ import {
   Table,
   cn,
 } from "../../components/ui";
+import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
 
 // Templates whose preview reports first-visit audience eligibility for an appointment.
 const AUDIENCE_PREVIEW_TEMPLATE_KEYS = ["app_intro"];
@@ -1167,7 +1168,7 @@ function BlockEditor({ blocks, onChange, variables }) {
   );
 }
 
-export default function EmailTemplatesPanelV2() {
+export default function EmailTemplatesPanelV2({ mobileActionTarget }) {
   const [activeView, setActiveView] = useState("templates");
   const [templates, setTemplates] = useState([]);
   const [groups, setGroups] = useState([]);
@@ -1817,17 +1818,14 @@ export default function EmailTemplatesPanelV2() {
         >
           <Mail size={14} /> Templates
         </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          className="gap-2"
+        <SectionCreateButton target={mobileActionTarget} size="sm" className="gap-2"
           onClick={() => {
             setActiveView("templates");
             setNewTemplateOpen(true);
           }}
         >
-          <Plus size={14} /> New Template
-        </Button>
+          New Template
+        </SectionCreateButton>
         <Button
           variant="secondary" aria-pressed={activeView === "history"}
           size="sm"
