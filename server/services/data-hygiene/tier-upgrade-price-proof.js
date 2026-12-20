@@ -7,6 +7,12 @@
 
 const { loadWaveguardTierDiscounts, tierDiscountRate } = require('../account-integrity-tier-button');
 const { LAWN_PRICING_V2, PEST } = require('../pricing-engine/constants');
+const {
+  estimateLawnFloorArmed,
+  estimatePestFloorSignal,
+  savedLawnMinimumAfterDiscountSignal,
+} = require('../estimate-floor-signal-replay');
+const { estimateLawnProgramMinimumSignal } = require('../estimate-converter');
 const { upsertProposal, buildIdempotencyKey } = require('./proposal-store');
 
 const PENNY_TOLERANCE_CENTS = 5;
@@ -88,16 +94,29 @@ function isLawnLine(raw, matchLine, visit) {
   return /lawn/i.test(`${raw.service || ''} ${matchLine?.serviceKey || ''} ${visit.service_key_snapshot || ''} ${visit.service_key || ''}`);
 }
 
-function hasArmedComplexFloor(isLawn, meta) {
-  if (isLawn) return meta.lawnCostFloorArmed === true || Number(meta.lawnProgramMinimumMonthly) > 0;
-  return meta.pestProgramFloorArmed === true || PEST.enforceFloorPostDiscount === true;
+function stampedLawnMinAfterDiscount(data) {
+  const fromReplay = savedLawnMinimumAfterDiscountSignal(data).lawnMinimumPerVisitAfterDiscount;
+  if (Number.isFinite(fromReplay) && fromReplay >= 0) return fromReplay;
+  const roots = [data?.result, data?.engineResult, data].filter(Boolean);
+  for (const r of roots) {
+    for (const meta of [r.pricingMetadata, r.routingMetadata]) {
+      const val = meta?.lawnMinimumPerVisitAfterDiscount;
+      if (val !== null && val !== undefined && Number.isFinite(Number(val)) && Number(val) >= 0) return Number(val);
+    }
+  }
+  return null;
 }
 
-function applyLawnPerVisitFloor(rawPerVisit, baseAmount, meta) {
-  const saved = meta.lawnMinimumPerVisitAfterDiscount;
-  if (saved !== null && saved !== undefined && Number.isFinite(Number(saved))) {
-    return Math.min(baseAmount, Math.max(rawPerVisit, Math.max(0, Number(saved))));
+function hasArmedComplexFloor(isLawn, data) {
+  if (isLawn) {
+    return estimateLawnFloorArmed(data) === true || Number(estimateLawnProgramMinimumSignal(data)) > 0;
   }
+  return estimatePestFloorSignal(data)?.armed === true || PEST.enforceFloorPostDiscount === true;
+}
+
+function applyLawnPerVisitFloor(rawPerVisit, baseAmount, data) {
+  const saved = stampedLawnMinAfterDiscount(data);
+  if (saved !== null) return Math.min(baseAmount, Math.max(rawPerVisit, saved));
   const liveMin = Number(LAWN_PRICING_V2.minimumPerVisitAfterDiscount) || 55;
   return rawPerVisit < liveMin ? null : rawPerVisit;
 }
@@ -105,13 +124,12 @@ function applyLawnPerVisitFloor(rawPerVisit, baseAmount, meta) {
 function computeEngineTierAdjusted(est, visit, matchLine, baseAmount, liveRate) {
   const raw = matchLine?.sourceLine || {};
   const data = parseJson(est?.estimate_data, {}) || {};
-  const meta = data.result?.pricingMetadata || data.pricingMetadata || {};
   const lawn = isLawnLine(raw, matchLine, visit);
-  if (hasArmedComplexFloor(lawn, meta)) return null;
+  if (hasArmedComplexFloor(lawn, data)) return null;
   const visits = Number(raw.visitsPerYear);
   const annualBefore = visits > 0 ? money(raw.annualBeforeDiscount ?? raw.annualAfterDiscount ?? baseAmount * visits) : null;
   const rawPerVisit = annualBefore > 0 ? money(money(annualBefore * (1 - liveRate)) / visits) : money(baseAmount * (1 - liveRate));
-  return lawn ? applyLawnPerVisitFloor(rawPerVisit, baseAmount, meta) : rawPerVisit;
+  return lawn ? applyLawnPerVisitFloor(rawPerVisit, baseAmount, data) : rawPerVisit;
 }
 
 function boundTierAdjustedResult(currentPrice, baseAmount, tierAdjusted) {

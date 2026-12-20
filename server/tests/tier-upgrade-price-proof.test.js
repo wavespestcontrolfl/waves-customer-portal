@@ -234,6 +234,59 @@ describe('WaveGuard bundle tier-upgrade price-fix guard', () => {
       TIER_DISCOUNTS,
     );
     expect(refusedArmedFloor).toEqual({ blocked: true });
+
+    // Saved floor metadata under estimate_data.engineResult is honored identically
+    const engineResultLawn = {
+      id: 'est-engine-result-lawn',
+      customer_id: 'cust-silver',
+      property_id: 'prop-silver',
+      status: 'accepted',
+      waveguard_tier: 'Bronze',
+      annual_total: 900,
+      estimate_data: {
+        engineResult: {
+          pricingMetadata: { lawnMinimumPerVisitAfterDiscount: 95, lawnCostFloorArmed: false },
+          recurring: {
+            tier: 'Bronze',
+            waveGuardTier: 'Bronze',
+            discount: 0,
+            services: [{
+              service: 'lawn_care',
+              name: 'Lawn Care',
+              visitsPerYear: 9,
+              perTreatment: 100,
+              basePrice: 100,
+              annualBeforeDiscount: 900,
+              annualAfterDiscount: 900,
+              waveGuardDiscountEligible: true,
+            }],
+          },
+        },
+      },
+    };
+    const clampedEngineResult = integrityPhase3._private.acceptedEstimateProof(
+      engineResultLawn,
+      { ...BASE_LAWN_VISIT, estimated_price: 10, source_estimate_id: 'est-engine-result-lawn' },
+      serviceIndex,
+      TIER_DISCOUNTS,
+    );
+    expect(clampedEngineResult).toMatchObject({ amount: 95, proof_source: 'accepted_estimate' });
+
+    const armedEngineResult = {
+      ...engineResultLawn,
+      estimate_data: {
+        engineResult: {
+          ...engineResultLawn.estimate_data.engineResult,
+          pricingMetadata: { lawnMinimumPerVisitAfterDiscount: 95, lawnCostFloorArmed: true },
+        },
+      },
+    };
+    expect(integrityPhase3._private.acceptedEstimateProof(
+      armedEngineResult,
+      { ...BASE_LAWN_VISIT, estimated_price: 10, source_estimate_id: 'est-engine-result-lawn' },
+      serviceIndex,
+      TIER_DISCOUNTS,
+    )).toEqual({ blocked: true });
   });
 
   test('never double-discounts an already-discounted Bronze net ($128 -> $100 without named summary discount)', () => {
