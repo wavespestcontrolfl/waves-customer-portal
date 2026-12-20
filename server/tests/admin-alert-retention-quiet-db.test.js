@@ -150,7 +150,8 @@ maybeDescribe('admin alert quiet policy (live Postgres)', () => {
     const quoteLead = await bell({ category: 'lead', metadata: { estimator_engine: true, quote_promised: true } });
     const customerQuoteForm = await bell({ category: 'lead', metadata: { dedupeKey: 'customer-quote-form:fixture-1', source: 'customer_quote_form' } });
     const repeatQuoteForm = await bell({ category: 'lead', metadata: { dedupeKey: 'lead-repeat-form:fixture-2', source: 'lead_repeat_form' } });
-    const bidDeskLead = await bell({ category: 'lead', metadata: { dedupeKey: 'bid-desk:new:fixture-1' } });
+    const bidDeskNew = await bell({ category: 'lead', metadata: { dedupeKey: 'bid-desk:new:fixture-1' } });
+    const bidDeskAddendum = await bell({ category: 'lead', metadata: { dedupeKey: 'bid-desk:addendum:fixture-1:1' } });
     const predeployUnpriced = await bell({ category: 'alert', metadata: { dedupeKey: 'unpriced-series:fixture-1' } });
     const other = await bell({ category: 'schedule' });
     expect((await run('true')).written).toBe(2);
@@ -160,8 +161,9 @@ maybeDescribe('admin alert quiet policy (live Postgres)', () => {
     expect((await get(quoteLead.id)).done_at).toBeNull();
     expect((await get(customerQuoteForm.id)).done_at).toBeNull();
     expect((await get(repeatQuoteForm.id)).done_at).toBeNull();
+    expect((await get(bidDeskNew.id)).done_at).toBeNull();
     expect((await get(predeployUnpriced.id)).done_at).toBeNull();
-    expect((await get(bidDeskLead.id)).done_by).toBe('quiet-72h');
+    expect((await get(bidDeskAddendum.id)).done_by).toBe('quiet-72h');
     expect((await get(other.id)).done_by).toBe('quiet-72h');
 
     // Past 30 days the nightly age30 safety ceiling still closes contacts/quote-leads, while unpriced-series stays until settled.

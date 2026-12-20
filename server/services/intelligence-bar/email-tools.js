@@ -7,6 +7,7 @@
  */
 
 const db = require('../../models/db');
+const { NOT_A_DRAFT_SQL } = require('../email/label-sql');
 const logger = require('../logger');
 const MODELS = require('../../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('../llm/anthropic-wire');
@@ -447,22 +448,21 @@ async function getEmailThread({ thread_id, from_name, from_email, subject_search
 
 async function draftEmailReply(emailId, threadId, fromName, instructions, customerIds = []) {
   try {
-    // Find the email
+    const received = () => db('emails').whereRaw(NOT_A_DRAFT_SQL);
     let email;
     if (emailId) {
-      email = await db('emails').where('id', emailId).first();
+      email = await received().where('id', emailId).first();
     } else if (threadId) {
-      email = await db('emails').where('gmail_thread_id', threadId).orderBy('received_at', 'desc').first();
+      email = await received().where('gmail_thread_id', threadId).orderBy('received_at', 'desc').first();
     } else if (fromName) {
-      email = await scopeEmailCandidates(db('emails'), customerIds).whereILike('from_name', `%${fromName}%`).orderBy('received_at', 'desc').first();
+      email = await scopeEmailCandidates(received(), customerIds).whereILike('from_name', `%${fromName}%`).orderBy('received_at', 'desc').first();
     }
     if (!email) return { error: 'Email not found' };
 
-    // Load thread context
+    // Load thread context. An unsent draft counts for the customer check, but the AI never reads it.
     const thread = await db('emails')
-      .where('gmail_thread_id', email.gmail_thread_id)
-      .orderBy('received_at', 'asc')
-      .select('id', 'from_name', 'from_address', 'subject', 'body_text', 'received_at', 'customer_id');
+      .where('gmail_thread_id', email.gmail_thread_id).orderBy('received_at', 'asc')
+      .select('id', 'from_name', 'from_address', 'subject', 'body_text', 'received_at', 'customer_id', db.raw(`NOT ${NOT_A_DRAFT_SQL} AS unsent`));
     const targetFailure = await emailReadTargetFailure([email, ...thread], customerIds);
     if (targetFailure) return targetFailure;
 
@@ -500,7 +500,7 @@ Address: ${customer.address_line1 || ''}, ${customer.city || ''}`;
       vendorContext = `\nVENDOR: This is from ${vendor.vendor_name}${vendor.primary_contact ? ` (contact: ${vendor.primary_contact})` : ''}. Keep the tone professional and business-to-business.`;
     }
 
-    const threadText = thread.map(t =>
+    const threadText = thread.filter(t => !t.unsent).map(t =>
       `FROM: ${t.from_name || t.from_address} (${new Date(t.received_at).toLocaleDateString('en-US', { timeZone: 'America/New_York' })})\n${(t.body_text || '').substring(0, 1000)}`
     ).join('\n---\n');
 

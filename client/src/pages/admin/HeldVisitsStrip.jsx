@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/pages/admin/HeldVisitsStrip.jsx
 //
 // "From calls, not on the calendar" strip for the admin Dispatch day view
@@ -124,14 +125,14 @@ function RowActions({ row, opening, onBookRow, onDismiss }) {
       if (mounted.current) setSaving(false);
     }
   };
-  const secondaryLink = cn(buttonStyles({ variant: 'secondary', density: 'comfortable' }), 'no-underline');
+  const actionLink = cn(buttonStyles({ variant: 'primary', density: 'comfortable' }), 'no-underline');
   return (
     <div className="flex shrink-0 flex-col gap-2 md:items-end">
-      <div className="u-mobile-slider flex items-center md:flex-wrap gap-2">
+      <div className="u-mobile-slider flex items-center md:flex-wrap gap-2 [&>*]:min-h-11 [&>*]:shrink-0">
         {row.kind === 'move_day_only' ? (
           <a
             href={moveVisitHref(row)}
-            className={cn(buttonStyles({ variant: 'primary', density: 'comfortable' }), 'no-underline')}
+            className={actionLink}
           >
             {moveLinkLabel(row)}
           </a>
@@ -142,10 +143,10 @@ function RowActions({ row, opening, onBookRow, onDismiss }) {
         )}
         {row.phone && (
           <>
-            <Button variant="secondary" density="comfortable" onClick={() => callViaBridge(row.phone, row.caller_name, undefined, row.customer_id)}>
+            <Button variant="primary" density="comfortable" onClick={() => callViaBridge(row.phone, row.caller_name, undefined, row.customer_id)}>
               Call
             </Button>
-            <a href={textHref(row.phone)} className={secondaryLink}>Text</a>
+            <a href={textHref(row.phone)} className={actionLink}>Text</a>
           </>
         )}
         {onDismiss && !asking && (
@@ -155,7 +156,7 @@ function RowActions({ row, opening, onBookRow, onDismiss }) {
       {asking && (
         <div role="group" aria-label={`Dismiss ${row.caller_name}`} className="flex flex-wrap items-center gap-2 text-14 text-ink-secondary">
           <span>{dismissQuestion(row)}</span>
-          <Button variant="secondary" density="comfortable" loading={saving} onClick={dismiss}>
+          <Button variant="primary" density="comfortable" loading={saving} onClick={dismiss}>
             {saving ? 'Dismissing…' : 'Yes, dismiss'}
           </Button>
           <Button variant="ghost" density="comfortable" disabled={saving} onClick={() => setAsking(false)}>Keep</Button>

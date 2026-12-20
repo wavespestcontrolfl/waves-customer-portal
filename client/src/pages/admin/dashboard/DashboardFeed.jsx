@@ -5,6 +5,6 @@ import { ActionFeedback } from "../../../components/ui/ActionFeedback";
 export default function DashboardFeed({ value, pending, label, onRetry, children }) {
   if (value != null) return children;
   return <ActionFeedback error={!pending} onRetry={pending ? undefined : onRetry}>
-    {pending ? `Loading ${label}…` : `${label} is unavailable.`}
+    {pending ? `Loading ${label}…` : `Could not load ${label}.`}
   </ActionFeedback>;
 }

@@ -1,7 +1,9 @@
 // client/src/components/tech/SendEstimateBar.jsx
 // Inline "Send an estimate" section in Complete Service (owner 2026-12-18, inline chips 2026-12-19).
 // Capture-only: zero live prices, zero send button, optional dedicated yard photo.
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useAdminPortalShellClass } from './fieldPortal';
 import {
   FIELD_FINDING_GRASS_CHOICES,
   FIELD_FINDING_OBSERVATIONS,
@@ -13,21 +15,65 @@ import { Chip } from './FastCompleteParts';
 
 const UPLOAD_FALLBACK_MSG = 'Photo did not upload — you can still complete the visit and flag this for the office.';
 
-function ChipGroup({ label, options, selectedKey, onSelect }) {
+function ChipGroup({ label, name, options, selectedKey, onSelect }) {
+  const admin = useAdminPortalShellClass();
+  const row = useRef(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  function measure() {
+    const el = row.current;
+    if (!el) return;
+    const left = el.scrollLeft > 1;
+    const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 1;
+    setEdges(prev => prev.left === left && prev.right === right ? prev : { left, right });
+  }
+  useEffect(() => {
+    if (!admin || !row.current) return undefined;
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(row.current);
+    return () => observer.disconnect();
+  }, [admin, options]);
+  useEffect(() => {
+    if (!admin || !selectedKey) return;
+    const el = row.current;
+    const selected = el?.querySelector('[aria-pressed="true"]');
+    if (!selected) return;
+    const bounds = el.getBoundingClientRect();
+    const chip = selected.getBoundingClientRect();
+    if (chip.right > bounds.right) el.scrollLeft += chip.right - bounds.right + 4;
+    else if (chip.left < bounds.left) el.scrollLeft -= bounds.left - chip.left + 4;
+  }, [admin, selectedKey]);
   if (!options.length) return null;
+  function arrow(side, Icon, direction) {
+    if (!edges.left && !edges.right) return null;
+    return (
+      <button type="button" className="tech-estimate-arrow" disabled={!edges[side]}
+        aria-label={`Scroll ${name} ${side}`}
+        onClick={() => row.current.scrollBy({ left: direction * row.current.clientWidth * 0.8 })}>
+        <Icon size={18} aria-hidden />
+      </button>
+    );
+  }
   return (
-    <div className="tech-wrapup-block">
-      <span className="tech-product-editor-label">{label}</span>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        {options.map((item) => (
-          <Chip key={item.key} label={item.label} pressed={selectedKey === item.key} onClick={() => onSelect(item.key)} />
-        ))}
+    <div className={label ? 'tech-wrapup-block' : undefined}>
+      {label && <span className="tech-product-editor-label">{label}</span>}
+      <div className={admin ? 'tech-estimate-controls' : undefined}>
+        {arrow('left', ChevronLeft, -1)}
+        <div ref={row} role="group" aria-label={label || name} onScroll={admin ? measure : undefined}
+          className="tech-estimate-options">
+          {options.map(item => (
+            <Chip key={item.key} label={item.label} pressed={selectedKey === item.key} onClick={() => onSelect(item.key)} />
+          ))}
+        </div>
+        {arrow('right', ChevronRight, 1)}
       </div>
     </div>
   );
 }
 
 function PhotoAndNoteBlock({ spotFlag, uploading, uploadError, onPhotoFile, onRemovePhoto, onNote, onClear }) {
+  const admin = useAdminPortalShellClass();
   const fileRef = useRef(null);
   const onFile = (e) => {
     const file = e.target.files?.[0];
@@ -40,16 +86,16 @@ function PhotoAndNoteBlock({ spotFlag, uploading, uploadError, onPhotoFile, onRe
       {spotFlag?.photoId ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           {spotFlag.photoUrl ? <img src={spotFlag.photoUrl} alt="Yard finding preview" style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--tech-border)' }} /> : <span className="tech-visit-muted">Photo attached</span>}
-          <Button type="button" variant="secondary" className="tech-visit-action" onClick={onRemovePhoto}>Remove photo</Button>
+          <Button type="button" variant={admin ? 'ghost' : 'secondary'} className="tech-visit-action" onClick={onRemovePhoto}>Remove photo</Button>
         </div>
       ) : (
-        <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={uploading} onClick={() => fileRef.current?.click()}>
+        <Button type="button" variant={admin ? 'primary' : 'secondary'} className="tech-visit-action tech-visit-wide" loading={uploading} onClick={() => fileRef.current?.click()}>
           {uploading ? 'Uploading photo…' : 'Add yard photo (optional)'}
         </Button>
       )}
       {uploadError && <p className="tech-visit-muted tech-visit-status--warn" role="status">{uploadError}</p>}
-      <Input className="tech-visit-control" type="text" aria-label="Send an estimate office note" maxLength={SPOT_FLAG_NOTE_MAX} value={spotFlag?.note || ''} placeholder="Office note (optional, never shown to customer)" onChange={(e) => onNote(e.target.value)} />
-      <div><Button type="button" variant="secondary" className="tech-visit-action" onClick={onClear}>Clear</Button></div>
+      <Input className="tech-visit-control" type="text" aria-label="Send an estimate office note" maxLength={SPOT_FLAG_NOTE_MAX} value={spotFlag?.note || ''} placeholder="Private office note (optional)" onChange={(e) => onNote(e.target.value)} />
+      <div><Button type="button" variant={admin ? 'ghost' : 'secondary'} className="tech-visit-action" onClick={onClear}>Clear</Button></div>
     </div>
   );
 }
@@ -108,20 +154,19 @@ function EstimatePanel({ view }) {
   };
 
   const grassOptions = selectedKey === 'lawn_care' && view.fieldFindingContext?.hasGrassType !== true ? FIELD_FINDING_GRASS_CHOICES : [];
-  const observations = FIELD_FINDING_OBSERVATIONS[selectedKey] || [];
+  const observations = selectedKey === 'other' ? [] : (FIELD_FINDING_OBSERVATIONS[selectedKey] || []);
   return (
     <section className="tech-visit-choice-section" aria-label="Send an estimate">
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Send an estimate</h3>
         <span className="tech-visit-muted">Office reviews first</span>
       </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        {availableServicesFor(view.fieldFindingContext).map((o) => (
-          <Chip key={o.key} label={o.label} pressed={selectedKey === o.key} onClick={() => selectService(o.key)} />
-        ))}
-      </div>
-      <ChipGroup label="Grass type note (optional)" options={grassOptions} selectedKey={spotFlag.grassType || ''} onSelect={toggle('grassType')} />
-      <ChipGroup label="What you spotted (optional)" options={observations} selectedKey={spotFlag.observationKey || ''} onSelect={toggle('observationKey')} />
+      <ChipGroup name="estimate services" options={availableServicesFor(view.fieldFindingContext)} selectedKey={selectedKey} onSelect={selectService} />
+      <ChipGroup name="grass types" label="Grass type note (optional)" options={grassOptions} selectedKey={spotFlag.grassType || ''} onSelect={toggle('grassType')} />
+      <ChipGroup name="observations" label="What you spotted (optional)" options={observations} selectedKey={spotFlag.observationKey || ''} onSelect={toggle('observationKey')} />
+      {selectedKey === 'other' && (
+        <p className="tech-visit-muted">Use this for work outside the list. Add a note or photo if helpful. The office reviews it and sets the price.</p>
+      )}
       {selectedKey && (
         <PhotoAndNoteBlock
           spotFlag={spotFlag} uploading={uploading} uploadError={uploadError} onPhotoFile={onPhotoFile}

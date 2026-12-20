@@ -22,6 +22,7 @@ let mockLawnBracketRows = [];
 let mockProposalRow = null;
 let mockReadError = null;
 let mockRuleRows = 1; // how many discount rules an update finds
+const mockLimits = []; // every row limit a read asked the database for
 const mockQualifyingEvidence = jest.fn();
 const mockActivePlanCustomer = jest.fn();
 jest.mock('../services/waveguard-existing-services', () => ({
@@ -40,7 +41,7 @@ jest.mock('../models/db', () => {
       join() { return b; },
       select() { return b; },
       orderBy() { return b; },
-      limit() { return b; },
+      limit(count) { mockLimits.push(count); return b; },
       async first() {
         if (table === 'pricing_config') return mockPricingConfigRow;
         if (table === 'service_discount_rules') return mockDiscountRuleRow;
@@ -125,6 +126,7 @@ async function call(baseUrl, method, path, { role = 'technician', body } = {}) {
 
 beforeEach(() => {
   mockWrites.length = 0;
+  mockLimits.length = 0;
   mockPricingConfigRow = null;
   mockDiscountRuleRow = null;
   mockLawnBracketRows = [];
@@ -951,6 +953,17 @@ describe('/margin-check — honors the requested tier, costs are fully allocated
       const expected = Math.round((laborPerVisit + 6.34 + drivePerVisit) * 4 + GLOBAL.ADMIN_ANNUAL);
       expect(pest.estimatedCost).toBe(expected);
     });
+  });
+});
+
+describe('price history reads', () => {
+  it.each([
+    ['/audit-log?limit=all', []], ['/audit-log?limit=30', [30]], ['/audit-log', [50]],
+    ['/changelog?limit=all', []], ['/changelog?limit=900', [500]], ['/changelog', [100]],
+  ])('GET %s asks the database for rows up to %j (none = every entry, for a search)', async (path, limits) => {
+    const { status } = await withServer((baseUrl) => call(baseUrl, 'GET', path, { role: 'admin' }));
+    expect(status).toBe(200);
+    expect(mockLimits).toEqual(limits);
   });
 });
 

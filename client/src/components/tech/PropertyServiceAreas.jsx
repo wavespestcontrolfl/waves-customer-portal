@@ -1,5 +1,6 @@
+// admin-ui-standard: v1
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Card, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Input, Select } from '../ui';
+import { Button, Card, Checkbox, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Input, Select } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import { recordedLawnArea } from '../../lib/lawn-completion';
 
@@ -143,9 +144,9 @@ export default function PropertyServiceAreas({ serviceId, serviceLine, customerI
     } finally { if (current.current.endpoint === startedFor && generation === epoch.current) setBusy(false); }
   }
 
-  if (!data) return error ? <div role="status" className="text-14 text-zinc-600 my-3">
+  if (!data) return error ? <div role="status" className="text-14 text-ink-secondary my-3">
     <p>{error}</p>
-    <Button variant="ghost" className={controlClass} onClick={() => setReloadCount(value => value + 1)} disabled={disabled}>Retry</Button>
+    <Button className={`mt-2 w-full sm:w-auto ${controlClass}`} onClick={() => setReloadCount(value => value + 1)} disabled={disabled}>Retry</Button>
   </div> : null;
   const shownKeys = activeKey ? [activeKey] : Object.keys(AREA_LABELS);
   const savedArea = activeKey ? data.areas[activeKey] : null;
@@ -156,17 +157,16 @@ export default function PropertyServiceAreas({ serviceId, serviceLine, customerI
   // cleared). The property editor (no serviceLine) is unaffected.
   const wholeLawnRecorded = serviceLine === 'lawn' && Number(recordedLawnArea(savedArea)) > 0;
   if (wholeLawnRecorded && onVisitAreaChange && visitArea == null) return null;
+  // The lookup estimates beds and lawn only; a service panel offers it only when its own visible area is the one missing.
+  const canEstimate = (activeKey ? [activeKey] : ['beds', 'lawn']).some(key => (key === 'beds' || key === 'lawn') && !data.areas[key]);
   return <>
-    <Card className="my-4 p-4 text-14 text-zinc-900">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="text-14 font-medium">Property areas</h3>
-        <Button variant="ghost" className={controlClass} onClick={editAreas} disabled={disabled || busy}>Review areas</Button>
-      </div>
-      <div className="flex flex-wrap gap-4">
+    <Card className="my-4 p-4 text-14 text-ink-primary">
+      <h3 className="text-14 font-medium">Property areas</h3>
+      <div className="mt-3 flex flex-wrap gap-4">
         {shownKeys.map(key => <div key={key} className="flex-1 min-w-[220px] max-w-full">
-          <div className="flex items-baseline justify-between gap-3"><span className="text-zinc-600">{AREA_LABELS[key]}</span>
+          <div className="flex items-baseline justify-between gap-3"><span className="text-ink-secondary">{AREA_LABELS[key]}</span>
             <span className="font-medium tabular-nums whitespace-nowrap">{data.areas[key] ? `${displayArea(data.areas[key].sqft)} sq ft` : 'Not recorded'}</span></div>
-          {data.areas[key] && <p className="text-zinc-600 mt-1">{SOURCES[data.areas[key].source]} · {data.areas[key].reviewedAt ? 'Reviewed' : 'Not reviewed'}</p>}
+          {data.areas[key] && <p className="text-ink-secondary mt-1">{SOURCES[data.areas[key].source]} · {data.areas[key].reviewedAt ? 'Reviewed' : 'Not reviewed'}</p>}
         </div>)}
       </div>
       {activeKey && onVisitAreaChange && <div className="mt-4 pt-3 border-t border-zinc-200">
@@ -174,14 +174,14 @@ export default function PropertyServiceAreas({ serviceId, serviceLine, customerI
           <Input className="mt-1 min-h-11 text-16" type="number" min="0" max="1000000" step="1" inputMode="numeric"
             value={effectiveVisitArea} disabled={disabled} onChange={event => onVisitAreaChange(event.target.value)} />
         </label>
-        {visitArea != null && (savedArea?.reviewedAt || wholeLawnRecorded) && <Button variant="ghost" className={controlClass} disabled={disabled}
+        {visitArea != null && (savedArea?.reviewedAt || wholeLawnRecorded) && <Button className={`mt-2 w-full sm:w-auto ${controlClass}`} disabled={disabled}
           onClick={() => onVisitAreaChange(null)}>Use property area</Button>}
       </div>}
-      {/* The lookup estimates beds and lawn only; a service panel offers it
-          only when its own visible area is the one missing. */}
-      {(activeKey ? [activeKey] : ['beds', 'lawn']).some(key => (key === 'beds' || key === 'lawn') && !data.areas[key]) && <Button variant="ghost" className={controlClass}
-        disabled={disabled || busy} onClick={refreshLookup}>{busy ? 'Looking up property…' : 'Get area estimate'}</Button>}
-      {message && <p role="status" className="text-zinc-600 mt-2">{message}</p>}
+      <div className="mt-4 grid grid-flow-col auto-cols-fr gap-2 sm:flex">
+        <Button className={controlClass} onClick={editAreas} disabled={disabled || busy}>Review areas</Button>
+        {canEstimate && <Button className={controlClass} disabled={disabled || busy} onClick={refreshLookup}>{busy ? 'Looking up property…' : 'Get area estimate'}</Button>}
+      </div>
+      {message && <p role="status" className="text-ink-secondary mt-2">{message}</p>}
       {error && !open && <p role="alert" className="text-alert-fg mt-2">{error}</p>}
     </Card>
     <Dialog open={open} onClose={() => !busy && setOpen(false)} layer={1300}>
@@ -191,7 +191,7 @@ export default function PropertyServiceAreas({ serviceId, serviceLine, customerI
           {Object.keys(AREA_LABELS).map(key => <div key={key} className="py-3 border-b border-zinc-200">
             <h3 className="text-14 font-medium">{AREA_LABELS[key]}</h3>
             {data.areas[key] && (String(draft[key]?.sqft) !== String(data.areas[key].sqft) || draft[key]?.source !== data.areas[key].source)
-              && <p className="text-zinc-600 mt-1">Current: {displayArea(data.areas[key].sqft)} sq ft · {SOURCES[data.areas[key].source]}</p>}
+              && <p className="text-ink-secondary mt-1">Current: {displayArea(data.areas[key].sqft)} sq ft · {SOURCES[data.areas[key].source]}</p>}
             <div className="grid sm:grid-cols-2 gap-3 mt-2">
               <label>Area (sq ft)<Input className="mt-1 min-h-11 text-16" aria-label={`${AREA_LABELS[key]} square feet`}
                 type="number" min="0" max="1000000" step="1" value={draft[key]?.sqft ?? ''} disabled={busy}
@@ -201,13 +201,13 @@ export default function PropertyServiceAreas({ serviceId, serviceLine, customerI
                 {Object.entries(SOURCES).map(([value,label]) => <option value={value} key={value}>{label}</option>)}
               </Select></label>
             </div>
-            <label className="flex items-center gap-3 min-h-11 mt-1"><input type="checkbox" className="h-5 w-5 accent-zinc-900"
+            <label className="flex items-center gap-3 min-h-11 mt-1"><Checkbox
               checked={draft[key]?.reviewed || false} disabled={busy} onChange={event => setDraft(prev => ({ ...prev, [key]: { ...prev[key], reviewed: event.target.checked } }))} />Reviewed for this property</label>
           </div>)}
           {error && <p role="alert" className="text-alert-fg mt-3">{error}</p>}
-          {stale && <Button variant="secondary" className={controlClass} disabled={busy} onClick={reloadSavedAreas}>Load latest saved areas</Button>}
+          {stale && <Button className={`mt-3 w-full sm:w-auto ${controlClass}`} disabled={busy} onClick={reloadSavedAreas}>Load latest saved areas</Button>}
         </DialogBody>
-        <DialogFooter><Button variant="secondary" className={controlClass} disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
+        <DialogFooter><Button variant="ghost" className={controlClass} disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
           <Button type="submit" className={controlClass} disabled={busy}>{busy ? 'Saving…' : 'Save reviewed areas'}</Button></DialogFooter>
       </form>
     </Dialog>

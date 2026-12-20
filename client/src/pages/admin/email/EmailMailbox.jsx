@@ -168,7 +168,7 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
     </div>
     <div className="space-y-4 p-4">
       <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" onClick={() => removeEmail(email.id, "archive")} disabled={Boolean(pendingAction)} loading={pendingAction === `archive:${email.id}`} className="gap-2"><Archive size={16} aria-hidden />Archive</Button>
+        {!email.is_archived && <Button variant="secondary" onClick={() => removeEmail(email.id, "archive")} disabled={Boolean(pendingAction)} loading={pendingAction === `archive:${email.id}`} className="gap-2"><Archive size={16} aria-hidden />Archive</Button>}
         <Button variant="secondary" onClick={() => removeEmail(email.id, "trash")} disabled={Boolean(pendingAction)} loading={pendingAction === `trash:${email.id}`} className="gap-2"><Trash2 size={16} aria-hidden />Trash</Button>
         {email.from_address && handleBlockSender && <Button variant="secondary" onClick={() => handleBlockSender(email)} disabled={Boolean(pendingAction)} loading={pendingAction === `block:${email.id}`} className="gap-2"><Ban size={16} aria-hidden />Block sender</Button>}
         <Button variant="secondary" onClick={() => handleReclassify(email.id)} disabled={Boolean(pendingAction)} loading={pendingAction === `reclassify:${email.id}`} className="gap-2"><Sparkles size={16} aria-hidden />Reclassify</Button>
@@ -211,18 +211,17 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
       {!threadState.loading && !threadState.error && thread.length === 0 && <p className="m-0 p-4 text-ink-secondary">No messages in this conversation.</p>}
       {thread.map((message) => <article key={message.id} className="rounded-md border-hairline border-zinc-200 bg-white p-4">
         <div className="mb-2 flex flex-wrap justify-between gap-x-4 gap-y-1">
-          <div className="min-w-0 break-words"><span className="font-medium">{message.from_name || message.from_address}</span> <span className="text-ink-secondary">&lt;{message.from_address}&gt;</span></div>
+          <div className="min-w-0 break-words"><span className="font-medium">{message.from_name || message.from_address}</span>{message.from_address && <span className="text-ink-secondary"> &lt;{message.from_address}&gt;</span>}</div>
           <span className="u-nums text-ui-caption text-ink-secondary">{new Date(message.received_at).toLocaleString("en-US", { timeZone: "America/New_York" })}</span>
         </div>
         {message.to_address && <p className="m-0 mb-3 break-words text-ui-caption text-ink-secondary">To: {message.to_address}</p>}
         <EmailBody html={message.body_html} text={message.body_text} />
         {message.attachments?.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
-          {message.attachments.map((attachment) => <a key={attachment.id}
-            href={`/api/admin/email/message/${message.id}/attachment/${attachment.gmail_attachment_id}`}
-            onClick={(event) => handleDownloadAttachment(event, message, attachment)}
+          {message.attachments.map((attachment) => <button type="button" key={attachment.id}
+            onClick={() => handleDownloadAttachment(message, attachment)}
             className={buttonStyles({ variant: "secondary", density: "comfortable", className: "max-w-full gap-2 whitespace-normal break-words text-left" })}>
             <Paperclip size={16} className="shrink-0" aria-hidden /><span>{attachment.filename} ({Math.round((attachment.size_bytes || 0) / 1024)} KB)</span>
-          </a>)}
+          </button>)}
         </div>}
       </article>)}
       </div>

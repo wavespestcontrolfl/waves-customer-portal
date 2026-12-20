@@ -1,4 +1,5 @@
-import { Checkbox, Field, Input, Select, cn } from "../../components/ui";
+// admin-ui-standard: v1
+import { Button, Checkbox, Field, Input, Select, cn } from "../../components/ui";
 import { THIRD_PARTY_ROLE_OPTIONS, thirdPartyRoleLabel } from "./contractSendFields";
 
 function RecipientModeToggle({ recipientType, onRecipientTypeChange, allowed }) {
@@ -58,13 +59,15 @@ function ThirdPartyUnavailableNotice({ onSwitchToCustomer }) {
       <div>
         Third-party sending is turned off or not allowed for this document. Sending is paused so this does not go to the customer by mistake.
       </div>
-      <button
+      <Button
         type="button"
+        variant="primary"
+        size="sm"
         onClick={onSwitchToCustomer}
-        className="inline-flex min-h-[40px] items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body font-medium text-zinc-900 hover:bg-zinc-50 u-focus-ring"
+        className="min-h-[44px]"
       >
         Switch to customer
-      </button>
+      </Button>
     </div>
   );
 }

@@ -65,8 +65,8 @@ function installFetch({ previewRow }) {
 }
 
 async function addService(query, name) {
-  if (!screen.queryByPlaceholderText('Search services')) fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
-  const box = screen.queryByPlaceholderText('Search services') || screen.getByPlaceholderText('Search to add service');
+  if (!screen.queryByLabelText('Search services')) fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
+  const box = screen.queryByLabelText('Search services') || screen.getByLabelText('Search to add service');
   fireEvent.change(box, { target: { value: query } });
   fireEvent.click(await screen.findByRole('button', { name: new RegExp(name, 'i') }));
 }

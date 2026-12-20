@@ -517,7 +517,7 @@ export default function PendingDraftsTab({ embedded = false }) {
 
       {!loading && !error && visible.length === 0 && (
         <div style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 14, boxShadow: "var(--waves-shadow-panel)", padding: 24, fontSize: 14, color: D.muted }}>
-          No pending drafts. Parked drafts from the click follow-up, campaign, seasonal, estimate-clarify, and photo-triage lanes land here for approval.
+          No pending drafts.
         </div>
       )}
 

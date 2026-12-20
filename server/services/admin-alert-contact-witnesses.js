@@ -240,7 +240,13 @@ async function sharedPhoneItems(conn, smsIdents, since) {
   const shared = new Set();
   for (const ident of smsIdents) {
     const ids = new Set([...ident.peers].flatMap((peer) => [...(tied.get(peer) || [])]));
-    if ([...ids].some((id) => id !== ident.customerId)) shared.add(ident);
+    // Known customer: shared when any other customer id is tied to the phone.
+    // Unknown sender (tracking_text, customerId null): shared only when 2+ distinct
+    // real customers share the phone, so a single converted customer stays unambiguous.
+    const isShared = ident.customerId
+      ? [...ids].some((id) => id !== ident.customerId)
+      : ids.size > 1;
+    if (isShared) shared.add(ident);
   }
   return shared;
 }

@@ -42,6 +42,11 @@ function formatETDate(dt) {
   return dt.toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: TZ });
 }
 
+// A YYYY-MM-DD calendar day as screens print it: "Jul 1, 2026".
+function formatETDateWithYear(ymd) {
+  return parseETDateTime(`${ymd}T12:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: TZ });
+}
+
 // "Mon, Nov 2": a day an office alert names, short enough for a 110-character line.
 function formatETDayDate(dt) {
   return dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: TZ });
@@ -495,7 +500,7 @@ function dateOnlyString(value) {
 module.exports = {
   dateOnlyString,
   lastCompletedWeekEndingET,
-  TZ, parseETDateTime, parseQuotedETDeadline, parseQuotedETDay, expandWeekdayAbbreviations, etWallClockOccurrences, formatETDay, formatETDate, formatETDayDate, formatETTime, etCalendarDayOf, etCalendarDaysUntil,
+  TZ, parseETDateTime, parseQuotedETDeadline, parseQuotedETDay, expandWeekdayAbbreviations, etWallClockOccurrences, formatETDay, formatETDate, formatETDateWithYear, formatETDayDate, formatETTime, etCalendarDayOf, etCalendarDaysUntil,
   etParts, etDateString, etOffsetIso, addETDays, addETBusinessDays, addETDaysAtWallClock, addETMonthsByWeekday, etNthWeekdayOfMonth, startOfETMonth,
   etMonthStart, etMonthEnd, etQuarterStart, etYearStart, etWeekStart, validCalendarDate, validScheduleDate,
   sameDayWindowElapsed, windowDurationMinutes, deriveWindowEnd,

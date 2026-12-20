@@ -6,7 +6,7 @@ const {
 } = require('../services/morning-ops-audit-email');
 const {
   shortName,
-  _private: { checkMattLaunchWatch, checkParkedZelleNotices, shortPayerName, runCheck },
+  _private: { checkMattLaunchWatch, checkParkedZelleNotices, checkUnreadCriticalBells, shortPayerName, runCheck },
 } = require('../services/morning-ops-audit-checks');
 const { _private: { composeNightlyAuditEmail } } = require('../services/auto-dispatch/nightly-audit-email');
 
@@ -246,5 +246,32 @@ describe('Morning Ops & Money Audit Email', () => {
     ));
     expect(broken.ok).toBe(false);
     expect(broken.error).toBe('ECONNRESET');
+  });
+
+  test('checkUnreadCriticalBells flags both >3d critical bells and 24h unread quiet-72h urgent expirations', async () => {
+    const raw = jest.fn()
+      .mockResolvedValueOnce({ rows: [{ cnt: 2 }] })
+      .mockResolvedValueOnce({ rows: [{ cnt: 1, categories: ['review_low_rating'] }] });
+    const res = await checkUnreadCriticalBells({ raw }, SAMPLE_DATE);
+    expect(res.items).toHaveLength(2);
+    expect(res.items[0]).toMatchObject({ key: 'unread-critical-bells:2', bucket: 'adam', urgent48h: true });
+    expect(res.items[1]).toMatchObject({
+      key: 'quiet-unread-critical:2026-12-19:1',
+      bucket: 'adam',
+      urgent48h: true,
+      title: '1 unread urgent bell auto-expired (24h)',
+      detail: 'Closed unread by quiet-72h: review_low_rating',
+    });
+    expect(raw.mock.calls[0][0]).toContain('review_low_rating');
+    expect(raw.mock.calls[0][0]).toContain('reservice-booked:%');
+    expect(raw.mock.calls[0][0]).toContain('bid-desk:new:%');
+    expect(raw.mock.calls[1][0]).toContain("done_by = 'quiet-72h'");
+    expect(raw.mock.calls[1][0]).toContain('read_at IS NULL');
+
+    // Clean day: zero items when both counts are 0
+    const rawClean = jest.fn()
+      .mockResolvedValueOnce({ rows: [{ cnt: 0 }] })
+      .mockResolvedValueOnce({ rows: [{ cnt: 0, categories: null }] });
+    expect((await checkUnreadCriticalBells({ raw: rawClean }, SAMPLE_DATE)).items).toEqual([]);
   });
 });
