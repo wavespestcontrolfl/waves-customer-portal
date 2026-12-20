@@ -22,6 +22,14 @@ function parseJsonObj(raw) {
   }
 }
 
+function persistedPhotoIdsComplete(raw, count) {
+  let ids = raw;
+  if (typeof ids === 'string') {
+    try { ids = JSON.parse(ids); } catch { return false; }
+  }
+  return Number.isInteger(count) && count > 0 && Array.isArray(ids) && ids.length === count && ids.every(Boolean);
+}
+
 function parseClampedTurfHeight(value) {
   if (value === null || value === undefined || value === '') return null;
   const n = Number(value);
@@ -29,8 +37,9 @@ function parseClampedTurfHeight(value) {
 }
 
 function matchesPendingRun(row, {
-  fingerprint, notesPresent, notesHash, turfHeightIn, promptVersion, requireReferee,
+  fingerprint, notesPresent, notesHash, turfHeightIn, promptVersion, requireReferee, photoCount,
 }) {
+  if (photoCount != null && !persistedPhotoIdsComplete(row.photo_ids, photoCount)) return false;
   const rec = parseJsonObj(row.reconciliation);
   if (rec?.photo_fingerprint !== fingerprint) return false;
   if (Boolean(row.technician_notes_present) !== notesPresent) return false;
@@ -88,29 +97,28 @@ async function findRecentMatchingPendingAssess(deps, req, params) {
   const notesHash = visitAssessment.notesFingerprint(technicianNotes);
   const promptVersion = promptFor({ shotList: shotListEnabled, lighting: true, scale2: scoreScaleV2Live() }).version;
   const cutoff = new Date(Date.now() - RECENT_ASSESS_DEDUPE_MS);
-  const candidates = await db('lawn_assessment_runs as r')
-    .join('lawn_assessments as la', 'la.id', 'r.assessment_id')
-    .where({ 'r.customer_id': customerId, 'r.service_id': serviceId, 'r.status': 'complete' })
-    .where((q) => q.where('la.confirmed_by_tech', false).orWhereNull('la.confirmed_by_tech'))
-    .where('r.created_at', '>=', cutoff)
-    .orderBy('r.created_at', 'desc')
-    .limit(5)
-    .select('r.*', 'la.id as la_id');
-  const match = candidates.find((row) => matchesPendingRun(row, {
+  const latest = await db('lawn_assessments').where({ customer_id: customerId, service_id: serviceId })
+    .orderBy('created_at', 'desc').orderBy('updated_at', 'desc').first('id', 'confirmed_by_tech');
+  if (!latest || latest.confirmed_by_tech) return null;
+  const match = await db('lawn_assessment_runs')
+    .where({ assessment_id: latest.id, customer_id: customerId, service_id: serviceId, status: 'complete' })
+    .where('created_at', '>=', cutoff).first();
+  if (!match || !matchesPendingRun(match, {
     fingerprint,
     notesPresent: Boolean(technicianNotes),
     notesHash,
     turfHeightIn,
     promptVersion,
     requireReferee: !preSprayMode && refereeLive,
-  }));
-  if (!match) return null;
-  const assessment = await db('lawn_assessments').where({ id: match.la_id }).first();
+    photoCount: photos.length,
+  })) return null;
+  const assessment = await db('lawn_assessments').where({ id: latest.id }).first();
   if (!assessment || assessment.confirmed_by_tech) return null;
   if (!photoLabelsMatch(photos, assessment.photos, { labelPick: labelPickLive(), shotList })) return null;
   const photoRows = await db('lawn_assessment_photos')
     .where({ assessment_id: assessment.id })
     .orderBy('photo_order', 'asc');
+  if (photoRows.length !== photos.length) return null;
   return { assessment, visitRun: match, photoRows, scheduledService: svc };
 }
 
@@ -170,6 +178,7 @@ function createRecentAssessDedupeMiddleware(deps) {
 module.exports = {
   RECENT_ASSESS_DEDUPE_MS,
   parseClampedTurfHeight,
+  persistedPhotoIdsComplete,
   matchesPendingRun,
   photoLabelsMatch,
   createRecentAssessDedupeMiddleware,
