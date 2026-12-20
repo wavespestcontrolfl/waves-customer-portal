@@ -361,11 +361,11 @@ async function checkYesterdayCloseout(conn, nowDate) {
 
 async function checkPaymentsAndQuotes(conn, nowDate, loadDrafts = loadActionableUnsentDrafts) {
   const items = [];
-  const allDrafts = await loadDrafts({ now: nowDate, conn, lookbackDays: 30 });
+  const allDrafts = await loadDrafts({ now: nowDate, conn, lookbackDays: 30, pricedOnly: true });
   const drafts = (allDrafts || []).filter((d) => !d.needsPrice);
   if (drafts.length > 0) {
     const ids = drafts.map((d) => String(d.id)).sort().join(',');
-    const total = drafts.reduce((sum, d) => sum + num(d.oneTimeTotal || d.annualTotal || d.monthlyTotal), 0);
+    const total = drafts.reduce((sum, d) => sum + num(d.oneTimeTotal || d.annualTotal || d.monthlyTotal || d.proposalTotal), 0);
     items.push({
       key: `unsent-drafts:${idHash(ids)}`,
       bucket: 'adam',

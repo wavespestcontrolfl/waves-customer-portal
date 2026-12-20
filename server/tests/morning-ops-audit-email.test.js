@@ -372,24 +372,41 @@ describe('Morning Ops & Money Audit Email', () => {
     expect(sixOfficePlusCommercial.find((i) => i.bucket === 'adam').title).toBe('Commercial quote: Morgan B.');
   });
 
-  test('checkPaymentsAndQuotes reuses canonical unsent-draft loader, excludes $0 needsPrice placeholders, and totals priced drafts', async () => {
+  test('checkPaymentsAndQuotes reuses canonical unsent-draft loader with pricedOnly pre-dedupe and commercial proposal totals', async () => {
+    const { _private: { filterActionableUnsentDrafts } } = require('../services/estimate-stuck-alert');
+    // Newer $0 draft must NOT hide an older $450 priced draft at the same property when pricedOnly: true
+    const filtered = filterActionableUnsentDrafts(
+      [
+        { id: 'd-older-priced', customer_id: 'c1', customer_phone: '9415550001', address: '100 Main St, Bradenton, FL 34205', created_at: '2026-12-16T10:00:00Z', annual_total: 450, onetime_total: 0, monthly_total: 0 },
+        { id: 'd-newer-zero', customer_id: 'c1', customer_phone: '9415550001', address: '100 Main St, Bradenton, FL 34205', created_at: '2026-12-17T10:00:00Z', annual_total: 0, onetime_total: 0, monthly_total: 0 },
+        { id: 'd-comm', customer_id: 'c2', customer_phone: '9415550002', address: '200 Plaza Blvd, Sarasota, FL 34231', created_at: '2026-12-16T10:00:00Z', annual_total: 0, onetime_total: 0, monthly_total: 0, estimate_data: { proposal: { correctiveWork: [{ label: 'Termite', amount: 250 }] } } },
+      ],
+      [],
+      SAMPLE_DATE,
+      null,
+      { pricedOnly: true },
+    );
+    expect(filtered.map((d) => d.id)).toEqual(['d-older-priced', 'd-comm']);
+    expect(filtered.find((d) => d.id === 'd-comm').proposalTotal).toBe(250);
+
     const loadDrafts = jest.fn(async () => [
-      { id: 'd-zero', needsPrice: true, oneTimeTotal: 0, annualTotal: 0, monthlyTotal: 0 },
-      { id: 'd-b', needsPrice: false, oneTimeTotal: 250, annualTotal: 0, monthlyTotal: 0 },
-      { id: 'd-a', needsPrice: false, oneTimeTotal: 0, annualTotal: 436, monthlyTotal: 36.33 },
+      { id: 'd-zero', needsPrice: true, oneTimeTotal: 0, annualTotal: 0, monthlyTotal: 0, proposalTotal: 0 },
+      { id: 'd-b', needsPrice: false, oneTimeTotal: 250, annualTotal: 0, monthlyTotal: 0, proposalTotal: 0 },
+      { id: 'd-a', needsPrice: false, oneTimeTotal: 0, annualTotal: 436, monthlyTotal: 36.33, proposalTotal: 0 },
+      { id: 'd-c', needsPrice: false, oneTimeTotal: 0, annualTotal: 0, monthlyTotal: 0, proposalTotal: 250 },
     ]);
     const mockConn = { raw: jest.fn(async () => ({ rows: [{ cnt: 0 }] })) };
     const res = await checkPaymentsAndQuotes(mockConn, SAMPLE_DATE, loadDrafts);
-    expect(loadDrafts).toHaveBeenCalledWith({ now: SAMPLE_DATE, conn: mockConn, lookbackDays: 30 });
+    expect(loadDrafts).toHaveBeenCalledWith({ now: SAMPLE_DATE, conn: mockConn, lookbackDays: 30, pricedOnly: true });
     expect(res.items).toHaveLength(1);
     expect(res.items[0]).toMatchObject({
       bucket: 'adam',
-      title: '2 unsent quote drafts >24h ($686)',
-      dollarImpact: 686,
+      title: '3 unsent quote drafts >24h ($936)',
+      dollarImpact: 936,
     });
 
     const emptyRes = await checkPaymentsAndQuotes(mockConn, SAMPLE_DATE, async () => [
-      { id: 'd-only-zero', needsPrice: true, oneTimeTotal: 0, annualTotal: 0, monthlyTotal: 0 },
+      { id: 'd-only-zero', needsPrice: true, oneTimeTotal: 0, annualTotal: 0, monthlyTotal: 0, proposalTotal: 0 },
     ]);
     expect(emptyRes.items).toEqual([]);
   });

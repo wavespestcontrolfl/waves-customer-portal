@@ -533,27 +533,29 @@ function parseEstData(raw) {
   }
 }
 
-function lineHasPositiveAmount(line) {
-  if (!line || typeof line !== 'object') return false;
-  return [line.amount, line.price, line.total, line.annual, line.monthly, line.perVisit, line.unitPrice]
-    .some((v) => Number(v) > 0);
-}
-
-function hasCommercialProposalPrice(row) {
+function commercialProposalTotal(row) {
   const proposal = parseEstData(row?.estimate_data)?.proposal;
-  if (!proposal || typeof proposal !== 'object') return false;
+  if (!proposal || typeof proposal !== 'object') return 0;
   const buildingLines = (Array.isArray(proposal.buildings) ? proposal.buildings : [])
     .flatMap((b) => (Array.isArray(b?.lineItems) ? b.lineItems : []));
   const programLines = Array.isArray(proposal.programs) ? proposal.programs : [];
   const corrective = Array.isArray(proposal.correctiveWork) ? proposal.correctiveWork : [];
-  return [...buildingLines, ...programLines, ...corrective].some(lineHasPositiveAmount);
+  let sum = 0;
+  for (const line of [...buildingLines, ...programLines, ...corrective]) {
+    if (!line || typeof line !== 'object') continue;
+    const val = [line.amount, line.price, line.total, line.annual, line.monthly, line.perVisit, line.unitPrice]
+      .map(Number)
+      .find((v) => Number.isFinite(v) && v > 0);
+    if (val) sum += val;
+  }
+  return Math.round(sum * 100) / 100;
 }
 
 function draftHasPrice(row) {
   if (Number(row?.annual_total || 0) > 0 || Number(row?.onetime_total || 0) > 0 || Number(row?.monthly_total || 0) > 0) {
     return true;
   }
-  return hasCommercialProposalPrice(row);
+  return commercialProposalTotal(row) > 0;
 }
 
 function toActionableDraft(row, nowMs) {
@@ -568,6 +570,7 @@ function toActionableDraft(row, nowMs) {
     annualTotal: Number(row.annual_total || 0),
     oneTimeTotal: Number(row.onetime_total || 0),
     monthlyTotal: Number(row.monthly_total || 0),
+    proposalTotal: commercialProposalTotal(row),
   };
 }
 
@@ -613,10 +616,12 @@ function isActionableDraftCandidate(row, sentByKey, kept, bookedByCustomer) {
   return !kept.some((prev) => isDuplicateDraftForSameOwnerAndProperty(row, prev));
 }
 
-function filterActionableUnsentDrafts(rawDrafts, deliveredRows, now, bookedByCustomer = null) {
+function filterActionableUnsentDrafts(rawDrafts, deliveredRows, now, bookedByCustomer = null, { pricedOnly = false } = {}) {
   const nowMs = now.getTime();
   const sentByKey = buildSentByOwnerMap(enrichSupersededDeliveryRows(deliveredRows));
-  const sorted = [...(rawDrafts || [])].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  const sorted = [...(rawDrafts || [])]
+    .filter((row) => !pricedOnly || draftHasPrice(row))
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   const kept = [];
   for (const row of sorted) {
     if (!isActionableDraftCandidate(row, sentByKey, kept, bookedByCustomer)) continue;
@@ -691,7 +696,7 @@ async function loadSupersededDeliveredEstimates(conn, since) {
     );
 }
 
-async function loadActionableUnsentDrafts({ now = new Date(), conn = db, lookbackDays = UNSENT_DRAFT_LOOKBACK_DAYS } = {}) {
+async function loadActionableUnsentDrafts({ now = new Date(), conn = db, lookbackDays = UNSENT_DRAFT_LOOKBACK_DAYS, pricedOnly = false } = {}) {
   const cutoff24h = new Date(now.getTime() - UNSENT_DRAFT_MIN_AGE_MS);
   const lookback = new Date(now.getTime() - lookbackDays * 24 * 60 * 60 * 1000);
 
@@ -723,7 +728,7 @@ async function loadActionableUnsentDrafts({ now = new Date(), conn = db, lookbac
     loadSupersededDeliveredEstimates(conn, lookback),
     loadBookedVisitsForDrafts(conn, rawDrafts),
   ]);
-  return filterActionableUnsentDrafts(rawDrafts, Array.isArray(deliveredRows) ? deliveredRows : [], now, bookedByCustomer);
+  return filterActionableUnsentDrafts(rawDrafts, Array.isArray(deliveredRows) ? deliveredRows : [], now, bookedByCustomer, { pricedOnly });
 }
 
 /**
