@@ -98,10 +98,10 @@ describe('CustomersPageV2 Map loading', () => {
   it('keeps the Directory search and filters on every Map page', async () => {
     const requests = [];
     vi.stubGlobal('fetch', serverOf(700, { onRequest: (params) => requests.push(params) }));
-    openMap('&healthRisk=high');
+    openMap('&healthRisk=at_risk');
     await screen.findByTestId('map-input');
     await waitFor(() => expect(requests.length).toBe(2));
-    expect(requests.map((params) => params.get('healthRisk'))).toEqual(['high', 'high']);
+    expect(requests.map((params) => params.get('section'))).toEqual(['at_risk', 'at_risk']);
   });
 
   it('shows the Retry card when the first page fails, then loads the full set on Retry', async () => {

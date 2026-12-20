@@ -16,7 +16,7 @@ describe("customer table view settings", () => {
   it("allowlists filters without erasing editable health-score bounds", () => {
     const normalized = normalizeCustomerTableViewState({
       search: "x".repeat(200),
-      filterStage: "injected",
+      section: "injected",
       filterTier: "Diamond",
       sortBy: "privateField",
       pageSize: 75,
@@ -34,7 +34,7 @@ describe("customer table view settings", () => {
 
     expect(normalized.search).toHaveLength(160);
     expect(normalized).toMatchObject({
-      filterStage: "all",
+      section: "all",
       filterTier: "all",
       sortBy: "lastName",
       pageSize: 100,

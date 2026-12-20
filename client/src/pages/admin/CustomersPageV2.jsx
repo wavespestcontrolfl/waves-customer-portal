@@ -109,6 +109,9 @@ import { Select, Textarea,
   TablePagination,
   TableSavedViews,
   TableToolbar,
+  Tabs,
+  TabList,
+  Tab,
   inputStyles,
   UiSurface,
   useUiDensity,
@@ -119,7 +122,7 @@ import { formatETDateOnly } from "../../lib/timezone";
 import { ARCHIVE_BILLING_NOTE, archiveConfirmMessage } from "../../lib/customerArchiveCopy";
 import {
   ALL_CUSTOMER_TABLE_COLUMNS,
-  CUSTOMER_HEALTH_RISKS,
+  CUSTOMER_SECTIONS,
   CUSTOMER_TABLE_COLUMNS,
   CUSTOMER_TABLE_VIEW_DEFAULTS,
   normalizeCustomerTableViewState,
@@ -1187,18 +1190,13 @@ function CustomerDirectoryToolbar({
 }
 
 // --- Filter pill ---
-function FilterPill({ active, onClick, alert = false, children }) {
+function FilterPill({ active, onClick, children }) {
   return (
     <button data-ui-text-action
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={cn(
-        "u-focus-ring shrink-0 text-14 px-3 min-h-11 rounded-[10px] border-hairline whitespace-nowrap transition-colors",
-        active && alert
-          ? "bg-alert-bg text-alert-fg border-alert-fg font-semibold"
-          : "ui-btn-secondary",
-      )}
+      className="u-focus-ring shrink-0 text-14 px-3 min-h-11 rounded-[10px] border-hairline whitespace-nowrap transition-colors ui-btn-secondary"
     >
       {children}
     </button>
@@ -1280,16 +1278,30 @@ function customerDirectoryPageSize(tableControlsActive, selectedPageSize) {
 function customerTableMode(searchParams, { view, workspaceMode, isAdmin, isMobile }) {
   const tableControlsRequested = searchParams.get("tableControls") !== "0";
   const workspaceTableControls = tableControlsRequested && workspaceMode;
-  const healthRisk = searchParams.get("healthRisk");
-  const homeNotes = searchParams.get("homeNotes");
   const tableControlsEnabled = workspaceTableControls && view === "directory";
   return {
     tableControlsEnabled,
     compactDirectory: tableControlsEnabled && isMobile && isAdmin,
     savedViewsEnabled: searchParams.get("savedViews") === "1" && workspaceTableControls,
-    explicitHealthRisk: CUSTOMER_HEALTH_RISKS.has(healthRisk) ? healthRisk : null,
-    explicitHomeNotes: homeNotes === "missing" || homeNotes === "has" ? homeNotes : null,
+    showSections: isAdmin && view === "directory",
+    linkedSection: isAdmin ? customerSectionFromLink(searchParams) : null,
   };
+}
+
+// A link from an alert names one list by its old filter.
+function customerSectionFromLink(params) {
+  if (params.get("healthRisk") === "at_risk") return "at_risk";
+  return params.get("homeNotes") === "missing" ? "no_house_note" : null;
+}
+
+function CustomerSections({ value, onChange }) {
+  return (
+    <Tabs value={value} onValueChange={onChange} className="mb-3">
+      <TabList scrollable aria-label="Customer lists">
+        {CUSTOMER_SECTIONS.map(({ key, label }) => <Tab key={key} value={key}>{label}</Tab>)}
+      </TabList>
+    </Tabs>
+  );
 }
 
 function customerDirectoryPath(customerId, currentParams) {
@@ -1911,12 +1923,6 @@ function CustomerFiltersDialog({
   setFilterLastVisited,
   filterCards,
   setFilterCards,
-  filterHomeNotes,
-  setFilterHomeNotes,
-  filterStage,
-  setFilterStage,
-  filterHasBalance,
-  setFilterHasBalance,
   filterTier,
   setFilterTier,
   onClearFilters,
@@ -1960,7 +1966,7 @@ function CustomerFiltersDialog({
             ))}
           </div>{" "}
         </div>{" "}
-        {/* Cards on file, Status and Has Balance read fields the server withholds from a technician: they would count as active and change nothing. */}
+        {/* Cards on file reads a field the server withholds from a technician: it would count as active and change nothing. */}
         {isAdmin && (
           <>
         <div className="mb-4">
@@ -1978,57 +1984,6 @@ function CustomerFiltersDialog({
                 key={o.v}
                 active={filterCards === o.v}
                 onClick={() => setFilterCards(o.v)}
-              >
-                {o.l}
-              </FilterPill>
-            ))}
-          </div>{" "}
-        </div>{" "}
-        <div className="mb-4">
-          {" "}
-          <div className="text-14 font-medium text-ink-secondary mb-1.5">
-            Status
-          </div>{" "}
-          <div className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain pb-1 sm:flex-wrap">
-            {[
-              { v: "all", l: "All" },
-              { v: "active_customer", l: "Active" },
-              { v: "new_lead", l: "New Lead" },
-              { v: "at_risk", l: "At Risk", alert: true },
-            ].map((s) => (
-              <FilterPill
-                key={s.v}
-                active={filterStage === s.v}
-                alert={s.alert}
-                onClick={() => setFilterStage(s.v)}
-              >
-                {s.l}
-              </FilterPill>
-            ))}
-            <FilterPill
-              active={filterHasBalance}
-              alert
-              onClick={() => setFilterHasBalance(!filterHasBalance)}
-            >
-              Has Balance
-            </FilterPill>{" "}
-          </div>{" "}
-        </div>{" "}
-        <div className="mb-4">
-          {" "}
-          <div className="text-14 font-medium text-ink-secondary mb-1.5">
-            House notes
-          </div>{" "}
-          <div className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain pb-1 sm:flex-wrap">
-            {[
-              { v: "all", l: "Any" },
-              { v: "missing", l: "Missing note" },
-              { v: "has", l: "Has note" },
-            ].map((o) => (
-              <FilterPill
-                key={o.v}
-                active={filterHomeNotes === o.v}
-                onClick={() => setFilterHomeNotes(o.v)}
               >
                 {o.l}
               </FilterPill>
@@ -2284,29 +2239,25 @@ function useDirectoryState(options, {
   };
 }
 
-function clearCustomerDirectoryFilters(setTableState, setSearchParams, clearSearch = false) {
+// The list (section) is not a filter: a reset leaves it, and the link that opened it, alone.
+function clearCustomerDirectoryFilters(setTableState, clearSearch = false) {
   setTableState((current) => ({
     ...current,
     search: clearSearch ? "" : current.search,
     healthFilters: {},
     filterTier: "all",
-    filterStage: "all",
     filterLastVisited: "all",
     filterCards: "all",
-    filterHomeNotes: "all",
-    filterHasBalance: false,
     page: 1,
     scrollTop: 0,
   }));
-  setSearchParams(
-    (current) => {
-      const next = new URLSearchParams(current);
-      next.delete("healthRisk");
-      next.delete("homeNotes");
-      return next;
-    },
-    { replace: true },
-  );
+}
+
+function withoutFilterLinks(current) {
+  const next = new URLSearchParams(current);
+  next.delete("healthRisk");
+  next.delete("homeNotes");
+  return next;
 }
 
 export default function CustomersPageV2() {
@@ -2363,8 +2314,8 @@ export default function CustomersPageV2() {
     tableControlsEnabled,
     compactDirectory,
     savedViewsEnabled,
-    explicitHealthRisk,
-    explicitHomeNotes,
+    showSections,
+    linkedSection,
   } = customerTableMode(searchParams, { ...customerRoute, isMobile, isAdmin });
   const directoryActive = view === "directory" && !selected360Id && !isNewCustomerRoute;
   const context = useOutletContext();
@@ -2379,40 +2330,22 @@ export default function CustomersPageV2() {
     defaults: CUSTOMER_TABLE_VIEW_DEFAULTS,
     normalize: normalizeCustomerTableViewState,
     initialState: (loaded) => {
-      let next = savedList?.options.tableState ?? loaded;
-      if (explicitHealthRisk) {
-        const changed = next.healthFilters.healthRisk !== explicitHealthRisk;
-        next = {
-          ...next,
-          healthFilters: { ...next.healthFilters, healthRisk: explicitHealthRisk },
-          page: changed ? 1 : next.page,
-          scrollTop: changed ? 0 : next.scrollTop,
-        };
-      }
-      if (isAdmin && explicitHomeNotes) {
-        const changed = next.filterHomeNotes !== explicitHomeNotes;
-        next = {
-          ...next,
-          filterHomeNotes: explicitHomeNotes,
-          page: changed ? 1 : next.page,
-          scrollTop: changed ? 0 : next.scrollTop,
-        };
-      }
-      return next;
+      const next = savedList?.options.tableState ?? loaded;
+      return linkedSection && next.section !== linkedSection
+        ? { ...next, section: linkedSection, page: 1, scrollTop: 0 }
+        : next;
     },
   });
   const { state: tableState, setState: setTableState } = savedViewController;
   const {
     search,
-    filterStage,
+    section,
     filterTier,
     healthFilters,
     sortBy,
     sortDir,
-    filterHasBalance,
     filterLastVisited,
     filterCards,
-    filterHomeNotes,
     page,
     pageSize: selectedPageSize,
     visibleColumns,
@@ -2425,13 +2358,20 @@ export default function CustomersPageV2() {
     }));
   };
   const setSearch = (value) => setTableField("search", value);
-  const setFilterStage = (value) => setTableField("filterStage", value);
   const setFilterTier = (value) => setTableField("filterTier", value);
   const setHealthFilters = (value) => setTableField("healthFilters", value);
-  const setFilterHasBalance = (value) => setTableField("filterHasBalance", value);
   const setFilterLastVisited = (value) => setTableField("filterLastVisited", value);
   const setFilterCards = (value) => setTableField("filterCards", value);
-  const setFilterHomeNotes = (value) => setTableField("filterHomeNotes", value);
+  // Staff's own choice drops the link that opened a list, so the list they chose stays.
+  const leaveLinkedList = () => {
+    if (!linkedSection) return;
+    linkedSectionRef.current = null;
+    setSearchParams(withoutFilterLinks, { replace: true });
+  };
+  const chooseSection = (key) => {
+    setTableField("section", key);
+    leaveLinkedList();
+  };
   const setVisibleColumns = (value) => setTableField("visibleColumns", value, { resetPage: false });
   const setPage = (value) => setTableState((current) => ({
     ...current,
@@ -2697,15 +2637,14 @@ export default function CustomersPageV2() {
     setMapPartialError(null);
     const params = new URLSearchParams();
     if (search.trim()) params.set("search", search.trim());
-    if (filterStage !== "all") params.set("stage", filterStage);
     if (filterTier !== "all") params.set("tier", filterTier);
     if (filterCards !== "all") params.set("cards", filterCards);
-    if (filterHasBalance) params.set("hasBalance", "true");
     if (filterLastVisited !== "all")
       params.set("lastVisited", filterLastVisited);
-    if (isAdmin && filterHomeNotes !== "all")
-      params.set("homeNotes", filterHomeNotes);
     if (isAdmin) {
+      // "gold", "owes" or "no card" in the search finds those customers, not only a name.
+      params.set("searchStatus", "1");
+      if (section !== "all") params.set("section", section);
       for (const [key, value] of Object.entries(healthFilters)) {
         if (value !== "") params.set(key, value);
       }
@@ -2780,53 +2719,25 @@ export default function CustomersPageV2() {
     [],
   );
 
-  // A recognized URL risk is an explicit deep-link instruction. It overlays
-  // the remembered risk on entry (initialState above) and on later browser
-  // history changes. Initial URL absence leaves the remembered setting alone.
-  const explicitHealthRiskRef = useRef(explicitHealthRisk);
+  // A link opens its list on entry (initialState above) and on a later history move. A history move from the
+  // link to the bare page shows all again; leaveLinkedList does not.
+  const linkedSectionRef = useRef(linkedSection);
   useEffect(() => {
-    const previous = explicitHealthRiskRef.current;
-    explicitHealthRiskRef.current = explicitHealthRisk;
-    // Initial absence leaves remembered state intact. Once a recognized URL
-    // risk has been present, navigating to a bare URL explicitly clears it.
-    if (explicitHealthRisk === previous) return;
-    const nextRisk = explicitHealthRisk || "";
-    if (tableState.healthFilters.healthRisk === nextRisk) return;
-    setTableState((current) => ({
-      ...current,
-      healthFilters: { ...current.healthFilters, healthRisk: nextRisk },
-      page: 1,
-      scrollTop: 0,
-    }));
-  }, [explicitHealthRisk, setTableState, tableState.healthFilters.healthRisk]);
-
-  const activeUrlHomeNotes = isAdmin ? explicitHomeNotes : null;
-  const explicitHomeNotesRef = useRef(activeUrlHomeNotes);
-  useEffect(() => {
-    const previous = explicitHomeNotesRef.current;
-    explicitHomeNotesRef.current = activeUrlHomeNotes;
-    if (activeUrlHomeNotes === previous) return;
-    const nextHomeNotes = activeUrlHomeNotes || "all";
-    if (tableState.filterHomeNotes === nextHomeNotes) return;
-    setTableState((current) => ({
-      ...current,
-      filterHomeNotes: nextHomeNotes,
-      page: 1,
-      scrollTop: 0,
-    }));
-  }, [activeUrlHomeNotes, setTableState, tableState.filterHomeNotes]);
+    const previous = linkedSectionRef.current;
+    linkedSectionRef.current = linkedSection;
+    if (linkedSection === previous) return;
+    setTableField("section", linkedSection || "all");
+  }, [linkedSection]);
 
   // The shared controller normalizes every write into fresh object/array
   // identities. Only request-bearing values belong in this stable key, so a
   // scroll or column write cannot refetch or reset pagination.
   const customerQueryKey = JSON.stringify([
     search,
-    filterStage,
+    section,
     filterTier,
     filterCards,
-    filterHasBalance,
     filterLastVisited,
-    filterHomeNotes,
     healthFilters.healthGrade,
     healthFilters.healthRisk,
     healthFilters.minHealthScore,
@@ -2934,29 +2845,17 @@ export default function CustomersPageV2() {
   const activeFilterCount =
     [filterTier, filterLastVisited].filter((value) => value !== "all").length +
     (isAdmin
-      ? [filterStage, filterCards, filterHomeNotes].filter((value) => value !== "all").length +
-        Number(filterHasBalance) +
+      ? Number(filterCards !== "all") +
         Object.values(healthFilters).filter((value) => value !== "").length
       : 0);
 
-  const resetTableFilters = () => clearCustomerDirectoryFilters(setTableState, setSearchParams, true);
-  const clearDirectoryFilters = () => clearCustomerDirectoryFilters(setTableState, setSearchParams, false);
+  const resetTableFilters = () => clearCustomerDirectoryFilters(setTableState, true);
+  const clearDirectoryFilters = () => clearCustomerDirectoryFilters(setTableState);
   const applySavedView = async (id) => {
     const applied = await savedViewController.applyView(id);
     if (!applied) return null;
     setSavedViewApplication((current) => current + 1);
-    const nextRisk = applied.healthFilters.healthRisk || null;
-    if (searchParams.get("healthRisk") !== nextRisk) {
-      setSearchParams(
-        (current) => {
-          const next = new URLSearchParams(current);
-          if (nextRisk) next.set("healthRisk", nextRisk);
-          else next.delete("healthRisk");
-          return next;
-        },
-        { replace: true },
-      );
-    }
+    leaveLinkedList();
     return applied;
   };
 
@@ -2999,12 +2898,6 @@ export default function CustomersPageV2() {
             setFilterLastVisited={setFilterLastVisited}
             filterCards={filterCards}
             setFilterCards={setFilterCards}
-            filterHomeNotes={filterHomeNotes}
-            setFilterHomeNotes={setFilterHomeNotes}
-            filterStage={filterStage}
-            setFilterStage={setFilterStage}
-            filterHasBalance={filterHasBalance}
-            setFilterHasBalance={setFilterHasBalance}
             filterTier={filterTier}
             setFilterTier={setFilterTier}
             onClearFilters={clearDirectoryFilters}
@@ -3063,6 +2956,7 @@ export default function CustomersPageV2() {
         onReset={resetTableFilters}
         onClearFilters={clearDirectoryFilters}
       />
+      {showSections && <CustomerSections value={section} onChange={chooseSection} />}
 
       {/* Context-specific mobile stage picker */}
       <div className="sm:hidden">
