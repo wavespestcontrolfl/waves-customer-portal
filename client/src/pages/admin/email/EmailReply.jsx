@@ -6,6 +6,7 @@ import { ActionFeedback } from "../../../components/ui/ActionFeedback";
 import EmailQuickLinks from "../../../components/admin/EmailQuickLinks";
 import { appendStaticLinkClause } from "../../../lib/composerLinks";
 import EmailSendOutcome from "./EmailSendOutcome";
+import { replyAddress } from "./replyAddress";
 import ScheduleSendMenu from "./ScheduleSendMenu";
 import ScheduleUnconfirmed from "./ScheduleUnconfirmed";
 
@@ -17,13 +18,9 @@ export default function EmailReply({ active, sender, mailbox, editor }) {
   const attempt = editor.sendAttempts[attemptKey];
   // The text must not change while it is being sent or scheduled.
   const busy = sending || editor.scheduling === "reply";
-  // ADMIN-BUG-R22: relayed mail (contact forms, lead marketplaces, ticketing)
-  // has a no-reply From with the real recipient in Reply-To — the reply must
-  // target and display that address, not the relay's From.
-  const effectiveRecipient = selectedEmail.reply_to || selectedEmail.from_address;
-  const replyLabel = effectiveRecipient !== selectedEmail.from_address
-    ? `Reply to ${effectiveRecipient} (via ${sender})`
-    : `Reply to ${sender}`;
+  const effectiveRecipient = replyAddress(selectedEmail);
+  const relayed = effectiveRecipient === selectedEmail.reply_to ? ` (via ${sender})` : "";
+  const replyLabel = effectiveRecipient === selectedEmail.from_address ? `Reply to ${sender}` : `Reply to ${effectiveRecipient}${relayed}`;
   return <section aria-label="Email reply" className="rounded-md border-hairline border-zinc-200 bg-white p-4">
     <Field label={replyLabel}>
       <Textarea value={replyText} aria-label="Reply" onChange={(event) => setReplyDraft(selectedEmail.id, event.target.value)} placeholder="Type your reply..." rows={4} />

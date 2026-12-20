@@ -38,6 +38,7 @@ function parseBlockTarget(override, blockInput) {
 }
 
 // The phone shows one share sheet at a time, and two files of one name would take one place there.
+// Files go in the order they arrive: a download that hangs must not hold up the next one or a retry.
 let lastSave = Promise.resolve();
 function saveInTurn(blob, filename) {
   const saved = lastSave.then(() => downloadBlob(blob, filename));

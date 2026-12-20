@@ -61,7 +61,7 @@ const HTML_WORDS_SQL = `(COALESCE(emails.body_text, '') = '' AND (NOT emails.is_
   AND emails.body_html ~* ('(^|>)[^<]*' || ${SEARCH_WORD_REGEX_SQL} || '[^<]*($|<(\\?!/style))'))`;
 const LIST_COLUMNS = ['id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address',
   'reply_to', 'subject', 'snippet', 'has_attachments', 'received_at', 'is_read', 'is_starred',
-  'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id'];
+  'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id', 'label_ids'];
 // One read gives the page and the count: a search reads every message, so it must not run twice.
 async function readListPage(query, { offset, limit }) {
   const rows = await query.clone()
@@ -300,7 +300,7 @@ async function applyInGmail(change) {
 // GET /message/:id — full email with body
 router.get('/message/:id', async (req, res) => {
   try {
-    const email = await db('emails').where('id', req.params.id).first();
+    const email = await db('emails').where('id', req.params.id).whereRaw(NOT_A_DRAFT_SQL).first();
     if (!email) return res.status(404).json({ error: 'Email not found' });
 
     const attachments = await db('email_attachments').where('email_id', email.id);

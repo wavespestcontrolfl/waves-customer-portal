@@ -7,6 +7,7 @@ import {
   updateEmailSendAttempt,
 } from "../../../lib/emailDrafts";
 import { adminFetch } from "./emailApi";
+import { replyAddress } from "./replyAddress";
 import { formatSendAt } from "./scheduleSend";
 
 const SEND_ERRORS = {
@@ -112,7 +113,7 @@ function sentReplyRow(email, messageId, text) {
     gmail_id: messageId,
     gmail_thread_id: email.gmail_thread_id,
     from_name: "You",
-    to_address: email.reply_to || email.from_address,
+    to_address: replyAddress(email),
     body_text: text,
     received_at: new Date().toISOString(),
   };
@@ -372,11 +373,7 @@ export default function useEmailEditor(userId) {
     await sendEmail(
       "reply",
       {
-        // ADMIN-BUG-R22: relayed mail (contact forms, lead marketplaces,
-        // ticketing) has a no-reply From with the real recipient in
-        // Reply-To. Same rule the server's AI-draft path already applies
-        // (email-actions.js: reply_to || from_address).
-        to: email.reply_to || email.from_address,
+        to: replyAddress(email),
         subject: replySubject(email.subject),
         body: text,
         threadId: email.gmail_thread_id,
@@ -509,7 +506,7 @@ export default function useEmailEditor(userId) {
     const text = drafts.replies[email?.id] || "";
     if (!email || !text.trim()) return undefined;
     return scheduleEmail("reply", {
-      to: email.reply_to || email.from_address, subject: replySubject(email.subject), body: text,
+      to: replyAddress(email), subject: replySubject(email.subject), body: text,
       threadId: email.gmail_thread_id, replyEmailId: email.id,
     }, email.id, sendAt, () => {
       if (draftSession.drafts.replies[email.id] !== text) return false;

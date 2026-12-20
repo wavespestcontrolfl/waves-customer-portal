@@ -40,6 +40,24 @@ it("manual reply targets From, ignoring the stored Reply-To", async () => {
   expect(body.to).toBe("customer@example.com");
 });
 
+it("a reply to our own sent email goes on to the person we wrote to, at once or scheduled", async () => {
+  const email = {
+    id: "e4", gmail_thread_id: "t4", subject: "Your visit", label_ids: ["SENT"],
+    from_address: "office@mailbox.example", reply_to: "office@mailbox.example", to_address: "Pat Sample <customer@example.com>",
+  };
+  const { result } = renderHook(() => useEmailEditor("u1"));
+  await act(async () => { result.current.setReplyDraft(email.id, "One more thing."); });
+  await act(async () => { await result.current.handleReplySchedule(email, "2026-12-20T09:00"); });
+  await act(async () => { result.current.setReplyDraft(email.id, "One more thing."); });
+  let shown;
+  await act(async () => { await result.current.handleReply(email, async (_, row) => { shown = row; }); });
+
+  const posted = (path) => adminFetch.mock.calls.filter(([url, opts]) => url === path && opts?.method === "POST").map(([, opts]) => JSON.parse(opts.body).to);
+  expect(posted("/api/admin/email/schedule")).toEqual(["Pat Sample <customer@example.com>"]);
+  expect(posted("/api/admin/email/send")).toEqual(["Pat Sample <customer@example.com>"]);
+  expect(shown.to_address).toBe("Pat Sample <customer@example.com>");
+});
+
 it("an immediate reply names the replied-to email so the server can add In-Reply-To", async () => {
   const email = { id: "e2", from_address: "customer@example.com", subject: "Question", gmail_thread_id: "t2" };
   const { result } = renderHook(() => useEmailEditor("u1"));

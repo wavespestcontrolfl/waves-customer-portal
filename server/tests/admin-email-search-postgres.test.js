@@ -128,6 +128,16 @@ jest.setTimeout(30000);
     expect((await res.json()).thread.map((email) => email.gmail_id)).toEqual(['sent']);
   });
 
+  test('a saved link to a draft opens nothing, and a sent mail says that it is ours', async () => {
+    const open = async (gmailId) => {
+      const { id } = await database('emails').where('gmail_id', gmailId).update({ is_read: true }, ['id']).then(([row]) => row);
+      return (await fetch(`http://127.0.0.1:${server.address().port}/email/message/${id}`)).status;
+    };
+    expect(await open('draft')).toBe(404);
+    expect(await open('sent')).toBe(200);
+    expect((await read({ is_archived: 'true', search: 'palmetto' })).emails[0].label_ids).toEqual(['SENT']);
+  });
+
   test('Spam Hold lists mail whose hold did not finish', async () => {
     expect(await list({ category: 'quarantine' })).toEqual(['hold', 'hold-unfinished']);
   });
