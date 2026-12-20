@@ -69,8 +69,9 @@ function statusTone(status) {
   return "neutral";
 }
 
-function pct(n) {
-  return `${Math.round((n || 0) * 100)}%`;
+function pct(rate, total) {
+  if (rate == null || total === 0) return "—";
+  return `${Math.round(rate * 100)}%`;
 }
 
 function formatRelative(iso) {
@@ -196,7 +197,7 @@ function PdfRendererCard({ pdfRenderer }) {
         <dl className="grid grid-cols-2 gap-4 md:grid-cols-4">
           <Metric
             label="Success rate"
-            value={pdfRenderer.successRate == null ? "—" : pct(pdfRenderer.successRate)}
+            value={pct(pdfRenderer.successRate)}
           />
           <Metric label="Succeeded" value={pdfRenderer.succeeded || 0} />
           <Metric
@@ -237,7 +238,7 @@ function ToolHealthContent({ data, stale, staleWindow, adminUser, expanded, setE
         <CardBody>
           <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
             <Metric label="Total calls" value={summary.total.toLocaleString()} />
-            <Metric label="Success rate" value={summary.total === 0 ? "—" : pct(1 - summary.errorRate)} />
+            <Metric label="Success rate" value={pct(1 - summary.errorRate, summary.total)} />
             <Metric label="Failures" value={summary.failed.toLocaleString()} alert={summary.failed > 0} />
             <Metric
               label={liveCircuitOpen ? "Circuit trips (open now)" : "Circuit trips"}
@@ -438,7 +439,7 @@ function ContextCard({ context, panelId, isOpen, onToggle }) {
               {context.context}
             </span>
             <span className="mt-1 block text-ui-caption font-normal text-ink-secondary u-nums">
-              {context.toolsUsed} tools · {context.total} calls · {context.failed} failed ({pct(context.errorRate)})
+              {context.toolsUsed} tools · {context.total} calls · {context.failed} failed ({pct(context.errorRate, context.total)})
             </span>
           </span>
           <Badge tone={statusTone(status)} dot className="shrink-0">
@@ -472,7 +473,7 @@ function ContextCard({ context, panelId, isOpen, onToggle }) {
                       {tool.failed}
                     </TD>
                     <TD data-label="Error rate" nums className={tool.errorRate > 0 ? "text-alert-fg" : "text-ink-secondary"}>
-                      {pct(tool.errorRate)}
+                      {pct(tool.errorRate, tool.total)}
                     </TD>
                     <TD data-label="Avg" nums>{tool.avgDurationMs ? `${tool.avgDurationMs}ms` : "—"}</TD>
                   </TR>
