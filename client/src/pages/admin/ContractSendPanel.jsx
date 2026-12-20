@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
 import {
@@ -15,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
-import { ActionFeedback, Badge, Button, Card, CardBody, Field, Input, cn } from "../../components/ui";
+import { ActionFeedback, Badge, Button, Card, CardBody, Field, Input, SearchInput, buttonStyles, cn } from "../../components/ui";
 import ContractThirdPartySection from "./ContractThirdPartySection";
 import {
   EMPTY_THIRD_PARTY,
@@ -149,12 +150,12 @@ function SendPanelHeader({ template, isInactiveTemplate, bulkEnabled, onBack, on
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         {bulkEnabled && onOpenBulkSend && (
-          <Button type="button" size="sm" variant="secondary" onClick={onOpenBulkSend} className="min-h-[44px]">
+          <Button type="button" size="sm" variant="primary" onClick={onOpenBulkSend} className="min-h-[44px]">
             <Users size={15} className="mr-1.5" />
             Bulk send
           </Button>
         )}
-        <Button type="button" size="sm" variant="secondary" onClick={onEditTemplate} className="min-h-[44px]">
+        <Button type="button" size="sm" variant="primary" onClick={onEditTemplate} className="min-h-[44px]">
           <Pencil size={15} className="mr-1.5" />
           Edit
         </Button>
@@ -172,7 +173,7 @@ function CustomerSearchResults({ results, loading, onSelect }) {
           type="button"
           variant="ghost"
           onClick={() => onSelect(customer)}
-          className="h-auto min-h-[48px] w-full items-start justify-start whitespace-normal px-3 py-2.5 text-left"
+          className="h-auto min-h-[48px] w-full items-start !justify-start whitespace-normal px-3 py-2.5 text-left"
         >
           <UserRound size={15} className="mt-1 shrink-0 text-zinc-600" />
           <span className="min-w-0 flex-1">
@@ -210,7 +211,7 @@ function CustomerPickerSection({
   return (
     <div className="space-y-2">
       <Field label="Customer">
-        <Input value={query} onChange={onQueryChange} placeholder="Search name, phone, email, or address" />
+        <SearchInput value={query} onChange={onQueryChange} aria-label="Customer" />
       </Field>
 
       {selectedCustomer && (
@@ -267,7 +268,7 @@ function TypedFieldsSection({ fields, fieldValues, onChange }) {
             {field.showTodayChip && (
               <Button
                 type="button"
-                variant="secondary"
+                variant="primary"
                 size="sm"
                 onClick={() => onChange(field.key, todayEtIsoDate())}
                 className="min-h-[44px] shrink-0 px-3"
@@ -387,7 +388,7 @@ function SendActionFooter({ feedbackRef, sendError, sendFeedback, canSubmit, sen
           <div className="text-ink-secondary">
             Sending a new link replaces the earlier link so both channels share one working link.
           </div>
-          <Button type="button" size="sm" variant="secondary" disabled={sending} onClick={() => onSend("both")} className="min-h-[44px]">
+          <Button type="button" size="sm" variant="primary" disabled={sending} onClick={() => onSend("both")} className="min-h-[44px]">
             {sendButtonLabel("both", { sending, isReplacement: true })}
           </Button>
         </div>
@@ -417,7 +418,7 @@ function BlockedTemplateNotice({ isWarranty, status }) {
         </div>
         <SafeLink
           to="/admin/projects"
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-sm border-hairline border-zinc-300 bg-white px-3.5 text-ui-body font-medium text-zinc-900 hover:bg-zinc-50"
+          className={buttonStyles({ variant: "primary", size: "sm", density: "comfortable", className: "min-h-[44px] gap-1.5" })}
         >
           Open Projects
           <ExternalLink size={15} />
@@ -440,14 +441,16 @@ function BlockedTemplateNotice({ isWarranty, status }) {
 function ServiceAddressSection({ open, onToggle, value, onChange }) {
   return (
     <div>
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="sm"
         onClick={onToggle}
-        className="inline-flex min-h-[44px] items-center gap-1.5 text-ui-body font-medium text-ink-secondary hover:text-zinc-900"
+        className="-ml-2 min-h-[44px] gap-1.5 px-2 text-ink-secondary hover:text-zinc-900"
       >
         {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
         Different service address?
-      </button>
+      </Button>
       {open && (
         <div className="mt-1">
           <Field label="Service address (optional)">

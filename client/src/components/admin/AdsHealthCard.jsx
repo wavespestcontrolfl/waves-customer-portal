@@ -329,7 +329,7 @@ function RepeatIpRow({ row, copyStatus, onCopy }) {
       </TD>
       <TD className="text-ui-body whitespace-nowrap align-top">{whenET(row.lastSeenAt)}</TD>
       <TD className="text-ui-body align-top">
-        <Button variant="secondary" className="whitespace-nowrap" onClick={() => onCopy(row.ipBucket)}>
+        <Button className="whitespace-nowrap" onClick={() => onCopy(row.ipBucket)}>
           {buttonLabel}
         </Button>
       </TD>

@@ -145,7 +145,7 @@ function Details({ bid, busy, save, onDirtyChange }) {
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="warn">Unconfirmed</Badge>
             <span className="text-ui-caption text-ink-secondary">Read from the invite. No reminder until you confirm it.</span>
-            <Button size="sm" variant="secondary" disabled={busy} onClick={() => save({ jobWalkConfirmed: true }, "Site visit date confirmed")}>Confirm site visit date</Button>
+            <Button size="sm" disabled={busy} onClick={() => save({ jobWalkConfirmed: true }, "Site visit date confirmed")}>Confirm site visit date</Button>
           </div>
         )}
       </div>
@@ -216,7 +216,7 @@ function EstimateLink({ bid, estimate, busy, save }) {
             <Input value={query} onChange={(event) => setQuery(event.target.value)} autoComplete="off" />
           </Field>
         </div>
-        <Button variant="secondary" disabled={busy || searching || query.trim().length < 2} onClick={search}>Search estimates</Button>
+        <Button disabled={busy || searching || query.trim().length < 2} onClick={search}>Search estimates</Button>
         <Link className="pb-1 text-ui-body underline" to="/admin/pipeline?tab=new">Create commercial proposal</Link>
       </div>
       {error && <ActionFeedback error>{error}</ActionFeedback>}
@@ -226,7 +226,7 @@ function EstimateLink({ bid, estimate, busy, save }) {
           {found.map((row) => (
             <li key={row.id} className="flex flex-wrap items-center gap-2 text-ui-body">
               <span>{[row.slug, row.name].filter(Boolean).join(" · ") || row.id}</span>
-              <Button size="sm" variant="secondary" disabled={busy} onClick={() => save({ estimateId: row.id }, "Estimate linked")}>Link</Button>
+              <Button size="sm" disabled={busy} onClick={() => save({ estimateId: row.id }, "Estimate linked")}>Link</Button>
             </li>
           ))}
         </ul>
@@ -278,7 +278,7 @@ function Documents({ documents }) {
             {doc.size != null && <span className="text-ink-secondary">{sizeText(doc.size)}</span>}
             <span className="min-w-0 break-words text-ink-secondary">from “{doc.email_subject || "(no subject)"}”</span>
             {doc.gmail_attachment_id && (
-              <Button size="sm" variant="secondary" disabled={downloadingIds.has(doc.id)} aria-label={`Download ${doc.name}`} onClick={() => download(doc)}>
+              <Button size="sm" disabled={downloadingIds.has(doc.id)} aria-label={`Download ${doc.name}`} onClick={() => download(doc)}>
                 Download
               </Button>
             )}
@@ -411,7 +411,7 @@ function AddRow({ busy, onAdd, onDirtyChange }) {
       <Field id="bid-add-source" label="Quote or page from the solicitation">
         <Input value={source} maxLength={2000} onChange={(event) => setSource(event.target.value)} />
       </Field>
-      <Button type="submit" variant="secondary" disabled={busy || !label.trim()}>Add line</Button>
+      <Button type="submit" disabled={busy || !label.trim()}>Add line</Button>
     </form>
   );
 }

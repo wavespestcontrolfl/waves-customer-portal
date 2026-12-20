@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useState } from "react";
 import { GoogleMap, Marker, useJsApiLoader } from "@react-google-maps/api";
 import {
@@ -191,13 +192,13 @@ export default function CustomerGeocodeReviewForm({
       {conflicted && !unavailable && (
         <div className="rounded-sm border-hairline border-zinc-300 bg-zinc-50 p-3 text-14 text-zinc-900">
           The saved address or pin changed while this form was open. Compare the latest record above with your preserved entries before continuing.
-          <div className="mt-2"><Button variant="secondary" onClick={onAcknowledgeConflict}>I reviewed the latest record</Button></div>
+          <div className="mt-2"><Button variant="primary" className="w-full sm:w-auto" onClick={onAcknowledgeConflict}>I reviewed the latest record</Button></div>
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Button onClick={verify} disabled={!canVerify} loading={saving}>Verify pin</Button>
+      <div className="flex flex-wrap gap-2 u-mobile-slider">
+        <Button className="shrink-0" onClick={verify} disabled={!canVerify} loading={saving}>Verify pin</Button>
         <Button
-          variant="secondary"
+          className="shrink-0"
           disabled={!canConfirmOutsideArea || saving || addressChanged}
           onClick={() => onResolve({
             revision: record.revision,
@@ -210,9 +211,9 @@ export default function CustomerGeocodeReviewForm({
           Mark saved address outside service area
         </Button>
         {!hasCompletePin(record.customer) && (
-          <Button variant="secondary" onClick={() => onResolve({ revision: record.revision, action: "retry" })} disabled={saving || conflicted || unavailable || addressChanged}>Retry saved address</Button>
+          <Button variant="primary" className="shrink-0" onClick={() => onResolve({ revision: record.revision, action: "retry" })} disabled={saving || conflicted || unavailable || addressChanged}>Retry saved address</Button>
         )}
-        <Button variant="secondary" onClick={onCancel} disabled={cancelDisabled}>Cancel</Button>
+        <Button variant="ghost" className="shrink-0" onClick={onCancel} disabled={cancelDisabled}>Cancel</Button>
       </div>
     </div>
   );

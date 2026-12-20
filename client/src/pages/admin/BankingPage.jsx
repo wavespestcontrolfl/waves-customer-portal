@@ -254,7 +254,6 @@ function PayoutsTab() {
           <Button
             onClick={() => load(page)}
             type="button"
-            variant="secondary"
             className="min-w-11"
           >
             Retry
@@ -476,7 +475,7 @@ function PayoutsTab() {
           disabled={page <= 1}
           onClick={() => setPage((p) => p - 1)}
           type="button"
-          variant="secondary"
+          variant="ghost"
           className="min-w-11"
         >
           Previous
@@ -488,7 +487,7 @@ function PayoutsTab() {
           disabled={!hasMore}
           onClick={() => setPage((p) => p + 1)}
           type="button"
-          variant="secondary"
+          variant="ghost"
           className="min-w-11"
         >
           Next
@@ -568,7 +567,6 @@ function CashFlowTab() {
               key={p}
               onClick={() => setPeriod(p)}
               type="button"
-              variant={period === p ? "primary" : "secondary"}
               aria-pressed={period === p}
               className="min-w-11"
             >
@@ -701,7 +699,6 @@ function CashFlowTab() {
           <Button
             onClick={load}
             type="button"
-            variant="secondary"
             className="min-w-11"
           >
             Retry
@@ -866,7 +863,6 @@ function ReconciliationTab() {
           <Button
             onClick={load}
             type="button"
-            variant="secondary"
             className="min-w-11"
             disabled={!!pendingAction}
           >
@@ -1300,7 +1296,6 @@ function ExportsTab() {
                 key={f}
                 onClick={() => setFormat(f)}
                 type="button"
-                variant={format === f ? "primary" : "secondary"}
                 aria-pressed={format === f}
                 className="min-w-11"
                 disabled={!!pendingAction}
@@ -1564,7 +1559,6 @@ function PayoutModal({
                 style={{
                   textAlign: "left",
                 }}
-                variant={selected ? "primary" : "secondary"}
                 aria-pressed={selected}
                 className="min-w-11 flex-col !h-auto p-3"
               >
@@ -1727,7 +1721,7 @@ function PayoutModal({
             flex: 1,
           }}
           type="button"
-          variant="secondary"
+          variant="ghost"
           className="min-w-11"
           disabled={!!pendingAction}
         >
@@ -2035,7 +2029,6 @@ export default function BankingPage() {
             <Button
               type="button"
               onClick={loadBalance}
-              variant="secondary"
               className="min-w-11"
             >
               Retry
@@ -2072,7 +2065,6 @@ export default function BankingPage() {
                 : "No instant-available Stripe balance"
             }
             type="button"
-            variant="secondary"
             className="min-w-11"
           >
             Instant Payout

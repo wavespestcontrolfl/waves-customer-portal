@@ -538,7 +538,7 @@ function EquipmentTab({
                   preventScroll: true
                 });
                 setEditing(editableRow(e));
-              }} type="button" variant="secondary" className="min-w-11" disabled={saving}>
+              }} type="button" className="min-w-11" disabled={saving}>
                     Edit
                   </Button>}{" "}
                 </div>{" "}
@@ -695,7 +695,7 @@ function EquipmentEditModal({
         </datalist>
       </DialogBody>
       <DialogFooter className="grid grid-cols-2">
-        <Button variant="secondary" disabled={saving} onClick={onClose}>
+        <Button variant="ghost" disabled={saving} onClick={onClose}>
           Cancel
         </Button>
         <Button loading={saving} disabled={saving} onClick={onSave}>
@@ -855,7 +855,7 @@ function TankMixTab({
                           incomplete — unpriced component excluded
                         </div>}{" "}
                     </div>}{" "}
-                    {canEdit && <Button onClick={() => recalculate(m.id)} type="button" variant="secondary" className="min-w-11" disabled={!!pendingAction} loading={pendingAction === m.id}>
+                    {canEdit && <Button onClick={() => recalculate(m.id)} type="button" className="min-w-11" disabled={!!pendingAction} loading={pendingAction === m.id}>
                       Recalc
                     </Button>}{" "}
                   </div>{" "}

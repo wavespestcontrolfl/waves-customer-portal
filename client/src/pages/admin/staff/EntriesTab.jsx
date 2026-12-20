@@ -425,14 +425,14 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
                         {" "}
                         <button
                           onClick={() => setEditModal(e)}
-                          style={sBtn(tint(D.amber, 20), D.amber)}
+                          style={sBtn(D.teal, D.white)}
                           title="Edit"
                         >
                           Edit
                         </button>{" "}
                         <button
                           onClick={() => handleVoid(e.id)}
-                          style={sBtn(tint(D.red, 20), D.red)}
+                          style={sBtn("transparent", D.red)}
                           title="Void"
                         >
                           Void

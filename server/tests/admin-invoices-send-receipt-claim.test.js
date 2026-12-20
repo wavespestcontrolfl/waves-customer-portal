@@ -186,6 +186,18 @@ describe('POST /batch/send-receipts', () => {
     expect(recordOperatorReceiptDelivered.mock.calls.map(([, leg]) => leg)).toEqual(['email', 'sms']);
   });
 
+  test('a receipt whose last send may have arrived is not repeated by the batch; a single resend still goes out', async () => {
+    claimReceiptJobForOperatorSend.mockResolvedValueOnce({ id: null, mayHaveArrived: true });
+    const batch = await withServer((base) => post(base, '/batch/send-receipts', { invoiceIds: [INVOICE_ID] }));
+    expect(batch.body.skipped).toEqual([{ invoiceId: INVOICE_ID, reason: 'receipt_may_have_arrived' }]);
+    expect(sendReceiptEmail).not.toHaveBeenCalled();
+    expect(InvoiceService.sendReceipt).not.toHaveBeenCalled();
+    claimReceiptJobForOperatorSend.mockResolvedValueOnce({ id: null, mayHaveArrived: true });
+    const single = await withServer((base) => post(base, `/${INVOICE_ID}/send-receipt`, { via: 'both' }));
+    expect(single.status).toBe(200);
+    expect(sendReceiptEmail).toHaveBeenCalledTimes(1);
+  });
+
   test('a receipt that went out after the list loaded is not sent again, and an id listed twice is claimed once', async () => {
     const table = db.getMockImplementation();
     db.mockImplementation((name) => Object.assign(table(name), {

@@ -27,7 +27,7 @@ export default function OfferFirstDays({ firstDays, busy, canAct, onSet }) {
             {canAct && (
               <Button
                 size="sm"
-                variant={item.doneAt ? "ghost" : "secondary"}
+                variant={item.doneAt ? "ghost" : "primary"}
                 className="sm:ml-auto sm:shrink-0"
                 onClick={() => onSet(item.key, !item.doneAt, item.doneAt)}
                 disabled={busy}

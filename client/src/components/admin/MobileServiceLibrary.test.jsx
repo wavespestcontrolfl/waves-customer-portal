@@ -284,10 +284,28 @@ describe("MobileServiceLibrary", () => {
     await screen.findByRole("searchbox", { name: "Search All Services" });
     expect(onSecondaryNav.mock.calls.at(-1)[0]?.actions?.[0]?.label).toBe("Add Service");
 
-    // Switching to Discounts clears the header action.
+    // Discounts replaces the catalog action and closes the expanded row on create.
+    fetch.mockResolvedValue({
+      ok: true,
+      json: async () => [{ id: "fixture-discount", name: "Fixture Discount", amount: 5 }],
+    });
     view.rerender(
       <MobileServiceLibrary initialView="discounts" onSecondaryNav={onSecondaryNav} />,
     );
-    await waitFor(() => expect(onSecondaryNav.mock.calls.at(-1)[0]).toBeNull());
+    const discount = await screen.findByRole("button", { name: /Fixture Discount/ });
+    const registration = onSecondaryNav.mock.calls.at(-1)[0];
+    expect(registration?.actions).toHaveLength(1);
+    expect(registration.actions[0]).toMatchObject({ key: "add-discount", label: "Add Discount" });
+    expect(screen.queryByRole("button", { name: "Add" })).not.toBeInTheDocument();
+    fireEvent.click(discount);
+    expect(discount).toHaveAttribute("aria-expanded", "true");
+    act(() => registration.actions[0].onClick());
+    expect(discount).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("New Discount")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText("New Discount")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await screen.findByRole("searchbox", { name: "Search All Services" });
+    expect(onSecondaryNav.mock.calls.at(-1)[0]?.actions?.[0]?.label).toBe("Add Service");
   });
 });

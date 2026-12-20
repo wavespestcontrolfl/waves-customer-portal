@@ -28,7 +28,7 @@ async function selectGuide(props = {}) {
   render(<InsertLinkSheet open onClose={onClose} links={[]} onPick={onPick} {...props} />);
   fireEvent.click(screen.getByRole("button", { name: /^Flea treatment/ }));
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
-  fireEvent.change(screen.getByRole("textbox", { name: "Search customer" }), { target: { value: "Fixture" } });
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search customer" }), { target: { value: "Fixture" } });
   fireEvent.click(await screen.findByRole("button", { name: /Fixture Customer/ }));
   return { onClose, onPick };
 }
@@ -101,7 +101,7 @@ describe("Quick Links prep delivery", () => {
     const props = { onClose: vi.fn(), links: [], onPick: vi.fn() };
     const view = render(<InsertLinkSheet open {...props} />);
     fireEvent.click(screen.getByRole("button", { name: /^Flea treatment/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Search customer" }), { target: { value: "Fixture" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search customer" }), { target: { value: "Fixture" } });
     fireEvent.click(await screen.findByRole("button", { name: /Fixture Customer/ }));
     fireEvent.click(screen.getByRole("button", { name: "Send email and text" }));
     view.rerender(<InsertLinkSheet open={false} {...props} />);
@@ -123,9 +123,9 @@ describe("Quick Links prep delivery", () => {
       : response({ customers: [customer] });
     render(<InsertLinkSheet open onClose={() => {}} links={[]} onPick={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: /^Flea treatment/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Search customer" }), { target: { value: "Old" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search customer" }), { target: { value: "Old" } });
     await waitFor(() => expect(finishOld).toBeTypeOf("function"));
-    fireEvent.change(screen.getByRole("textbox", { name: "Search customer" }), { target: { value: "Fixture" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search customer" }), { target: { value: "Fixture" } });
     await screen.findByRole("button", { name: /Fixture Customer/ });
     await act(async () => finishOld(response({ customers: [{ ...customer, id: "old", first_name: "Old" }] })));
     expect(screen.queryByRole("button", { name: /Old Customer/ })).not.toBeInTheDocument();

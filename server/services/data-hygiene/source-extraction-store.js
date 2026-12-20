@@ -78,6 +78,9 @@ async function recordExtractionAttempt({
           ELSE data_hygiene_source_extractions.processed_at
         END
       `),
+      verified_row_version: null,
+      verified_dep_fp: null,
+      verified_at: null,
     })
     .returning(['id', 'status', 'attempt_count', 'proposal_count']);
 

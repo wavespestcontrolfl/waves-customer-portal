@@ -18,7 +18,7 @@ export default function MistingLayoutSaveBar({ save }) {
   const text = statusText(save);
   return (
     <div className="flex flex-wrap items-center gap-3 mr-auto">
-      <Button variant="secondary" onClick={save.save} disabled={!save.canSave}>
+      <Button onClick={save.save} disabled={!save.canSave}>
         Save layout
       </Button>
       {text ? <span aria-live="polite" data-testid="layout-save-status" className="text-14 text-zinc-600">{text}</span> : null}

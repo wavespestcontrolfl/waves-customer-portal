@@ -365,16 +365,8 @@ describe("DashboardPageV2 sections", () => {
   it("renders the five command-center sections with jump-nav pills", async () => {
     renderPage();
 
-    // Wait for the initial load to settle (header greeting appears post-load).
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
-
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     expect(document.querySelector('[data-ui-density="comfortable"]')).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", {
-        name: /Good (morning|afternoon|evening), Waves/,
-        level: 1,
-      }),
-    ).toHaveClass("text-22");
     expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
     expect(screen.queryByText(/^Updated /)).not.toBeInTheDocument();
 
@@ -399,7 +391,7 @@ describe("DashboardPageV2 sections", () => {
 
   it("keeps the existing cards, re-homed into their sections", async () => {
     renderPage();
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
 
     // TODAY — consolidated Alerts handoff + completion + collapsible extra reports
     expect(document.getElementById("today")).toContainElement(
@@ -549,13 +541,13 @@ describe("DashboardPageV2 sections", () => {
 
   it("moves the period selector into the sticky bar and switches periods", async () => {
     renderPage();
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
 
-    const mtd = screen.getByRole("button", { name: "MTD" });
+    const mtd = screen.getByRole("button", { name: "This month" });
     expect(mtd).toBeInTheDocument();
 
     adminFetch.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "7D" }));
+    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
     // The period effects re-fetch core-kpis + the three attribution endpoints.
     await vi.waitFor(() => {
       const urls = adminFetch.mock.calls.map((c) => String(c[0]));
@@ -652,7 +644,7 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
     const label = await screen.findByText("Service Completion");
     await waitFor(() => expect(label.parentElement.querySelector("polyline")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "7D" }));
+    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
     await waitFor(() => expect(within(document.getElementById("today")).getByText("Service Completion").parentElement.querySelector("polyline")).toBeNull());
   });
 
@@ -668,7 +660,7 @@ describe("DashboardPageV2 sections", () => {
 
     renderPage();
 
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     await waitFor(() => expect(screen.queryByText("Cash forecast & runway")).not.toBeInTheDocument());
     expect(screen.queryByText("Dashboard access requires an admin account.")).not.toBeInTheDocument();
     expect(screen.queryByText(/Some dashboard data could not be refreshed/)).not.toBeInTheDocument();

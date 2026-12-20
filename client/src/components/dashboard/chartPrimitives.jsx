@@ -1,33 +1,34 @@
+// admin-ui-standard: v1
 // Recharts-free Dashboard palette, formatters, card wrappers, and pure-SVG
 // KPI primitives. Re-exported from charts.jsx so TodaySection and its cards
 // paint immediately without blocking on the ~430 kB Recharts bundle.
 
 import { Card, CardBody, CardHeader, CardTitle, UiSurface } from '../ui';
+import { formatETDateOnly } from '../../lib/timezone';
 
 // ─── Palette ──────────────────────────────────────────────────────
-export const CHART_INK = '#18181B';            // zinc-900 — neutral text fills
-export const CHART_INK_DIM = '#52525B';        // zinc-600 — secondary lines
-export const CHART_GRID = '#E4E4E7';           // zinc-200 — gridlines / dividers
-export const CHART_TICK = '#71717A';           // zinc-500 — axis ticks
-export const CHART_PRIOR = '#A1A1AA';          // zinc-400 — prior-period overlay / dim
-export const CHART_ALERT = '#C8312F';          // alert-fg — failing buckets only
+// Theme variables, so every chart follows the light and dark look by itself.
+export const CHART_INK = 'var(--text-primary)';           // neutral fills and big numbers
+export const CHART_GRID = 'var(--border-default)';        // gridlines, empty tracks
+export const CHART_TICK = 'var(--text-secondary)';        // axis labels
+export const CHART_PRIOR = 'var(--text-tertiary)';        // prior period, side rows
+export const CHART_PRIMARY = 'var(--waves-ocean)';        // main data fill
+export const CHART_SUCCESS = 'var(--waves-ring-quality)'; // revenue, healthy, completed
+export const CHART_WARN = 'var(--waves-ring-reports)';    // aging, soft warnings
+export const CHART_ALERT = 'var(--waves-ring-alert)'; // failing only
 
-// Semantic accents — used by data fills, not by text or chrome.
-export const CHART_PRIMARY = '#0EA5E9';        // sky-500 — Waves brand, primary data fills
-export const CHART_SUCCESS = '#10B981';        // emerald-500 — revenue / healthy / completed
-export const CHART_WARN    = '#F59E0B';        // amber-500 — aging / soft warnings
-export const CHART_INFO    = '#A855F7';        // purple-500 — secondary categorical
-export const CHART_PINK    = '#EC4899';        // pink-500 — categorical
-export const CHART_TEAL    = '#14B8A6';        // teal-500 — categorical
+// Two older charts still take their colours from this list. It goes with them.
+export const CHART_SERIES = [CHART_PRIMARY, CHART_SUCCESS, CHART_WARN, '#A855F7', '#EC4899', '#14B8A6'];
 
-export const CHART_SERIES = [
-  CHART_PRIMARY, // sky
-  CHART_SUCCESS, // emerald
-  CHART_WARN,    // amber
-  CHART_INFO,    // purple
-  CHART_PINK,    // pink
-  CHART_TEAL,    // teal
-];
+export const CHART_TICK_STYLE = { fill: CHART_TICK, fontSize: 14 };
+export const CHART_TOOLTIP_STYLE = {
+  background: 'var(--surface-primary)',
+  border: '1px solid var(--border-default)',
+  borderRadius: 6,
+  color: CHART_INK,
+  fontSize: 14,
+  padding: '6px 10px',
+};
 
 // ─── Formatters ───────────────────────────────────────────────────
 export function fmtMoney(n, opts = {}) {
@@ -49,6 +50,12 @@ export function fmtInt(n) {
   return Number(n || 0).toLocaleString();
 }
 
+// "2026-08-01" or "2026-08" → "Aug ’26". The mark keeps the year apart from a day ("Aug 26").
+export function fmtMonth(ym) {
+  const month = String(ym).slice(0, 7);
+  return `${formatETDateOnly(`${month}-01`, { month: 'short' })} ’${month.slice(2, 4)}`;
+}
+
 // ─── Chart-card wrapper & Empty state ─────────────────────────────
 export function ChartCard({ title, sub, action, children, className }) {
   return (
@@ -62,6 +69,26 @@ export function ChartCard({ title, sub, action, children, className }) {
       </CardHeader>
       <CardBody>{children}</CardBody>
     </UiSurface>
+  );
+}
+
+// One labelled bar: name left, number right, bar under both. `tick` marks a target on the same scale.
+export function BarRow({ as: Component = 'div', label, value, share, color = CHART_PRIMARY, tick = null, children }) {
+  const width = (pct) => `${Math.max(0, Math.min(100, pct || 0))}%`;
+  return (
+    <Component>
+      <div className="mb-1 flex items-baseline justify-between gap-3 text-14">
+        <span className="min-w-0 break-words text-zinc-900">{label}</span>
+        <span className="u-nums shrink-0 whitespace-nowrap text-ink-secondary">{value}</span>
+      </div>
+      <div className="waves-progress-track relative h-2 overflow-hidden">
+        <div className="h-full rounded-full" style={{ width: width(share), background: color }} />
+        {tick != null && (
+          <div className="absolute inset-y-0 w-0.5" style={{ left: width(tick), background: CHART_INK }} aria-hidden="true" />
+        )}
+      </div>
+      {children}
+    </Component>
   );
 }
 
@@ -121,6 +148,12 @@ export function Sparkline({ series = [], width = 96, height = 20, stroke = CHART
   );
 }
 
+function ringInk(color, present) {
+  if (color === CHART_ALERT) return 'currentColor';
+  if (color === CHART_SUCCESS) return color;
+  return present ? CHART_INK : CHART_PRIOR;
+}
+
 export function KpiRing({ value, max = 100, target = null, lowerIsBetter = false, alert = false, warn = false, display }) {
   const v = value == null || value === '' ? NaN : Number(value);
   const present = Number.isFinite(v);
@@ -149,7 +182,8 @@ export function KpiRing({ value, max = 100, target = null, lowerIsBetter = false
         y="50%"
         textAnchor="middle"
         dominantBaseline="central"
-        fill={color === CHART_SUCCESS || color === CHART_ALERT ? color : present ? '#18181B' : CHART_PRIOR}
+        className={color === CHART_ALERT ? 'text-alert-fg' : undefined}
+        fill={ringInk(color, present)}
         style={{ fontSize: 14, fontWeight: 500 }}
       >
         {display}
@@ -167,10 +201,10 @@ export function KpiBullet({ value, target = null, max = null, lowerIsBetter = fa
   const tgtFrac = t != null ? Math.max(0, Math.min(1, t / ceiling)) : null;
   const color = present ? kpiTone(v, t, lowerIsBetter, alert, warn) : CHART_PRIOR;
   return (
-    <div className="relative h-2 rounded-sm bg-zinc-200 overflow-hidden">
-      <div className="absolute inset-y-0 left-0 rounded-sm" style={{ width: `${valFrac * 100}%`, background: color }} />
+    <div className="waves-progress-track relative h-2 overflow-hidden">
+      <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${valFrac * 100}%`, background: color }} />
       {tgtFrac != null && (
-        <div className="absolute inset-y-0 w-px bg-zinc-900" style={{ left: `${tgtFrac * 100}%` }} title={`target ${target}`} />
+        <div className="absolute inset-y-0 w-0.5" style={{ left: `${tgtFrac * 100}%`, background: CHART_INK }} title={`target ${target}`} />
       )}
     </div>
   );
@@ -180,9 +214,9 @@ export function KpiDivergingBar({ positive = 0, negative = 0 }) {
   const p = Math.abs(Number(positive) || 0);
   const n = Math.abs(Number(negative) || 0);
   const tot = p + n;
-  if (tot === 0) return <div className="h-2 rounded-sm bg-zinc-200" />;
+  if (tot === 0) return <div className="waves-progress-track h-2" />;
   return (
-    <div className="flex h-2 rounded-sm overflow-hidden bg-zinc-200">
+    <div className="waves-progress-track flex h-2 overflow-hidden">
       <div style={{ width: `${(p / tot) * 100}%`, background: CHART_SUCCESS }} title={`+${positive} new`} />
       <div style={{ width: `${(n / tot) * 100}%`, background: CHART_ALERT }} title={`${negative} lost`} />
     </div>

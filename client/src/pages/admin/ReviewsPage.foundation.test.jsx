@@ -88,7 +88,7 @@ describe("Reviews workspace foundation", () => {
     if (reply.value !== "Thanks, Taylor!") fireEvent.change(reply, { target: { value: "Thanks, Taylor!" } });
     expect(reply).toHaveValue("Thanks, Taylor!");
 
-    const searchBox = screen.getByPlaceholderText("Search reviews...");
+    const searchBox = screen.getByRole("searchbox", { name: "Search reviews" });
     searchBox.focus();
     fireEvent.change(searchBox, { target: { value: "T" } });
     await waitFor(() =>
@@ -124,7 +124,7 @@ describe("Reviews workspace foundation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
     expect(screen.getByText("Velocity workspace")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Requests", pressed: true })).toHaveClass(
-      "ui-btn-secondary",
+      "ui-btn-primary",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
@@ -750,7 +750,7 @@ describe("Reviews workspace foundation", () => {
 
       // Background/search refresh returns a different draftReply & reviewToken: manual edit stays intact!
       draftVersion = "Updated server draft v2";
-      const searchInput = screen.getByPlaceholderText("Search reviews...");
+      const searchInput = screen.getByRole("searchbox", { name: "Search reviews" });
       fireEvent.change(searchInput, { target: { value: "  Avery  " } });
       await waitFor(() => expect(urls.some((u) => u.includes("search=Avery"))).toBe(true));
       // Deep-link pin was cleared when search changed.
@@ -815,7 +815,7 @@ describe("Reviews workspace foundation", () => {
       replyVersion = "Concurrent operator reply";
       draftVersion = "Draft v2";
       reviewTokenVersion = "review-tok-v2";
-      fireEvent.change(screen.getByPlaceholderText("Search reviews..."), { target: { value: "Jordan" } });
+      fireEvent.change(screen.getByRole("searchbox", { name: "Search reviews" }), { target: { value: "Jordan" } });
       await waitFor(() => expect(urls.some((u) => u.includes("search=Jordan"))).toBe(true));
 
       // Editor keeps the unsaved text AND submits the original seeded conflict tokens.

@@ -717,7 +717,7 @@ it("uses a single clean search box with no placeholder or Shared access clutter"
   renderPage();
   await screen.findByText("Synthetic Oaks");
   expect(screen.queryByText(/Shared access for each neighborhood/i)).toBeNull();
-  expect(screen.getByText("Search people, addresses or neighborhoods")).toBeInTheDocument();
+  expect(screen.queryByText("Search people, addresses or neighborhoods")).toBeNull();
   const box = screen.getByRole("searchbox", { name: "Search people, addresses or neighborhoods" });
   expect(box).not.toHaveAttribute("placeholder");
   fireEvent.change(box, { target: { value: "4455 Example" } });

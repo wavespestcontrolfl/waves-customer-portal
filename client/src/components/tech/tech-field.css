@@ -2,7 +2,8 @@
    stronger text keep route and safety details legible in the field. */
 .tech-field,
 .tech-field-portal.tech-treatment-zone,
-.tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark) {
+.tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark),
+.tech-field-portal.tech-estimate-sheet {
   --tf-ink: var(--waves-navy, #1b2c5b);
   --tf-body: #111827;
   --tf-muted: #334155;
@@ -49,10 +50,14 @@
 }
 @media not print {
   /* Portals mounted outside the Admin shell have no --waves-ocean. */
-  html.admin-app[data-admin-theme="dark"] :is(.tf-qm-sheet, .tf-picker-panel, .tech-field-portal.tech-treatment-zone, .tech-field-portal.tech-service-photos) {
+  html.admin-app[data-admin-theme="dark"] :is(.tf-qm-sheet, .tf-picker-panel, .tech-field-portal.tech-treatment-zone, .tech-field-portal.tech-service-photos, .tech-field-portal.tech-estimate-sheet) {
     --tf-ocean: var(--waves-ocean, #7dd3fc);
   }
-  html.admin-app[data-admin-theme="dark"] :is(.tech-field, .tech-field-portal.tech-treatment-zone, .tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark)) {
+  html.admin-app[data-admin-theme="dark"] .tech-field-portal.tech-estimate-sheet {
+    --tf-ice: rgba(56, 189, 248, 0.18);
+    --tf-ice-border: rgba(125, 211, 252, 0.35);
+  }
+  html.admin-app[data-admin-theme="dark"] :is(.tech-field, .tech-field-portal.tech-treatment-zone, .tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark), .tech-field-portal.tech-estimate-sheet) {
     --tf-ink: var(--waves-navy, #e2ecf8);
     --tf-body: #f4f5f6;
     --tf-muted: #cbd5e1;
@@ -127,6 +132,9 @@
 .tf-btn-outline { color: var(--tf-ocean); border-color: var(--tf-line-strong); background: var(--tf-surface); }
 .tf-primary { width: 100%; background: var(--tf-gold); border-color: var(--tf-gold-border); color: var(--tf-gold-ink); font-weight: 700; }
 .tf-primary:hover:not(:disabled) { background: var(--waves-gold-hover, #f2cb00); opacity: 1; }
+/* The shared yellow button (admin-waves.css) leaves the field workspace out: the same look here. */
+.tech-field .ui-control.ui-btn-primary:not([aria-pressed], [aria-current], [aria-expanded], [role="tab"]) { min-height: 48px; border-color: var(--tf-gold-border); border-radius: 10px; background: var(--tf-gold); color: var(--tf-gold-ink); font-weight: 700; }
+.tech-field .ui-control.ui-btn-primary:not([aria-pressed], [aria-current], [aria-expanded], [role="tab"]):hover:not(:disabled) { background: var(--waves-gold-hover, #f2cb00); }
 .tf-btn-protocols { width: 100%; background: var(--tf-ice); border-color: var(--tf-ice-border); color: var(--tf-ocean); font-weight: 700; }
 .tf-back-btn { border-color: transparent; background: transparent; color: var(--tf-ocean); padding-inline: 2px; margin-bottom: 6px; }
 .tf-ghost { border-color: transparent; background: transparent; color: var(--tf-muted); }
@@ -231,12 +239,15 @@
 .tf-drawer-body { flex: 1; min-height: 0; padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
 .tf-pill-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 .tf-chip { min-height: 48px; padding: 8px 12px; border: 1px solid var(--tf-line-strong); border-radius: 10px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; text-align: left; }
-.tf-chip-active { background: var(--tf-ocean); color: var(--tf-on-ocean); border-color: var(--tf-ocean); }
+.tf-chip:hover:not(.tf-chip-active) { background: var(--tf-subtle); }
+.tf-chip.tf-chip-active { background: var(--tf-ocean); color: var(--tf-on-ocean); border-color: var(--tf-ocean); }
 .tf-mix-tabs-wrap { position: relative; flex-shrink: 0; }
 .tf-mix-tabs-wrap::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 32px; pointer-events: none; background: linear-gradient(to right, transparent, var(--tf-surface)); }
+.tf-mix-tabs-wrap--page { min-width: 0; max-width: 100%; }
+.tf-mix-tabs-wrap--page::after { background: linear-gradient(to right, transparent, var(--tfx-bg)); }
 .tf-mix-tabs { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding: 4px 32px 4px 4px; scroll-padding-inline: 4px 32px; }
 .tf-mix-tabs::-webkit-scrollbar { display: none; }
-.tf-mix-tab { flex: 0 0 auto; white-space: nowrap; }
+.tf-mix-tab { flex: 0 0 auto; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
 .tf-mix-drawer .tf-card-main, .tf-mix-drawer .tf-bullet-list, .tf-mix-drawer .tf-step-list { color: var(--tf-body); }
 /* EmergencyContactsView is also used in Messages. Keep these changes local. */
 .tech-field .tf-sos-drawer .rounded-md.border { border: 1px solid var(--tf-line); border-radius: 14px; }
@@ -415,14 +426,15 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 }
 
 /* Controls shared by the field tools, within the technician workspace. */
-.tech-field :is(.tf-lawn-fields, .tf-truck-row, .tf-docs-filter-grid) :is(input, select):focus-visible {
+.tech-field :is(.tf-lawn-fields, .tf-truck-row, .tf-docs-filter-grid, .tf-tool-page) :is(input, select, textarea):focus-visible,
+.tech-field-portal.tech-estimate-sheet :is(button, input, a):focus-visible {
   outline: 2px solid var(--tf-ocean);
   outline-offset: 2px;
 }
 
 /* Lawn Diagnostic */
-.tf-lawn-page { max-width: 720px; margin-inline: auto; }
-.tf-lawn-page .tf-page-heading > button, .tf-truck-heading > a { flex-shrink: 0; }
+.tf-lawn-page, .tf-tool-page { max-width: 720px; margin-inline: auto; }
+.tf-lawn-page .tf-page-heading > button, .tf-tool-page .tf-page-heading > button, .tf-truck-heading > a { flex-shrink: 0; }
 .tf-lawn-add { width: 100%; }
 .tf-page h2.tf-lawn-section-title { margin-bottom: 10px; }
 .tf-lawn-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-bottom: 12px; }
@@ -493,3 +505,50 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tf-docs-row[data-issued="false"] .tf-docs-badge { color: var(--tfx-amber); background: var(--tfx-amber-tint); }
 .tf-docs-meta { margin-top: 8px; overflow-wrap: anywhere; }
 .tf-docs-meta > span { display: inline-block; }
+
+/* The technician estimate opens in a portal, outside the field workspace. */
+.tech-estimate-sheet { overflow-wrap: anywhere; }
+.tf-estimate-service {
+  display: flex; align-items: center; gap: 10px; min-height: 48px; box-sizing: border-box; padding: 8px 12px;
+  margin-bottom: 8px; border-radius: 10px; font-size: 16px; font-weight: 500; cursor: pointer;
+  color: var(--tf-ink); border: 1px solid var(--tf-line-strong);
+}
+.tf-estimate-service:has(:checked) { background: var(--tf-ice); color: var(--tf-ocean); border-color: currentColor; font-weight: 700; }
+.tech-estimate-sheet input[type="checkbox"] { flex-shrink: 0; accent-color: var(--tf-ocean); }
+.tech-estimate-sheet label:has(input[type="checkbox"]) { min-height: 48px !important; }
+.tech-estimate-sheet .tf-chip[aria-pressed="true"], .tf-proto-row .tf-chip[aria-pressed="true"] { background: var(--tf-ocean); color: var(--tf-on-ocean); border-color: var(--tf-ocean); }
+
+/* ID guide and Social Post */
+.tf-proto-row { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding: 2px 2px 6px; margin-bottom: 10px; }
+.tf-proto-row::-webkit-scrollbar { display: none; }
+.tf-proto-empty { text-align: center; padding: 28px 12px; }
+.tf-proto-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.tf-proto-photo { min-height: 48px; display: block; text-decoration: none; min-width: 0; }
+.tf-proto-img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+.tf-proto-caption { padding: 8px 10px; }
+.tf-proto-name { font-size: 14px; font-weight: 700; color: var(--tf-ink); overflow-wrap: anywhere; }
+.tf-proto-cap { text-transform: capitalize; overflow-wrap: anywhere; }
+.tf-proto-card-head, .tf-social-plat-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 8px; margin-bottom: 8px; }
+.tf-proto-card-title { font-size: 16px; font-weight: 700; color: var(--tf-ink); text-transform: capitalize; overflow-wrap: anywhere; }
+.tf-proto-script { margin: 0; font-size: 14px; color: var(--tf-body); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tf-proto-group { margin-top: 10px; }
+.tf-proto-cat { font-size: 14px; font-weight: 700; color: var(--tf-ink); margin-bottom: 4px; overflow-wrap: anywhere; }
+.tf-proto-list { list-style: disc; color: var(--tf-body); line-height: 1.55; overflow-wrap: anywhere; }
+.tf-social-photo-wrap { position: relative; margin-bottom: 12px; }
+.tf-social-photo-img { display: block; width: 100%; max-height: 320px; object-fit: contain; background: var(--tf-subtle); border-radius: 10px; border: 1px solid var(--tf-line); }
+.tf-social-textarea { min-height: 76px; resize: vertical; line-height: 1.5; margin-top: 0; }
+.tf-social-caption { min-height: 96px; }
+.tf-social-summary { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.tf-social-summary-copy { flex: 1 1 160px; min-width: 0; }
+.tf-social-thumb { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; border: 1px solid var(--tf-line); flex-shrink: 0; }
+.tf-social-loc { color: var(--tf-ink); font-weight: 700; }
+.tf-social-change { color: var(--tf-ocean); padding-inline: 8px; margin-left: 4px; }
+.tf-social-plat-label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 48px; font-size: 15px; font-weight: 700; color: var(--tf-ink); cursor: pointer; }
+.tf-social-check { width: 20px; height: 20px; flex-shrink: 0; accent-color: var(--tf-ocean); }
+.tf-social-note, .tf-social-over { font-size: 14px; font-weight: 600; color: var(--tfx-amber); }
+.tf-social-issues { margin: 8px 0 0; }
+.tf-social-plat-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.tf-social-status { font-size: 14px; font-weight: 600; }
+.tf-social-status--ok { color: var(--tf-ok-ink, #065f46); }
+.tf-social-status--warn { color: var(--tfx-amber); }
+.tf-social-status--err { color: var(--tfx-red); }

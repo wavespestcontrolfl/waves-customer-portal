@@ -125,7 +125,7 @@ export default function FactForm({ mode, initial = {}, onSubmit, onCancel, loadC
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       <div className="flex flex-wrap gap-2">
         <Button loading={busy} onClick={save}>{conflict?.clashes.length ? "Keep my version and save" : COPY[mode].save}</Button>
-        <Button variant="secondary" onClick={onCancel}>Cancel</Button>
+        <Button variant="ghost" onClick={onCancel}>Cancel</Button>
       </div>
     </fieldset>
   );

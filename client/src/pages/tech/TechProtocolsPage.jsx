@@ -36,29 +36,12 @@ function humanizeCategory(category) {
     .replace(/_/g, ' ');
 }
 
-// Inside the field workspace (.tech-field, tech-field.css) these resolve to the
-// Waves Admin look; the fallbacks are the same light values, for a render
-// outside it.
-const DARK = {
-  bg: 'var(--tfx-bg, #fafaf9)',
-  card: 'var(--tfx-card, #ffffff)',
-  border: 'var(--tfx-border, #d6d3d1)',
-  teal: 'var(--tfx-accent, #1c1917)',
-  text: 'var(--tfx-text, #1c1917)',
-  muted: 'var(--tfx-muted, #57534e)',
-  amber: 'var(--tfx-amber, #854d0e)',
-  red: 'var(--tfx-red, #a32d2d)',
-  tealTint: 'var(--tfx-accent-tint, rgba(28, 25, 23, .06))',
-  amberTint: 'var(--tfx-amber-tint, rgba(133, 77, 14, .1))',
-  redTint: 'var(--tfx-red-tint, rgba(163, 45, 45, .1))',
-};
-
 const API = import.meta.env.VITE_API_URL || '';
 
 const TABS = [
-  { key: 'photos', label: 'ID Guide', icon: '📸' },
-  { key: 'scripts', label: 'Scripts', icon: '💬' },
-  { key: 'equipment', label: 'Equipment', icon: '🧰' },
+  { key: 'photos', label: 'ID Guide' },
+  { key: 'scripts', label: 'Scripts' },
+  { key: 'equipment', label: 'Equipment' },
 ];
 
 const SERVICE_FILTERS = [
@@ -143,62 +126,43 @@ export default function TechProtocolsPage() {
   }, [activeTab, serviceFilter, retryKey]);
 
   return (
-    <div style={{ maxWidth: 480, margin: '0 auto' }}>
+    <div className="tf-page tf-tool-page">
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
-        <button onClick={() => navigate(visit ? `${techBase}?visit=${encodeURIComponent(visit)}` : techBase)} style={{
-          background: 'transparent', border: `1px solid ${DARK.border}`,
-          color: DARK.text, padding: '8px 12px', minHeight: 44, borderRadius: 8,
-          fontSize: 13, cursor: 'pointer',
-        }}>
+      <div className="tf-page-heading">
+        <h1>ID guide and scripts</h1>
+        <button
+          type="button"
+          className="tf-button"
+          onClick={() => navigate(visit ? `${techBase}?visit=${encodeURIComponent(visit)}` : techBase)}
+        >
           ← Back
         </button>
-        <h1 style={{
-          margin: 0, fontSize: 20, fontWeight: 700, color: DARK.text,
-          fontFamily: "var(--tfx-font, 'Roboto', system-ui, sans-serif)",
-        }}>
-          ID guide and scripts
-        </h1>
       </div>
 
       {/* Tab strip */}
-      <div style={{
-        display: 'flex', gap: 6, marginBottom: 12, overflowX: 'auto',
-        paddingBottom: 4,
-      }}>
+      <div className="tf-proto-row" role="group" aria-label="Reference type">
         {TABS.map((t) => (
           <button
             key={t.key}
+            type="button"
+            aria-pressed={activeTab === t.key}
             onClick={() => setActiveTab(t.key)}
-            style={{
-              padding: '8px 14px', minHeight: 44, borderRadius: 8, fontSize: 13, fontWeight: 600,
-              background: activeTab === t.key ? DARK.tealTint : DARK.card,
-              border: `1px solid ${activeTab === t.key ? DARK.teal : DARK.border}`,
-              color: activeTab === t.key ? DARK.teal : DARK.text,
-              cursor: 'pointer', whiteSpace: 'nowrap',
-            }}
+            className="tf-chip tf-mix-tab"
           >
-            {t.icon} {t.label}
+            {t.label}
           </button>
         ))}
       </div>
 
       {/* Service-line filter chips */}
-      <div style={{
-        display: 'flex', gap: 6, marginBottom: 14, overflowX: 'auto',
-        paddingBottom: 4,
-      }}>
+      <div className="tf-proto-row" role="group" aria-label="Service line">
         {SERVICE_FILTERS.map((f) => (
           <button
             key={f.key || 'all'}
+            type="button"
+            aria-pressed={serviceFilter === f.key}
             onClick={() => setServiceFilter(f.key)}
-            style={{
-              padding: '8px 12px', minHeight: 44, borderRadius: 6, fontSize: 13, fontWeight: 600,
-              background: serviceFilter === f.key ? DARK.amberTint : 'transparent',
-              border: `1px solid ${serviceFilter === f.key ? DARK.amber : DARK.border}`,
-              color: serviceFilter === f.key ? DARK.amber : DARK.muted,
-              cursor: 'pointer', whiteSpace: 'nowrap',
-            }}
+            className="tf-chip tf-mix-tab"
           >
             {f.label}
           </button>
@@ -207,31 +171,20 @@ export default function TechProtocolsPage() {
 
       {/* Body */}
       {loading ? (
-        <p style={{ color: DARK.muted, fontSize: 13, textAlign: 'center', padding: 30 }}>
-          Loading…
-        </p>
+        <p className="tf-muted tf-proto-empty">Loading…</p>
       ) : err ? (
-        <div role="alert" style={{
-          background: DARK.redTint, border: `1px solid ${DARK.red}`,
-          color: DARK.red, padding: 12, borderRadius: 8, fontSize: 13,
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap',
-        }}>
+        <div role="alert" className="tf-alert tf-error tf-docs-error">
           <span>{err}</span>
           <button
             type="button"
             onClick={() => setRetryKey((k) => k + 1)}
-            style={{
-              background: 'transparent', border: `1px solid ${DARK.red}`, color: DARK.red,
-              borderRadius: 6, padding: '8px 14px', minHeight: 44, fontSize: 13, fontWeight: 600, cursor: 'pointer',
-            }}
+            className="tf-button tf-btn-outline"
           >
             Retry
           </button>
         </div>
       ) : items.length === 0 ? (
-        <p style={{ color: DARK.muted, fontSize: 13, textAlign: 'center', padding: 30 }}>
-          No {activeTab} for this filter.
-        </p>
+        <p className="tf-muted tf-proto-empty">No {activeTab} for this filter.</p>
       ) : activeTab === 'photos' ? (
         <PhotoGrid photos={items} />
       ) : activeTab === 'scripts' ? (
@@ -245,30 +198,17 @@ export default function TechProtocolsPage() {
 
 function PhotoGrid({ photos }) {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+    <div className="tf-proto-grid">
       {photos.map((p) => {
         // /photos/relevant returns photoUrl (camelCase); /photos returns
         // photo_url (snake_case from DB). Handle both shapes.
         const url = p.photoUrl || p.photo_url;
         return (
-          <a key={p.id} href={url} target="_blank" rel="noopener noreferrer"
-            style={{
-              display: 'block', background: DARK.card,
-              border: `1px solid ${DARK.border}`, borderRadius: 8,
-              overflow: 'hidden', textDecoration: 'none',
-            }}>
-            {url && (
-              <img src={url} alt={p.name}
-                style={{ width: '100%', aspectRatio: '1', objectFit: 'cover', display: 'block' }} />
-            )}
-            <div style={{ padding: '6px 8px' }}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: DARK.text,
-                whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {p.name}
-              </div>
-              <div style={{ fontSize: 10, color: DARK.muted, textTransform: 'capitalize' }}>
-                {humanizeCategory(p.category)}
-              </div>
+          <a key={p.id} href={url} target="_blank" rel="noopener noreferrer" className="tf-card tf-proto-photo">
+            {url && <img src={url} alt={p.name} className="tf-proto-img" />}
+            <div className="tf-proto-caption">
+              <div className="tf-proto-name">{p.name}</div>
+              <div className="tf-muted tf-proto-cap">{humanizeCategory(p.category)}</div>
             </div>
           </a>
         );
@@ -279,29 +219,14 @@ function PhotoGrid({ photos }) {
 
 function ScriptList({ scripts }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className="tf-stack">
       {scripts.map((s) => (
-        <div key={s.id} style={{
-          background: DARK.card, border: `1px solid ${DARK.border}`,
-          borderRadius: 10, padding: 12,
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-            <span style={{ fontSize: 13, fontWeight: 700, color: DARK.text, textTransform: 'capitalize' }}>
-              {s.scenario || s.title || 'Script'}
-            </span>
-            {s.service_line && (
-              <span style={{
-                fontSize: 10, color: DARK.muted, padding: '2px 6px',
-                border: `1px solid ${DARK.border}`, borderRadius: 4,
-                textTransform: 'capitalize',
-              }}>
-                {s.service_line.replace('_', ' ')}
-              </span>
-            )}
+        <div key={s.id} className="tf-card tf-card-main">
+          <div className="tf-proto-card-head">
+            <span className="tf-proto-card-title">{s.scenario || s.title || 'Script'}</span>
+            {s.service_line && <span className="tf-tag tf-proto-cap">{s.service_line.replace('_', ' ')}</span>}
           </div>
-          <p style={{ margin: 0, fontSize: 13, color: DARK.text, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
-            {s.script_text || s.body || s.content}
-          </p>
+          <p className="tf-proto-script">{s.script_text || s.body || s.content}</p>
         </div>
       ))}
     </div>
@@ -334,39 +259,22 @@ export function checklistGroups(items) {
 
 function EquipmentList({ checklists }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className="tf-stack">
       {checklists.map((c) => (
-        <div key={c.id} style={{
-          background: DARK.card, border: `1px solid ${DARK.border}`,
-          borderRadius: 10, padding: 12,
-        }}>
-          <div style={{ marginBottom: 8 }}>
-            <span style={{ fontSize: 13, fontWeight: 700, color: DARK.text, textTransform: 'capitalize' }}>
-              {c.service_type || c.name}
-            </span>
-            {c.service_line && (
-              <span style={{
-                marginLeft: 6, fontSize: 10, color: DARK.muted,
-                padding: '2px 6px', border: `1px solid ${DARK.border}`,
-                borderRadius: 4, textTransform: 'capitalize',
-              }}>
-                {c.service_line.replace('_', ' ')}
-              </span>
-            )}
+        <div key={c.id} className="tf-card tf-card-main">
+          <div className="tf-proto-card-head">
+            <span className="tf-proto-card-title">{c.service_type || c.name}</span>
+            {c.service_line && <span className="tf-tag tf-proto-cap">{c.service_line.replace('_', ' ')}</span>}
           </div>
           {checklistGroups(c.checklist_items).map((group, gi) => (
-            <div key={gi} style={{ marginTop: gi === 0 ? 0 : 10 }}>
-              {group.category && (
-                <div style={{ fontSize: 14, fontWeight: 600, color: DARK.muted, marginBottom: 4 }}>
-                  {group.category}
-                </div>
-              )}
-              <ul style={{ margin: 0, paddingLeft: 18, color: DARK.text, fontSize: 14, lineHeight: 1.6 }}>
+            <div key={gi} className={gi === 0 ? undefined : 'tf-proto-group'}>
+              {group.category && <div className="tf-proto-cat">{group.category}</div>}
+              <ul className="tf-bullet-list tf-proto-list">
                 {group.items.map((item, i) => (
                   <li key={i}>
                     {item.item}
-                    {item.required === false && <span style={{ color: DARK.muted }}> (optional)</span>}
-                    {item.note && <div style={{ fontSize: 14, color: DARK.muted }}>{item.note}</div>}
+                    {item.required === false && <span className="tf-muted"> (optional)</span>}
+                    {item.note && <div className="tf-muted">{item.note}</div>}
                   </li>
                 ))}
               </ul>

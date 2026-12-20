@@ -325,13 +325,13 @@ const detail = {
           await form.waitFor({ state: "hidden" });
         }
         if (historyScenario) {
-          await page.getByRole("searchbox", { name: "Search customers" }).fill("Sample");
+          await page.getByRole("searchbox", { name: /^(Search customers|Customers search)$/ }).fill("Sample");
           await page.getByRole("button", { name: "Open Zed Sample customer profile" }).waitFor();
           const ranked = await page.getByRole("button", { name: /^Open .+ customer profile$/ }).allTextContents();
           assert.ok(ranked[0].includes("Zed"), "Directory preserves exact-name ranking before alphabetical broad matches");
           await page.screenshot({ path: `${output}/${device}-name-search.png` });
           scenario.nameSearch = { preservesServerRank: true };
-          await page.getByRole("searchbox", { name: "Search customers" }).fill("");
+          await page.getByRole("searchbox", { name: /^(Search customers|Customers search)$/ }).fill("");
           await page.getByRole("button", { name: "Open Avery Sample customer profile" }).waitFor();
         }
         await page.getByLabel("Actions for Avery Sample").click();
@@ -475,63 +475,59 @@ const detail = {
         );
         await page.getByRole("button", { name: "Cancel", exact: true }).click();
         await page.goto(base + "?customer360=overlay&customerId=customer-a");
-        await page
-          .locator(".c360-header-" + device)
-          .getByText("Avery Sample", { exact: true })
-          .waitFor();
+        // The popup is the same record in a frame: one dialog named after the customer.
+        const popup = page.getByRole("dialog", { name: "Avery Sample", exact: true });
+        await popup.waitFor();
         await waitForFonts(page);
         await page.screenshot({ path: `${output}/${device}-overlay.png` });
-        const overlay = page.locator(".c360-panel");
-        const navigationBefore = await overlay.evaluate((node) => ({ scroll: node.scrollTop, top: node.querySelector(".c360-section-navigation").getBoundingClientRect().top }));
-        await overlay.evaluate((node) => { node.scrollTop = node.scrollHeight; });
-        await page.waitForTimeout(100);
-        const navigationAfter = await overlay.evaluate((node) => ({ scroll: node.scrollTop, top: node.querySelector(".c360-section-navigation").getBoundingClientRect().top }));
-        assert.ok(navigationAfter.scroll > navigationBefore.scroll, "The overlay scroll regression exercises a scrolled panel");
-        assert.ok(Math.abs(navigationBefore.top - navigationAfter.top - (navigationAfter.scroll - navigationBefore.scroll)) <= 1, "Overlay tabs move with content beneath the persistent header");
-        const closeOverlay = device === "mobile"
-          ? page.locator(".c360-mobile-actionbar").getByRole("button", { name: "Back", exact: true })
-          : overlay.getByRole("button", { name: "Close", exact: true });
-        assert.ok(await closeOverlay.evaluate((node) => {
+        const panel = popup.locator(".c360-panel");
+        const scrolled = await panel.evaluate((node) => { node.scrollTop = node.scrollHeight; return node.scrollTop; });
+        assert.ok(scrolled > 0, "The popup scroll regression exercises a scrolled panel");
+        assert.ok(await popup.getByRole("button", { name: "Back", exact: true }).evaluate((node) => {
           const rect = node.getBoundingClientRect();
           return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-        }), "The persistent overlay close control remains reachable after scrolling");
+        }), "Back remains reachable after scrolling");
         await page.screenshot({ path: `${output}/${device}-overlay-scrolled.png` });
-        await overlay.evaluate((node) => { node.scrollTop = 0; });
-        await page
+        await panel.evaluate((node) => { node.scrollTop = 0; });
+        await popup.getByRole("tab", { name: "Billing", exact: true }).click();
+        await popup
           .getByText("Billing paused since", { exact: false })
           .scrollIntoViewIfNeeded();
         await page.screenshot({
           path: `${output}/${device}-billing-review.png`,
         });
-        await page.getByRole("tab", { name: "Comms", exact: true }).click();
-        await page
+        await popup.getByRole("button", { name: "Message", exact: true }).click();
+        const messages = page.getByRole("dialog", { name: "Conversation with Avery Sample" });
+        await messages
           .getByText("Synthetic call summary", { exact: true })
           .waitFor();
         if (historyScenario) {
-          await page.getByRole("button", { name: "Load older messages", exact: true }).click();
-          await page.getByText("Historical customer text 98", { exact: true }).waitFor();
-          await page.getByRole("button", { name: "Load older messages", exact: true }).click();
-          await page.getByText("Historical customer text 103", { exact: true }).waitFor();
-          await page.getByRole("combobox", { name: "Filter communication history" }).selectOption("voice");
-          await page.getByText("Synthetic call summary", { exact: true }).waitFor();
-          assert.equal(await page.getByText("Historical customer text 103", { exact: true }).count(), 0);
-          await page.getByRole("combobox", { name: "Filter communication history" }).scrollIntoViewIfNeeded();
+          await messages.getByRole("button", { name: "Load older messages", exact: true }).click();
+          await messages.getByText("Historical customer text 98", { exact: true }).waitFor();
+          await messages.getByRole("button", { name: "Load older messages", exact: true }).click();
+          await messages.getByText("Historical customer text 103", { exact: true }).waitFor();
+          await messages.getByRole("combobox", { name: "Filter communication history" }).selectOption("voice");
+          await messages.getByText("Synthetic call summary", { exact: true }).waitFor();
+          assert.equal(await messages.getByText("Historical customer text 103", { exact: true }).count(), 0);
+          await messages.getByRole("combobox", { name: "Filter communication history" }).scrollIntoViewIfNeeded();
           await page.screenshot({ path: `${output}/${device}-message-history.png` });
           scenario.messages = { pages: 3, messages: 105, channelFilter: true };
         }
-        await page
+        await messages.getByRole("button", { name: "Back to customer" }).click();
+        await popup.getByRole("tab", { name: "Contacts", exact: true }).click();
+        await popup
           .getByRole("combobox", { name: "Default bill-to" })
           .selectOption("__new__");
-        await page.getByLabel("Payer name *").fill("Local draft payer");
-        await page
+        await popup.getByLabel("Payer name *").fill("Local draft payer");
+        await popup
           .locator(".c360-recipient-overrides")
           .scrollIntoViewIfNeeded();
         await page.screenshot({
           path: `${output}/${device}-recipients-review.png`,
         });
-        await page.getByRole("button", { name: "Cancel", exact: true }).click();
+        await popup.getByRole("button", { name: "Cancel", exact: true }).click();
         await page.keyboard.press("Escape");
-        await page.locator(".c360-panel").waitFor({ state: "detached" });
+        await popup.waitFor({ state: "detached" });
         scenario.overflow = await page.evaluate(
           () => document.documentElement.scrollWidth > innerWidth,
         );

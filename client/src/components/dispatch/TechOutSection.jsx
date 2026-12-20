@@ -385,7 +385,6 @@ export default function TechOutSection({ techId, techName, onChanged }) {
           Failed to load tech-out status: {loadError}
         </div>
         <Button
-          variant="secondary"
           onClick={() => {
             setPhase('loading');
             setLoadError(null);
@@ -425,7 +424,7 @@ export default function TechOutSection({ techId, techName, onChanged }) {
         </div>
         {autoMoveEnabled && parkedCount > 0 && (
           <div className="mb-3">
-            <Button variant="secondary" onClick={handleAutoAssign} disabled={autoAssigning}>
+            <Button onClick={handleAutoAssign} disabled={autoAssigning}>
               {autoAssigning ? 'Assigning…' : 'Auto-assign parked stops'}
             </Button>
             {autoAssignResult && (
@@ -441,7 +440,7 @@ export default function TechOutSection({ techId, techName, onChanged }) {
           </div>
         )}
         {submitError && <div className="text-14 text-alert-fg mb-3">{submitError}</div>}
-        <Button variant="secondary" onClick={handleTechIsBack} disabled={clearing}>
+        <Button variant="ghost" onClick={handleTechIsBack} disabled={clearing}>
           {clearing ? 'Clearing…' : 'Tech is back'}
         </Button>
       </Card>
@@ -497,7 +496,7 @@ export default function TechOutSection({ techId, techName, onChanged }) {
               {submitting ? 'Redistributing…' : 'Confirm'}
             </Button>
             <Button
-              variant="secondary"
+              variant="ghost"
               onClick={() => {
                 setConfirming(false);
                 setSubmitError(null);

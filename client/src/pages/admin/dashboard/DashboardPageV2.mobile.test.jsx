@@ -7,7 +7,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DashboardPageV2 from "../DashboardPageV2";
 import { adminFetch } from "../../../utils/admin-fetch";
@@ -137,13 +137,15 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     const held = new Promise((_, reject) => { fail = reject; });
     adminFetch.mockImplementation((url) => String(url).split("?")[0] === path ? held : fetchFixture(url));
     render(<MemoryRouter><DashboardPageV2 /></MemoryRouter>);
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     fireEvent.click(navButton(tab));
     if (label === "ad spend") fireEvent.click(await screen.findByText("Where to Put Ad Dollars", {}, { timeout: 5000 }));
     await screen.findByText(`Loading ${label}…`, {}, { timeout: 5000 });
     expect(screen.queryByText(falseEmpty)).not.toBeInTheDocument();
     // Shared, already-loaded KPI tiles remain available beside the held feed.
     expect(screen.queryByText("Loading metrics…")).not.toBeInTheDocument();
+    // The page asks for four feeds at a time, so "Loading" can show before this one is asked for.
+    await waitFor(() => expect(adminFetch.mock.calls.some(([url]) => String(url).split("?")[0] === path)).toBe(true), { timeout: 5000 });
     await act(async () => fail(new Error("Offline")));
     await screen.findByText(`${label} is unavailable.`);
     expect(screen.queryByText(falseEmpty)).not.toBeInTheDocument();
@@ -161,7 +163,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
         <DashboardPageV2 />
       </MemoryRouter>,
     );
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
 
     expect(document.getElementById("today")).toBeInTheDocument();
     for (const id of ["growth", "profit", "retention", "cash"]) {
@@ -177,7 +179,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
         <DashboardPageV2 />
       </MemoryRouter>,
     );
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     fireEvent.change(await screen.findByLabelText("Describe a metric", {}, { timeout: 5000 }), { target: { value: "new customers by city" } });
 
     // Hidden, not unmounted — and told it is inactive, so its mic unmounts.
@@ -197,7 +199,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
         <DashboardPageV2 />
       </MemoryRouter>,
     );
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
 
     fireEvent.click(navButton("Profit"));
     await waitFor(() => expect(document.getElementById("profit")).toBeInTheDocument(), { timeout: 5000 });
@@ -210,25 +212,29 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     expect(document.getElementById("profit")).not.toBeInTheDocument();
   });
 
-  it("keeps the period select available in every tab, with readable labels", async () => {
+  it("keeps the period row in every tab, in plain words", async () => {
     render(
       <MemoryRouter>
         <DashboardPageV2 />
       </MemoryRouter>,
     );
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
-
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     fireEvent.click(navButton("Retention"));
-    const select = screen.getByLabelText("Period");
-    expect(select.tagName).toBe("SELECT");
-    expect(select).toHaveClass("ui-select", "ui-control-comfortable");
-    const labels = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
-    expect(labels).toContain("Month to date");
-    expect(labels).toContain("Quarter to date");
-    expect(labels).toContain("Custom range…");
+    const row = within(screen.getByRole("group", { name: "Period" }));
+    expect(row.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "This week", "This month", "This quarter", "This year", "1 day", "7 days", "30 days", "90 days", "Custom",
+    ]);
+    fireEvent.click(row.getByRole("button", { name: "This quarter" }));
+    expect(row.getByRole("button", { name: "This quarter" })).toHaveAttribute("aria-pressed", "true");
+  });
 
-    fireEvent.change(select, { target: { value: "qtd" } });
-    expect(select.value).toBe("qtd");
+  it("opens the section a ?tab= link names, and Today for a name it does not know", async () => {
+    render(<MemoryRouter initialEntries={["/admin/dashboard?tab=cash"]}><DashboardPageV2 /></MemoryRouter>);
+    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 5000 });
+    expect(document.getElementById("today")).not.toBeInTheDocument();
+    cleanup();
+    render(<MemoryRouter initialEntries={["/admin/dashboard?tab=nope"]}><DashboardPageV2 /></MemoryRouter>);
+    await waitFor(() => expect(document.getElementById("today")).toBeInTheDocument());
   });
 
   it("omits header description copy on Today and links directly to Alerts", async () => {
@@ -237,7 +243,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
         <DashboardPageV2 />
       </MemoryRouter>,
     );
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     expect(screen.queryByText("What is this?")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Alerts" })).toHaveAttribute("href", "/admin/alerts");
   });
