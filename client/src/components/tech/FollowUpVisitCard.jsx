@@ -6,11 +6,12 @@
 // date picker, the route's best times, the $0 re-service and every price rule are that form's own.
 // What the text says about the visit is the server's line (GET /admin/dispatch/:id/followup-visit-line),
 // never typed here; the completion re-derives it and refuses a visit that left the schedule.
-import React, { Suspense, lazy, useId, useState } from 'react';
+import React, { Suspense, useId, useState } from 'react';
 import { formatETDateOnly } from '../../lib/timezone';
 import { Button, Checkbox } from '../ui';
+import { lazyPanel } from '../LazyPanel';
 
-const CreateAppointmentModal = lazy(() => import('../schedule/CreateAppointmentModal'));
+const CreateAppointmentModal = lazyPanel(() => import('../schedule/CreateAppointmentModal'), { dialog: 'New appointment' });
 const VISIT_DAY = { weekday: 'short', month: 'short', day: 'numeric' };
 
 // The booked visit the composer holds ({ id, line, date, noun }), and the read that fills it.

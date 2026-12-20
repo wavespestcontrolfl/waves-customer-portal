@@ -4558,12 +4558,12 @@ router.post('/:serviceId/schedule-followup', async (req, res, next) => {
 
 // GET /:serviceId/followup-visit-line?visitId= — the Waves-written line a Wrap-up follow-up text adds for a booked
 // visit of this customer ("Add the visit to this text"). Admin only, as the composer is; the completion re-derives it.
-router.get('/:serviceId/followup-visit-line', async (req, res, next) => {
+router.get('/:serviceId/followup-visit-line', requireAdmin, async (req, res, next) => {
   try {
     const { isUuid } = require('../services/reservice-office-request');
     const { serviceId } = req.params;
     const visitId = String(req.query.visitId || '');
-    if (req.techRole !== 'admin' || !require('../config/feature-gates').visitFollowupComposerLive()) return res.status(403).json({ error: 'Not available' });
+    if (!require('../config/feature-gates').visitFollowupComposerLive()) return res.status(403).json({ error: 'Not available' });
     if (!isUuid(serviceId) || !isUuid(visitId)) return res.status(400).json({ error: 'serviceId and visitId are required' });
     const svc = await db('scheduled_services').where({ id: serviceId }).first('customer_id');
     const visit = svc?.customer_id
