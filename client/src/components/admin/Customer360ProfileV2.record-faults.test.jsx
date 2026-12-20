@@ -3,14 +3,14 @@
 // or act on. All names, addresses and numbers are synthetic.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render as renderView, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Customer360ProfileV2 from './Customer360ProfileV2';
 
-vi.mock('./StickyActionBar', async (importOriginal) => ({
-  ...await importOriginal(),
-  CustomerActionBar: () => null,
-}));
+// The record's header links need a router.
+const render = (ui) => renderView(ui, { wrapper: MemoryRouter });
+
 vi.mock('./AuthenticatedCallAudio', () => ({ default: () => null }));
 vi.mock('./CustomerRequestsPanel', () => ({ default: () => null }));
 vi.mock('./MessageMediaV2', () => ({ MessageMediaV2: ({ media }) => <span>{media.length} photo shown</span> }));
@@ -93,7 +93,7 @@ describe('Customer record faults (audit 2026-12-19)', () => {
 
   it('shows the calendar day a lawn product went down', async () => {
     installFetch({ over: { nutrientLedger: { year: 2026, rows: [{ id: 'n1', application_date: '2026-03-05T00:00:00.000Z', product_name: 'Sample 16-0-8' }] } } });
-    await openRecord('compliance');
+    await openRecord('property');
     expect((await screen.findByText('Sample 16-0-8')).closest('tr')).toHaveTextContent('Mar 5, 2026');
   });
 
@@ -107,7 +107,7 @@ describe('Customer record faults (audit 2026-12-19)', () => {
   it('keeps a Negotiating customer on that stage in the edit form', async () => {
     installFetch({ over: { customer: { pipelineStage: 'negotiating' } } });
     await openRecord('overview');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit customer' });
     expect(within(dialog).getByLabelText('Stage')).toHaveDisplayValue('Negotiating');
   });
@@ -117,7 +117,7 @@ describe('Customer record faults (audit 2026-12-19)', () => {
     installFetch({ routes: { 'DELETE /customer-a': () => new Promise((resolve) => { refuse = () => resolve(new Response(JSON.stringify({ error: 'customer_still_billing_or_scheduled', message: 'This customer still has a visit.' }), { status: 409, headers: { 'Content-Type': 'application/json' } })); }) } });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     await openRecord('overview');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit customer' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete customer' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
@@ -130,7 +130,8 @@ describe('Customer record faults (audit 2026-12-19)', () => {
   it('shows the photos in a text when the record opens over another page', async () => {
     const media = [{ type: 'image', url: '/synthetic.jpg' }];
     installFetch({ routes: { 'GET /comms': () => response({ comms: [{ id: 'm1', channel: 'sms', direction: 'inbound', body: 'See this', media, createdAt: '2026-12-01T15:00:00Z' }] }) } });
-    await openRecord('comms');
+    await openRecord('overview');
+    fireEvent.click(screen.getByRole('button', { name: 'Message' }));
     expect(await screen.findByText('1 photo shown')).toBeInTheDocument();
   });
 
@@ -152,7 +153,7 @@ describe('Customer record faults (audit 2026-12-19)', () => {
 
   it('never draws stations over a list the server could not read', async () => {
     installFetch({ routes: { 'GET /property-map': () => response({ available: true, stationsLoaded: false, stations: [] }) } });
-    await openRecord('overview');
+    await openRecord('property');
     fireEvent.click(await screen.findByRole('button', { name: 'Mark stations' }));
     expect(await screen.findByText('Saved stations could not be loaded')).toBeInTheDocument();
     expect(screen.queryByText('Station map')).not.toBeInTheDocument();
@@ -162,7 +163,7 @@ describe('Customer record faults (audit 2026-12-19)', () => {
   it('numbers a new station after the last one the server used in that program', async () => {
     const numbers = { termite: 4, rodent: 9, trapping: 1 };
     installFetch({ routes: { 'GET /property-map': () => response({ available: true, stationsLoaded: true, stations: [], nextStationNumberByProgram: numbers }) } });
-    await openRecord('overview');
+    await openRecord('property');
     fireEvent.click(await screen.findByRole('button', { name: 'Mark stations' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Rodent' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Drop pin' }));
