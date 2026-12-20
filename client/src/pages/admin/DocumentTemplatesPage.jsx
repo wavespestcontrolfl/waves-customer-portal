@@ -527,6 +527,7 @@ export default function DocumentTemplatesPage({ mobileActionTarget }) {
               variant="primary"
               size="sm"
               onClick={startNew}
+              aria-label="New template"
               className="min-h-[44px] shrink-0 gap-1 px-3"
             >
               New Contract
