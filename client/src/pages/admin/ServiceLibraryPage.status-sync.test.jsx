@@ -23,8 +23,8 @@ function writeRow(patch) {
   rows[0] = { ...rows[0], ...patch, updated_at: new Date(Date.UTC(2026, 11, 19, 15, 0, version)).toISOString() };
 }
 
-// Fake catalog: GET lists rows; PUT merges only the fields it carries, and
-// refuses a save that was opened on an older copy.
+// Fake catalog: GET lists rows; PUT merges only the fields it carries, DELETE
+// archives, and both refuse a copy that is older than the row.
 function stubCatalog(initial) {
   version = 0;
   rows = [initial];
@@ -33,10 +33,14 @@ function stubCatalog(initial) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (_url, options) => {
-      if (options?.method === "PUT") {
-        const { expected_updated_at: opened, ...body } = JSON.parse(options.body);
+      if (options?.method) {
+        const { expected_updated_at: opened, ...body } = JSON.parse(options.body ?? "{}");
         if (opened && opened !== rows[0].updated_at)
           return { ok: false, status: 409, json: async () => ({ error: STALE, code: "record_changed" }) };
+        if (options.method === "DELETE") {
+          writeRow({ is_active: false, is_archived: true });
+          return { ok: true, json: async () => ({ success: true }) };
+        }
         puts.push(body);
         writeRow(body);
         const row = rows[0];
@@ -273,6 +277,50 @@ describe("ServiceLibraryPage status sync", () => {
     expect(puts).toEqual([{ name: "Renamed Service" }, { is_active: false }]);
     expect(window.alert).not.toHaveBeenCalled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("archives only the copy on the screen, and shows the newer one when there is one", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.spyOn(window, "alert").mockImplementation(() => {});
+    stubCatalog({ ...base, base_price: "45.00" });
+    await openService();
+    writeRow({ base_price: "55.00" });
+    await tap("Archive service");
+    expect(window.alert).toHaveBeenCalledWith("Archive failed: " + STALE);
+    expect(rows[0].is_archived).toBe(false);
+
+    await waitFor(() => expect(screen.getByRole("spinbutton", { name: "Price" })).toHaveValue(55));
+    await tap("Archive service");
+    expect(rows[0].is_archived).toBe(true);
+    expect(await screen.findByText("Archived")).toBeInTheDocument();
+  });
+
+  it("archives after a save that is still running, on the copy that save made", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.spyOn(window, "alert").mockImplementation(() => {});
+    stubCatalog(base);
+    await openService();
+    const requests = holdRequests();
+    await typeNameAndSave("Renamed Service");
+    await tap("Archive service");
+    expect(requests).toHaveLength(1);
+    for (let next = 0; next < requests.length; next += 1) await requests[next].release();
+
+    expect(window.alert).not.toHaveBeenCalled();
+    expect(rows[0]).toMatchObject({ name: "Renamed Service", is_archived: true });
+  });
+
+  it("locks a new service while it is being created, so nothing typed then is lost", async () => {
+    stubCatalog(base);
+    await openService();
+    const requests = holdRequests();
+    fireEvent.click(screen.getByRole("button", { name: "Add Service" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "New Service" } });
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    await tap("Create Service");
+    expect(requests).toHaveLength(1);
+    expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 
   it("keeps the refusal when the latest copy could not be read", async () => {

@@ -2,12 +2,16 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/audit-log', () => ({
   auditServiceCatalogChange: jest.fn(async () => ({})),
   auditServicePackageChange: jest.fn(async () => ({})),
+  ipFromReq: () => null,
+  uaFromReq: () => null,
 }));
 
 const db = require('../models/db');
 const { auditServiceCatalogChange } = require('../services/audit-log');
 const serviceLibrary = require('../services/service-library');
 const { validatePackagePayload, assertPackagePriceRange } = serviceLibrary.__private;
+const archiveRoute = require('../routes/admin-services').stack
+  .find((layer) => layer.route?.path === '/:id' && layer.route.methods.delete).route.stack.at(-1).handle;
 const pricingBridge = require('../services/pricing-engine/db-bridge');
 
 function serviceRow(overrides = {}) {
@@ -42,6 +46,7 @@ function countQuery(count) {
 function servicesQuery(before, after) {
   const query = {
     where: jest.fn(() => query),
+    whereRaw: jest.fn(() => query),
     forUpdate: jest.fn(() => query),
     first: jest.fn(async () => before),
     update: jest.fn(() => ({
@@ -210,16 +215,34 @@ describe('service library guardrails', () => {
       .rejects.toMatchObject({ status: 400 });
   });
 
-  test('a save that loses a race after that check is refused by the UPDATE, with no audit event', async () => {
-    const opened = '2026-12-19T15:00:00.456Z';
-    const query = servicesQuery(serviceRow({ updated_at: new Date(opened) }), undefined); // the UPDATE matches no row
-    query.whereRaw = jest.fn(() => query);
+  test.each([
+    ['names the copy it was opened on', { expected_updated_at: '2026-12-19T15:00:00.456Z' }],
+    ['names no copy, from a page that was open before this check', {}],
+  ])('a save that loses a race is refused by the UPDATE, with no audit event: it %s', async (_case, opened) => {
+    const read = new Date('2026-12-19T15:00:00.456Z');
+    const query = servicesQuery(serviceRow({ updated_at: read }), undefined); // the UPDATE matches no row
     db.mockImplementation(() => query);
 
-    await expect(serviceLibrary.updateService('service-1', { base_price: 50, expected_updated_at: opened }))
+    await expect(serviceLibrary.updateService('service-1', { base_price: 50, ...opened }))
       .rejects.toMatchObject({ status: 409, code: 'record_changed' });
-    expect(query.whereRaw).toHaveBeenCalledWith(expect.stringContaining('updated_at'), [opened]);
+    expect(query.whereRaw).toHaveBeenCalledWith(expect.stringContaining('updated_at'), [read]);
     expect(auditServiceCatalogChange).not.toHaveBeenCalled();
+  });
+
+  test('an archive from an older copy is refused, and the route says why', async () => {
+    const query = servicesQuery(serviceRow({ updated_at: new Date('2026-12-19T15:00:00.456Z') }), serviceRow({ is_archived: true }));
+    db.mockImplementation((table) => (table === 'services' ? query : countQuery(0)));
+    const archive = async (opened) => {
+      const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; } };
+      await archiveRoute({ params: { id: 'service-1' }, body: { expected_updated_at: opened }, headers: {} }, res, (err) => { throw err; });
+      return res;
+    };
+
+    expect(await archive('2026-12-19T14:00:00.000Z')).toMatchObject({
+      statusCode: 409, body: { error: expect.stringContaining('changed since you opened it'), code: 'record_changed' },
+    });
+    expect(query.update).not.toHaveBeenCalled();
+    expect(await archive('2026-12-19T15:00:00.456Z')).toMatchObject({ statusCode: 200, body: { success: true } });
   });
 
   test('a write is always later than the copy before it, even within the same millisecond', async () => {

@@ -382,8 +382,9 @@ function ServiceForm({ svc, version, onSave, onRefresh, onLoadLatest, onCancel, 
     />
   );
 
+  // A new service closes its form once it is saved, so nothing can be typed while that runs.
   return (
-    <div className="space-y-5">
+    <fieldset disabled={isNew && saving} className="m-0 min-w-0 space-y-5 border-0 p-0">
       <FormSection title="Definition">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Name" required>
@@ -583,7 +584,7 @@ function ServiceForm({ svc, version, onSave, onRefresh, onLoadLatest, onCancel, 
         disabled={!isNew && !unsaved}
         onCancel={onCancel}
       />
-    </div>
+    </fieldset>
   );
 }
 
@@ -724,24 +725,32 @@ function ServiceRows({
   });
 }
 
-// One service's saves. They go out one at a time, each on the copy the one before it made, so the
-// pane's own saves never refuse each other.
+// One service's writes. They go out one at a time, each on the copy the one before it made, so the
+// pane's own writes never refuse each other.
 function useServiceWrites(id) {
-  // updated_at of the copy the form stands on. The server refuses a save made on an older one.
+  // updated_at of the copy the form stands on. The server refuses a write made on an older one.
   const version = useRef(null);
   const lastWrite = useRef(Promise.resolve());
-  const write = (data) => {
-    const send = async () => {
+  const inTurn = (send) => {
+    lastWrite.current = lastWrite.current.then(send, send);
+    return lastWrite.current;
+  };
+  const write = (data) =>
+    inTurn(async () => {
       const row = await aFetch(`/admin/services/${id}`, {
         method: "PUT",
         body: JSON.stringify({ ...data, expected_updated_at: version.current }),
       });
       version.current = row.updated_at;
-    };
-    lastWrite.current = lastWrite.current.then(send, send);
-    return lastWrite.current;
-  };
-  return { version, write };
+    });
+  const archive = () =>
+    inTurn(() =>
+      aFetch(`/admin/services/${id}`, {
+        method: "DELETE",
+        body: JSON.stringify({ expected_updated_at: version.current }),
+      }),
+    );
+  return { version, write, archive };
 }
 
 function DetailPane({
@@ -753,7 +762,7 @@ function DetailPane({
   onLoadLatest,
   onDeleted,
 }) {
-  const { version, write } = useServiceWrites(svc?.id);
+  const { version, write, archive } = useServiceWrites(svc?.id);
   const [formKey, setFormKey] = useState(0);
   if (creating) {
     return (
@@ -921,10 +930,11 @@ function DetailPane({
     )
       return;
     try {
-      await aFetch(`/admin/services/${svc.id}`, { method: "DELETE" });
+      await archive();
       onDeleted();
     } catch (error) {
       window.alert("Archive failed: " + (error?.message || "unknown error"));
+      if (error.code === "record_changed") onUpdated("");
     }
   };
 

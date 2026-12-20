@@ -128,11 +128,11 @@ router.put('/:id', async (req, res, next) => {
 // DELETE /:id — soft delete (deactivate + archive)
 router.delete('/:id', async (req, res, next) => {
   try {
-    const service = await serviceLibrary.deactivateService(req.params.id, { audit: auditFromReq(req) });
+    const service = await serviceLibrary.deactivateService(req.params.id, { opened: req.body?.expected_updated_at, audit: auditFromReq(req) });
     if (!service) return res.status(404).json({ error: 'Service not found' });
     res.json({ success: true, service });
   } catch (err) {
-    if (err.status === 409) return res.status(409).json({ error: err.message, references: err.references });
+    if (err.status === 409) return res.status(409).json({ error: err.message, references: err.references, code: err.code });
     next(err);
   }
 });

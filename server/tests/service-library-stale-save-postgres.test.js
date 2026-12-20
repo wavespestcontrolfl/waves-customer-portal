@@ -1,5 +1,5 @@
 /**
- * A service form sends the updated_at it opened with, and the UPDATE refuses an older one.
+ * A service form sends the updated_at it opened with, and an older one is refused.
  * PostgreSQL keeps microseconds and the browser only gets milliseconds, so this needs the real column.
  */
 jest.mock('../services/audit-log', () => ({
@@ -52,5 +52,34 @@ describeDb('saving a service opened on an older copy (PostgreSQL)', () => {
     expect(landed).toHaveLength(1);
     expect(results.find((result) => result.status === 'rejected').reason).toMatchObject({ status: 409, code: 'record_changed' });
     expect(await db('services').where({ id }).first('name')).toEqual({ name: landed[0].value.name });
+  });
+
+  test('a save that names no copy cannot write over one that landed while it was prepared', async () => {
+    const other = await db.transaction();
+    const [{ updated_at: landedAt }] = await other('services').where({ id })
+      .update({ name: 'QA Landed First', updated_at: new Date(Date.now() + 60_000) }).returning('updated_at');
+    const { rows: [{ pid }] } = await other.raw('SELECT pg_backend_pid() AS pid');
+
+    const late = serviceLibrary.updateService(id, { name: 'QA Late' }).then(() => 'saved', (err) => err.code);
+    for (let tries = 0; ; tries += 1) {
+      const { rows } = await db.raw('SELECT 1 FROM pg_stat_activity WHERE ?::int = ANY(pg_blocking_pids(pid))', [pid]);
+      if (rows.length) break;
+      if (tries === 200) throw new Error('the late save never reached its UPDATE');
+      await new Promise((done) => setTimeout(done, 20));
+    }
+    await other.commit();
+
+    expect(await late).toBe('record_changed');
+    expect(await db('services').where({ id }).first('name', 'updated_at')).toEqual({ name: 'QA Landed First', updated_at: landedAt });
+  });
+
+  test('an archive from an older copy is refused; from the latest one it lands', async () => {
+    const opened = JSON.parse(JSON.stringify(await db('services').where({ id }).first())).updated_at;
+    const saved = await serviceLibrary.updateService(id, { name: 'QA Renamed', expected_updated_at: opened });
+
+    await expect(serviceLibrary.deactivateService(id, { opened })).rejects.toMatchObject({ status: 409, code: 'record_changed' });
+    expect(await db('services').where({ id }).first('is_archived')).toEqual({ is_archived: false });
+    await expect(serviceLibrary.deactivateService(id, { opened: saved.updated_at.toISOString() }))
+      .resolves.toMatchObject({ is_archived: true, is_active: false });
   });
 });

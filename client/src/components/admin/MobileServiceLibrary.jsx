@@ -1024,7 +1024,7 @@ function ServiceEditPanel({ service, saving, setSaving, onLoadLatest, onCancel, 
       </div>
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       {isArchived && !outdated && (
-        <Button onClick={restore} disabled={saving}>
+        <Button onClick={restore}>
           Restore
         </Button>
       )}

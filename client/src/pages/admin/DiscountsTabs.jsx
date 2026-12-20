@@ -500,7 +500,8 @@ function DiscountsSection() {
                 {editing ? "Edit Discount" : "New Discount"}
               </CardTitle>
             </CardHeader>
-            <CardBody className="space-y-5">
+            {/* The form closes once it is saved, so nothing can be typed while that runs. */}
+            <fieldset disabled={pending === "form" && !outdated} className="m-0 min-w-0 space-y-5 border-0 p-4">
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <Field label="Key">
                   <Input
@@ -703,7 +704,7 @@ function DiscountsSection() {
                 disabled={!Object.keys(changedFields(saved, form)).length}
                 onCancel={() => setTab("catalog")}
               />
-            </CardBody>
+            </fieldset>
           </Card>
         </TabPanel>
 

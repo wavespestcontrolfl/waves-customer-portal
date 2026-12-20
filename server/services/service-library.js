@@ -724,23 +724,21 @@ async function createService(data, { audit } = {}) {
   }).then(refreshAfterCatalogWrite);
 }
 
-// Writes a prepared update with its audit event. The UPDATE checks `opened` again, for a save that
-// landed in between: a row lock taken first can deadlock with a capacity certification
-// (see deactivateService).
-async function writeServiceUpdate(before, update, { opened, references, audit }) {
+// Writes a prepared update with its audit event. The UPDATE checks that the row is still the copy
+// this update was prepared from, for a write that landed in between: a row lock taken first can
+// deadlock with a capacity certification (see deactivateService).
+async function writeServiceUpdate(before, update, { references, audit }) {
   return db.transaction(async (trx) => {
-    const target = trx('services').where({ id: before.id });
-    if (opened) target.whereRaw("date_trunc('milliseconds', updated_at) = ?::timestamptz", [opened]);
-    const [row] = await target.update(update).returning('*');
-    if (!row && opened) throw recordChanged('service');
-    if (row) {
-      const changeType = before.is_archived && row.is_archived === false
-        ? 'reactivate'
-        : !before.is_archived && row.is_archived === true
-          ? 'archive'
-          : 'update';
-      await writeCatalogAudit(changeType, { before, after: row, references, audit, trx });
-    }
+    const [row] = await trx('services').where({ id: before.id })
+      .whereRaw("date_trunc('milliseconds', updated_at) = ?::timestamptz", [before.updated_at])
+      .update(update).returning('*');
+    if (!row) throw recordChanged('service');
+    const changeType = before.is_archived && row.is_archived === false
+      ? 'reactivate'
+      : !before.is_archived && row.is_archived === true
+        ? 'archive'
+        : 'update';
+    await writeCatalogAudit(changeType, { before, after: row, references, audit, trx });
     return row;
   });
 }
@@ -863,7 +861,7 @@ async function updateService(id, data, { audit } = {}) {
     update.is_active = false;
   }
 
-  return writeServiceUpdate(before, update, { opened: data.expected_updated_at, references: archiveReferences, audit })
+  return writeServiceUpdate(before, update, { references: archiveReferences, audit })
     .then(refreshAfterCatalogWrite);
 }
 
@@ -893,7 +891,7 @@ async function refreshAfterCatalogWrite(row) {
 /**
  * Soft-delete (deactivate)
  */
-async function deactivateService(id, { audit } = {}) {
+async function deactivateService(id, { opened, audit } = {}) {
   // Reference guard and archive write share ONE transaction with the catalog
   // row locked (codex #3581). What the lock guarantees: concurrent archives
   // of the same row serialize, and the check + write see one consistent
@@ -915,6 +913,7 @@ async function deactivateService(id, { audit } = {}) {
     await require('./scheduling/catalog-lock').lockCatalogForWrite(trx);
     const before = await trx('services').where({ id }).forUpdate().first();
     if (!before) return null;
+    assertCurrentCopy('service', before, opened);
     const references = await getServiceReferences(before, trx);
     if (references?.blocking_total > 0) {
       throw conflictError('Service is still referenced and cannot be archived', { references });

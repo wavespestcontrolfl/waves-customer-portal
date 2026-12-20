@@ -280,6 +280,7 @@ describe("DiscountsSection", () => {
 
     it("does not bring back a form that was closed", async () => {
       await refuseThenReload();
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       await answerList();
       expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
@@ -332,7 +333,7 @@ describe("DiscountsSection", () => {
       expect(screen.getByRole("button", { name })).toBeDisabled();
   });
 
-  it("creates one discount on a double tap, and keeps the form until the server has answered", async () => {
+  it("creates one discount on a double tap, and locks the form until the server has answered", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((_url, options) =>
@@ -345,6 +346,7 @@ describe("DiscountsSection", () => {
     fireEvent.click(create);
     fireEvent.click(create);
     expect(fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+    expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 

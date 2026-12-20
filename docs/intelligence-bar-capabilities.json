@@ -6223,12 +6223,12 @@
       "status": "unmapped"
     },
     {
-      "id": "b5d4e6ab579542dbc251aa2d",
+      "id": "74374ef91ad57eb796343848",
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 736,
-        "handler": "send"
+        "line": 740,
+        "handler": "write"
       },
       "operation": {
         "method": "PUT",
@@ -9000,20 +9000,29 @@
       "status": "unmapped"
     },
     {
-      "id": "33e4d3331b13292effad864c",
+      "id": "a6fd2965c6ccb0bfd1ccf50c",
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 1026,
-        "handler": "handleDelete"
+        "line": 748,
+        "handler": "archive"
       },
       "operation": {
         "method": "DELETE",
         "endpoint": "/admin/services/:param",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "vEFTk7tKne5POa9iRYn4vSz9gI4dWehA-LwNECFe7h0",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "8GW0cBRgPHsoPuoVlcG-tRt5x-TqgYmDMG1h7Vr5Qrc",
+      "evidence": [
+        "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx",
+        "server/tests/service-library-guardrails.test.js",
+        "server/tests/service-library-stale-save-postgres.test.js"
+      ],
+      "exception": {
+        "review": "Services -> Catalog -> Archive service: one admin-only DELETE after a confirm, sent in turn with the saves of the same service. The body carries expected_updated_at, and the server answers 409 record_changed when the service changed since it was opened, or 409 with references while it is still in use.",
+        "reason": "Admin-only archive of a catalog service. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "33f301d75655945f656a1dc7",
