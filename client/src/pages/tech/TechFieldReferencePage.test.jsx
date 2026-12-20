@@ -364,7 +364,13 @@ describe('TechFieldReferencePage', () => {
     expect(screen.getByText(/Product label mixing order always overrides W-A-L-E-S/i)).toBeInTheDocument();
     expect(screen.getByText(/FlowZone #1 \(SPRAY-001\)/i)).toBeInTheDocument();
 
+    const search = screen.getByRole('searchbox', { name: 'Filter tank mix products' });
+    expect(search.placeholder).toBe('');
     const picker = screen.getByLabelText('Pick a product to check');
+    fireEvent.change(search, { target: { value: 'Celsius' } });
+    expect(picker.textContent).toContain('Celsius WG');
+    expect(picker.textContent).not.toContain('LESCO');
+    fireEvent.change(search, { target: { value: '' } });
     const addBtn = screen.getByRole('button', { name: 'Add' });
     fireEvent.change(picker, { target: { value: 'prod-a' } });
     fireEvent.click(addBtn);
