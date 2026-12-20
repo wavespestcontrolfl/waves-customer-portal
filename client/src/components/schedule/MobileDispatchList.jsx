@@ -12,7 +12,7 @@
 // against America/New_York — the business is in SW Florida. No UTC.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarClock, ClipboardCheck, MapPin, MessageCircle, MoreHorizontal, Navigation } from 'lucide-react';
+import { CalendarClock, ChevronDown, ClipboardCheck, MapPin, MessageCircle, MoreHorizontal, Navigation } from 'lucide-react';
 import { usePhoneListPosition, PhoneListPreview } from '../../hooks/usePhoneListReturn';
 import { canMarkEnRoute, canRescheduleVisit, compactDayStop } from './visitActions';
 import { Badge, buttonStyles } from '../ui';
@@ -533,6 +533,23 @@ function AppointmentRowBadges({ service, done, owesCompletion }) {
   );
 }
 
+// A finished visit folds to one line so the work still ahead sits closer
+// (owner 2026-12-20); tapping the line opens and closes the full stop.
+function DoneVisitToggle({ service, displayName, open, onToggle, children }) {
+  return (
+    <button
+      type="button" onClick={onToggle} aria-expanded={open}
+      className="flex items-center w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring"
+      style={{ minHeight: 48, padding: '6px 14px', gap: 8 }}
+    >
+      <span className="phone-visit-name font-bold text-16 text-ink-tertiary truncate min-w-0">{displayName}</span>
+      <span className="flex items-center shrink-0" style={{ gap: 6 }}>{children}</span>
+      <span className="ml-auto shrink-0 u-nums text-ink-secondary" style={{ fontSize: 14 }}>{formatTimeWindow(service.windowStart) || '—'}</span>
+      <ChevronDown size={18} aria-hidden className="shrink-0 text-ink-secondary" style={open ? { transform: 'rotate(180deg)' } : undefined} />
+    </button>
+  );
+}
+
 function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians = [], canAssign = true, onOpenStopMenu, onRefresh }) {
   const name = String(service.customerName || '').trim();
   const customerMissing = !name;
@@ -550,6 +567,8 @@ function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, o
   // 2026-10-05, idea 6): grey name and a "Done" tag. Badges and buttons
   // (Closeout owed, Audit) keep full strength.
   const done = service.status === 'completed';
+  const [open, setOpen] = useState(false);
+  const folds = done && !inlineVisit && !owesCompletion?.(service);
   // Long-press opens the stop menu like ⋯ (owner 2026-12-03); a 10 px move, a scroll or a cancelled pointer drops it.
   const longPress = useRef({ timer: null, x: 0, y: 0, triggered: false, onScroll: null });
   const endLongPress = useCallback(() => {
@@ -589,7 +608,14 @@ function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, o
         aria-hidden
         style={{ width: 4, background: accent, borderRadius: 2, flexShrink: 0 }}
       />
-      <div className="flex-1 min-w-0" style={{ padding: compact ? '10px' : '12px 14px' }}>
+      <div className="flex-1 min-w-0">
+        {folds && (
+          <DoneVisitToggle service={service} displayName={displayName} open={open} onToggle={() => setOpen((v) => !v)}>
+            <AppointmentRowBadges service={service} done={done} owesCompletion={owesCompletion} />
+          </DoneVisitToggle>
+        )}
+        {(!folds || open) && (
+        <div style={{ padding: folds ? '0 14px 12px' : compact ? '10px' : '12px 14px' }}>
         <button
           type="button"
           onClick={(event) => {
@@ -606,9 +632,11 @@ function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, o
           className="phone-visit-info block w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring select-none"
           style={{ WebkitTouchCallout: 'none' }}
         >
-          <VisitHeading service={service} displayName={displayName} done={done} compact={compact} inlineVisit={inlineVisit}>
-            <AppointmentRowBadges service={service} done={done} owesCompletion={owesCompletion} />
-          </VisitHeading>
+          {!folds && (
+            <VisitHeading service={service} displayName={displayName} done={done} compact={compact} inlineVisit={inlineVisit}>
+              <AppointmentRowBadges service={service} done={done} owesCompletion={owesCompletion} />
+            </VisitHeading>
+          )}
           <VisitDetails service={service} compact={compact} inlineVisit={inlineVisit} />
         </button>
         <DispatchReadinessStrip readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} className="mt-2" />
@@ -617,6 +645,8 @@ function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, o
           onEnRoute={onEnRoute} onProtocol={onProtocol} onViewAudit={onViewAudit} onMessage={onMessage}
           technicians={technicians} canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
         />
+        </div>
+        )}
       </div>
     </div>
   );
