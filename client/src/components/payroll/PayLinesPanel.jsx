@@ -59,7 +59,7 @@ function LinesTable({ title, lines, onRemove, busy }) {
         <TD>{spanWord(line)}</TD>
         <TD>{line.note || ''}</TD>
         {onRemove && <TD>
-          {!SYNCED_LABELS[line.kind] && <Button variant="secondary" disabled={busy} onClick={() => onRemove(line)} aria-label={`Remove ${kindWord(line.kind)} for ${line.name}`}>Remove</Button>}
+          {!SYNCED_LABELS[line.kind] && <Button variant="ghost" disabled={busy} onClick={() => onRemove(line)} aria-label={`Remove ${kindWord(line.kind)} for ${line.name}`}>Remove</Button>}
         </TD>}
       </TR>)}
     </TBody>
@@ -110,7 +110,7 @@ export default function PayLinesPanel({ call, weekStart, refreshKey, onChanged }
     if (!error) return null;
     return <div role="alert" className="flex flex-wrap items-center gap-2 text-ui-caption text-alert-fg">
       <span>Could not load pay lines: {error}</span>
-      <Button type="button" variant="secondary" size="sm" onClick={load}>Retry</Button>
+      <Button type="button" size="sm" onClick={load}>Retry</Button>
     </div>;
   }
 

@@ -63,7 +63,7 @@ function payoutStateOf(payout) {
 // week's pay run is final and did not pay the bank out, so no run will until the owner acts.
 function BankPayout({ name, payout, weekStart, busy, onSet }) {
   const week = payout ? dayLabel(payout.weekStart) : '';
-  const takeBack = <Button variant="secondary" size="sm" disabled={busy} onClick={() => onSet(null)} aria-label={`Do not pay out the bank of ${name}`}>Do not pay out</Button>;
+  const takeBack = <Button variant="ghost" size="sm" disabled={busy} onClick={() => onSet(null)} aria-label={`Do not pay out the bank of ${name}`}>Do not pay out</Button>;
   if (payout && payout.missed) {
     return <span className="inline-flex flex-wrap items-center gap-2 text-warn-fg">
       Bank payout: set for the week of {week}, but that pay run is final and did not pay the bank out. Void that pay run and make it again, or press &quot;Do not pay out&quot; and pick another week.
@@ -77,8 +77,7 @@ function BankPayout({ name, payout, weekStart, busy, onSet }) {
     </span>;
   }
   if (payout && payout.weekStart === weekStart) return <span>Bank payout: {payout.hours} h on the pay run for the week of {week}, which is final.</span>;
-  return <Button
-    variant="secondary" size="sm" disabled={busy} onClick={() => onSet(weekStart)}
+  return <Button size="sm" disabled={busy} onClick={() => onSet(weekStart)}
     aria-label={`Pay out the bank of ${name} in the week of ${dayLabel(weekStart)}`}
   >Pay out the bank in the week of {dayLabel(weekStart)}</Button>;
 }
@@ -98,8 +97,8 @@ function EntriesTable({ title, entries, onEdit, onRemove, busy }) {
         <TD>{entry.note || ''}</TD>
         <TD>
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" disabled={busy} onClick={() => onEdit(entry)} aria-label={`Edit time off for ${entry.name} on ${dayLabel(entry.workDate)}`}>Edit</Button>
-            <Button variant="secondary" disabled={busy} onClick={() => onRemove(entry)} aria-label={`Remove time off for ${entry.name} on ${dayLabel(entry.workDate)}`}>Remove</Button>
+            <Button disabled={busy} onClick={() => onEdit(entry)} aria-label={`Edit time off for ${entry.name} on ${dayLabel(entry.workDate)}`}>Edit</Button>
+            <Button variant="ghost" disabled={busy} onClick={() => onRemove(entry)} aria-label={`Remove time off for ${entry.name} on ${dayLabel(entry.workDate)}`}>Remove</Button>
           </div>
         </TD>
       </TR>)}
@@ -173,7 +172,7 @@ export default function TimeOffPanel({ call, weekStart, refreshKey, onChanged })
     if (!error) return null;
     return <div role="alert" className="flex flex-wrap items-center gap-2 text-ui-caption text-alert-fg">
       <span>Could not load time off: {error}</span>
-      <Button type="button" variant="secondary" size="sm" onClick={load}>Retry</Button>
+      <Button type="button" size="sm" onClick={load}>Retry</Button>
     </div>;
   }
 
@@ -285,7 +284,7 @@ export default function TimeOffPanel({ call, weekStart, refreshKey, onChanged })
         />}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={busy || !ready}>{editing ? 'Save changes' : 'Add time off'}</Button>
-          {editing && <Button type="button" variant="secondary" disabled={busy} onClick={reset}>Cancel</Button>}
+          {editing && <Button type="button" variant="ghost" disabled={busy} onClick={reset}>Cancel</Button>}
         </div>
       </form>
     </Card>
