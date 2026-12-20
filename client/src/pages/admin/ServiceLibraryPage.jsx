@@ -23,6 +23,7 @@ import {
   Select,
   Textarea,
   UiSurface,
+  SearchInput,
 } from "../../components/ui";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useIsMobile from "../../hooks/useIsMobile";
@@ -125,7 +126,6 @@ const CLOSEOUT_REQUIREMENT_FIELDS = [
   "requires_customer_notice",
 ];
 
-const SERVICE_SEARCH_PLACEHOLDER = "Search services...";
 
 const CHANGED_ELSEWHERE =
   "This service changed since you opened it. Check the latest values, then make your change again.";
@@ -1265,14 +1265,11 @@ export default function ServiceLibraryPage() {
             />
             <Card>
               <CardBody>
-                <Field label="Search services">
-                  <Input
-                    type="search"
-                    placeholder={SERVICE_SEARCH_PLACEHOLDER}
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                  />
-                </Field>
+                <SearchInput
+                  aria-label="Search services"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
               </CardBody>
             </Card>
             {showNew && (
@@ -1385,14 +1382,11 @@ export default function ServiceLibraryPage() {
               aria-label="Services"
             >
               <div className="border-b border-hairline border-zinc-200 p-3">
-                <Field label="Search services">
-                  <Input
-                    type="search"
-                    placeholder={SERVICE_SEARCH_PLACEHOLDER}
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                  />
-                </Field>
+                <SearchInput
+                  aria-label="Search services"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
                 <div className="u-nums mt-2 text-ui-caption text-ink-secondary">
                   {found.length}{" "}
                   {found.length === 1 ? "service" : "services"}

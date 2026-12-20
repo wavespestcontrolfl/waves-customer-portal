@@ -58,6 +58,7 @@ import { cleanSearchInput } from '@search-query';
 import { rankDiscounts } from '../../lib/catalog-search';
 import ServiceSearchResults from './ServiceSearchResults';
 import { AppointmentSearchInput } from './AppointmentSearchInput';
+import { InlineSearchInput } from '../InlineSearchInput';
 import { formatETDate, formatETTime } from '../../lib/timezone';
 import InPersonCardSheet from './InPersonCardSheet';
 import { CreateTimePromiseSection, createSaveBlocked, canSubmitWithTimePromise } from './TimePromiseChoice';
@@ -7046,14 +7047,14 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setLineDiscountOpenIdx((current) => (current === idx ? null : current)); }}
                   >
                     {serviceFieldLabel('Discount')}
-                    <input
+                    <InlineSearchInput icon={lineDiscountPresets.length > 0}
                       value={lineDiscountQueries[svc.lineId || idx] || ''}
                       onChange={(e) => {
                         setLineDiscountQueries((prev) => ({ ...prev, [svc.lineId || idx]: e.target.value }));
                         if (lineDiscountPresets.length > 0) setLineDiscountOpenIdx(idx);
                       }}
                       onFocus={() => { if (lineDiscountPresets.length > 0) setLineDiscountOpenIdx(idx); }}
-                      placeholder={lineDiscountPresets.length === 0 ? 'No invoice discounts are available' : `Search discounts${svc.name ? ` for ${svc.name}` : ''}...`}
+                      aria-label={`Search discounts${svc.name ? ` for ${svc.name}` : ''}`} placeholder={lineDiscountPresets.length === 0 ? 'No invoice discounts are available' : undefined}
                       disabled={lineDiscountPresets.length === 0}
                       style={{ ...inputStyle, fontSize: isMobile ? 15 : 12, minHeight: isMobile ? 42 : 36, padding: isMobile ? '10px 12px' : '8px 10px', opacity: lineDiscountPresets.length === 0 ? 0.65 : 1 }}
                     />

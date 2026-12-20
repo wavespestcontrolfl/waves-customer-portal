@@ -72,7 +72,7 @@ export default function PhoneInboxControls({ compose, search, refreshing, onRefr
     <div className="staff-inbox-toolbar phone-sms-bar">
       <label className="phone-sms-search">
         <Search size={18} aria-hidden="true" />
-        <input {...search} type="text" inputMode="search" aria-label="Search texts by name, phone, or message" placeholder="Search texts" />
+        <input {...search} type="text" inputMode="search" aria-label="Search texts by name, phone, or message" />
       </label>
       {compose}
       <InboxPopover label="Inbox tools" icon={MoreHorizontal}>

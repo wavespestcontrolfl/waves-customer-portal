@@ -30,6 +30,7 @@ import {
   Textarea,
   Table,
   cn,
+  SearchInput,
 } from "../../components/ui";
 import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
 
@@ -421,10 +422,10 @@ function SuppressionsPanel({
             placeholder="Reason"
           />
           <div className="grid grid-cols-1 md:grid-cols-[1fr_180px_180px] gap-2">
-            <Input
+            <SearchInput
+              aria-label="Filter by email"
               value={filter.email}
               onChange={(e) => onFilter({ ...filter, email: e.target.value })}
-              placeholder="Filter by email"
             />
             <Select
               value={filter.groupKey}

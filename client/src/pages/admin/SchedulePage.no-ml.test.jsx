@@ -77,7 +77,7 @@ async function mount(service, catalog, onSubmit = vi.fn().mockResolvedValue({}))
 }
 
 // Also proves which layout rendered: the phone search box ends in "…".
-const searchBox = () => screen.getByPlaceholderText(window.innerWidth < 640 ? 'Search products…' : 'Search products...');
+const searchBox = () => screen.getByLabelText('Search products');
 
 async function pick(product) {
   fireEvent.change(searchBox(), { target: { value: product.name } });

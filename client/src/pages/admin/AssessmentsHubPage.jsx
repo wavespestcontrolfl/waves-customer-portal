@@ -75,8 +75,9 @@ export default function AssessmentsHubPage() {
   // (Codex #2961 r14).
   useRenderedTabBeacon("/admin/lawn-assessments", tab, [searchParams]);
 
-  // Header action registered by the embedded tab page (the Lead Magnets tab
-  // hands up "Add Assessment", the way Schedule's header owns Add Appointment).
+  // Header action registered by the embedded tab page (Lead Magnets hands up
+  // "Add Assessment", Field hands up "New Assessment", the way Schedule's
+  // header owns Add Appointment).
   const [secondary, setSecondary] = useState(null);
 
   return (
@@ -102,7 +103,7 @@ export default function AssessmentsHubPage() {
             </div>
           }
         >
-          <LawnAssessmentPanel embedded />
+          <LawnAssessmentPanel embedded onSecondaryNav={setSecondary} />
         </Suspense>
       ) : (
         <PhotoAssessmentsPage embedded onSecondaryNav={setSecondary} />

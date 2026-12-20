@@ -237,6 +237,7 @@ import useSpeechDictation from "../../hooks/useSpeechDictation";
 import useDictationPending from "../../hooks/dictationPending";
 import { Check } from "lucide-react";
 import { MicGlyph } from "../../components/tech/DictationButton";
+import { InlineSearchInput } from "../../components/InlineSearchInput";
 import ProjectFindingFieldInput from "../../components/tech/ProjectFindingFieldInput";
 import TechTreatmentZoneModal from "../../components/tech/TechTreatmentZoneModal";
 import EstimateProvenanceCard from "../../components/schedule/EstimateProvenanceCard";
@@ -7570,10 +7571,10 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
             ))}
           </div>
         )}
-        <input
+        <InlineSearchInput
           value={q}
           onChange={(e) => { setQ(e.target.value); setPicked(null); }}
-          placeholder="Search a product to mix"
+          aria-label="Search a product to mix"
           inputMode="search"
           style={{
             width: "100%",
@@ -21427,11 +21428,11 @@ export function CompletionPanel({
               ) : (
                 <>
                   {" "}
-                  <input
+                  <InlineSearchInput
                     type="text"
                     value={productSearch}
                     onChange={(e) => setProductSearch(e.target.value)}
-                    placeholder="Search products…"
+                    aria-label="Search products"
                     style={mInput}
                   />
                   {productSearch && filteredProducts.length > 0 && (
@@ -23875,11 +23876,11 @@ export function CompletionPanel({
           ) : (
             <>
               {" "}
-              <input
+              <InlineSearchInput
                 type="text"
                 value={productSearch}
                 onChange={(e) => setProductSearch(e.target.value)}
-                placeholder="Search products..."
+                aria-label="Search products"
                 style={inputStyle}
               />
               {productSearch && filteredProducts.length > 0 && (
@@ -25510,7 +25511,7 @@ function TechTipPicker({
       ? "Tips unavailable"
       : full
         ? `${TECH_TIP_MAX} of ${TECH_TIP_MAX} — remove one to add another`
-        : "Search tips…";
+        : undefined;
 
   return (
     <div
@@ -25523,7 +25524,7 @@ function TechTipPicker({
       {yardLine && (
         <div style={{ fontFamily: theme.font, fontSize: 14, color: theme.mutedText, marginBottom: 8 }}>{yardLine}</div>
       )}
-      <input
+      <InlineSearchInput
         type="text"
         role="combobox"
         aria-label="Search tips"

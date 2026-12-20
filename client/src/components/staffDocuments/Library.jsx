@@ -29,7 +29,7 @@ function DocumentFilters({ appearance, search, onSearch, kind, onKind, at, onAt,
         ) : (
           <label style={compactFieldStyle}>
             <span {...appearance('tf-docs-label', { fontWeight: 600, color: D.accent })}>Search documents</span>
-            <input type="search" {...appearance('tf-input', inputStyle)} value={search} onChange={e => onSearch(e.target.value)} placeholder="PTO, vehicle release, complaints…" />
+            <input type="search" {...appearance('tf-input', inputStyle)} value={search} onChange={e => onSearch(e.target.value)} />
           </label>
         )}
         <label style={compactFieldStyle}>

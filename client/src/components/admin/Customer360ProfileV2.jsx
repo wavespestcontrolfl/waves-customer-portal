@@ -75,6 +75,7 @@ import { Textarea,
   DialogHeader,
   DialogTitle,
   useConfirmDialog,
+  SearchInput,
 } from "../ui";
 
 // Invoice status tone, shared by the Overview list and the Billing table.
@@ -6848,17 +6849,13 @@ function NeighborhoodPicker({ property, onSaved, onCancel }) {
 
   return (
     <div className="mt-2 grid gap-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-3">
-      <label className="block">
-        <span className="ui-label text-ink-secondary mb-1 block">Find a neighborhood</span>
-        <Input
-          id={`${fieldId}-search`}
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Neighborhood or subdivision"
-          disabled={busy}
-        />
-      </label>
+      <SearchInput
+        id={`${fieldId}-search`}
+        aria-label="Find a neighborhood"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        disabled={busy}
+      />
       {results.length > 0 && (
         <div className="grid gap-1">
           {results.map((n) => (

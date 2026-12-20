@@ -169,6 +169,7 @@ import {
   Textarea,
   Select,
   cn,
+  SearchInput,
 } from "../../components/ui";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -1555,8 +1556,7 @@ function inboxLayout({ outlet, customer, smsView, threads, search, ...options })
   return {
     toolbar: { phone, filters, search },
     search: !phone && <div className="mb-3">
-      <input {...search} type="text" placeholder="Search all SMS by name, phone, or message text…"
-        className="w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 md:text-13 text-zinc-900 min-h-[44px] md:min-h-0 focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900" />
+      <SearchInput {...search} aria-label="Search texts by name, phone, or message" />
     </div>,
     listClass: phone ? "phone-inbox-list" : "p-5",
     filters: phone ? !threads.length && sections[0] : <ConversationFilters {...filters} />,
@@ -4073,7 +4073,7 @@ export function SmsTab({
         <Field label="To">
         <Input
           type="text"
-          placeholder="Search by name or enter phone number…"
+          aria-label="Search by name or enter phone number"
           disabled={sending || uploading || hearing}
           value={toSearch || toNumber}
           onChange={async (e) => {
