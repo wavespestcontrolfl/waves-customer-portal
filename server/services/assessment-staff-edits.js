@@ -98,9 +98,13 @@ function lawnReportInForce(diagnostic = {}) {
   const edits = lawnEdits(staffEdits(diagnostic).released);
   if (!edits) return { contract: stored, overallScore: diagnostic.overall_score };
   const contract = lawnContractWith(stored, edits);
+  const storedScore = diagnostic.overall_score;
+  if (!edits.hidden_findings) return { contract, overallScore: storedScore };
   // The stored score was derived from every finding the model reported. With
-  // one hidden, the findings left are scored by the same rule.
-  return { contract, overallScore: edits.hidden_findings ? deriveOverallScore(contract, null) : diagnostic.overall_score };
+  // one hidden, the findings left are scored by the same rule, and hiding a
+  // finding never makes the status line worse than the one stored.
+  const rescored = deriveOverallScore(contract, null);
+  return { contract, overallScore: rescored == null || storedScore == null ? rescored : Math.max(Number(storedScore), rescored) };
 }
 
 function planLawnDraft(row, body) {

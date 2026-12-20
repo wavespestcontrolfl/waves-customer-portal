@@ -83,6 +83,13 @@ describe('lawn report with released edits', () => {
     expect(buildPublicLawnReport(lawnRow(released({ summary: 'A short note.' }))).overall_status).toBe('Needs attention');
   });
 
+  test('hiding a finding never makes the status line worse than the one stored', () => {
+    // An older row whose stored score is kinder than today's rule would give its severe finding.
+    const row = { ...lawnRow(released({ hidden_findings: [WEEDS] })), overall_score: 62 };
+    expect(buildPublicLawnReport({ ...row, staff_edits: null }).overall_status).toBe('Keep an eye on it');
+    expect(buildPublicLawnReport(row).overall_status).toBe('Keep an eye on it');
+  });
+
   test('a reworded summary replaces the model summary and is scrubbed the same way', () => {
     const summary = 'We saw weeds along the edge. Call 941-555-0100 or see https://example.com. We applied Talstar. Chinch bugs are confirmed.';
     const report = buildPublicLawnReport(lawnRow(released({ summary })));
