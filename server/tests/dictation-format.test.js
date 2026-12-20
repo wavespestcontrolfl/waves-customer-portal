@@ -86,6 +86,9 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('See you June 5.', 'See you Jane 5.', { verifiedNames: ['Jane'] })).toBe(false);
     expect(validateProtectedFacts('Booked for ten tomorrow morning.', 'Booked for Ben tomorrow morning.', { verifiedNames: ['Ben'] })).toBe(false);
     expect(validateProtectedFacts('Please have Mark call me.', 'Please have Mary call me.', { verifiedNames: ['Mark', 'Mary'] })).toBe(false);
+    expect(validateProtectedFacts('See you at 7 AM tomorrow.', 'See you at 7 Sam tomorrow.', { verifiedNames: ['Sam'] })).toBe(false);
+    expect(validateProtectedFacts('All set. Call me first.', 'All set. Carl me first.', { verifiedNames: ['Carl'] })).toBe(false);
+    expect(validateProtectedFacts('We can return in 2 days, no wait 3 days.', 'We can return in 3 days.')).toBe(true);
     // Leading decimal points must never turn into whole numbers (".5 ounces" -> "5 ounces").
     expect(validateProtectedFacts('Apply .5 ounces per gallon.', 'Apply 5 ounces per gallon.')).toBe(false);
     expect(validateProtectedFacts('Apply .5 ounces per gallon.', 'Apply .5 ounces per gallon.')).toBe(true);

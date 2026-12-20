@@ -76,7 +76,7 @@ function replaceMoneyPhrase(text, from, to) {
 
 export function replaceSuggestionWord(text, found, replacement) {
   const escaped = String(found).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`(?<!\\w)${escaped}(?!\\w|\\.\\d|\\s*(?:[aApP]\\.?[mM]\\.?|o'?clock))`);
+  const re = new RegExp(`(?<!\\w)${escaped}(?!\\w|:|\\.\\d|\\s*(?:[aApP]\\.?[mM]\\.?|o'?clock))`);
   return re.test(text) ? text.replace(re, replacement) : text;
 }
 
@@ -125,7 +125,7 @@ function useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, s
       const { text: nextBody } = spliceComposerWithCaret(targetUndo.prevBody, targetUndo.start, targetUndo.end, res.text);
       msgBodyRef.current = nextBody;
       const metaSnap = onTidied(nextBody, res, targetUndo);
-      setUndo({ ...targetUndo, afterBody: nextBody, rawBody: targetUndo.afterBody, snippet: res.text, tidied: true, ...metaSnap });
+      setUndo({ ...targetUndo, afterBody: nextBody, rawBody: targetUndo.rawBody || targetUndo.afterBody, snippet: res.text, tidied: true, ...metaSnap });
       setMsgBody((prev) => (String(prev || "") === targetUndo.afterBody ? nextBody : prev));
     } finally {
       if (reqIdRef.current === reqId) { abortRef.current = null; setTidying(false); }

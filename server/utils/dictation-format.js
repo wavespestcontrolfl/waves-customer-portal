@@ -233,8 +233,6 @@ const CORRECTION_PAIR_UNITS = new Set(['am', 'pm', 'percent', 'gallon', 'gallons
 const NUMERIC_TOKEN_RE = /^(?:-?\$?-?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[.:/]\d+)*%?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)$/;
 const SELF_CORRECTION_MARKERS = [['no', 'wait'], ['no', 'actually'], ['no', 'sorry'], ['no', 'make', 'that'], ['no', 'scratch', 'that'], ['scratch', 'that']];
 
-const DISCARDED_NUM_BEFORE_CORRECTION_RE = /(?:[-−]?\$[-−]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)|(?<!\w)[-−]?\.\d+%?|(?<!\w)[-−]\d+(?:[.:/]\d+)*%?#?\*?|\b\d+(?:[.:/]\d+)*%?#?\*?)(?:\s*(?:am|pm))?\s*,?\s*(?:no,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)|actually,?\s+(?:make\s+that|let'?s\s+do)?|scratch\s+that)/gi;
-
 const normalizeSigns = (text) => String(text || '').replace(/\u2212/g, '-').replace(/(^|[\s(\["'])-\s+(?=\$|\d|\.\d)/g, '$1-');
 const cleanWordToken = (tok) => tok.replace(/^[^A-Za-z0-9$#*.-]+/, '').replace(/^-+(?![$\d]|\.\d)/, '').replace(/^\.+(?=\D|$)/, '').replace(/[^A-Za-z0-9%#*]+$/, '');
 
@@ -259,7 +257,6 @@ function tokenizeWithBreaks(text, keepCase = false) {
 }
 
 const tokenizeWords = (text) => tokenizeWithBreaks(text, false).tokens;
-const tokenizeRawWords = (text) => tokenizeWithBreaks(text, true).tokens;
 
 function correctionValueKind(tok) {
   if (DAY_VALUE_RE.test(tok)) return 'day';
@@ -319,34 +316,27 @@ function editDistanceAtMost(a, b, maxDist) {
   return prev[b.length] <= maxDist;
 }
 
-function isNameContext(rawTokens, lowerTokens, idx) {
-  const prev = idx > 0 ? lowerTokens[idx - 1] : '';
-  if (NAME_LEAD_IN_RE.test(prev)) return true;
-  return idx > 0 && /^[A-Z]/.test(rawTokens[idx] || '');
-}
-
-function isVerifiedNameReplacement(rawTokens, lowerTokens, idx, afterTok, nameSet) {
+function isVerifiedNameReplacement(lowerTokens, idx, afterTok, nameSet) {
   const beforeTok = lowerTokens[idx];
+  if (idx === 0 || !NAME_LEAD_IN_RE.test(lowerTokens[idx - 1])) return false;
   if (!nameSet.has(afterTok) || nameSet.has(beforeTok) || !/^[a-z']{2,}$/.test(beforeTok)) return false;
   if (SINGLE_NEGATION_RE.test(beforeTok) || COMMITMENT_WORD_RE.test(beforeTok) || PROTECTED_NON_NAME_RE.test(beforeTok) || FILLER_WORDS.has(beforeTok)) return false;
-  if (!isNameContext(rawTokens, lowerTokens, idx)) return false;
   const maxDist = Math.min(2, Math.max(1, Math.floor(Math.max(beforeTok.length, afterTok.length) / 3)));
   return editDistanceAtMost(beforeTok, afterTok, maxDist);
 }
 
 /**
  * Enforces strict word-order preservation: cleanup may only adjust punctuation,
- * capitalization, verified customer/staff name spellings (in name context with
- * close spelling distance), explicit filler words, and explicit spoken
- * self-corrections. Any reordered or substituted content word (such as moving
- * "Do not" between clauses or turning "may" into "will") is rejected.
+ * capitalization, verified customer/staff name spellings (after a greeting/title
+ * with close spelling distance), explicit filler words, and explicit typed
+ * self-corrections. Any reordered or substituted content word is rejected.
  */
-function preservesWordOrder(b, rawB, a, spans, verifiedNames, commaAfter) {
+function preservesWordOrder(b, a, spans, verifiedNames, commaAfter) {
   if (!a.length) return false;
   const correctionByStart = new Map(spans.map((s) => [s.start, s.end]));
   const nameSet = buildNameSet(verifiedNames);
   const failed = new Set();
-  const tokenMatches = (bi, tok) => b[bi] === tok || isVerifiedNameReplacement(rawB, b, bi, tok, nameSet);
+  const tokenMatches = (bi, tok) => b[bi] === tok || isVerifiedNameReplacement(b, bi, tok, nameSet);
   const skipTarget = (bi) => {
     if (FILLER_WORDS.has(b[bi])) return bi + 1;
     if (b[bi] === 'you' && b[bi + 1] === 'know' && commaAfter.has(bi - 1) && commaAfter.has(bi + 1)) return bi + 2;
@@ -367,33 +357,29 @@ function preservesWordOrder(b, rawB, a, spans, verifiedNames, commaAfter) {
   return match(0, 0);
 }
 
-/**
- * Rejects an LLM cleanup output if it silently dropped or mutated any numeric
- * token (dollar amounts, signs, gate codes, times, fractions, percentages),
- * dropped a negation, or reordered/substituted non-filler words ("Do not treat
- * front. Treat back." -> "Treat front. Do not treat back.").
- */
+function extractProtectedNums(tokens, skipSpans = []) {
+  const skipped = new Set();
+  for (const s of skipSpans) for (let idx = s.start; idx < s.end; idx += 1) skipped.add(idx);
+  return tokens.flatMap((tok, i) => (skipped.has(i) ? [] : (tok.match(PROTECTED_NUM_RE) || [])));
+}
+
+/** Rejects LLM cleanup if numbers, signs, negations, or non-filler word order changed. */
 function validateProtectedFacts(before, after, { verifiedNames = [] } = {}) {
   const b = normalizeSigns(before);
   const a = normalizeSigns(after);
   if (!a.trim()) return false;
-
-  const beforeNums = b.replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, '').match(PROTECTED_NUM_RE) || [];
-  const afterNums = a.match(PROTECTED_NUM_RE) || [];
+  const { tokens: beforeTokens, sentenceBreakBefore, commaAfter } = tokenizeWithBreaks(b, false);
+  const afterTokens = tokenizeWords(a);
+  const correctionSpans = findSelfCorrectionSpans(beforeTokens, sentenceBreakBefore);
   const afterCounts = new Map();
-  for (const tok of afterNums) afterCounts.set(tok, (afterCounts.get(tok) || 0) + 1);
-  for (const tok of beforeNums) {
+  for (const tok of extractProtectedNums(afterTokens)) afterCounts.set(tok, (afterCounts.get(tok) || 0) + 1);
+  for (const tok of extractProtectedNums(beforeTokens, correctionSpans)) {
     const n = afterCounts.get(tok) || 0;
     if (n <= 0) return false;
     afterCounts.set(tok, n - 1);
   }
-
-  const { tokens: beforeTokens, sentenceBreakBefore, commaAfter } = tokenizeWithBreaks(b, false);
-  const afterTokens = tokenizeWords(a);
-  const correctionSpans = findSelfCorrectionSpans(beforeTokens, sentenceBreakBefore);
   if (countFactualNegations(afterTokens) < countFactualNegations(beforeTokens, correctionSpans)) return false;
-
-  return preservesWordOrder(beforeTokens, tokenizeRawWords(b), afterTokens, correctionSpans, verifiedNames, commaAfter);
+  return preservesWordOrder(beforeTokens, afterTokens, correctionSpans, verifiedNames, commaAfter);
 }
 
 function formatDictationDeterministic(rawText, { channel = 'general' } = {}) {
