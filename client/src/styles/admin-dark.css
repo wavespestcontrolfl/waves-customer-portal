@@ -507,18 +507,21 @@
   }
 }
 
-/* These two editors still draw light panels with inline colors. Keep their
+/* New Appointment still draws light panels with inline colors. Keep its
    native fields on the same palette, including WebKit date controls. */
 @media not print {
-  html.admin-app[data-admin-theme="dark"] :is([aria-labelledby="new-appointment-title"], [aria-labelledby="edit-appointment-title"]) {
+  html.admin-app[data-admin-theme="dark"] [aria-labelledby="edit-appointment-title"] {
+    color-scheme: dark;
+  }
+  html.admin-app[data-admin-theme="dark"] [aria-labelledby="new-appointment-title"] {
     color-scheme: light;
   }
-  html.admin-app[data-admin-theme="dark"] :is([aria-labelledby="new-appointment-title"], [aria-labelledby="edit-appointment-title"])
+  html.admin-app[data-admin-theme="dark"] [aria-labelledby="new-appointment-title"]
     :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select) {
     background-color: #fff !important;
     color: #18181b !important;
     border-color: #a1a1aa !important;
   }
-  html.admin-app[data-admin-theme="dark"] :is([aria-labelledby="new-appointment-title"], [aria-labelledby="edit-appointment-title"])
+  html.admin-app[data-admin-theme="dark"] [aria-labelledby="new-appointment-title"]
     :is(input, textarea)::placeholder { color: #52525b; }
 }
