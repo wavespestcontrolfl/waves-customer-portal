@@ -228,6 +228,16 @@ active: added ? [row({ id: 'n1', kind: 'call_box', code: '77' })] : [], found: [
 });
 
 describe('visit picker dates', () => {
+  it('tells the record a saved code changed the gate rows above', async () => {
+    const onChanged = vi.fn();
+    stubFetch(() => response({ active: [row()], found: [], properties: [], visits: [] }));
+    render(<CustomerAccessCodesBlock customerId="customer-a" onChanged={onChanged} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retire' }));
+    expect(onChanged).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, retire' }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  });
+
   it('reads a UTC-midnight date as that calendar day', async () => {
     const { visitChoices } = await import('./AccessCodePanels');
     const out = visitChoices([{ id: 'v1', scheduled_date: '2040-03-12T00:00:00.000Z', status: 'confirmed' }], '2040-03-12T14:00:00Z', '2040-03-12');

@@ -5,7 +5,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import MobileNewCustomerSheet from './MobileNewCustomerSheet';
 
-vi.mock('../AddressAutocomplete', () => ({
+vi.mock('../AddressAutocomplete', async (importOriginal) => ({
+  ...await importOriginal(),
   default: ({ id, value, onChange, onSelect, placeholder }) => (
     <>
       <input id={id} placeholder={placeholder} value={value} onChange={(event) => onChange(event.target.value)} />
@@ -87,6 +88,45 @@ describe('MobileNewCustomerSheet', () => {
     expect(line2).toHaveValue('Unit 8');
     fireEvent.click(screen.getByRole('button', { name: 'Select street address' }));
     expect(line2).toHaveValue('');
+  });
+
+  it('keeps a typed unit when leaving the street box looks up the same street', () => {
+    render(<MobileNewCustomerSheet open onClose={vi.fn()} onCreated={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Address line 1'), { target: { value: '20 Oak St' } });
+    fireEvent.change(screen.getByLabelText('Address line 2'), { target: { value: 'Unit 5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Select street address' }));
+    expect(screen.getByLabelText('Address line 2')).toHaveValue('Unit 5');
+  });
+
+  it('drops the old unit when another street is typed over the chosen address', () => {
+    render(<MobileNewCustomerSheet open onClose={vi.fn()} onCreated={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Select unit address' }));
+    fireEvent.change(screen.getByLabelText('Address line 1'), { target: { value: '20 Oak St' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Select street address' }));
+    expect(screen.getByLabelText('Address line 2')).toHaveValue('');
+  });
+
+  it('keeps a unit typed for the new street after the old address was replaced', () => {
+    render(<MobileNewCustomerSheet open onClose={vi.fn()} onCreated={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Select unit address' }));
+    fireEvent.change(screen.getByLabelText('Address line 1'), { target: { value: '20 Oak St' } });
+    fireEvent.change(screen.getByLabelText('Address line 2'), { target: { value: 'Unit 5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Select street address' }));
+    expect(screen.getByLabelText('Address line 2')).toHaveValue('Unit 5');
+    fireEvent.click(screen.getByRole('button', { name: 'Select street address' }));
+    expect(screen.getByLabelText('Address line 2')).toHaveValue('Unit 5');
+  });
+
+  it('cannot be closed while a save is unanswered', () => {
+    const onClose = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    render(<MobileNewCustomerSheet open onClose={onClose} onCreated={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'Avery' } });
+    fireEvent.change(screen.getByLabelText('Phone number'), { target: { value: '9415550188' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.keyDown(document.activeElement, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('keeps every form label visible and associated after values are entered', () => {

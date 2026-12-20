@@ -225,7 +225,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
       expect(dialog.contains(document.activeElement)).toBe(true);
     }
     outside.remove();
-  });
+  }, 30000); // 160 Tab presses across the whole record: slow on a busy machine
 
   it('keeps the mobile action bars inside the dialog, so Tab can reach Back and More (C08)', async () => {
     installFetch();

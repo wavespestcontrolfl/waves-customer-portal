@@ -10058,7 +10058,7 @@
       "module": "MobileNewCustomerSheet.jsx",
       "ui": {
         "file": "client/src/components/admin/MobileNewCustomerSheet.jsx",
-        "line": 106,
+        "line": 110,
         "handler": "save"
       },
       "operation": {
@@ -10066,8 +10066,12 @@
         "endpoint": "/admin/customers/quick-add",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "_YEdzh4fyek_0moqXxV2a9F7wOCI3_bM2Z-hraTpUhA",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "pm_CyN1wl7NdZC-q4UmP8hjvHCpGeeKEQh04ziiuoPw",
+      "exception": {
+        "review": "Customers admin audit, 2026-12-19; compared with main 2b08f8df48",
+        "reason": "Existing POST /admin/customers/quick-add request of the New customer form. Only the trim of each optional field moved into one helper, typed(). Same endpoint, fields, values, permission and effect. Intelligence Bar support remains unverified; this exception covers only the edited UI request."
+      }
     },
     {
       "id": "3a51906740e034ffbbc46efe",
@@ -37437,12 +37441,12 @@
       }
     },
     {
-      "id": "dc2f799bd1919746d66a2f92",
+      "id": "ba97934f2ca09fe56f2951cc",
       "module": "Customer360ProfileV2.jsx",
       "ui": {
         "file": "client/src/components/admin/Customer360ProfileV2.jsx",
-        "line": 6041,
-        "handler": "CustomerProfileOverview"
+        "line": 6189,
+        "handler": "save"
       },
       "operation": {
         "method": "PUT",
@@ -37452,10 +37456,10 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "GJa8v7qYCYY0Hnqe1Cc0mgFwGNHEPWD8FTLuAl0W3bw",
       "exception": {
-        "review": "Customer 360 refactor #4117 release preparation, 2026-09-08; compared with main f77a587b1",
-        "reason": "Existing PUT /admin/customers/:param request moved into CustomerProfileOverview; its request fingerprint is identical to main row 28863aee8e99a13cb076c068. Presentation/state extraction adds no endpoint, permission, approval, or effect. Intelligence Bar support remains unverified; this exception covers only the relocated UI request."
+        "review": "Customers admin audit, 2026-12-19; compared with main a8996e5ccb",
+        "reason": "Existing PUT /admin/customers/:param request for the Google review switch moved from CustomerProfileOverview into CustomerReviewSwitch so it saves one request at a time. Same endpoint, body, permission and effect. Intelligence Bar support remains unverified; this exception covers only the relocated UI request."
       },
-      "supersedes": "28863aee8e99a13cb076c068"
+      "supersedes": "dc2f799bd1919746d66a2f92"
     },
     {
       "id": "dc350f0d4cab70ee464f50e9",
