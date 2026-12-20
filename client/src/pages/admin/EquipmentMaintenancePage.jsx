@@ -508,6 +508,14 @@ function FleetTab({
 // ═══════════════════════════════════════════════════════════════════
 // EQUIPMENT CARD + EXPANDED DETAIL
 // ═══════════════════════════════════════════════════════════════════
+function EquipmentFormButton({ open, onClick, disabled, children }) {
+  return (
+    <Button type="button" variant={open ? "ghost" : "primary"} className="min-w-11" onClick={onClick} disabled={disabled}>
+      {open ? "Cancel" : children}
+    </Button>
+  );
+}
+
 function EquipmentCard({
   eq,
   isExpanded,
@@ -783,12 +791,12 @@ function EquipmentCard({
         flexWrap: "wrap"
       }}>
             {" "}
-            <Button onClick={() => toggleForm("record")} type="button" variant="primary" className="min-w-11" disabled={formBusy}>
-              {recordForm ? "Cancel" : "Record Maintenance"}
-            </Button>
-            {eq.category === "vehicle" && <Button onClick={() => toggleForm("mileage")} type="button" variant={mileageForm ? "ghost" : "primary"} className="min-w-11" disabled={formBusy}>
-                {mileageForm ? "Cancel" : "Log Mileage"}
-              </Button>}
+            <EquipmentFormButton onClick={() => toggleForm("record")} open={recordForm} disabled={formBusy}>
+              Record Maintenance
+            </EquipmentFormButton>
+            {eq.category === "vehicle" && <EquipmentFormButton onClick={() => toggleForm("mileage")} open={mileageForm} disabled={formBusy}>
+                Log Mileage
+              </EquipmentFormButton>}
           </div>}
           <ReadRetry what="mileage" error={mileageError} onRetry={() => setMileageReload(n => n + 1)} className="mb-4" />
           {/* Record Maintenance Form */}
