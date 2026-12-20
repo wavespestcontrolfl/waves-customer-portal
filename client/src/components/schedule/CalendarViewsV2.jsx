@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 /**
@@ -526,7 +527,7 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
       // A refused collective-move ack carries a refreshed preview — the modal
       // re-renders it and stays open; nothing moved, nothing to revert.
       if (parseSeriesAckError(err)?.code === SERIES_ACK_REQUIRED) throw err;
-      alert('Reschedule failed: ' + apiErrorMessage(err));
+      showScheduleSaveNotice('Reschedule failed: ' + apiErrorMessage(err));
       setOptimistic(null);
       setPending(null);
     } finally {
