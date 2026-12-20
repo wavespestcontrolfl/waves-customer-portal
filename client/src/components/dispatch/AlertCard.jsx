@@ -44,9 +44,11 @@ const SEVERITY_BORDER = {
   critical: 'border-l-alert-fg',
 };
 
+const SEVERITY_LABEL = { info: 'Info', warn: 'Warning', critical: 'Critical' };
+
 const SEVERITY_LABEL_COLOR = {
   info: 'text-zinc-600',
-  warn: 'text-waves-gold',
+  warn: 'text-ink-primary',
   critical: 'text-alert-fg',
 };
 
@@ -530,7 +532,7 @@ export default function AlertCard({ alert, onResolve, onOpenJob, onOpenCloseout,
               SEVERITY_LABEL_COLOR[alert.severity] || SEVERITY_LABEL_COLOR.info
             )}
           >
-            {alert.severity}
+            {SEVERITY_LABEL[alert.severity] || alert.severity}
           </span>
           <span className={cn('font-medium text-ink-tertiary truncate', PRETTY_HEADER_LABEL[alert.type] ? 'text-14' : 'text-14 tracking-label')}>
             {PRETTY_HEADER_LABEL[alert.type] || (tracking ? 'Missing tracking' : alert.type)}

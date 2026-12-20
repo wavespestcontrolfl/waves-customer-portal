@@ -28,7 +28,7 @@ const STATUS_DOT = {
 
 const STATUS_TEXT = {
   en_route:    'text-waves-blue-dark',
-  on_site:     'text-waves-gold',
+  on_site:     'text-ink-primary',
   wrapping_up: 'text-zinc-700',
   driving:     'text-waves-blue-dark',
   break:       'text-zinc-500',
@@ -88,7 +88,7 @@ function deriveTechDisplay(tech, jobs) {
   const addressLine = currentJob ? truncate(streetOnly(currentJob.address), 28) : '—';
   const dotColor = tech.out_today ? STATUS_DOT.idle : (STATUS_DOT[tech.status] || STATUS_DOT.idle);
   const statusTextColor = tech.out_today ? STATUS_TEXT.idle : (STATUS_TEXT[tech.status] || STATUS_TEXT.idle);
-  const statusText = tech.out_today ? 'Out' : (tech.status || 'idle');
+  const statusText = tech.out_today ? 'Out' : (tech.status || 'idle').replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
   const showEta = !tech.out_today && tech.eta_minutes != null && (tech.status === 'en_route' || tech.status === 'driving');
   return { currentJob, addressLine, dotColor, statusTextColor, statusText, showEta };
 }
@@ -165,9 +165,6 @@ function TechCardImpl({ tech, jobs, selected, onSelect, isDropTarget }) {
               <div className="text-14 font-medium text-ink-primary truncate">
                 {tech.name}
               </div>
-              {tech.out_today && (
-                <Badge tone="neutral" className="flex-shrink-0">Out</Badge>
-              )}
               {/* Not a work day (GATE_TECH_WORK_DAYS): information only, the card stays a drop target. */}
               {!tech.out_today && tech.off_today && (
                 <Badge tone="neutral" className="flex-shrink-0">Off</Badge>
@@ -185,7 +182,7 @@ function TechCardImpl({ tech, jobs, selected, onSelect, isDropTarget }) {
               </span>
               {showEta ? (
                 <span className="text-14 font-medium text-zinc-500">
-                  · {tech.eta_minutes} MIN
+                  · {tech.eta_minutes} min
                 </span>
               ) : null}
             </div>
