@@ -392,6 +392,32 @@ postgres('invoice issued ⇒ visit completed through the canonical completion (P
     await expectQuietCompletion(await closeOutVisitForIssuedInvoice({ invoiceId: f.invoiceId, trigger: 'sent', actorTechnicianId: f.techId, conn: mockPg }));
   });
 
+  // "No treatment needed" (owner 2026-12-20): the tech arrived, the problem was gone, nothing was applied. The visit
+  // closes as inspection_only with no findings form and mints NO invoice, though it is priced and set to invoice.
+  test('No treatment needed closes a priced typed-findings visit with no findings form and no invoice', async () => {
+    await fixture({ serviceType: 'Fixture Rodent Trapping Service', category: 'rodent', day: etDateString(),
+      profile: { completion_mode: 'service_report', project_type: 'rodent_trapping', creates_service_record: true } });
+    await mockPg('invoices').where({ id: f.invoiceId }).del();
+    const { completeScheduledService } = require('../services/complete-scheduled-service');
+    const close = (body) => completeScheduledService({ serviceId: f.serviceId, idempotencyKey: randomUUID(),
+      body: { visitOutcome: 'inspection_only', products: [], areasServiced: [], sendCompletionSms: false, requestReview: false, ...body },
+      actor: { techRole: 'admin', technicianId: f.techId, technician: null } });
+    // Inspection only by itself still owes the findings form.
+    expect(await close({})).toMatchObject({ status: 422, body: { code: 'typed_findings_required' } });
+    // The flag waives the form only with the inspection_only outcome: a performed visit cannot use it to skip the form.
+    expect(await close({ noTreatmentNeeded: true, visitOutcome: 'completed' })).toMatchObject({ status: 422, body: { code: 'typed_findings_required' } });
+    const done = await close({ noTreatmentNeeded: true, technicianNotes: 'Activity is gone. Customer declined the treatment.' });
+    expect(done.status).toBe(200);
+    expect((await mockPg('scheduled_services').where({ id: f.serviceId }).first()).status).toBe('completed');
+    const records = await mockPg('service_records').where({ scheduled_service_id: f.serviceId });
+    expect(records).toHaveLength(1);
+    expect(records[0].structured_notes).toMatchObject({ visitOutcome: 'inspection_only' });
+    expect(records[0].structured_notes.customerRecap).toMatch(/No treatment was needed during this visit\./);
+    expect(await mockPg('invoices').where({ customer_id: f.customerId })).toHaveLength(0);
+    expect(chargeInvoiceWithSavedCard).not.toHaveBeenCalled();
+    expect(ReviewService.enrollPostService).not.toHaveBeenCalled();
+  });
+
   test('a profile with companion sections closes without them (no companion_findings_required)', async () => {
     await fixture({ serviceType: 'Fixture Rodent Trapping Service', category: 'rodent',
       profile: { completion_mode: 'service_report', project_type: 'rodent_trapping', creates_service_record: true,

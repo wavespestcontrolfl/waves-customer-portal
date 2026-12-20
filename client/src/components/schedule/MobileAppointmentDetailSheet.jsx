@@ -3,7 +3,8 @@
 //   X · Edit header · Review & checkout CTA · Customer (chevron to Customer 360)
 //   · Services and items · Date and time · Location (map deep-link) ·
 //   Appointment note (editable) · Booked on <date> footer ·
-//   Cancel appointment / Quick Move Appointment / Book next appointment.
+//   Cancel appointment / No treatment needed / Quick Move Appointment /
+//   Book next appointment.
 //
 // Review & checkout  → opens MobileCheckoutSheet (Square-style pricing review
 //                      → MobilePaymentSheet → Tap to Pay / Cash / etc.).
@@ -28,6 +29,7 @@ import { TIMEZONE, etDateString } from '../../lib/timezone';
 import { confirmCardHoldFeeChoice } from '../../lib/cardHoldCancel';
 import CancelFeeNotice from './CancelFeeNotice';
 import SkipVisitOption from './SkipVisitOption';
+import NoTreatmentOption from './NoTreatmentOption';
 import VisitHoldControls, { OnHoldChip } from './VisitHoldControls';
 import ArrivalAlertHeader, { CustomerCallAction } from './ArrivalAlertHeader';
 import { ScheduleAppointmentNoteField, useSyncedAppointmentNote } from './ScheduleAppointmentNoteField';
@@ -42,7 +44,7 @@ import BillingLaneCard from './BillingLaneCard';
 import VisitAgreementBanner from './VisitAgreementBanner';
 import ConsultationOutcomeSheet from '../ConsultationOutcomeSheet';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
-import { cancelPermissionsFor, canRescheduleVisit } from './visitActions';
+import { cancelPermissionsFor } from './visitActions';
 import PrepaySwitchSheet from './PrepaySwitchSheet';
 import { useCustomerCards } from '../../hooks/useCustomerCards';
 import { attachedVisitInvoice, visitInvoiceStatusNote } from './visitInvoice';
@@ -149,7 +151,7 @@ function CustomerMessageAction({ service, onMessage, adminActions, savingNote, o
   );
 }
 
-function VisitSheetHeader({ service, adminActions, onEdit, onReschedule, onClose, savingNote, actionBusy, openAfterSave }) {
+function VisitSheetHeader({ adminActions, onEdit, onClose, savingNote, openAfterSave }) {
   return (
     <div
       className="sticky top-0 z-[1] bg-white flex items-center justify-between gap-2 px-3 border-b border-hairline border-zinc-200"
@@ -165,16 +167,6 @@ function VisitSheetHeader({ service, adminActions, onEdit, onReschedule, onClose
       >
         Close
       </button>
-      {adminActions && onReschedule && canRescheduleVisit(service) && (
-        <button
-          type="button"
-          onClick={() => openAfterSave(onReschedule)}
-          disabled={!!actionBusy || savingNote}
-          className={buttonStyles({ density: 'comfortable', className: 'px-3 min-h-11' })}
-        >
-          Reschedule
-        </button>
-      )}
       {adminActions && (
         <button
           type="button"
@@ -276,14 +268,14 @@ function DetailRainOutOverlay({ show, service, arrivalAlert, adminActions, commi
 export default function MobileAppointmentDetailSheet({
   service,
   onClose,
-  onEdit, onReschedule, onMessage, onMessageOnSite, onTreatmentPlan,
+  onEdit, onMessage, onMessageOnSite, onTreatmentPlan,
   onReviewCheckout,
   onCompleteService,
   onBookNext,
   onCancelled,
   onRescheduled,
   // Fired when an action inside the sheet changed this visit's money state
-  // (today: the annual-prepay switch) so the caller can refetch the row —
+  // (the annual-prepay switch, a "No treatment needed" closeout) so the caller can refetch the row —
   // its billing lane and attached invoice both moved.
   onBillingChanged,
   // False for a login the server refuses office actions (a technician role):
@@ -778,8 +770,8 @@ export default function MobileAppointmentDetailSheet({
       style={{ fontFamily: 'Roboto, system-ui, sans-serif' }}
     >
       <VisitSheetHeader
-        service={service} adminActions={adminActions} onEdit={onEdit} onReschedule={onReschedule}
-        onClose={saveAndClose} savingNote={savingNote} actionBusy={actionBusy}
+        adminActions={adminActions} onEdit={onEdit}
+        onClose={saveAndClose} savingNote={savingNote}
         openAfterSave={(action) => withSavedNote(() => action?.(serviceWithNote()))}
       />
 
@@ -1322,6 +1314,9 @@ export default function MobileAppointmentDetailSheet({
               onClose?.();
             }}
           />
+          {canCompleteService && !projectBackedCompletion && (
+            <NoTreatmentOption service={service} disabled={!!actionBusy || savingNote} onCompleted={onBillingChanged} />
+          )}
           {canRainOut && (
             <button
               type="button"

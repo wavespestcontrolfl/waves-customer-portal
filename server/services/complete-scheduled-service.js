@@ -3872,6 +3872,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       customerRecap,
       visitOutcome = 'completed',
       noPesticideApplied = false,
+      noTreatmentNeeded,
       reviewSuppression = null,
       incompleteReason = null,
       products, boraCare,
@@ -4179,6 +4180,10 @@ async function completeScheduledService(completionInput, packetContext = null) {
       ? typedPhotoSummary.trim().slice(0, 600)
       : '';
     const isIncompleteVisit = visitOutcome === 'incomplete';
+    // "No treatment needed" (owner 2026-12-20): the problem was gone and nothing was applied. The visit closes as
+    // inspection_only with no findings form and mints no invoice, whatever its price or invoice-on-completion flag.
+    const noTreatmentCloseout = noTreatmentNeeded === true && visitOutcome === 'inspection_only';
+    const findingsWaived = isIncompleteVisit || noTreatmentCloseout;
     // A closeout that did not reach the property's work (incomplete, declined) never confirms its address.
     const addressConfirmingOutcome = visitOutcome !== 'incomplete' && visitOutcome !== 'customer_declined';
     // A visit the tech never performed at all (incomplete, customer
@@ -4840,7 +4845,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // "This mode never mints" for both invoice deciders below: the
     // issued-invoice closeout (its invoice IS the visit's) and a system quiet
     // closeout (nobody's bill).
-    const neverMints = !!issuedInvoiceCloseout || systemQuietCloseout;
+    const neverMints = !!issuedInvoiceCloseout || systemQuietCloseout || noTreatmentCloseout;
     const quietCloseoutActivity = !!issuedInvoiceCloseout || systemQuietCloseout;
     const typedFindingsType = issuedInvoiceCloseout ? null : (completionProfile?.findingsType || null);
     const typedIndicator = typedFindingsType
@@ -4964,7 +4969,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           },
         };
       }
-      if (typedFindingsType && !isIncompleteVisit && structuredFindings == null) {
+      if (typedFindingsType && !findingsWaived && structuredFindings == null) {
         return {
           status: 422,
           body: {
