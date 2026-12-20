@@ -99,12 +99,8 @@ export default function AdminDispatchPage() {
   const tabList = isAdmin ? TAB_LIST : TAB_LIST.filter((t) => !t.adminOnly);
   const navGridClassName = isAdmin ? "grid-cols-3" : "grid-cols-2";
 
-  const validTabKeys = tabList.map((t) => t.key);
-  // Fallback: Board for an admin, Schedule for a technician (Board is
-  // owner-only), for a tabless or not-allowed ?tab=.
-  const tab = validTabKeys.includes(searchParams.get(TAB_KEY))
-    ? searchParams.get(TAB_KEY)
-    : validTabKeys[0];
+  // The first allowed tab is Board for an admin or Schedule for a technician.
+  const tab = tabList.find((item) => item.key === searchParams.get(TAB_KEY))?.key ?? tabList[0].key;
   const calendarRef = useRef(null);
   const setTab = (nextTab) => {
     if (nextTab === tab) return;
