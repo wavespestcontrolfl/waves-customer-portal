@@ -846,7 +846,7 @@ router.get('/billing-health', async (req, res, next) => {
         in_retry_queue: parseInt(inRetry.n) || 0,
         escalated_last_30_days: parseInt(escalated.n) || 0,
         expiring_cards_60_days: parseInt(expiringCards.n) || 0,
-        recurring_plans: recurringPlansSummary,
+        ...(recurringPlansSummary ? { recurring_plans: recurringPlansSummary } : {}),
       },
     });
   } catch (err) { next(err); }
