@@ -693,6 +693,7 @@ function mapProduct(product, vendorPricing = []) {
   return {
     id: product.id,
     name: product.name,
+    active: product.active !== false,
     category: product.category,
     subcategory: product.subcategory || null,
     activeIngredient: product.active_ingredient,
@@ -703,10 +704,6 @@ function mapProduct(product, vendorPricing = []) {
     bestPrice: product.best_price ? parseFloat(product.best_price) : null,
     bestVendor: product.best_vendor,
     needsPricing: product.needs_pricing,
-    bestVendorPricingId: product.best_vendor_pricing_id || null,
-    bestPriceAmountCached: product.best_price_amount_cached != null ? parseFloat(product.best_price_amount_cached) : null,
-    bestPriceVendorIdCached: product.best_price_vendor_id_cached || null,
-    bestPriceUpdatedAt: product.best_price_updated_at || null,
     bestPriceStatus: product.best_price_status || null,
     costPerUnit: product.cost_per_unit != null ? parseFloat(product.cost_per_unit) : null,
     costUnit: product.cost_unit || null,
@@ -963,16 +960,48 @@ function protocolTemplateCounts() {
   };
 }
 
+// Review placeholders: inactive rows with no price yet (e.g. a Hermes report
+// pending or rejected in the review queue). The list never shows them, so a
+// search never matches on them either.
+function hidePlaceholderPrices() {
+  this.where('vendor_pricing.is_active', false)
+    .whereNull('vendor_pricing.price')
+    .whereNull('vendor_pricing.price_amount');
+}
+
+// One search word matches any of these. SKU and vendor are the owner's
+// (stripOwnerPricing hides both), so they never decide what a technician finds.
+const PRODUCT_SEARCH_COLUMNS = ['name', 'active_ingredient', 'category', 'subcategory', 'formulation', 'moa_group', 'epa_reg_number'];
+function productMatchesWord(word, isAdminRequest) {
+  const like = `%${word}%`;
+  return function matchesWord() {
+    for (const column of PRODUCT_SEARCH_COLUMNS) this.orWhereILike(column, like);
+    if (!isAdminRequest) return;
+    this.orWhereILike('sku', like).orWhereExists(function soldByVendor() {
+      this.select(db.raw('1')).from('vendor_pricing')
+        .join('vendors', 'vendor_pricing.vendor_id', 'vendors.id')
+        .whereRaw('vendor_pricing.product_id = products_catalog.id')
+        .whereNot(hidePlaceholderPrices)
+        .where((row) => row.whereILike('vendors.name', like).orWhereILike('vendor_pricing.vendor_sku', like));
+    });
+  };
+}
+
 function buildInventoryListQuery(params, isAdminRequest) {
   const { search, category, stock, sort = 'name' } = params;
   // A technician's list carries no price or pricing flag, so a sort or a
   // filter on one would give the hidden value back as an order or a subset.
   const needsPricing = isAdminRequest ? params.needsPricing : undefined;
-  let query = db('products_catalog').orderBy(isAdminRequest && sort === 'price' ? 'best_price' : 'name');
+  let query = db('products_catalog');
+  // A linked product lists first, then products matched by name: a link opens
+  // past page one, and a picker that shows a few rows keeps the one typed.
+  if (UUID_RE.test(String(params.productId || ''))) query = query.orderByRaw('(id = ?) DESC', [params.productId]);
+  if (search) query = query.orderByRaw('CASE WHEN name ILIKE ? THEN 0 ELSE 1 END', [`%${String(search).trim()}%`]);
+  query = query.orderBy(isAdminRequest && sort === 'price' ? 'best_price' : 'name').orderBy('id');
   if (!isAdminRequest) query = query.where('tech_selectable', true);
-  if (search) query = query.where(function () {
-    this.whereILike('name', `%${search}%`).orWhereILike('active_ingredient', `%${search}%`);
-  });
+  for (const word of String(search || '').split(/\s+/).filter(Boolean)) {
+    query = query.where(productMatchesWord(word, isAdminRequest));
+  }
   if (category) query = query.where('category', category);
   if (needsPricing === 'true') query = query.where('needs_pricing', true);
   // "Priced" is the card's rule (GET /stats): a reviewed price. A product
@@ -1006,14 +1035,9 @@ router.get('/', async (req, res, next) => {
     const productIds = products.map(p => p.id);
     const pricing = productIds.length ? await db('vendor_pricing')
       .whereIn('product_id', productIds)
-      // Hide review placeholders — inactive rows with no price yet (e.g. a Hermes
-      // report pending/rejected in the review queue) — so they don't surface here as
-      // a bogus $0 vendor price (this consumer coerces p.price || 0).
-      .whereNot(function hidePlaceholders() {
-        this.where('vendor_pricing.is_active', false)
-          .whereNull('vendor_pricing.price')
-          .whereNull('vendor_pricing.price_amount');
-      })
+      // Placeholders would surface here as a bogus $0 vendor price (this
+      // consumer coerces p.price || 0).
+      .whereNot(hidePlaceholderPrices)
       .join('vendors', 'vendor_pricing.vendor_id', 'vendors.id')
       .select('vendor_pricing.*', 'vendors.name as vendor_name')
       .orderBy('vendor_pricing.price') : [];
@@ -1038,37 +1062,11 @@ router.get('/', async (req, res, next) => {
     });
   });
 
-    // Stats
-    const stats = await db('products_catalog').select(
-      db.raw('COUNT(*) as total'),
-      db.raw("COUNT(*) FILTER (WHERE needs_pricing = false) as priced"),
-      db.raw("COUNT(*) FILTER (WHERE needs_pricing = true) as needs_price"),
-      db.raw("AVG(best_price) FILTER (WHERE best_price > 0) as avg_price"),
-    ).first();
-
-    const categories = await db('products_catalog').select('category')
-      .count('* as count').groupBy('category').orderBy('count', 'desc');
-
-    // Pending approvals count (table may not exist yet)
-    let pendingApprovals = 0;
-    try {
-      const [r] = await db('price_approvals').where({ status: 'pending' }).count('* as count');
-      pendingApprovals = parseInt(r.count);
-    } catch { /* table not created yet */ }
-
     res.json({
       products: products.map(p => {
         const mapped = mapProduct(p, pricingMap[p.id] || []);
         return isAdminRequest ? mapped : stripOwnerPricing(mapped);
       }),
-      stats: {
-        total: parseInt(stats?.total || 0),
-        priced: isAdminRequest ? parseInt(stats?.priced || 0) : null,
-        needsPrice: isAdminRequest ? parseInt(stats?.needs_price || 0) : null,
-        avgPrice: isAdminRequest && stats?.avg_price ? parseFloat(stats.avg_price).toFixed(2) : null,
-        pendingApprovals,
-      },
-      categories: categories.map(c => ({ name: c.category, count: parseInt(c.count) })),
       total: parseInt(totalCount),
     });
   } catch (err) { next(err); }
