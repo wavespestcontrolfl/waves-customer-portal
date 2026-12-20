@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 describe("Schedule closeout, drive-off, and chemical review hold guards", () => {
-  it("confirmEnRouteWithOpenOnSiteStop blocks drive-off when cancelled and ignores same-premise or other-tech stops", () => {
+  it("confirmEnRouteWithOpenOnSiteStop blocks drive-off when cancelled and ignores same-premise or other-tech stops", async () => {
     const stops = [
       {
         id: "stop-1",
@@ -55,17 +55,17 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
       },
     ];
 
-    const cancelConfirm = vi.fn(() => false);
-    expect(confirmEnRouteWithOpenOnSiteStop(stops, stops[1], cancelConfirm)).toBe(false);
+    const cancelConfirm = vi.fn(async () => false);
+    expect(await confirmEnRouteWithOpenOnSiteStop(stops, stops[1], cancelConfirm)).toBe(false);
     expect(cancelConfirm).toHaveBeenCalledTimes(1);
     expect(cancelConfirm.mock.calls[0][0]).toContain("Open Home (Pest Control) is still marked On site");
 
     const sameHomeConfirm = vi.fn(() => false);
-    expect(confirmEnRouteWithOpenOnSiteStop(stops, stops[2], sameHomeConfirm)).toBe(true);
+    expect(await confirmEnRouteWithOpenOnSiteStop(stops, stops[2], sameHomeConfirm)).toBe(true);
     expect(sameHomeConfirm).not.toHaveBeenCalled();
 
     const otherTechConfirm = vi.fn(() => false);
-    expect(confirmEnRouteWithOpenOnSiteStop(stops, stops[3], otherTechConfirm)).toBe(true);
+    expect(await confirmEnRouteWithOpenOnSiteStop(stops, stops[3], otherTechConfirm)).toBe(true);
     expect(otherTechConfirm).not.toHaveBeenCalled();
   });
 

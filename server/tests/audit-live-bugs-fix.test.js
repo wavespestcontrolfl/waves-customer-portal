@@ -60,6 +60,27 @@ describe('audit-live-bugs fixes (owner 2026-12-19)', () => {
       expect(retention.KEEP_OPEN_CRITICAL_OPS_SQL).toContain('api-alert-email-');
       expect(retention.KEEP_OPEN_CRITICAL_OPS_SQL).toContain('accepted-schedule:');
     });
+
+    test('exempts low-rating reviews, re-service requests, stuck bookings, and new bid invites from quiet-72h while keeping age30 ceiling', () => {
+      const rows = [
+        { id: 'rev-1', category: 'review_low_rating', title: '1-star review', created_at: oldTs, metadata: { dedupeKey: 'review-low-rating:1' } },
+        { id: 'res-1', category: 'schedule', title: 'Re-service booked', created_at: oldTs, metadata: { dedupeKey: 'reservice-booked:svc-1' } },
+        { id: 'stk-1', category: 'estimate_stuck', title: 'Stuck booking', created_at: oldTs, metadata: { dedupeKey: 'estimate_stuck:est-1' } },
+        { id: 'bid-1', category: 'lead', title: 'Review bid invite', created_at: oldTs, metadata: { dedupeKey: 'bid-desk:new:bid-1' } },
+        { id: 'other-1', category: 'estimate_hot_view', title: 'Reading estimate again', created_at: oldTs, metadata: { dedupeKey: 'estimate_hot_view:est-2' } },
+      ];
+      const due = retention.planQuietPage(rows, now, makeSummary());
+      expect(due.map((r) => r.id)).toEqual(['other-1']);
+      expect(retention.KEEP_OPEN_CRITICAL_OPS_SQL).toContain('review_low_rating');
+      expect(retention.KEEP_OPEN_CRITICAL_OPS_SQL).toContain('estimate_stuck');
+      expect(retention.KEEP_OPEN_CRITICAL_OPS_SQL).toContain('reservice-booked:');
+      expect(retention.KEEP_OPEN_CRITICAL_OPS_SQL).toContain('bid-desk:new:');
+      // 30-day age30 ceiling stays intact for non-money shielded rows
+      const age31 = new Date(now.getTime() - 31 * 24 * 3600 * 1000).toISOString();
+      for (const r of rows.slice(0, 4)) {
+        expect(retention.judgeRow({ ...r, created_at: age31 }, now)).toEqual({ expire: true, rule: 'age30' });
+      }
+    });
   });
 
   describe('Bug #3: auto-inventory records explicit skip reasons for missing/unapproved supply store', () => {

@@ -945,7 +945,7 @@ router.post('/', authenticateAllowInactive, createLimiter, rejectContactCancella
           link: `/admin/customers?customerId=${encodeURIComponent(req.customer.id)}`,
           subject: { type: 'customer', id: req.customer.id },
           doneWhen: isCancellation ? 'cancellation_reviewed' : 'request_answered',
-          who: 'person',
+          who: 'person', contact: true, // declared customer contact so GATE_ADMIN_BELL_POLICY never silences bell/push
         },
         {
           detail: `Category: ${categoryLabel}\n` +

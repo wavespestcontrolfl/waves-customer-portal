@@ -5,6 +5,7 @@ const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../midd
 const DiscountEngine = require('../services/discount-engine');
 const logger = require('../services/logger');
 const { parseETDateTime } = require('../utils/datetime-et');
+const { assertCurrentCopy, nextVersion } = require('../utils/record-version');
 const { attachDiscountCatalogClassification } = require('../services/discount-catalog-classifier');
 const { auditDiscountCatalogChange, ipFromReq, uaFromReq } = require('../services/audit-log');
 const { discountStackingLive } = require('../config/feature-gates');
@@ -102,13 +103,14 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
     const disc = await db.transaction(async (trx) => {
       const before = await trx('discounts').where({ id: req.params.id }).forUpdate().first();
       if (!before) return null;
+      assertCurrentCopy('discount', before, req.body.expected_updated_at);
       if (data.discount_key !== undefined && data.discount_key !== before.discount_key) {
         throw validationError('Discount key cannot be changed after creation');
       }
       const merged = { ...before, ...data };
       if (merged.discount_type === 'free_service') data.amount = 0;
       assertDiscountConsistency({ ...merged, ...data });
-      data.updated_at = new Date();
+      data.updated_at = nextVersion(before);
       const [updated] = await trx('discounts').where({ id: req.params.id }).update(data).returning('*');
       await auditDiscountCatalogChange({
         ...auditContext(req),
@@ -125,7 +127,7 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
     DiscountEngine.clearCache();
     res.json(disc);
   } catch (err) {
-    if (err.status === 400) return res.status(400).json({ error: err.message });
+    if (err.status === 400 || err.status === 409) return res.status(err.status).json({ error: err.message, code: err.code });
     if (err.code === '23505') return res.status(409).json({ error: 'Discount key or promo code already exists' });
     next(err);
   }
@@ -137,8 +139,9 @@ router.delete('/:id', requireAdmin, async (req, res, next) => {
     const disc = await db.transaction(async (trx) => {
       const before = await trx('discounts').where({ id: req.params.id }).forUpdate().first();
       if (!before) return null;
+      assertCurrentCopy('discount', before, req.body?.expected_updated_at);
       const [updated] = await trx('discounts').where({ id: req.params.id })
-        .update({ is_active: false, updated_at: new Date() }).returning('*');
+        .update({ is_active: false, updated_at: nextVersion(before) }).returning('*');
       await auditDiscountCatalogChange({
         ...auditContext(req),
         discount_id: updated.id,
@@ -153,7 +156,10 @@ router.delete('/:id', requireAdmin, async (req, res, next) => {
     if (!disc) return res.status(404).json({ error: 'Discount not found' });
     DiscountEngine.clearCache();
     res.json({ success: true, discount: disc });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err.status === 400 || err.status === 409) return res.status(err.status).json({ error: err.message, code: err.code });
+    next(err);
+  }
 });
 
 // POST /api/admin/discounts/:id/assign — assign discount to customer
@@ -351,6 +357,7 @@ function validateDiscountData(data, { partial = false } = {}) {
 }
 
 function assertDiscountConsistency(data) {
+  if (data.amount === null) throw validationError('Amount is required');
   if ((data.discount_type === 'percentage' || data.discount_type === 'variable_percentage')
     && Number(data.amount) > 100) {
     throw validationError('Percentage discounts cannot exceed 100');

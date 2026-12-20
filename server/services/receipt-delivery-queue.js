@@ -482,6 +482,8 @@ async function lockInvoiceReceiptClaim(trx, invoiceId) {
   await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['invoice-receipt-claim', String(invoiceId)]);
 }
 
+const HELD_RECEIPT_ERROR = 'operator receipt send outcome unknown — held for reconciliation, not retried automatically';
+
 async function claimReceiptJobForOperatorSend(invoiceId, { sawUnsent = false, requirePaid = false } = {}) {
   // A stale row is settled first by the same rules as the drain's recovery
   // (closed on its own recorded email, removed when a claim created it,
@@ -531,15 +533,16 @@ async function claimReceiptJobForOperatorSend(invoiceId, { sawUnsent = false, re
       const job = await trx('receipt_delivery_jobs')
         .where({ invoice_id: invoiceId })
         .forUpdate()
-        .first('id', 'status', 'next_attempt_at', 'locked_by');
+        .first('id', 'status', 'next_attempt_at', 'locked_by', 'last_error');
       if (!job) throw new Error(`receipt job for invoice ${invoiceId} vanished during the operator claim`);
       // byOperator: another operator send holds it (not the drain) — it
       // delivers only the legs that operator chose, so it is no promise that
       // this caller's receipt goes out.
       if (job.status === 'running') return { inFlight: true, byOperator: String(job.locked_by || '').startsWith('operator:') };
       if (await stampedSinceRead() || await summaryTextStarted()) return { alreadySent: true };
-      // A completed or failed job sends nothing more: no claim to hold.
-      if (!QUEUED_STATUSES.includes(job.status)) return { id: null };
+      // A completed or failed job sends nothing more: no claim to hold. mayHaveArrived: its last send is held, outcome
+      // unknown, so a batch of first receipts must not repeat it; a person who opens the invoice may.
+      if (!QUEUED_STATUSES.includes(job.status)) return { id: null, mayHaveArrived: job.last_error === HELD_RECEIPT_ERROR };
 
       await trx('receipt_delivery_jobs')
         .where({ id: job.id })
@@ -668,7 +671,7 @@ async function releaseOperatorReceiptClaim(claim, { emailDelivered = false, smsD
           status: 'failed',
           sms_result: smsResult,
           email_result: emailResult,
-          last_error: 'operator receipt send outcome unknown — held for reconciliation, not retried automatically',
+          last_error: HELD_RECEIPT_ERROR,
           ...unlock,
         }), 'held_for_reconciliation');
       }

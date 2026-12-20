@@ -174,9 +174,10 @@ describe('what a pass judges', () => {
       { ...row('quote-promised', { quote_promised: true, callSid: 'CA000000000000000000000000000001' }), category: 'lead' },
       { ...row('customer-quote-form', { dedupeKey: 'customer-quote-form:cust-1', source: 'customer_quote_form' }), category: 'lead' },
       { ...row('lead-repeat-form', { dedupeKey: 'lead-repeat-form:cust-2', source: 'lead_repeat_form' }), category: 'lead' },
-      { ...row('bid-desk', { dedupeKey: 'bid-desk:new:bid-1' }), category: 'lead' },
+      { ...row('bid-desk-new', { dedupeKey: 'bid-desk:new:bid-1' }), category: 'lead' },
+      { ...row('bid-desk-addendum', { dedupeKey: 'bid-desk:addendum:bid-1:1' }), category: 'lead' },
     ]);
-    expect(due).toEqual(['bid-desk']);
+    expect(due).toEqual(['bid-desk-addendum']);
     expect(retention.judgeRow({
       id: 'predeploy-old', category: 'alert', title: 'Annual prepay unpaid',
       created_at: new Date(now.getTime() - 45 * 24 * HOUR), metadata: { dedupeKey: 'unpriced-series:series-1' },

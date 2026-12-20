@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import React, { useEffect, useMemo, useRef } from "react";
 import { BackgroundHoldStrip } from "../tech/SameDrivewayParts";
 import { useBackgroundStagedHolds } from "../../pages/tech/sameDrivewayFlow";
@@ -55,19 +57,15 @@ export function findOtherOpenOnSiteStop(servicesOrData, targetService) {
   );
 }
 
-export function confirmEnRouteWithOpenOnSiteStop(services, targetService, confirmFn) {
+export async function confirmEnRouteWithOpenOnSiteStop(services, targetService, confirmFn) {
   const openStop = findOtherOpenOnSiteStop(services, targetService);
   if (!openStop) return true;
-  const ask = typeof confirmFn === "function"
-    ? confirmFn
-    : typeof window !== "undefined" && typeof window.confirm === "function"
-      ? (msg) => window.confirm(msg)
-      : () => true;
   const openCustomer = String(openStop.customerName || openStop.customer_name || "Previous stop").trim();
   const openSvc = String(openStop.serviceTypeDisplay || openStop.serviceType || openStop.service_type || "visit").trim();
   const nextCustomer = String(targetService.customerName || targetService.customer_name || "the next stop").trim();
-  return Boolean(
-    ask(`${openCustomer} (${openSvc}) is still marked On site and not closed yet. Head to ${nextCustomer} anyway?`),
+  return confirmFn(
+    `${openCustomer} (${openSvc}) is still marked On site and not closed yet. Head to ${nextCustomer} anyway?`,
+    { confirmLabel: "Mark en route" },
   );
 }
 
@@ -80,11 +78,11 @@ const TERMINAL_COMPLETE_STATUSES = new Set(["completed", "cancelled", "skipped",
 
 function openResolvedCompleteService(svc, asComplete, handleComplete, completedVisitOwesCompletion) {
   if (!svc) {
-    alert("That appointment isn't on this dispatch date — find it on the schedule to complete it.");
+    showScheduleSaveNotice("That appointment isn't on this dispatch date — find it on the schedule to complete it.");
     return;
   }
   if (TERMINAL_COMPLETE_STATUSES.has(String(svc.status || "")) && !completedVisitOwesCompletion(svc)) {
-    alert(`That visit is already ${svc.status} — nothing to complete.`);
+    showScheduleSaveNotice(`That visit is already ${svc.status} — nothing to complete.`);
     return;
   }
   handleComplete(svc, { fullForm: !asComplete });

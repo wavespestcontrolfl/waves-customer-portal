@@ -12,7 +12,7 @@ import {
   DialogTitle,
   DialogBody,
   DialogFooter,
-  Input,
+  Input, SearchInput,
   Select,
   Table,
   THead,
@@ -35,10 +35,10 @@ function JournalPaginationBar({ offset, pageSize, count, total, loading, onPrev,
     <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-[var(--border-default)] text-14 text-[var(--text-secondary)]">
       <span>Showing {pageStart}–{pageEnd} of {total}</span>
       <div className="flex items-center gap-2">
-        <Button variant="secondary" size="sm" disabled={offset === 0 || loading} onClick={onPrev}>
+        <Button variant="ghost" size="sm" disabled={offset === 0 || loading} onClick={onPrev}>
           Previous
         </Button>
-        <Button variant="secondary" size="sm" disabled={offset + pageSize >= total || loading} onClick={onNext}>
+        <Button variant="ghost" size="sm" disabled={offset + pageSize >= total || loading} onClick={onNext}>
           Next
         </Button>
       </div>
@@ -82,7 +82,7 @@ function JournalEntriesTableBody({ entries, onStartReverse }) {
       </TD>
       <TD align="right" className="align-top whitespace-nowrap">
         {!e.reversed_by_entry_id && e.entry_type !== "reversal" ? (
-          <Button variant="secondary" size="sm" onClick={() => onStartReverse(e)}>
+          <Button variant="ghost" size="sm" onClick={() => onStartReverse(e)}>
             Reverse
           </Button>
         ) : null}
@@ -307,8 +307,8 @@ export default function JournalEntriesTab({ onChanged }) {
       <Card>
         <CardBody className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center lg:justify-between gap-3">
           <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2 min-w-0">
-            <Input
-              aria-label="Search journal entries" placeholder="Search memo or reference..."
+            <SearchInput
+              aria-label="Search journal entries"
               value={search}
               onChange={(e) => { setOffset(0); setSearch(e.target.value); }}
               className="w-full sm:w-56"
@@ -336,7 +336,7 @@ export default function JournalEntriesTab({ onChanged }) {
             ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" onClick={() => { setFormError(""); setXferOpen(true); }} className="flex-1 sm:flex-none">
+            <Button onClick={() => { setFormError(""); setXferOpen(true); }} className="flex-1 sm:flex-none">
               Record Transfer / Card Payment
             </Button>
             <MobileCreateAction variant="primary" onClick={() => { setFormError(""); setJeOpen(true); }} className="flex-1 sm:flex-none">
@@ -423,7 +423,7 @@ export default function JournalEntriesTab({ onChanged }) {
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-14 font-medium text-[var(--text-primary)]">Lines</span>
-                <Button variant="secondary" size="sm" onClick={() => setLines((prev) => [...prev, blankLine()])}>
+                <Button size="sm" onClick={() => setLines((prev) => [...prev, blankLine()])}>
                   Add Line
                 </Button>
               </div>
@@ -479,7 +479,7 @@ export default function JournalEntriesTab({ onChanged }) {
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setJeOpen(false)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setJeOpen(false)}>Cancel</Button>
             <Button variant="primary" type="submit" disabled={!balanced} loading={saving}>Post Journal Entry</Button>
           </DialogFooter>
         </form>
@@ -526,7 +526,7 @@ export default function JournalEntriesTab({ onChanged }) {
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setXferOpen(false)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setXferOpen(false)}>Cancel</Button>
             <Button variant="primary" type="submit" loading={saving}>Post Transfer</Button>
           </DialogFooter>
         </form>
@@ -553,8 +553,8 @@ export default function JournalEntriesTab({ onChanged }) {
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setReversing(null)}>Cancel</Button>
-            <Button variant="danger" type="submit" loading={saving}>Post Reversal</Button>
+            <Button variant="ghost" onClick={() => setReversing(null)}>Cancel</Button>
+            <Button type="submit" loading={saving}>Post Reversal</Button>
           </DialogFooter>
         </form>
       </Dialog>

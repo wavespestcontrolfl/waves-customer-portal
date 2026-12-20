@@ -16,24 +16,17 @@ import { Link } from "react-router-dom";
 import "./customer360-workspace.css";
 import AddressAutocomplete, { sameAutocompleteAddress } from "../AddressAutocomplete";
 import {
-  ArrowUpRight,
   ChevronDown,
-  Bell,
-  CheckCircle2,
   ChevronLeft,
   CreditCard,
   Droplets,
   FileText,
   Link2,
   Mail,
-  MessageSquare,
   MapPin,
   Phone,
   PenLine,
-  RotateCcw,
   ShieldCheck,
-  Trash2,
-  XCircle,
 } from "lucide-react";
 import { customerEstimateHref } from "./StickyActionBar";
 import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessCodePanels";
@@ -76,6 +69,12 @@ import { Textarea,
   TH,
   TD,
   cn,
+  Dialog,
+  DialogBody,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  useConfirmDialog,
 } from "../ui";
 
 // Invoice status tone, shared by the Overview list and the Billing table.
@@ -87,7 +86,7 @@ import { Textarea,
 const OVERDUE_GRACE_MS = 7 * 86400000;
 export function invoiceStatusTone(inv, now = Date.now()) {
   const status = inv?.status;
-  if (status === "paid" || status === "prepaid") return "strong";
+  if (status === "paid" || status === "prepaid") return "accent";
   if (status === "overdue") return "alert";
   if (status === "sent" || status === "viewed") {
     const ref = inv.due_date || inv.created_at;
@@ -96,6 +95,7 @@ export function invoiceStatusTone(inv, now = Date.now()) {
   }
   return "neutral";
 }
+import ActionSlider from "./ActionSlider";
 import CallBridgeLink, { callViaBridge } from "./CallBridgeLink";
 import CustomerRequestsPanel from "./CustomerRequestsPanel";
 import CustomerMovingCardV2 from "./CustomerMovingCardV2";
@@ -115,6 +115,7 @@ const ZoneMarkingStep = lazyPanel(() => import("../../pages/admin/SchedulePage")
 import Customer360OutlinesSection from "./Customer360OutlinesSection";
 const StationMarkingStep = lazyPanel(() => import("../../pages/admin/SchedulePage").then((module) => ({ default: module.StationMarkingStep })));
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
+import { cardBrandLabel } from "../../lib/cardBrand";
 import { describeAutopaySetupLinkResult } from "../schedule/cardLinkStatus";
 import {
   CONSENT_TEXT,
@@ -656,13 +657,13 @@ function SectionTitle({ children, className }) {
 // ─── Stat card (alert color only for overdue balances) ───────────
 function StatCardV2({ label, value, alert }) {
   return (
-    <div className="bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-3 text-center">
+    <div className="bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3 text-center">
       {" "}
-      <div className="ui-label text-ink-secondary mb-1">{label}</div>{" "}
+      <div className="text-14 text-ink-secondary mb-1">{label}</div>{" "}
       <div
         className={cn(
-          "u-nums text-16 font-medium tracking-tight",
-          alert ? "text-alert-fg" : "text-zinc-900",
+          "u-nums text-16 font-semibold",
+          alert ? "text-alert-fg" : "text-ink-primary",
         )}
       >
         {value}
@@ -713,20 +714,26 @@ const FLORIDA_COMPLIANCE_ITEMS = [
 function paymentMethodLabel(method) {
   if (!method) return "No payment method selected";
   const methodType = method.methodType || method.method_type;
-  if (methodType === "ach" || methodType === "us_bank_account") {
-    return `${method.bankName || method.bank_name || "Bank account"} ending ${method.lastFour || method.bank_last_four || "—"}`;
-  }
-  const brand = method.cardBrand || method.card_brand || "Card";
-  const lastFour = method.lastFour || method.last_four || "—";
-  return `${brand} ending ${lastFour}`;
+  const bank = methodType === "ach" || methodType === "us_bank_account";
+  const name = bank
+    ? method.bankName || method.bank_name || "Bank account"
+    : cardBrandLabel(method.cardBrand || method.card_brand);
+  const lastFour = method.lastFour || (bank ? method.bank_last_four : method.last_four);
+  return lastFour ? `${name} ending ${lastFour}` : name;
+}
+
+// A payment row keeps the last four digits of a card and of a bank account in one field.
+function paymentSourceLabel(payment) {
+  if (!payment.last_four) return payment.description;
+  return paymentMethodLabel({ ...payment, method_type: payment.payment_method_type, bank_last_four: payment.last_four });
 }
 
 function ContractMeta({ label, value }) {
   return (
-    <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2">
+    <div className="rounded-md border-hairline border-zinc-200 bg-surface-sunken px-3 py-2">
       {" "}
-      <div className="ui-label text-ink-tertiary mb-1">{label}</div>{" "}
-      <div className="text-ui-body text-zinc-900 break-words">
+      <div className="text-14 text-ink-secondary mb-1">{label}</div>{" "}
+      <div className="text-14 text-ink-primary break-words">
         {value || "—"}
       </div>{" "}
     </div>
@@ -734,12 +741,12 @@ function ContractMeta({ label, value }) {
 }
 
 function contractStatusTone(status) {
-  if (status === "signed") return "strong";
+  if (status === "signed") return "accent";
   if (status === "cancelled" || status === "voided") return "alert";
   return "neutral";
 }
 
-function contractStatusLabel(status) {
+function statusLabel(status) {
   return String(status || "draft")
     .replace(/_/g, " ")
     .replace(/\b\w/g, (char) => char.toUpperCase());
@@ -759,7 +766,7 @@ function contractEventLabel(eventType) {
     cancelled: "Cancelled",
     auto_renewal_notice_marked_sent: "Renewal notice",
   };
-  return labels[eventType] || contractStatusLabel(eventType || "event");
+  return labels[eventType] || statusLabel(eventType || "event");
 }
 
 function isContractExpired(contract) {
@@ -845,9 +852,9 @@ function ContractSection({ title, description, defaultOpen = false, children }) 
 function ContractAnswer({ action, err, url, onCopy }) {
   return (
     <div className="col-span-full flex flex-col items-start gap-2 text-14">
-      {url && <div className="break-all text-zinc-900">{url}</div>}
-      {url && <Button size="sm" onClick={onCopy}>Copy link</Button>}
-      {action && <div role="status" className="text-zinc-900">{action}</div>}
+      {url && <div className="break-all text-ink-primary">{url}</div>}
+      {url && <Button className="w-full sm:w-auto" onClick={onCopy}>Copy link</Button>}
+      {action && <div role="status" className="text-ink-primary">{action}</div>}
       {err && <div role="alert" className="text-alert-fg">{err}</div>}
     </div>
   );
@@ -914,6 +921,7 @@ function ElectronicAuthorizationContractV2({
     renewalDate: "",
     cancellationDeadline: "",
   });
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [creatingContract, setCreatingContract] = useState(false);
   // The answer to the last contract button: { card, action, err, url }. `card`
   // says where it shows: a history contract's id, "document" for the document
@@ -994,8 +1002,8 @@ function ElectronicAuthorizationContractV2({
 
   const requestAutopaySetupLink = async (delivery) => {
     if (setupLinkBusy) return;
-    if (delivery === "sms" && !window.confirm("Text this customer an Auto Pay setup link now?")) return;
-    if (delivery === "email" && !window.confirm("Email this customer an Auto Pay setup link now?")) return;
+    const how = { sms: "Text", email: "Email" }[delivery];
+    if (how && !(await confirm(`${how} this customer an Auto Pay setup link now?`, { title: `${how} Auto Pay link`, confirmLabel: `${how} the link` }))) return;
     setSetupLinkBusy(true);
     setSetupLinkResult(null);
     try {
@@ -1068,10 +1076,11 @@ function ElectronicAuthorizationContractV2({
   const cancelContract = async (contract) => {
     if (!contract?.id) return;
     const revokeAutopay = contract.status === "signed";
-    const ok = window.confirm(
+    const ok = await confirm(
       revokeAutopay
         ? "Cancel this signed authorization and revoke future automatic payment authorization for this customer?"
         : "Cancel this signing request? This will invalidate the link and keep any existing AutoPay authorization in place.",
+      { title: revokeAutopay ? "Cancel contract" : "Cancel signing request", confirmLabel: revokeAutopay ? "Cancel contract" : "Cancel request", cancelLabel: "Keep it" },
     );
     if (!ok) return;
     setCreatingContract(true);
@@ -1219,15 +1228,14 @@ function ElectronicAuthorizationContractV2({
   return (
     <div className="c360-contracts-content">
       <div className="c360-contracts-heading">
-        <h2 className="text-18 font-medium">Contracts &amp; authorizations</h2>
-        <p className="text-14 text-ink-secondary">Review existing records or prepare a document for signing.</p>
+        <h2 className="text-18 font-semibold">Contracts &amp; authorizations</h2>
       </div>
-      <ContractSection title={`Contract history (${contracts.length})`} description="Status, delivery, and actions for existing agreements." defaultOpen>
-      <div className="mt-5">
+      <ContractSection title={`Contract history (${contracts.length})`} defaultOpen>
+      <div className="mt-4">
         {" "}
 
         {contracts.length > 0 ? (
-          <div className="overflow-x-auto mb-5">
+          <div className="overflow-x-auto mb-4">
             {" "}
             <div className="c360-contract-records">
               {contracts.map((contract) => (
@@ -1235,13 +1243,13 @@ function ElectronicAuthorizationContractV2({
                     <div className="c360-contract-record-document">
                       {contract.contractType === "document_template"
                         ? contract.title || contract.documentTemplateKey || "Document"
-                        : paymentMethodLabel(contract)}
+                        : contract.lastFour ? `Auto Pay · ${paymentMethodLabel(contract)}` : "Auto Pay authorization"}
                       <ThirdPartyContractRecipientNote contract={contract} />
                     </div>
                     <div className="c360-contract-record-status">
                       {" "}
                       <Badge tone={contractStatusTone(contract.status)}>
-                        {contractStatusLabel(contract.status)}
+                        {statusLabel(contract.status)}
                       </Badge>{" "}
                     </div>
                     <div className="c360-contract-record-created"><span className="c360-contract-field-label">Created</span>{fmtDate(contract.createdAt)}</div>
@@ -1253,7 +1261,7 @@ function ElectronicAuthorizationContractV2({
                         {contractDeliverySteps(contract).filter((step) => step.done).map((step) => (
                           <span
                             key={step.key}
-                            className="h-5 px-1.5 inline-flex items-center rounded-xs border-hairline text-ui-caption ui-label bg-zinc-50 border-zinc-200 text-zinc-900"
+                            className="px-2 py-1 inline-flex items-center rounded-md border-hairline text-14 bg-surface-sunken border-zinc-200 text-ink-primary"
                             title={step.at ? fmtDate(step.at) : ""}
                           >
                             {step.label}{step.at ? ` · ${fmtDate(step.at)}` : " · Date not recorded"}
@@ -1262,90 +1270,71 @@ function ElectronicAuthorizationContractV2({
                       </div>
                     </div>
                     <div className="c360-contract-record-actions">
-                      {" "}
-                      <div className="flex flex-wrap gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => loadContractAudit(contract)}
-                          disabled={auditLoading && auditContractId === contract.id}
-                        >
-                          {" "}
-                          <FileText size={13} className="mr-1" />
-                          Audit
-                        </Button>
-                        {canDeliverDocumentContract(contract) && (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => deliverDocumentContract(contract, "email")}
-                              disabled={!!contractDeliveryActionKey}
-                            >
-                              {" "}
-                              <Mail size={13} className="mr-1" />
-                              Email
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => deliverDocumentContract(contract, "sms")}
-                              disabled={!!contractDeliveryActionKey}
-                            >
-                              {" "}
-                              <MessageSquare size={13} className="mr-1" />
-                              SMS
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => deliverDocumentContract(contract, "email", "reminder")}
-                              disabled={!!contractDeliveryActionKey}
-                            >
-                              {" "}
-                              <Bell size={13} className="mr-1" />
-                              Remind
-                            </Button>
-                          </>
-                        )}
-                        {canRegenerateContractLink(contract) && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => regenerateLink(contract, contract.id)}
-                            disabled={creatingContract}
-                          >
-                            {" "}
-                            <RotateCcw size={13} className="mr-1" />
-                            Link
-                          </Button>
-                        )}
-                        {contract.autoRenewalNoticeRequired &&
-                          !contract.autoRenewalNoticeSentAt && (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => markRenewalNoticeSent(contract)}
-                              disabled={creatingContract}
-                            >
-                              {" "}
-                              <CheckCircle2 size={13} className="mr-1" />
-                              Notice
-                            </Button>
-                          )}
-                        {!["cancelled", "voided"].includes(contract.status) && (
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            onClick={() => cancelContract(contract)}
-                            disabled={creatingContract}
-                          >
-                            {" "}
-                            <XCircle size={13} className="mr-1" />
-                            Cancel
-                          </Button>
-                        )}
-                      </div>{" "}
+                      <ActionSlider
+                        label="Contract actions"
+                        actions={[
+                          {
+                            key: "audit",
+                            label: "Audit",
+                            onClick: () => loadContractAudit(contract),
+                            disabled: auditLoading && auditContractId === contract.id,
+                          },
+                          ...(canDeliverDocumentContract(contract)
+                            ? [
+                                {
+                                  key: "email",
+                                  label: "Email",
+                                  onClick: () => deliverDocumentContract(contract, "email"),
+                                  disabled: !!contractDeliveryActionKey,
+                                },
+                                {
+                                  key: "sms",
+                                  label: "SMS",
+                                  onClick: () => deliverDocumentContract(contract, "sms"),
+                                  disabled: !!contractDeliveryActionKey,
+                                },
+                                {
+                                  key: "remind",
+                                  label: "Remind",
+                                  onClick: () => deliverDocumentContract(contract, "email", "reminder"),
+                                  disabled: !!contractDeliveryActionKey,
+                                },
+                              ]
+                            : []),
+                          ...(canRegenerateContractLink(contract)
+                            ? [
+                                {
+                                  key: "link",
+                                  label: "Link",
+                                  onClick: () => regenerateLink(contract, contract.id),
+                                  disabled: creatingContract,
+                                },
+                              ]
+                            : []),
+                          ...(contract.autoRenewalNoticeRequired &&
+                          !contract.autoRenewalNoticeSentAt
+                            ? [
+                                {
+                                  key: "notice",
+                                  label: "Notice",
+                                  onClick: () => markRenewalNoticeSent(contract),
+                                  disabled: creatingContract,
+                                },
+                              ]
+                            : []),
+                          ...(!["cancelled", "voided"].includes(contract.status)
+                            ? [
+                                {
+                                  key: "cancel",
+                                  label: contract.status === "signed" ? "Cancel contract" : "Cancel request",
+                                  quiet: true,
+                                  onClick: () => cancelContract(contract),
+                                  disabled: creatingContract,
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
                     </div>
                     {answer.card === contract.id && <ContractAnswer {...answer} onCopy={copyAnswerLink} />}
                 </article>
@@ -1353,24 +1342,23 @@ function ElectronicAuthorizationContractV2({
             </div>{" "}
           </div>
         ) : (
-          <div className="mb-5 text-ui-body text-ink-secondary">
+          <div className="mb-4 text-14 text-ink-secondary">
             No contract records created yet.
           </div>
         )}
         {auditContractId && (
-          <div className="mb-5 rounded-sm border-hairline border-zinc-200 bg-white p-4">
+          <div className="mb-4 rounded-md border-hairline border-zinc-200 bg-surface-card p-4">
             <div className="flex items-start justify-between gap-3 mb-3">
               <div>
                 <SectionTitle>
                   Delivery Audit
                 </SectionTitle>
-                <div className="text-ui-label text-ink-secondary">
+                <div className="text-14 text-ink-secondary">
                   {auditContract?.title || "Contract"} · {auditLoading ? "Loading events" : `${auditEvents.length} event${auditEvents.length === 1 ? "" : "s"}`}
                 </div>
               </div>
               <Button
-                size="sm"
-                variant="secondary"
+                variant="ghost"
                 onClick={() => {
                   setAuditContractId("");
                   setAuditContract(null);
@@ -1382,50 +1370,50 @@ function ElectronicAuthorizationContractV2({
               </Button>
             </div>
             {auditErr && (
-              <div className="mb-3 rounded-sm border-hairline border-red-200 bg-red-50 px-3 py-2 text-ui-label text-red-900">
+              <div className="mb-3 rounded-md border-hairline border-zinc-200 bg-alert-bg px-3 py-2 text-14 text-alert-fg">
                 {auditErr}
               </div>
             )}
-            <div className="mb-3 flex flex-wrap gap-1.5">
+            <div className="mb-3 flex flex-wrap gap-2">
               {contractDeliverySteps(auditContract || contracts.find((contract) => contract.id === auditContractId)).map((step) => (
                 <span
                   key={step.key}
                   className={cn(
-                    "h-6 px-2 inline-flex items-center rounded-xs border-hairline text-ui-caption ui-label",
+                    "px-2 py-1 inline-flex items-center rounded-md border-hairline text-14",
                     step.done
-                      ? "bg-zinc-900 border-zinc-900 text-white"
-                      : "bg-zinc-50 border-zinc-200 text-ink-secondary",
+                      ? "bg-surface-card border-zinc-200 font-medium text-ink-primary"
+                      : "bg-surface-sunken border-zinc-200 text-ink-secondary",
                   )}
                 >
                   {step.label}
-                  {step.at ? <span className="u-nums ml-1 opacity-80">{fmtDate(step.at)}</span> : null}
+                  {step.at ? <span className="u-nums ml-1 text-ink-secondary">{fmtDate(step.at)}</span> : null}
                 </span>
               ))}
             </div>
-            <div className="divide-y divide-zinc-100 rounded-sm border-hairline border-zinc-200">
+            <div className="divide-y divide-zinc-200 rounded-md border-hairline border-zinc-200">
               {auditEvents.map((event) => (
                 <div key={event.id} className="c360-contract-grid grid gap-2 px-3 py-2 md:grid-cols-[180px_1fr_160px]">
-                  <div className="text-ui-label font-medium text-zinc-900">
+                  <div className="text-14 font-medium text-ink-primary">
                     {contractEventLabel(event.eventType)}
                   </div>
-                  <div className="min-w-0 text-ui-label text-ink-secondary">
+                  <div className="min-w-0 text-14 text-ink-secondary">
                     {event.actorType || "system"}
                     {event.ip ? ` · ${event.ip}` : ""}
                     {event.metadata?.templateKey ? ` · ${event.metadata.templateKey}` : ""}
                     {event.metadata?.reason ? ` · ${event.metadata.reason}` : ""}
                   </div>
-                  <div className="u-nums text-ui-caption text-ink-secondary md:text-right">
+                  <div className="u-nums text-14 text-ink-secondary md:text-right">
                     {fmtDate(event.createdAt)}
                   </div>
                 </div>
               ))}
               {!auditLoading && auditEvents.length === 0 && (
-                <div className="px-3 py-4 text-ui-label text-ink-secondary">
+                <div className="px-3 py-4 text-14 text-ink-secondary">
                   No audit events recorded for this contract.
                 </div>
               )}
               {auditLoading && (
-                <div className="px-3 py-4 text-ui-label text-ink-secondary">
+                <div className="px-3 py-4 text-14 text-ink-secondary">
                   Loading audit events...
                 </div>
               )}
@@ -1434,70 +1422,58 @@ function ElectronicAuthorizationContractV2({
         )}
       </div>
       </ContractSection>
-      <ContractSection title={"Auto Pay authorization"} description="Payment authorization and signing links.">
-      <div className="c360-contract-form mb-5 rounded-sm border-hairline border-zinc-200 bg-white">
+      <ContractSection title={"Auto Pay authorization"}>
+      <div className="c360-contract-form mb-4 rounded-md border-hairline border-zinc-200 bg-surface-card">
         {" "}
         <div className="c360-contract-form-header flex items-center justify-between gap-3 px-4 py-3 border-b border-hairline border-zinc-200">
           {" "}
           <div className="c360-contract-form-duplicate-title">
             {" "}
-            <div className="text-16 font-medium text-zinc-900">
+            <div className="text-16 font-semibold text-ink-primary">
               AutoPay Authorization
             </div>{" "}
-            <div className="text-ui-label text-ink-secondary mt-1">
-              Create, share, sign, and audit saved-payment authorization
-              contracts.
             </div>{" "}
-          </div>{" "}
-          <div className="c360-contract-form-actions flex flex-wrap items-center justify-end gap-2">
-            {" "}
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => requestAutopaySetupLink("inline")}
-              disabled={setupLinkBusy}
-              title="Copy a 30-day Auto Pay setup link (card or bank account) for this customer"
-            >
-              Copy Auto Pay link
-            </Button>{" "}
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => requestAutopaySetupLink("sms")}
-              disabled={setupLinkBusy}
-              title="Text this customer an Auto Pay setup link"
-            >
-              Text Auto Pay link
-            </Button>{" "}
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => requestAutopaySetupLink("email")}
-              disabled={setupLinkBusy}
-              title="Email this customer an Auto Pay setup link"
-            >
-              Email Auto Pay link
-            </Button>{" "}
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={
-                activeContract
+          <div className="c360-contract-form-actions min-w-0">
+            <ActionSlider
+              label="Auto Pay actions"
+              actions={[
+                {
+                  key: "copy",
+                  label: "Copy Auto Pay link",
+                  onClick: () => requestAutopaySetupLink("inline"),
+                  disabled: setupLinkBusy,
+                  title: "Copy a 30-day Auto Pay setup link (card or bank account) for this customer",
+                },
+                {
+                  key: "sms",
+                  label: "Text Auto Pay link",
+                  onClick: () => requestAutopaySetupLink("sms"),
+                  disabled: setupLinkBusy,
+                  title: "Text this customer an Auto Pay setup link",
+                },
+                {
+                  key: "email",
+                  label: "Email Auto Pay link",
+                  onClick: () => requestAutopaySetupLink("email"),
+                  disabled: setupLinkBusy,
+                  title: "Email this customer an Auto Pay setup link",
+                },
+                {
+                  key: "link",
+                  label: activeContract ? "New Link" : "Create Link",
+                  onClick: activeContract
                   ? () => regenerateLink(activeContract)
-                  : createContract
-              }
-              disabled={creatingContract || !canCreateContract}
-            >
-              {" "}
-              <Link2 size={13} className="mr-1" />
-              {activeContract ? "New Link" : "Create Link"}
-            </Button>{" "}
+                    : createContract,
+                  disabled: creatingContract || !canCreateContract,
+                },
+              ]}
+            />
           </div>{" "}
         </div>{" "}
         {setupLinkResult ? (
           <div
             className={cn(
-              "px-4 py-2 text-ui-label border-b border-hairline border-zinc-200",
+              "px-4 py-2 text-14 border-b border-hairline border-zinc-200",
               describeAutopaySetupLinkResult(setupLinkResult).tone === "bad"
                 ? "text-alert-fg"
                 : "text-ink-secondary",
@@ -1505,7 +1481,7 @@ function ElectronicAuthorizationContractV2({
           >
             {describeAutopaySetupLinkResult(setupLinkResult).text}
             {setupLinkResult.secureUrl ? (
-              <span className="ml-2 break-all u-nums text-zinc-900">{setupLinkResult.secureUrl}</span>
+              <span className="ml-2 break-all u-nums text-ink-primary">{setupLinkResult.secureUrl}</span>
             ) : null}
           </div>
         ) : null}
@@ -1517,7 +1493,7 @@ function ElectronicAuthorizationContractV2({
             label="Status"
             value={
               latestContract
-                ? contractStatusLabel(latestContract.status)
+                ? statusLabel(latestContract.status)
                 : "No contract created"
             }
           />{" "}
@@ -1532,7 +1508,7 @@ function ElectronicAuthorizationContractV2({
             {" "}
             <label className="block">
               {" "}
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Payment method
               </div>{" "}
               <Select
@@ -1541,7 +1517,7 @@ function ElectronicAuthorizationContractV2({
                 onChange={(e) =>
                   updateContractForm("paymentMethodId", e.target.value)
                 }
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               >
                 {cards.length === 0 && (
                   <option value="">No saved payment method</option>
@@ -1555,7 +1531,7 @@ function ElectronicAuthorizationContractV2({
             </label>{" "}
             <label className="block">
               {" "}
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Service name
               </div>{" "}
               <Input
@@ -1564,12 +1540,12 @@ function ElectronicAuthorizationContractV2({
                 onChange={(e) =>
                   updateContractForm("serviceName", e.target.value)
                 }
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               />{" "}
             </label>{" "}
             <label className="block">
               {" "}
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Renewal date
               </div>{" "}
               <Input
@@ -1579,12 +1555,12 @@ function ElectronicAuthorizationContractV2({
                 onChange={(e) =>
                   updateContractForm("renewalDate", e.target.value)
                 }
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               />{" "}
             </label>{" "}
             <label className="block">
               {" "}
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Cancellation deadline
               </div>{" "}
               <Input
@@ -1594,21 +1570,21 @@ function ElectronicAuthorizationContractV2({
                 onChange={(e) =>
                   updateContractForm("cancellationDeadline", e.target.value)
                 }
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               />{" "}
             </label>{" "}
           </div>{" "}
-          <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3">
+          <div className="rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3">
             {" "}
-            <div className="ui-label text-ink-secondary mb-2">Signing Link</div>
+            <div className="text-14 text-ink-secondary mb-2">Signing Link</div>
             {answer.card ? null : <ContractAnswer {...answer} onCopy={copyAnswerLink} />}
             {activeContract && (
-              <div className="mt-2 text-ui-caption text-ink-secondary">
+              <div className="mt-2 text-14 text-ink-secondary">
                 An unsigned request is open. Cancel it in Contract history to change these details.
               </div>
             )}
             {!canCreateContract && (
-              <div className="mt-2 text-ui-caption text-alert-fg">
+              <div className="mt-2 text-14 text-alert-fg">
                 Add a saved payment method before creating an authorization
                 contract.
               </div>
@@ -1617,19 +1593,16 @@ function ElectronicAuthorizationContractV2({
         </div>{" "}
       </div>{" "}
       </ContractSection>
-      <ContractSection title={"Create a document"} description="Service agreements, notices, and reusable templates.">
-      <div className="c360-contract-form mb-5 rounded-sm border-hairline border-zinc-200 bg-white">
+      <ContractSection title={"Create a document"}>
+      <div className="c360-contract-form mb-4 rounded-md border-hairline border-zinc-200 bg-surface-card">
         <div className="c360-contract-form-header flex items-center justify-between gap-3 px-4 py-3 border-b border-hairline border-zinc-200">
           <div className="c360-contract-form-duplicate-title">
-            <div className="text-16 font-medium text-zinc-900">
+            <div className="text-16 font-semibold text-ink-primary">
               Reusable documents
             </div>
-            <div className="text-ui-label text-ink-secondary mt-1">
-              Send service agreements, notices, prep forms, and WDO acknowledgements through the e-sign workflow.
             </div>
-          </div>
-          <Button className="c360-contract-form-actions"
-            size="sm"
+          <Button
+            className="c360-contract-form-actions w-full sm:w-auto"
             onClick={createDocumentLink}
             disabled={!canCreateDocument || documentTemplatesLoading}
           >
@@ -1640,13 +1613,13 @@ function ElectronicAuthorizationContractV2({
         <div className="c360-contract-grid grid grid-cols-1 lg:grid-cols-[1.1fr_0.9fr] gap-3 p-4">
           <div className="c360-contract-grid grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block">
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Template
               </div>
               <Select
                 value={selectedDocumentTemplateKey}
                 onChange={(e) => setSelectedDocumentTemplateKey(e.target.value)}
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
                 disabled={documentTemplatesLoading}
               >
                 {documentTemplates.length === 0 && (
@@ -1660,28 +1633,28 @@ function ElectronicAuthorizationContractV2({
               </Select>
             </label>
             <label className="block">
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Service name
               </div>
               <Input
                 value={documentValues.serviceName}
                 onChange={(e) => updateDocumentValue("serviceName", e.target.value)}
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               />
             </label>
             <label className="block">
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Agreement start
               </div>
               <Input
                 type="date"
                 value={documentValues.agreementStartDate}
                 onChange={(e) => updateDocumentValue("agreementStartDate", e.target.value)}
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               />
             </label>
             <label className="block">
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Service / inspection date
               </div>
               <Input
@@ -1691,66 +1664,66 @@ function ElectronicAuthorizationContractV2({
                   updateDocumentValue("serviceDate", e.target.value);
                   updateDocumentValue("inspectionDate", e.target.value);
                 }}
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               />
             </label>
             <label className="block sm:col-span-2">
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Property address (optional)
               </div>
               <Input
                 value={documentPropertyAddress}
                 onChange={(e) => setDocumentPropertyAddress(e.target.value)}
                 placeholder="Overrides the customer's primary address on the document"
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               />
             </label>
-            <label className="sm:col-span-2 inline-flex min-h-8 items-center gap-2 text-ui-label font-medium text-zinc-900">
+            <label className="sm:col-span-2 inline-flex min-h-11 items-center gap-2 text-14 font-medium text-ink-primary">
               <input
                 type="checkbox"
                 checked={documentAllowUnresolved}
                 onChange={(e) => setDocumentAllowUnresolved(e.target.checked)}
-                className="h-4 w-4 rounded-xs border-zinc-300 text-zinc-900 u-focus-ring"
+                className="h-4 w-4 u-focus-ring"
               />
               Allow unresolved merge fields
             </label>
           </div>
-          <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3">
-            <div className="ui-label text-ink-secondary mb-2">Document link</div>
-            <div className="text-ui-label text-ink-secondary leading-5">
+          <div className="rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3">
+            <div className="text-14 text-ink-secondary mb-2">Document link</div>
+            <div className="text-14 text-ink-secondary leading-5">
               {selectedDocumentTemplate
                 ? `${selectedDocumentTemplate.name} will be rendered with this customer's name, address, and the values entered here.`
                 : "Select an active template to create a document link."}
             </div>
             {answer.card === "document" && <ContractAnswer {...answer} onCopy={copyAnswerLink} />}
             {documentErr && (
-              <div className="mt-2 text-ui-caption text-alert-fg">{documentErr}</div>
+              <div className="mt-2 text-14 text-alert-fg">{documentErr}</div>
             )}
           </div>
         </div>
       </div>
       </ContractSection>
-      <ContractSection title={"Authorization preview & signature"} description="Full terms, selected clauses, and signing evidence.">
-      <div className="c360-contract-grid grid grid-cols-1 md:grid-cols-[1.2fr_0.8fr] gap-5">
+      <ContractSection title={"Authorization preview & signature"}>
+      <div className="c360-contract-grid grid grid-cols-1 md:grid-cols-[1.2fr_0.8fr] gap-4">
         {" "}
         <Card>
           {" "}
           <CardBody className="p-0">
             {" "}
-            <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4 border-b border-hairline border-zinc-200">
+            <div className="flex flex-wrap items-start justify-between gap-3 p-4 border-b border-hairline border-zinc-200">
               {" "}
               <div className="flex items-start gap-3">
                 {" "}
-                <div className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-sm border-hairline border-zinc-200 bg-zinc-50 text-zinc-900">
+                <div className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border-hairline border-zinc-200 bg-surface-sunken text-ink-primary">
                   {" "}
                   <FileText size={18} strokeWidth={1.75} />{" "}
                 </div>{" "}
                 <div>
                   {" "}
-                  <div className="text-18 font-medium tracking-tight text-zinc-900">
+                  <div className="text-18 font-semibold text-ink-primary">
                     Electronic Payment Authorization
                   </div>{" "}
-                  <div className="text-ui-label text-ink-secondary mt-1">
+                  <div className="text-14 text-ink-secondary mt-1">
                     Waves Pest Control, LLC
                   </div>{" "}
                 </div>{" "}
@@ -1760,37 +1733,37 @@ function ElectronicAuthorizationContractV2({
                   latestContract
                     ? contractStatusTone(latestContract.status)
                     : hasSignedAuthorization
-                      ? "strong"
+                      ? "accent"
                       : "neutral"
                 }
               >
                 {latestContract
-                  ? contractStatusLabel(latestContract.status)
+                  ? statusLabel(latestContract.status)
                   : hasSignedAuthorization
                     ? "Signed"
                     : "Template"}
               </Badge>{" "}
             </div>{" "}
-            <div className="px-5 py-5">
+            <div className="p-4">
               {" "}
               <SectionTitle>Selected Clauses</SectionTitle>{" "}
-              <div className="mb-5 rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-4">
+              <div className="mb-4 rounded-md border-hairline border-zinc-200 bg-surface-sunken p-4">
                 {" "}
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   {" "}
                   <div>
                     {" "}
-                    <div className="text-ui-body font-medium text-zinc-900">
+                    <div className="text-14 font-medium text-ink-primary">
                       AutoPay Authorization - Initials required
                     </div>{" "}
-                    <div className="text-ui-label leading-5 text-ink-secondary mt-2">
+                    <div className="text-14 leading-5 text-ink-secondary mt-2">
                       {displayedText}
                     </div>{" "}
                   </div>{" "}
                   <Badge tone="neutral">Clause</Badge>{" "}
                 </div>{" "}
               </div>{" "}
-              <div className="c360-contract-grid grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5">
+              <div className="c360-contract-grid grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
                 {" "}
                 <ContractMeta label="Customer" value={signerName} />{" "}
                 <ContractMeta
@@ -1804,16 +1777,16 @@ function ElectronicAuthorizationContractV2({
                 <ContractMeta label="Signed" value={signedAt} />{" "}
               </div>{" "}
               <SectionTitle>Contract Preview</SectionTitle>{" "}
-              <div className="rounded-sm border-hairline border-zinc-200 bg-white p-5">
+              <div className="rounded-md border-hairline border-zinc-200 bg-surface-card p-4">
                 {" "}
                 <div className="flex items-start justify-between gap-4 pb-4 border-b border-hairline border-zinc-200">
                   {" "}
                   <div>
                     {" "}
-                    <div className="text-15 font-medium text-zinc-900">
+                    <div className="text-14 font-medium text-ink-primary">
                       Waves Pest Control
                     </div>{" "}
-                    <div className="text-ui-label text-ink-secondary mt-1">
+                    <div className="text-14 text-ink-secondary mt-1">
                       Signature requested on {requestedLabel}
                     </div>{" "}
                   </div>{" "}
@@ -1822,12 +1795,12 @@ function ElectronicAuthorizationContractV2({
                       latestContract
                         ? contractStatusTone(latestContract.status)
                         : hasSignedAuthorization
-                          ? "strong"
+                          ? "accent"
                           : "neutral"
                     }
                   >
                     {latestContract
-                      ? contractStatusLabel(latestContract.status)
+                      ? statusLabel(latestContract.status)
                       : hasSignedAuthorization
                         ? "Signed"
                         : "Draft"}
@@ -1835,17 +1808,17 @@ function ElectronicAuthorizationContractV2({
                 </div>{" "}
                 <div className="py-4 border-b border-hairline border-zinc-200">
                   {" "}
-                  <div className="text-18 font-medium text-zinc-900 mb-3">
+                  <div className="text-18 font-semibold text-ink-primary mb-3">
                     AutoPay Authorization
                   </div>{" "}
-                  <div className="c360-contract-grid grid grid-cols-1 sm:grid-cols-2 gap-3 text-ui-label">
+                  <div className="c360-contract-grid grid grid-cols-1 sm:grid-cols-2 gap-3 text-14">
                     {" "}
                     <div>
                       {" "}
-                      <div className="ui-label text-ink-secondary mb-1">
+                      <div className="text-14 text-ink-secondary mb-1">
                         Business
                       </div>{" "}
-                      <div className="text-zinc-900">Waves Pest Control</div>{" "}
+                      <div className="text-ink-primary">Waves Pest Control</div>{" "}
                       <div className="text-ink-secondary mt-1">
                         contact@wavespestcontrol.com
                       </div>{" "}
@@ -1855,10 +1828,10 @@ function ElectronicAuthorizationContractV2({
                     </div>{" "}
                     <div>
                       {" "}
-                      <div className="ui-label text-ink-secondary mb-1">
+                      <div className="text-14 text-ink-secondary mb-1">
                         Recipient
                       </div>{" "}
-                      <div className="text-zinc-900">{signerName}</div>{" "}
+                      <div className="text-ink-primary">{signerName}</div>{" "}
                       <div className="text-ink-secondary mt-1">
                         {customer.email || "No email on file"}
                       </div>{" "}
@@ -1867,36 +1840,36 @@ function ElectronicAuthorizationContractV2({
                       </div>{" "}
                     </div>{" "}
                   </div>{" "}
-                  <div className="mt-4 text-ui-label leading-5 text-zinc-900">
+                  <div className="mt-4 text-14 leading-5 text-ink-primary">
                     This contract is between Waves Pest Control (the Business)
                     and {signerName} (the Client) dated {contractDate}.
                   </div>{" "}
                 </div>{" "}
                 <div className="py-4 border-b border-hairline border-zinc-200">
                   {" "}
-                  <div className="ui-label text-ink-secondary mb-2">
+                  <div className="text-14 text-ink-secondary mb-2">
                     Terms
                   </div>{" "}
-                  <div className="text-ui-body font-medium text-zinc-900 mb-2">
+                  <div className="text-14 font-medium text-ink-primary mb-2">
                     AutoPay Authorization
                   </div>{" "}
-                  <p className="text-ui-body leading-6 text-zinc-900 m-0 whitespace-pre-line">
+                  <p className="text-14 leading-6 text-ink-primary m-0 whitespace-pre-line">
                     {displayedContractText}
                   </p>{" "}
-                  <div className="mt-4 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2">
+                  <div className="mt-4 rounded-md border-hairline border-zinc-200 bg-surface-sunken px-3 py-2">
                     {" "}
-                    <div className="ui-label text-ink-secondary mb-1">
+                    <div className="text-14 text-ink-secondary mb-1">
                       Recipient Initial
                     </div>{" "}
-                    <div className="h-7 rounded-sm border-hairline border-zinc-300 bg-white" />{" "}
+                    <div className="h-7 rounded-md border-hairline border-zinc-200 bg-surface-card" />{" "}
                   </div>{" "}
                 </div>{" "}
                 <div className="pt-4">
                   {" "}
-                  <div className="ui-label text-ink-secondary mb-2">
+                  <div className="text-14 text-ink-secondary mb-2">
                     Signatures
                   </div>{" "}
-                  <div className="text-ui-label text-ink-secondary leading-5 mb-4">
+                  <div className="text-14 text-ink-secondary leading-5 mb-4">
                     Electronic signatures count as original for all purposes. By
                     typing their names as signatures below, both parties agree
                     to the terms and provisions of this agreement.
@@ -1925,40 +1898,40 @@ function ElectronicAuthorizationContractV2({
                   </div>{" "}
                 </div>{" "}
               </div>{" "}
-              <div className="mt-4 rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3 text-ui-label text-ink-secondary leading-5">
+              <div className="mt-4 rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3 text-14 text-ink-secondary leading-5">
                 This authorization covers saved-payment use only. Service scope,
                 visit frequency, renewal terms, and cancellation policy remain
                 controlled by the customer&apos;s service agreement and account
                 record.
               </div>{" "}
-              <div className="mt-5">
+              <div className="mt-4">
                 {" "}
                 <SectionTitle>Florida Compliance Reference</SectionTitle>{" "}
                 <div className="c360-contract-grid grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {FLORIDA_COMPLIANCE_ITEMS.map((item) => (
                     <div
                       key={item.title}
-                      className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3"
+                      className="rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3"
                     >
                       {" "}
-                      <div className="text-ui-label font-medium text-zinc-900">
+                      <div className="text-14 font-medium text-ink-primary">
                         {item.title}
                       </div>{" "}
-                      <div className="text-ui-label text-ink-secondary leading-5 mt-1">
+                      <div className="text-14 text-ink-secondary leading-5 mt-1">
                         {item.body}
                       </div>{" "}
                       <a
                         href={item.href}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex mt-2 text-ui-caption ui-label text-zinc-900 hover:underline"
+                        className="inline-flex mt-2 text-14 text-ink-primary hover:underline"
                       >
                         {item.citation}
                       </a>{" "}
                     </div>
                   ))}
                 </div>{" "}
-                <div className="mt-2 text-ui-caption text-ink-tertiary leading-5">
+                <div className="mt-2 text-14 text-ink-secondary leading-5">
                   Internal compliance reference only. Final customer-facing
                   contract language should be reviewed by counsel before use.
                 </div>{" "}
@@ -1973,114 +1946,114 @@ function ElectronicAuthorizationContractV2({
             <div className="flex items-center gap-2 mb-3">
               {" "}
               <PenLine size={16} strokeWidth={1.75} />{" "}
-              <div className="text-14 font-medium text-zinc-900">
+              <div className="text-16 font-semibold text-ink-primary">
                 Signature record
               </div>{" "}
             </div>
             {latestContract?.signedAt ? (
-              <div className="space-y-2 text-ui-label">
+              <div className="space-y-2 text-14">
                 {" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">Signer</span>{" "}
-                  <span className="text-zinc-900 text-right">
+                  <span className="text-ink-primary text-right">
                     {latestContract.signedName || signerName}
                   </span>{" "}
                 </div>{" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">Source</span>{" "}
-                  <span className="text-zinc-900 text-right">
+                  <span className="text-ink-primary text-right">
                     Contract signing
                   </span>{" "}
                 </div>{" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">Accepted</span>{" "}
-                  <span className="u-nums text-zinc-900 text-right">
+                  <span className="u-nums text-ink-primary text-right">
                     {signedAt}
                   </span>{" "}
                 </div>{" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">Initials</span>{" "}
-                  <span className="u-nums text-zinc-900 text-right">
+                  <span className="u-nums text-ink-primary text-right">
                     {latestContract.recipientInitials || "—"}
                   </span>{" "}
                 </div>{" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">IP</span>{" "}
-                  <span className="u-nums text-zinc-900 text-right">
+                  <span className="u-nums text-ink-primary text-right">
                     {latestContract.signerIp || "—"}
                   </span>{" "}
                 </div>{" "}
                 <div>
                   {" "}
                   <div className="text-ink-secondary mb-1">User agent</div>{" "}
-                  <div className="text-zinc-900 break-words leading-5">
+                  <div className="text-ink-primary break-words leading-5">
                     {latestContract.signerUserAgent || "—"}
                   </div>{" "}
                 </div>{" "}
               </div>
             ) : latest ? (
-              <div className="space-y-2 text-ui-label">
+              <div className="space-y-2 text-14">
                 {" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">Signer</span>{" "}
-                  <span className="text-zinc-900 text-right">
+                  <span className="text-ink-primary text-right">
                     {signerName}
                   </span>{" "}
                 </div>{" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">Source</span>{" "}
-                  <span className="text-zinc-900 text-right">
+                  <span className="text-ink-primary text-right">
                     {sourceLabel(latest.source)}
                   </span>{" "}
                 </div>{" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">Accepted</span>{" "}
-                  <span className="u-nums text-zinc-900 text-right">
+                  <span className="u-nums text-ink-primary text-right">
                     {signedAt}
                   </span>{" "}
                 </div>{" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">IP</span>{" "}
-                  <span className="u-nums text-zinc-900 text-right">
+                  <span className="u-nums text-ink-primary text-right">
                     {latest.ip || "—"}
                   </span>{" "}
                 </div>{" "}
                 <div>
                   {" "}
                   <div className="text-ink-secondary mb-1">User agent</div>{" "}
-                  <div className="text-zinc-900 break-words leading-5">
+                  <div className="text-ink-primary break-words leading-5">
                     {latest.userAgent || "—"}
                   </div>{" "}
                 </div>{" "}
               </div>
             ) : (
-              <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3 text-ui-label text-ink-secondary leading-5">
+              <div className="rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3 text-14 text-ink-secondary leading-5">
                 No signed saved-payment authorization is recorded for this
                 customer yet.
               </div>
             )}
-            <div className="mt-4 flex items-start gap-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3">
+            <div className="mt-4 flex items-start gap-2 rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3">
               {" "}
               <CreditCard
                 size={15}
                 strokeWidth={1.75}
-                className="mt-0.5 flex-shrink-0"
+                className="mt-1 flex-shrink-0"
               />{" "}
               <div>
                 {" "}
-                <div className="text-ui-label font-medium text-zinc-900">
+                <div className="text-14 font-medium text-ink-primary">
                   {paymentMethodLabel(methodForSummary)}
                 </div>{" "}
-                <div className="text-ui-caption text-ink-secondary mt-0.5">
+                <div className="text-14 text-ink-secondary mt-1">
                   {latest?.isDefault || defaultCard?.is_default
                     ? "Default payment method"
                     : "Saved payment method"}
@@ -2094,7 +2067,7 @@ function ElectronicAuthorizationContractV2({
         </Card>{" "}
       </div>{" "}
       </ContractSection>
-      <ContractSection title={`Authorization history (${consents.length})`} description="Previously recorded payment-method consents.">
+      <ContractSection title={`Authorization history (${consents.length})`}>
       <div>
 
         {consents.length > 0 ? (
@@ -2130,12 +2103,13 @@ function ElectronicAuthorizationContractV2({
             </Table>{" "}
           </div>
         ) : (
-          <div className="text-ui-body text-ink-secondary">
+          <div className="text-14 text-ink-secondary">
             No saved-payment authorizations recorded.
           </div>
         )}
       </div>
       </ContractSection>
+      {confirmDialog}
     </div>
   );
 }
@@ -3244,11 +3218,11 @@ function BillingLanePanelV2({ customerId, billingMode, billingLane, canEdit, onS
     setSaving(false);
   };
   return (
-    <Card className="mb-5">
+    <Card className="mb-4">
       {" "}
       <CardBody className="p-4">
         {" "}
-        <label htmlFor={`billing-mode-${customerId}`} className="block ui-label text-ink-secondary mb-1">
+        <label htmlFor={`billing-mode-${customerId}`} className="block text-14 text-ink-secondary mb-1">
           How this customer pays
         </label>{" "}
         <div className="flex items-center gap-2 flex-wrap">
@@ -3266,28 +3240,28 @@ function BillingLanePanelV2({ customerId, billingMode, billingLane, canEdit, onS
               </option>
             ))}
           </Select>{" "}
-          {saving && <span className="text-ui-label text-ink-secondary">Saving…</span>}{" "}
+          {saving && <span className="text-14 text-ink-secondary">Saving…</span>}{" "}
         </div>
         {!mode && (
-          <div className="text-ui-label text-ink-secondary mt-1.5">
+          <div className="text-14 text-ink-secondary mt-2">
             Unset — currently behaves as{" "}
-            <span className="text-zinc-900">{inferred}</span> (inferred from
+            <span className="text-ink-primary">{inferred}</span> (inferred from
             tier + monthly rate).
           </div>
         )}
         {mode === "monthly_membership" && (
-          <div className="text-ui-label text-ink-secondary mt-1.5">
+          <div className="text-14 text-ink-secondary mt-2">
             Dues on the 1st cover recurring plan visits — completions never
             invoice them.
           </div>
         )}
         {msg && (
-          <div className="mt-2.5 px-2 py-1.5 bg-zinc-100 text-zinc-900 rounded-xs text-ui-label">
+          <div className="mt-3 px-2 py-2 bg-surface-sunken text-ink-primary rounded-md text-14">
             {msg}
           </div>
         )}
         {err && (
-          <div className="mt-2.5 px-2 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+          <div className="mt-3 px-2 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
             {err}
           </div>
         )}
@@ -3310,6 +3284,7 @@ function AdminAutopayPanelV2({
   const [charging, setCharging] = useState(false);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
+  const [confirm, confirmDialog] = useConfirmDialog();
   // The dues month Charge now collects: this ET month (the default) or one of
   // the 2 before it, e.g. a month whose bank payment was canceled (owner
   // 2026-10-30). Keep the window in step with PAST_DUES_MONTHS in
@@ -3364,31 +3339,29 @@ function AdminAutopayPanelV2({
 
   const chargeNow = async () => {
     const amt = parseFloat(monthlyRate || 0);
-    if (!amt || amt <= 0) {
+    if (!(amt > 0)) {
       setErr("Customer has no monthly_rate set");
       return;
     }
     // Charge now goes PAST a collections dispute hold (operatorOverride), so
     // the confirm says so, and an unknown hold state needs its own explicit
     // yes rather than reading as "no hold".
-    const holdStatus = collectionHold?.status;
-    const forMonth = ` for ${monthLabel(duesMonth)} dues`;
-    if (collectionHold && holdStatus !== "ready" && holdStatus !== "idle") {
-      if (
-        !window.confirm(
-          `${HOLD_UNKNOWN_MESSAGE}.\n\nThis customer may have a billing hold from a disputed bill, and Charge now goes past it. Charge ${customerName} $${amt.toFixed(2)}${forMonth} anyway?`,
-        )
-      )
-        return;
+    const holdUnknown = collectionHold && !["ready", "idle"].includes(collectionHold.status);
+    const sum = `$${amt.toFixed(2)}`;
+    const ask = `Charge ${customerName} ${sum} for ${monthLabel(duesMonth)} dues`;
+    let question = [`${ask} now?`, { title: "Charge now?", confirmLabel: `Charge ${sum}` }];
+    if (holdUnknown) {
+      question = [
+        `${HOLD_UNKNOWN_MESSAGE}.\n\nThis customer may have a billing hold from a disputed bill, and Charge now goes past it. ${ask} anyway?`,
+        { title: "Charge with unknown billing hold?", confirmLabel: `Charge ${sum} anyway` },
+      ];
     } else if (collectionHold?.dispute) {
-      if (
-        !window.confirm(
-          `This customer has a billing hold (they disputed a bill on a collections call). Charge now goes past the hold.\n\nCharge ${customerName} $${amt.toFixed(2)}${forMonth} anyway?`,
-        )
-      )
-        return;
-    } else if (!window.confirm(`Charge ${customerName} $${amt.toFixed(2)}${forMonth} now?`))
-      return;
+      question = [
+        `This customer has a billing hold (they disputed a bill on a collections call). Charge now goes past the hold.\n\n${ask} anyway?`,
+        { title: "Charge past billing hold?", confirmLabel: `Charge ${sum} anyway` },
+      ];
+    }
+    if (!(await confirm(...question))) return;
     setCharging(true);
     setErr("");
     setMsg("");
@@ -3433,7 +3406,7 @@ function AdminAutopayPanelV2({
   const isAlertState = stateLabel === "paused" || stateLabel === "failed";
 
   return (
-    <Card className="mb-5">
+      <Card className="mb-4">
       {" "}
       <CardBody className="p-4">
         {" "}
@@ -3441,47 +3414,43 @@ function AdminAutopayPanelV2({
           {" "}
           <div>
             {" "}
-            <div className="ui-label text-ink-secondary mb-1">Auto-pay</div>{" "}
+              <div className="text-14 text-ink-secondary mb-1">Auto-pay</div>{" "}
             <div className="flex items-center gap-2">
               {" "}
               <span
                 className={cn(
-                  "w-2 h-2 rounded-full inline-block",
+                  "w-2 h-2 rounded-full inline-block bg-current",
                   isAlertState
-                    ? "bg-alert-fg"
+                    ? "text-alert-fg"
                     : stateLabel === "active"
-                      ? "bg-zinc-900"
-                      : "bg-zinc-400",
+                        ? "text-[color:var(--waves-ocean)]"
+                        : "text-ink-secondary",
                 )}
               />{" "}
-              <span className="text-14 font-medium text-zinc-900 capitalize">
+                <span className="text-14 font-medium text-ink-primary capitalize">
                 {stateLabel}
               </span>{" "}
             </div>
             {loadError && (
-              <div role="alert" className="text-ui-label text-alert-fg mt-1.5 flex items-center gap-2 flex-wrap">
+                <div role="alert" className="text-14 text-alert-fg mt-2 flex items-center gap-2 flex-wrap">
                 <span>
                   {state
                     ? "Couldn't refresh the auto-pay status. It may be out of date."
                     : "Couldn't read the auto-pay status."}
                 </span>
-                <button data-ui-text-action
-                  type="button"
-                  className="underline"
-                  onClick={load}
-                >
+                  <Button type="button" onClick={load}>
                   Retry
-                </button>
+                  </Button>
               </div>
             )}
             {state && (
-              <div className="text-ui-label text-ink-secondary mt-1.5 leading-relaxed">
+                <div className="text-14 text-ink-secondary mt-2 leading-relaxed">
                 Next charge:{" "}
-                <span className="u-nums text-zinc-900">
+                  <span className="u-nums text-ink-primary">
                   {state.next_charge_date || "—"}
                 </span>
                 {" · "}Day:{" "}
-                <span className="u-nums text-zinc-900">
+                  <span className="u-nums text-ink-primary">
                   {state.billing_day || 1}
                 </span>
                 {state.paused_until && (
@@ -3493,13 +3462,14 @@ function AdminAutopayPanelV2({
             )}
           </div>
           {canCharge && (
-            <div className="flex items-center gap-2 flex-wrap">
-              <div className="w-40">
+              <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
+                <div className="w-full sm:w-40">
                 <Select
                   aria-label="Dues month"
                   value={duesMonth}
                   disabled={charging}
                   onChange={(e) => setDuesMonth(e.target.value)}
+                    className="w-full"
                 >
                   {duesMonths.map((m) => (
                     <option key={m.value} value={m.value}>
@@ -3508,7 +3478,7 @@ function AdminAutopayPanelV2({
                   ))}
                 </Select>
               </div>
-              <Button onClick={chargeNow} disabled={charging} size="md">
+                <Button onClick={chargeNow} disabled={charging} className="w-full sm:w-auto">
                 {charging
                   ? "Charging…"
                   : `Charge now${monthlyRate ? ` ($${parseFloat(monthlyRate).toFixed(2)})` : ""}`}
@@ -3517,30 +3487,30 @@ function AdminAutopayPanelV2({
           )}
         </div>
         {canCharge && (
-          <CollectionHoldStatus hold={collectionHold} variant="charge" className="mt-2.5" />
+            <CollectionHoldStatus hold={collectionHold} variant="charge" className="mt-3" />
         )}
         {msg && (
-          <div ref={outcomeRef} role="status" className="mt-2.5 px-2 py-1.5 bg-zinc-100 text-zinc-900 rounded-xs text-14">
+            <div ref={outcomeRef} role="status" className="mt-3 px-2 py-2 bg-surface-sunken text-ink-primary rounded-md text-14">
             {msg}
           </div>
         )}
         {err && (
-          <div ref={outcomeRef} role="alert" className="mt-2.5 px-2 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-14">
+            <div ref={outcomeRef} role="alert" className="mt-3 px-2 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
             {err}
           </div>
         )}
         {state?.recent_events?.length > 0 && (
-          <div className="mt-3 border-t border-hairline border-zinc-200 pt-2.5">
+            <div className="mt-3 border-t border-hairline border-zinc-200 pt-3">
             {" "}
-            <div className="ui-label text-ink-secondary mb-1.5">
+              <div className="text-14 text-ink-secondary mb-2">
               Recent events
             </div>
             {state.recent_events.slice(0, 5).map((ev) => (
               <div
                 key={ev.id}
-                className="text-ui-caption text-ink-secondary py-0.5 flex justify-between gap-2"
+                  className="text-14 text-ink-secondary py-1 flex justify-between gap-2"
               >
-                <span className="u-nums text-zinc-900">{ev.event_type}</span>{" "}
+                  <span className="u-nums text-ink-primary">{ev.event_type}</span>{" "}
                 <span>
                   {ev.amount_cents != null
                     ? `$${(ev.amount_cents / 100).toFixed(2)}`
@@ -3552,6 +3522,7 @@ function AdminAutopayPanelV2({
           </div>
         )}
       </CardBody>{" "}
+      {confirmDialog}
     </Card>
   );
 }
@@ -3658,65 +3629,51 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
     }
   };
 
-  const inputClass =
-    "block w-full bg-white text-ui-body text-ink-primary border-hairline border-zinc-300 rounded-sm h-9 px-2.5 focus:outline-none focus:border-zinc-900";
-
   return (
-    <Card className="mb-5">
+    <Card className="mb-4">
       <CardBody className="p-4">
         <div className="flex justify-between items-start gap-3 flex-wrap mb-3">
           <div>
-            <div className="ui-label text-ink-secondary mb-1">Account credit</div>
-            <div className="text-22 text-zinc-900 u-nums leading-none">
+            <div className="text-14 text-ink-secondary mb-1">Account credit</div>
+            <div className="text-22 text-ink-primary u-nums leading-none">
               {loaded ? fmtCurrency(balance) : loadError ? "—" : "…"}
             </div>
-            <div className="text-ui-label text-ink-tertiary mt-1">
+            <div className="text-14 text-ink-secondary mt-1">
               {loadError && !loaded
                 ? "Balance unavailable"
                 : "Available to apply to invoices"}
             </div>
           </div>
-          {canEdit && (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!loaded}
-              onClick={() => setOpen((v) => !v)}
-            >
-              {open ? "Cancel" : "Issue credit"}
-            </Button>
+          {canEdit && !open && (
+            <Button className="w-full sm:w-auto" disabled={!loaded} onClick={() => setOpen(true)}>Issue credit</Button>
           )}
         </div>
 
         {loadError && !loaded && (
-          <div className="text-ui-label text-alert-fg mb-3 flex items-center gap-2">
+          <div className="text-14 text-alert-fg mb-3 flex items-center gap-2 flex-wrap">
             <span>Couldn't load the credit balance.</span>
-            <button data-ui-text-action
-              type="button"
-              className="underline"
-              onClick={load}
-            >
+            <Button type="button" onClick={load}>
               Retry
-            </button>
+            </Button>
           </div>
         )}
 
         {open && (
-          <div className="border-hairline border-zinc-200 rounded-sm p-3 mb-3 bg-zinc-50">
+          <div className="border-hairline border-zinc-200 rounded-md p-3 mb-3 bg-surface-sunken">
             <div className="grid grid-cols-2 gap-2 mb-2">
               <label className="block">
-                <span className="ui-label text-ink-tertiary block mb-1">Direction</span>
+                <span className="text-14 text-ink-secondary block mb-1">Direction</span>
                 <Select
                   value={direction}
                   onChange={(e) => setDirection(e.target.value)}
-                  className={inputClass}
+                  className="w-full"
                 >
                   <option value="add">Add credit</option>
                   <option value="deduct">Deduct credit</option>
                 </Select>
               </label>
               <label className="block">
-                <span className="ui-label text-ink-tertiary block mb-1">Amount</span>
+                <span className="text-14 text-ink-secondary block mb-1">Amount</span>
                 <Input
                   type="number"
                   min="0"
@@ -3724,18 +3681,18 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
                   placeholder="0.00"
-                  className={cn(inputClass, "u-nums")}
+                  className="w-full u-nums"
                 />
               </label>
             </div>
             {direction === "add" ? (
-              <div className="grid grid-cols-2 gap-2 mb-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2">
                 <label className="block">
-                  <span className="ui-label text-ink-tertiary block mb-1">Funding</span>
+                  <span className="text-14 text-ink-secondary block mb-1">Funding</span>
                   <Select
                     value={fundKind}
                     onChange={(e) => setFundKind(e.target.value)}
-                    className={inputClass}
+                    className="w-full"
                   >
                     <option value="prepayment">Prepayment (money received)</option>
                     <option value="goodwill">Goodwill / courtesy (no money)</option>
@@ -3743,11 +3700,11 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
                 </label>
                 {fundKind === "prepayment" && (
                   <label className="block">
-                    <span className="ui-label text-ink-tertiary block mb-1">Method</span>
+                    <span className="text-14 text-ink-secondary block mb-1">Method</span>
                     <Select
                       value={method}
                       onChange={(e) => setMethod(e.target.value)}
-                      className={inputClass}
+                      className="w-full"
                     >
                       <option value="cash">Cash</option>
                       <option value="check">Check</option>
@@ -3760,32 +3717,35 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
                 )}
               </div>
             ) : (
-              <div className="text-ui-label text-ink-tertiary mb-2">
+              <div className="text-14 text-ink-secondary mb-2">
                 Recorded as an adjustment / correction (no payment booked).
               </div>
             )}
-            <div className="text-ui-caption text-ink-tertiary mb-2 leading-snug">
+            <div className="text-14 text-ink-secondary mb-2 leading-snug">
               {direction === "add" && fundKind === "prepayment"
                 ? "Books a payment now (counts as collected revenue at receipt)."
                 : "No payment booked — does not count as revenue."}
             </div>
             <label className="block mb-2">
-              <span className="ui-label text-ink-tertiary block mb-1">Note (optional)</span>
+              <span className="text-14 text-ink-secondary block mb-1">Note (optional)</span>
               <Input
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="e.g. Q3 quarterly prepay collected by check"
-                className={inputClass}
+                className="w-full"
               />
             </label>
-            {err && <div className="text-ui-label text-alert-fg mb-2">{err}</div>}
-            <Button size="sm" variant="primary" disabled={saving || !loaded} onClick={submit}>
-              {saving
-                ? "Saving…"
-                : direction === "deduct"
-                  ? "Deduct credit"
-                  : `Add credit to ${customerName || "account"}`}
-            </Button>
+            {err && <div className="text-14 text-alert-fg mb-2">{err}</div>}
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="ghost" disabled={saving} onClick={() => setOpen(false)}>Cancel</Button>
+              <Button disabled={saving || !loaded} onClick={submit}>
+                {saving
+                  ? "Saving…"
+                  : direction === "deduct"
+                    ? "Deduct credit"
+                    : `Add credit to ${customerName || "account"}`}
+              </Button>
+            </div>
           </div>
         )}
 
@@ -3796,26 +3756,26 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
               return (
                 <div
                   key={row.id}
-                  className="py-1.5 text-ui-label border-b border-hairline border-zinc-200/60 flex justify-between items-center gap-3"
+                  className="py-2 text-14 border-b border-hairline border-zinc-200 text-ink-secondary"
                 >
-                  <span className={cn("u-nums", delta < 0 ? "text-ink-secondary" : "text-zinc-900")}>
-                    {delta >= 0 ? "+" : "−"}
-                    {fmtCurrency(Math.abs(delta))}
-                  </span>
-                  <span className="text-ink-secondary flex-1 truncate">
+                  <div className="flex justify-between gap-3">
+                    <span className={cn("u-nums font-medium", delta >= 0 && "text-ink-primary")}>
+                      {delta >= 0 ? "+" : "−"}
+                      {fmtCurrency(Math.abs(delta))}
+                    </span>
+                    <span>{fmtDate(row.created_at)}</span>
+                  </div>
+                  <div className="[overflow-wrap:anywhere]">
                     {CREDIT_SOURCE_LABELS[row.source] || row.source}
                     {row.note ? ` · ${row.note}` : ""}
-                  </span>
-                  <span className="text-ink-tertiary u-nums">
-                    {fmtCurrency(Number(row.balance_after || 0))}
-                  </span>
-                  <span className="text-ink-tertiary">{fmtDate(row.created_at)}</span>
+                  </div>
+                  <div className="u-nums">Balance after: {fmtCurrency(Number(row.balance_after || 0))}</div>
                 </div>
               );
             })}
           </div>
         ) : loaded ? (
-          <div className="text-ui-label text-ink-tertiary">No credit history yet</div>
+          <div className="text-14 text-ink-secondary">No credit history yet</div>
         ) : null}
       </CardBody>
     </Card>
@@ -3824,42 +3784,39 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
 
 function AnnualPrepayPanelV2({ activeTerm, onOpen, onSendInvoice }) {
   return (
-    <Card className="mb-5">
+    <Card className="mb-4">
       <CardBody className="p-4">
         <div className="flex justify-between items-start gap-3 flex-wrap">
           <div>
-            <div className="ui-label text-ink-secondary mb-1">Annual prepay</div>
+            <div className="text-14 text-ink-secondary mb-1">Annual prepay</div>
             {activeTerm ? (
               <>
-                <div className="text-14 font-medium text-zinc-900">
+                <div className="text-14 font-medium text-ink-primary">
                   {activeTerm.planLabel || "Annual Prepay"}
                 </div>
-                <div className="text-ui-label text-ink-secondary mt-1">
+                <div className="text-14 text-ink-secondary mt-1">
                   {fmtDate(activeTerm.termStart)} to {fmtDate(activeTerm.termEnd)} · {String(activeTerm.status || "").replace(/_/g, " ")}
                 </div>
                 {activeTerm.coverageServiceType && (
-                  <div className="text-ui-caption text-ink-secondary mt-1">
+                  <div className="text-14 text-ink-secondary mt-1">
                     Covers {activeTerm.coverageVisitCount || 4} {activeTerm.coverageServiceType} visit{Number(activeTerm.coverageVisitCount || 4) === 1 ? "" : "s"}
                   </div>
                 )}
               </>
             ) : (
-              <div className="text-ui-label text-ink-secondary">
+              <div className="text-14 text-ink-secondary">
                 No annual prepay term on this account.
               </div>
             )}
           </div>
-          <div className="flex flex-wrap gap-2 justify-end">
-            <Button onClick={onSendInvoice} size="md">
+          <div className="grid grid-cols-2 gap-2 w-full sm:w-auto">
+            <Button onClick={onSendInvoice} className="w-full">
               Send prepay invoice
             </Button>
-            <Button onClick={onOpen} size="md" variant="secondary">
+            <Button onClick={onOpen} className="w-full">
               Record collected payment
             </Button>
           </div>
-        </div>
-        <div className="text-ui-caption text-ink-secondary mt-2">
-          Send an invoice to request payment, or record a payment already collected.
         </div>
       </CardBody>
     </Card>
@@ -3945,18 +3902,18 @@ function AnnualPrepayServiceFields({ serviceOptions, serviceType, onChange, cust
 
   return <>
     <label className="block sm:col-span-2">
-      <div className="ui-label text-ink-secondary mb-1">Service plan</div>
+      <div className="text-14 text-ink-secondary mb-1">Service plan</div>
       <Select
         value={selected?.value || "__custom__"}
         onChange={(e) => onChange(e.target.value === "__custom__" ? "" : e.target.value)}
-        className="w-full h-9 px-2.5 text-14 text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+        className="w-full"
       >
         {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         <option value="__custom__">Custom label</option>
       </Select>
     </label>
     <label className="block sm:col-span-2">
-      <div className="ui-label text-ink-secondary mb-1">Service covered</div>
+      <div className="text-14 text-ink-secondary mb-1">Service covered</div>
       <Input
         value={serviceType}
         onChange={(e) => onChange(e.target.value)}
@@ -3964,8 +3921,7 @@ function AnnualPrepayServiceFields({ serviceOptions, serviceType, onChange, cust
         aria-label="Service covered"
         aria-describedby={catalogError ? `${listId}-error` : undefined}
         autoComplete="off"
-        placeholder="Search services or enter a custom label"
-        className="w-full h-9 px-2.5 text-14 text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+        className="w-full"
       />
       <datalist id={listId}>
         {options.map((option) => <option key={option.value} value={option.value} />)}
@@ -3976,7 +3932,7 @@ function AnnualPrepayServiceFields({ serviceOptions, serviceType, onChange, cust
 }
 
 export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], annualPrepayTerms = [], estimateSuggestion = null, onClose, onSaved }) {
-  const density = useUiDensity();
+  const [confirm, confirmDialog] = useConfirmDialog();
   const initialStart = defaultAnnualPrepayStart(activeTerm);
   const serviceOptions = deriveAnnualPrepayServiceOptions(customer, activeTerm, prepaidPlans, annualPrepayTerms);
   // For a brand-new customer (no options, no term, no prepaid plans) the
@@ -4152,12 +4108,19 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
         reference: reference.trim() || undefined,
         note: note.trim() || undefined,
       };
+      const confirmNoticedAmount = (msg) => confirm(msg, {
+        title: "Confirm renewal amount",
+        confirmLabel: "Record this amount",
+      });
       let result;
       try {
-        result = await sendWithNoticedAmountConfirm((ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay`, {
+        result = await sendWithNoticedAmountConfirm(
+          (ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay`, {
           method: "POST",
           body: JSON.stringify({ ...recordedPayload, ...ack }),
-        }));
+          }),
+          confirmNoticedAmount,
+        );
       } catch (err) {
         // The route refuses (409, setupFeeRequired) when the coverage
         // series owes the bait-station setup — confirm the collected total
@@ -4184,11 +4147,18 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
           const taxNote = isCommercialCustomer
             ? ` County sales tax is added on top — approximately $${(Math.round(submittedTotal * 1.07 * 100) / 100).toFixed(2)} will be recorded as paid (the invoice finalizes the exact county rate).`
             : "";
-          const ok = window.confirm(coverageOnlyPrefill
+          const ok = await confirm(
+            coverageOnlyPrefill
             ? `${refusal.error}\n\nRecord $${Number(amount).toFixed(2)} coverage + $${setupFee.toFixed(2)} Bait Station Setup — pre-tax total $${submittedTotal.toFixed(2)}?${taxNote}`
-            : `${refusal.error}\n\nRecord the $${setupFee.toFixed(2)} Bait Station Setup as its own line on this prepay? Confirm the $${Number(amount).toFixed(2)} you entered is the pre-tax collected total INCLUDING the setup.${taxNote}`);
+              : `${refusal.error}\n\nRecord the $${setupFee.toFixed(2)} Bait Station Setup as its own line on this prepay? Confirm the $${Number(amount).toFixed(2)} you entered is the pre-tax collected total INCLUDING the setup.${taxNote}`,
+            {
+              title: "Include bait station setup",
+              confirmLabel: "Record with setup",
+            },
+          );
           if (!ok) throw new Error("Annual prepay not recorded — the bait-station setup must ride the invoice.");
-          result = await sendWithNoticedAmountConfirm((ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay`, {
+          result = await sendWithNoticedAmountConfirm(
+            (ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay`, {
             method: "POST",
             body: JSON.stringify({
               ...recordedPayload,
@@ -4197,7 +4167,9 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
               ...(refusal.scheduledServiceId ? { scheduledServiceId: String(refusal.scheduledServiceId) } : {}),
               ...ack,
             }),
-          }));
+            }),
+            confirmNoticedAmount,
+          );
         } else {
           throw err;
         }
@@ -4231,42 +4203,16 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
     ? Math.round(Number(amount) * 1.07 * 100) / 100
     : Number(amount);
 
-  // Owns Escape and the focus trap while open (the profile's window-level
-  // Escape defers to any open sub-modal); backdrop clicks stop here so they
-  // never bubble through the React tree to the profile overlay's onClose.
-  const dialogRef = useModalFocus(true, () => !saving && onClose?.());
-  return createPortal(
-    <div data-ui-density={density}
-      className="admin-shell-v2 fixed inset-0 bg-black/70 z-[1120] flex items-start sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
-      onClick={(e) => {
-        e.stopPropagation();
-        if (!saving) onClose?.();
-      }}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Record collected annual prepay"
-        className="bg-white w-full min-h-full sm:min-h-0 max-w-none sm:max-w-[540px] rounded-none sm:rounded-sm border-hairline border-zinc-300 my-0 sm:my-4 box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-hairline border-zinc-200">
-          <div>
-            <div className="text-15 font-medium text-zinc-900">Record collected annual prepay</div>
-            <div className="text-ui-caption text-ink-secondary mt-0.5">{customerName}</div>
-          </div>
-          <button data-ui-text-action
-            onClick={() => !saving && onClose?.()}
-            aria-label="Close"
-            className="text-ink-secondary text-22 leading-none px-1 hover:text-zinc-900 u-focus-ring"
-          >
-            ×
-          </button>
-        </div>
-        <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+  return (
+    <>
+      <Dialog open onClose={() => !saving && onClose?.()} size="md">
+        <DialogHeader>
+          <DialogTitle>Record collected annual prepay</DialogTitle>
+          <div className="text-14 text-ink-secondary mt-1">{customerName}</div>
+        </DialogHeader>
+        <DialogBody className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {activeTermEnd && (
-            <div className="sm:col-span-2 text-ui-label text-ink-secondary bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5">
+            <div className="sm:col-span-2 text-14 text-ink-secondary bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3">
               Current term ends {fmtDate(activeTermEnd)}
             </div>
           )}
@@ -4277,11 +4223,11 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
             customerId={customer?.id}
           />
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Cadence</div>
+            <div className="text-14 text-ink-secondary mb-1">Cadence</div>
             <Select
               value={coverageCadence}
               onChange={(e) => handleCadenceChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             >
               {annualPrepayCadenceOptionsFor(coverageCadence, labelIsLawnPlan(serviceType) ? defaultCoverageCadence : null).map((option) => (
                 <option key={option.value} value={option.value}>
@@ -4291,7 +4237,7 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
             </Select>
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Applications covered</div>
+            <div className="text-14 text-ink-secondary mb-1">Applications covered</div>
             <Input
               type="number"
               min="1"
@@ -4299,11 +4245,11 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
               step="1"
               value={visitCount}
               onChange={(e) => handleVisitCountChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">
+            <div className="text-14 text-ink-secondary mb-1">
               {isCommercialCustomer ? "Pre-tax service amount collected" : "Amount collected"}
             </div>
             <Input
@@ -4312,15 +4258,15 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
               step="0.01"
               value={amount}
               onChange={(e) => handleAmountChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
             {perVisit > 0 && (
-              <div className="text-ui-caption text-ink-secondary mt-1">
+              <div className="text-14 text-ink-secondary mt-1">
                 {fmtCurrency(perVisit)} per application
               </div>
             )}
             {estimateSuggestionMatchesService(estimateSuggestion, serviceType, coverageCadence, visitCount) && (
-              <div className="text-ui-caption text-ink-secondary mt-1">
+              <div className="text-14 text-ink-secondary mt-1">
                 From estimate #{estimateSuggestion.shortRef} — quoted prepay
                 year {fmtCurrency(Number(estimateSuggestion.amount))}
                 {Number(estimateSuggestion.discount) > 0
@@ -4329,24 +4275,24 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
               </div>
             )}
             {estimateSuggestion?.blocked && (
-              <div className="text-ui-caption text-ink-secondary mt-1">
+              <div className="text-14 text-ink-secondary mt-1">
                 Estimate #{estimateSuggestion.shortRef}: {estimateSuggestion.blockReason} —
                 enter the amount collected.
               </div>
             )}
             {isCommercialCustomer && Number(amount) > 0 && (
-              <div className="text-ui-caption text-ink-secondary mt-1">
+              <div className="text-14 text-ink-secondary mt-1">
                 Commercial: ~7% county sales tax is added at invoicing — total
                 recorded as paid ≈ {fmtCurrency(estTaxInclusiveTotal)}.
               </div>
             )}
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Payment already collected by</div>
+            <div className="text-14 text-ink-secondary mb-1">Payment already collected by</div>
             <Select
               value={method}
               onChange={(e) => setMethod(e.target.value)}
-              className="w-full h-9 px-2 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             >
               {methodOptions.map(([value, label]) => (
                 <option key={value} value={value}>{label}</option>
@@ -4354,58 +4300,58 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
             </Select>
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Term starts</div>
+            <div className="text-14 text-ink-secondary mb-1">Term starts</div>
             <Input
               type="date"
               value={termStart}
               onChange={(e) => handleStartChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Term ends</div>
+            <div className="text-14 text-ink-secondary mb-1">Term ends</div>
             <Input
               type="date"
               value={termEnd}
               onChange={(e) => setTermEnd(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block sm:col-span-2">
-            <div className="ui-label text-ink-secondary mb-1">Reference</div>
+            <div className="text-14 text-ink-secondary mb-1">Reference</div>
             <Input
               value={reference}
               onChange={(e) => setReference(e.target.value)}
               placeholder="Receipt, check, Zelle, or Stripe reference"
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block sm:col-span-2">
-            <div className="ui-label text-ink-secondary mb-1">Note</div>
+            <div className="text-14 text-ink-secondary mb-1">Note</div>
             <Textarea
               rows={3}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              className="w-full px-2.5 py-2 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
-        </div>
         {error && (
-          <div className="mx-4 mb-3 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+            <div role="alert" className="sm:col-span-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
             {error}
           </div>
         )}
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-hairline border-zinc-200">
-          <Button variant="secondary" onClick={onClose} disabled={saving}>
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button onClick={handleSubmit} disabled={submitDisabled}>
             {saving ? "Recording..." : "Create paid annual term"}
           </Button>
-        </div>
-      </div>
-    </div>,
-    document.body,
+        </DialogFooter>
+      </Dialog>
+      {confirmDialog}
+    </>
   );
 }
 
@@ -4417,12 +4363,12 @@ function AnnualPrepayDepositBanner({ depositCreditError, depositCredit, applyCre
   return (
     <>
       {depositCreditError && (
-        <div className="sm:col-span-2 text-14 text-alert-fg bg-red-50 border-hairline border-red-200 rounded-sm p-2.5">
+        <div className="sm:col-span-2 text-14 text-alert-fg bg-alert-bg rounded-md p-3">
           {depositCreditError}
         </div>
       )}
       {depositCredit && depositCredit.payerBilled && (
-        <div className="sm:col-span-2 text-ui-label text-zinc-900 bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5">
+        <div className="sm:col-span-2 text-14 text-ink-primary bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3">
           ${Number(depositCredit.amount).toFixed(2)} deposit credit on file
           {depositCredit.estimateSlug ? ` (estimate ${depositCredit.estimateSlug})` : ""} — NOT
           applied here: this customer's invoices bill to a third party, and the homeowner's
@@ -4430,13 +4376,13 @@ function AnnualPrepayDepositBanner({ depositCreditError, depositCredit, applyCre
         </div>
       )}
       {depositCredit && !depositCredit.payerBilled && (
-        <div className="sm:col-span-2 text-ui-label text-zinc-900 bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5">
+        <div className="sm:col-span-2 text-14 text-ink-primary bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3">
           <label className="flex items-start gap-2 cursor-pointer">
             <input
               type="checkbox"
               checked={applyCredit}
               onChange={(e) => onToggleCredit(e.target.checked)}
-              className="mt-0.5 u-focus-ring"
+              className="mt-1 u-focus-ring"
             />
             <span>
               Apply ${Number(depositCredit.amount).toFixed(2)} deposit credit on file
@@ -4454,7 +4400,7 @@ function AnnualPrepayDepositBanner({ depositCreditError, depositCredit, applyCre
 }
 
 export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = [], annualPrepayTerms = [], onClose, onSaved }) {
-  const density = useUiDensity();
+  const [confirm, confirmDialog] = useConfirmDialog();
   const initialStart = defaultAnnualPrepayStart(activeTerm);
   const serviceOptions = deriveAnnualPrepayServiceOptions(customer, activeTerm, prepaidPlans, annualPrepayTerms);
   const defaultServiceBase = serviceOptions[0]?.value || inferAnnualPrepayServiceBase(customer, activeTerm, prepaidPlans);
@@ -4610,21 +4556,33 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
   // omission is not a waiver (codex #3591 r37 P1). Confirm the extra line
   // with staff and re-submit carrying the server-derived figure + anchor.
   const mintAnnualPrepay = async (payload) => {
+    const confirmNoticedAmount = (msg) => confirm(msg, {
+      title: "Confirm renewal amount",
+      confirmLabel: "Send with this amount",
+    });
     try {
-      return await sendWithNoticedAmountConfirm((ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay-invoice`, {
+      return await sendWithNoticedAmountConfirm(
+        (ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay-invoice`, {
         method: "POST",
         body: JSON.stringify({ ...payload, ...ack }),
-      }));
+        }),
+        confirmNoticedAmount,
+      );
     } catch (err) {
       const refusal = err?.body;
       // scheduledServiceId is null for a NEW rodent prepay with no series
       // yet — the mint derives the setup from the coverage family then.
       if (err?.status === 409 && refusal?.setupFeeRequired && Number(refusal.setupFeeAmount) > 0) {
-        const ok = window.confirm(
+        const ok = await confirm(
           `${refusal.error}\n\nAdd the $${Number(refusal.setupFeeAmount).toFixed(2)} Bait Station Setup line to this invoice?`,
+          {
+            title: "Add bait station setup",
+            confirmLabel: `Add $${Number(refusal.setupFeeAmount).toFixed(2)} setup`,
+          },
         );
         if (!ok) throw new Error("Annual prepay not created — the bait-station setup must ride the invoice.");
-        return sendWithNoticedAmountConfirm((ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay-invoice`, {
+        return sendWithNoticedAmountConfirm(
+          (ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay-invoice`, {
           method: "POST",
           body: JSON.stringify({
             ...payload,
@@ -4632,7 +4590,9 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
             ...(refusal.scheduledServiceId ? { scheduledServiceId: String(refusal.scheduledServiceId) } : {}),
             ...ack,
           }),
-        }));
+          }),
+          confirmNoticedAmount,
+        );
       }
       throw err;
     }
@@ -4667,7 +4627,9 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
       // Advisory warnings (the promised first visit overlaps another job) —
       // blocking on purpose: the invoice and term are already minted, sent or
       // not, and onSaved closes this modal and reports a failed delivery.
-      if (Array.isArray(result?.warnings) && result.warnings.length) window.alert(result.warnings.join("\n\n"));
+      if (Array.isArray(result?.warnings) && result.warnings.length) {
+        await confirm(result.warnings.join("\n\n"), { title: "Schedule warning", confirmLabel: "OK", cancelLabel: null });
+      }
       await onSaved?.(result);
     } catch (err) {
       setError(err.message || "Annual prepay invoice failed");
@@ -4675,42 +4637,16 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
     }
   };
 
-  // Owns Escape and the focus trap while open (the profile's window-level
-  // Escape defers to any open sub-modal); backdrop clicks stop here so they
-  // never bubble through the React tree to the profile overlay's onClose.
-  const dialogRef = useModalFocus(true, () => !saving && onClose?.());
-  return createPortal(
-    <div data-ui-density={density}
-      className="admin-shell-v2 fixed inset-0 bg-black/70 z-[1120] flex items-start sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
-      onClick={(e) => {
-        e.stopPropagation();
-        if (!saving) onClose?.();
-      }}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Send annual prepay invoice"
-        className="bg-white w-full min-h-full sm:min-h-0 max-w-none sm:max-w-[540px] rounded-none sm:rounded-sm border-hairline border-zinc-300 my-0 sm:my-4 box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-hairline border-zinc-200">
-          <div>
-            <div className="text-15 font-medium text-zinc-900">Send annual prepay invoice</div>
-            <div className="text-ui-caption text-ink-secondary mt-0.5">{customerName}</div>
-          </div>
-          <button data-ui-text-action
-            onClick={() => !saving && onClose?.()}
-            aria-label="Close"
-            className="text-ink-secondary text-22 leading-none px-1 hover:text-zinc-900 u-focus-ring"
-          >
-            ×
-          </button>
-        </div>
-        <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+  return (
+    <>
+      <Dialog open onClose={() => !saving && onClose?.()} size="md">
+        <DialogHeader>
+          <DialogTitle>Send annual prepay invoice</DialogTitle>
+          <div className="text-14 text-ink-secondary mt-1">{customerName}</div>
+        </DialogHeader>
+        <DialogBody className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {activeTermEnd && (
-            <div className="sm:col-span-2 text-ui-label text-ink-secondary bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5">
+            <div className="sm:col-span-2 text-14 text-ink-secondary bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3">
               Current term ends {fmtDate(activeTermEnd)}
             </div>
           )}
@@ -4729,11 +4665,11 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
             customerId={customer?.id}
           />
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Cadence</div>
+            <div className="text-14 text-ink-secondary mb-1">Cadence</div>
             <Select
               value={coverageCadence}
               onChange={(e) => handleCadenceChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             >
               {annualPrepayCadenceOptionsFor(coverageCadence, labelIsLawnPlan(serviceType) ? defaultCoverageCadence : null).map((option) => (
                 <option key={option.value} value={option.value}>
@@ -4743,7 +4679,7 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
             </Select>
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Applications covered</div>
+            <div className="text-14 text-ink-secondary mb-1">Applications covered</div>
             <Input
               type="number"
               min="1"
@@ -4751,11 +4687,11 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
               step="1"
               value={visitCount}
               onChange={(e) => handleVisitCountChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">
+            <div className="text-14 text-ink-secondary mb-1">
               {isCommercialCustomer ? "Pre-tax service amount" : "Invoice amount"}
             </div>
             <Input
@@ -4764,49 +4700,49 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
               step="0.01"
               value={amount}
               onChange={(e) => handleAmountChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
             {perVisit > 0 && (
-              <div className="text-ui-caption text-ink-secondary mt-1">
+              <div className="text-14 text-ink-secondary mt-1">
                 {fmtCurrency(perVisit)} per application
               </div>
             )}
             {isCommercialCustomer && Number(amount) > 0 && (
-              <div className="text-ui-caption text-ink-secondary mt-1">
+              <div className="text-14 text-ink-secondary mt-1">
                 Commercial: ~7% county sales tax is added — customer is invoiced
                 ≈ {fmtCurrency(estTaxInclusiveTotal)}.
               </div>
             )}
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Term starts</div>
+            <div className="text-14 text-ink-secondary mb-1">Term starts</div>
             <Input
               type="date"
               value={termStart}
               onChange={(e) => handleStartChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Term ends</div>
+            <div className="text-14 text-ink-secondary mb-1">Term ends</div>
             <Input
               type="date"
               value={termEnd}
               onChange={(e) => setTermEnd(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Invoice due</div>
+            <div className="text-14 text-ink-secondary mb-1">Invoice due</div>
             <Input
               type="date"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">First visit (optional)</div>
+            <div className="text-14 text-ink-secondary mb-1">First visit (optional)</div>
             <Input
               type="date"
               value={firstVisitDate}
@@ -4819,52 +4755,52 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
               }}
               min={termStart || undefined}
               max={termEnd || undefined}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
-            <div className="text-ui-caption text-ink-secondary mt-1">
+            <div className="text-14 text-ink-secondary mt-1">
               {firstVisitDateError || "Date you already promised the customer. Blank starts coverage at the term start."}
             </div>
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">First visit time</div>
+            <div className="text-14 text-ink-secondary mb-1">First visit time</div>
             <Input
               type="time"
               step={3600}
               value={firstVisitWindowStart}
               onChange={(e) => setFirstVisitWindowStart(e.target.value)}
               disabled={!firstVisitDate}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring disabled:bg-zinc-100 disabled:text-zinc-400"
+              className="w-full"
             />
-            <div className="text-ui-caption text-ink-secondary mt-1">
+            <div className="text-14 text-ink-secondary mt-1">
               {firstVisitTimeError || "Arrival time for visit 1, on the hour. Needs a first-visit date."}
             </div>
           </label>
           <label className="block sm:col-span-2">
-            <div className="ui-label text-ink-secondary mb-1">Invoice note</div>
+            <div className="text-14 text-ink-secondary mb-1">Invoice note</div>
             <Textarea
               rows={3}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              className="w-full px-2.5 py-2 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
-        </div>
         {error && (
-          <div className="mx-4 mb-3 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+            <div role="alert" className="sm:col-span-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
             {error}
           </div>
         )}
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-hairline border-zinc-200">
-          <Button variant="secondary" onClick={onClose} disabled={saving}>
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button onClick={handleSubmit} disabled={submitDisabled}>
             {saving ? "Sending..." : "Create & send invoice"}
           </Button>
-        </div>
-      </div>
-    </div>,
-    document.body,
+        </DialogFooter>
+      </Dialog>
+      {confirmDialog}
+    </>
   );
 }
 
@@ -4876,7 +4812,6 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
 // blocked. The server re-checks eligibility on confirm.
 // ============================================================================
 export function CancelSignupModal({ customer, onClose, onDone }) {
-  const density = useUiDensity();
   const [preview, setPreview] = useState(null);
   const [loadErr, setLoadErr] = useState("");
   const [running, setRunning] = useState(false);
@@ -4913,49 +4848,27 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
     setRunning(false);
   };
 
-  // Owns Escape and the focus trap while open (the profile's window-level
-  // Escape defers to any open sub-modal); backdrop clicks stop here so they
-  // never bubble through the React tree to the profile overlay's onClose.
-  const dialogRef = useModalFocus(true, () => !running && onClose?.());
-  return createPortal(
-    <div data-ui-density={density}
-      className="admin-shell-v2 fixed inset-0 bg-black/70 z-[1100] flex items-start sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
-      onClick={(e) => {
-        e.stopPropagation();
-        if (!running) onClose();
-      }}
+  return (
+    <Dialog
+      open
+      onClose={() => !running && onClose?.()}
+      size="md"
+      aria-label="Cancel signup and refund deposit"
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Cancel signup and refund deposit"
-        className="bg-white w-full min-h-full sm:min-h-0 max-w-none sm:max-w-[560px] rounded-none sm:rounded-sm border-hairline border-zinc-300 my-0 sm:my-4 box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-hairline border-zinc-200">
-          <div className="text-15 font-medium text-zinc-900">
-            Cancel signup &amp; refund deposit
-          </div>
-          <button data-ui-text-action
-            onClick={() => !running && onClose()}
-            aria-label="Close"
-            className="text-ink-secondary text-22 leading-none px-1 hover:text-zinc-900 u-focus-ring"
-          >
-            ×
-          </button>
-        </div>
-        <div className="p-4 text-ui-body text-zinc-900">
+      <DialogHeader>
+        <DialogTitle>Cancel signup &amp; refund deposit</DialogTitle>
+      </DialogHeader>
+      <DialogBody className="text-14 text-ink-primary">
           {!preview && !loadErr && (
             <div className="text-ink-secondary">Checking eligibility…</div>
           )}
           {loadErr && (
-            <div className="px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">{loadErr}</div>
+          <div className="px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">{loadErr}</div>
           )}
           {preview && !preview.eligible && !result && (
             <div>
               <div className="mb-2">This customer can’t be cancelled through this flow:</div>
-              <ul className="list-disc pl-5 text-ink-secondary">
+            <ul className="list-disc pl-6 text-ink-secondary">
                 {preview.blockers.map((b, i) => (<li key={i}>{b}</li>))}
               </ul>
             </div>
@@ -4965,14 +4878,14 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
               {/* First-run lesson (2026-07-15): the preview reads "done"
                   enough that the owner closed it here thinking the run had
                   fired. State the not-yet-ness explicitly. */}
-              <div className="mb-3 px-2.5 py-1.5 bg-zinc-50 border-hairline border-zinc-200 rounded-xs text-ui-body text-zinc-900">
+            <div className="mb-3 px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md text-14 text-ink-primary">
                 <span className="font-medium">Preview only — nothing has happened yet.</span>{" "}
                 <span className="text-ink-secondary">
-                  No refund is issued and nothing is cancelled until you press the red button below.
+                No refund is issued and nothing is cancelled until you press "Cancel &amp; refund {fmtCurrency(preview.refundTotal)} now" below.
                 </span>
               </div>
               <div className="mb-3">Pressing it will, in order:</div>
-              <ul className="list-disc pl-5 mb-3">
+            <ul className="list-disc pl-6 mb-3">
                 {preview.invoices.length > 0 && (
                   <li>
                     Void {preview.invoices.map((inv) => `${inv.invoiceNumber || "invoice"} (${fmtCurrency(inv.total)})`).join(", ")}
@@ -4991,7 +4904,7 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
                 <li>Refund the <span className="font-medium u-nums">{fmtCurrency(preview.refundTotal)}</span> deposit to the original payment method</li>
                 <li>Email the customer a cancellation + refund confirmation</li>
               </ul>
-              <div className="text-ui-label text-ink-secondary">
+            <div className="text-14 text-ink-secondary">
                 The refund is issued through Stripe and typically lands in 5–10 business days.
               </div>
             </div>
@@ -5003,7 +4916,7 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
                   ? "Partially done — check the notes below."
                   : "Done."}
               </div>
-              <ul className="list-disc pl-5">
+            <ul className="list-disc pl-6">
                 <li>Invoices voided: {result.invoicesVoided.length ? result.invoicesVoided.join(", ") : "none"}</li>
                 <li>Visits cancelled: {result.visitsCancelled}</li>
                 <li>Refunded: <span className="u-nums">{fmtCurrency(result.refunded)}</span></li>
@@ -5014,44 +4927,42 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
                 </li>
               </ul>
               {result.refundSkipped && (
-                <div className="mt-2 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+              <div className="mt-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
                   {result.refundSkipped}
                 </div>
               )}
               {result.refundIncomplete && (
-                <div className="mt-2 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+              <div className="mt-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
                   {result.refundIncomplete}
                 </div>
               )}
               {result.visitFailures?.length > 0 && (
-                <div className="mt-2 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+              <div className="mt-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
                   {result.visitFailures.length} visit(s) could not be cancelled — handle them on the Schedule page.
                 </div>
               )}
               {result.unresolvedInvoices?.length > 0 && (
-                <div className="mt-2 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+              <div className="mt-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
                   Open visit invoice(s) could not be voided: {result.unresolvedInvoices.join(", ")} — resolve on the Invoices page.
                 </div>
               )}
             </div>
           )}
           {runErr && (
-            <div className="mt-3 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">{runErr}</div>
+          <div className="mt-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">{runErr}</div>
           )}
-        </div>
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-hairline border-zinc-200">
-          <Button variant="secondary" onClick={onClose} disabled={running}>
+      </DialogBody>
+      <DialogFooter>
+        <Button variant="ghost" onClick={onClose} disabled={running}>
             {result ? "Close" : "Close without cancelling"}
           </Button>
           {preview?.eligible && !result && (
-            <Button variant="danger" onClick={confirm} disabled={running}>
+          <Button onClick={confirm} disabled={running}>
               {running ? "Working…" : `Cancel & refund ${fmtCurrency(preview.refundTotal)} now`}
             </Button>
           )}
-        </div>
-      </div>
-    </div>,
-    document.body,
+      </DialogFooter>
+    </Dialog>
   );
 }
 
@@ -5083,7 +4994,6 @@ function paymentRefundState(p) {
 }
 
 export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
-  const density = useUiDensity();
   const { refundedCents, remainingCents } = paymentRefundState(payment);
   // The entered amount is BASE dollars: the server adds the prorated share
   // of the recorded card surcharge on top and caps the gross at the
@@ -5188,37 +5098,12 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
     setRunning(false);
   };
 
-  // Owns Escape and the focus trap while open (the profile's window-level
-  // Escape defers to any open sub-modal); backdrop clicks stop here so they
-  // never bubble through the React tree to the profile overlay's onClose.
-  const dialogRef = useModalFocus(true, () => !running && onClose?.());
-  return createPortal(
-    <div data-ui-density={density}
-      className="admin-shell-v2 fixed inset-0 bg-black/70 z-[1100] flex items-start sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
-      onClick={(e) => {
-        e.stopPropagation();
-        if (!running) onClose();
-      }}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Refund payment"
-        className="bg-white w-full min-h-full sm:min-h-0 max-w-none sm:max-w-[440px] rounded-none sm:rounded-sm border-hairline border-zinc-300 my-0 sm:my-4 box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-hairline border-zinc-200">
-          <div className="text-15 font-medium text-zinc-900">Refund payment</div>
-          <button data-ui-text-action
-            onClick={() => !running && onClose()}
-            aria-label="Close"
-            className="text-ink-secondary text-22 leading-none px-1 hover:text-zinc-900 u-focus-ring"
-          >
-            ×
-          </button>
-        </div>
-        <div className="p-4 text-ui-body text-zinc-900">
+  return (
+    <Dialog open onClose={() => !running && onClose?.()} size="md">
+      <DialogHeader>
+        <DialogTitle>Refund payment</DialogTitle>
+      </DialogHeader>
+      <DialogBody className="text-14 text-ink-primary">
           {done ? (
             <div>
               <div className="mb-2 font-medium">
@@ -5229,11 +5114,11 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
                   : ""}
                 .
               </div>
-              <div className="text-ui-label text-ink-secondary">
+            <div className="text-14 text-ink-secondary">
                 Issued through Stripe — it typically lands in 5–10 business days.
               </div>
               {done.refreshErr && (
-                <div className="mt-3 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+              <div className="mt-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
                   {done.refreshErr}
                 </div>
               )}
@@ -5242,12 +5127,8 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
             <div>
               <div className="mb-1 flex justify-between gap-3">
                 <span className="text-ink-secondary">Payment</span>
-                <span className="u-nums">
-                  {fmtCurrency(payment.amount)}
-                  {payment.card_brand
-                    ? ` · ${payment.card_brand} …${payment.last_four}`
-                    : ""}{" "}
-                  · {fmtDateOnly(payment.payment_date)}
+                <span className="u-nums text-right">
+                  {[fmtCurrency(payment.amount), paymentSourceLabel(payment), fmtDateOnly(payment.payment_date)].filter(Boolean).join(" · ")}
                 </span>
               </div>
               {refundedCents > 0 && (
@@ -5262,7 +5143,7 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
               </div>
               <label
                 htmlFor="refund-amount"
-                className="block text-ui-label text-ink-secondary mb-1"
+              className="block text-14 text-ink-secondary mb-1"
               >
                 Refund amount
               </label>
@@ -5278,37 +5159,36 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
                 onChange={(e) => setAmountStr(e.target.value)}
               />
               {amountStr !== "" && !amountValid && (
-                <div className="mt-1.5 text-ui-label text-alert-fg">
+              <div className="mt-2 text-14 text-alert-fg">
                   Enter an amount between $0.01 and{" "}
                   {fmtCurrency(maxEntryCents / 100)}.
                 </div>
               )}
               {remainingSurchargeCents > 0 && (
-                <div className="mt-2 text-ui-label text-ink-secondary">
+              <div className="mt-2 text-14 text-ink-secondary">
                   The {fmtCurrency(remainingSurchargeCents / 100)} card-surcharge
                   share is returned automatically on top — in full with a full
                   refund, prorated with a partial amount.
                 </div>
               )}
-              <div className="mt-2 text-ui-label text-ink-secondary">
+            <div className="mt-2 text-14 text-ink-secondary">
                 Issued through Stripe — refunds typically land in 5–10 business
                 days.
               </div>
               {err && (
-                <div className="mt-3 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+              <div className="mt-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
                   {err}
                 </div>
               )}
             </div>
           )}
-        </div>
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-hairline border-zinc-200">
-          <Button variant="secondary" onClick={onClose} disabled={running}>
+      </DialogBody>
+      <DialogFooter>
+        <Button variant="ghost" onClick={onClose} disabled={running}>
             {done ? "Close" : "Cancel"}
           </Button>
           {!done && (
             <Button
-              variant="danger"
               onClick={confirm}
               disabled={running || !amountValid}
             >
@@ -5319,10 +5199,8 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
                   : "Refund"}
             </Button>
           )}
-        </div>
-      </div>
-    </div>,
-    document.body,
+      </DialogFooter>
+    </Dialog>
   );
 }
 
@@ -5802,7 +5680,7 @@ function CustomerProfileBilling({
   return (
     <div className="c360-billing-content">
       {" "}
-      <div className="c360-billing-grid grid grid-cols-4 gap-3 mb-5">
+      <div className="c360-billing-grid grid grid-cols-4 gap-3 mb-4">
         {" "}
         <StatCardV2
           label="Open balance"
@@ -5836,62 +5714,16 @@ function CustomerProfileBilling({
           value={fmtCurrency(c.lifetimeRevenue)}
         />{" "}
       </div>{" "}
-      <div className="c360-billing-actions">
-        <a
-          className={buttonStyles({ variant: "secondary", density: "comfortable", className: "" })}
-          href={`/admin/invoices?customer=${c.id}`}
-        >
-          Manage invoices
-          <ArrowUpRight size={15} />
-        </a>
-      </div>
       {(c.servicePausedAt ||
         displayedAnnualPrepayTerm ||
         data.prepaidPlans?.length > 0 ||
         collectionHold.showsNotice) &&
         billingSummary}
-      <Customer360Estimates estimates={data.estimates || []} />
-      <BillingLanePanelV2
-        customerId={c.id}
-        billingMode={c.billingMode}
-        billingLane={c.billingLane}
-        canEdit={isAdmin}
-        onSaved={onRefresh}
-      />{" "}
-      <AdminAutopayPanelV2
-        customerId={c.id}
-        monthlyRate={c.monthlyRate}
-        customerName={`${c.firstName} ${c.lastName}`}
-        canCharge={isAdmin}
-        collectionHold={collectionHold}
-        onRateChanged={reloadCustomer}
-        onCharged={onRefresh}
-      />{" "}
-      <AccountCreditPanelV2
-        customerId={c.id}
-        customerName={`${c.firstName} ${c.lastName}`}
-        canEdit={isAdmin}
-        onChanged={onRefresh}
-      />{" "}
-      {isAdmin && (
-        <AnnualPrepayPanelV2
-          customer={c}
-          activeTerm={displayedAnnualPrepayTerm}
-          onOpen={() => setAnnualPrepayOpen(true)}
-          onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)}
-        />
-      )}
       <div className="c360-invoices-heading">
         <SectionTitle>Recent invoices ({invoices.length})</SectionTitle>
-        <a
-          className={buttonStyles({ variant: "secondary", density: "comfortable", className: "" })}
-          href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}`}
-        >
-          All invoices
-        </a>
       </div>
       {invoices.length > 0 ? (
-        <Table className="mb-5" layout="records">
+        <Table className="mb-4" layout="records">
 
           <THead>
 
@@ -5924,8 +5756,8 @@ function CustomerProfileBilling({
                 </TD>
                 <TD data-label="Status">
                   {" "}
-                  <Badge tone={invoiceStatusTone(inv)}>
-                    {inv.status}
+                  <Badge className="justify-self-start" tone={invoiceStatusTone(inv)}>
+                    {statusLabel(inv.status)}
                   </Badge>{" "}
                 </TD>
               </TR>
@@ -5933,8 +5765,14 @@ function CustomerProfileBilling({
           </TBody>
         </Table>
       ) : (
-        <div className="text-ui-body text-ink-secondary mb-5">No invoices</div>
+        <div className="text-14 text-ink-secondary mb-4">No invoices</div>
       )}
+      <a
+        className={buttonStyles({ className: "mb-6 w-full !no-underline sm:w-auto" })}
+        href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}`}
+      >
+        All invoices
+      </a>
       <SectionTitle>Payment History ({payments.length})</SectionTitle>
       {payments.slice(0, 10).map((p, i) => {
         const refundState = paymentRefundState(p);
@@ -5942,44 +5780,46 @@ function CustomerProfileBilling({
         return (
           <div
             key={i}
-            className="py-1.5 text-ui-label border-b border-hairline border-zinc-200/60 flex justify-between items-center gap-3"
+            className="py-2 text-14 border-b border-hairline border-zinc-200 flex justify-between items-center gap-3"
           >
-            {" "}
-            <span
-              className={cn(
-                "u-nums",
-                refundState.full ? "text-ink-secondary" : "text-zinc-900",
-              )}
-            >
-              {fmtCurrency(p.amount)}
-            </span>{" "}
-            <span className="text-ink-secondary">
-              {p.card_brand} …{p.last_four}
-            </span>{" "}
-            <span className="text-ink-secondary">
-              {fmtDateOnly(p.payment_date)}
-            </span>{" "}
-            <Badge
-              tone={
-                refundState.full || refundState.partial || isFailed
-                  ? "alert"
-                  : "neutral"
-              }
-            >
-              {refundState.full
-                ? "Refunded"
-                : refundState.partial
-                  ? (refundState.refundedCents > 0 ? `${fmtCurrency(refundState.refundedCents / 100)} refunded` : "Partial refund")
-                  : (p.status || "").toUpperCase()}
-            </Badge>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    "u-nums font-medium",
+                    refundState.full ? "text-ink-secondary" : "text-ink-primary",
+                  )}
+                >
+                  {fmtCurrency(p.amount)}
+                </span>
+                <Badge
+                  tone={
+                    refundState.full || refundState.partial || isFailed
+                      ? "alert"
+                      : invoiceStatusTone(p)
+                  }
+                >
+                  {refundState.full
+                    ? "Refunded"
+                    : refundState.partial
+                      ? (refundState.refundedCents > 0 ? `${fmtCurrency(refundState.refundedCents / 100)} refunded` : "Partial refund")
+                      : statusLabel(p.status)}
+                </Badge>
+              </div>
+              <div className="text-ink-secondary [overflow-wrap:anywhere]">
+                {[
+                  paymentSourceLabel(p),
+                  fmtDateOnly(p.payment_date),
+                ].filter(Boolean).join(" · ")}
+              </div>
+            </div>
             {isAdmin &&
               p.processor === "stripe" &&
               p.status === "paid" &&
               !refundState.full &&
               refundState.remainingCents > 0 && (
                 <Button
-                  size="sm"
-                  variant="danger"
+                  variant="ghost"
                   onClick={() => setRefundPayment(p)}
                 >
                   Refund
@@ -5989,35 +5829,24 @@ function CustomerProfileBilling({
         );
       })}
       {cards.length > 0 && (
-        <div className="mt-5">
+        <div className="mt-4">
           {" "}
           <SectionTitle>Cards on File ({cards.length})</SectionTitle>
           {cards.map((cd, i) => (
             <div
               key={i}
-              className="px-3 py-2 bg-zinc-50 border-hairline border-zinc-200 rounded-sm mb-1.5 text-ui-body flex justify-between items-center"
+              className="px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md mb-2 text-14 flex justify-between items-center gap-2"
             >
-              {" "}
-              <span className="text-zinc-900">
-                {paymentMethodLabel(cd)}
-              </span>
-              {cd.exp_month && (
-                <span className="u-nums text-ink-secondary">
-                  {cd.exp_month}/{cd.exp_year}
-                </span>
-              )}
-              {cd.is_default && (
-                <Badge
-                  tone="neutral"
-                  className="c360-payment-method-default"
-                >
-                  Default
-                </Badge>
-              )}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 font-medium text-ink-primary">
+                  {paymentMethodLabel(cd)}
+                  {cd.is_default && <Badge className="c360-payment-method-default">Default</Badge>}
+                </div>
+                {cd.exp_month && <div className="u-nums text-ink-secondary">Expires {cd.exp_month}/{cd.exp_year}</div>}
+              </div>
               {isAdmin && (
                 <Button
-                  size="sm"
-                  variant="secondary"
+                  variant="ghost"
                   onClick={() => setRemovePaymentMethod(cd)}
                 >
                   Remove
@@ -6027,37 +5856,43 @@ function CustomerProfileBilling({
           ))}
         </div>
       )}
+      <BillingLanePanelV2
+        customerId={c.id}
+        billingMode={c.billingMode}
+        billingLane={c.billingLane}
+        canEdit={isAdmin}
+        onSaved={onRefresh}
+      />{" "}
+      <AdminAutopayPanelV2
+        customerId={c.id}
+        monthlyRate={c.monthlyRate}
+        customerName={`${c.firstName} ${c.lastName}`}
+        canCharge={isAdmin}
+        collectionHold={collectionHold}
+        onRateChanged={reloadCustomer}
+        onCharged={onRefresh}
+      />{" "}
+      <AccountCreditPanelV2
+        customerId={c.id}
+        customerName={`${c.firstName} ${c.lastName}`}
+        canEdit={isAdmin}
+        onChanged={onRefresh}
+      />{" "}
       {isAdmin && (
-        <div className="mt-5 px-3 py-2.5 border-hairline border-zinc-200 rounded-sm flex justify-between items-center gap-3">
-          {" "}
-          <div className="text-ui-label text-ink-secondary">
-            Customer cancelling at the deposit stage? This voids the signup
-            invoice, cancels visits, and refunds the deposit.
-          </div>{" "}
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={() => setCancelSignupOpen(true)}
-          >
-            Cancel signup…
-          </Button>{" "}
-        </div>
+        <AnnualPrepayPanelV2
+          customer={c}
+          activeTerm={displayedAnnualPrepayTerm}
+          onOpen={() => setAnnualPrepayOpen(true)}
+          onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)}
+        />
       )}
-      {isAdmin && data.cancelPlanEnabled && (
-        <div className="mt-3 px-3 py-2.5 border-hairline border-zinc-200 rounded-sm flex justify-between items-center gap-3">
-          {" "}
-          <div className="text-ui-label text-ink-secondary">
-            Cancelling an active plan? Same engine the customer portal uses:
-            pulls visits, stops billing, records the case, and confirms to the
-            customer.
-          </div>{" "}
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={() => setCancelPlanOpen(true)}
-          >
-            Cancel plan…
-          </Button>{" "}
+      <Customer360Estimates estimates={data.estimates || []} />
+      {isAdmin && (
+        <div className="mt-6 grid grid-cols-2 gap-2 sm:flex">
+          <Button variant="ghost" className="w-full sm:w-auto" onClick={() => setCancelSignupOpen(true)}>Cancel signup…</Button>
+          {data.cancelPlanEnabled && (
+            <Button variant="ghost" className="w-full sm:w-auto" onClick={() => setCancelPlanOpen(true)}>Cancel plan…</Button>
+          )}
         </div>
       )}
     </div>
@@ -7975,7 +7810,6 @@ function CustomerProfileEditor({
   editOpen,
   savingEdit,
   setEditOpen,
-  editModalRef,
   editForm,
   setEditForm,
   editAddressRef,
@@ -7992,6 +7826,7 @@ function CustomerProfileEditor({
   setProfileActionErr,
 }) {
   const density = useUiDensity();
+  const [confirm, confirmDialog] = useConfirmDialog();
   if (!editOpen) return null;
   // Portaled to <body> like every other dialog in this file. Rendered in
   // place, the embedded workspace mounts it inside the .admin-main scroller;
@@ -7999,40 +7834,19 @@ function CustomerProfileEditor({
   // within that scroller, so the sheet sat between the fixed top bar and the
   // mobile tab bar (both painted over it) and the Save/Cancel footer landed
   // under the tab bar — the form could not be saved on a phone.
-  return createPortal(
-    (
-      <div
-        data-ui-density={density}
-        className="admin-shell-v2 fixed inset-0 bg-black/70 z-[1100] flex items-start sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
-        onClick={(e) => {
-          e.stopPropagation();
+  return (
+    <>
+      <Dialog
+        open
+        onClose={() => {
           if (!savingEdit && !deletingCustomer) setEditOpen(false);
         }}
+        size="md"
       >
-        {" "}
-        <div
-          ref={editModalRef}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Edit customer"
-          className="bg-white w-full min-h-full sm:min-h-0 max-w-none sm:max-w-[560px] rounded-none sm:rounded-sm border-hairline border-zinc-300 my-0 sm:my-4 box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {" "}
-          <div className="flex items-center justify-between px-4 py-3 border-b border-hairline border-zinc-200">
-            {" "}
-            <div className="text-15 font-medium text-zinc-900">
-              Edit customer
-            </div>{" "}
-            <button data-ui-text-action
-              onClick={() => !savingEdit && !deletingCustomer && setEditOpen(false)}
-              aria-label="Close"
-              className="text-ink-secondary text-22 leading-none px-1 hover:text-zinc-900 u-focus-ring"
-            >
-              ×
-            </button>{" "}
-          </div>{" "}
-          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <DialogHeader>
+          <DialogTitle>Edit customer</DialogTitle>
+        </DialogHeader>
+        <DialogBody className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {[
               { key: "firstName", label: "First name" },
               { key: "lastName", label: "Last name" },
@@ -8048,7 +7862,7 @@ function CustomerProfileEditor({
             ].map((f) => (
               <div key={f.key} className={f.full ? "sm:col-span-2" : ""}>
                 {" "}
-                <label htmlFor={`customer-edit-${f.key}`} className="ui-label text-ink-secondary block mb-1">
+              <label htmlFor={`customer-edit-${f.key}`} className="text-14 text-ink-secondary block mb-1">
                   {f.label}
                 </label>{" "}
                 {f.key === "addressLine1" ? (
@@ -8061,7 +7875,6 @@ function CustomerProfileEditor({
                     }
                     appearance="admin"
                     geocodeOnBlur={false}
-                    placeholder="Start typing an address…"
                     value={editForm.addressLine1}
                     onChange={(value) =>
                       setEditForm((p) => ({ ...p, addressLine1: value }))
@@ -8090,7 +7903,7 @@ function CustomerProfileEditor({
                         .getElementById("customer-edit-addressLine2")
                         ?.focus();
                     }}
-                    className={inputStyles({ density, className: "w-full h-10 px-2.5 text-16 text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring" })}
+                  className={inputStyles({ density, className: "w-full" })}
                   />
                 ) : (
                   <Input
@@ -8101,14 +7914,14 @@ function CustomerProfileEditor({
                     onChange={(e) =>
                       setEditForm((p) => ({ ...p, [f.key]: e.target.value }))
                     }
-                    className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+                  className="w-full"
                   />
                 )}{" "}
               </div>
             ))}
             <div>
               {" "}
-              <label htmlFor="c360-edit-tier" className="ui-label text-ink-secondary block mb-1">
+            <label htmlFor="c360-edit-tier" className="text-14 text-ink-secondary block mb-1">
                 Tier
               </label>{" "}
               <Select id="c360-edit-tier"
@@ -8116,7 +7929,7 @@ function CustomerProfileEditor({
                 onChange={(e) =>
                   setEditForm((p) => ({ ...p, tier: e.target.value }))
                 }
-                className="w-full h-9 px-2 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
               >
                 {" "}
                 <option value="">No Plan</option>{" "}
@@ -8130,7 +7943,7 @@ function CustomerProfileEditor({
             <div>
               {" "}
               <label
-                className="ui-label text-ink-secondary block mb-1"
+              className="text-14 text-ink-secondary block mb-1"
                 htmlFor="c360-edit-contact-role"
               >
                 Contact role
@@ -8141,7 +7954,7 @@ function CustomerProfileEditor({
                 onChange={(e) =>
                   setEditForm((p) => ({ ...p, contactRole: e.target.value }))
                 }
-                className="w-full h-9 px-2 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
               >
                 {CONTACT_ROLE_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
@@ -8152,7 +7965,7 @@ function CustomerProfileEditor({
             </div>{" "}
             <div>
               {" "}
-              <label htmlFor="c360-edit-stage" className="ui-label text-ink-secondary block mb-1">
+            <label htmlFor="c360-edit-stage" className="text-14 text-ink-secondary block mb-1">
                 Stage
               </label>{" "}
               <Select id="c360-edit-stage"
@@ -8163,7 +7976,7 @@ function CustomerProfileEditor({
                     pipelineStage: e.target.value,
                   }))
                 }
-                className="w-full h-9 px-2 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
               >
                 {Object.entries(STAGE_LABELS).map(([k, label]) => (
                   <option key={k} value={k}>
@@ -8180,56 +7993,20 @@ function CustomerProfileEditor({
               onChange={(code) => setEditForm((p) => ({ ...p, churnReasonCode: code }))}
               disabled={savingEdit || deletingCustomer}
             />
-          </div>
           {editErr && (
-            <div className="mx-4 mb-3 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+            <div role="alert" className="sm:col-span-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
               {editErr}
             </div>
           )}
-          <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-hairline border-zinc-200">
-            {" "}
-            <button data-ui-text-action
-              type="button"
-              onClick={async () => {
-                if (deletingCustomer || savingEdit) return;
-                const name =
-                  [editForm.firstName, editForm.lastName]
-                    .filter(Boolean)
-                    .join(" ")
-                    .trim() || "this customer";
-                const ok = window.confirm(archiveConfirmMessage(name));
-                if (!ok) return;
-                setDeletingCustomer(true);
-                setEditErr("");
-                try {
-                  await adminFetch(`/admin/customers/${customerId}`, {
-                    method: "DELETE",
-                  });
-                  onCustomerMutation?.({ customerId, action: "delete" });
-                  setEditOpen(false);
-                  onClose?.();
-                } catch (e) {
-                  setEditErr(apiErrorMessage(e, "Delete failed"));
-                }
-                setDeletingCustomer(false);
-              }}
-              disabled={deletingCustomer || savingEdit}
-              aria-label="Delete customer"
-              title="Delete this customer (soft-delete, restorable)"
-              className="inline-flex items-center justify-center h-9 w-9 border-hairline border-alert-fg/60 rounded-sm text-alert-fg bg-white hover:bg-alert-bg disabled:opacity-50 disabled:cursor-not-allowed u-focus-ring"
-            >
-              {" "}
-              <Trash2 size={16} strokeWidth={1.75} />{" "}
-            </button>{" "}
-            <div className="flex gap-2">
-              {" "}
+        </DialogBody>
+        <DialogFooter>
               <Button
-                variant="secondary"
+            variant="ghost"
                 onClick={() => setEditOpen(false)}
                 disabled={savingEdit || deletingCustomer}
               >
                 Cancel
-              </Button>{" "}
+          </Button>
               <Button
                 onClick={async () => {
                   setSavingEdit(true);
@@ -8297,13 +8074,46 @@ function CustomerProfileEditor({
                 }
               >
                 {savingEdit ? "Saving…" : "Save"}
-              </Button>{" "}
-            </div>{" "}
-          </div>{" "}
-        </div>{" "}
-      </div>
-    ),
-    document.body,
+              </Button>
+          <Button
+            variant="ghost"
+            className="sm:order-first sm:mr-auto"
+            onClick={async () => {
+              if (deletingCustomer || savingEdit) return;
+              const name =
+                [editForm.firstName, editForm.lastName]
+                  .filter(Boolean)
+                  .join(" ")
+                  .trim() || "this customer";
+              const ok = await confirm(archiveConfirmMessage(name), {
+                title: "Delete customer",
+                confirmLabel: "Delete customer",
+              });
+              if (!ok) return;
+              setDeletingCustomer(true);
+              setEditErr("");
+              try {
+                await adminFetch(`/admin/customers/${customerId}`, {
+                  method: "DELETE",
+                });
+                onCustomerMutation?.({ customerId, action: "delete" });
+                setEditOpen(false);
+                onClose?.();
+              } catch (e) {
+                setEditErr(apiErrorMessage(e, "Delete failed"));
+              }
+              setDeletingCustomer(false);
+            }}
+            disabled={deletingCustomer || savingEdit}
+            aria-label="Delete customer"
+            title="Delete this customer (soft-delete, restorable)"
+          >
+            Delete customer
+          </Button>
+        </DialogFooter>
+      </Dialog>
+      {confirmDialog}
+    </>
   );
 }
 
@@ -8331,15 +8141,15 @@ function CustomerBillingPause({
     <>
       {" "}
       {c.servicePausedAt && (
-        <div role="alert" className="mb-3 rounded border border-hairline p-2.5">
-          <div className="text-ui-label font-medium text-alert-fg">
+        <div role="alert" className="mb-3 rounded-md border border-hairline border-zinc-200 p-3">
+          <div className="text-14 font-medium text-alert-fg">
             {/* servicePausedOn is the ET calendar date; the raw
                             servicePausedAt timestamp would render in the
                             browser's timezone and land on the wrong day. */}
             Billing paused since{" "}
             {fmtDate(c.servicePausedOn || c.servicePausedAt)}
           </div>
-          <div className="text-ui-label text-ink-secondary mt-0.5">
+          <div className="text-14 text-ink-secondary mt-1">
             Monthly dues are not being collected
             {copy.reason}. Visits are unaffected. {copy.policy} it removes this
             block only — other billing guards (autopay state, plan type, prepaid
@@ -8347,9 +8157,7 @@ function CustomerBillingPause({
           </div>
           {isAdmin && (
             <Button
-              size="sm"
-              variant="secondary"
-              className="mt-2"
+              className="mt-2 w-full sm:w-auto"
               onClick={resumeBilling}
               disabled={resumingBilling}
             >
@@ -8357,7 +8165,7 @@ function CustomerBillingPause({
             </Button>
           )}
           {resumeBillingErr && (
-            <div className="text-ui-label text-alert-fg mt-1">{resumeBillingErr}</div>
+            <div className="text-14 text-alert-fg mt-1">{resumeBillingErr}</div>
           )}
         </div>
       )}
@@ -8367,7 +8175,7 @@ function CustomerBillingPause({
       {resumeBillingNote && (
         <div
           role="status"
-          className="mb-3 rounded border border-hairline p-2.5 text-ui-label text-ink-secondary"
+          className="mb-3 rounded-md border border-hairline border-zinc-200 p-3 text-14 text-ink-secondary"
         >
           {resumeBillingNote}
         </div>
@@ -8398,7 +8206,7 @@ function CustomerBillingSummary({
     return (
       <div className="c360-overview-billing">
         <SectionTitle>Billing</SectionTitle>
-        <p className="text-ui-label text-ink-secondary mb-3">
+        <p className="text-14 text-ink-secondary mb-3">
           Not shown to technicians. The visit card shows any balance due.
         </p>
       </div>
@@ -8419,11 +8227,11 @@ function CustomerBillingSummary({
         resumeBillingNote={resumeBillingNote}
       />
       {displayedAnnualPrepayTerm && (
-        <div className="bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5 mb-3">
-          <div className="text-ui-label font-medium text-zinc-900">
+        <div className="bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3 mb-3">
+          <div className="text-14 font-medium text-ink-primary">
             {displayedAnnualPrepayTerm.planLabel || "Annual Prepay"}
           </div>
-          <div className="text-ui-caption text-ink-secondary mt-0.5">
+          <div className="text-14 text-ink-secondary mt-1">
             Term ends {fmtDate(displayedAnnualPrepayTerm.termEnd)}
             {" · "}
             {String(displayedAnnualPrepayTerm.status || "").replace(/_/g, " ")}
@@ -8432,7 +8240,7 @@ function CustomerBillingSummary({
               : ""}
           </div>
           {displayedAnnualPrepayTerm.renewalDecision && (
-            <div className="text-ui-caption text-ink-secondary mt-0.5">
+            <div className="text-14 text-ink-secondary mt-1">
               Decision:{" "}
               {displayedAnnualPrepayTerm.renewalDecision.replace("_", " ")}
             </div>
@@ -8447,25 +8255,25 @@ function CustomerBillingSummary({
             return (
               <div
                 key={plan.seriesParentId}
-                className="bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5 mb-2"
+                className="bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3 mb-2"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="text-ui-label font-medium text-zinc-900 truncate">
+                  <div className="text-14 font-medium text-ink-primary truncate">
                     {plan.serviceType}
                     {plan.recurringPattern
                       ? ` · ${plan.recurringPattern === "lawn_rounds_9" ? "Lawn rounds (9 a year)" : plan.recurringPattern}`
                       : ""}
                   </div>
-                  <Badge tone={active ? "strong" : "neutral"}>
+                  <Badge tone={active ? "accent" : "neutral"}>
                     {active ? "Active" : "Used"}
                   </Badge>
                 </div>
-                <div className="text-ui-caption text-ink-secondary mt-1">
+                <div className="text-14 text-ink-secondary mt-1">
                   {plan.usedVisits} of {plan.paidVisits} used
                   {active ? ` · ${plan.remainingVisits} remaining` : ""}
                   {" · "}${plan.perVisitAmount.toFixed(2)}/visit
                 </div>
-                <div className="text-ui-caption text-ink-secondary mt-0.5">
+                <div className="text-14 text-ink-secondary mt-1">
                   Total ${plan.seriesTotal.toFixed(2)}
                   {plan.method ? ` · ${plan.method.replace(/_/g, " ")}` : ""}
                   {plan.nextVisitDate
@@ -9841,9 +9649,6 @@ function useCustomerProfileEditor({
   const [savingEdit, setSavingEdit] = useState(false);
   const [editErr, setEditErr] = useState("");
   const [deletingCustomer, setDeletingCustomer] = useState(false);
-  const editModalRef = useModalFocus(editOpen, () => {
-    if (!savingEdit && !deletingCustomer) setEditOpen(false);
-  });
   // Single seeding path for the edit-customer modal — the desktop pill, the
   // mobile Edit pill, and the ⋯ menu item must prefill identical fields (the
   // menu copy once dropped profileLabel, so the mobile modal showed it blank).
@@ -9886,7 +9691,6 @@ function useCustomerProfileEditor({
     openEditModal,
     savingEdit,
     setEditOpen,
-    editModalRef,
     editForm,
     setEditForm,
     editAddressRef,

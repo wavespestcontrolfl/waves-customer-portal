@@ -231,11 +231,13 @@ const thSt = {
   letterSpacing: "0.5px",
 };
 const thR = { ...thSt, textAlign: "right" };
+const recordRow = "ui-table-row max-[1100px]:!px-0 last:!border-b-0";
+const recordCell = "ui-table-cell max-[1100px]:!p-0 [overflow-wrap:anywhere]";
+const rowStyle = { borderBottom: `1px solid ${D.border}` };
 const tdSt = {
   padding: "10px 14px",
   fontSize: 14,
   color: D.text,
-  borderBottom: `1px solid ${D.border}`,
 };
 const tdR = { ...tdSt, textAlign: "right", fontFamily: MONO };
 const inputSt = {
@@ -1676,7 +1678,7 @@ export default function ReferralsPageV2() {
                 No pending referrals
               </div>
             ) : (
-              <div style={{ overflowX: "auto" }}>
+              <div className="ui-records-table" style={{ overflowX: "auto" }}>
                 {" "}
                 <table style={{ width: "100%", borderCollapse: "collapse" }}>
                   {" "}
@@ -1691,9 +1693,9 @@ export default function ReferralsPageV2() {
                   </thead>{" "}
                   <tbody>
                     {queue.map((r) => (
-                      <tr key={r.id}>
+                      <tr className={recordRow} style={rowStyle} key={r.id}>
                         {" "}
-                        <td style={tdSt}>
+                        <td className={recordCell} style={tdSt}>
                           {" "}
                           <div style={{ fontWeight: 500 }}>
                             {r.referee_name ||
@@ -1706,26 +1708,19 @@ export default function ReferralsPageV2() {
                               : ""}
                           </div>{" "}
                         </td>{" "}
-                        <td style={tdSt}>
+                        <td className={recordCell} data-label="From" style={tdSt}>
                           {r.promoter_first
                             ? `${r.promoter_first} ${r.promoter_last}`
                             : "--"}
                         </td>{" "}
-                        <td style={{ ...tdSt, fontSize: 14 }}>
+                        <td className={recordCell} data-label="Source" style={{ ...tdSt, fontSize: 14 }}>
                           {r.source || "portal"}
                         </td>{" "}
-                        <td style={tdSt}>
+                        <td className={recordCell} data-label="Status" style={tdSt}>
                           <Badge status={r.status} />
                         </td>{" "}
-                        <td style={tdR}>
-                          {" "}
-                          <div
-                            style={{
-                              display: "flex",
-                              gap: isMobile ? 8 : 4,
-                              justifyContent: "flex-end",
-                            }}
-                          >
+                        <td className={recordCell} style={tdR}>
+                          <div className="u-mobile-slider flex gap-2 sm:gap-1 [justify-content:safe_flex-end]">
                             {isAdmin && ["pending", "sms_failed"].includes(r.status) && (
                               <button
                                 onClick={() =>
@@ -1808,6 +1803,7 @@ export default function ReferralsPageV2() {
           )}
           {!loadErrors.promotersTab && (
           <div
+            className="ui-records-table"
             style={{
               background: D.card,
               borderRadius: 14,
@@ -1833,9 +1829,9 @@ export default function ReferralsPageV2() {
               </thead>{" "}
               <tbody>
                 {promoterRows.map((p) => (
-                  <tr key={p.id}>
+                  <tr className={recordRow} style={rowStyle} key={p.id}>
                     {" "}
-                    <td style={tdSt}>
+                    <td className={recordCell} style={tdSt}>
                       <span style={{ fontWeight: 500 }}>
                         {p.first_name} {p.last_name}
                       </span>
@@ -1844,10 +1840,10 @@ export default function ReferralsPageV2() {
                         {p.customer_phone}
                       </span>
                     </td>{" "}
-                    <td style={{ ...tdSt, fontFamily: MONO, fontSize: 14 }}>
+                    <td className={recordCell} data-label="Code" style={{ ...tdSt, fontFamily: MONO, fontSize: 14 }}>
                       {p.referral_code || "--"}
                     </td>{" "}
-                    <td style={tdSt}>
+                    <td className={recordCell} data-label="Link" style={tdSt}>
                       {p.referral_link ? (
                         <button
                           onClick={() => copyLink(p.referral_link)}
@@ -1859,17 +1855,17 @@ export default function ReferralsPageV2() {
                         "--"
                       )}
                     </td>{" "}
-                    <td style={tdR}>{p.total_clicks}</td>{" "}
-                    <td style={tdR}>
+                    <td className={recordCell} data-label="Clicks" style={tdR}>{p.total_clicks}</td>{" "}
+                    <td className={recordCell} data-label="Referrals" style={tdR}>
                       {p.total_referrals_converted}/{p.total_referrals_sent}
                     </td>{" "}
-                    <td style={tdSt}>
+                    <td className={recordCell} data-label="Milestone" style={tdSt}>
                       <MilestoneBadge level={p.milestone_level || "none"} />
                     </td>{" "}
-                    <td style={{ ...tdR, color: D.green }}>
+                    <td className={recordCell} data-label="Available" style={{ ...tdR, color: D.green }}>
                       {fc(p.available_balance_cents || 0)}
                     </td>{" "}
-                    <td style={{ ...tdR, color: D.amber }}>
+                    <td className={recordCell} data-label="Pending" style={{ ...tdR, color: D.amber }}>
                       {fc(p.pending_earnings_cents || 0)}
                     </td>{" "}
                   </tr>
@@ -1949,7 +1945,7 @@ export default function ReferralsPageV2() {
               No payout requests
             </div>
           ) : (
-            <div style={{ overflowX: "auto" }}>
+            <div className="ui-records-table" style={{ overflowX: "auto" }}>
               {" "}
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 {" "}
@@ -1965,21 +1961,21 @@ export default function ReferralsPageV2() {
                 </thead>{" "}
                 <tbody>
                   {payouts.map((p) => (
-                    <tr key={p.id}>
+                    <tr className={recordRow} style={rowStyle} key={p.id}>
                       {" "}
-                      <td style={tdSt}>
+                      <td className={recordCell} style={tdSt}>
                         {p.first_name} {p.last_name}
                       </td>{" "}
-                      <td style={{ ...tdR, color: D.green, fontWeight: 500 }}>
+                      <td className={recordCell} data-label="Amount" style={{ ...tdR, color: D.green, fontWeight: 500 }}>
                         {fc(p.amount_cents)}
                       </td>{" "}
-                      <td style={tdSt}>
+                      <td className={recordCell} data-label="Method" style={tdSt}>
                         {(p.payout_method || p.method || "").replace("_", " ")}
                       </td>{" "}
-                      <td style={tdSt}>
+                      <td className={recordCell} data-label="Status" style={tdSt}>
                         <Badge status={p.status} />
                       </td>{" "}
-                      <td style={tdSt}>
+                      <td className={recordCell} data-label="1099" style={tdSt}>
                         {p.requires_1099 ? (
                           <span style={{ color: D.amber, fontSize: 14 }}>
                             Yes
@@ -1988,9 +1984,10 @@ export default function ReferralsPageV2() {
                           "--"
                         )}
                       </td>{" "}
-                      <td style={tdR}>
+                      <td className={recordCell} style={tdR}>
                         {p.status === "pending" && (
                           <button
+                            className="w-full sm:w-auto"
                             onClick={() => handleApprovePayout(p.id)}
                             disabled={approvingId === p.id}
                             style={{

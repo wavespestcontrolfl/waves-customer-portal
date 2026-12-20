@@ -3,7 +3,8 @@
 .tech-field,
 .tech-field-portal.tech-treatment-zone,
 .tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark),
-.tech-field-portal.tech-estimate-sheet {
+.tech-field-portal.tech-estimate-sheet,
+.tech-field-portal.tech-sales-sheet {
   --tf-ink: var(--waves-navy, #1b2c5b);
   --tf-body: #111827;
   --tf-muted: #334155;
@@ -50,14 +51,15 @@
 }
 @media not print {
   /* Portals mounted outside the Admin shell have no --waves-ocean. */
-  html.admin-app[data-admin-theme="dark"] :is(.tf-qm-sheet, .tf-picker-panel, .tech-field-portal.tech-treatment-zone, .tech-field-portal.tech-service-photos, .tech-field-portal.tech-estimate-sheet) {
+  html.admin-app[data-admin-theme="dark"] :is(.tf-qm-sheet, .tf-picker-panel, .tech-field-portal.tech-treatment-zone, .tech-field-portal.tech-service-photos, .tech-field-portal.tech-estimate-sheet, .tech-field-portal.tech-sales-sheet) {
     --tf-ocean: var(--waves-ocean, #7dd3fc);
   }
-  html.admin-app[data-admin-theme="dark"] .tech-field-portal.tech-estimate-sheet {
+  html.admin-app[data-admin-theme="dark"] :is(.tech-field-portal.tech-estimate-sheet, .tech-field-portal.tech-sales-sheet) {
     --tf-ice: rgba(56, 189, 248, 0.18);
     --tf-ice-border: rgba(125, 211, 252, 0.35);
   }
-  html.admin-app[data-admin-theme="dark"] :is(.tech-field, .tech-field-portal.tech-treatment-zone, .tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark), .tech-field-portal.tech-estimate-sheet) {
+  html.admin-app[data-admin-theme="dark"] .tech-field-portal.tech-sales-sheet { color-scheme: dark; }
+  html.admin-app[data-admin-theme="dark"] :is(.tech-field, .tech-field-portal.tech-treatment-zone, .tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark), .tech-field-portal.tech-estimate-sheet, .tech-field-portal.tech-sales-sheet) {
     --tf-ink: var(--waves-navy, #e2ecf8);
     --tf-body: #f4f5f6;
     --tf-muted: #cbd5e1;
@@ -132,6 +134,9 @@
 .tf-btn-outline { color: var(--tf-ocean); border-color: var(--tf-line-strong); background: var(--tf-surface); }
 .tf-primary { width: 100%; background: var(--tf-gold); border-color: var(--tf-gold-border); color: var(--tf-gold-ink); font-weight: 700; }
 .tf-primary:hover:not(:disabled) { background: var(--waves-gold-hover, #f2cb00); opacity: 1; }
+/* The shared yellow button (admin-waves.css) leaves the field workspace out: the same look here. */
+.tech-field .ui-control.ui-btn-primary:not([aria-pressed], [aria-current], [aria-expanded], [role="tab"]) { min-height: 48px; border-color: var(--tf-gold-border); border-radius: 10px; background: var(--tf-gold); color: var(--tf-gold-ink); font-weight: 700; }
+.tech-field .ui-control.ui-btn-primary:not([aria-pressed], [aria-current], [aria-expanded], [role="tab"]):hover:not(:disabled) { background: var(--waves-gold-hover, #f2cb00); }
 .tf-btn-protocols { width: 100%; background: var(--tf-ice); border-color: var(--tf-ice-border); color: var(--tf-ocean); font-weight: 700; }
 .tf-back-btn { border-color: transparent; background: transparent; color: var(--tf-ocean); padding-inline: 2px; margin-bottom: 6px; }
 .tf-ghost { border-color: transparent; background: transparent; color: var(--tf-muted); }
@@ -424,7 +429,8 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 
 /* Controls shared by the field tools, within the technician workspace. */
 .tech-field :is(.tf-lawn-fields, .tf-truck-row, .tf-docs-filter-grid, .tf-tool-page) :is(input, select, textarea):focus-visible,
-.tech-field-portal.tech-estimate-sheet :is(button, input, a):focus-visible {
+.tech-field-portal.tech-estimate-sheet :is(button, input, a):focus-visible,
+.tech-sales-sheet :is(button, input, select, textarea, a):focus-visible {
   outline: 2px solid var(--tf-ocean);
   outline-offset: 2px;
 }
@@ -549,3 +555,55 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tf-social-status--ok { color: var(--tf-ok-ink, #065f46); }
 .tf-social-status--warn { color: var(--tfx-amber); }
 .tf-social-status--err { color: var(--tfx-red); }
+
+/* Field sales popups (FieldLeadModal, field-context ConsultationOutcomeSheet). */
+.tech-sales-sheet.tf-sales-backdrop {
+  --ui-control-height: 48px;
+  position: fixed; inset: 0; z-index: 9999; font-family: "Roboto", system-ui, sans-serif;
+  display: flex; align-items: center; justify-content: center; box-sizing: border-box;
+  background: rgba(9, 9, 11, 0.56);
+  padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+}
+.tech-sales-sheet .tf-sales-sheet {
+  width: 100%; max-width: 520px; max-height: 100%; box-sizing: border-box;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--tf-surface, #ffffff); color: var(--tf-body, #111827);
+  border: 1px solid var(--tf-line, #d7e4ef); border-radius: 14px;
+  box-shadow: 0 20px 60px rgba(9, 9, 11, 0.24); overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .tech-sales-sheet.tf-sales-backdrop { padding: 0; }
+  .tech-sales-sheet .tf-sales-sheet {
+    height: 100%; max-width: none; border: 0; border-radius: 0;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+}
+.tech-sales-sheet .tf-sales-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-shrink: 0; padding: 12px 16px; border-bottom: 1px solid var(--tf-line, #d7e4ef); }
+.tech-sales-sheet .tf-sales-head-copy { min-width: 0; flex: 1; }
+.tech-sales-sheet .tf-sales-head-copy .tf-sales-sub { max-height: 4.05em; overflow-y: auto; }
+.tech-sales-sheet .tf-sales-title { margin: 0; font-size: 18px; line-height: 1.3; font-weight: 700; color: var(--tf-ink, #1b2c5b); }
+.tech-sales-sheet .tf-sales-sub { margin: 2px 0 0; font-size: 14px; line-height: 1.35; color: var(--tf-muted, #334155); overflow-wrap: anywhere; }
+.tech-sales-sheet .tf-sales-close { flex-shrink: 0; border-radius: 999px; padding: 0 14px; }
+.tech-sales-sheet .tf-sales-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 16px; display: flex; flex-direction: column; gap: 12px; }
+.tech-sales-sheet .tf-sales-foot { flex-shrink: 0; overflow-y: auto; max-height: 45%; padding: 12px 16px 16px; border-top: 1px solid var(--tf-line, #d7e4ef); display: flex; flex-direction: column; gap: 10px; }
+.tech-sales-sheet .tf-sales-card { background: var(--tfx-bg, #f3f7fa); border: 1px solid var(--tf-line, #d7e4ef); border-radius: 14px; padding: 14px; overflow-wrap: anywhere; }
+.tech-sales-sheet .tf-sales-card-name { font-size: 16px; font-weight: 700; color: var(--tf-ink, #1b2c5b); }
+.tech-sales-sheet .tf-sales-stack { display: flex; flex-direction: column; gap: 10px; }
+.tech-sales-sheet .tf-sales-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tech-sales-sheet .tf-sales-label { display: block; font-size: 14px; font-weight: 600; color: var(--tf-ink, #1b2c5b); }
+.tech-sales-sheet .tf-sales-hint { margin: 0; font-size: 14px; line-height: 1.35; color: var(--tf-muted, #334155); }
+.tech-sales-sheet .tf-sales-locked { margin: 0; font-size: 16px; line-height: 1.5; color: var(--tf-body, #111827); }
+.tech-sales-sheet .tf-sales-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.tech-sales-sheet .tf-sales-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tech-sales-sheet .tf-sales-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.tech-sales-sheet .tf-input { min-width: 0; margin-top: 0; padding: 10px 12px; }
+.tech-sales-sheet .tf-sales-textarea { --ui-control-height: 92px; min-height: 92px; resize: vertical; line-height: 1.45; }
+.tech-sales-sheet .tf-chip { min-width: 0; overflow-wrap: anywhere; }
+.tech-sales-sheet .tf-sales-pair-btn { width: 100%; display: inline-flex; align-items: center; justify-content: center; text-align: center; padding-inline: 8px; }
+.tech-sales-sheet .tf-chip:is([aria-pressed="true"], [aria-checked="true"]),
+.tech-sales-sheet .tf-chip:is([aria-pressed="true"], [aria-checked="true"]):hover { background: var(--tf-ocean, #065a8c); border-color: var(--tf-ocean, #065a8c); color: var(--tf-on-ocean, #ffffff); }
+.tech-sales-sheet .tf-sales-alert { margin: 0; }
+.tech-sales-sheet .tf-primary { width: 100%; font-size: 16px; }
+.tech-sales-sheet .tf-sales-success { margin: auto; text-align: center; padding: 28px 16px; color: var(--tf-ink, #1b2c5b); }
+.tech-sales-sheet .tf-sales-check { font-size: 40px; line-height: 1; margin-bottom: 8px; color: var(--tf-ocean, #065a8c); }
+.tech-sales-sheet .tf-sales-done { font-size: 16px; font-weight: 700; }

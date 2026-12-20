@@ -1,12 +1,13 @@
+// admin-ui-standard: v1
 // Stock inside an expanded Inventory product: one form for a restock, a
 // physical count, a correction or a loss, and the history those saves add to.
 // Movement rows carry costs, so the page renders this for an admin only
 // (owner 2026-10-03, "narrow").
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Card, Field, Input, Select } from "../../components/ui";
+import { Button, Field, Input, Select } from "../../components/ui";
 import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
 import { formatETDate } from "../../lib/timezone";
-import { LoadRetry, adminFetch, unitText } from "./inventoryCompactHelpers";
+import { DetailSection, LoadRetry, adminFetch, unitText } from "./inventoryCompactHelpers";
 
 // One key per draft: the server applies a draft once, so a repeat send (a
 // double tap, a retry after a lost reply) never moves the stock twice.
@@ -89,9 +90,8 @@ function StockAdjustment({ product, showToast, onSaved }) {
   const isCount = draft.movementType === "count";
   const after = stockAfter(onHand, draft);
   return (
-    <Card className="p-3">
-      <div className="text-ui-body text-ink-secondary mb-[8px]">Manual Adjustment</div>
-      <div className="grid grid-cols-2 gap-[8px]">
+    <DetailSection title="Manual Adjustment">
+      <fieldset disabled={saving} className="m-0 grid min-w-0 grid-cols-2 gap-2 border-0 p-0">
         <Field label="Type" className="col-span-full">
           <Select value={draft.movementType} onChange={set("movementType")}>
             <option value="restock">Restock</option>
@@ -116,11 +116,11 @@ function StockAdjustment({ product, showToast, onSaved }) {
         <Field label="Lot number"><Input value={draft.lotNumber} onChange={set("lotNumber")} /></Field>
         <Field label="Reason"><Input value={draft.reason} onChange={set("reason")} /></Field>
         <Field label="Note" className="col-span-full"><Input value={draft.note} onChange={set("note")} /></Field>
-      </div>
-      <Button onClick={save} variant="primary" className="mt-[8px] w-full" disabled={saving}>
+      </fieldset>
+      <Button onClick={save} variant="primary" className="w-full" disabled={saving}>
         {saving ? "Applying…" : isCount ? "Save count" : "Apply Adjustment"}
       </Button>
-    </Card>
+    </DetailSection>
   );
 }
 
@@ -199,14 +199,13 @@ export default function ProductStockPanel({ product, showToast, onInventoryChang
     onInventoryChanged?.();
   };
   return (
-    <div className="grid grid-cols-1 md:grid-cols-[minmax(260px,380px)_minmax(0,1fr)] gap-[12px] mt-[14px]">
+    <>
       <StockAdjustment product={product} showToast={showToast} onSaved={onSaved} />
-      <Card className="p-3 min-w-[0px]">
-        <div className="text-ui-body text-ink-secondary mb-[8px]">Movement History</div>
+      <DetailSection title="Movement History">
         {loading && <div className="text-ink-secondary text-ui-body">Loading movements...</div>}
         {!loading && error && <LoadRetry what="movement history" error={error} onRetry={load} />}
         {!loading && !error && <MovementList movements={movements} />}
-      </Card>
-    </div>
+      </DetailSection>
+    </>
   );
 }

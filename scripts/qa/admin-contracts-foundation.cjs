@@ -166,6 +166,15 @@ async function main() {
       await page.getByRole('button', { name: 'Email', exact: true }).click();
       await page.getByRole('status').filter({ hasText: 'EMAIL sent' }).waitFor();
       assert.ok(report.requests.some((r) => r.key === 'POST /api/admin/contracts/qa-request/send-email' && JSON.stringify(r.body) === '{}'));
+      if (width === 390) {
+        const actions = page.getByRole('button', { name: 'Email', exact: true }).locator('..');
+        const row = await actions.evaluate((el) => ({
+          tops: [...el.querySelectorAll('button')].map((button) => button.offsetTop),
+          scrollable: el.scrollWidth > el.clientWidth && getComputedStyle(el).overflowX === 'auto',
+        }));
+        assert.equal(new Set(row.tops).size, 1, 'Keep request actions on one phone row');
+        assert.ok(row.scrollable, 'Phone users can scroll to the last action');
+      }
       const requestsShot = path.join(output, `requests-${width}.png`);
       await page.screenshot({ path: requestsShot, fullPage: true });
       report.screenshots.push(requestsShot);

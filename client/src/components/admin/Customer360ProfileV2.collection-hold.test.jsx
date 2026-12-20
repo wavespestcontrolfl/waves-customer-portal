@@ -13,6 +13,11 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Customer360ProfileV2 from './Customer360ProfileV2';
 
+// Answers the shared confirm step: the yellow button names the action, Cancel sends nothing.
+const answer = async (title, button) => fireEvent.click(
+  within(await screen.findByRole('dialog', { name: title })).getByRole('button', { name: button }),
+);
+
 // The record's header links need a router.
 const render = (ui) => renderView(ui, { wrapper: MemoryRouter });
 
@@ -133,24 +138,25 @@ describe('Customer 360 collections dispute-hold notice', () => {
 
   it('asks for confirmation, explains the release, and does nothing on cancel', async () => {
     const fetchMock = installFetch();
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Release hold/i }));
 
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
-    expect(confirmSpy.mock.calls[0][0]).toMatch(/automatic charges/i);
-    expect(confirmSpy.mock.calls[0][0]).toMatch(/invoice that was held back will be sent/i);
+    const step = await screen.findByRole('dialog', { name: 'Release this billing hold?' });
+    expect(step).toHaveTextContent(/automatic charges/i);
+    expect(step).toHaveTextContent(/invoice that was held back will be sent/i);
+    fireEvent.click(within(step).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(step).not.toBeInTheDocument());
     expect(releaseCalls(fetchMock)).toHaveLength(0);
     expect((await notice()).getByText(/Billing on hold/i)).toBeInTheDocument();
   });
 
   it('releases on confirm, hides the notice, and says what happens next', async () => {
     const fetchMock = installFetch();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Release hold/i }));
+    await answer('Release this billing hold?', 'Release hold');
 
     expect(await screen.findByText(/Billing hold released/i)).toBeInTheDocument();
     expect(screen.queryByText(/Billing on hold — customer disputed/i)).not.toBeInTheDocument();
@@ -173,10 +179,10 @@ describe('Customer 360 collections dispute-hold notice', () => {
         });
       },
     });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Release hold/i }));
+    await answer('Release this billing hold?', 'Release hold');
 
     expect(await screen.findByText(/Dispute released; the earlier wrong-number\/wrong-party hold stays\./i)).toBeInTheDocument();
     // the dispute notice is gone (charging resumes) but the holds were re-read, not blanked
@@ -196,10 +202,10 @@ describe('Customer 360 collections dispute-hold notice', () => {
         return response({ error: 'This hold changed — reload' }, 409);
       },
     });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Release hold/i }));
+    await answer('Release this billing hold?', 'Release hold');
 
     expect(await screen.findByText(/This hold changed — reload/i)).toBeInTheDocument();
     // re-fetched: the newer hold is now the one shown, and nothing was released
@@ -218,10 +224,10 @@ describe('Customer 360 collections dispute-hold notice', () => {
         return response({ error: 'This hold changed — reload' }, 409);
       },
     });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Release hold/i }));
+    await answer('Release this billing hold?', 'Release hold');
 
     // the message first shows in the hold box, then moves out of it when the re-read finds no hold
     await waitFor(() => {
@@ -232,10 +238,10 @@ describe('Customer 360 collections dispute-hold notice', () => {
 
   it('shows the server error and keeps the hold when the release fails', async () => {
     installFetch({ release: () => response({ error: 'Could not release the hold' }, 500) });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Release hold/i }));
+    await answer('Release this billing hold?', 'Release hold');
 
     expect(await screen.findByText(/Could not release the hold/i)).toBeInTheDocument();
     expect((await notice()).getByText(/Billing on hold — customer disputed/i)).toBeInTheDocument();
@@ -243,10 +249,10 @@ describe('Customer 360 collections dispute-hold notice', () => {
 
   it('turns a 403 into a plain admin-only message', async () => {
     installFetch({ release: () => response({ error: 'Admin access required' }, 403) });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Release hold/i }));
+    await answer('Release this billing hold?', 'Release hold');
 
     expect(await screen.findByText(/Only an admin can release a billing hold/i)).toBeInTheDocument();
   });
@@ -272,7 +278,6 @@ describe('Customer 360 collections dispute-hold notice', () => {
 
     it('shows the hold next to Charge now and names it in the confirm', async () => {
       const fetchMock = installFetch({ detailExtra: MEMBER });
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
       const { charge } = await openBilling();
 
       expect(await screen.findByText(/A charge you make here goes past the hold/i)).toBeInTheDocument();
@@ -282,26 +287,29 @@ describe('Customer 360 collections dispute-hold notice', () => {
       expect(screen.getAllByRole('button', { name: /Release hold/i })).toHaveLength(1);
 
       fireEvent.click(charge);
-      expect(confirmSpy.mock.calls[0][0]).toMatch(/billing hold/i);
-      expect(confirmSpy.mock.calls[0][0]).toMatch(/goes past the hold/i);
+      const step = await screen.findByRole('dialog', { name: 'Charge past billing hold?' });
+      expect(step).toHaveTextContent(/goes past the hold/i);
+      fireEvent.click(within(step).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(step).not.toBeInTheDocument());
       expect(chargeNowCalls(fetchMock)).toHaveLength(0);
     });
 
     it('a failed hold read reads as UNKNOWN, not "no hold": warns beside Charge now and needs an extra confirm', async () => {
       const fetchMock = installFetch({ detailExtra: MEMBER, holdsResponse: () => response({ error: 'boom' }, 500) });
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
       const { charge } = await openBilling();
 
       expect(await screen.findByText(/Couldn't check for a billing hold — reload before charging/i)).toBeInTheDocument();
 
       fireEvent.click(charge);
-      expect(confirmSpy).toHaveBeenCalledTimes(1);
-      expect(confirmSpy.mock.calls[0][0]).toMatch(/Couldn't check for a billing hold/i);
+      const step = await screen.findByRole('dialog', { name: 'Charge with unknown billing hold?' });
+      expect(step).toHaveTextContent(/Couldn't check for a billing hold/i);
+      fireEvent.click(within(step).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(step).not.toBeInTheDocument());
       expect(chargeNowCalls(fetchMock)).toHaveLength(0);
 
       // an operator who confirms the extra warning can still charge
-      confirmSpy.mockReturnValue(true);
       fireEvent.click(charge);
+      await answer('Charge with unknown billing hold?', 'Charge $100.00 anyway');
       await waitFor(() => expect(chargeNowCalls(fetchMock)).toHaveLength(1));
     });
 
@@ -313,7 +321,6 @@ describe('Customer 360 collections dispute-hold notice', () => {
 
     it('with a verified no-hold the confirm is the ordinary one and no warning shows', async () => {
       const fetchMock = installFetch({ detailExtra: MEMBER, holds: [] });
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
       const { charge } = await openBilling();
       await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/collection-holds'))).toBe(true));
       await waitFor(() => expect(screen.queryByText(/Checking for a billing hold/i)).not.toBeInTheDocument());
@@ -321,7 +328,7 @@ describe('Customer 360 collections dispute-hold notice', () => {
       fireEvent.click(charge);
       // the confirm names the month the list shows (this ET month by default)
       const thisMonth = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', year: 'numeric' });
-      expect(confirmSpy.mock.calls[0][0]).toBe(`Charge Avery Customer $100.00 for ${thisMonth} dues now?`);
+      expect(await screen.findByText(`Charge Avery Customer $100.00 for ${thisMonth} dues now?`)).toBeInTheDocument();
       expect(screen.queryByText(/goes past the hold/i)).not.toBeInTheDocument();
       expect(screen.queryByText(/Couldn't check/i)).not.toBeInTheDocument();
     });

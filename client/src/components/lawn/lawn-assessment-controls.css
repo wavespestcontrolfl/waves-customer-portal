@@ -1,0 +1,7 @@
+/* The field workspace keeps its pill buttons. Admin V2 overrides these in admin-waves.css. */
+.ui-control.lawn-assessment-action {
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+.ui-control.lawn-assessment-outline { border: 1px solid currentColor; }

@@ -367,7 +367,7 @@ async function enrollPaidInvoiceReviewWithAlert(updatedInvoice) {
 function classifyReceiptClaim(claim) {
   if (claim.inFlight && !claim.byOperator) return { queued: true, canSend: false, error: null };
   if (claim.inFlight) return { queued: false, canSend: false, error: 'another receipt send for this invoice is in progress — resend from the Invoices page' };
-  if (claim.alreadySent) return { queued: false, canSend: false, error: 'receipt already sent' };
+  if (claim.alreadySent) return { queued: false, alreadySent: true, canSend: false, error: null };
   if (claim.error) return { queued: false, canSend: false, error: `receipt claim failed: ${claim.error}` };
   return { queued: false, canSend: true, error: null };
 }
@@ -423,7 +423,7 @@ async function deliverInlineManualReceipt(id, updatedInvoice, via, database) {
   const claim = await claimReceiptJobForOperatorSend(id, { sawUnsent: !updatedInvoice.receipt_sent_at }).catch((err) => ({ error: err.message }));
   const state = classifyReceiptClaim(claim);
   if (!state.canSend) {
-    return { queued: state.queued, emailResult: state.error ? { ok: false, error: state.error } : null, smsResult: null };
+    return { queued: state.queued, alreadySent: state.alreadySent, emailResult: state.error ? { ok: false, error: state.error } : null, smsResult: null };
   }
   const { emailResult, smsResult } = await sendInlineReceiptChannels(id, claim, via, database);
   const channels = [];
@@ -443,6 +443,7 @@ function formatReceiptOutcome(opts, delivery) {
   if (!opts.sendReceipt) return null;
   if (opts.queueReceipt && !opts.receiptQueued) return { manual: true };
   if (delivery.queued) return { queued: true };
+  if (delivery.alreadySent) return { alreadySent: true };
   return { email: delivery.emailResult, sms: delivery.smsResult };
 }
 

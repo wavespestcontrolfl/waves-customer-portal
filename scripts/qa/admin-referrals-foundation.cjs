@@ -417,6 +417,28 @@ async function main() {
     report.geometry.push({ name, measurements });
   }
 
+  async function checkRecords(page, name, width) {
+    const row = page.locator("table tbody tr").first();
+    await row.waitFor();
+    const layout = await row.evaluate((node) => {
+      const panel = node.closest("table").parentElement;
+      return {
+        extra: panel.scrollWidth - panel.clientWidth,
+        stacked: getComputedStyle(node).display === "grid",
+        labels: [...node.querySelectorAll("td[data-label]")].map((cell) =>
+          getComputedStyle(cell, "::before").content),
+      };
+    });
+    if (width <= 1100) {
+      check(`${name} rows fit without sideways scrolling`, layout.extra <= 1);
+      check(`${name} stacks fields with visible labels`,
+        layout.stacked && layout.labels.length > 0 && layout.labels.every((label) => label !== "none"));
+    } else {
+      check(`${name} keeps desktop columns`, !layout.stacked);
+    }
+    await screenshot(page, name);
+  }
+
   async function assertButtonContrast(page, name, labels) {
     const results = [];
     for (const label of labels) {
@@ -625,6 +647,7 @@ async function main() {
           notes: "Synthetic browser check",
         });
 
+        await checkRecords(page, `queue-records-${width}`, width);
         const queueContrast = await assertButtonContrast(
           page,
           `queue-${width}`,
@@ -722,6 +745,7 @@ async function main() {
         await page
           .getByLabel("Search promoters", { exact: true })
           .waitFor();
+        await checkRecords(page, `promoters-records-${width}`, width);
         const enrollTrigger = page.getByRole("button", {
           name: "Enroll Customer",
           exact: true,
@@ -764,6 +788,7 @@ async function main() {
         await page
           .getByRole("button", { name: "Payouts", exact: true })
           .click();
+        await checkRecords(page, `payouts-records-${width}`, width);
         const [approveContrast] = await assertButtonContrast(
           page,
           `payouts-${width}`,

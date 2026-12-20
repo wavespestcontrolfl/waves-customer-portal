@@ -34,13 +34,10 @@ function fixture(api, method, body) {
     { sqft_bracket: 5000, tier: 'standard', monthly_price: 70 }, { sqft_bracket: 5000, tier: 'enhanced', monthly_price: 95 }, { sqft_bracket: 5000, tier: 'premium', monthly_price: 120 },
   ], bermuda: [], zoysia: [], bahia: [] } };
   if (api === '/admin/pricing-config/discount-rules') return { rules: [{ service_key: 'pest', tier_qualifier: true, max_discount_pct: 15, exclude_from_pct_discount: false, flat_credit: 25, flat_credit_min_tier: 'gold', notes: 'Synthetic rule' }] };
-  if (api === '/admin/inventory') return { products: [{ id: 'product-1', product_name: 'Synthetic treatment', category: 'Pest', active_ingredient: 'Synthetic ingredient', best_price: 42, unit_price: 1.25 }] };
-  if (api === '/admin/pricing-proposals') return { proposals: [{ id: 17, config_key: 'global_labor_rate', current_value: 35, proposed_value: 40, pct_change: 14.3, trigger_source: 'margin-monitor', status: 'pending', created_at: now, evidence: { sample: 10 }, price_impact: { annual: 200 } }] };
   if (api === '/admin/pricing-config/changelog') return { entries: [{ id: 'change-1', changed_at: now, version_from: 1, version_to: 2, category: 'rule', summary: 'Synthetic pricing rule update', changed_by: 'Fixture operator', rationale: 'Synthetic rationale', affected_services: ['pest'], before_value: 35, after_value: 40 }] };
   if (/^\/admin\/pricing-config\/[^/]+$/.test(api) && method === 'PUT') return { success: true, received: body };
   if (/^\/admin\/pricing-config\/lawn-brackets\//.test(api) && method === 'PUT') return { success: true };
   if (/^\/admin\/pricing-config\/discount-rules\//.test(api) && method === 'PUT') return { success: true };
-  if (/^\/admin\/pricing-proposals\/\d+\/(approve|reject)$/.test(api) && method === 'POST') return { success: true, changelog_id: 22 };
   return null;
 }
 
@@ -132,14 +129,21 @@ async function main() {
     browser = await launchBrowser();
     const desktop = await openPage(1440);
 
-    await scenario('logic workspace, category reads and config mutation parity', async () => {
+    const openService = async (page, name) => {
+      const back = page.getByRole('button', { name: 'All prices', exact: true });
+      if (await back.count()) await back.click();
+      await page.getByRole('button', { name, exact: true }).click();
+      await page.getByRole('heading', { name, level: 2 }).waitFor();
+    };
+
+    await scenario('prices: service list, reads and config mutation parity', async () => {
       await desktop.goto(`${server.baseUrl}/admin/pricing-logic?section=logic`);
       await desktop.getByRole('heading', { name: 'Pricing', level: 1 }).waitFor();
+      await assertFoundation(desktop);
+      await shot(desktop, 'pricing-list-desktop-1440');
+      await openService(desktop, 'Labor & fees');
       await desktop.getByText('Loaded labor rate', { exact: true }).waitFor();
       await assertFoundation(desktop);
-      await assertAuditSeconds(desktop);
-      await shot(desktop, 'pricing-audit-desktop-1440', desktop.getByRole('heading', { name: 'Recent changes', exact: true }).locator('../..'));
-      await desktop.getByText('Loaded labor rate', { exact: true }).click();
       await desktop.getByTitle('Click to edit').first().click();
       const editor = desktop.locator('input[type="number"]').last();
       await editor.fill('42');
@@ -147,44 +151,39 @@ async function main() {
         desktop.waitForRequest((request) => request.url().endsWith('/api/admin/pricing-config/global_labor_rate') && request.method() === 'PUT' && request.postDataJSON().data.value === 42),
         editor.press('Enter'),
       ]);
-      await desktop.getByRole('button', { name: 'Lawn', exact: true }).click();
+      await openService(desktop, 'Lawn');
       await desktop.getByRole('table', { name: 'Monthly lawn price brackets' }).waitFor();
-      await desktop.getByRole('button', { name: 'WaveGuard', exact: true }).click();
+      await openService(desktop, 'WaveGuard');
       await desktop.getByRole('table', { name: 'Service discount rules' }).waitFor();
-      await desktop.getByRole('button', { name: 'Products', exact: true }).click();
-      await desktop.getByText('Synthetic treatment', { exact: true }).waitFor();
-      await desktop.getByRole('button', { name: 'Proposals', exact: true }).click();
-      await desktop.getByRole('button', { name: 'Review', exact: true }).click();
-      const proposalDialog = desktop.getByRole('dialog', { name: 'Proposal #17' });
-      await proposalDialog.waitFor();
-      await proposalDialog.getByLabel('Review notes').fill('Synthetic approval note');
-      await Promise.all([
-        desktop.waitForRequest((request) => request.url().endsWith('/api/admin/pricing-proposals/17/approve') && request.method() === 'POST' && request.postDataJSON().review_notes === 'Synthetic approval note'),
-        proposalDialog.getByRole('button', { name: 'Approve', exact: true }).click(),
-      ]);
-      await desktop.getByRole('button', { name: 'Changelog', exact: true }).click();
-      await desktop.getByText('Synthetic pricing rule update', { exact: true }).waitFor();
+      await shot(desktop, 'pricing-waveguard-desktop-1440');
+      await desktop.getByRole('searchbox', { name: 'Search' }).fill('labor rate');
+      await desktop.getByText('Loaded labor rate', { exact: true }).waitFor();
+      assert.equal(await desktop.getByRole('table').count(), 0);
+    });
+    await scenario('price history distinguishes writes within one minute', async () => {
+      await desktop.goto(`${server.baseUrl}/admin/pricing-logic?service=history`);
+      await assertAuditSeconds(desktop);
       await desktop.getByText('Synthetic pricing rule update', { exact: true }).click();
       await desktop.getByText('Synthetic rationale', { exact: true }).waitFor();
-      await shot(desktop, 'pricing-logic-desktop-1440');
+      await assertFoundation(desktop);
+      await shot(desktop, 'pricing-history-desktop-1440');
     });
 
     const mobile = await openPage(390);
-    await scenario('mobile pricing audit distinguishes writes within one minute', async () => {
-      await mobile.goto(`${server.baseUrl}/admin/pricing-logic?section=logic`);
-      await mobile.getByText('Loaded labor rate', { exact: true }).waitFor();
-      await assertAuditSeconds(mobile);
-      await assertFoundation(mobile);
-      assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-      await shot(mobile, 'pricing-audit-mobile-390', mobile.getByRole('heading', { name: 'Recent changes', exact: true }).locator('../..'));
-    });
-    await scenario('mobile pricing logic remains readable without page overflow', async () => {
-      await mobile.goto(`${server.baseUrl}/admin/pricing-logic?section=margins`);
-      await mobile.getByRole('table', { name: 'Service margins' }).waitFor();
-      await assertFoundation(mobile);
-      assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-      await shot(mobile, 'pricing-logic-mobile-390');
-    });
+    for (const [name, url, ready] of [
+      ['list', '/admin/pricing-logic', (page) => page.getByRole('button', { name: 'Price history', exact: true })],
+      ['service', '/admin/pricing-logic?service=global', (page) => page.getByText('Loaded labor rate', { exact: true })],
+      ['history', '/admin/pricing-logic?service=history', (page) => page.getByText('Recent changes', { exact: true })],
+      ['margins', '/admin/pricing-logic?section=margins', (page) => page.getByRole('table', { name: 'Service margins' })],
+    ]) {
+      await scenario(`mobile ${name} is readable without page overflow`, async () => {
+        await mobile.goto(`${server.baseUrl}${url}`);
+        await ready(mobile).waitFor();
+        await assertFoundation(mobile);
+        assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        await shot(mobile, `pricing-${name}-mobile-390`);
+      });
+    }
 
     assert.deepEqual(report.unmatched, []);
     assert.deepEqual(report.consoleErrors, []);

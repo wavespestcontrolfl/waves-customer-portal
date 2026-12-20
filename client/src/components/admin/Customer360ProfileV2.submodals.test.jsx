@@ -108,8 +108,8 @@ describe('Customer360ProfileV2 sub-modals', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit customer' });
 
-    // The overlay root (backdrop) is the dialog panel's parent.
-    fireEvent.click(dialog.parentElement);
+    // The backdrop is the shared dialog's first layer, behind its panel.
+    fireEvent.click(dialog.firstElementChild);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit customer' })).not.toBeInTheDocument());
     expect(onClose).not.toHaveBeenCalled();
   });

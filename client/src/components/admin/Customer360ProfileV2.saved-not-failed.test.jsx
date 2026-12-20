@@ -99,7 +99,6 @@ describe('Saved work on the customer record never reads as failed', () => {
     localStorage.setItem('waves_admin_token', 'test-token');
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     vi.spyOn(window, 'matchMedia').mockImplementation((q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
   afterEach(() => {
     cleanup();
@@ -132,6 +131,7 @@ describe('Saved work on the customer record never reads as failed', () => {
     await openRecord('billing');
     const before = state.reads().length;
     fireEvent.click(await screen.findByRole('button', { name: /Charge now/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Charge \$55\.00/ }));
     expect(await screen.findByText('Payment $55.00 completed')).toBeInTheDocument();
     expect(await screen.findByText(SAVED)).toBeInTheDocument();
     expect(state.reads().length).toBe(before + 1);
@@ -225,7 +225,7 @@ describe('Saved work on the customer record never reads as failed', () => {
       contracts: [{ id: 'auto-1', contractType: 'autopay_authorization', status: 'sent', createdAt: '2026-12-01T15:00:00Z' }],
     } });
     await openRecord('contracts');
-    fireEvent.click(await screen.findByText('Auto Pay authorization'));
+    fireEvent.click(await screen.findByText('Auto Pay authorization', { selector: 'strong' }));
     expect(screen.getByLabelText('Renewal date')).toBeDisabled();
     expect(screen.getByText('An unsigned request is open. Cancel it in Contract history to change these details.')).toBeInTheDocument();
   });

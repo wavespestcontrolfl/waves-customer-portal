@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GoogleMap, Marker, useJsApiLoader } from "@react-google-maps/api";
-import { ActionFeedback, Badge, Button, Card, CardBody, Checkbox, Field, Input, Select } from "../ui";
+import { ActionFeedback, Badge, Button, Card, CardBody, Checkbox, Field, Input, SearchInput, Select } from "../ui";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 
 const MAPS_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "";
@@ -314,7 +314,7 @@ function FilterBar({ q, status, onQ, onStatus }) {
   return (
     <div className="flex flex-wrap items-end gap-3">
       <div className="min-w-0 flex-1 basis-56">
-        <Input id="cg-search" type="search" aria-label="Search" value={q} onChange={(e) => onQ(e.target.value)} />
+        <SearchInput id="cg-search" aria-label="Search" value={q} onChange={(e) => onQ(e.target.value)} />
       </div>
       <div className="w-full sm:w-48">
         <Field id="cg-status" label="Gate status">

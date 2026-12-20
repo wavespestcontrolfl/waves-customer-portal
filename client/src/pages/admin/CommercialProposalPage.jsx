@@ -1267,7 +1267,7 @@ function CommercialProposalEditor() {
   const programChooser = (
     <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Choose a program to add">
       {PROGRAM_TEMPLATES.map((t) => (
-        <Button key={t.service} variant="secondary" size="sm" onClick={() => addProgramFromTemplate(t)}>
+        <Button key={t.service} size="sm" onClick={() => addProgramFromTemplate(t)}>
           {t.label} · {PROGRAM_FREQUENCY_PRESETS.find((f) => f.perYear === t.frequencyPerYear)?.label || `${t.frequencyPerYear} visits a year`}
         </Button>
       ))}
@@ -1617,7 +1617,7 @@ function CommercialProposalEditor() {
         <fieldset disabled={sending || markingWon} className="flex-1 min-w-0 w-full space-y-5 m-0 p-0 border-0">
           {!locked && (
             <div className="flex flex-wrap items-center gap-3">
-              <Button variant="secondary" size="sm" onClick={generateFromEstimate} disabled={generating}>
+              <Button size="sm" onClick={generateFromEstimate} disabled={generating}>
                 {generating ? <Loader2 size={15} className="animate-spin" /> : <Wand2 size={15} />}
                 Generate from estimate
               </Button>
@@ -1840,7 +1840,7 @@ function CommercialProposalEditor() {
                   Price by service program (a price per application) instead of building line items?
                 </span>
                 {programChooserOpen ? programChooser : (
-                  <Button variant="secondary" size="sm" onClick={() => setProgramChooserOpen(true)}>
+                  <Button size="sm" onClick={() => setProgramChooserOpen(true)}>
                     <Plus size={14} /> Add program
                   </Button>
                 )}
@@ -1992,7 +1992,7 @@ function CommercialProposalEditor() {
                 building lines are not saved alongside programs. Use each program&rsquo;s &ldquo;Covers&rdquo; field for building labels.
               </span>
               {!locked && buildings.some((b) => (b.lineItems || []).some((l) => String(l.description || '').trim())) && (
-                <Button variant="secondary" size="sm"
+                <Button variant="ghost" size="sm"
                   onClick={() => { markBuildingsEdit(); setBuildings([emptyBuilding(0, taxUnderUse(familyRule('other')))]); }}>
                   <Trash2 size={14} /> Clear building lines
                 </Button>
@@ -2136,7 +2136,7 @@ function CommercialProposalEditor() {
           })}
 
           {!locked && !programsMode && (
-            <Button variant="secondary" size="sm" onClick={addBuilding}>
+            <Button size="sm" onClick={addBuilding}>
               <Plus size={15} /> Add building
             </Button>
           )}
@@ -2386,7 +2386,6 @@ function CommercialProposalEditor() {
                       <Button
                         type="button"
                         size="sm"
-                        variant="secondary"
                         className="mt-2"
                         data-testid="proposal-fix-terms-conflict"
                         onClick={() => {
@@ -2444,7 +2443,7 @@ function CommercialProposalEditor() {
                   {saving ? 'Saving…' : dirty || !savedOnce ? 'Save proposal' : 'Saved'}
                 </Button>
               )}
-              <Button variant="secondary" className="w-full" onClick={downloadPdf} disabled={downloading}>
+              <Button className="w-full" onClick={downloadPdf} disabled={downloading}>
                 {downloading ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />} Download PDF
               </Button>
 
@@ -2452,7 +2451,7 @@ function CommercialProposalEditor() {
                 <p className="text-13 text-zinc-600">The bid validity date has passed. Save a later Valid through date before sending or marking this proposal won.</p>
               )}
               {!locked && !fixedDeadlinePassed && (
-                <Button variant="secondary" className="w-full" onClick={sendProposal} disabled={sending || saving}>
+                <Button className="w-full" onClick={sendProposal} disabled={sending || saving}>
                   {sending ? <Loader2 size={15} className="animate-spin" /> : <SendIcon size={15} />} Review and send
                 </Button>
               )}
@@ -2468,7 +2467,7 @@ function CommercialProposalEditor() {
               )}
 
               {savedOnce && !estimate?.archivedAt && !fixedDeadlinePassed && canMarkProposalWon(estimate) && (
-                <Button variant="secondary" className="w-full" onClick={markWon} disabled={markingWon}>
+                <Button className="w-full" onClick={markWon} disabled={markingWon}>
                   {markingWon ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />} Mark won
                 </Button>
               )}

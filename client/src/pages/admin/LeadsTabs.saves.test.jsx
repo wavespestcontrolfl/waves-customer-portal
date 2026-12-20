@@ -263,7 +263,7 @@ describe('links and load errors', () => {
 
   it('a link with a search word fills the box and looks at every stage', async () => {
     mount('/admin/leads?search=9415550123');
-    expect(await screen.findByRole('searchbox', { name: 'Search leads' })).toHaveValue('9415550123');
+    expect(await screen.findByRole('searchbox', { name: 'Search' })).toHaveValue('9415550123');
     expect(firstList()).toContain('search=9415550123');
     expect(firstList()).not.toContain('status=');
   });

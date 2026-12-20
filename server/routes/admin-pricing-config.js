@@ -1212,9 +1212,9 @@ router.put('/discount-rules/:serviceKey', requireAdmin, async (req, res, next) =
 // GET /audit-log — recent pricing config audit entries
 router.get('/audit-log', async (req, res, next) => {
   try {
-    const limit = parseInt(req.query.limit) || 50;
-    const logs = await db('pricing_config_audit').orderBy('changed_at', 'desc').limit(limit);
-    res.json({ logs });
+    const query = db('pricing_config_audit').orderBy('changed_at', 'desc');
+    if (req.query.limit !== 'all') query.limit(parseInt(req.query.limit) || 50);
+    res.json({ logs: await query });
   } catch (err) { next(err); }
 });
 
@@ -1224,7 +1224,8 @@ router.get('/changelog', async (req, res, next) => {
     const { category } = req.query;
     const requested = parseInt(req.query.limit, 10);
     const limit = Number.isFinite(requested) && requested > 0 ? Math.min(requested, 500) : 100;
-    let query = db('pricing_changelog').orderBy('changed_at', 'desc').limit(limit);
+    let query = db('pricing_changelog').orderBy('changed_at', 'desc');
+    if (req.query.limit !== 'all') query = query.limit(limit); // "all" lets a search cover every entry
     if (category && category !== 'all') query = query.where({ category });
     const rows = await query;
     res.json({ entries: rows });

@@ -47,7 +47,7 @@ export default function ProposalBidForm({ buildings, onDownload, disabled }) {
         {[['companyName', 'Company name'], ['authorizedName', 'Authorized person’s printed name'], ['shippingMethod', 'Shipping method'], ['leadTime', 'Delivery lead time'], ['comments', 'Quoter comments']].map(([key, label]) => <label key={key}>{label}<Input value={details[key]} maxLength={key === 'comments' ? 120 : 80} disabled={busy || disabled} onChange={(e) => setDetails((prev) => ({ ...prev, [key]: e.target.value }))} /></label>)}
       </div> : <label className="block max-w-xs">OCIP deduct alternate (enter 0 if none)<Input type="number" min="0" step="0.01" value={details.ocipDeduct} disabled={busy || disabled} onChange={(e) => setDetails((prev) => ({ ...prev, ocipDeduct: e.target.value }))} /></label>}
       {error && <p role="alert" className="text-alert-fg">{error}</p>}
-      <Button variant="secondary" disabled={busy || disabled || !file || !lines.length} onClick={download}><Download size={15} /> {busy ? 'Preparing form…' : 'Download filled bid form'}</Button>
+      <Button disabled={busy || disabled || !file || !lines.length} onClick={download}><Download size={15} /> {busy ? 'Preparing form…' : 'Download filled bid form'}</Button>
     </CardBody>
   </UiSurface>;
 }
