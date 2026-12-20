@@ -9,6 +9,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Customer360ProfileV2 from './Customer360ProfileV2';
 
@@ -323,7 +324,7 @@ describe('Customer 360 collections dispute-hold notice', () => {
 
     it('the embedded billing tab shows the summary (with Release) alongside the charge warning when a hold is active', async () => {
       installFetch({ detailExtra: MEMBER });
-      render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" embedded />);
+      render(<MemoryRouter><Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" embedded /></MemoryRouter>);
       expect(await screen.findByRole('button', { name: /Release hold/i })).toBeInTheDocument();
       expect(await screen.findByText(/A charge you make here goes past the hold/i)).toBeInTheDocument();
     });

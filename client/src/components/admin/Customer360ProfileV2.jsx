@@ -54,6 +54,7 @@ import { Fragment, useState, useEffect, useRef, useId, useCallback, useMemo, Sus
 import { lazyPanel } from "../LazyPanel";
 import { useIntelligenceBarActions, usePublishIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
 import { createPortal } from "react-dom";
+import { Link } from "react-router-dom";
 import "./customer360-workspace.css";
 import AddressAutocomplete, { sameAutocompleteAddress } from "../AddressAutocomplete";
 import {
@@ -86,7 +87,7 @@ import Customer360Sections, { CUSTOMER_360_SECTIONS, CUSTOMER_WORKSPACE_SECTIONS
 import Customer360Activity from "./Customer360Activity";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
-import Customer360Summary from "./Customer360Summary";
+import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
 import MistingRecordsPanel from "./MistingRecordsPanel";
 import useUnreadConversations, { notifyUnreadChanged } from "../../hooks/useUnreadConversations";
@@ -728,6 +729,7 @@ function TierBadgeV2({ tier }) {
 
 // ─── Stage badge — green for active customers, red for everything else ───
 function StageBadgeV2({ stage }) {
+  if (!stage) return null; // A technician's record carries no stage.
   const label = STAGE_LABELS[stage] || stage;
   const isActive = stage === "active_customer" || stage === "won";
   const style = isActive
@@ -5425,22 +5427,11 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
 // ============================================================================
 // MAIN COMPONENT
 // ============================================================================
-function CustomerWorkspaceHeader({
-  c,
-  isAdmin,
-  unreadConversations,
-  onEdit,
-  onTab,
-  onMessage,
-  onSendLink,
-  menuOpen,
-  setMenuOpen,
-  menuRef,
-}) {
-  const menuId = useId();
-  const name =
-    [c.firstName, c.lastName].filter(Boolean).join(" ").trim() ||
-    "Unnamed customer";
+const customerDisplayName = (c) =>
+  [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || "Unnamed customer";
+
+function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink }) {
+  const name = customerDisplayName(c);
   const address = formatAddress(c.address);
   const contacts = ["", "2", "3"]
     .map((suffix) => ({
@@ -5449,184 +5440,58 @@ function CustomerWorkspaceHeader({
       email: c[`serviceContact${suffix}Email`],
     }))
     .filter((contact) => contact.phone || contact.email);
-  const actions = [
-    ...(isAdmin
-      ? [
-          {
-            label: "Book appointment",
-            href: `/admin/schedule?customer=${c.id}`,
-          },
-          { label: "Invoices", href: `/admin/invoices?customer=${c.id}` },
-        ]
-      : []),
-    { label: "Activity & notes", onClick: () => onTab("comms") },
-    ...(c.phone && isAdmin
-      ? [{ label: "Send link", onClick: onSendLink }]
-      : []),
-    ...(isAdmin ? [{ label: "Edit customer", onClick: onEdit }] : []),
-  ];
+  const linkAction = buttonStyles({ density: "comfortable", className: "shrink-0" });
   return (
     <header className="c360-workspace-header">
-      <div className="c360-workspace-identity">
-        <div className="c360-workspace-name">
-          <div className="c360-workspace-name-row">
-            <h1 className="ui-record-title">{name}</h1>
-            <StageBadgeV2 stage={c.pipelineStage} />
-          </div>
-          <div className="c360-workspace-meta">
-            <TierBadgeV2 tier={c.tier} />
-            {c.memberSince && (
-              <span>
-                Customer since{" "}
-                {formatETDateOnly(c.memberSince, {
-                  month: "short",
-                  year: "numeric",
-                })}
-              </span>
-            )}
-            {c.profileLabel && (
-              <Badge className="normal-case tracking-normal">
-                {c.profileLabel}
-              </Badge>
-            )}
-            {c.contactRole && c.contactRole !== "owner" && (
-              <Badge
-                className="normal-case tracking-normal"
-                title={contactRoleTitle(c.contactRole)}
-              >
-                {contactRoleLabel(c.contactRole)}
-              </Badge>
-            )}
-          </div>
-        </div>
+      <div className="c360-workspace-meta">
+        <StageBadgeV2 stage={c.pipelineStage} />
+        <TierBadgeV2 tier={c.tier} />
+        {c.memberSince && (
+          <span>
+            Customer since{" "}
+            {formatETDateOnly(c.memberSince, { month: "short", year: "numeric" })}
+          </span>
+        )}
+        {c.profileLabel && <Badge className="normal-case tracking-normal">{c.profileLabel}</Badge>}
+        <CustomerContactRoleBadge role={c.contactRole} />
       </div>
-      <div className="c360-workspace-actions ui-record-actions">
+      <div className="c360-workspace-actions u-scroll-strip flex gap-2" role="group" aria-label="Customer actions">
         {c.phone && (
-          <Button className="c360-message-action" aria-haspopup="dialog" onClick={(event) => {
+          <Button className="c360-message-action shrink-0 max-md:only:w-full" aria-haspopup="dialog" onClick={(event) => {
             event.currentTarget.focus({ preventScroll: true });
             onMessage();
           }}>
-            <MessageSquare size={16} />
             Message
             {unreadConversations > 0 && (
-              <span
-                className="c360-unread-count"
-                aria-label={`${unreadConversations} conversations needing a reply`}
-              >
+              <span className="c360-unread-count" aria-label={`${unreadConversations} conversations needing a reply`}>
                 {unreadConversations}
               </span>
             )}
           </Button>
         )}
+        {/* The call bridge, booking and billing are office work: a technician reads the number and sends messages. */}
+        {isAdmin && c.phone && <Button className="shrink-0" onClick={() => callViaBridge(c.phone, name, undefined, c.id)}>Call</Button>}
         {isAdmin && (
-          <a
-            className={buttonStyles({ variant: "secondary", density: "comfortable" })}
-            href={customerEstimateHref({ ...c, address })}
-          >
-            <FileText size={16} />
-            Create estimate
-          </a>
+          <>
+            <Link className={linkAction} to={bookingUrl(c.id)}>Book appointment</Link>
+            <Link className={linkAction} to={customerEstimateHref({ ...c, address })}>Create estimate</Link>
+            <Link className={linkAction} to={`/admin/invoices?customer=${c.id}`}>Invoices</Link>
+            <Button className="shrink-0" onClick={onEdit}>Edit customer</Button>
+          </>
         )}
-        <div
-          className="c360-more-action"
-          ref={menuRef}
-          data-modal-escape-owned={menuOpen ? "true" : undefined}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && menuOpen) {
-              event.stopPropagation();
-              setMenuOpen(false);
-              menuRef.current?.querySelector("button")?.focus();
-            }
-          }}
-        >
-          <Button
-            variant="ghost"
-            className="ui-icon-action"
-            aria-label="More customer actions"
-            aria-expanded={menuOpen}
-            aria-controls={menuId}
-            onClick={(event) => {
-              event.currentTarget.focus({ preventScroll: true });
-              setMenuOpen((open) => !open);
-            }}
-          >
-            <MoreHorizontal size={20} />
-          </Button>
-          {menuOpen && (
-            <div id={menuId} className="ui-action-menu">
-              {actions.map((action) =>
-                action.href ? (
-                  <a
-                    key={action.label}
-                    className={buttonStyles({ variant: "ghost", density: "comfortable", className: "ui-menu-action" })}
-                    href={action.href}
-                  >
-                    {action.label}
-                  </a>
-                ) : (
-                  <Button
-                    key={action.label}
-                    type="button"
-                    variant="ghost"
-                    className="ui-menu-action"
-                    onClick={() => {
-                      menuRef.current?.querySelector("button")?.focus();
-                      setMenuOpen(false);
-                      action.onClick();
-                    }}
-                  >
-                    {action.label}
-                  </Button>
-                ),
-              )}
-            </div>
-          )}
-        </div>
+        {isAdmin && c.phone && <Button className="shrink-0" onClick={onSendLink}>Send link</Button>}
       </div>
       <div className="c360-workspace-contact" aria-label="Contact details">
-        {c.phone && (
-          <div>
-            {/* The call bridge is owner-only: a technician only reads the number. */}
-            {isAdmin && (
-              <Button
-                variant="secondary"
-                className="c360-contact-action"
-                onClick={() => callViaBridge(c.phone, name, undefined, c.id)}
-              >
-                <Phone size={16} />
-                Call
-              </Button>
-            )}
-            <span>{phoneLabel(c.phone)}</span>
-          </div>
-        )}
+        {c.phone && <span><Phone size={16} aria-hidden="true" />{phoneLabel(c.phone)}</span>}
         {c.email && (
-          <div>
-            <a
-              className={buttonStyles({ variant: "secondary", density: "comfortable", className: "c360-contact-action" })}
-              href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(c.email)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <Mail size={16} />
-              Email
-            </a>
-            <span>{c.email}</span>
-          </div>
+          <a href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(c.email)}`} target="_blank" rel="noopener noreferrer">
+            <Mail size={16} aria-hidden="true" />{c.email}
+          </a>
         )}
         {address && (
-          <div>
-            <a
-              className={buttonStyles({ variant: "secondary", density: "comfortable", className: "c360-contact-action" })}
-              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <MapPin size={16} />
-              Address
-            </a>
-            <span>{address}</span>
-          </div>
+          <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`} target="_blank" rel="noopener noreferrer">
+            <MapPin size={16} aria-hidden="true" />{address}
+          </a>
         )}
       </div>
       {contacts.length > 0 && (
@@ -5635,24 +5500,7 @@ function CustomerWorkspaceHeader({
           {contacts.map((contact, index) => (
             <div key={index}>
               <span>{contact.name || `Service contact ${index + 1}`}</span>
-              {contact.phone && (
-                <CallBridgeLink
-                  phone={contact.phone}
-                  customerName={contact.name || name}
-                  customerIdHint={c.id}
-                >
-                  {contact.phone}
-                </CallBridgeLink>
-              )}
-              {contact.email && (
-                <a
-                  href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(contact.email)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {contact.email}
-                </a>
-              )}
+              <CustomerContactLinks phone={contact.phone} email={contact.email} customerName={contact.name || name} customerIdHint={c.id} />
             </div>
           ))}
         </details>
@@ -6067,7 +5915,6 @@ function CustomerProfileAlerts({ alerts }) {
 
 function CustomerWorkspaceNavigation({
   tabsAnchorRef,
-  c,
   activeTab,
   changeWorkspaceTab,
   profileContentId,
@@ -6076,9 +5923,6 @@ function CustomerWorkspaceNavigation({
   return (
     <>
       <div ref={tabsAnchorRef} className="c360-tabs-anchor" />
-      <div className="c360-sticky-identity">
-        {c.firstName} {c.lastName}
-      </div>
       <Customer360Sections
         active={activeTab}
         onChange={changeWorkspaceTab}
@@ -8340,7 +8184,6 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
 
 function CustomerProfileProperty({
   embedded,
-  recipientDetails,
   isAdmin,
   customerId,
   c,
@@ -8360,7 +8203,6 @@ function CustomerProfileProperty({
   };
   return (
     <div className="c360-details-content">
-      {embedded && recipientDetails}
       {embedded && isAdmin && (
         <details className="c360-service-records">
           <summary>Property service tools & historical maps</summary>
@@ -10421,11 +10263,20 @@ function CustomerProfileActionError({ error }) {
   );
 }
 
+// The way back and the customer's name stay in view above the scrolling record.
+function CustomerTitleRow({ onBack, name }) {
+  return (
+    <div className="c360-title-row">
+      <Button variant="ghost" className="ui-icon-action shrink-0" aria-label="All customers" onClick={onBack}><ChevronLeft size={20} /></Button>
+      <h1 className="ui-record-title truncate">{name}</h1>
+    </div>
+  );
+}
+
 // The record state remains in Customer360ProfileV2. These presentations own
 // section membership and DOM placement, so opening a drawer never remounts it.
 function CustomerWorkspacePresentation({
   panelRef,
-  headerPast,
   headerProps,
   activeTab,
   tabsAnchorRef,
@@ -10448,19 +10299,16 @@ function CustomerWorkspacePresentation({
     changeWorkspaceTab,
     openMessages,
     setLinkRequest,
-    menuOpen,
-    setMenuOpen,
-    menuRef,
     customerId,
   } = headerProps;
   return (
     <UiSurface density="comfortable" className="c360-embedded">
+      <CustomerTitleRow onBack={headerProps.onClose} name={customerDisplayName(c)} />
       <div
         ref={panelRef}
         onClick={(e) => e.stopPropagation()}
         className={cn(
           "c360-panel bg-white w-full max-w-[900px] h-full flex flex-col overflow-y-auto text-zinc-900",
-          headerPast && "c360-header-past",
         )}
       >
         <CustomerProfileStyles />
@@ -10469,19 +10317,14 @@ function CustomerWorkspacePresentation({
           isAdmin={isAdmin}
           unreadConversations={unreadConversations}
           onEdit={openEditModal}
-          onTab={changeWorkspaceTab}
           onMessage={openMessages}
           onSendLink={() => {
             setLinkRequest((value) => value + 1);
             openMessages();
           }}
-          menuOpen={menuOpen}
-          setMenuOpen={setMenuOpen}
-          menuRef={menuRef}
         />
         <CustomerWorkspaceNavigation
           tabsAnchorRef={tabsAnchorRef}
-          c={c}
           activeTab={activeTab}
           changeWorkspaceTab={changeWorkspaceTab}
           profileContentId={profileContentId}
@@ -10539,9 +10382,10 @@ function CustomerWorkspacePresentation({
             <>
               {sections.property}
               {(hasLawnHistory || hasCompliance) && sections.compliance}
-              {isAdmin && sections.contracts}
             </>
           )}
+          {activeTab === "contacts" && sections.contacts}
+          {activeTab === "contracts" && sections.contracts}
         </div>
       </div>
       {dialogs}
@@ -11401,7 +11245,6 @@ function useCustomerProfileNavigation({
   const [cancelPlanOpen, setCancelPlanOpen] = useState(false);
   const [refundPayment, setRefundPayment] = useState(null);
   const [removePaymentMethod, setRemovePaymentMethod] = useState(null);
-  const [headerPast, setHeaderPast] = useState(false);
   const tabsAnchorRef = useRef(null);
   const profileContentId = useId();
   const menuRef = useRef(null);
@@ -11488,18 +11331,6 @@ function useCustomerProfileNavigation({
       scrollWorkspaceTabTarget(panelRef.current, tabsAnchorRef.current, targetSelector),
     );
   };
-  useEffect(() => {
-    if (!embedded || loading || typeof IntersectionObserver === "undefined")
-      return undefined;
-    const header = panelRef.current?.querySelector(".c360-workspace-header");
-    if (!header) return undefined;
-    const observer = new IntersectionObserver(
-      ([entry]) => setHeaderPast(entry.intersectionRatio === 0),
-      { root: panelRef.current, threshold: 0 },
-    );
-    observer.observe(header);
-    return () => observer.disconnect();
-  }, [embedded, loading, data?.customer?.id]);
   const viewServiceRecords = () => {
     if (!requestTabChange("comms")) return;
     requestAnimationFrame(() => {
@@ -11545,7 +11376,6 @@ function useCustomerProfileNavigation({
     setTimelineSearch,
     panelRef,
     dialogRef,
-    headerPast,
     menuOpen,
     setMenuOpen,
     menuRef,
@@ -11778,6 +11608,7 @@ function CustomerProfilePending({
       }
       onClick={embedded ? undefined : onClose}
     >
+      {embedded && <CustomerTitleRow onBack={onClose} />}
       <div
         className="c360-panel bg-white w-full max-w-[900px] h-full flex flex-col"
         onClick={(e) => e.stopPropagation()}
@@ -11915,7 +11746,6 @@ export default function Customer360ProfileV2({
     setTimelineSearch,
     panelRef,
     dialogRef,
-    headerPast,
     menuOpen,
     setMenuOpen,
     menuRef,
@@ -12003,7 +11833,7 @@ export default function Customer360ProfileV2({
   });
 
   const workspaceSections = CUSTOMER_WORKSPACE_SECTIONS.filter(
-    (section) => isAdmin || section.key !== "billing",
+    (section) => isAdmin || !section.officeOnly,
   );
 
   const unreadConversations = useUnreadConversations(embedded, customerId);
@@ -12137,6 +11967,7 @@ export default function Customer360ProfileV2({
   );
 
   const sections = {
+    contacts: recipientDetails,
     overview: (
       <CustomerProfileOverview
         embedded={embedded}
@@ -12211,7 +12042,6 @@ export default function Customer360ProfileV2({
     property: (
       <CustomerProfileProperty
         embedded={embedded}
-        recipientDetails={recipientDetails}
         isAdmin={isAdmin}
         customerId={customerId}
         c={c}
@@ -12277,7 +12107,6 @@ export default function Customer360ProfileV2({
     <Presentation
       panelRef={panelRef}
       dialogRef={dialogRef}
-      headerPast={headerPast}
       headerProps={{
         c,
         isAdmin,
