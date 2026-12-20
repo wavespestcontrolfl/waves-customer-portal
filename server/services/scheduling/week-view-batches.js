@@ -10,7 +10,12 @@ const { runBoundedPool, effectivePoolConcurrency } = require('../../utils/bounde
 const { addDateOnlyDays, dateOnlyString, dateOnlyWeekday } = require('../../utils/date-only');
 const { loadBatchStripePaymentMethods, customerOnAutopayFromMethods } = require('../autopay-eligibility');
 const { openInvoiceFacts, zeroOpenInvoiceFacts, loadOpenSelfPayCandidateCustomerIds } = require('../visit-context/balance');
-const { loadBatchPrepaidApplied } = require('./day-view-batches');
+const { loadBatchMonthlyDuesEvidence } = require('../billing-lane');
+const {
+  loadBatchPrepaidApplied,
+  monthlyMembershipCustomerIds,
+  duesMonthKeysForDates,
+} = require('./day-view-batches');
 
 const WEEK_POOL_CONCURRENCY = 4;
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -109,17 +114,21 @@ function emptyWeekBatches(absentTechs) {
     paymentMethodsResult: { ok: true, value: new Map() }, resolveOpenInvoices: async () => zeroOpenInvoiceFacts(),
     weekKeyByCatalogId: new Map(), weekPointerByKey: new Map(), weekPointerLookupFailed: false,
     absentTechs, paymentMethodsLoaderForGap: () => new Map(),
+    monthlyDuesResult: { ok: true, value: { resolve: () => false } },
+    monthlyDuesPromise: Promise.resolve({ resolve: () => false }),
   };
 }
 
 async function loadWeekViewBatches(opts) {
-  const { db, services, forTech, traceGateOn, dateFrom, dateTo } = opts;
+  const { db, services, forTech, traceGateOn, dateFrom, dateTo, weekDates, now = new Date() } = opts;
   const allServices = Array.isArray(services) ? services : [];
   if (!allServices.length) {
     return emptyWeekBatches(settledOr(await settledCall(() => opts.absentTechDays(db, { dateFrom, dateTo })), null));
   }
   const allServiceIds = allServices.map((s) => s.id);
   const uniqueCustomerIds = [...new Set(allServices.map((s) => s.customer_id).filter(Boolean))];
+  const monthlyCustomerIds = monthlyMembershipCustomerIds(allServices);
+  const duesMonthKeys = duesMonthKeysForDates(now, weekDates || [dateFrom, dateTo]);
   const cap = effectivePoolConcurrency(db, WEEK_POOL_CONCURRENCY);
   const [addonsResult, deferredPrepayResult, checkoutInvoicesResult, paymentMethodsResult, openCandidatesResult, absentResult] = await runBoundedPool(cap, [
     () => settledCall(() => opts.loadAddonsByServiceId(allServiceIds, { forTech })),
@@ -130,8 +139,9 @@ async function loadWeekViewBatches(opts) {
     () => settledCall(() => opts.absentTechDays(db, { dateFrom, dateTo })),
   ]);
   const addonsByServiceId = settledOr(addonsResult, new Map());
-  // Separate phase so loadProjectCompletionContextByServiceId's pool never nests inside Phase 1.
+  // Separate phase so nested pools (projectCompletionContext & monthlyDues) never compete inside Phase 1.
   const projectCompletionContextByServiceId = await opts.loadProjectCompletionContextByServiceId(allServices);
+  const monthlyDuesResult = await settledCall(() => loadBatchMonthlyDuesEvidence(db, monthlyCustomerIds, duesMonthKeys));
   const [prepaidResult, addonCatalogResult] = await runBoundedPool(cap, [
     () => (checkoutInvoicesResult.ok
       ? settledCall(() => loadBatchPrepaidApplied(db, allServices, Promise.resolve(checkoutInvoicesResult.value)))
@@ -139,6 +149,10 @@ async function loadWeekViewBatches(opts) {
     () => settledCall(() => loadWeekAddonCatalog(db, addonsByServiceId, traceGateOn)),
   ]);
   const addonCatalog = settledOr(addonCatalogResult, { weekKeyByCatalogId: new Map(), weekPointerByKey: new Map(), weekPointerLookupFailed: false });
+  const monthlyDuesPromise = monthlyDuesResult.ok
+    ? Promise.resolve(monthlyDuesResult.value)
+    : Promise.reject(monthlyDuesResult.error);
+  monthlyDuesPromise.catch(() => {});
   return {
     addonsByServiceId, projectCompletionContextByServiceId,
     deferredPrepayCustomerIds: settledOr(deferredPrepayResult, null),
@@ -146,6 +160,8 @@ async function loadWeekViewBatches(opts) {
     paymentMethodsResult, resolveOpenInvoices: makeWeekOpenInvoiceResolver(db, openCandidatesResult),
     weekKeyByCatalogId: addonCatalog.weekKeyByCatalogId, weekPointerByKey: addonCatalog.weekPointerByKey, weekPointerLookupFailed: addonCatalog.weekPointerLookupFailed,
     absentTechs: settledOr(absentResult, null),
+    monthlyDuesResult,
+    monthlyDuesPromise,
     paymentMethodsLoaderForGap: () => { if (!paymentMethodsResult.ok) throw paymentMethodsResult.error; return paymentMethodsResult.value; },
   };
 }
