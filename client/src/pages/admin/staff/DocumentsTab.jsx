@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { withStaffConfirmation } from "./withStaffConfirmation";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   File as FileIcon,
@@ -85,7 +87,7 @@ function DocumentsHeader({ docsArchived, showArchived, onToggleArchived, onUploa
         <button
           onClick={onToggleArchived}
           aria-pressed={showArchived}
-          style={sBtn(D.card, D.text)}
+          style={sBtn("transparent", D.muted)}
         >
           {showArchived ? "Show active" : "Show archived"}
         </button>
@@ -111,7 +113,8 @@ function EmptyUploadAction({ mobileActionTarget, showArchived, onClick }) {
   );
 }
 
-export function DocumentsTab({
+function DocumentsTab({
+  confirm,
   showToast,
   mobileActionTarget,
   initialShowUpload = false,
@@ -264,7 +267,8 @@ export function DocumentsTab({
   };
 
   const handleDelete = async (doc) => {
-    if (!confirm(`Archive "${doc.title}"? You can restore it from Show archived.`)) return;
+    const question = `Archive "${doc.title}"? You can restore it from Show archived.`;
+    if (!(await confirm(question, { confirmLabel: "Archive document" }))) return;
     try {
       await adminFetch(`/admin/timetracking/documents/${doc.id}`, {
         method: "DELETE",
@@ -343,7 +347,6 @@ export function DocumentsTab({
 
   return (
     <div>
-      {" "}
       <DocumentsHeader
         docsArchived={docsArchived}
         showArchived={showArchived}
@@ -902,7 +905,7 @@ export function DocumentsTab({
                   </div>{" "}
                 </div>{" "}
               </div>{" "}
-              <div
+              <div className={docsArchived ? "staff-document-pair" : "u-mobile-slider"}
                 style={{
                   display: "flex",
                   gap: 6,
@@ -914,31 +917,14 @@ export function DocumentsTab({
                 {" "}
                 <button
                   onClick={() => handleDownload(doc)}
-                  style={{
-                    padding: "5px 12px",
-                    background: tint(D.teal),
-                    border: "none",
-                    borderRadius: 6,
-                    color: D.teal,
-                    fontSize: 14,
-                    fontWeight: 500,
-                    cursor: "pointer",
-                  }}
+                  style={sBtn(D.teal, D.white)}
                 >
                   Download
                 </button>{" "}
                 {docsArchived ? (
                   <button
                     onClick={() => handleRestore(doc)}
-                    style={{
-                      padding: "5px 12px",
-                      background: "transparent",
-                      border: `1px solid ${D.border}`,
-                      borderRadius: 6,
-                      color: D.text,
-                      fontSize: 14,
-                      cursor: "pointer",
-                    }}
+                    style={sBtn(D.teal, D.white)}
                   >
                     Restore
                   </button>
@@ -957,29 +943,13 @@ export function DocumentsTab({
                             : "",
                         });
                       }}
-                      style={{
-                        padding: "5px 12px",
-                        background: "transparent",
-                        border: `1px solid ${D.border}`,
-                        borderRadius: 6,
-                        color: D.muted,
-                        fontSize: 14,
-                        cursor: "pointer",
-                      }}
+                      style={sBtn(D.teal, D.white)}
                     >
                       Edit
                     </button>{" "}
                     <button
                       onClick={() => handleDelete(doc)}
-                      style={{
-                        padding: "5px 12px",
-                        background: "transparent",
-                        border: `1px solid ${D.border}`,
-                        borderRadius: 6,
-                        color: D.red,
-                        fontSize: 14,
-                        cursor: "pointer",
-                      }}
+                      style={sBtn("transparent", D.muted)}
                     >
                       Archive
                     </button>
@@ -1027,3 +997,6 @@ export function DocumentsTab({
     </div>
   );
 }
+
+const ConfirmedDocumentsTab = withStaffConfirmation(DocumentsTab);
+export { ConfirmedDocumentsTab as DocumentsTab };

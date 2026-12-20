@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { withStaffConfirmation } from "./withStaffConfirmation";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { formatETTime, formatETDate, formatETDateTime } from "../../../lib/timezone";
 import { addStaffCalendarDays as addDays, staffMondayET as getMonday } from "../../../lib/staffTimeDate";
@@ -18,7 +20,7 @@ function mondayFromParam(value) {
   return date.getUTCDay() === 1 && addDays(value, 0) === value ? value : null;
 }
 
-export function ApprovalsTab({ showToast, weekStartParam = null }) {
+function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
   const lastMonday = useMemo(() => {
     return addDays(getMonday(new Date()), -7);
   }, []);
@@ -44,6 +46,12 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
   expandedRef.current = expanded;
   const weekStartRef = useRef(weekStart);
   weekStartRef.current = weekStart;
+  // A week link or refresh can replace the reviewed rows while the dialog is open.
+  const askForWeek = async (message, options) => {
+    const request = loadRequestRef.current;
+    const answer = await confirm(message, options);
+    return request === loadRequestRef.current && weekStartRef.current === weekStart ? answer : null;
+  };
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
@@ -173,12 +181,8 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
 
   const bulkApprove = async () => {
     if (!selected.size || bulkBusy) return;
-    if (
-      !confirm(
-        `Approve ${selected.size} tech week${selected.size === 1 ? "" : "s"}?`,
-      )
-    )
-      return;
+    const question = `Approve ${selected.size} tech week${selected.size === 1 ? "" : "s"}?`;
+    if (!(await askForWeek(question, { confirmLabel: "Approve selected" }))) return;
     setBulkBusy(true);
     try {
       const r = await adminFetch("/admin/timesheets/bulk-approve", {
@@ -207,7 +211,7 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
 
   const unlock = async (techId) => {
     if (busyTechId || bulkBusy) return;
-    const reason = prompt("Reason for unlocking this week?");
+    const reason = await askForWeek("Reason for unlocking this week?", { input: "Reason", confirmLabel: "Unlock week" });
     if (!reason || !reason.trim()) return;
     setBusyTechId(techId);
     try {
@@ -228,7 +232,7 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
   };
 
   const disputeEntry = async (entryId) => {
-    const reason = prompt("Reason for disputing this entry?");
+    const reason = await askForWeek("Reason for disputing this entry?", { input: "Reason", confirmLabel: "Dispute entry" });
     if (!reason || !reason.trim()) return;
     const targetTechId = expandedRef.current;
     try {
@@ -300,7 +304,6 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
           flexWrap: "wrap",
         }}
       >
-        {" "}
         <button
           onClick={() => setWeekStart(addDays(weekStart, -7))}
           style={sBtn(D.card, D.text)}
@@ -346,10 +349,8 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
             gap: 10,
           }}
         >
-          {" "}
           <span style={{ fontSize: 18 }}>{"\u26A0\uFE0F"}</span>{" "}
           <div style={{ fontSize: 14, color: D.amberInk }}>
-            {" "}
             <strong>{totalOT.toFixed(1)}h overtime</strong>across the team this
             week. Review before approving.
           </div>{" "}
@@ -366,7 +367,6 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
           flexWrap: "wrap",
         }}
       >
-        {" "}
         <div style={{ fontSize: 14, color: D.muted }}>
           {loading
             ? "Loading…"
@@ -425,7 +425,6 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
           );
         return (
           <div key={t.technician_id} style={sCard}>
-            {" "}
             <div
               style={{
                 display: "flex",
@@ -444,7 +443,6 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
                 />
               )}
               <div style={{ flex: 1, minWidth: 180 }}>
-                {" "}
                 <div
                   style={{ fontSize: 15, fontWeight: 700, color: D.heading }}
                 >
@@ -461,7 +459,6 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
                     alignItems: "center",
                   }}
                 >
-                  {" "}
                   <span
                     style={sBadge(
                       approved ? D.greenBg : D.amberBg,
@@ -817,6 +814,9 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
     </div>
   );
 }
+
+const ConfirmedApprovalsTab = withStaffConfirmation(ApprovalsTab);
+export { ConfirmedApprovalsTab as ApprovalsTab };
 
 function Stat({ label, value, warn }) {
   return (
