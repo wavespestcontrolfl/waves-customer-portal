@@ -268,6 +268,38 @@ describe("AdminAlertsPage", () => {
     expect(await screen.findByText("New call missed")).toBeInTheDocument();
   });
 
+  it("ignores silent refresh while initial load is in flight and reconciles closed rows on refresh", async () => {
+    let resolveInitial;
+    let calls = 0;
+    adminFetch.mockImplementation((url) => {
+      if (String(url).startsWith("/admin/notifications")) {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise((resolve) => { resolveInitial = resolve; });
+        }
+        return Promise.resolve({ notifications: [], hasMore: false, next: null });
+      }
+      return Promise.resolve({});
+    });
+
+    renderAlerts("/admin/alerts?tab=feed");
+    expect(screen.getByText("Loading")).toBeInTheDocument();
+    const feedRefreshCall = mockUseVisiblePageRefresh.mock.calls.at(-1);
+    feedRefreshCall[0]();
+    expect(calls).toBe(1);
+
+    resolveInitial({
+      notifications: [{ id: "n-closed", version: "ffffffffffffffffffffffffffffffff", title: "Closed elsewhere", created_at: new Date().toISOString(), read_at: null }],
+      hasMore: false,
+      next: null,
+    });
+    expect(await screen.findByText("Closed elsewhere")).toBeInTheDocument();
+
+    feedRefreshCall[0]();
+    expect(await screen.findByText("No open notifications.")).toBeInTheDocument();
+    expect(screen.queryByText("Closed elsewhere")).not.toBeInTheDocument();
+  });
+
   it("keeps filtering Stale visits after Oldest first paging without refetching on search", async () => {
     let staleFetches = 0;
     adminFetch.mockImplementation((url) => {

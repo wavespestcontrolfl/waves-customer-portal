@@ -5,6 +5,7 @@ import useVisiblePageRefresh from "../../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../../utils/admin-fetch";
 
 const PAGE_LIMIT = 30;
+const MAX_REVALIDATE_LIMIT = 100;
 const REFRESH_MS = 60000;
 
 function timeAgo(iso) {
@@ -35,7 +36,6 @@ function matchesNotification(item, query) {
 
 function mergeRows(prev, rows, mode) {
   if (mode === "append") return [...prev, ...rows.filter((r) => !prev.some((p) => p.id === r.id))];
-  if (mode === "prepend") return [...rows, ...prev.filter((p) => !rows.some((r) => r.id === p.id))];
   return rows;
 }
 
@@ -81,8 +81,8 @@ function FeedItemCard({ item, busyId, onOpen, onDone }) {
   );
 }
 
-async function fetchFeedPage({ before = null, page = 1 } = {}) {
-  const qs = new URLSearchParams({ limit: String(PAGE_LIMIT), page: String(page) });
+async function fetchFeedPage({ before = null, page = 1, limit = PAGE_LIMIT } = {}) {
+  const qs = new URLSearchParams({ limit: String(limit), page: String(page) });
   if (before) qs.set("before", before);
   const data = await adminFetch(`/admin/notifications?${qs.toString()}`);
   return {
@@ -91,11 +91,6 @@ async function fetchFeedPage({ before = null, page = 1 } = {}) {
     hasMore: data?.hasMore === true,
     restart: data?.restart === true,
   };
-}
-
-function nextFeedMode(append, restart, keepOlderPages) {
-  if (append && !restart) return "append";
-  return keepOlderPages ? "prepend" : "replace";
 }
 
 function useAlertsFeed() {
@@ -107,35 +102,36 @@ function useAlertsFeed() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
   const reqIdRef = useRef(0);
-  const pageRef = useRef(1);
-  pageRef.current = page;
+  const inFlightRef = useRef(false);
+  const itemsCountRef = useRef(0);
+  itemsCountRef.current = items.length;
 
-  const applyPage = useCallback((res, append, nextPage, silent) => {
-    const keepOlderPages = silent && pageRef.current > 1;
-    const mode = nextFeedMode(append, res.restart, keepOlderPages);
+  const applyPage = useCallback((res, append, nextPage = 1) => {
+    const mode = append && !res.restart ? "append" : "replace";
     setItems((prev) => mergeRows(prev, res.rows, mode));
-    if (!keepOlderPages) {
-      setNextCursor(res.next);
-      setPage(mode === "append" ? nextPage : 1);
-      setHasMore(res.hasMore);
-    }
+    setNextCursor(res.next);
+    setPage(mode === "append" ? nextPage : Math.max(1, Math.ceil(res.rows.length / PAGE_LIMIT)));
+    setHasMore(res.hasMore);
     setError(null);
   }, []);
 
-  const loadFeed = useCallback(async ({ before = null, nextPage = 1, append = false, silent = false } = {}) => {
+  const loadFeed = useCallback(async (opts = {}) => {
+    if (opts.silent && inFlightRef.current) return;
     const reqId = ++reqIdRef.current;
-    if (!silent) {
-      setLoadingMore(append);
-      setLoading(!append);
+    inFlightRef.current = true;
+    if (!opts.silent) {
+      setLoadingMore(Boolean(opts.append));
+      setLoading(!opts.append);
       setError(null);
     }
     try {
-      const res = await fetchFeedPage({ before, page: nextPage });
-      if (reqId === reqIdRef.current) applyPage(res, append, nextPage, silent);
+      const res = await fetchFeedPage({ before: opts.before, page: opts.nextPage, limit: opts.limit });
+      if (reqId === reqIdRef.current) applyPage(res, opts.append, opts.nextPage);
     } catch (err) {
-      if (reqId === reqIdRef.current && !silent) setError(err?.message || "Notifications could not be loaded.");
+      if (reqId === reqIdRef.current && !opts.silent) setError(err?.message || "Notifications could not be loaded.");
     } finally {
-      if (reqId === reqIdRef.current && !silent) {
+      if (reqId === reqIdRef.current) {
+        inFlightRef.current = false;
         setLoading(false);
         setLoadingMore(false);
       }
@@ -146,7 +142,9 @@ function useAlertsFeed() {
     loadFeed();
   }, [loadFeed]);
 
-  const revalidate = useCallback(() => loadFeed({ silent: true }), [loadFeed]);
+  const revalidate = useCallback(() => {
+    loadFeed({ silent: true, limit: Math.min(MAX_REVALIDATE_LIMIT, Math.max(PAGE_LIMIT, itemsCountRef.current)) });
+  }, [loadFeed]);
   useVisiblePageRefresh(revalidate, { intervalMs: REFRESH_MS });
 
   return { items, setItems, nextCursor, page, hasMore, loading, loadingMore, error, loadFeed };
