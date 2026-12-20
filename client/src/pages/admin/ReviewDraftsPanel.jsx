@@ -177,7 +177,7 @@ export default function ReviewDraftsPanel() {
             <option key={o.value} value={o.value}>{o.label}</option>
           ))}
         </UiSelect>
-        <Button variant="secondary" onClick={load} disabled={loading}>
+        <Button onClick={load} disabled={loading}>
           <RefreshCw size={14} /> Refresh
         </Button>
       </div>

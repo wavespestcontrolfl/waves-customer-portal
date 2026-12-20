@@ -240,7 +240,7 @@ export default function AgentModelsTab() {
   const errorNotice = error && (
     <Card className="flex flex-wrap items-center justify-between gap-3 p-4 text-14 text-alert-fg" role="alert">
       <span>{error}</span>
-      <Button size="sm" variant="secondary" onClick={load} disabled={loading}>
+      <Button size="sm" onClick={load} disabled={loading}>
         {loading ? "Retrying…" : "Retry"}
       </Button>
     </Card>
@@ -262,7 +262,7 @@ export default function AgentModelsTab() {
           <span className="u-nums">{unchecked}</span> unchecked after a switch. Changes apply after Railway restarts; nothing here
           sends anything to a customer.
         </p>
-        <Button size="sm" variant="secondary" onClick={() => { invalidateRead(); setMigrating(true); }} className="gap-2">
+        <Button size="sm" onClick={() => { invalidateRead(); setMigrating(true); }} className="gap-2">
           <ArrowRightLeft size={13} strokeWidth={2} aria-hidden />
           Move a model…
         </Button>
@@ -280,7 +280,7 @@ export default function AgentModelsTab() {
           </h2>
           <div className="flex md:flex-wrap items-center gap-1 u-mobile-slider" role="group" aria-label="Lane filter">
             {FILTERS.map((f) => (
-              <Button key={f.key} size="sm" variant={filter === f.key ? "primary" : "secondary"} onClick={() => setFilter(f.key)} aria-pressed={filter === f.key}>
+              <Button key={f.key} size="sm" onClick={() => setFilter(f.key)} aria-pressed={filter === f.key}>
                 {f.label}
               </Button>
             ))}
@@ -334,7 +334,7 @@ export default function AgentModelsTab() {
               {uncheckedMoving > 0 ? ` · ${uncheckedMoving} unchecked` : ""}
             </span>
             <div className="flex gap-2">
-              <Button size="sm" variant="secondary" onClick={discardAll}>
+              <Button size="sm" variant="ghost" onClick={discardAll}>
                 Discard
               </Button>
               <Button size="sm" onClick={() => setReview(true)}>
@@ -398,7 +398,7 @@ export default function AgentModelsTab() {
           <pre className="m-0 overflow-x-auto rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3 text-12 text-zinc-900 u-nums">{envBlock}</pre>
         </DialogBody>
         <DialogFooter>
-          <Button variant="secondary" onClick={() => setReview(false)}>
+          <Button variant="ghost" onClick={() => setReview(false)}>
             Close
           </Button>
           <Button onClick={copyEnv} className="gap-2">

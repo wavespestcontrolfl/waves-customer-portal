@@ -1,3 +1,4 @@
+import { SearchInput } from "../ui/SearchInput";
 import { renderWithDidYouMean } from "./DidYouMean";
 import { useEffect, useId, useRef, useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
@@ -151,13 +152,11 @@ export default function PrepGuideForm({ active, guide, initialSearch = "", initi
           </div>
         ) : (
           <>
-            <input
+            <SearchInput
               autoFocus
               aria-label="Search customer"
               value={search}
               onChange={(event) => { setSearch(event.target.value); setResult(null); }}
-              placeholder="Search by name, email, or phone…"
-              className="w-full h-11 px-3 rounded-sm border-hairline border-zinc-300 text-16 bg-white u-focus-ring"
             />
             {searching && <p role="status" className="text-zinc-600">Searching…</p>}
             {searchError && <p role="alert" className="text-alert-fg">{searchError}</p>}
@@ -193,7 +192,7 @@ export default function PrepGuideForm({ active, guide, initialSearch = "", initi
         {sending ? "Sending…" : emailOnly ? "Send by email" : CHANNELS.find((choice) => choice.value === channel).action}
       </Button>
       {howTo && onInsertSteps && (
-        <Button variant="secondary" className="w-full text-14" disabled={sending} onClick={onInsertSteps}>
+        <Button className="w-full text-14" disabled={sending} onClick={onInsertSteps}>
           Put the steps in my message instead
         </Button>
       )}
