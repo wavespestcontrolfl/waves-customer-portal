@@ -18,6 +18,9 @@ let mockDictationState = {
   audioLevel: 0,
   elapsedSeconds: 0,
   tidyAvailable: false,
+  failedClip: null,
+  retryFailedClip: vi.fn(),
+  discardFailedClip: vi.fn(),
   toggle: vi.fn(),
   abandon: vi.fn(),
 };
@@ -69,6 +72,7 @@ function ComposerHarness() {
         value={msgBody}
         onChange={(e) => { setMsgBody(e.target.value); dict.clearTransient(); }}
       />
+      <button type="button" onClick={dict.dictation.toggle}>Mic</button>
       <button type="button" onClick={dict.insertParagraphBreak}>Paragraph</button>
       <SmsDictationAssist dict={dict} />
     </div>
@@ -368,5 +372,34 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Undo dictation' }));
     await waitFor(() => expect(textarea).toHaveValue('one hundred sixty dollars plus $60'));
     expect(screen.getByRole('button', { name: 'Use $160' })).toBeInTheDocument();
+  });
+
+  test('renders inline Not transcribed retry bar and holds delayed dictation when user edits draft mid-upload', async () => {
+    const retryFailedClip = vi.fn();
+    const discardFailedClip = vi.fn();
+    mockDictationState = {
+      ...mockDictationState,
+      failedClip: { message: 'The words did not come back.', retryable: true },
+      retryFailedClip,
+      discardFailedClip,
+    };
+    render(<ComposerHarness />);
+    expect(screen.getByTestId('dictation-retry-bar')).toHaveTextContent('Not transcribed — The words did not come back.');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(retryFailedClip).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(discardFailedClip).toHaveBeenCalledTimes(1);
+
+    const textarea = screen.getByLabelText('SMS body');
+    fireEvent.click(screen.getByRole('button', { name: 'Mic' }));
+    fireEvent.change(textarea, { target: { value: 'Hello world — manual edit' } });
+
+    await waitFor(() => expect(typeof lastTranscriptCallback).toBe('function'));
+    lastTranscriptCallback('delayed dictated words');
+    expect(await screen.findByTestId('dictation-pending-insert-bar')).toHaveTextContent('Draft changed while transcribing');
+    expect(textarea).toHaveValue('Hello world — manual edit');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Insert recording' }));
+    await waitFor(() => expect(textarea).toHaveValue('Hello world — manual edit delayed dictated words'));
   });
 });
