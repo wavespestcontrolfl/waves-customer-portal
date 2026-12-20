@@ -174,6 +174,20 @@ describe("invoice list paging", () => {
     expect(screen.getByRole("button", { name: "Send 0" })).toBeDisabled();
   });
 
+  it("keeps an invoice opened from a link out of the receipts, where its customer may want none", async () => {
+    listResponse = () => json({ invoices: [invoice(1, "paid")], total: 1, page: 1 });
+    detailResponse = () => json(invoice("deep", "paid"));
+    await openPage("/admin/invoices?invoice=invoice-deep");
+    section("Needs receipt");
+    await waitFor(() => expect(latest().get("status")).toBe("needs_receipt"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Select", exact: true })).toBeEnabled());
+    section("Select");
+    fireEvent.click(screen.getByRole("checkbox", { name: "All 1" }));
+    expect(screen.getByLabelText("Select invoice INV-1")).toBeChecked();
+    expect(screen.getByLabelText("Select invoice INV-deep")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send 1 receipt" })).toBeEnabled();
+  });
+
   it("counts an invoice opened from a link among the rows to pick", async () => {
     listResponse = () => json({ invoices: [invoice(1, "paid")], total: 125, page: 1 });
     await openPage("/admin/invoices?invoice=invoice-deep");

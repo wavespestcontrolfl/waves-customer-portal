@@ -2193,9 +2193,11 @@ function InvoiceList({
       return here.length === prev.size ? prev : new Set(here.map((inv) => inv.id));
     });
   }, [rows]);
+  // The server's "Needs receipt" list leaves out customers who want no receipts. A linked invoice never passed that check.
   const sendableInvoices = receiptMode
-    ? rows.filter((i) => i.status === "paid" && !i.receipt_sent_at)
+    ? invoices.filter((i) => i.status === "paid" && !i.receipt_sent_at)
     : rows.filter((i) => isBatchSendSelectableInvoice(i, invoiceSendableStatuses));
+  const sendableIds = new Set(sendableInvoices.map((i) => i.id));
   const firstIds = sendableInvoices.slice(0, BATCH_SEND_MAX).map((i) => i.id);
   const pickCount = firstIds.length;
   const selectAllSendable = () => {
@@ -2532,9 +2534,7 @@ function InvoiceList({
                   typeof inv.line_items === "string"
                     ? JSON.parse(inv.line_items)
                     : inv.line_items || [];
-                const canSelect = receiptMode
-                  ? inv.status === "paid" && !inv.receipt_sent_at
-                  : isBatchSendSelectableInvoice(inv, invoiceSendableStatuses);
+                const canSelect = sendableIds.has(inv.id);
                 const isSelected = selected.has(inv.id);
                 const display = getDisplayStatus(inv);
                 const isOpen = expanded === inv.id;

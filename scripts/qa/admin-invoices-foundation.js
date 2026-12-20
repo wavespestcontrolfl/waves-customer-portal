@@ -94,7 +94,8 @@ async function installFixtures(page, server, state) {
     // Render the existing dictation control without contacting speech services.
     window.SpeechRecognition = class { start() {} stop() { this.onend?.(); } };
   });
-  page.on('pageerror', (error) => state.pageErrors.push(error.message));
+  // WebKit reports a request that a page change cut off as a page error with these words. Every request here stays on one origin.
+  page.on('pageerror', (error) => { if (!error.message.endsWith('due to access control checks.')) state.pageErrors.push(error.message); });
   page.on('console', (message) => { if (message.type() === 'error') state.consoleErrors.push({ text: message.text(), url: message.location().url }); });
   await page.route('**/*', async (route) => {
     const request = route.request(), url = new URL(request.url());
