@@ -19,7 +19,7 @@ const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
 const { etParts, etDateString } = require('../utils/datetime-et');
 const { paidRevenueForWindow, salesTaxCollectedForWindow } = require('./pnl-report');
-const { CLOSED_FILING_STATUSES, WAGE_CATEGORY, DEDUCTIBLE_SQL } = require('./tax-advisor-records');
+const { normalizeAlertTitle, CLOSED_FILING_STATUSES, WAGE_CATEGORY, DEDUCTIBLE_SQL } = require('./tax-advisor-records');
 const { pnlPayRunWagesLive } = require('../config/feature-gates');
 const { payRunTotals, leaveOutPayRunCategory } = require('./pay-run-books');
 const { ledgerCall, ledgerCallRejected } = require('./llm-dispatch-metrics');
@@ -203,7 +203,7 @@ const buildDeadlineAlert = (d, todayET) => {
 
 function normalizeAlertKey(alertType, title, actionByDate = null) {
   const deadline = (actionByDate instanceof Date ? dateOnlyString(actionByDate) : taxDate(actionByDate)) || '';
-  return `${String(alertType || '').trim().toLowerCase()}::${String(title || '').trim().replace(/\s+/g, ' ').toLowerCase()}::${deadline}`;
+  return `${String(alertType || '').trim().toLowerCase()}::${normalizeAlertTitle(title)}::${deadline}`;
 }
 
 function deduplicateIncomingAlerts(allAlerts) {

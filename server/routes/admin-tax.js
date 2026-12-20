@@ -92,7 +92,7 @@ router.get('/dashboard', async (req, res, next) => {
     const nextDeadlines = [...overdueDeadlines, ...upcomingDeadlines];
 
     // Pending advisor alerts
-    const openAlerts = await loadAdvisorAlerts('new').catch(() => []);
+    const openAlerts = await loadAdvisorAlerts('new');
 
     // Latest advisor report
     const latestReport = await db('tax_advisor_reports')

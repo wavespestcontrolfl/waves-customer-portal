@@ -44,6 +44,7 @@ const mockDb = jest.fn((table) => {
       return null;
     }),
     then: (resolve, reject) => {
+      if (table === 'tax_filing_calendar' && state.filings === null) return Promise.reject(new Error('calendar offline')).then(resolve, reject);
       if (table === 'tax_filing_calendar') return Promise.resolve(state.filings).then(resolve, reject);
       if (table === 'tax_advisor_alerts') {
         const rows = state.alerts.filter((r) => filters.every((f) => f(r)));
@@ -360,7 +361,7 @@ test('a calendar alert leaves pending counts when its filing closes, without los
   const alert = {
     id: 'calendar', status: 'new', alert_type: 'compliance', title, action_by_date: due,
     report_snapshot: { reportSource: 'verified_records' },
-    report_compliance: [{ filingId, alert: title, deadline: due }],
+    report_compliance: [{ filingId, alert: title.toUpperCase().replace('SALES', '  SALES'), deadline: due }],
   };
   state.alerts = [alert, { ...alert, id: 'other', title: 'Other item' }, { ...alert, id: 'history', status: 'dismissed' }];
   const { loadAdvisorAlerts } = require('../services/tax-advisor-records');
@@ -373,4 +374,7 @@ test('a calendar alert leaves pending counts when its filing closes, without los
     state.filings = filings;
     expect((await loadAdvisorAlerts()).map((a) => a.id)).toEqual(['other', 'history']);
   }
+  state.filings = null;
+  const res = await fetch(`${baseUrl}/admin/tax/dashboard`);
+  expect(res.status).toBe(500);
 });

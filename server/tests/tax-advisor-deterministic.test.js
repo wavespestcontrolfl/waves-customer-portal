@@ -100,6 +100,7 @@ const originalWages = process.env.GATE_PNL_PAY_RUN_WAGES;
 const mockTotals = jest.fn();
 const mockExcludeCategory = jest.fn();
 jest.mock('../services/pay-run-books', () => ({
+  PAY_RUN_CATEGORY_NAME: 'Payroll (counted from pay runs)',
   payRunTotals: (...args) => mockTotals(...args),
   leaveOutPayRunCategory: (q) => mockExcludeCategory(q),
 }));
@@ -317,6 +318,8 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     expect(mockTotals).toHaveBeenCalledWith(mockDb, '2026-04-01', '2026-04-14');
     expect(result.by_category).toContainEqual({ category: 'Finalized wages and employer taxes', total: 250.29, deductible: 250.29, count: 2 });
     expect(result.finalized_payroll).toMatchObject({ total: 250.29, count: 2 });
+    const category = await executeTaxTool('get_expenses', { category: 'Payroll (counted from pay runs)' });
+    expect(category.finalized_payroll).toMatchObject({ total: 250.29, count: 2 });
     mockTotals.mockResolvedValue({ total: 250.29, wages: 230, employerTaxes: 20.29, checks: 2 });
     const taxes = await executeTaxTool('get_expenses', { category: 'employer taxes' });
     expect(taxes.finalized_payroll).toMatchObject({ total: 20.29, deductible: 20.29 });

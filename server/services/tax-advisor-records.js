@@ -18,11 +18,12 @@ const isLegacyReport = (r, snap = parseJsonb(r?.financial_snapshot, {})) => Bool
 );
 // Only a calendar-backed entry can leave the pending list when a filing closes.
 // Keep manual alerts and the original report history intact.
+const normalizeAlertTitle = (title) => String(title || '').trim().replace(/\s+/g, ' ').toLowerCase();
 function linkedFilings(row) {
   if (row.alert_type !== 'compliance' || !['new', 'reviewed', 'acknowledged'].includes(row.status) || row.report_model) return [];
   if (parseJsonb(row.report_snapshot, {}).reportSource !== 'verified_records') return [];
   return parseJsonb(row.report_compliance, [])
-    .filter((a) => a?.alert === row.title && a.deadline === dateOnlyString(row.action_by_date)
+    .filter((a) => normalizeAlertTitle(a?.alert) === normalizeAlertTitle(row.title) && a?.deadline === dateOnlyString(row.action_by_date)
       && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(a.filingId))
     .map((a) => a.filingId);
 }
@@ -57,4 +58,4 @@ function formatAdvisorReport(r, brief) {
   };
 }
 
-module.exports = { CLOSED_FILING_STATUSES, WAGE_CATEGORY, DEDUCTIBLE_SQL, loadAdvisorAlerts, formatAdvisorReport };
+module.exports = { normalizeAlertTitle, CLOSED_FILING_STATUSES, WAGE_CATEGORY, DEDUCTIBLE_SQL, loadAdvisorAlerts, formatAdvisorReport };

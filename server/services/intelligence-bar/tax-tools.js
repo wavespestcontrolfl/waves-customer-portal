@@ -11,7 +11,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { WAGE_CATEGORY, DEDUCTIBLE_SQL, loadAdvisorAlerts, formatAdvisorReport } = require('../tax-advisor-records');
 const { pnlPayRunWagesLive } = require('../../config/feature-gates');
-const { payRunTotals, leaveOutPayRunCategory } = require('../pay-run-books');
+const { PAY_RUN_CATEGORY_NAME, payRunTotals, leaveOutPayRunCategory } = require('../pay-run-books');
 const { addDateOnlyDays } = require('../../utils/date-only');
 const { computeQuarterlyEstimate } = require('../pnl-report');
 const { etDateString, etParts, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, addETDays, parseETDateTime } = require('../../utils/datetime-et');
@@ -221,7 +221,7 @@ async function matchingPayroll({ vendor, category }, from, through) {
   if (vendor || from > through) return null;
   const key = (category || 'payroll').trim().toLowerCase();
   const components = new Map([
-    ['payroll', 'total'], [WAGE_CATEGORY.toLowerCase(), 'total'], ['wages', 'wages'],
+    [PAY_RUN_CATEGORY_NAME.toLowerCase(), 'total'], ['payroll', 'total'], [WAGE_CATEGORY.toLowerCase(), 'total'], ['wages', 'wages'],
     ['employer taxes', 'employerTaxes'], ['payroll taxes', 'employerTaxes'],
     ['employee benefits', 'employeeBenefits'], ['retirement contributions', 'retirementContributions'],
   ]);
