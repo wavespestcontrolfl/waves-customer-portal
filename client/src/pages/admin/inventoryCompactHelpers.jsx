@@ -99,7 +99,7 @@ function statRows(stats, isAdminRole, showEmptyQueues = false) {
   return { inline: queue.filter((i) => i.open), extra: [...queue.filter((i) => !i.open), ...adminExtra], product };
 }
 
-function CountTab({ label, value, showCount, active, alert, onClick }) {
+export function CountTab({ label, value, showCount, active, alert, onClick }) {
   return (
     <button type="button" aria-pressed={active} onClick={onClick} className={cn("inv-tab-btn u-focus-ring", active && "inv-tab-active")}>
       {label}
