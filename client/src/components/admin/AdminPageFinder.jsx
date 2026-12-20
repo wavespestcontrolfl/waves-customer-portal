@@ -1,6 +1,7 @@
+// admin-ui-standard: v1
 import { useEffect, useRef, useState } from 'react';
 import { Pin, Sparkles, X } from 'lucide-react';
-import { Button, Dialog, DialogHeader, DialogTitle, Input, UiSurface } from '../ui';
+import { Button, Dialog, DialogHeader, DialogTitle, SearchInput, UiSurface } from '../ui';
 import { getStaffDeviceDataEpoch } from '../../lib/adminAuth';
 import useAdminNavigation from '../../hooks/useAdminNavigation';
 import { searchAdminWorkspacePages } from '../../config/adminNavigation';
@@ -9,10 +10,10 @@ import AdminCustomerFinder from './AdminCustomerFinder';
 
 function SearchScopes({ scopes, active, onChange }) {
   if (scopes.length < 2) return null;
-  return <div role="group" aria-label="Search in" className="mt-2 flex gap-1 rounded-xl bg-zinc-100 p-1">
+  return <div role="group" aria-label="Search in" className="u-scroll-strip mt-2 flex gap-1 rounded-xl bg-zinc-100 p-1">
     {scopes.map(({ id, label }) => (
       <button key={id} type="button" aria-pressed={id === active} onClick={() => onChange(id)}
-        className={`min-h-11 flex-auto cursor-pointer appearance-none border-0 rounded-lg px-1 text-14 font-medium u-focus-ring ${id === active ? 'bg-[#ffd700] text-[#04395e] shadow-sm' : 'bg-transparent text-ink-secondary hover:bg-white'}`}>
+        className={`min-h-11 min-w-11 grow shrink-0 whitespace-nowrap cursor-pointer appearance-none border-0 rounded-lg px-2 text-14 font-medium u-focus-ring ${id === active ? 'bg-[var(--waves-ice)] text-[var(--waves-ocean)] shadow-sm' : 'bg-transparent text-ink-secondary hover:bg-white'}`}>
         {label}
       </button>
     ))}
@@ -59,7 +60,7 @@ function Finder({ onClose, onAsk, onNavigate }) {
   const { scopes, canSearchCustomers } = searchScopes(groups);
   const scope = scopes.some(({ id }) => id === selected) ? selected : 'customers';
   const showPages = scope === 'customers';
-  const placeholder = showPages
+  const searchDescription = showPages
     ? (canSearchCustomers ? 'Name, address, phone or page' : 'Search pages or old names…')
     : 'Name, address or phone';
   const results = showPages ? searchAdminWorkspacePages(groups, query) : [];
@@ -70,13 +71,14 @@ function Finder({ onClose, onAsk, onNavigate }) {
     <Dialog open onClose={onClose} layer={9999} className="h-full sm:max-h-[680px]"
       style={{ top: 'var(--vv-offset-top, 0px)', bottom: 'auto', height: 'calc(var(--admin-vh, 100%) - var(--vv-offset-top, 0px))' }}>
       <DialogHeader className="max-md:!py-2">
-        <div className="mb-2 flex items-center justify-between gap-3">
+        <div className="mb-2 flex items-center gap-2">
           <DialogTitle>Search Waves</DialogTitle>
-          <Button variant="ghost" onClick={onClose} aria-label="Close page search" className="!px-3"><X size={18} aria-hidden /></Button>
+          <Button variant="primary" onClick={onAsk} className="min-h-11 shrink-0 max-md:flex-1 max-md:!px-2 md:ml-auto"><Sparkles size={18} aria-hidden />Ask Waves</Button>
+          <Button variant="ghost" onClick={onClose} aria-label="Close page search" className="min-h-11 min-w-11 !px-3"><X size={18} aria-hidden /></Button>
         </div>
-        <Input ref={inputRef} type="search" enterKeyHint="search" autoComplete="off" aria-label="Search pages"
-          aria-description={placeholder}
-          placeholder={placeholder} value={query}
+        <SearchInput ref={inputRef} aria-label="Search pages"
+          aria-description={searchDescription}
+          value={query}
           onChange={(event) => {
             setQuery(event.target.value);
             if (resultsRef.current) resultsRef.current.scrollTop = 0;
@@ -105,7 +107,7 @@ function Finder({ onClose, onAsk, onNavigate }) {
                 <Icon size={18} className="shrink-0" aria-hidden />
                 <span className="min-w-0 flex-1"><span className="block text-14 font-medium">{item.label}</span><span className="block text-14 font-normal text-zinc-500">{item.groupLabel}</span></span>
               </WorkspaceLink>
-              <Button variant="ghost" className="shrink-0 !px-3" aria-label={`${pinned ? 'Unpin' : 'Pin'} ${item.label}`} aria-pressed={pinned}
+              <Button variant="ghost" className="min-h-11 min-w-11 shrink-0 !px-3" aria-label={`${pinned ? 'Unpin' : 'Pin'} ${item.label}`} aria-pressed={pinned}
                 disabled={!pinned && pinnedItems.length >= 3} onClick={() => togglePin(item.id)} title={!pinned && pinnedItems.length >= 3 ? 'Unpin a page to add another' : undefined}>
                 <Pin size={18} aria-hidden fill={pinned ? 'currentColor' : 'none'} />
               </Button>
@@ -116,9 +118,8 @@ function Finder({ onClose, onAsk, onNavigate }) {
           recent={recent} scope={scope} query={query.trim()} onSelect={finishNavigate} />}
         {showPages && results.length === 0 && <p role="status" className="px-2 text-14 text-zinc-500 peer-has-[ul]:hidden">No pages match.</p>}
       </div>
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-zinc-200 px-4 py-3">
+      <div className="shrink-0 border-t border-zinc-200 px-4 py-2 text-center">
         <span role="status" className="text-14 text-zinc-500">{showPages ? `${pinnedItems.length} of 3 pinned` : scope === 'services' ? 'Today and later' : 'Excludes archived quotes'}</span>
-        <Button variant="ghost" onClick={onAsk}><Sparkles size={18} aria-hidden />Ask Waves</Button>
       </div>
     </Dialog>
   </UiSurface>;

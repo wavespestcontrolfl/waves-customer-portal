@@ -9,8 +9,9 @@
 // auto-compensated, and every failure state says where the money stands.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { reloadHoldNames } from '../../lib/reloadHolds';
 import PrepaySwitchSheet from './PrepaySwitchSheet';
 
 // The tender sheet is a whole payment stack; stand in for it with the two
@@ -193,20 +194,23 @@ describe('PrepaySwitchSheet', () => {
 
   it('a noticed renewal amount 409 asks once; confirm resends the switch with acknowledgeNoticedAmount', async () => {
     stubFetch({ noticedAmount: true });
-    const confirmMock = vi.spyOn(window, 'confirm').mockImplementation(() => true);
     render(<PrepaySwitchSheet service={SERVICE} onClose={vi.fn()} onSaved={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: /Collect \$512\.00 now/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Confirmation' });
+    expect(within(dialog).getByText('The customer was told $540.00. Charge $512.00 instead?')).toBeInTheDocument();
+    expect(calls.filter((c) => c.path.endsWith('/prepay-switch') && c.method === 'POST')).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Charge it' }));
     await screen.findByText('tender 512');
-    expect(confirmMock).toHaveBeenCalledWith('The customer was told $540.00. Charge $512.00 instead?');
     const switches = calls.filter((c) => c.path.endsWith('/prepay-switch') && c.method === 'POST').map((c) => c.body);
     expect(switches).toEqual([{}, { acknowledgeNoticedAmount: true }]);
   });
 
   it('a noticed renewal amount 409 cancelled sends nothing more and says why; nothing to compensate', async () => {
     stubFetch({ noticedAmount: true });
-    vi.spyOn(window, 'confirm').mockImplementation(() => false);
     render(<PrepaySwitchSheet service={SERVICE} onClose={vi.fn()} onSaved={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: /Collect \$512\.00 now/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Confirmation' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByText('Not saved. The customer was told $540.00 for this renewal.')).toBeInTheDocument();
     expect(calls.filter((c) => c.path.endsWith('/prepay-switch') && c.method === 'POST')).toHaveLength(1);
     expect(screen.queryByText(/Connection dropped/)).not.toBeInTheDocument();
@@ -214,17 +218,27 @@ describe('PrepaySwitchSheet', () => {
     expect(voidedPrepay()).toBe(false);
   });
 
+  it('closing the sheet with the renewal question open releases the hold without resending', async () => {
+    stubFetch({ noticedAmount: true });
+    const view = render(<PrepaySwitchSheet service={SERVICE} onClose={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Collect \$512\.00 now/ }));
+    await screen.findByRole('dialog', { name: 'Confirmation' });
+    expect(reloadHoldNames()).toContain('prepay-switch');
+    view.unmount();
+    await waitFor(() => expect(reloadHoldNames()).not.toContain('prepay-switch'));
+    expect(calls.filter((c) => c.path.endsWith('/prepay-switch') && c.method === 'POST')).toHaveLength(1);
+    expect(didUndo()).toBe(false);
+  });
+
   it('a noticed renewal amount 409 landing after the sheet closed neither asks nor resends', async () => {
     let release;
     stubFetch({ noticedAmount: true, switchGate: new Promise((r) => { release = r; }) });
-    const confirmMock = vi.spyOn(window, 'confirm').mockImplementation(() => true);
     const view = render(<PrepaySwitchSheet service={SERVICE} onClose={vi.fn()} onSaved={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: /Collect \$512\.00 now/ }));
     await waitFor(() => expect(calls.filter((c) => c.path.endsWith('/prepay-switch') && c.method === 'POST')).toHaveLength(1));
     view.unmount();
     release();
-    await new Promise((r) => setTimeout(r, 20));
-    expect(confirmMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(reloadHoldNames()).not.toContain('prepay-switch'));
     expect(calls.filter((c) => c.path.endsWith('/prepay-switch') && c.method === 'POST')).toHaveLength(1);
   });
 

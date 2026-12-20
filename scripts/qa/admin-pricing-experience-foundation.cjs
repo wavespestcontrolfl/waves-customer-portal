@@ -29,11 +29,7 @@ function fixture(api, method, body) {
     { config_key: 'global_labor_rate', changed_by: 'Fixture operator', changed_at: '2026-09-12T12:14:07Z', reason: 'Synthetic earlier change' },
   ] };
   if (api === '/admin/pricing-config/margin-check') return { waveguardTier: 'gold', services: [{ service: 'pest', annual: 1200, estimatedCost: 300, materialCostSource: 'inventory_cost_per_unit', materialPerVisit: 2.5, afterDiscount: 1020, margin: 0.7 }] };
-  if (api === '/admin/pricing-config/pest-calibration') return {
-    summary: { count: 2, avgDelta: 2.2, avgAbsDelta: 3.1, outlierCount: 1, byPoolCageSize: [{ key: 'medium', count: 2, avgDelta: 2.2, avgAbsDelta: 3.1 }], byLotBand: [{ key: '10k–20k', count: 2, avgDelta: 2.2, avgAbsDelta: 3.1 }], reviewQueueCount: 1, reviewQueue: [{ id: 'review-1', service_date: '2026-09-10', customer_name: 'Review customer', delta_minutes: 18, pool_cage_size: 'medium', lot_sqft: 15000, calibration_review_reasons: ['large delta'] }] },
-    sampleHealth: { jobsEvaluated: 4, materializedCount: 2, fallbackMatchedCount: 1, missingEstimateLinkCount: 1, missingTimerCount: 0, missingDiagnosticsCount: 0 },
-    records: [{ id: 'sample-1', service_date: '2026-09-10', customer_name: 'Calibration customer', pool_cage_size: 'medium', lot_sqft: 15000, predicted_minutes: 42, actual_minutes: 45, delta_minutes: 3, pricing_confidence: 'high', review_reasons: [] }],
-  };
+  if (api === '/admin/rate-review/batches') return { enabled: false };
   if (api === '/admin/pricing-config/lawn-brackets') return { tracks: { st_augustine: [
     { sqft_bracket: 5000, tier: 'standard', monthly_price: 70 }, { sqft_bracket: 5000, tier: 'enhanced', monthly_price: 95 }, { sqft_bracket: 5000, tier: 'premium', monthly_price: 120 },
   ], bermuda: [], zoysia: [], bahia: [] } };
@@ -87,10 +83,7 @@ async function main() {
   }
 
   async function assertFoundation(page) {
-    // .first(), not .last(): PricingLogicPage renders an outer surface that
-    // contains MarginCalculator's own nested one, and .last() picked the
-    // calculator card — so the checks skipped PricingLogicPanel entirely and
-    // could report a full-workspace pass while inspecting a fraction of it.
+    // .first(): the hub's outer surface, which holds the whole page.
     const surface = page.locator('[data-ui-density="comfortable"]').first();
     await surface.waitFor();
     const inlineStyles = await surface.locator('[style]:not(.ui-select)').evaluateAll((elements) => elements.filter((element) => element.getAttribute('style')?.trim()).map((element) => ({ tag: element.tagName, style: element.getAttribute('style') })).slice(0, 8));

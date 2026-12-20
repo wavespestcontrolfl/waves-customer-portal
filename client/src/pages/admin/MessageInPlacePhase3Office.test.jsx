@@ -28,10 +28,6 @@ vi.mock("../../components/admin/GlobalCommandPalette", async () => {
   };
 });
 vi.mock("../../components/admin/AuthenticatedCallAudio", () => ({ default: () => null }));
-vi.mock("../../components/admin/StickyActionBar", async (importOriginal) => ({
-  ...(await importOriginal()),
-  CustomerActionBar: () => null,
-}));
 vi.mock("../../components/admin/CustomerRequestsPanel", () => ({ default: () => null }));
 vi.mock("../../components/admin/CallBridgeLink", () => ({
   default: ({ children }) => <span>{children}</span>,
@@ -121,19 +117,22 @@ describe("Phase 3 PR 1: in-place SMS from office screens & AdminLayoutV2", () =>
       </MemoryRouter>,
     );
 
-    await screen.findAllByText(/Jordan Lee/);
-    fireEvent.click(screen.getAllByRole("button", { name: "Text" })[0]);
+    fireEvent.click(await screen.findByRole("button", { name: /^Message/ }));
 
-    expect(await screen.findByText("Gate open")).toBeInTheDocument();
+    const smsDialog = await screen.findByRole("dialog", { name: "Conversation with Jordan Lee" });
+    expect(await within(smsDialog).findByText("Gate open")).toBeInTheDocument();
+    // The composer marks texts read as it opens, so the checks below wait for it.
+    await within(smsDialog).findByRole("textbox", { name: "Text message" });
     expect(screen.getByTestId("location")).toHaveTextContent("/admin/customers");
     expect(assignSpy).not.toHaveBeenCalled();
     expect(fetchUrls.some((u) => u.includes("/admin/communications/log?customerId=cust-1"))).toBe(true);
     expect(fetchUrls.some((u) => u.includes("/admin/customers/cust-1/comms"))).toBe(false);
-    expect(fetchUrls.some((u) => u.includes("phone="))).toBe(false);
+    // The thread is read by customer, never by phone. (The composer's own "which line do we send from" lookup takes both.)
+    expect(fetchUrls.filter((u) => u.includes("/admin/communications/log?phone="))).toEqual([]);
     expect(fetchUrls.some((u) => u.includes("/admin/communications/messages/read"))).toBe(false);
   });
 
-  it("Customer 360 Text opens CustomerSmsPanel above the profile, allows typing, and Escape closes only the SMS panel", async () => {
+  it("Customer 360 Message opens its window above the profile, allows typing, and Escape closes only that window", async () => {
     const onCloseProfile = vi.fn();
     vi.stubGlobal("fetch", vi.fn((url) => {
       const s = String(url);
@@ -149,9 +148,8 @@ describe("Phase 3 PR 1: in-place SMS from office screens & AdminLayoutV2", () =>
         });
       }
       if (s.includes("/admin/customers/cust-360/comms")) {
-        return jsonResponse({
-          comms: [{ id: "m-360", channel: "sms", direction: "inbound", body: "Hello from 360", isRead: false, createdAt: "2026-12-03T15:00:00Z" }],
-        });
+        const comms = [{ id: "m-360", channel: "sms", direction: "inbound", body: "Hello from 360", isRead: false, createdAt: "2026-12-03T15:00:00Z" }];
+        return jsonResponse({ comms, composerComms: comms });
       }
       return jsonResponse({ success: true, comms: [], timeline: [], commitments: [] });
     }));
@@ -165,21 +163,20 @@ describe("Phase 3 PR 1: in-place SMS from office screens & AdminLayoutV2", () =>
       </MemoryRouter>,
     );
 
-    await screen.findAllByText(/Morgan Vale/);
-    fireEvent.click(screen.getAllByRole("button", { name: "Text" })[0]);
+    fireEvent.click(await screen.findByRole("button", { name: /^Message/ }));
 
-    const smsDialog = await screen.findByRole("dialog", { name: "Messages with Morgan Vale" });
+    const smsDialog = await screen.findByRole("dialog", { name: "Conversation with Morgan Vale" });
     expect(await within(smsDialog).findByText("Hello from 360")).toBeInTheDocument();
 
-    const box = within(smsDialog).getByLabelText("Message to Morgan Vale");
+    const box = await within(smsDialog).findByRole("textbox", { name: "Text message" });
     box.focus();
     expect(document.activeElement).toBe(box);
     fireEvent.change(box, { target: { value: "See you tomorrow" } });
     expect(box).toHaveValue("See you tomorrow");
 
-    // Escape closes ONLY CustomerSmsPanel, not Customer 360 behind it.
+    // Escape closes ONLY the message window, not Customer 360 behind it.
     fireEvent.keyDown(box, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Messages with Morgan Vale" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Conversation with Morgan Vale" })).not.toBeInTheDocument();
     expect(onCloseProfile).not.toHaveBeenCalled();
     expect(screen.getByTestId("location")).toHaveTextContent("/admin/customers?customerId=cust-360");
     expect(assignSpy).not.toHaveBeenCalled();

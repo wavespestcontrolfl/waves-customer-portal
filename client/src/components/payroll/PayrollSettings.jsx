@@ -134,7 +134,7 @@ export function W4Dialog({ technician, onClose, onSaved }) {
         {error && <p role="alert" className="text-ui-caption text-alert-fg sm:col-span-2">{error}</p>}
       </DialogBody>
       <DialogFooter>
-        <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
         <Button type="submit" disabled={busy || !form.signedOn}>{busy ? 'Saving…' : 'Save W-4'}</Button>
       </DialogFooter>
     </form>
@@ -182,7 +182,7 @@ export function PayMethodDialog({ technician, onClose, onSaved }) {
         {error && <p role="alert" className="text-ui-caption text-alert-fg">{error}</p>}
       </DialogBody>
       <DialogFooter>
-        <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
         <Button type="submit" disabled={busy || (payMethod === 'bank_transfer' && !consentOn)}>{busy ? 'Saving…' : 'Save pay method'}</Button>
       </DialogFooter>
     </form>
@@ -219,7 +219,7 @@ export function W4HistoryDialog({ technician, onClose }) {
         </li>)}
       </ol>}
     </DialogBody>
-    <DialogFooter><Button type="button" variant="secondary" onClick={onClose}>Close</Button></DialogFooter>
+    <DialogFooter><Button type="button" variant="ghost" onClick={onClose}>Close</Button></DialogFooter>
   </Dialog>;
 }
 
@@ -250,7 +250,7 @@ function AllowanceCell({ technician, onSaved }) {
       aria-label={`Paid time off hours per year for ${technician.name}`} className="w-24" inputMode="decimal"
       autoComplete="off" placeholder="None" value={value} onChange={event => setValue(event.target.value)}
     />
-    <Button type="submit" variant="secondary" disabled={busy || value.trim() === current}>Save</Button>
+    <Button type="submit" disabled={busy || value.trim() === current}>Save</Button>
     {error && <span role="alert" className="text-ui-caption text-alert-fg">{error}</span>}
   </form>;
 }
@@ -298,7 +298,7 @@ function WeekMinimumCell({ technician, onSaved }) {
         value={lastDay} onChange={event => setLastDay(event.target.value)}
       />
     </label>}
-    <Button type="submit" variant="secondary" disabled={busy || (value.trim() === current && lastDay === currentLast)}>Save</Button>
+    <Button type="submit" disabled={busy || (value.trim() === current && lastDay === currentLast)}>Save</Button>
     {error && <span role="alert" className="text-ui-caption text-alert-fg">{error}</span>}
   </form>;
 }
@@ -333,7 +333,7 @@ function CoverageCell({ technician, onSaved }) {
       <option value="yes">Covered</option>
       <option value="no">Not covered</option>
     </Select>
-    <Button type="submit" variant="secondary" disabled={busy || value === current}>Save</Button>
+    <Button type="submit" disabled={busy || value === current}>Save</Button>
     {error && <span role="alert" className="text-ui-caption text-alert-fg">{error}</span>}
   </form>;
 }
@@ -367,7 +367,7 @@ function FamilyCell({ technician, onSaved }) {
       <span>{current
         ? `${RELATIONSHIP_WORDS[current.relationship]}, ${ENTITY_WORDS[current.entity]}, from ${dayLabel(current.exemptFrom)}`
         : 'Not set'}</span>
-      <Button type="button" variant="secondary" onClick={() => setEditing(true)}>Edit</Button>
+      <Button type="button" onClick={() => setEditing(true)}>Edit</Button>
     </div>;
   }
 
@@ -392,13 +392,13 @@ function FamilyCell({ technician, onSaved }) {
       Clear it if Waves elects S corporation status or takes a partner.
     </p>
     <div className="flex flex-wrap items-center gap-2">
-      <Button type="submit" variant="secondary" disabled={busy || !exemptFrom}>Save</Button>
+      <Button type="submit" disabled={busy || !exemptFrom}>Save</Button>
       <Button
-        type="button" variant="secondary" disabled={busy || !current}
+        type="button" variant="ghost" disabled={busy || !current}
         onClick={event => send(event, { relationship: null }, `Family employee setting cleared for ${technician.name}.`)}
       >Clear</Button>
       <Button
-        type="button" variant="secondary" disabled={busy}
+        type="button" variant="ghost" disabled={busy}
         onClick={() => {
           setRelationship(current?.relationship || 'parent');
           setEntity(current?.entity || 'single_member_llc');
@@ -441,7 +441,7 @@ function MercuryRecipientCell({ technician, onSaved }) {
       aria-label={`Mercury recipient id for ${technician.name}`} className="w-72" autoComplete="off"
       placeholder="Not set" value={value} onChange={event => setValue(event.target.value)}
     />
-    <Button type="submit" variant="secondary" disabled={busy || value.trim() === current}>Save</Button>
+    <Button type="submit" disabled={busy || value.trim() === current}>Save</Button>
     {error && <span role="alert" className="text-ui-caption text-alert-fg">{error}</span>}
   </form>;
 }
@@ -540,10 +540,10 @@ export default function PayrollSettings() {
             <TD>
               {!tech.notW2 && <div className="flex flex-wrap gap-2">
                 <Button onClick={() => setDialog({ kind: 'w4', tech })}>Enter W-4</Button>
-                <Button variant="secondary" onClick={() => setDialog({ kind: 'history', tech })}>History</Button>
+                <Button onClick={() => setDialog({ kind: 'history', tech })}>History</Button>
                 <SimpleIraButton call={call} technician={tech} onSaved={saved} />
                 <RateStepsButton call={call} technician={tech} onSaved={saved} />
-                <Button variant="secondary" onClick={() => setDialog({ kind: 'pay', tech })}>Pay method</Button>
+                <Button onClick={() => setDialog({ kind: 'pay', tech })}>Pay method</Button>
               </div>}
             </TD>
           </TR>)}

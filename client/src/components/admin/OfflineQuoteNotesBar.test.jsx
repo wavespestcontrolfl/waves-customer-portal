@@ -49,10 +49,9 @@ afterEach(() => {
 });
 
 describe('OfflineQuoteNotesBar', () => {
-  it('captures customer notes offline with zero price math and loads them through a full blank-quote reset', () => {
+  it('captures customer notes offline with zero price math and hands them over without an address lookup', () => {
     setNavigatorOnline(false);
     const onLoadNote = vi.fn();
-    const pendingAutoLookupRef = { current: '' };
 
     render(
       <OfflineQuoteNotesBar
@@ -68,7 +67,6 @@ describe('OfflineQuoteNotesBar', () => {
           notes: 'Gate on left side',
         }}
         onLoadNote={onLoadNote}
-        pendingAutoLookupRef={pendingAutoLookupRef}
       />,
     );
 
@@ -89,7 +87,7 @@ describe('OfflineQuoteNotesBar', () => {
       svcWdo: true,
       svcRodentBait: true,
       notes: 'Gate on left side',
-    });
+    }, '');
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     expect(screen.queryByTestId('offline-quote-note-row')).toBeNull();

@@ -21,6 +21,7 @@
 const db = require('../../../models/db');
 const logger = require('../../logger');
 const { SEND_FINALIZABLE_STATUSES, invoiceAmountDue, invoiceWithdrawnFromCustomer } = require('../../invoice-helpers');
+const { isValidNanpNumber, nanpNationalDigits } = require('../../../utils/phone');
 
 const last10 = (value) => {
   const digits = String(value || '').replace(/\D/g, '');
@@ -46,6 +47,21 @@ function payerTextInvoiceProblem(invoice) {
   }
   if (invoiceAmountDue(invoice) <= 0) return { code: 'INVOICE_NOT_OPEN', reason: 'Invoice has no balance due' };
   return null;
+}
+
+/**
+ * The number a payer's text goes to: { to }, or { code, reason } when there is none. One rule for the sender
+ * (services/payer-invoice-sms.js) and for the Send popup, which names the number before the tap (routes/admin-invoices.js).
+ */
+function payerTextNumber(payer, customer) {
+  if (!payer || payer.active === false) return { code: 'payer_inactive', reason: 'The invoice payer is missing or inactive' };
+  if (!String(payer.ap_phone || '').trim()) return { code: 'payer_phone_missing', reason: 'The payer has no AP phone' };
+  if (!isValidNanpNumber(payer.ap_phone)) return { code: 'payer_phone_invalid', reason: 'The payer AP phone is not a valid US number' };
+  // The homeowner must never get a payer's pay link, even when the numbers were entered the same.
+  if (last10(customer?.phone) === last10(payer.ap_phone)) {
+    return { code: 'payer_phone_is_customer_phone', reason: 'The payer AP phone is the customer\'s own phone' };
+  }
+  return { to: `+1${nanpNationalDigits(payer.ap_phone)}` };
 }
 
 const BLOCK = (code, reason, extra = {}) => ({ ok: false, code, reason, deliveryOutcome: 'not_sent', ...extra });
@@ -84,4 +100,4 @@ async function checkPayerRecipient(input, policy, dbh = db) {
   return { ok: true };
 }
 
-module.exports = { checkPayerRecipient, payerTextInvoiceProblem, last10 };
+module.exports = { checkPayerRecipient, payerTextInvoiceProblem, payerTextNumber, last10 };

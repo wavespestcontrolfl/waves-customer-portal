@@ -51,7 +51,7 @@ function Amount({ label, kind, value }) {
   }
   return <span className="inline-flex items-center justify-end gap-2">
     <span ref={textRef} className="tabular-nums">{shown(kind, value)}</span>
-    <Button variant="secondary" size="sm" aria-label={`Copy ${label}`} onClick={copy}>
+    <Button size="sm" aria-label={`Copy ${label}`} onClick={copy}>
       {state === 'copied' ? 'Copied' : state === 'selected' ? 'Selected' : 'Copy'}
     </Button>
     {state === 'selected' && <span role="status" className="text-ui-caption text-ink-secondary">Selected. Press Ctrl+C or Cmd+C.</span>}

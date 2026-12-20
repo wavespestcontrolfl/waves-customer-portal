@@ -116,6 +116,22 @@ describe('payer invoice email accepted', () => {
     expect(sendPayerInvoiceText).toHaveBeenCalledWith(expect.objectContaining({ invoiceId: 'inv-1', operatorInitiated: true }));
   });
 
+  test('an office send is told what became of the payer\'s text; an automatic send is not', async () => {
+    const office = () => sendInvoiceEmail('inv-1', { operatorInitiated: true });
+    await expect(office()).resolves.toMatchObject({ ok: true, payerText: { ok: true } });
+    const refused = { sent: false, code: 'SUPPRESSED_OPT_OUT', reason: 'Recipient is suppressed' };
+    sendPayerInvoiceText.mockResolvedValueOnce(refused);
+    await expect(office()).resolves.toMatchObject({ ok: true, payerText: { ok: false, error: 'Recipient is suppressed' } });
+    sendPayerInvoiceText.mockResolvedValueOnce({ sent: false, code: 'PROVIDER_FAILED', reason: 'timed out', deliveryOutcome: 'uncertain' });
+    await expect(office()).resolves.toMatchObject({ ok: true, payerText: { ok: false, deliveryOutcome: 'uncertain' } });
+    sendPayerInvoiceText.mockResolvedValueOnce({ sent: false, code: 'already_texted', reason: 'The payer was already texted for this send' });
+    await expect(office()).resolves.toMatchObject({ ok: true, payerText: { ok: true } });
+    sendPayerInvoiceText.mockRejectedValueOnce(new Error('sms exploded'));
+    await expect(office()).resolves.toMatchObject({ ok: true, payerText: { ok: false, error: 'sms exploded' } });
+    sendPayerInvoiceText.mockResolvedValueOnce(refused);
+    await expect(sendInvoiceEmail('inv-1')).resolves.not.toHaveProperty('payerText');
+  });
+
   test('a send and its deduped replay hand the text the same email row id', async () => {
     const originalAt = new Date('2026-11-03T15:00:00Z');
     await sendInvoiceEmail('inv-1');

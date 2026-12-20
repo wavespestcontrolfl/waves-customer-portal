@@ -129,7 +129,7 @@ export default function ToolHealthPage() {
       density="comfortable"
       className="mx-auto max-w-[1300px] text-ui-body text-ink-primary"
     >
-      <AdminCommandHeader
+      <AdminCommandHeader hideSectionPicker
         variant="workspace"
         title="Tool health"
         icon={Activity}

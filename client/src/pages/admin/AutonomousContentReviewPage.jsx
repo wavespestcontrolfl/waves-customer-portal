@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
-import { cn } from "../../components/ui";
-import { Bot, AlertTriangle } from "lucide-react";
-import { PillTab, PhoneFrame } from "./autonomous-content/shared";
+import { Button } from "../../components/ui";
+import { AlertTriangle } from "lucide-react";
+import { PillTab } from "./autonomous-content/shared";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import ContentTab, { blogHoldDismissable } from "./autonomous-content/ActivityTab";
 import LinksTab from "./autonomous-content/LinksTab";
@@ -338,60 +338,30 @@ export default function AutonomousContentReviewPage({ embedded = false } = {}) {
   };
 
   return (
-    <div className={cn("min-h-full", embedded ? "" : "bg-[#FAF7EF] p-4 sm:p-6")}>
-      {/* TruGreen-style forest-green hero with the Waves app in an iPhone */}
-      <div className="relative overflow-hidden rounded-2xl bg-[#143D2A] text-white lg:min-h-[250px]">
-        <div className="pointer-events-none absolute -right-10 -top-24 h-64 w-64 rounded-full bg-[#43B02A]/25 blur-3xl" />
-        <div className="relative flex items-stretch justify-between gap-4">
-          <div className="min-w-0 flex-1 px-4 py-4 sm:px-6 sm:py-6">
-            <div className="flex items-center justify-between gap-3">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-14 font-medium uppercase tracking-label text-white/80">
-                <Bot size={13} strokeWidth={2} className="text-[#7BD66A]" /> Autonomous content
-              </span>
-            </div>
-            <h1 className="mt-3 text-22 font-medium leading-tight tracking-tight sm:text-28">
-              Autonomous blog activity
-            </h1>
-            <p className="mt-1.5 max-w-md text-14 text-white/65">
-              Blog posts are drafted, checked, repaired, and published automatically. Failed checks are retried or
-              skipped with a recorded reason. No approval is needed.
-            </p>
-            <div className="mt-4 flex gap-1.5 overflow-x-auto">
-              <PillTab active={view === "content"} onClick={() => changeView("content")}>
-                Content
-              </PillTab>
-              <PillTab active={view === "review"} onClick={() => changeView("review")}>
-                Review
-              </PillTab>
-              <PillTab active={view === "links"} onClick={() => changeView("links")}>
-                Links
-              </PillTab>
-              <PillTab active={view === "impact"} onClick={() => changeView("impact")}>
-                Impact
-              </PillTab>
-            </div>
-          </div>
-          {/* iPhone mockup — desktop only (decorative; hidden on phones where it'd waste the screen) */}
-          <div className="relative hidden w-[230px] shrink-0 lg:block">
-            <div className="absolute right-5 top-8 w-[198px]">
-              <PhoneFrame src="/waves-app-home.png" />
-            </div>
-          </div>
-        </div>
+    <div data-embedded={embedded} className="min-h-full data-[embedded=false]:p-4 sm:data-[embedded=false]:p-6">
+      {!embedded && <h1 className="mb-3 text-22 font-semibold text-[var(--waves-navy)]">Autonomous blog activity</h1>}
+      <div role="group" aria-label="Blog activity" className="grid grid-cols-4 gap-1 sm:flex sm:gap-2">
+        <PillTab active={view === "content"} onClick={() => changeView("content")}>
+          Content
+        </PillTab>
+        <PillTab active={view === "review"} onClick={() => changeView("review")}>
+          Review
+        </PillTab>
+        <PillTab active={view === "links"} onClick={() => changeView("links")}>
+          Links
+        </PillTab>
+        <PillTab active={view === "impact"} onClick={() => changeView("impact")}>
+          Impact
+        </PillTab>
       </div>
 
       {error && (
-        <div className="mt-4 flex items-center gap-2 rounded-md bg-[#FEECEB] px-3 py-2.5 text-14 text-[#B42318]">
+        <div role="alert" className="mt-4 flex flex-wrap items-center gap-2 rounded-md bg-[var(--waves-tint-alert-bg)] px-3 py-2.5 text-14 text-[var(--waves-ring-alert)]">
           <AlertTriangle size={16} strokeWidth={2} className="shrink-0" />
           <span>{error}</span>
-          <button
-            type="button"
-            onClick={retryCurrent}
-            disabled={busy}
-            className="ml-auto min-h-9 rounded-md border border-[#B42318] bg-white px-3 text-14 font-medium u-focus-ring disabled:opacity-50"
-          >
+          <Button onClick={retryCurrent} disabled={busy} className="w-full sm:ml-auto sm:w-auto">
             Retry
-          </button>
+          </Button>
         </div>
       )}
 

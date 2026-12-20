@@ -48,7 +48,7 @@ function missingPanelDialog(name) {
           <MissingPanelCode />
         </DialogBody>
         <DialogFooter>
-          <Button variant="secondary" className="min-h-11" onClick={onClose}>Close</Button>
+          <Button variant="ghost" className="min-h-11" onClick={onClose}>Close</Button>
         </DialogFooter>
       </Dialog>
     );

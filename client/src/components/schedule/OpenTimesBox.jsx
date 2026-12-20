@@ -104,51 +104,66 @@ export function arrivesAtWindowEnd(hour) {
   return start != null && arrival != null && arrival - start > END_OF_WINDOW_MINUTES;
 }
 
+const SURFACE_PRIMARY = 'var(--surface-primary, #ffffff)';
+const SURFACE_PAGE = 'var(--surface-page, #f3f7fa)';
+const SURFACE_HOVER = 'var(--surface-hover, #edf5fb)';
+const BORDER_SUBTLE = 'var(--border-subtle, #e6eff6)';
+const BORDER_DEFAULT = 'var(--border-default, #d7e4ef)';
+const BORDER_STRONG = 'var(--border-strong, #bfd2e2)';
+const TEXT_PRIMARY = 'var(--text-primary, #1b2c5b)';
+const TEXT_SECONDARY = 'var(--text-secondary, #475569)';
+const OCEAN = 'var(--waves-ocean, var(--tf-ocean, #065a8c))';
+const ICE = 'var(--waves-ice, var(--tf-ice, #e3f5fd))';
+const ICE_BORDER = 'var(--waves-ice-border, var(--tf-ice-border, #b8e3fa))';
+const ALERT = 'var(--waves-ring-alert, var(--tfx-red, #c8312f))';
+
 const card = {
-  borderRadius: 4, padding: 12, background: '#FFFFFF', border: '1px solid #E4E4E7',
-  display: 'flex', flexDirection: 'column', gap: 10,
+  borderRadius: 14, padding: 12, background: SURFACE_PRIMARY, border: `1px solid ${BORDER_DEFAULT}`,
+  color: TEXT_PRIMARY, display: 'flex', flexDirection: 'column', gap: 10,
 };
 const segWrap = {
   display: 'grid', gridTemplateColumns: '1fr 1fr', width: '100%', gap: 4,
-  background: '#F4F4F5', borderRadius: 4, padding: 4,
+  background: SURFACE_PAGE, border: `1px solid ${BORDER_DEFAULT}`, borderRadius: 10, padding: 4,
 };
-const bandWrap = {
-  display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', width: '100%', gap: 4,
-  background: '#F4F4F5', borderRadius: 4, padding: 4,
-};
+const bandWrapStyle = (isWide) => ({
+  display: 'grid',
+  gridTemplateColumns: isWide ? 'repeat(4, minmax(0, 1fr))' : 'repeat(2, minmax(0, 1fr))',
+  width: '100%', gap: 4,
+  background: SURFACE_PAGE, border: `1px solid ${BORDER_DEFAULT}`, borderRadius: 10, padding: 4,
+});
 const segBtn = (on) => ({
-  minHeight: 44, border: 0, borderRadius: 4, fontFamily: 'inherit', fontSize: 14,
-  fontWeight: on ? 700 : 400, cursor: 'pointer', padding: '0 6px',
-  background: on ? '#FFFFFF' : 'transparent', color: on ? '#18181B' : '#52525B',
+  minHeight: 44, border: `1px solid ${on ? ICE_BORDER : 'transparent'}`, borderRadius: 8,
+  fontFamily: 'inherit', fontSize: 14, fontWeight: on ? 600 : 500, cursor: 'pointer', padding: '0 8px',
+  background: on ? ICE : 'transparent', color: on ? OCEAN : TEXT_SECONDARY,
 });
 const ghostBtn = {
-  minHeight: 44, padding: '0 12px', borderRadius: 4, fontFamily: 'inherit', fontSize: 14, fontWeight: 700,
-  cursor: 'pointer', border: '1px solid #D4D4D8', background: '#F4F4F5', color: '#18181B',
+  minHeight: 44, padding: '0 14px', borderRadius: 10, fontFamily: 'inherit', fontSize: 14, fontWeight: 600,
+  cursor: 'pointer', border: `1px solid ${BORDER_DEFAULT}`, background: SURFACE_HOVER, color: OCEAN,
 };
 const listStyle = { display: 'flex', flexDirection: 'column', gap: 8 };
 const noteBanner = {
-  background: '#F4F4F5', borderRadius: 4, padding: '8px 10px', fontSize: 14, color: '#18181B',
+  background: SURFACE_HOVER, border: `1px solid ${BORDER_DEFAULT}`, borderRadius: 10,
+  padding: '8px 12px', fontSize: 14, color: TEXT_PRIMARY,
 };
 
 function rowBaseStyle({ current, isBest, takeable }) {
-  const bg = current ? '#18181B' : (isBest ? '#FFFFFF' : '#F4F4F5');
-  const borderColor = current ? '#18181B' : (isBest ? '#D4D4D8' : 'transparent');
-  const leftColor = current || isBest ? '#065A8C' : 'transparent';
+  const bg = current ? ICE : (isBest ? SURFACE_PRIMARY : SURFACE_HOVER);
+  const borderColor = current ? ICE_BORDER : (isBest ? BORDER_STRONG : BORDER_SUBTLE);
+  const leftColor = current || isBest ? OCEAN : 'transparent';
   return {
     width: '100%', textAlign: 'left', fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums',
-    borderRadius: 4, minHeight: 58, padding: '10px 12px',
+    borderRadius: 10, minHeight: 58, padding: '10px 12px',
     border: `1px solid ${borderColor}`, borderLeft: `4px solid ${leftColor}`,
-    background: bg, color: current ? '#FFFFFF' : '#18181B',
+    background: bg, color: TEXT_PRIMARY,
     cursor: takeable ? 'pointer' : 'default',
   };
 }
 
-function noteElements({ hour, focusDate, isBest, band, current }) {
+function noteElements({ hour, focusDate, isBest, band }) {
   const items = [];
-  const muted = current ? '#FFFFFF' : '#52525B';
   if (isBest) {
     items.push(
-      <span key="best" style={{ fontWeight: 700, color: current ? '#FFFFFF' : '#065A8C' }}>
+      <span key="best" style={{ fontWeight: 700, color: OCEAN }}>
         {band === 'any' ? 'Best route' : 'Shortest in filter'}
       </span>,
     );
@@ -159,7 +174,7 @@ function noteElements({ hour, focusDate, isBest, band, current }) {
         key="eow"
         data-testid="end-of-window-tag"
         title={`Arrives about ${fmtHour(hour.estimatedArrival)}`}
-        style={{ color: muted }}
+        style={{ color: TEXT_SECONDARY }}
       >
         {END_OF_WINDOW_TAG}
       </span>,
@@ -167,7 +182,7 @@ function noteElements({ hour, focusDate, isBest, band, current }) {
   }
   if (hour.dayAlreadyLate && !focusDate) {
     items.push(
-      <span key="late" data-testid="already-late-tag" style={{ color: current ? '#FFFFFF' : '#C8312F', fontWeight: 700 }}>
+      <span key="late" data-testid="already-late-tag" style={{ color: ALERT, fontWeight: 700 }}>
         {ALREADY_LATE_TAG}
       </span>,
     );
@@ -185,10 +200,10 @@ function joinInline(parts) {
 }
 
 function OpenTimeRow({ hour, focusDate, isWide, isBest, band, current, far, takeable, onTake }) {
-  const notes = noteElements({ hour, focusDate, isBest, band, current });
-  const addsColor = current ? '#FFFFFF' : (isBest ? '#065A8C' : '#18181B');
-  const addsWeight = current || isBest ? 700 : 400;
-  const muted = current ? '#FFFFFF' : '#52525B';
+  const notes = noteElements({ hour, focusDate, isBest, band });
+  const addsColor = current || isBest ? OCEAN : TEXT_PRIMARY;
+  const addsWeight = current || isBest ? 700 : 500;
+  const muted = TEXT_SECONDARY;
   const common = {
     type: 'button',
     'data-testid': 'open-time-row',
@@ -266,26 +281,26 @@ function useIsWideBox(ref) {
   return isWide;
 }
 
-function OpenTimesControls({ mode, setMode, band, setBand, showTech, techs, activeTech, setTechId, focusDate, focusAlreadyLate, onAllDates }) {
+function OpenTimesControls({ mode, setMode, band, setBand, isWide, showTech, techs, activeTech, setTechId, focusDate, focusAlreadyLate, onAllDates }) {
   return (
     <>
       <div role="group" aria-label="Order" style={segWrap}>
         <button type="button" aria-pressed={mode === 'best'} style={segBtn(mode === 'best')} onClick={() => setMode('best')}>Best</button>
         <button type="button" aria-pressed={mode === 'soonest'} style={segBtn(mode === 'soonest')} onClick={() => setMode('soonest')}>Soonest</button>
       </div>
-      <div role="group" aria-label="Part of the day" style={bandWrap}>
+      <div role="group" aria-label="Part of the day" data-layout={isWide ? '4-col' : '2x2'} style={bandWrapStyle(isWide)}>
         {BANDS.map(([key, label]) => (
           <button key={key} type="button" aria-pressed={band === key} style={segBtn(band === key)} onClick={() => setBand(key)}>{label}</button>
         ))}
       </div>
       {showTech && (
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#52525B' }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: TEXT_SECONDARY }}>
           Tech
           <select
             aria-label="Tech"
             value={activeTech}
             onChange={(e) => setTechId(e.target.value)}
-            style={{ flex: 1, minHeight: 44, fontFamily: 'inherit', fontSize: 16, color: '#18181B', border: '1px solid #D4D4D8', borderRadius: 4, background: '#FFFFFF', padding: '0 10px' }}
+            style={{ flex: 1, minHeight: 44, fontFamily: 'inherit', fontSize: 16, color: TEXT_PRIMARY, border: `1px solid ${BORDER_STRONG}`, borderRadius: 10, background: SURFACE_PRIMARY, padding: '0 10px' }}
           >
             <option value="">Any tech</option>
             {techs.map((tech) => <option key={tech.id} value={tech.id}>{tech.name}</option>)}
@@ -294,10 +309,10 @@ function OpenTimesControls({ mode, setMode, band, setBand, showTech, techs, acti
       )}
       {focusDate && (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <b style={{ fontSize: 16, fontWeight: 700 }}>
+          <b style={{ fontSize: 16, fontWeight: 700, color: TEXT_PRIMARY }}>
             {fmtDay(focusDate)}
             {focusAlreadyLate ? (
-              <span data-testid="already-late-tag" style={{ marginLeft: 8, fontSize: 14, fontWeight: 700, color: '#C8312F' }}>
+              <span data-testid="already-late-tag" style={{ marginLeft: 8, fontSize: 14, fontWeight: 700, color: ALERT }}>
                 {ALREADY_LATE_TAG}
               </span>
             ) : null}
@@ -348,7 +363,7 @@ export default function OpenTimesBox({
 
   if (availability.openTimes?.pending) {
     return (
-      <div ref={boxRef} data-testid="open-times-box" role="status" style={{ ...card, color: '#52525B', fontSize: 14, ...style }}>
+      <div ref={boxRef} data-testid="open-times-box" role="status" style={{ ...card, color: TEXT_SECONDARY, fontSize: 14, ...style }}>
         Finding open times…
       </div>
     );
@@ -364,17 +379,9 @@ export default function OpenTimesBox({
   return (
     <div ref={boxRef} data-testid="open-times-box" style={{ ...card, fontSize: 14, opacity: availability.stale ? 0.6 : 1, ...style }}>
       <OpenTimesControls
-        mode={mode}
-        setMode={setMode}
-        band={band}
-        setBand={setBand}
-        showTech={view.showTech}
-        techs={view.techs}
-        activeTech={view.activeTech}
-        setTechId={setTechId}
-        focusDate={focusDate}
-        focusAlreadyLate={view.focusAlreadyLate}
-        onAllDates={() => setFocusDate(null)}
+        mode={mode} setMode={setMode} band={band} setBand={setBand} isWide={isWide}
+        showTech={view.showTech} techs={view.techs} activeTech={view.activeTech} setTechId={setTechId}
+        focusDate={focusDate} focusAlreadyLate={view.focusAlreadyLate} onAllDates={() => setFocusDate(null)}
       />
       {view.allFar && (
         <div data-testid="far-stop-note" style={noteBanner}>
@@ -403,7 +410,7 @@ export default function OpenTimesBox({
             </div>
           );
         }) : (
-          <div role="listitem" style={{ minHeight: 48, display: 'flex', alignItems: 'center', padding: '0 14px', borderRadius: 4, background: '#F4F4F5', color: '#52525B' }}>
+          <div role="listitem" style={{ minHeight: 48, display: 'flex', alignItems: 'center', padding: '0 14px', borderRadius: 10, background: SURFACE_HOVER, color: TEXT_SECONDARY }}>
             {view.emptyText}
           </div>
         )}

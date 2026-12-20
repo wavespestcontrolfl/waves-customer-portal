@@ -3,26 +3,26 @@ import { cloneElement, useId } from 'react';
 import { etDateString, formatETDateTime } from '../../lib/timezone';
 import { saveBlobNative } from '../../native/nativeFile';
 
-// Waves Field palette — matches FieldDocument (navy #04395E, blue #009CDE, gold #F0A500).
+// Use the staff theme in admin and preserve Waves Field defaults in the technician library.
 export const D = {
-  bg: '#F1F7FA',
-  card: '#FFFFFF',
-  border: '#D5DEE5',
-  text: '#1E293B',
-  muted: '#475569',
-  accent: '#04395E',
-  blue: '#009CDE',
+  bg: 'var(--staff-bg, #F1F7FA)',
+  card: 'var(--staff-card, #FFFFFF)',
+  border: 'var(--staff-border, #D5DEE5)',
+  text: 'var(--staff-text, #1E293B)',
+  muted: 'var(--staff-muted, #475569)',
+  accent: 'var(--staff-heading, #04395E)',
+  blue: 'var(--staff-accent, #009CDE)',
   gold: '#F0A500',
-  warm: '#FAF8F3',
-  successBg: '#ECFDF5',
+  warm: 'var(--staff-subtle, #FAF8F3)',
+  successBg: 'var(--staff-green-bg, #ECFDF5)',
   successBorder: '#A7F3D0',
-  successText: '#065F46',
+  successText: 'var(--staff-green, #065F46)',
 };
 export const box = { padding: 20, border: `1px solid ${D.border}`, borderRadius: 10, background: D.card, minWidth: 0, boxShadow: '0 1px 3px rgba(4, 57, 94, 0.05)' };
 export const inputStyle = { width: '100%', boxSizing: 'border-box', minHeight: 44, padding: '10px 12px', border: `1px solid ${D.border}`, borderRadius: 8, fontSize: 15, color: D.text, background: D.card };
 export const row = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 };
 export const buttonStyle = { minHeight: 44, padding: '10px 16px', border: `1px solid ${D.border}`, borderRadius: 8, fontSize: 14, fontWeight: 600, color: D.accent, background: D.card, cursor: 'pointer' };
-export const primaryStyle = { ...buttonStyle, border: `1px solid ${D.accent}`, background: D.accent, color: '#FFFFFF' };
+export const primaryStyle = { ...buttonStyle, border: `1px solid var(--staff-action-border, ${D.accent})`, background: `var(--staff-action, ${D.accent})`, color: 'var(--staff-action-ink, #FFFFFF)' };
 
 export function signedNameValid(value) {
   const cleaned = String(value || '').replace(/\s+/g, ' ').trim();

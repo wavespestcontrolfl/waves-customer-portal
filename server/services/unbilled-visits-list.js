@@ -73,7 +73,7 @@ function stepOf(item) {
   if (item.reasons.includes('coverage_unchecked')) return 'check_again';
   if (!item.billable) return 'complete';
   if (item.reasons.includes('combined_invoice')) return 'customer';
-  // A visit an unpaid annual prepay bill covers is recorded on that bill (Billed
+  // A visit an annual prepay bill covers is recorded on that bill (Billed
   // elsewhere), never billed again (owner 2026-11-06, "fix").
   if (item.prepayInvoiceNumber) return 'prepay';
   if (item.reasons.includes('partial_prepay')) return 'by_hand';

@@ -14,7 +14,6 @@ const STATS = {
   vendors: { total: 4 },
   approvals: { pending: 2 },
   restockRequests: { open: 1 },
-  scrapeJobs: { completed: 5 },
 };
 const PRODUCTS = [
   {
@@ -286,9 +285,11 @@ describe('Inventory compact layout and products controls', () => {
     expect(await screen.findByRole('heading', { name: /Lawn/, level: 2 })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Products' })).not.toHaveAttribute('aria-current', 'page');
 
-    // The Margins tab is retired: its saved link opens the product usage it was worked out from.
-    cleanup();
-    mount('tab=margins', 'admin');
-    expect(await screen.findByRole('button', { name: 'Product usage' })).toHaveAttribute('aria-current', 'page');
+    // A retired tab's saved link opens the tab that holds the same facts.
+    for (const [retired, opens] of [['margins', 'Product usage'], ['scrape', 'Vendors']]) {
+      cleanup();
+      mount(`tab=${retired}`, 'admin');
+      expect(await screen.findByRole('button', { name: opens })).toHaveAttribute('aria-current', 'page');
+    }
   });
 });

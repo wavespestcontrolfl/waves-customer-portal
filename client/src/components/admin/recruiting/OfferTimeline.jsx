@@ -93,7 +93,7 @@ export function SignedCopyView({ copy, onClose }) {
       </DialogBody>
       <DialogFooter className="waves-field-no-print">
         {!isNativeApp() && (
-          <Button size="sm" variant="secondary" onClick={() => window.print()}>
+          <Button size="sm" onClick={() => window.print()}>
             Print / Save PDF
           </Button>
         )}
@@ -123,7 +123,7 @@ function CloseOfferDialog({ copy, busy, error, onCancel, onConfirm }) {
         <Button size="sm" variant="ghost" onClick={onCancel} disabled={busy}>
           Cancel
         </Button>
-        <Button size="sm" variant="danger" onClick={onConfirm} disabled={busy}>
+        <Button size="sm" onClick={onConfirm} disabled={busy}>
           {busy ? "Working…" : copy.confirm}
         </Button>
       </DialogFooter>
@@ -203,7 +203,7 @@ export function History({ history, busy = false, onViewSigned }) {
             <Terms offer={h} />
             <Timeline entries={h.timeline} />
             {h.signedAt && (
-              <Button size="sm" variant="secondary" onClick={() => onViewSigned(h)} disabled={busy}>
+              <Button size="sm" onClick={() => onViewSigned(h)} disabled={busy}>
                 View signed copy
               </Button>
             )}
@@ -227,7 +227,7 @@ function DraftBlock({ draft, busy, canAct, onOpen, onDiscard }) {
           Open the updated draft
         </Button>
         {canAct && (
-          <Button size="sm" variant="secondary" onClick={onDiscard} disabled={busy}>
+          <Button size="sm" variant="ghost" onClick={onDiscard} disabled={busy}>
             Discard this draft — the offer you sent is unchanged
           </Button>
         )}
@@ -250,17 +250,17 @@ function OfferActions({ offer, draft, busy, stale, canAct, canMakeOffer, onMakeO
         </Button>
       )}
       {offer.signedAt && (
-        <Button size="sm" variant="secondary" onClick={onViewSigned} disabled={busy}>
+        <Button size="sm" onClick={onViewSigned} disabled={busy}>
           View signed copy
         </Button>
       )}
       {canAct && CAN_REVISE.includes(offer.status) && !draft && (
-        <Button size="sm" variant="secondary" onClick={onRevise} disabled={busy}>
+        <Button size="sm" onClick={onRevise} disabled={busy}>
           Revise
         </Button>
       )}
       {canAct && CAN_WITHDRAW.includes(offer.status) && (
-        <Button size="sm" variant="secondary" onClick={onClose} disabled={busy}>
+        <Button size="sm" variant="ghost" onClick={onClose} disabled={busy}>
           {offer.status === "draft" ? "Discard this draft" : "Withdraw offer"}
         </Button>
       )}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { BookOpen } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import {
   ActionFeedback,
   Badge,
@@ -126,9 +127,9 @@ export default function AccountingPage() {
   return (
     <UiSurface
       density="compact"
-      className="max-w-7xl mx-auto space-y-4 [overflow-wrap:anywhere] [&_td]:[overflow-wrap:anywhere]
+      className="max-w-7xl mx-auto [overflow-wrap:anywhere] [&_td]:[overflow-wrap:anywhere]
         [&_h3]:min-w-0 [&_h3]:text-[var(--waves-navy)] [&_.ui-records-table_td[data-label]::before]:text-[var(--text-secondary)]"
-    >
+    ><MobileActionScope className="space-y-4">
       <AdminCommandHeader title="General Ledger" icon={BookOpen} sticky={false} className="max-md:sr-only md:!mb-0 md:!pb-0" />
       {error ? <ActionFeedback error onRetry={loadOverview}>{error}</ActionFeedback> : null}
       {overview ? <LedgerSummary overview={overview} /> : null}
@@ -158,6 +159,6 @@ export default function AccountingPage() {
           <VendorsAndPeriodsTab onChanged={loadOverview} />
         </TabPanel>
       </Tabs>
-    </UiSurface>
+    </MobileActionScope></UiSurface>
   );
 }
