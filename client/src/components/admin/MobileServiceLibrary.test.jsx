@@ -28,6 +28,7 @@ describe("MobileServiceLibrary", () => {
         default_duration_minutes: 30,
         base_price: "89.00",
         pricing_type: "variable",
+        updated_at: "2026-12-19T15:00:00.000Z",
       };
       vi.stubGlobal(
         "fetch",
@@ -59,14 +60,99 @@ describe("MobileServiceLibrary", () => {
       );
       expect(url).toBe("/api/admin/services/fixture-service");
       const payload = JSON.parse(options.body);
-      expect(payload).toMatchObject({
+      expect(payload).toEqual({
         name: "Renamed Service",
-        base_price: "89.00",
+        expected_updated_at: "2026-12-19T15:00:00.000Z",
+        ...(editDuration && { default_duration_minutes: 40 }),
       });
-      if (editDuration) expect(payload.default_duration_minutes).toBe(40);
-      else expect(payload).not.toHaveProperty("default_duration_minutes");
     },
   );
+
+  // The phone's two editors against a record someone else changes while it is open.
+  describe.each([
+    {
+      view: "services",
+      opened: { name: "Fixture Pest Service", category: "pest_control", pricing_type: "fixed", base_price: "89.00", default_duration_minutes: 30, is_active: true },
+      theirs: { base_price: "95.00" },
+      box: "Base price ($)",
+      path: "/api/admin/services/fixture",
+    },
+    {
+      view: "discounts",
+      opened: { name: "Fixture Discount", discount_type: "fixed_amount", amount: "89.00", is_active: true },
+      theirs: { amount: "95.00" },
+      box: "Amount",
+      path: "/api/admin/discounts/fixture",
+    },
+  ])("$view editor", ({ view, opened, theirs, box, path }) => {
+    let row;
+    let saves;
+    const open = async () => {
+      row = { id: "fixture", ...opened, updated_at: "2026-12-19T15:00:00.000Z" };
+      saves = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url, options) => {
+          if (options?.method) {
+            expect(url).toBe(path);
+            const { expected_updated_at: version, ...body } = JSON.parse(options.body);
+            if (version !== row.updated_at)
+              return { ok: false, status: 409, json: async () => ({ error: "It changed since you opened it.", code: "record_changed" }) };
+            saves.push(body);
+            return { ok: true, json: async () => row };
+          }
+          const rows = [row];
+          return { ok: true, json: async () => (view === "services" ? { services: rows, total: 1 } : rows) };
+        }),
+      );
+      render(<MobileServiceLibrary initialView={view} />);
+      fireEvent.click(await screen.findByRole("button", { name: new RegExp(opened.name) }));
+    };
+    const rename = (name) => {
+      fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: name } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    };
+
+    it("never puts an old amount back over someone else's", async () => {
+      await open();
+      row = { ...row, ...theirs, updated_at: "2026-12-19T15:05:00.000Z" };
+      rename("Renamed");
+      expect(await screen.findByRole("alert")).toHaveTextContent("It changed since you opened it.");
+      expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Load the latest" }));
+      await waitFor(() => expect(screen.getByRole("spinbutton", { name: box })).toHaveValue(95));
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(opened.name);
+      rename("Renamed");
+      await waitFor(() => expect(saves).toEqual([{ name: "Renamed" }]));
+    });
+
+    it("closes without a request when nothing was changed", async () => {
+      await open();
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
+      expect(fetch.mock.calls.filter(([, options]) => options?.method)).toEqual([]);
+    });
+  });
+
+  it("does not turn a cleared discount amount into zero", async () => {
+    const bodies = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url, options) => {
+        if (!options?.method)
+          return { ok: true, json: async () => [{ id: "fixture", name: "Fixture Discount", discount_type: "percentage", amount: "15.00", is_active: true }] };
+        bodies.push(JSON.parse(options.body));
+        return { ok: false, status: 400, json: async () => ({ error: "Amount is required" }) };
+      }),
+    );
+    render(<MobileServiceLibrary initialView="discounts" />);
+    fireEvent.click(await screen.findByRole("button", { name: /Fixture Discount/ }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Amount" }), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Amount is required");
+    expect(bodies).toEqual([{ amount: null }]);
+  });
 
   it("opens directly on the active searchable catalog with secondary aria-pressed status filters", async () => {
     vi.stubGlobal(

@@ -232,6 +232,50 @@ describe("DiscountsSection", () => {
     await waitFor(() => expect(saves).toEqual([{ amount: "5", expected_updated_at: latest.updated_at }]));
   });
 
+  describe("while the latest values are being read", () => {
+    const discount = (id, name) => ({ id, name, discount_key: name.toLowerCase(), discount_type: "percentage", amount: "8.00", is_active: true, updated_at: "2026-12-19T15:00:00.000Z" });
+    let answerList;
+    async function refuseThenReload() {
+      let held = false;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((_url, options) => {
+          if (options?.method)
+            return Promise.resolve({ ok: false, status: 409, json: async () => ({ error: "It changed.", code: "record_changed" }) });
+          const list = { ok: true, json: async () => [discount(7, "Summer"), discount(8, "Winter")] };
+          return held ? new Promise((resolve) => { answerList = (reply = list) => act(async () => resolve(reply)); }) : Promise.resolve(list);
+        }),
+      );
+      render(<DiscountsSection />);
+      fireEvent.click((await screen.findAllByRole("button", { name: "Edit" }))[0]);
+      fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Summer sale" } });
+      fireEvent.click(screen.getByRole("button", { name: "Update" }));
+      const loadLatest = await screen.findByRole("button", { name: "Load the latest" });
+      await waitFor(() => expect(loadLatest).toBeEnabled());
+      held = true;
+      fireEvent.click(loadLatest);
+    }
+
+    it("does not bring back a form that was closed", async () => {
+      await refuseThenReload();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await answerList();
+      expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Latest values loaded")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["could not be read", { ok: false, status: 503, json: async () => ({ error: "Down" }) }],
+      ["came without this discount", { ok: true, json: async () => [] }],
+    ])("keeps the form and says so when they %s", async (_case, reply) => {
+      await refuseThenReload();
+      await answerList(reply);
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Summer sale");
+      expect(screen.getByRole("alert")).toHaveTextContent("the latest values did not load");
+      expect(screen.getByRole("button", { name: "Load the latest" })).toBeEnabled();
+    });
+  });
+
   it("lets a promo code that is already taken be corrected and saved again", async () => {
     vi.stubGlobal(
       "fetch",

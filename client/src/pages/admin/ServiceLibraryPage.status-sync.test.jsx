@@ -84,9 +84,12 @@ function holdRequests() {
   return held;
 }
 
+// Saves wait their turn, so a request goes out just after the tap.
+const tap = (name) => act(async () => fireEvent.click(screen.getByRole("button", { name })));
+
 function typeNameAndSave(name) {
   fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: name } });
-  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  return tap("Save Changes");
 }
 
 async function renameAndSave() {
@@ -187,13 +190,13 @@ describe("ServiceLibraryPage status sync", () => {
     vi.spyOn(window, "alert").mockImplementation(() => {});
     stubCatalog({ ...base, base_price: "45.00" });
     await openService();
-    const price = screen.getByRole("spinbutton", { name: "Price" });
-    fireEvent.change(price, { target: { value: "50" } });
+    const price = () => screen.getByRole("spinbutton", { name: "Price" });
+    fireEvent.change(price(), { target: { value: "50" } });
     writeRow({ base_price: "55.00" });
     fireEvent.click(screen.getByRole("button", { name: /Active/ }));
 
     fireEvent.click(await screen.findByRole("button", { name: "Load the latest" }));
-    await waitFor(() => expect(price).toHaveValue(55));
+    await waitFor(() => expect(price()).toHaveValue(55));
     expect(window.alert).toHaveBeenCalledWith(`Status update failed: ${STALE}`);
     expect(puts).toEqual([]);
   });
@@ -222,16 +225,18 @@ describe("ServiceLibraryPage status sync", () => {
     stubCatalog(base);
     await openService();
     const requests = holdRequests();
-    typeNameAndSave("First");
+    await typeNameAndSave("First");
     await requests[0].release();
     await requests[1].handle();
-    typeNameAndSave("Second");
+    await typeNameAndSave("Second");
     await requests[2].release();
     await requests[3].release();
     await requests[1].release();
 
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Second");
-    typeNameAndSave("Third");
+    expect(screen.getByRole("heading", { level: 2, name: "Second" })).toBeInTheDocument();
+    expect(screen.queryByText("First")).not.toBeInTheDocument();
+    await typeNameAndSave("Third");
     await requests[4].release();
     expect(puts).toEqual([{ name: "First" }, { name: "Second" }, { name: "Third" }]);
   });
@@ -240,9 +245,9 @@ describe("ServiceLibraryPage status sync", () => {
     stubCatalog(base);
     await openService();
     const requests = holdRequests();
-    fireEvent.click(screen.getByRole("button", { name: /Active/ }));
+    await tap(/Active/);
     await requests[0].release();
-    typeNameAndSave("Renamed Service");
+    await typeNameAndSave("Renamed Service");
     await requests[2].handle();
     await requests[1].release();
     await requests[2].release();
@@ -251,6 +256,56 @@ describe("ServiceLibraryPage status sync", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
     expect(rows[0]).toMatchObject({ name: "Renamed Service", is_active: false });
+  });
+
+  it("saves both when the header is switched while the form is still saving", async () => {
+    vi.spyOn(window, "alert").mockImplementation(() => {});
+    stubCatalog(base);
+    await openService();
+    const requests = holdRequests();
+    await typeNameAndSave("Renamed Service");
+    await tap(/Active/);
+    expect(requests).toHaveLength(1);
+    await requests[0].release();
+    // The form's reload, then the switch that waited for the save.
+    for (let next = 1; next < requests.length; next += 1) await requests[next].release();
+
+    expect(puts).toEqual([{ name: "Renamed Service" }, { is_active: false }]);
+    expect(window.alert).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the refusal when the latest copy could not be read", async () => {
+    stubCatalog({ ...base, base_price: "45.00" });
+    await openService();
+    writeRow({ base_price: "55.00" });
+    await typeNameAndSave("Renamed Service");
+    const load = await screen.findByRole("button", { name: "Load the latest" });
+    const catalogFetch = fetch;
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 503, json: async () => ({ error: "Down" }) })));
+    fireEvent.click(load);
+
+    expect(await screen.findByText(/Service catalog unavailable: Down/)).toBeInTheDocument();
+    expect(screen.queryByText("Latest values loaded")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Renamed Service");
+    expect(screen.queryByRole("button", { name: "Save Changes" })).not.toBeInTheDocument();
+
+    vi.stubGlobal("fetch", catalogFetch);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Load the latest" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Load the latest" }));
+    await waitFor(() => expect(screen.getByRole("spinbutton", { name: "Price" })).toHaveValue(55));
+    expect(screen.getByText("Latest values loaded")).toBeInTheDocument();
+    expect(puts).toEqual([]);
+  });
+
+  it("keeps the tablet form open when a save takes the service out of the search", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1000 });
+    stubCatalog(base);
+    await openService();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "fixture" } });
+    await typeNameAndSave("Renamed Service");
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Renamed Service" })).toBeInTheDocument());
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Renamed Service");
   });
 
   it("keeps the tablet form open when the latest copy has left the current view", async () => {

@@ -4,7 +4,7 @@
 //   - Categories       — services grouped by `category`, item counts + subcategory counts
 //   - Discounts        — list from GET /admin/discounts with % / $ suffix
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -23,7 +23,9 @@ import {
   UiSurface,
 } from "../ui";
 import { SERVICE_CATEGORY_LABELS as CATEGORY_LABELS } from "../../constants/serviceCategories";
+import { changedFields } from "../../lib/formChanges";
 import { buildMobileServicePayload } from "../../lib/serviceLibraryPayload";
+import SaveActions from "../../pages/admin/service-library/SaveActions";
 import { cleanSearchInput, matchesRecordQuery } from "@search-query";
 import { filterAndRankServices } from "@service-search";
 import { rankDiscounts } from "../../lib/catalog-search";
@@ -40,7 +42,9 @@ async function aFetch(path, opts = {}) {
   });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(body?.error || `HTTP ${response.status}`);
+    throw Object.assign(new Error(body?.error || `HTTP ${response.status}`), {
+      code: body?.code,
+    });
   }
   return response.json();
 }
@@ -453,11 +457,9 @@ function DiscountsView({ onBack }) {
                 {isOpen && (
                   <DiscountEditPanel
                     discount={d}
+                    onLoadLatest={load}
                     onCancel={() => setExpandedId(null)}
-                    onSaved={async () => {
-                      await load();
-                      setExpandedId(null);
-                    }}
+                    onSaved={() => load().then(() => setExpandedId(null))}
                   />
                 )}
               </div>
@@ -477,7 +479,7 @@ const DISCOUNT_TYPES = [
   { value: "free_service", label: "Free service" },
 ];
 
-function DiscountEditPanel({ discount, onCancel, onSaved }) {
+function DiscountEditPanel({ discount, onLoadLatest, onCancel, onSaved }) {
   const isNew = !discount?.id;
   const availableDiscountTypes = DISCOUNT_TYPES.filter(
     (type) =>
@@ -494,9 +496,18 @@ function DiscountEditPanel({ discount, onCancel, onSaved }) {
   const [isActive, setIsActive] = useState(discount?.is_active !== false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [outdated, setOutdated] = useState(false);
 
   const submit = async (e) => {
     e.preventDefault();
+    const payload = {
+      name: name.trim(),
+      discount_type: discountType,
+      amount: amount === "" ? null : Number(amount),
+      is_active: isActive,
+    };
+    const changes = isNew ? payload : changedFields(discount, payload);
+    if (!Object.keys(changes).length) return onCancel();
     setSaving(true);
     setError(null);
     try {
@@ -504,17 +515,14 @@ function DiscountEditPanel({ discount, onCancel, onSaved }) {
         isNew ? "/admin/discounts" : `/admin/discounts/${discount.id}`,
         {
           method: isNew ? "POST" : "PUT",
-          body: JSON.stringify({
-            name: name.trim(),
-            discount_type: discountType,
-            amount: amount === "" ? 0 : Number(amount),
-            is_active: isActive,
-          }),
+          // The server refuses a change made on an older copy than its own.
+          body: JSON.stringify({ ...changes, expected_updated_at: discount?.updated_at }),
         },
       );
       await onSaved();
     } catch (err) {
       setError(err.message || "Save failed");
+      setOutdated(err.code === "record_changed");
       setSaving(false);
     }
   };
@@ -581,20 +589,13 @@ function DiscountEditPanel({ discount, onCancel, onSaved }) {
         onChange={(e) => setIsActive(e.target.checked)}
       />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div className="flex gap-2 justify-end pt-1">
-        {" "}
-        <Button
-          type="button"
-          onClick={onCancel}
-          disabled={saving}
-          variant="secondary"
-        >
-          Cancel
-        </Button>{" "}
-        <Button type="submit" loading={saving}>
-          {saveButtonLabel(saving, isNew)}
-        </Button>{" "}
-      </div>{" "}
+      <SaveActions
+        outdated={outdated}
+        onLoadLatest={onLoadLatest}
+        label={saveButtonLabel(saving, isNew)}
+        saving={saving}
+        onCancel={onCancel}
+      />
     </form>
   );
 }
@@ -813,11 +814,9 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
                 {isOpen && (
                   <ServiceEditPanel
                     service={s}
+                    onLoadLatest={load}
                     onCancel={() => setExpandedId(null)}
-                    onSaved={async () => {
-                      await load();
-                      setExpandedId(null);
-                    }}
+                    onSaved={() => load().then(() => setExpandedId(null))}
                   />
                 )}
               </div>
@@ -835,8 +834,7 @@ const PRICING_TYPES = [
   { value: "quoted", label: "Quoted" },
 ];
 
-function ServiceEditPanel({ service, onCancel, onSaved }) {
-  const originalService = useRef(service);
+function ServiceEditPanel({ service, onLoadLatest, onCancel, onSaved }) {
   const isNew = !service?.id;
   const isArchived = !!service?.is_archived;
   const [name, setName] = useState(service?.name || "");
@@ -870,15 +868,36 @@ function ServiceEditPanel({ service, onCancel, onSaved }) {
   const [closeoutTouched, setCloseoutTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [outdated, setOutdated] = useState(false);
   const toggleCloseout = (setter, value) => {
     setCloseoutTouched(true);
     setter(value);
   };
 
-  const submit = async (e) => {
-    e.preventDefault();
+  const send = async (changes) => {
     setSaving(true);
     setError(null);
+    try {
+      await aFetch(
+        isNew ? "/admin/services" : `/admin/services/${service.id}`,
+        {
+          method: isNew ? "POST" : "PUT",
+          // The server refuses a change made on an older copy than its own.
+          body: JSON.stringify({ ...changes, expected_updated_at: service?.updated_at }),
+        },
+      );
+      await onSaved();
+    } catch (err) {
+      setError(err.message || "Save failed");
+      setOutdated(err.code === "record_changed");
+      setSaving(false);
+    }
+  };
+
+  const submit = (e) => {
+    e.preventDefault();
+    // Left alone, a new service takes its rules from its category. The server marks an old one's
+    // rules "manual" when one of them is sent.
     const closeoutPayload = closeoutTouched
       ? {
           requires_service_report: requiresServiceReport,
@@ -887,66 +906,30 @@ function ServiceEditPanel({ service, onCancel, onSaved }) {
             requiredPhotoCount === "" ? 0 : Number(requiredPhotoCount),
           requires_customer_signature: requiresCustomerSignature,
           requires_customer_notice: requiresCustomerNotice,
-          closeout_requirements_source: "manual",
+          ...(isNew && { closeout_requirements_source: "manual" }),
         }
-      : isNew
-        ? {}
-        : {
-            requires_service_report: requiresServiceReport,
-            requires_application_log: requiresApplicationLog,
-            required_photo_count:
-              requiredPhotoCount === "" ? 0 : Number(requiredPhotoCount),
-            requires_customer_signature: requiresCustomerSignature,
-            requires_customer_notice: requiresCustomerNotice,
-            closeout_requirements_source:
-              service?.closeout_requirements_source || "inferred_v1",
-          };
-    try {
-      await aFetch(
-        isNew ? "/admin/services" : `/admin/services/${service.id}`,
-        {
-          method: isNew ? "POST" : "PUT",
-          body: JSON.stringify(buildMobileServicePayload({
-            service,
-            originalService: originalService.current,
-            isNew,
-            name,
-            duration,
-            pricingType,
-            basePrice,
-            isActive,
-            closeoutPayload,
-          })),
-        },
-      );
-      await onSaved();
-    } catch (err) {
-      setError(err.message || "Save failed");
-      setSaving(false);
-    }
+      : {};
+    const payload = buildMobileServicePayload({
+      originalService: service,
+      isNew,
+      name,
+      duration,
+      pricingType,
+      basePrice,
+      isActive,
+      closeoutPayload,
+    });
+    if (Object.keys(payload).length) send(payload);
+    else onCancel();
   };
 
-  const restore = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      await aFetch(`/admin/services/${service.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ is_archived: false, is_active: true }),
-      });
-      await onSaved();
-    } catch (err) {
-      setError(err.message || "Restore failed");
-      setSaving(false);
-    }
-  };
+  const restore = () => send({ is_archived: false, is_active: true });
 
   return (
     <form onSubmit={submit} className={editPanelChrome}>
-      {isNew && (
+      {isNew ? (
         <div className="text-16 font-medium text-ink-primary">New Service</div>
-      )}
-      {!isNew && (
+      ) : (
         <div className="bg-white border-hairline border-zinc-200 rounded-sm px-3 py-2">
           {" "}
           <div className="text-ui-caption font-medium text-ink-tertiary">
@@ -1060,29 +1043,18 @@ function ServiceEditPanel({ service, onCancel, onSaved }) {
         />
       </div>
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div className="flex gap-2 justify-end pt-1">
-        {isArchived && (
-          <Button
-            type="button"
-            onClick={restore}
-            disabled={saving}
-            variant="secondary"
-          >
-            Restore
-          </Button>
-        )}
-        <Button
-          type="button"
-          onClick={onCancel}
-          disabled={saving}
-          variant="secondary"
-        >
-          Cancel
-        </Button>{" "}
-        <Button type="submit" loading={saving}>
-          {saveButtonLabel(saving, isNew)}
-        </Button>{" "}
-      </div>{" "}
+      {isArchived && !outdated && (
+        <Button onClick={restore} disabled={saving}>
+          Restore
+        </Button>
+      )}
+      <SaveActions
+        outdated={outdated}
+        onLoadLatest={onLoadLatest}
+        label={saveButtonLabel(saving, isNew)}
+        saving={saving}
+        onCancel={onCancel}
+      />
     </form>
   );
 }

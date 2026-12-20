@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ActionFeedback,
   Badge,
@@ -25,6 +25,7 @@ import {
 } from "../../components/ui";
 import { changedFields } from "../../lib/formChanges";
 import SaveActions from "./service-library/SaveActions";
+import useRecords from "./service-library/useRecords";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -171,10 +172,11 @@ function MetricCard({ label, value }) {
   );
 }
 
+const fetchDiscounts = () =>
+  af("/admin/discounts").then((data) => (Array.isArray(data) ? data : []));
+
 function DiscountsSection() {
-  const [discounts, setDiscounts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
+  const { records: discounts, loading, error: loadError, reload: load } = useRecords(fetchDiscounts);
   const [tab, setTab] = useState("catalog");
   // The discount as it was read when the form opened; null for a new one.
   const [editing, setEditing] = useState(null);
@@ -193,26 +195,6 @@ function DiscountsSection() {
   const [statsAttempt, setStatsAttempt] = useState(0);
   const [customers, setCustomers] = useState([]);
   const [custSearch, setCustSearch] = useState("");
-
-  const load = useCallback(() => {
-    setLoadError("");
-    return af("/admin/discounts")
-      .then((data) => {
-        const rows = Array.isArray(data) ? data : [];
-        setDiscounts(rows);
-        return rows;
-      })
-      .catch((error) => {
-        setDiscounts([]);
-        setLoadError(error?.message || "Failed to load discounts");
-        return [];
-      })
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
 
   const save = async () => {
     setPending("form");
@@ -233,7 +215,7 @@ function DiscountsSection() {
         });
         show("Discount created");
       }
-      load();
+      await load();
       setTab("catalog");
     } catch (error) {
       showError(error);
@@ -243,9 +225,16 @@ function DiscountsSection() {
     }
   };
 
+  const openCopy = useRef(null);
+  openCopy.current = tab === "form" ? editing : null;
   const loadLatest = async () => {
-    const latest = (await load()).find((discount) => discount.id === editing.id);
-    if (!latest) return setTab("catalog");
+    setPending("form");
+    const rows = await load();
+    setPending(null);
+    // The form may have been closed while the list was read.
+    if (openCopy.current !== editing) return;
+    const latest = rows?.find((discount) => discount.id === editing.id);
+    if (!latest) return showError(new Error("the latest values did not load"));
     openForm(latest);
     show("Latest values loaded");
   };
@@ -366,25 +355,13 @@ function DiscountsSection() {
         </TabList>
 
         <TabPanel value="catalog">
-          {loading ? (
-            <Card>
-              <CardBody className="py-10 text-center text-ink-secondary">
-                Loading discounts…
-              </CardBody>
-            </Card>
-          ) : loadError ? (
+          {loadError ? (
             <Card>
               <CardBody className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <ActionFeedback error className="flex-1">
                   {loadError}
                 </ActionFeedback>
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setLoading(true);
-                    load();
-                  }}
-                >
+                <Button variant="secondary" loading={loading} onClick={load}>
                   Retry
                 </Button>
               </CardBody>
@@ -392,8 +369,9 @@ function DiscountsSection() {
           ) : sortedDiscounts.length === 0 ? (
             <Card>
               <CardBody className="py-10 text-center text-ink-secondary">
-                No discounts yet. Click <strong>+ New Discount</strong> to add
-                your first one.
+                {loading ? "Loading discounts…" : (
+                  <>No discounts yet. Click <strong>+ New Discount</strong> to add your first one.</>
+                )}
               </CardBody>
             </Card>
           ) : (

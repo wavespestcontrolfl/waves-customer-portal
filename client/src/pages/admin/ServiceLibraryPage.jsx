@@ -30,6 +30,7 @@ import { SERVICE_CATEGORIES as CATEGORIES } from "../../constants/serviceCategor
 import { changedFields, keepEdits } from "../../lib/formChanges";
 import { DiscountsSection } from "./DiscountsTabs";
 import SaveActions from "./service-library/SaveActions";
+import useRecords from "./service-library/useRecords";
 import { filterAndRankServices } from "@service-search";
 
 const LawnProtocolCommandCenterPage = lazyPanel(
@@ -67,6 +68,7 @@ async function fetchAllServices(query = "") {
   } while (rows.length < total);
   return rows;
 }
+const fetchCatalog = () => fetchAllServices("include_archived=true");
 
 const EMPTY_SVC = {
   name: "",
@@ -262,7 +264,7 @@ function serviceFormValues(svc) {
   };
 }
 
-function ServiceForm({ svc, version, onSave, onRefresh, onCancel, isNew }) {
+function ServiceForm({ svc, version, onSave, onRefresh, onLoadLatest, onCancel, isNew }) {
   const rawFormId = useId().replace(/:/g, "");
   const fieldId = (key) => rawFormId + "-" + key;
   const [form, setForm] = useState(() => serviceFormValues(svc));
@@ -279,8 +281,7 @@ function ServiceForm({ svc, version, onSave, onRefresh, onCancel, isNew }) {
   // The catalog was read again. Edits move onto the new copy only when this pane's own save
   // made it; someone else's copy has to be loaded, and the edit typed again.
   useEffect(() => {
-    // A reload that began before the last save can arrive after it.
-    if (isNew || svc.updated_at < version.current) return;
+    if (isNew) return;
     if (unsaved && svc.updated_at !== version.current) {
       setError(CHANGED_ELSEWHERE);
       setOutdated(true);
@@ -322,11 +323,10 @@ function ServiceForm({ svc, version, onSave, onRefresh, onCancel, isNew }) {
       setSaving(false);
     }
   };
-  const loadLatest = () => {
-    setForm(saved);
-    setError("");
-    setOutdated(false);
-    onRefresh("Latest values loaded");
+  const loadLatest = async () => {
+    setSaving(true);
+    await onLoadLatest();
+    setSaving(false);
   };
 
   const input = (key, type = "text", extra = {}) => (
@@ -724,16 +724,37 @@ function ServiceRows({
   });
 }
 
+// One service's saves. They go out one at a time, each on the copy the one before it made, so the
+// pane's own saves never refuse each other.
+function useServiceWrites(id) {
+  // updated_at of the copy the form stands on. The server refuses a save made on an older one.
+  const version = useRef(null);
+  const lastWrite = useRef(Promise.resolve());
+  const write = (data) => {
+    const send = async () => {
+      const row = await aFetch(`/admin/services/${id}`, {
+        method: "PUT",
+        body: JSON.stringify({ ...data, expected_updated_at: version.current }),
+      });
+      version.current = row.updated_at;
+    };
+    lastWrite.current = lastWrite.current.then(send, send);
+    return lastWrite.current;
+  };
+  return { version, write };
+}
+
 function DetailPane({
   svc,
   creating,
   onSaveNew,
   onCancelNew,
   onUpdated,
+  onLoadLatest,
   onDeleted,
 }) {
-  // updated_at of the copy the form stands on. The server refuses a save made on an older one.
-  const version = useRef(null);
+  const { version, write } = useServiceWrites(svc?.id);
+  const [formKey, setFormKey] = useState(0);
   if (creating) {
     return (
       <div className="h-full min-h-0 overflow-y-auto">
@@ -907,13 +928,9 @@ function DetailPane({
     }
   };
 
-  // Every change made in this pane goes through here, so its own saves never refuse each other.
-  const write = async (data) => {
-    const row = await aFetch(`/admin/services/${svc.id}`, {
-      method: "PUT",
-      body: JSON.stringify({ ...data, expected_updated_at: version.current }),
-    });
-    version.current = row.updated_at;
+  // Once the latest copy is here, the form starts again from it.
+  const loadLatest = async () => {
+    if (await onLoadLatest()) setFormKey((key) => key + 1);
   };
   const changeStatus = async (data, done, failed) => {
     try {
@@ -965,10 +982,11 @@ function DetailPane({
 
       <div className="p-4 sm:p-6">
         <ServiceForm
-          key={svc.id}
+          key={formKey}
           svc={svc}
           version={version}
           onRefresh={onUpdated}
+          onLoadLatest={loadLatest}
           onSave={write}
         />
         <div className="mt-5 border-t border-hairline border-zinc-200 pt-4">
@@ -1041,8 +1059,6 @@ function ServiceSecondaryPanes({ isMobile, tab, catalogReset, onBackToCatalog, o
 
 export default function ServiceLibraryPage() {
   const isMobile = useIsMobile(768);
-  const [services, setServices] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [selectedView, setSelectedView] = useState("all");
   const [selectedId, setSelectedId] = useState(null);
   const [secondary, setSecondary] = useState(null);
@@ -1051,7 +1067,6 @@ export default function ServiceLibraryPage() {
   const [catalogReset, setCatalogReset] = useState(0);
   const [toast, setToast] = useState("");
   const toastTimer = useRef(null);
-  const [loadError, setLoadError] = useState("");
   const [searchParams, setSearchParams] = useSearchParams();
   const [tab, setTabState] = useState(() =>
     normalizeTab(searchParams.get("tab")),
@@ -1100,23 +1115,13 @@ export default function ServiceLibraryPage() {
     toastTimer.current = setTimeout(() => setToast(""), 3000);
   };
 
-  const loadServices = useCallback(async () => {
-    setLoading(true);
-    try {
-      setLoadError("");
-      setServices(await fetchAllServices("include_archived=true"));
-    } catch (error) {
-      setLoadError(error?.message || "Failed to load the service catalog");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   const isDesktopCatalog = !isMobile && tab === "catalog";
-
-  useEffect(() => {
-    if (isDesktopCatalog) loadServices();
-  }, [isDesktopCatalog, loadServices]);
+  const {
+    records: services,
+    loading,
+    error: loadError,
+    reload: loadServices,
+  } = useRecords(fetchCatalog, isDesktopCatalog);
 
   const activeServices = services.filter(isActiveCatalogService);
   const counts = {
@@ -1138,14 +1143,12 @@ export default function ServiceLibraryPage() {
   };
 
   const viewPredicate = ownValue(SERVICE_VIEW_PREDICATES, selectedView) || (() => true);
-  const viewFiltered = filterAndRankServices(
-    // The open service stays listed, so a change to it never closes its form on a tablet.
-    services.filter((service) => service.id === selectedId || viewPredicate(service)),
-    search,
-    { includeDescription: true },
-  );
-
   const selectedSvc = services.find((service) => service.id === selectedId);
+  const found = filterAndRankServices(services.filter(viewPredicate), search, {
+    includeDescription: true,
+  });
+  // The open service stays listed, so a change to it never closes its form on a tablet.
+  const viewFiltered = [...new Set([...found, selectedSvc])].filter(Boolean);
   const {
     actions: secondaryActions,
     sections: secondarySections = [],
@@ -1168,6 +1171,11 @@ export default function ServiceLibraryPage() {
     if (message === "Restored") setSelectedView("all");
     loadServices();
     showToast(message);
+  };
+  const handleLoadLatest = async () => {
+    const loaded = await loadServices();
+    if (loaded) showToast("Latest values loaded");
+    return loaded;
   };
   const handleDeleted = () => {
     setSelectedId(null);
@@ -1233,7 +1241,7 @@ export default function ServiceLibraryPage() {
             <ActionFeedback error className="flex-1">
               Service catalog unavailable: {loadError}
             </ActionFeedback>
-            <Button variant="secondary" onClick={loadServices}>
+            <Button variant="secondary" loading={loading} onClick={loadServices}>
               Retry
             </Button>
           </CardBody>
@@ -1291,6 +1299,7 @@ export default function ServiceLibraryPage() {
                       <DetailPane
                         svc={service}
                         onUpdated={handleUpdated}
+                        onLoadLatest={handleLoadLatest}
                         onDeleted={handleDeleted}
                       />
                     </div>
@@ -1410,6 +1419,7 @@ export default function ServiceLibraryPage() {
                 onSaveNew={handleCreate}
                 onCancelNew={() => setShowNew(false)}
                 onUpdated={handleUpdated}
+                onLoadLatest={handleLoadLatest}
                 onDeleted={handleDeleted}
               />
             </section>

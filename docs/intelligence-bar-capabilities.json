@@ -6223,12 +6223,12 @@
       "status": "unmapped"
     },
     {
-      "id": "74374ef91ad57eb796343848",
+      "id": "b5d4e6ab579542dbc251aa2d",
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 912,
-        "handler": "write"
+        "line": 736,
+        "handler": "send"
       },
       "operation": {
         "method": "PUT",
@@ -6236,14 +6236,14 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "s1dEivY0GpGt7PL14dcBbAE83mRy-ZFQepP3VzeoquU",
+      "reviewedFingerprint": "huXLYgNSoT9c50cfUhZEyACmUvTdwAEK8yTTeMk23wM",
       "evidence": [
         "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx",
         "server/tests/service-library-guardrails.test.js",
         "server/tests/service-library-stale-save-postgres.test.js"
       ],
       "exception": {
-        "review": "Services -> Catalog: the form save, the Active switch and Restore now share one admin-only PUT (three rows before). The body carries only the edited fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since.",
+        "review": "Services -> Catalog: the form save, the Active switch and Restore share one admin-only PUT (three rows before), sent one at a time. The body carries only the edited fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since.",
         "reason": "Admin-only catalog edit that can change prices and booking rules. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -12337,7 +12337,7 @@
       "module": "MobileServiceLibrary.jsx",
       "ui": {
         "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 630,
+        "line": 517,
         "handler": "submit"
       },
       "operation": {
@@ -12345,8 +12345,16 @@
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "afqiCIpU__xDp3dLgDjhaWNDsQA27On5JgcqNmc87-k",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "eEe5r6fRL_ai9yC4LTv4kav2u7MsacGxXFP4YMZE3g0",
+      "evidence": [
+        "client/src/components/admin/MobileServiceLibrary.test.jsx",
+        "server/tests/admin-discounts-validation.test.js"
+      ],
+      "exception": {
+        "review": "Phone discount editor: the same admin-only POST or PUT. An edit carries only the changed fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since.",
+        "reason": "Admin-only edit of discount amounts. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "49c898c1a08982b1011355b9",
@@ -12862,24 +12870,28 @@
       "status": "unmapped"
     },
     {
-      "id": "4cd369fa9bf3ab617b8687a3",
+      "id": "d1a91d2cf8f19a58f6d1713b",
       "module": "MobileServiceLibrary.jsx",
       "ui": {
         "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 1030,
-        "handler": "submit"
+        "line": 887,
+        "handler": "send"
       },
       "operation": {
         "method": "GET",
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "MGL6tbIR910I2ocZegvEk3ujVDqAh6eRcGEKxhoDY4Q",
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "xEqwimWtK5_qCkxLFaH36yMCScSsHKyWK2PGiIAz89g",
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "PT2mOZTswAFw9c6lmd3Xsdre3hurIgRXuSkxfVgOmW4",
+      "evidence": [
+        "client/src/components/admin/MobileServiceLibrary.test.jsx",
+        "client/src/lib/serviceLibraryPayload.test.js",
+        "server/tests/service-library-guardrails.test.js"
+      ],
       "exception": {
-        "review": "PR #4242: reviewed MobileServiceLibrary submit and buildMobileServicePayload; client payload and mobile editor regressions verify unchanged durations are omitted and current price values are submitted.",
-        "reason": "Existing admin catalog create/update action (POST /admin/services or PUT /admin/services/:id, adminAuthenticate + requireAdmin). The request now compares duration fields with the opening service snapshot while reading edited prices from current state. It retains the existing endpoint, permissions and explicit Save action; this exception covers that payload correction only. Intelligence Bar catalog editing remains unsupported/unverified and no tool parity is claimed."
+        "review": "Phone service editor: create, quick edit and Restore share one admin-only POST or PUT (two rows before). An edit carries only the changed fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since.",
+        "reason": "Admin-only catalog edit that can change prices. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
     {
@@ -35453,22 +35465,6 @@
       "status": "unmapped"
     },
     {
-      "id": "d1a904810e07f49feb74091e",
-      "module": "MobileServiceLibrary.jsx",
-      "ui": {
-        "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 1056,
-        "handler": "restore"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/services/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "BQ1nBwZuYH2u0zghCsp8nMBYlbZrjpfS2-rn1AwzVUw",
-      "status": "unmapped"
-    },
-    {
       "id": "d1f513590114ee78352a707a",
       "module": "tax",
       "ui": {
@@ -38097,20 +38093,28 @@
       }
     },
     {
-      "id": "dfa458f38e95644ba1e828ca",
+      "id": "10df2a4a39c13c9151dce556",
       "module": "DiscountsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/DiscountsTabs.jsx",
-        "line": 186,
-        "handler": "DiscountsSection"
+        "line": 176,
+        "handler": "fetchDiscounts"
       },
       "operation": {
         "method": "GET",
         "endpoint": "/admin/discounts",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "vYJa43xXQmZkEwlEhzfMQlL-GJ_gQ_7PJqq5eHIxo6s",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "vYJa43xXQmZkEwlEhzfMQlL-GJ_gQ_7PJqq5eHIxo6s",
+      "evidence": [
+        "client/src/pages/admin/service-library/useRecords.test.jsx",
+        "client/src/pages/admin/DiscountsTabs.test.jsx"
+      ],
+      "exception": {
+        "review": "Services -> Discounts: the same admin list read, moved out of the component so the shared useRecords hook can drop a reply that is not the newest.",
+        "reason": "Read-only admin list, request unchanged. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "dfae180d757ffcdf65ffae3f",
