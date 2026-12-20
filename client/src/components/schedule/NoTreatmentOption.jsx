@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Textarea } from '../ui';
 import DictationButton from '../tech/DictationButton';
 import { adminFetch } from '../../lib/adminFetch';
@@ -92,10 +92,12 @@ async function runAttempt(service, attempt) {
  * @param {object} props
  * @param {object} props.service        the visit (`id`, `customerId`, `customerPhone` are read)
  * @param {boolean} [props.disabled]    another action on the sheet is running
+ * @param {boolean} props.canAddReviewLink  an admin login: the review link route is admin-only
+ * @param {Function} props.onOpenChange  told whether the confirm step is open, so the sheet stays mounted under it
  * @param {Function} props.beforeOpen   runs the open step once the sheet's unsaved appointment note is saved
  * @param {Function} [props.onCompleted] called with `service` once the visit is closed and the text is sent
  */
-export default function NoTreatmentOption({ service, disabled = false, beforeOpen, onCompleted }) {
+export default function NoTreatmentOption({ service, disabled = false, canAddReviewLink, beforeOpen, onOpenChange, onCompleted }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [addReviewLink, setAddReviewLink] = useState(false);
@@ -103,6 +105,10 @@ export default function NoTreatmentOption({ service, disabled = false, beforeOpe
   const [error, setError] = useState('');
   const attempt = useRef(null);
   const locked = busy || !!attempt.current;
+  useEffect(() => {
+    onOpenChange(open);
+    return () => onOpenChange(false);
+  }, [open, onOpenChange]);
 
   const confirm = async () => {
     setBusy(true);
@@ -159,9 +165,11 @@ export default function NoTreatmentOption({ service, disabled = false, beforeOpe
             </span>
           </div>
           {error && <div role="alert" className="mt-2 text-ui-caption text-alert-fg">{error}</div>}
-          <div className="mt-4">
-            <Checkbox id="no-treatment-review" checked={addReviewLink} disabled={locked} onChange={(e) => setAddReviewLink(e.target.checked)} label="Add review link" />
-          </div>
+          {canAddReviewLink && (
+            <div className="mt-4">
+              <Checkbox id="no-treatment-review" checked={addReviewLink} disabled={locked} onChange={(e) => setAddReviewLink(e.target.checked)} label="Add review link" />
+            </div>
+          )}
         </DialogBody>
         <DialogFooter className="grid grid-cols-2">
           <Button type="button" variant="ghost" disabled={busy} onClick={leave}>Back</Button>

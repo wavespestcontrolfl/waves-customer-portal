@@ -548,6 +548,34 @@ describe('mobile access to appointment availability', () => {
     }
   });
 
+  it('offers a technician login the text without the admin-only review link, and no closeout on a grouped visit', () => {
+    try {
+      const visit = { ...baseService, status: 'confirmed', customerPhone: '(941) 555-0144' };
+      render(<MobileAppointmentDetailSheet service={visit} adminActions={false} onClose={vi.fn()} />);
+      fireEvent.click(screen.getByRole('button', { name: 'No treatment needed' }));
+      expect(screen.getByLabelText('Text to customer')).toBeTruthy();
+      expect(screen.queryByLabelText('Add review link')).toBeNull();
+      cleanup();
+      render(<MobileAppointmentDetailSheet service={visit} isStoredVisitGroup onClose={vi.fn()} />);
+      expect(screen.queryByRole('button', { name: 'No treatment needed' })).toBeNull();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('keeps the sheet pinned while the confirm step is open', () => {
+    const onActiveFlowChange = vi.fn();
+    try {
+      render(<MobileAppointmentDetailSheet service={{ ...baseService, status: 'confirmed' }} onActiveFlowChange={onActiveFlowChange} onClose={vi.fn()} />);
+      fireEvent.click(screen.getByRole('button', { name: 'No treatment needed' }));
+      expect(onActiveFlowChange.mock.calls.at(-1)[0]).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      expect(onActiveFlowChange.mock.calls.at(-1)[0]).toBeFalsy();
+    } finally {
+      cleanup();
+    }
+  });
+
   it('replays the same closeout when the server refuses it, and texts nothing until the visit is closed', async () => {
     const fetchMock = noTreatmentFetch({ '/complete': () => ({ ok: false, status: 409, body: { error: 'This visit is being completed elsewhere.' } }) });
     vi.stubGlobal('fetch', fetchMock);
