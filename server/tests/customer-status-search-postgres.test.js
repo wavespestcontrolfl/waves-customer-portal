@@ -31,8 +31,9 @@ test.each([
   expect(readStatusWords(word)).toEqual({ words: [word], text: '' });
 });
 
-test('a ZIP code leaves the status words alone; a house number and an email turn them into text', () => {
+test('a ZIP code and a visit phrase leave the status words alone; a house number and an email turn them into text', () => {
   expect(readStatusWords('34209 gold owes')).toEqual({ words: ['gold', 'owes'], text: '34209' });
+  expect(readStatusWords('gold visited 30 days owes')).toEqual({ words: ['gold', 'visited 30 days', 'owes'], text: '' });
   for (const search of ['12 Silver Oak Ct', 'gold@example.invalid', '941-555-0100 owes']) {
     expect(readStatusWords(search)).toEqual({ words: [], text: search });
   }
@@ -139,6 +140,8 @@ test('a ZIP code leaves the status words alone; a house number and an email turn
     expect((await word(`${rows.silver.last_name} owes`)).keys).toEqual([]);
     expect((await word('34209 active customer owes no house note')).keys).toEqual(['goldowes']);
     expect((await word('owes 34285')).keys).toEqual(['leadowes']);
+    expect((await word('visited 90 days no card')).keys).toEqual(['goldowes', 'silver']);
+    expect((await word('gold visited 30 days')).keys).toEqual(['goldowes']);
   });
 
   test('a search from another screen, without the opt-in, never reads the words', async () => {

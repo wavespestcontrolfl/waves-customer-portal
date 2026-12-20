@@ -102,6 +102,10 @@ describe('CustomersPageV2 Map loading', () => {
     await screen.findByTestId('map-input');
     await waitFor(() => expect(requests.length).toBe(2));
     expect(requests.map((params) => params.get('section'))).toEqual(['at_risk', 'at_risk']);
+    // The map shows which list it draws, and staff can go back to all customers from there.
+    expect(screen.getByRole('tab', { name: 'At risk' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: 'All' }));
+    await waitFor(() => expect(requests.at(-1).has('section')).toBe(false));
   });
 
   it('shows the Retry card when the first page fails, then loads the full set on Retry', async () => {

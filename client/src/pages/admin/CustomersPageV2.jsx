@@ -1283,7 +1283,7 @@ function customerTableMode(searchParams, { view, workspaceMode, isAdmin, isMobil
     tableControlsEnabled,
     compactDirectory: tableControlsEnabled && isMobile && isAdmin,
     savedViewsEnabled: searchParams.get("savedViews") === "1" && workspaceTableControls,
-    showSections: isAdmin && view === "directory",
+    showSections: isAdmin && view !== "pipeline",
     linkedSection: isAdmin ? customerSectionFromLink(searchParams) : null,
   };
 }

@@ -81,12 +81,10 @@ const STATUS_WORDS = new Map(Object.entries({
 }));
 const LONGEST = Math.max(...[...STATUS_WORDS.keys()].map((phrase) => phrase.split(' ').length));
 
-// Splits a search into the status words it holds and the text that is left. A search with a digit or an "@" is
-// an address, a phone number or an email ("12 Silver Oak Ct"), unless all of it is one known phrase. A ZIP code
-// is no such sign: "owes 34209".
+// Splits a search into the status words it holds and the text that is left. An "@" or a number in that text, other
+// than a ZIP code, makes all of it an email, an address or a phone number: "12 Silver Oak Ct", not "owes 34209".
 function readStatusWords(search) {
   const terms = customerSearchTerms(search).map((term) => term.toLowerCase());
-  if (/[\d@]/.test(search.replace(/\b\d{5}\b/g, '')) && !STATUS_WORDS.has(terms.join(' '))) return { words: [], text: search };
   const words = [];
   const text = [];
   while (terms.length) {
@@ -95,7 +93,8 @@ function readStatusWords(search) {
     const phrase = terms.splice(0, size).join(' ');
     (STATUS_WORDS.has(phrase) ? words : text).push(phrase);
   }
-  return { words, text: text.join(' ') };
+  const isText = search.includes('@') || text.some((term) => /\d/.test(term) && !/^\d{5}$/.test(term));
+  return isText ? { words: [], text: search } : { words, text: text.join(' ') };
 }
 
 // The office directory: its section, then the search. A customer matches when the whole text is found the usual
