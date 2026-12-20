@@ -139,8 +139,8 @@ describe('readCashBalances', () => {
     expect(plaid.getAccounts).toHaveBeenCalledWith('access-token-1');
     // acc-missing is enabled but the bank no longer lists it: named, not silently dropped.
     expect(out.unavailable).toEqual([
-      { institution_name: 'Synthetic Bank', reason: 'not_shared', mask: '4444', account_type: 'bank', cash_kind: 'cash' },
-      { institution_name: 'Synthetic Bank', reason: 'not_shared', mask: '6666', account_type: 'bank', cash_kind: 'owed' },
+      { institution_name: 'Synthetic Bank', reason: 'not_shared', mask: '4444', account_type: 'bank', plaid_type: 'depository' },
+      { institution_name: 'Synthetic Bank', reason: 'not_shared', mask: '6666', account_type: 'bank', plaid_type: 'credit' },
     ]);
     expect(out.accounts).toEqual([{
       name: 'Synthetic Checking', mask: '1111', account_label: 'Synthetic Checking', account_type: 'bank',

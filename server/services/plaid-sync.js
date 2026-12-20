@@ -1074,7 +1074,7 @@ async function readItemCashBalances(item) {
     // An enabled account the bank no longer lists would drop out of the total
     // without a word; name it so the card says why the total is short.
     if (!l) {
-      notShared.push({ institution_name: item.institution_name || null, reason: 'not_shared', mask: a.mask || null, account_type: a.account_type, cash_kind: cashKind(a) });
+      notShared.push({ institution_name: item.institution_name || null, reason: 'not_shared', mask: a.mask || null, account_type: a.account_type, plaid_type: a.plaid_type || null });
       continue;
     }
     const kind = cashKind(a, l);

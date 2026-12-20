@@ -2443,7 +2443,7 @@ router.get('/cash-runway', requireFullAccess, cacheRoute(600), async (_req, res,
     const forecast = computeForecast(await loadForecastInput());
     // A card the forecast could not read is not in its total. $0 with a card missing means "not known", never "owes nothing".
     const cardPartial = forecast.missing.some((gap) => ['balance_unavailable', 'card_balance_unavailable', 'card_not_in_feed'].includes(gap.kind)
-      || (gap.kind === 'account_unavailable' && gap.reason !== 'needs_confirmation' && gap.cash_kind !== 'cash'));
+      || (gap.kind === 'account_unavailable' && gap.reason !== 'needs_confirmation' && (gap.plaid_type || 'credit') === 'credit'));
     res.json({
       fetched_at: new Date().toISOString(),
       today: forecast.today,

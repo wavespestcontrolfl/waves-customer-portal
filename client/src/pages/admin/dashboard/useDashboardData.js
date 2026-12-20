@@ -179,6 +179,7 @@ export default function useDashboardData(section, periodQS) {
       && prior.periodQS !== periodQS;
     const sectionOnly = prior && prior.section !== section && prior.revision === revision
       && prior.periodQS === periodQS;
+    const cache = prior?.revision === revision ? "default" : revision.cache; // one fresh read per press
     previousCycle.current = { section, periodQS, revision };
     const sectionCacheCutoff = Date.now() - DASHBOARD_REFRESH_MS;
     const currentCacheVersion = getAdminReadCacheContext().version;
@@ -202,7 +203,7 @@ export default function useDashboardData(section, periodQS) {
       while (!signal.aborted && nextIndex < cycleRequests.length) {
         const [key, path] = cycleRequests[nextIndex++];
         try {
-          const { value, now, cacheVersion } = await fetchValidatedDashboardFeed(key, path, signal, revision.cache);
+          const { value, now, cacheVersion } = await fetchValidatedDashboardFeed(key, path, signal, cache);
           if (signal.aborted) return;
           setRecords((previous) => ({ ...previous,
             [key]: { path, value, pending: false, error: null, updatedAt: now, cacheVersion },
