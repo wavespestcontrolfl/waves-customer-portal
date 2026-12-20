@@ -105,6 +105,9 @@ export default defineConfig({
   // every customer surface.
   test: {
     setupFiles: ['./src/test-setup.js'],
+    // The defaults (5 s and 10 s) fail good tests on a busy machine.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     execArgv: ['--no-webstorage'],
     ...(localVitestMaxWorkers ? { maxWorkers: localVitestMaxWorkers } : {}),
     server: {

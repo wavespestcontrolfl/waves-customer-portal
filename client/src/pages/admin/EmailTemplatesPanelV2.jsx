@@ -31,6 +31,7 @@ import {
   Table,
   cn,
 } from "../../components/ui";
+import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
 
 // Templates whose preview reports first-visit audience eligibility for an appointment.
 const AUDIENCE_PREVIEW_TEMPLATE_KEYS = ["app_intro"];
@@ -56,9 +57,21 @@ function adminFetch(path, options = {}) {
   });
 }
 
-function hashParams() {
-  if (typeof window === "undefined") return new URLSearchParams();
-  return new URLSearchParams(window.location.hash.replace(/^#/, ""));
+// The template the address links to, or null.
+function linkedTemplateKey() {
+  const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  return params.get("tab") === "email_templates" ? params.get("key") : null;
+}
+
+// What the editor holds for a saved version.
+function draftFromVersion(version) {
+  return version ? {
+    subject: version.subject || "",
+    previewText: version.preview_text || "",
+    blocks: asArray(version.blocks),
+    textBody: version.text_body || "",
+    status: version.status,
+  } : null;
 }
 
 function asArray(value) {
@@ -1167,7 +1180,7 @@ function BlockEditor({ blocks, onChange, variables }) {
   );
 }
 
-export default function EmailTemplatesPanelV2() {
+export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash }) {
   const [activeView, setActiveView] = useState("templates");
   const [templates, setTemplates] = useState([]);
   const [groups, setGroups] = useState([]);
@@ -1205,6 +1218,9 @@ export default function EmailTemplatesPanelV2() {
   const [readErrors, setReadErrors] = useState({});
   const selectedKeyRef = useRef(selectedKey);
   selectedKeyRef.current = selectedKey;
+  const linkedKeyRef = useRef(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const detailSequence = useRef(0);
   const suppressionsSequence = useRef(0);
   const historySequence = useRef(0);
@@ -1213,24 +1229,28 @@ export default function EmailTemplatesPanelV2() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
+  // A link opens its template once, also while the panel is open. Without one the first
+  // service template opens, and a reload keeps the template staff chose.
+  useEffect(() => {
+    if (!templates.length) return;
+    const key = linkedTemplateKey();
+    const linked = key !== linkedKeyRef.current && templates.find((t) => t.template_key === key);
+    linkedKeyRef.current = key;
+    if (!linked) {
+      setSelectedKey((prev) => prev || (templates.find((t) => t.mode === "service") || templates[0]).template_key);
+      return;
+    }
+    setFilter(linked.mode || "all");
+    setSelectedKey(key);
+    window.setTimeout(() => {
+      document.getElementById(`email-template-row-${key}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 80);
+  }, [routeHash, templates]);
+
   const loadTemplates = useCallback(() => {
     setLoading(true);
     return adminFetch("/admin/email-templates")
-      .then((d) => {
-        const rows = d.templates || [];
-        const params = hashParams();
-        const hashKey = params.get("tab") === "email_templates" ? params.get("key") : null;
-        const hashTemplate = hashKey ? rows.find((t) => t.template_key === hashKey) : null;
-        if (hashTemplate?.mode) setFilter(hashTemplate.mode);
-        setTemplates(rows);
-        setSelectedKey((prev) =>
-          hashTemplate?.template_key ||
-          prev ||
-          rows.find((t) => t.mode === "service")?.template_key ||
-          rows[0]?.template_key ||
-          null,
-        );
-      })
+      .then((d) => setTemplates(d.templates || []))
       .catch((e) => setToast(`Load failed: ${e.message}`))
       .finally(() => setLoading(false));
   }, []);
@@ -1247,7 +1267,8 @@ export default function EmailTemplatesPanelV2() {
     setPayload(JSON.stringify(asObject(fixture?.payload), null, 2));
   }, []);
 
-  const loadDetail = useCallback((key) => {
+  // `keep` names what staff may have typed since: a reload of the open template leaves it.
+  const loadDetail = useCallback((key, keep = {}) => {
     if (!key || key !== selectedKeyRef.current) return Promise.resolve(null);
     const seq = ++detailSequence.current;
     return adminFetch(`/admin/email-templates/${encodeURIComponent(key)}`)
@@ -1256,16 +1277,12 @@ export default function EmailTemplatesPanelV2() {
         setDetail(d);
         setTemplateSettings(settingsFromTemplate(d.template));
         const version = latestDraft(d.versions) || activeVersion(d.versions, d.template);
-        setSelectedVersionId(version?.id || null);
-        setDraft(version ? {
-          subject: version.subject || "",
-          previewText: version.preview_text || "",
-          blocks: asArray(version.blocks),
-          textBody: version.text_body || "",
-          status: version.status,
-        } : null);
-        const fixture = (d.fixtures || []).find((f) => f.is_default) || d.fixtures?.[0];
-        applyFixture(fixture);
+        // `savedDraft` is the text a save sent: what staff typed since then stays.
+        if (!keep.draft && !(keep.savedDraft && draftRef.current !== keep.savedDraft)) {
+          setSelectedVersionId(version?.id || null);
+          setDraft(draftFromVersion(version));
+        }
+        if (!keep.previewData) applyFixture((d.fixtures || []).find((f) => f.is_default) || d.fixtures?.[0]);
         setPreview(null);
       })
       .catch((e) => {
@@ -1381,18 +1398,6 @@ export default function EmailTemplatesPanelV2() {
   }, [selectedKey, loadDetail]);
 
   useEffect(() => {
-    if (!selectedKey) return;
-    const params = hashParams();
-    if (params.get("tab") !== "email_templates" || params.get("key") !== selectedKey) return;
-    window.setTimeout(() => {
-      document.getElementById(`email-template-row-${selectedKey}`)?.scrollIntoView({
-        block: "center",
-        behavior: "smooth",
-      });
-    }, 80);
-  }, [selectedKey, templates]);
-
-  useEffect(() => {
     if (activeView === "history") loadHistory();
   }, [activeView, loadHistory]);
 
@@ -1476,7 +1481,7 @@ export default function EmailTemplatesPanelV2() {
     try {
       const d = await adminFetch(`/admin/email-templates/${encodeURIComponent(key)}/versions`, { method: "POST" });
       if (key === selectedKeyRef.current) {
-        await loadDetail(key);
+        await loadDetail(key, { previewData: true });
         if (key === selectedKeyRef.current) setSelectedVersionId(d.version?.id || null);
       }
       setToast("Draft created");
@@ -1498,7 +1503,7 @@ export default function EmailTemplatesPanelV2() {
         textBody: draft.textBody,
       }),
     });
-    await loadDetail(selectedKey);
+    await loadDetail(selectedKey, { previewData: true, savedDraft: draft });
   };
 
   const saveDraft = async () => {
@@ -1531,6 +1536,7 @@ export default function EmailTemplatesPanelV2() {
           scheduledServiceId: AUDIENCE_PREVIEW_TEMPLATE_KEYS.includes(selectedKey) ? audienceAppointmentId.trim() || undefined : undefined,
         }),
       });
+      if (selectedKey !== selectedKeyRef.current) return;
       setPreview(d);
       if (d.missingPayload?.length) {
         setToast(`Missing data: ${d.missingPayload.join(", ")}`);
@@ -1570,7 +1576,7 @@ export default function EmailTemplatesPanelV2() {
         method: "POST",
       });
       await loadTemplates();
-      await loadDetail(selectedKey);
+      await loadDetail(selectedKey, { previewData: true });
       setToast("Published");
     } catch (e) {
       setToast(`Publish failed: ${e.message}`);
@@ -1609,7 +1615,7 @@ export default function EmailTemplatesPanelV2() {
         }),
       });
       await loadTemplates();
-      await loadDetail(selectedKey);
+      await loadDetail(selectedKey, { draft: true, previewData: true });
       setToast("Template settings saved");
     } catch (e) {
       setToast(`Settings save failed: ${e.message}`);
@@ -1736,8 +1742,8 @@ export default function EmailTemplatesPanelV2() {
           isDefault: fixtures.length === 0,
         }),
       });
-      await loadDetail(selectedKey);
-      applyFixture(d.fixture);
+      await loadDetail(selectedKey, { draft: true, previewData: true });
+      if (selectedKey === selectedKeyRef.current) applyFixture(d.fixture);
       setToast("Preview fixture created");
     } catch (e) {
       setToast(`Fixture create failed: ${e.message}`);
@@ -1752,15 +1758,14 @@ export default function EmailTemplatesPanelV2() {
     setBusy(true);
     setToast("");
     try {
-      const d = await adminFetch(`/admin/email-templates/fixtures/${selectedFixtureId}`, {
+      await adminFetch(`/admin/email-templates/fixtures/${selectedFixtureId}`, {
         method: "PUT",
         body: JSON.stringify({
           name: fixtureName,
           payload: parsedPayload(),
         }),
       });
-      await loadDetail(selectedKey);
-      applyFixture(d.fixture);
+      await loadDetail(selectedKey, { draft: true, previewData: true });
       setToast("Preview fixture saved");
     } catch (e) {
       setToast(`Fixture save failed: ${e.message}`);
@@ -1774,11 +1779,10 @@ export default function EmailTemplatesPanelV2() {
     setBusy(true);
     setToast("");
     try {
-      const d = await adminFetch(`/admin/email-templates/fixtures/${selectedFixtureId}/default`, {
+      await adminFetch(`/admin/email-templates/fixtures/${selectedFixtureId}/default`, {
         method: "POST",
       });
-      await loadDetail(selectedKey);
-      applyFixture(d.fixture);
+      await loadDetail(selectedKey, { draft: true, previewData: true });
       setToast("Default preview fixture updated");
     } catch (e) {
       setToast(`Default fixture failed: ${e.message}`);
@@ -1793,7 +1797,7 @@ export default function EmailTemplatesPanelV2() {
     setToast("");
     try {
       await adminFetch(`/admin/email-templates/fixtures/${selectedFixtureId}`, { method: "DELETE" });
-      await loadDetail(selectedKey);
+      await loadDetail(selectedKey, { draft: true });
       setToast("Preview fixture deleted");
     } catch (e) {
       setToast(`Fixture delete failed: ${e.message}`);
@@ -1817,17 +1821,14 @@ export default function EmailTemplatesPanelV2() {
         >
           <Mail size={14} /> Templates
         </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          className="gap-2"
+        <SectionCreateButton target={mobileActionTarget} size="sm" className="gap-2"
           onClick={() => {
             setActiveView("templates");
             setNewTemplateOpen(true);
           }}
         >
-          <Plus size={14} /> New Template
-        </Button>
+          New Template
+        </SectionCreateButton>
         <Button
           variant="secondary" aria-pressed={activeView === "history"}
           size="sm"
@@ -1873,6 +1874,7 @@ export default function EmailTemplatesPanelV2() {
           loading={templateIssuesLoading}
           onOpenTemplate={(key) => {
             if (!key) return;
+            setFilter(templates.find((t) => t.template_key === key)?.mode || "all");
             setSelectedKey(key);
             setActiveView("templates");
           }}
@@ -1979,13 +1981,7 @@ export default function EmailTemplatesPanelV2() {
                   onChange={(e) => {
                     const version = detail?.versions?.find((v) => v.id === e.target.value);
                     setSelectedVersionId(e.target.value);
-                    setDraft(version ? {
-                      subject: version.subject || "",
-                      previewText: version.preview_text || "",
-                      blocks: asArray(version.blocks),
-                      textBody: version.text_body || "",
-                      status: version.status,
-                    } : null);
+                    setDraft(draftFromVersion(version));
                     setPreview(null);
                   }}
                 >
@@ -2049,7 +2045,7 @@ export default function EmailTemplatesPanelV2() {
                               ? asArray(b.rows).map((r) => `${r.label}: ${r.value}`).join("\n")
                               : b.type === "cta"
                                 ? `${b.label} -> ${b.url_variable}`
-                                : b.content}
+                                : b.type === "list" ? asArray(b.items).join("\n") : b.content}
                           </div>
                         </div>
                       ))}

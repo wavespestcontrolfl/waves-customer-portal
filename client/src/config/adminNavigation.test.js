@@ -118,7 +118,7 @@ describe("getAdminMobileMenu", () => {
     expect(menu.quickAccess).toBeUndefined();
     expect(menu.businessGroups.map(({ id }) => id)).toEqual(["money", "fieldOps", "salesExtras", "growth", "team"]);
     expect(menu.businessGroups.find(({ id }) => id === "money").items.map(({ id }) => id)).toEqual([
-      "invoices", "dashboard", "recovery", "payers", "banking", "taxes", "books",
+      "invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes", "books",
     ]);
     expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)[0]).toBe("today");
     expect(menu.businessGroups.find(({ id }) => id === "salesExtras").items.map(({ id }) => id)).not.toContain("pipeline");
@@ -186,7 +186,7 @@ describe("admin navigation registry", () => {
   it("uses the 5-group consolidated admin taxonomy", () => {
     const owner = getAdminWorkspaceGroups("admin", { agent_estimate: true });
     expect(owner.map(({ id, items }) => ({ id, itemIds: items.map((item) => item.id) }))).toEqual([
-      { id: "daily", itemIds: ["today", "schedule", "communications", "pipeline", "customers", "dashboard"] },
+      { id: "daily", itemIds: ["alerts", "today", "schedule", "communications", "pipeline", "customers", "dashboard"] },
       { id: "money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes", "books"] },
       { id: "fieldOps", itemIds: ["jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"] },
       { id: "growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids", "priceMatch"] },

@@ -80,6 +80,29 @@ describe("CustomerGeocodeReviewForm", () => {
     });
   });
 
+  it("says which address part the server would refuse, before the save", () => {
+    renderForm();
+    fireEvent.change(screen.getByLabelText("Evidence"), { target: { value: "Confirmed by phone." } });
+    fireEvent.click(screen.getByLabelText("I confirmed this is the primary service location"));
+    expect(screen.getByRole("button", { name: "Verify pin" })).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText("State"), { target: { value: "Florida" } });
+    fireEvent.change(screen.getByLabelText("ZIP"), { target: { value: "3420" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("Use the 2-letter state. Use a 5-digit ZIP.");
+    expect(screen.getByRole("button", { name: "Verify pin" })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("State"), { target: { value: "fl" } });
+    fireEvent.change(screen.getByLabelText("ZIP"), { target: { value: "34205-1234" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Verify pin" })).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText("Address"), { target: { value: "Example Lane" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("Start the address with the house number.");
+    expect(screen.getByRole("button", { name: "Verify pin" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("City"), { target: { value: " " } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/^Start the address with the house number\.$/);
+  });
+
   it("does not treat blank coordinates as zero and limits saved-address actions after an edit", () => {
     const withoutPin = record({ customer: { ...record().customer, latitude: null, longitude: null } });
     const { onResolve } = renderForm({ record: withoutPin });

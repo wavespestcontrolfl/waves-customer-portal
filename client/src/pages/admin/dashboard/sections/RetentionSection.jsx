@@ -70,8 +70,8 @@ export default function RetentionSection({
                   {/* Net tiles keep their sign-based red; metricKey adds the
                       sparkline (no default target for momentum metrics). */}
                   <KpiTile
-                    label="Net MRR"
-                    metricKey="net_mrr"
+                    label="Net Plan Revenue"
+                    metricKey="net_mrr" historyKey="net_plan_revenue"
                     metricValue={kpis.momentum.mrr?.net}
                     targets={kpiTargets}
                     history={kpiHistory}
@@ -123,7 +123,6 @@ export default function RetentionSection({
         recurringPlansBridge={recurringPlansBridge}
         mrrTrend={mrrTrend}
         mrrBridge={mrrBridge}
-        kpis={kpis}
         pending={pending}
         onRetry={onRetry}
         isMobile={isMobile}

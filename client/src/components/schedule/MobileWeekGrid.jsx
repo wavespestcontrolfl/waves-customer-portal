@@ -647,7 +647,7 @@ export default function MobileWeekGrid({ date, onEdit, onChange, onNavigate }) {
   return (
     <div className="bg-white rounded-md overflow-hidden" style={{ border: '1px solid #E4E4E7' }}>
       {/* Month/year header — tap opens the native month picker. */}
-      <div style={{ position: 'relative', height: 40, borderBottom: '1px solid rgba(0,0,0,0.06)', background: '#FFFFFF' }}>
+      <div style={{ position: 'relative', height: 48 }}>
         <button
           type="button"
           onClick={() => {
@@ -656,8 +656,7 @@ export default function MobileWeekGrid({ date, onEdit, onChange, onNavigate }) {
             if (typeof el.showPicker === 'function') el.showPicker();
             else el.click();
           }}
-          className="w-full h-full flex items-center justify-center gap-1.5 px-4"
-          style={{ color: '#18181B', fontSize: 14, fontWeight: 500 }}
+          className="w-full h-full flex items-center justify-center gap-1.5 px-4 text-14 font-medium text-ink-primary border-b border-hairline border-zinc-200"
         >
           <span>{monthLabel}</span>
           <span aria-hidden style={{ fontSize: 10, color: '#71717A' }}>▾</span>

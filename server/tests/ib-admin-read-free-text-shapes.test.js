@@ -386,8 +386,6 @@ const SHAPES = {
     kept: { 'pests.0.pest_name': 'Ants', 'pests.0.pressure_level': 'high' },
     content: { 'pests.0.description': 'Ants move indoors.', 'pests.0.treatment_if_found': 'Bait and spot treat.' },
   },
-  // admin-route-scorecard.js:23 `{ enabled }`.
-  '/admin/route-scorecard/status': { body: { enabled: true }, kept: { enabled: true } },
   // admin-schedule.js:23995-23998 `{ enabled, switchEnabled }`.
   '/admin/schedule/annual-prepay-availability': { body: { enabled: true, switchEnabled: false }, kept: { enabled: true, switchEnabled: false } },
   // admin-schedule.js:28489 `{ nextVisit: { id, date, serviceType } }`.

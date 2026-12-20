@@ -105,7 +105,7 @@ export default function BillingHealthPanel({ summary: h, embedded = false }) {
           <span className="ui-label text-ink-secondary">Won&apos;t bill / needs attention</span>
           <span className="flex items-center gap-3 text-ui-caption text-ink-secondary">
             <span className="u-nums whitespace-nowrap">{h.charged_this_month || 0} charged this month</span>
-            <Link to="/admin/billing-recovery" className="font-medium hover:text-ink-primary underline-offset-2 hover:underline whitespace-nowrap">
+            <Link to="/admin/billing-recovery?tab=at-risk" className="font-medium hover:text-ink-primary underline-offset-2 hover:underline whitespace-nowrap">
               Open billing recovery →
             </Link>
           </span>

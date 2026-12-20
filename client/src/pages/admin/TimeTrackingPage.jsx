@@ -22,6 +22,7 @@ import {
   Wallet,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { AdminMobileAction, AdminMobileActionSlot } from "../../components/admin/AdminMobileActionSlot";
 import "./TimeTrackingPage.css";
 import { D, isErrorToastText, readStaffProfile } from "./staff/staffShared";
 import { DashboardTab } from "./staff/DashboardTab";
@@ -117,30 +118,50 @@ const AVAILABILITY_WORDS = {
 
 const LEGACY_TABS = new Set(["dashboard", "timesheet", "approvals", "entries", "analytics", "team"]);
 
-function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showToast }) {
+function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showToast, mobileActionTarget }) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [openUploadOnMount, setOpenUploadOnMount] = useState(false);
+  const openLegacyForUpload = () => {
+    setDetailsOpen(true);
+    setOpenUploadOnMount(true);
+    onOpenLegacyDocs();
+  };
   if (available === null) {
     return <p role="status" style={{ color: D.muted }}>Checking document library…</p>;
   }
   if (!available) {
     return (
       <div className="staff-legacy">
-        <DocumentsTab showToast={showToast} />
+        <DocumentsTab showToast={showToast} mobileActionTarget={mobileActionTarget} />
       </div>
     );
   }
   return (
     <>
+      {!legacyDocsOpened && (
+        <AdminMobileAction target={mobileActionTarget} label="Upload Document" onClick={openLegacyForUpload} />
+      )}
       <StaffDocumentLibrary manage />
       <details
+        open={detailsOpen}
         style={{ marginTop: 24 }}
-        onToggle={(e) => { if (e.currentTarget.open) onOpenLegacyDocs(); }}
+        onToggle={(e) => {
+          const isOpen = e.currentTarget.open;
+          setDetailsOpen(isOpen);
+          if (isOpen) onOpenLegacyDocs();
+        }}
       >
         <summary style={{ fontSize: 16, fontWeight: 700, padding: "16px 0", cursor: "pointer" }}>
           Uploaded files and historical attachments
         </summary>
         {legacyDocsOpened && (
           <div className="staff-legacy">
-            <DocumentsTab showToast={showToast} />
+            <DocumentsTab
+              showToast={showToast}
+              mobileActionTarget={mobileActionTarget}
+              initialShowUpload={openUploadOnMount}
+              onRevealUpload={() => setDetailsOpen(true)}
+            />
           </div>
         )}
       </details>
@@ -148,13 +169,13 @@ function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showT
   );
 }
 
-function LegacyTabContent({ tab, showToast, staffProfile, payrollGateOpen, weekStartParam, setTab }) {
+function LegacyTabContent({ tab, showToast, staffProfile, payrollGateOpen, weekStartParam, setTab, mobileActionTarget }) {
   return (
     <div className="staff-legacy">
       {tab === "dashboard" && <DashboardTab showToast={showToast} />}
       {tab === "timesheet" && <TimesheetTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} />}
       {tab === "approvals" && <ApprovalsTab showToast={showToast} weekStartParam={weekStartParam} />}
-      {tab === "entries" && <EntriesTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} />}
+      {tab === "entries" && <EntriesTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} mobileActionTarget={mobileActionTarget} />}
       {tab === "analytics" && <AnalyticsTab />}
       {tab === "team" && (
         <TeamTab
@@ -162,6 +183,7 @@ function LegacyTabContent({ tab, showToast, staffProfile, payrollGateOpen, weekS
           staffProfile={staffProfile}
           payrollAvailable={payrollGateOpen}
           onOpenPayroll={() => setTab("payroll")}
+          mobileActionTarget={mobileActionTarget}
         />
       )}
     </div>
@@ -203,10 +225,7 @@ function StaffToast({ toast }) {
 
 export default function TimeTrackingPage() {
   const outletContext = useOutletContext();
-  const staffProfile = useMemo(
-    () => outletContext?.user || readStaffProfile(),
-    [outletContext?.user],
-  );
+  const staffProfile = useMemo(() => outletContext?.user || readStaffProfile(), [outletContext?.user]);
   const staffRole = staffProfile?.role || null;
   const controlledDocumentsAvailable = useStaffDocumentsAvailable();
   const payrollAvailable = usePayrollAvailable(staffRole === "admin");
@@ -230,9 +249,7 @@ export default function TimeTrackingPage() {
     if (value !== "documents") { next.delete("document"); next.delete("version"); }
     setSearchParams(next);
   };
-  const activeGroup =
-    TIMETRACKING_TAB_GROUPS.find((g) => g.tabs.includes(tab ?? rawTab)) ||
-    TIMETRACKING_TAB_GROUPS[0];
+  const activeGroup = TIMETRACKING_TAB_GROUPS.find((g) => g.tabs.includes(tab ?? rawTab)) || TIMETRACKING_TAB_GROUPS[0];
   useRenderedTabBeacon("/admin/timetracking", tab, [searchParams]);
   const [toast, setToast] = useState(null);
   const [legacyDocsOpened, setLegacyDocsOpened] = useState(false);
@@ -252,7 +269,7 @@ export default function TimeTrackingPage() {
   useEffect(() => () => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
   }, []);
-
+  const [mobileActionSlot, setMobileActionSlot] = useState(null);
   const groupSections = TIMETRACKING_TAB_GROUPS
     .filter((g) => visibleLeaves(g).length > 0)
     .map((g) => ({ key: g.key, label: g.label, Icon: g.Icon }));
@@ -260,6 +277,7 @@ export default function TimeTrackingPage() {
 
   return (
     <div className="staff-foundation mx-auto max-w-[1500px]">
+      <AdminMobileActionSlot slotRef={setMobileActionSlot} />
       <AdminCommandHeader hideSectionPicker
         title="Staff"
         icon={Users}
@@ -284,6 +302,7 @@ export default function TimeTrackingPage() {
           payrollGateOpen={payrollGateOpen}
           weekStartParam={searchParams.get("weekStart")}
           setTab={setTab}
+          mobileActionTarget={mobileActionSlot}
         />
       )}
       {tab === "documents" && (
@@ -292,6 +311,7 @@ export default function TimeTrackingPage() {
           legacyDocsOpened={legacyDocsOpened}
           onOpenLegacyDocs={() => setLegacyDocsOpened(true)}
           showToast={showToast}
+          mobileActionTarget={mobileActionSlot}
         />
       )}
       {tab === "protocol-audit" && <ProtocolAudit />}

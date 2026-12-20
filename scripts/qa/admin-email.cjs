@@ -70,7 +70,6 @@ async function main() {
       else if (api === '/admin/email/thread/thread-a') body = { thread: [a] };
       else if (api === '/admin/email/thread/thread-b') body = { thread: [refreshedEmail ? { ...b, body_text: 'Synthetic updated Email body' } : b] };
       else if (api === '/admin/communications/log') body = { messages: smsMessages, page: 1, hasMore: false };
-      else if (api === '/admin/communications/stats') body = {};
       else if (api === '/admin/communications/agent-draft') body = { draft: null };
       else if (api === '/admin/portal-inbox/summary') body = { enabled: true, count: 0 };
       else if (api === '/admin/messenger/summary') body = { enabled: true, unanswered: 0 };

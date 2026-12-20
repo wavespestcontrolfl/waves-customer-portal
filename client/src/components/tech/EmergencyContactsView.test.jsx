@@ -86,7 +86,7 @@ describe('EmergencyContactsView', () => {
     fireEvent.change(screen.getByLabelText(/Optional note for urgent office bell/i), { target: { value: 'Spill near curb' } });
     fireEvent.click(screen.getByRole('button', { name: /Alert Office/i }));
 
-    expect(await screen.findByText(/Offline — office has not received this alert yet/i)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('The office has not received this alert yet. It is saved on this phone. Call now.');
     const queuedRaw = window.localStorage.getItem('waves_tech_sos_outbox_v2:tech-1');
     expect(JSON.parse(queuedRaw)).toHaveLength(1);
 
@@ -99,6 +99,43 @@ describe('EmergencyContactsView', () => {
     expect(postCalls).toHaveLength(2);
     expect(JSON.parse(postCalls[1][1].body).incidentId).toBe(originalId);
     expect(JSON.parse(window.localStorage.getItem('waves_tech_sos_outbox_v2:tech-1'))).toHaveLength(0);
+  });
+
+  it('names the emergency staff picked, and calls it general when they picked none', async () => {
+    const sent = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
+      if (String(url).includes('/tech/sos/alert')) sent.push(JSON.parse(opts.body).category);
+      return { ok: true, json: async () => ({ products: [], emergency: {} }) };
+    }));
+    render(<EmergencyContactsView variant="communications" reporterId="tech-1" />);
+    // The first playbook is on screen, but nobody picked it.
+    expect(screen.getByRole('tab', { name: /Chemical Exposure/i })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('button', { name: /Alert Office/i }));
+    expect(await screen.findByText(/Alert recorded in office bell/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Vehicle Crash/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Alert Office/i }));
+    await waitFor(() => expect(sent).toEqual(['general', 'vehicle_crash']));
+  });
+
+  it('says the office has nothing when the server refuses the alert, and sends the same one on Try again', async () => {
+    const posts = [];
+    let refuse = true;
+    vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
+      if (!String(url).includes('/tech/sos/alert')) return { ok: true, json: async () => ({ products: [], emergency: {} }) };
+      posts.push(JSON.parse(opts.body).incidentId);
+      return refuse ? { ok: false, status: 503, json: async () => ({ error: 'down' }) } : { ok: true, json: async () => ({ ok: true }) };
+    }));
+    render(<EmergencyContactsView variant="communications" reporterId="tech-1" />);
+    fireEvent.click(screen.getByRole('button', { name: /Alert Office/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/office has not received this alert yet/i);
+
+    refuse = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/Queued alert recorded in office bell/i)).toBeInTheDocument();
+    expect(posts).toHaveLength(2);
+    expect(posts[1]).toBe(posts[0]);
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
   it('builds a valid vCard for iPhone Contacts with public emergency numbers and optional field lead', () => {

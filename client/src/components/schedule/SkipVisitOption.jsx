@@ -1,3 +1,4 @@
+import { Button } from '../ui';
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
 
@@ -139,14 +140,14 @@ export default function SkipVisitOption({ service, enabled, origin, onSkipped })
         disabled={busy}
         className="mt-1 w-full rounded-sm border-hairline border-zinc-300 bg-white px-3 py-2 text-14 text-zinc-900 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
       />
-      <button
+      <Button variant="primary" density="comfortable"
         type="button"
         onClick={confirmSkip}
         disabled={busy}
-        className="mt-3 h-10 px-4 rounded-sm bg-zinc-900 text-13 font-medium uppercase tracking-label text-white disabled:opacity-50 u-focus-ring"
+        className="mt-3 w-full min-h-11"
       >
         {busy ? 'Skipping...' : 'Skip this visit'}
-      </button>
+      </Button>
     </div>
   );
 }

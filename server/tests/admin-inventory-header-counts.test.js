@@ -92,6 +92,17 @@ describe('GET /stats', () => {
     expect(res.body).toMatchObject({ approvals: null, scrapeJobs: null, restockRequests: { open: null } });
   });
 
+  test('a technician\'s product counts cover only the products a technician can list', async () => {
+    await call('get', '/stats', { techRole: 'technician' });
+    const counted = () => db.state.queries.find((q) => fromTable(q.sql, 'products_catalog'));
+    expect(counted().sql).toContain('where "tech_selectable" = ?');
+    expect(counted().bindings).toContain(true);
+
+    db.state.queries = [];
+    await call('get', '/stats');
+    expect(counted().sql).not.toContain('tech_selectable');
+  });
+
   test('the Restock badge counts the active queue, including a received request whose order landed after the receipt', async () => {
     await call('get', '/stats');
     const badge = db.state.queries.find((q) => fromTable(q.sql, 'product_restock_requests'));

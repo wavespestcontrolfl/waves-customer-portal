@@ -37,7 +37,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localS
 const adjustBodies = () => fetch.mock.calls
   .filter(([url, opts]) => String(url).endsWith('/adjust') && opts?.method === 'POST')
   .map(([, opts]) => JSON.parse(opts.body));
-const enterAmount = (value) => fireEvent.change(screen.getByPlaceholderText('Amount'), { target: { value } });
+const enterAmount = (value) => fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value } });
 const apply = () => fireEvent.click(screen.getByRole('button', { name: 'Apply Adjustment' }));
 
 async function openAdjustment(showToast = vi.fn()) {
@@ -72,7 +72,7 @@ describe('Manual Adjustment applies a draft once', () => {
     enterAmount('5');
     apply();
     await waitFor(() => expect(showToast).toHaveBeenCalledWith('Failed: HTTP 502'));
-    expect(screen.getByPlaceholderText('Amount')).toHaveValue(5);
+    expect(screen.getByLabelText(/^Amount/)).toHaveValue(5);
     apply();
     await waitFor(() => expect(showToast).toHaveBeenCalledWith('Inventory adjusted'));
     enterAmount('3');
@@ -91,7 +91,7 @@ describe('Manual Adjustment applies a draft once', () => {
     enterAmount('6');
     apply();
     await waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.stringMatching(/^Not applied\. Check Movement History/)));
-    expect(screen.getByPlaceholderText('Amount')).toHaveValue(null);
+    expect(screen.getByLabelText(/^Amount/)).toHaveValue(null);
     await waitFor(() => expect(movementReads).toBe(2));
     enterAmount('6');
     apply();

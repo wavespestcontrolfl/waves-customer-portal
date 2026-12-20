@@ -212,7 +212,6 @@
  *   GATE_PORTAL_MESSAGES_DAY_AI=true (owner 2026-11-13, "Let Waves AI answer during office hours when no person answers in time": a customer's message on the portal Messages page that has waited 120 open minutes (8 AM to 8 PM Eastern, the owner's 2026-10-02 rule for texts) with no answer from a person gets the same Waves AI turn as the night step (GATE_PORTAL_MESSAGES_NIGHT_AI): the thread's own short prompt and four tools, text only, an answer only from a schedule tool's result. A thank-you or a reaction gets nothing. A hand-off sends NOTHING in the day: the message stays the office's open item, as it was. A five-minute sweep (portal-messages-day-ai.js) acts only inside office hours, on the thread's newest customer message of the last 72 hours that the night step has not taken. The customer gets the in-app bell plus an app push. Needs GATE_PORTAL_MESSAGES on, and PORTAL_CHAT_SELF_SERVE on (default on); does not need the night gate. Calls the paid model and writes to customers: the owner flips it. Read at call time via portalMessagesDayAiLive(), strict 'true', dark by default; off = the sweep returns at once. Kill: unset or false, no redeploy.)
  *   GATE_PORTAL_ANSWER_TEXT=true (owner 2026-11-22, "ok do your rec" on the portal-answers-by-text page: an office answer saved with Reply in portal reaches the customer as the in-app bell plus ONE text that carries the answer ("Hi {first name}, here's our answer from Waves: {answer}"; an answer over 3 segments sends its first part and ends "… Read the rest in your portal: {link}"), through the normal text checks (STOP list, consent, audit log). Only the staff press texts, at any hour (owner 2026-11-05: a night answer sends at once). The number is the one on file when the answer is saved, re-checked under a lock at the send, so a changed number gets no text; the 10-minute notice sweep finishing a stopped notice sends the email, never a text. An answer that carries a Waves link is never texted. When no text can go (a Waves link in the answer, no number, a number the send step would read as another one, a changed number, STOP, no consent, a refusal or failure), the reply email goes as before. No app push. The way is set when the answer is saved: an answer saved with the gate on never gets an app push, and one saved with it off never gets a text, so a flip never sends both for one answer. Before Send, the reply form tells staff the answer goes by text. A Waves AI answer (night or day) gets the in-app bell only: no push, no text. Needs GATE_PORTAL_MESSAGES on. Texts customers: the owner flips it. Read at call time via portalAnswerTextLive(), strict 'true', dark by default; off = the app push, else one email, as before, and the AI answer pushes again; an answer saved while it was on and still waiting gets the email. Kill: unset or false, no redeploy.)
  *   GATE_PEST_FREQUENCY_CHANGE=true (owner 2026-11-12, decision "A A": in the customer portal, My Plan gains "Change how often we visit" on a general pest plan. A customer billed for each visit picks every two months or monthly; the price of each visit is their own price along the estimate frequency curve (12% less every two months, 22% less monthly, counted from the quarterly price). Confirm charges nothing: the plan takes the new frequency, service and price, the pending visits the new schedule replaces are cancelled with no customer text, and the new visits are booked; a first visit within 7 days, confirmed or moved on purpose stays as booked at its own price. The office gets one notice. Same account limits as GATE_ONE_TAP_PURCHASE, and never an account with an annual prepay term or a price-change notice still to apply. Needs GATE_EDIT_APPT_PRICE_SERVICE_SCOPE. It changes prices, so the owner flips it. Off = no button and the /api/pest-frequency routes answer not available; a change a customer already made stays.)
- *   GATE_ROUTE_ENGINE_SUMMARY=true (owner 2026-10-31: the admin Day Scorecard payload also carries an `engine` block, a plain summary of the nightly auto-dispatch run over the last 7 ET nights: moves made, visits the per-run cap held back and how many of those moved later, and nights that failed or finished with errors; counts only, no drive-time estimate. Read-only over auto_dispatch_runs and auto_dispatch_audit_logs; sends nothing. Strict opt-in: exactly 'true', read at call time via routeEngineSummaryLive() by server/routes/admin-route-scorecard.js; dark by default; off = the scorecard payload is unchanged, with no engine key.)
  *   GATE_CALL_LAST_NAME_LOOKUP=true (a phone caller who gave a first name and no last name gets a last-name SUGGESTION after the call: one admin notification with the answers from the county owner record (homeowner callers only), our own records, the caller's email address and the Twilio caller name; the office saves the name. Never writes a last name. Read at call time via callLastNameLookupLive(), strict 'true', dark by default; off = nothing runs.)
  *   GATE_ONSITE_CALLER_DEMOTE=true (when the on-site person a caller booked for answers YES to the opt-in text for that visit, the caller's appointment texts switch off account-wide (only when that person is the account's only service contact) and the on-site person gets the booking confirmation they missed; owner rulings 2026-09-30 and 2026-10-02. Read at call time via onSiteCallerDemoteLive(), dark by default; needs the recipient double opt-in rail on. Off, a YES still records consent and nothing else changes; rollback = unset)
  *   GATE_PAYROLL=true (basic payroll for Waves' own W-2 technicians, owner 2026-10-25, "can we start building basic now, and add layers to it at later stages?". Layer 1b-2a: an admin types the elections from a signed paper Form W-4 into the Staff page Payroll tab (filing status, Step 2 box, Step 3 credits, Step 4 amounts, exempt, date signed, first pay date it applies to); each entry is a new row and old rows are never edited. The admin also records how each technician is paid: paper check, or bank transfer with the date of the employee's written OK (Florida law). Stores no SSN and no bank account number; the paper W-4 keeps both. Read at call time via payrollLive(), strict 'true', dark by default; off = every /api/admin/payroll route answers 404 before any query and the Payroll tab is hidden; rollback = unset. Sends nothing to a customer or staff member.)
@@ -2383,8 +2382,6 @@ const gates = {
   aiChangeCheck: process.env.GATE_AI_CHANGE_CHECK === 'true',
   // GATE_SAME_QUESTION_CHECK (new-blog same-question check: owner page rewrite instead of a sibling post, dark). Boot-log entry only; the call-time reader is sameQuestionCheckLive().
   sameQuestionCheck: process.env.GATE_SAME_QUESTION_CHECK === 'true',
-  // GATE_ROUTE_ENGINE_SUMMARY (engine summary block on the admin Day Scorecard, read-only, dark). Boot-log entry only; the call-time reader is routeEngineSummaryLive().
-  routeEngineSummary: process.env.GATE_ROUTE_ENGINE_SUMMARY === 'true',
   // GATE_ALERT_CLEAR_AGENT (alert clear-up agent, shadow only; exactly 'shadow'). Boot-log entry; the call-time reader is alertClearAgentMode().
   alertClearAgent: process.env.GATE_ALERT_CLEAR_AGENT === 'shadow',
   // GATE_CUSTOMER_PROFILE_EDIT (customer edits own name and email, dark). Boot-log entry only; the call-time reader is customerProfileEditLive().
@@ -3221,15 +3218,6 @@ const gates = {
   // Planned route measurements and candidate-specific gap checks in the
   // existing Intelligence Bar. Read-only and explicitly opt-in everywhere.
   scheduleQualityMeasurements: gateEnvValue('GATE_SCHEDULE_QUALITY_MEASUREMENTS'),
-
-  // Admin-only per-day drive-vs-stops scorecard (day-scorecard.js): read-only
-  // composition over the existing planned quality + saved-snapshot/recorded-
-  // work readers, plus a Bouncie mileage_log rollup for the actual side of a
-  // past day. No writes, no customer surface, no emails. Read at call time
-  // by the route (server/routes/admin-route-scorecard.js) — off answers 404
-  // {enabled:false} and the admin tab hides. Kill switch: unset
-  // GATE_ROUTE_SCORECARD.
-  routeScorecard: gateEnvValue('GATE_ROUTE_SCORECARD'),
 
   // Slot Travel Gap — the customer-facing pickers (estimate, one-tap, /book,
   // reschedule, re-service, voice, rain-out, AI assistant) and every commit
@@ -8222,11 +8210,6 @@ function sameQuestionCheckLive() {
 function portalMessagesLive() {
   return process.env.GATE_PORTAL_MESSAGES === 'true';
 }
-// GATE_ROUTE_ENGINE_SUMMARY read at CALL time, strict `=== 'true'`, dark in every environment. Off = the route scorecard payload has no
-// engine key. Read-only over the auto-dispatch run and audit tables; sends nothing.
-function routeEngineSummaryLive() {
-  return process.env.GATE_ROUTE_ENGINE_SUMMARY === 'true';
-}
 
 // GATE_BUG_ID_EXTENSION read at CALL time, strict `=== 'true'`, dark in every environment (paid vision for anonymous
 // worldwide callers). Off = every /api/public/bug-id-extension request answers the generic 404. Kill switch = unset.
@@ -8372,8 +8355,6 @@ module.exports.callPhoneYesAcceptLive = callPhoneYesAcceptLive;
 module.exports.aiChangeCheckLive = aiChangeCheckLive;
 // GATE_SAME_QUESTION_CHECK reader, on its own line so gate PRs never conflict.
 module.exports.sameQuestionCheckLive = sameQuestionCheckLive;
-// GATE_ROUTE_ENGINE_SUMMARY reader, on its own line so gate PRs never conflict.
-module.exports.routeEngineSummaryLive = routeEngineSummaryLive;
 // GATE_PAYER_PACKET_AUTOSEND reader, on its own line so gate PRs never conflict.
 module.exports.payerPacketAutosendLive = payerPacketAutosendLive;
 // GATE_TECH_VOICE_LINE reader, on its own line so gate PRs never conflict.

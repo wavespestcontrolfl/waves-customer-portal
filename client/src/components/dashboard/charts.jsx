@@ -163,9 +163,9 @@ export function KpiSparklineTile({ label, value, sub, delta, deltaSuffix, alert,
 
 // ─── Revenue trend area (current vs prior overlay) ────────────────
 
-// `current`/`prior` are arrays of { date, total }. We zip them by index
-// (day-of-period), not by calendar date, so a 31-day "this month"
-// overlays cleanly on a 30-day "last month."
+// `current`/`prior` are arrays of { date, total }, one row per calendar day. We
+// zip them by index (day-of-period), not by calendar date, so a 31-day "this
+// month" overlays cleanly on a 30-day "last month."
 export function RevenueTrendArea({ current = [], prior = [], height = 240 }) {
   const len = Math.max(current.length, prior.length);
   const data = Array.from({ length: len }, (_, i) => ({
@@ -222,6 +222,7 @@ export function RevenueTrendArea({ current = [], prior = [], height = 240 }) {
             stroke={CHART_SUCCESS}
             strokeWidth={1.75}
             fill="url(#rev-current)"
+            dot={current.length === 1}
             isAnimationActive={false}
           />
         </AreaChart>
@@ -351,91 +352,63 @@ export function ServiceMixDonut({ mix = [], height = 220 }) {
 
 // ─── Estimate funnel (horizontal bars) ────────────────────────────
 
-// Each stage shrinks proportionally to the top of the funnel (sent).
-// Pass `funnel` { sent, viewed, accepted, declined } and `rates` { view_rate,
-// close_rate, decline_rate }.
-function buildEstimateFunnelStages(funnel, rates, cohort) {
-  const safeFunnel = funnel || {};
-  const safeRates = rates || {};
-  const sent = safeFunnel.sent || 0;
-  const viewed = safeFunnel.viewed || 0;
-  const accepted = safeFunnel.accepted || 0;
-  const declined = safeFunnel.declined || 0;
-  const pending = safeFunnel.pending || 0;
-  const counts = [sent, viewed, accepted, declined, pending];
-  const maxCount = Math.max(...counts, 1);
-  // Short periods (e.g. Today) can include carry-over views/acceptances/declines
-  // from earlier sends even when acceptances stay below sends (e.g. 10 sent
-  // today, 3 older quotes accepted, 0 of today's cohort accepted). Compare
-  // stage counts against returned cohort counts when available, else fall back
-  // to maxCount > sent.
-  const cohortMismatch = Boolean(cohort) && (
-    viewed !== (cohort.viewed || 0)
-    || accepted !== (cohort.accepted || 0)
-    || declined !== (cohort.declined || 0)
-  );
-  const hasCarryOver = maxCount > sent || cohortMismatch;
-  const pctOfSent = (val) => (sent > 0 && val != null && val <= 100 ? val : null);
-  return {
-    hasActivity: counts.some((n) => n > 0),
-    hasCarryOver,
-    maxCount,
-    stages: [
-      { label: 'Sent',     count: sent,     pct: pctOfSent(100) },
-      { label: 'Viewed',   count: viewed,   pct: pctOfSent(safeRates.view_rate ?? 0) },
-      { label: 'Accepted', count: accepted, pct: pctOfSent(safeRates.close_rate ?? 0) },
-      { label: 'Declined', count: declined, pct: pctOfSent(safeRates.decline_rate ?? 0), dim: true },
-      // Neither won nor lost yet — these are the follow-up work, so they earn a
-      // visible row instead of hiding in the sent-minus-decided arithmetic.
-      { label: 'Pending',  count: pending,  pct: pctOfSent(Math.round((pending / (sent || 1)) * 100)), dim: true },
-    ],
+// `funnel` { sent, viewed, accepted, declined, pending } counts what happened in
+// the period; `cohort` counts only the quotes SENT in it. Every row shows the
+// sent quotes' own count with its own share, and quotes sent before the period
+// but viewed or decided in it follow as "+N older", so a count and its percent
+// always describe the same quotes.
+function buildEstimateFunnelStages(funnel, cohort) {
+  const all = funnel || {};
+  // `pending` already counts only the sent quotes, so the cohort does not carry it.
+  const own = cohort ? { ...cohort, pending: all.pending } : all;
+  const sent = all.sent || 0;
+  const stage = (label, key, dim) => {
+    const count = own[key] || 0;
+    return {
+      label,
+      count,
+      older: Math.max(0, (all[key] || 0) - count),
+      pct: sent > 0 && count <= sent ? Math.round((count / sent) * 100) : null,
+      dim,
+    };
   };
+  return [
+    stage('Sent', 'sent'),
+    stage('Viewed', 'viewed'),
+    stage('Accepted', 'accepted'),
+    stage('Declined', 'declined', true),
+    // Neither won nor lost yet — these are the follow-up work, so they earn a
+    // visible row instead of hiding in the sent-minus-decided arithmetic.
+    stage('Pending', 'pending', true),
+  ];
 }
 
-export function EstimateFunnel({ funnel = {}, rates = {}, cohort = null, totalAcceptedValue, byService }) {
+export function EstimateFunnel({ funnel = {}, cohort = null, byService }) {
   // A short window like Today can have accepted/declined activity from quotes
   // sent on an earlier day even when sent === 0; only show empty when every
   // stage is zero.
-  const { hasActivity, hasCarryOver, maxCount, stages } = buildEstimateFunnelStages(funnel, rates, cohort);
-  if (!hasActivity) return <EmptyState>No estimates sent this period</EmptyState>;
+  const stages = buildEstimateFunnelStages(funnel, cohort);
+  if (!stages.some((s) => s.count + s.older > 0)) return <EmptyState>No estimates sent this period</EmptyState>;
   return (
     <div className="space-y-3">
-      {stages.map((s) => {
-        const widthPct = !hasCarryOver && s.pct != null
-          ? Math.min(100, s.pct)
-          : Math.round((s.count / maxCount) * 100);
-        return (
-          <div key={s.label}>
-            <div className="mb-1 flex items-baseline justify-between text-ui-caption">
-              <span className={cn('font-medium', s.dim ? 'text-ink-tertiary' : 'text-ink-secondary')}>{s.label}</span>
-              <span className="u-nums">
-                <span className={cn('font-medium', s.dim ? 'text-ink-tertiary' : 'text-zinc-900')}>{s.count}</span>
-                {s.pct != null && <span className="text-ink-tertiary ml-2">{s.pct}%</span>}
-              </span>
-            </div>
-            <div className="h-2 bg-surface-sunken rounded-sm overflow-hidden">
-              <div
-                className="h-full"
-                style={{
-                  width: `${widthPct}%`,
-                  background: s.dim ? CHART_PRIOR : CHART_PRIMARY,
-                }}
-              />
-            </div>
+      {stages.map((s) => (
+        <div key={s.label}>
+          <div className="mb-1 flex items-baseline justify-between text-ui-caption">
+            <span className={cn('font-medium', s.dim ? 'text-ink-tertiary' : 'text-ink-secondary')}>{s.label}</span>
+            <span className="u-nums">
+              <span className={cn('font-medium', s.dim ? 'text-ink-tertiary' : 'text-zinc-900')}>{s.count}</span>
+              {s.pct != null && <span className="text-ink-tertiary ml-2">{s.pct}%</span>}
+              {s.older > 0 && <span className="text-ink-tertiary ml-2">+{s.older} older</span>}
+            </span>
           </div>
-        );
-      })}
-      {hasCarryOver && (
-        <div className="text-ui-caption text-ink-tertiary">
-          Counts include earlier quotes decided this period; percentages reflect this period&apos;s sent cohort.
+          <div className="h-2 bg-surface-sunken rounded-sm overflow-hidden">
+            <div
+              className="h-full"
+              style={{ width: `${s.pct ?? 0}%`, background: s.dim ? CHART_PRIOR : CHART_PRIMARY }}
+            />
+          </div>
         </div>
-      )}
-      {totalAcceptedValue != null && (
-        <div className="pt-3 mt-3 flex items-baseline justify-between">
-          <span className="ui-label text-ink-secondary">Accepted value</span>
-          <span className="u-nums text-18 font-medium">{fmtMoney(totalAcceptedValue)}</span>
-        </div>
-      )}
+      ))}
 
       {/* What leads asked for — the sent cohort grouped by requested service,
           with each row's current outcome. Won/lost colors reuse the documented
@@ -551,7 +524,7 @@ export function RevenueByCity({ cities = [], total = 0 }) {
 
 // ─── Today's completion gauge (radial) ────────────────────────────
 
-export function CompletionGauge({ completed = 0, total = 0, remaining = 0, cancelled = 0, noShow = 0 }) {
+export function CompletionGauge({ completed = 0, total = 0, remaining = 0, cancelled = 0, noShow = 0, skipped = 0 }) {
   const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
   const data = [{ name: 'Completed', value: pct, fill: CHART_SUCCESS }];
   return (
@@ -591,15 +564,14 @@ export function CompletionGauge({ completed = 0, total = 0, remaining = 0, cance
       <ul className="space-y-2 text-ui-caption">
         <Row label="Completed" value={completed} fill={CHART_SUCCESS} />
         <Row label="Remaining" value={remaining} fill={CHART_PRIMARY} />
-        <Row label="Cancelled" value={cancelled} fill={CHART_PRIOR} dim />
-        {/* No-show only renders when present — excluded from Remaining
-            server-side, so without this row the buckets wouldn't sum to
-            Scheduled today on a day with a missed visit. */}
+        {skipped > 0 ? <Row label="Skipped" value={skipped} fill={CHART_PRIOR} dim /> : null}
         {noShow > 0 ? <Row label="No-show" value={noShow} fill={CHART_PRIOR} dim /> : null}
+        {/* The rows above add up to this one. Cancelled visits are off the day, so they sit below it. */}
         <li className="pt-2 mt-2 flex items-baseline justify-between">
           <span className="ui-label text-ink-secondary">Scheduled today</span>
           <span className="u-nums font-medium">{total}</span>
         </li>
+        {cancelled > 0 ? <Row label="Cancelled" value={cancelled} fill={CHART_PRIOR} dim /> : null}
       </ul>
     </div>
   );

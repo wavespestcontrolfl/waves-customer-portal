@@ -88,6 +88,22 @@ describe('Dialog keyboard accessibility', () => {
     expect(document.body).not.toHaveStyle({ overflow: 'hidden' });
   });
 
+  it('lets the page scroll again when a popup and the question on top of it close together', () => {
+    const popups = (asking) => (
+      <Dialog open onClose={() => {}} aria-label="Edit view">
+        <Dialog open={asking} onClose={() => {}} aria-label="Delete this view?">
+          <p>Are you sure?</p>
+        </Dialog>
+      </Dialog>
+    );
+    const { rerender, unmount } = render(popups(false));
+    rerender(popups(true)); // the question opens after the popup did
+    expect(document.body).toHaveStyle({ overflow: 'hidden' });
+    unmount();
+    expect(document.body.style.overflow).toBe('');
+    expect(document.body.style.position).toBe('');
+  });
+
   it('honors an explicit aria-label for titleless dialogs', () => {
     render(
       <Dialog open onClose={() => {}} aria-label="Confirmation">

@@ -15,7 +15,6 @@ import {
   ClipboardList,
   FileText,
   Package,
-  Percent,
   ShoppingCart,
   ShieldCheck,
   Store,
@@ -27,12 +26,16 @@ import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import "./inventoryCompact.css";
 import {
   ConfirmDeleteDialog,
+  CountTab,
   InventorySectionHeader,
-  InventoryStatsBar,
+  LoadRetry,
   ProductsSearchToolbar,
   ProductNameButton,
   ProductStock,
+  adminFetch,
+  unitText,
 } from "./inventoryCompactHelpers";
+import ProductStockPanel from "./ProductStockPanel";
 import {
   ActionFeedback,
   Badge,
@@ -42,6 +45,7 @@ import {
   Input,
   Select,
   Table,
+  TablePagination,
   TBody,
   TD,
   TH,
@@ -52,32 +56,6 @@ import {
   Field,
   cn,
 } from "../../components/ui";
-const API_BASE = import.meta.env.VITE_API_URL || "/api";
-function adminFetch(path, options = {}) {
-  return fetch(`${API_BASE}${path}`, {
-    headers: {
-      Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-      "Content-Type": "application/json",
-    },
-    ...options,
-  }).then((r) => {
-    if (!r.ok) {
-      // A refusal (4xx) carries the server's own reason; a server fault says only its
-      // status. Callers branch on status, code and details, never on the message.
-      return r.json().catch(() => null).then((body) => {
-        const reason = r.status < 500 && typeof body?.error === "string" ? body.error : "";
-        throw Object.assign(new Error(reason || `HTTP ${r.status}`), { status: r.status, code: body?.code, details: body });
-      });
-    }
-    return r.json();
-  });
-}
-// One key per Manual Adjustment draft: the server applies a draft once, so a
-// repeat send (a double tap, a retry after a lost reply) never adds stock twice.
-function newAdjustmentKey() {
-  return globalThis.crypto?.randomUUID?.()
-    ?? `adj-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-}
 function safeExternalHref(value) {
   try {
     const url = new URL(String(value || ""));
@@ -85,18 +63,6 @@ function safeExternalHref(value) {
   } catch {
     return null;
   }
-}
-// A tab whose read failed: the error and Retry, never "Loading..." forever.
-// Each caller's Retry clears its error and sets loading before reloading.
-function LoadRetry({ what, error, onRetry }) {
-  return (
-    <ActionFeedback error>
-      Failed to load {what}: {error}{" "}
-      <Button type="button" onClick={onRetry} variant="primary" className="ml-[8px]">
-        Retry
-      </Button>
-    </ActionFeedback>
-  );
 }
 function formatMoney(value, decimals = 2) {
   const numeric = Number(value);
@@ -165,7 +131,7 @@ const TAB_GROUPS = [
     key: "protocols",
     label: "Product usage",
     Icon: FileText,
-    tabs: ["protocols", "margins"],
+    tabs: ["protocols"],
   },
 ];
 const LEAF_META = {
@@ -227,13 +193,10 @@ const LEAF_META = {
     label: "Product usage",
     Icon: FileText,
   },
-  margins: {
-    label: "Margins",
-    heading: "Service Margins",
-    Icon: Percent,
-  },
 };
 const ALL_LEAF_TABS = TAB_GROUPS.flatMap((g) => g.tabs);
+// A retired tab: a saved link opens the tab that holds the same facts.
+const RETIRED_TABS = { margins: "protocols" };
 
 // Vendor credentials, pricing sync/approvals, scrape health, and service
 // margins are owner-only (2026-08-25 role lockdown) — techs keep products,
@@ -243,7 +206,6 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
   "approvals",
   "vendors",
   "scrape",
-  "margins",
   // Content authoring (product registry copy, lawn facts/content modules)
   // is owner-only too — its PATCH/PUT surface 403s the technician role.
   "registry",
@@ -262,7 +224,6 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
 // ?tab= links still render the exact editor/panel unchanged.
 const HIDDEN_INVENTORY_TABS = new Set([
   "limits",
-  "margins",
   "lawnFacts",
   "lawnContent",
   "scrape",
@@ -293,8 +254,12 @@ const PLAIN_TABS = {
   approvals: ApprovalsTab,
   limits: ReorderLimitsTab,
   "unit-review": UnitReviewTab,
-  margins: MarginsTab,
   scrape: ScrapeTab,
+};
+// The tab this role may open; anything else opens Products.
+const allowedTab = (requested, isAdminRole) => {
+  const tab = RETIRED_TABS[requested] || requested;
+  return ALL_LEAF_TABS.includes(tab) && (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(tab)) ? tab : "products";
 };
 export default function InventoryPage() {
   const { lastMutation } = useIntelligenceBarActions();
@@ -313,20 +278,11 @@ export default function InventoryPage() {
       (t) => !HIDDEN_INVENTORY_TABS.has(t) && (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(t)),
     ),
   })).filter((g) => g.tabs.length > 0);
-  const requestedTab = searchParams.get("tab");
-  const tab =
-    ALL_LEAF_TABS.includes(requestedTab) &&
-    (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(requestedTab))
-      ? requestedTab
-      : "products";
+  const tab = allowedTab(searchParams.get("tab"), isAdminRole);
 
   const setTab = useCallback(
     (nextTab) => {
-      const normalizedTab =
-        ALL_LEAF_TABS.includes(nextTab) &&
-        (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(nextTab))
-          ? nextTab
-          : "products";
+      const normalizedTab = allowedTab(nextTab, isAdminRole);
       if (normalizedTab === tab) return;
       const next = new URLSearchParams(searchParams);
       next.set("tab", normalizedTab);
@@ -404,8 +360,9 @@ export default function InventoryPage() {
           <LoadRetry what="inventory stats" error={statsError} onRetry={() => { setStatsError(null); loadStats(); }} />
         </div>
       )}
-      {tab === "products" ? (
+      {tab === "products" && (
         <ProductsTab
+          key={`${searchParams.get("search")}|${searchParams.get("productId")}`}
           refreshId={inventoryRefresh}
           onUpdate={loadStats}
           initialSearch={searchParams.get("search") || ""}
@@ -418,17 +375,6 @@ export default function InventoryPage() {
           setShowAddForm={setShowAddForm}
           stats={stats}
           canAuthor={isAdminRole}
-        />
-      ) : (
-        <InventoryStatsBar
-          stats={stats}
-          tab={tab}
-          isAdminRole={isAdminRole}
-          onSelectProductFilter={(nextFilter) => {
-            setTab("products");
-            setProductFilter(nextFilter);
-          }}
-          onSelectTab={setTab}
         />
       )}
       {PlainTab && <PlainTab showToast={showToast} onUpdate={loadStats} />}
@@ -475,16 +421,18 @@ function LawnFactsTab({ showToast }) {
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
   const [statusFilter, setStatusFilter] = useState("all");
+  const [loadError, setLoadError] = useState(null);
   const load = useCallback(() => {
     setLoading(true);
     adminFetch("/admin/inventory/lawn-outline-facts")
       .then((data) => {
         setFacts(data.facts || []);
         setSummary(data.summary || null);
+        setLoadError(null);
       })
-      .catch((err) => showToast(`Load failed: ${err.message}`))
+      .catch((err) => setLoadError(err.message))
       .finally(() => setLoading(false));
-  }, [showToast]);
+  }, []);
   useEffect(() => {
     load();
   }, [load]);
@@ -570,6 +518,7 @@ function LawnFactsTab({ showToast }) {
   };
   if (loading)
     return <ActionFeedback>Loading lawn product facts...</ActionFeedback>;
+  if (loadError) return <LoadRetry what="lawn product facts" error={loadError} onRetry={load} />;
   const visibleFacts =
     statusFilter === "all"
       ? facts
@@ -581,14 +530,14 @@ function LawnFactsTab({ showToast }) {
     <div>
       <Card className="p-5 mb-3 grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-[12px]">
         {[
-          ["Protocol Products", summary?.total || 0],
-          ["Approved", summary?.approved || 0],
-          ["Ready", summary?.ready_to_approve || 0],
-          ["Needs Facts", summary?.needs_facts || 0],
-          ["Missing", summary?.missing_product || 0],
-        ].map(([label, value]) => (
+          ["Protocol Products", "total"],
+          ["Approved", "approved"],
+          ["Ready", "ready_to_approve"],
+          ["Needs Facts", "needs_facts"],
+          ["Missing", "missing_product"],
+        ].map(([label, key]) => (
           <div key={label}>
-            <div className="text-22 font-medium text-zinc-900 u-nums">{value}</div>
+            <div className="text-22 font-medium text-zinc-900 u-nums">{summary?.[key] || 0}</div>
             <div className="text-ui-body text-ink-secondary">{label}</div>
           </div>
         ))}
@@ -596,14 +545,10 @@ function LawnFactsTab({ showToast }) {
 
       {missingFieldEntries.length > 0 && (
         <Card className="p-5 mb-3">
-          <div className="text-ui-body font-medium text-zinc-900 mb-[10px]">
-            Most Common Readiness Gaps
-          </div>
+          <div className="text-ui-body font-medium text-zinc-900 mb-[10px]">Most Common Readiness Gaps</div>
           <div className="flex gap-[8px] flex-wrap">
             {missingFieldEntries.map(([field, count]) => (
-              <Badge key={field} tone="warn">
-                {field} · {count}
-              </Badge>
+              <Badge key={field} tone="warn">{field} · {count}</Badge>
             ))}
           </div>
         </Card>
@@ -833,13 +778,17 @@ function LawnContentModulesTab({ showToast }) {
   const [selectedKey, setSelectedKey] = useState("all");
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
+  const [loadError, setLoadError] = useState(null);
   const load = useCallback(() => {
     setLoading(true);
     adminFetch("/admin/service-outlines/content-modules")
-      .then((data) => setModules(data.modules || []))
-      .catch((err) => showToast(`Load failed: ${err.message}`))
+      .then((data) => {
+        setModules(data.modules || []);
+        setLoadError(null);
+      })
+      .catch((err) => setLoadError(err.message))
       .finally(() => setLoading(false));
-  }, [showToast]);
+  }, []);
   useEffect(() => {
     load();
   }, [load]);
@@ -885,19 +834,12 @@ function LawnContentModulesTab({ showToast }) {
   };
   if (loading)
     return <ActionFeedback>Loading lawn content modules...</ActionFeedback>;
+  if (loadError) return <LoadRetry what="lawn content" error={loadError} onRetry={load} />;
   return (
     <div>
       <Card className="p-5 mb-3">
         <div className="flex justify-between gap-[12px] flex-wrap items-center">
-          <div>
-            <div className="text-18 font-medium text-zinc-900">
-              Lawn Outline Content Library
-            </div>
-            <div className="text-ui-body text-ink-secondary mt-[4px]">
-              These approved modules power the public page, estimate packet, and
-              service-report language.
-            </div>
-          </div>
+          <div className="text-18 font-medium text-zinc-900">Lawn Outline Content Library</div>
           <Select
             value={selectedKey}
             onChange={(e) => setSelectedKey(e.target.value)}
@@ -1685,19 +1627,24 @@ function WaveGuardForecastTab({
   const [loading, setLoading] = useState(true);
   const loadSequence = useRef(0);
   const [creatingId, setCreatingId] = useState("");
+  const [loadError, setLoadError] = useState(null);
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
     setLoading(true);
     try {
       const data = await adminFetch(`/admin/inventory/waveguard-forecast?days=${encodeURIComponent(days)}`);
-      if (sequence === loadSequence.current) setForecast(data.forecast || null);
+      if (sequence !== loadSequence.current) return;
+      setForecast(data.forecast || null);
+      setLoadError(null);
     } catch (err) {
-      if (sequence === loadSequence.current)
-        showToast(`Forecast failed: ${err.message}`);
+      if (sequence !== loadSequence.current) return;
+      // The old window's counts must not stand as the new window's.
+      setForecast(null);
+      setLoadError(err.message);
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [days, showToast]);
+  }, [days]);
   useEffect(() => {
     void load();
     return () => {
@@ -1775,31 +1722,13 @@ function WaveGuardForecastTab({
       {forecast && (
         <div className="flex gap-[10px] flex-wrap mb-[14px]">
           {[
-            {
-              label: "Appointments",
-              value: forecast.serviceCount || 0,
-            },
-            {
-              label: "Products",
-              value: forecast.productCount || 0,
-            },
-            {
-              label: "Short",
-              value: counts.short || 0,
-              // Main: red when short, green (no kit equivalent) otherwise.
-              tone: counts.short > 0 ? "alert" : "neutral",
-            },
-            {
-              label: "Warnings",
-              value: counts.warning || 0,
-              tone: counts.warning > 0 ? "warn" : "neutral",
-            },
-            {
-              label: "Unit Review",
-              value: counts.unit_mismatch || 0,
-              tone: counts.unit_mismatch > 0 ? "warn" : "neutral",
-            },
-          ].map((item) => (
+            { label: "Appointments", value: forecast.serviceCount },
+            { label: "Products", value: forecast.productCount },
+            // Main: red when short, green (no kit equivalent) otherwise.
+            { label: "Short", value: counts.short, alarm: "alert" },
+            { label: "Warnings", value: counts.warning, alarm: "warn" },
+            { label: "Unit Review", value: counts.unit_mismatch, alarm: "warn" },
+          ].map(({ label, value = 0, alarm }) => ({ label, value, tone: value > 0 ? alarm : undefined })).map((item) => (
             <Card
               key={item.label}
               className={cn(
@@ -1827,6 +1756,8 @@ function WaveGuardForecastTab({
 
       {loading ? (
         <ActionFeedback>Building forecast...</ActionFeedback>
+      ) : loadError ? (
+        <LoadRetry what="the forecast" error={loadError} onRetry={load} />
       ) : products.length === 0 ? (
         <div className="text-ink-secondary text-ui-body">
           No forecasted WaveGuard product demand in this window.
@@ -2199,17 +2130,19 @@ function UnitReviewTab({ showToast }) {
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState("");
   const [drafts, setDrafts] = useState({});
+  const [loadError, setLoadError] = useState(null);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const result = await adminFetch("/admin/inventory/unit-review?days=7");
       setData(result);
+      setLoadError(null);
     } catch (err) {
-      showToast(`Unit review failed: ${err.message}`);
+      setLoadError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, []);
   useEffect(() => {
     load();
   }, [load]);
@@ -2244,21 +2177,18 @@ function UnitReviewTab({ showToast }) {
   return (
     <Card className="p-5 mb-3">
       <div className="flex justify-between gap-[12px] flex-wrap mb-[14px]">
-        <div>
-          <h3 className="m-0 text-zinc-900">Inventory unit review</h3>
-          <p className="[margin:4px_0_0] text-ink-secondary text-ui-body">
-            Clean up unsupported, missing, and ambiguous inventory units before
-            they affect forecast or closeout math.
-          </p>
-        </div>
+        <h3 className="m-0 text-zinc-900">Inventory unit review</h3>
         <Button onClick={load} disabled={loading} variant="secondary">
           Refresh
         </Button>
       </div>
 
+      {data.forecastError && <p className="m-0 mb-[12px] text-warn-fg text-ui-body">Lawn schedule: {data.forecastError}</p>}
       {loading ? (
         <ActionFeedback>Loading unit review...</ActionFeedback>
-      ) : products.length === 0 && forecastRows.length === 0 ? (
+      ) : loadError ? (
+        <LoadRetry what="the unit review" error={loadError} onRetry={load} />
+      ) : products.length === 0 && forecastRows.length === 0 && !data.forecastError ? (
         <div className="text-zinc-900 text-ui-body">
           No inventory unit issues found.
         </div>
@@ -2398,6 +2328,7 @@ function UnitReviewTab({ showToast }) {
 // ══════════════════════════════════════════════════════════════
 // PRODUCTS TAB — with inline editing
 // ══════════════════════════════════════════════════════════════
+const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", low_stock: "&stock=low" };
 export function ProductsTab({
   refreshId,
   onUpdate,
@@ -2433,9 +2364,13 @@ export function ProductsTab({
     };
   }, [canAuthor]);
   const [products, setProducts] = useState([]);
-  const [categories, setCategories] = useState([]);
   const [search, setSearch] = useState(initialSearch);
-  const [catFilter, setCatFilter] = useState("");
+  // The list waits for a pause in typing: one request per search, not per letter.
+  const [query, setQuery] = useState(initialSearch);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(search), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [expanded, setExpanded] = useState(initialProductId);
@@ -2461,33 +2396,18 @@ export function ProductsTab({
   const PER_PAGE = 50;
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
-    const needsPricingParam =
-      filter === "needs_price"
-        ? "&needsPricing=true"
-        : filter === "priced"
-          ? "&needsPricing=false"
-          : "";
-    const stockParam = filter === "low_stock" ? "&stock=low" : "";
     try {
-      const [pData, vData] = await Promise.all([
-        adminFetch(
-          `/admin/inventory?search=${encodeURIComponent(search)}&category=${encodeURIComponent(catFilter)}&limit=${PER_PAGE}&page=${page}${needsPricingParam}${stockParam}`,
-        ),
-        // Vendors are owner-only (owner 2026-10-03, "narrow": vendor data is
-        // off a technician's list), so a technician never sends the request.
-        // The empty list just hides the per-vendor affordances they can't use.
-        canAuthor
-          ? adminFetch("/admin/inventory/vendors").catch(() => ({
-              vendors: [],
-            }))
-          : Promise.resolve({ vendors: [] }),
-      ]);
+      const linked = initialProductId && !query ? `&productId=${encodeURIComponent(initialProductId)}` : "";
+      const pData = await adminFetch(
+        `/admin/inventory?search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}${LIST_FILTERS[filter] || ""}${linked}`,
+      );
       if (sequence !== loadSequence.current) return;
-      setProducts(pData.products || []);
-      setCategories(pData.categories || []);
+      const rows = pData.products || [];
+      setProducts(rows);
       setTotalProducts(pData.total || 0);
-      setVendors(vData.vendors || []);
       setLoadError(null);
+      // The last row of the last page is gone: step back instead of showing an empty page.
+      if (!rows.length && page > 1) setPage(page - 1);
     } catch (e) {
       if (sequence !== loadSequence.current) return;
       // The products request had no catch, so a non-2xx left
@@ -2496,7 +2416,7 @@ export function ProductsTab({
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [search, catFilter, page, filter, canAuthor]);
+  }, [query, page, filter, initialProductId]);
   useEffect(() => {
     let current = true;
     void load().catch(() => {
@@ -2507,6 +2427,13 @@ export function ProductsTab({
       loadSequence.current += 1;
     };
   }, [load, refreshId]);
+  // Vendors are owner-only (owner 2026-10-03, "narrow": vendor data is off a
+  // technician's list), so a technician never sends the request. They do not
+  // change with the search, so one read per visit is enough.
+  useEffect(() => {
+    if (!canAuthor) return;
+    adminFetch("/admin/inventory/vendors").then((data) => setVendors(data.vendors || [])).catch(() => {});
+  }, [canAuthor, refreshId]);
   // After a write: the list, and the header counts it may have moved.
   const reload = () => {
     load();
@@ -2619,9 +2546,6 @@ export function ProductsTab({
         onSearchChange={changeCriteria(setSearch)}
         filter={filter}
         onFilterChange={changeCriteria(onFilterChange)}
-        catFilter={catFilter}
-        onCatFilterChange={changeCriteria(setCatFilter)}
-        categories={categories}
         stats={stats}
         canAuthor={canAuthor}
         onSelectTab={onSelectTab}
@@ -3057,6 +2981,7 @@ function RestockRequestsTab({
   // unpinned render. A saved request always includes its terminal state.
   const queueStatus = requestId ? "all" : status;
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const loadSequence = useRef(0);
   const [receivingId, setReceivingId] = useState("");
   const [receiveDrafts, setReceiveDrafts] = useState({});
@@ -3112,28 +3037,33 @@ function RestockRequestsTab({
     setLoading(true);
     try {
       const data = await adminFetch(`/admin/inventory/restock-requests?status=${encodeURIComponent(queueStatus)}${requestId ? `&requestId=${encodeURIComponent(requestId)}` : ""}`);
-      if (sequence === loadSequence.current) {
-        setRequests(data.requests || []);
-      }
+      if (sequence !== loadSequence.current) return;
+      setRequests(data.requests || []);
+      setLoadError(null);
     } catch (err) {
-      if (sequence === loadSequence.current)
-        showToast(`Failed to load restock requests: ${err.message}`);
+      if (sequence === loadSequence.current) setLoadError(err.message);
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [queueStatus, showToast, requestId]);
+  }, [queueStatus, requestId]);
 
   useEffect(() => {
     void load();
     return () => {
       loadSequence.current += 1;
     };
-  }, [load, refreshId]);
+  }, [load, refreshId, ordersRefreshId]);
 
   async function runAction(request, action, { confirm = false, fingerprint = null } = {}) {
+    const draft = receiveDrafts[request.id] || {};
+    // A box the admin cleared is not "the full order": the server fills in an amount only when none was typed.
+    if (action === "receive" && (draft.unit === "" || (draft.quantity !== undefined && !(Number(draft.quantity) > 0)))) {
+      showToast("Enter the amount and unit received");
+      return;
+    }
     setReceivingId(request.id);
+    setAlreadyCounted((open) => open && { ...open, error: null });
     try {
-      const draft = receiveDrafts[request.id] || {};
       await adminFetch(`/admin/inventory/restock-requests/${request.id}/action`, {
         method: "POST",
         body: JSON.stringify({
@@ -3141,9 +3071,7 @@ function RestockRequestsTab({
           // Only what the admin actually typed: with no draft the server's locked read picks the
           // figure the automatic order actually bought (packages round up), else the requested
           // amount — a row loaded before the order placed must not send a stale quantity.
-          quantity: draft.quantity || null,
-          unit: draft.unit || null,
-          note: draft.note || null,
+          ...draft,
           ...(confirm ? { confirm: true } : {}),
           ...(fingerprint ? { confirmFingerprint: fingerprint } : {}),
         }),
@@ -3154,20 +3082,23 @@ function RestockRequestsTab({
           receive: "Stock received.",
           mark_ordered: "Marked ordered",
           close_counted: "Closed. Stock was not changed.",
-        }[action] || "Request cancelled",
+          cancel: "Request cancelled",
+        }[action],
       );
-      await load();
+      setReceiveDrafts(({ [request.id]: _sent, ...others }) => others);
       setOrdersRefreshId((n) => n + 1);
-      onUpdate && onUpdate();
+      onUpdate?.();
     } catch (err) {
-      const said = err.details?.error || err.message;
       if (err.code === "already_counted_by_receipt") {
-        setAlreadyCounted({ request, message: said, fingerprint: err.details?.receiptFingerprint });
+        setAlreadyCounted({ request, message: err.message, fingerprint: err.details?.receiptFingerprint });
       } else if (err.code === "receipts_changed") {
         // Every listed receipt was undone while the dialog was open: nothing is counted any more.
         setAlreadyCounted(null);
-        showToast(said);
-        await load();
+        showToast(err.message);
+        setOrdersRefreshId((n) => n + 1);
+      } else if (alreadyCounted) {
+        // The page message would sit behind the open warning.
+        setAlreadyCounted({ ...alreadyCounted, error: err.message });
       } else {
         showToast(`Failed: ${err.message}`);
       }
@@ -3178,20 +3109,11 @@ function RestockRequestsTab({
   return (
     <>
       {canAuthor && (
-        <StickerMuleAutoOrderCard
-          showToast={showToast}
-          refreshId={refreshId}
-          ordersRefreshId={ordersRefreshId}
-        />
+        <StickerMuleAutoOrderCard showToast={showToast} refreshId={refreshId} ordersRefreshId={ordersRefreshId} />
       )}
       <Card className="p-5 mb-3">
         <div className="flex justify-between gap-[12px] flex-wrap mb-[14px]">
-          <div>
-            <h3 className="m-0 text-zinc-900">Restock requests</h3>
-          <p className="[margin:4px_0_0] text-ink-secondary text-ui-body">
-            Product requests for inventory needs.
-          </p>
-        </div>
+          <h3 className="m-0 text-zinc-900">Restock requests</h3>
         {requestId ? (
           <Button
             type="button"
@@ -3224,6 +3146,8 @@ function RestockRequestsTab({
       </div>
       {loading ? (
         <ActionFeedback>Loading restock requests...</ActionFeedback>
+      ) : loadError ? (
+        <LoadRetry what="restock requests" error={loadError} onRetry={load} />
       ) : requests.length === 0 ? (
         <div className="text-ink-secondary text-ui-body">
           No restock requests in this view.
@@ -3322,6 +3246,7 @@ function RestockRequestsTab({
         <AlreadyCountedDialog
           request={alreadyCounted.request}
           message={alreadyCounted.message}
+          error={alreadyCounted.error}
           busy={receivingId === alreadyCounted.request.id}
           onClose={() => setAlreadyCounted(null)}
           onCloseCounted={() => runAction(alreadyCounted.request, "close_counted", { fingerprint: alreadyCounted.fingerprint })}
@@ -3528,28 +3453,24 @@ function RestockActionCell({
       <div className="grid gap-[6px] min-w-[220px]">
         <div className="grid grid-cols-[1fr_80px] gap-[6px]">
           <Input
+            type="number" inputMode="decimal" min="0" step="any" aria-label="Amount received"
             value={
               draft.quantity ??
               request.order?.orderedQuantity ??
               request.requestedQuantity ??
               ""
             }
-            onChange={(e) =>
-              setDraft({
-                quantity: e.target.value,
-              })
-            }
-            placeholder="Qty"
+            onChange={(e) => setDraft({ quantity: e.target.value })}
           />
 
           <Input
+            aria-label="Unit received"
             value={draft.unit ?? request.unit ?? request.inventoryUnit ?? ""}
             onChange={(e) =>
               setDraft({
                 unit: e.target.value,
               })
             }
-            placeholder="Unit"
           />
         </div>
         <div className="flex flex-wrap gap-[6px]">
@@ -3934,112 +3855,19 @@ function BidListEditor({ product, showToast, onInventoryChanged }) {
   );
 }
 function ExpandedProduct({
-  labelPipelineEnabled = false,
-  labelRatesEnabled = false,
+  labelPipelineEnabled,
+  labelRatesEnabled,
   product,
   vendors,
-  canAuthor = false,
+  canAuthor,
   onSave,
   onInventoryChanged,
   showToast,
 }) {
   usePublishIntelligenceBarPageData({ product_id: product.id });
-  const { lastMutation } = useIntelligenceBarActions();
-  const inventoryRefresh =
-    lastMutation?.product_id === product.id ? lastMutation.id : null;
   const [vendorId, setVendorId] = useState(vendors[0]?.id || "");
   const [price, setPrice] = useState("");
   const [qty, setQty] = useState("");
-  const [movements, setMovements] = useState([]);
-  const [movementLoading, setMovementLoading] = useState(true);
-  const movementSequence = useRef(0);
-  const [adjustForm, setAdjustForm] = useState(() => ({
-    movementType: "restock",
-    quantity: "",
-    unit: product.inventoryUnit || "oz",
-    lotNumber: "",
-    reason: "",
-    note: "",
-    idempotencyKey: newAdjustmentKey(),
-  }));
-  const [adjusting, setAdjusting] = useState(false);
-  const adjustingRef = useRef(false);
-  const loadMovements = useCallback(async () => {
-    const sequence = ++movementSequence.current;
-    // Movements are owner-only (rows carry costUsed; owner 2026-10-03,
-    // "narrow"): a technician's expanded product never asks for them.
-    if (!canAuthor) {
-      setMovements([]);
-      setMovementLoading(false);
-      return;
-    }
-    setMovementLoading(true);
-    try {
-      const data = await adminFetch(`/admin/inventory/${product.id}/movements`);
-      if (sequence === movementSequence.current)
-        setMovements(data.movements || []);
-    } catch {
-      if (sequence === movementSequence.current) setMovements([]);
-    } finally {
-      if (sequence === movementSequence.current) setMovementLoading(false);
-    }
-  }, [product.id, canAuthor]);
-  useEffect(() => {
-    void loadMovements();
-    setAdjustForm((f) => ({
-      ...f,
-      unit: product.inventoryUnit || f.unit || "oz",
-    }));
-    return () => {
-      movementSequence.current += 1;
-    };
-  }, [loadMovements, product.inventoryUnit, inventoryRefresh]);
-
-  const submitAdjustment = async () => {
-    // One send at a time: a second tap while the first is saving does nothing.
-    if (adjustingRef.current) return;
-    if (!adjustForm.quantity || !adjustForm.unit) {
-      showToast?.("Amount and unit required");
-      return;
-    }
-    adjustingRef.current = true;
-    setAdjusting(true);
-    try {
-      await adminFetch(`/admin/inventory/${product.id}/adjust`, {
-        method: "POST",
-        body: JSON.stringify({
-          ...adjustForm,
-          quantity: Number(adjustForm.quantity),
-        }),
-      });
-      showToast?.("Inventory adjusted");
-      setAdjustForm((f) => ({
-        ...f,
-        quantity: "",
-        lotNumber: "",
-        reason: "",
-        note: "",
-        idempotencyKey: newAdjustmentKey(),
-      }));
-      await loadMovements();
-      onInventoryChanged?.();
-    } catch (e) {
-      // A failure keeps the draft's key, so sending it again cannot apply it
-      // twice. A 409 ends the draft (its key was already saved with other
-      // values, or the save did not verify): start a new one, show the history.
-      if (e.status === 409) {
-        showToast?.("Not applied. Check Movement History: an earlier send of this adjustment may already be saved.");
-        setAdjustForm((f) => ({ ...f, quantity: "", idempotencyKey: newAdjustmentKey() }));
-        await loadMovements();
-        onInventoryChanged?.();
-      } else {
-        showToast?.(`Failed: ${e.message}`);
-      }
-    } finally {
-      adjustingRef.current = false;
-      setAdjusting(false);
-    }
-  };
   const queueRefresh = async (vendorPricing) => {
     try {
       const data = await adminFetch(
@@ -4079,7 +3907,7 @@ function ExpandedProduct({
           Stock:{" "}
           <span>
             {product.inventoryOnHand != null
-              ? `${product.inventoryOnHand} ${product.inventoryUnit || ""}`
+              ? <>{product.inventoryOnHand} {unitText(product.inventoryUnit)}</>
               : "not set"}
           </span>
         </span>
@@ -4087,7 +3915,7 @@ function ExpandedProduct({
           <span className="text-ink-secondary">
             Low at:{" "}
             <span className="text-zinc-900">
-              {product.lowStockThreshold} {product.inventoryUnit || ""}
+              {product.lowStockThreshold} {unitText(product.inventoryUnit)}
             </span>
           </span>
         )}
@@ -4262,172 +4090,13 @@ function ExpandedProduct({
           </Button>{" "}
         </div>
       )}{" "}
-      {/* Stock adjustment and movement history are owner-only: movement rows
-           carry costUsed (owner 2026-10-03, "narrow"). */}
       {canAuthor && (
-      <div className="grid grid-cols-1 md:grid-cols-[minmax(260px,380px)_minmax(0,1fr)] gap-[12px] mt-[14px]">
-        {" "}
-        {canAuthor && (
-          <Card className="p-3">
-            {" "}
-            <div className="text-ui-body text-ink-secondary mb-[8px]">
-              Manual Adjustment
-            </div>{" "}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-[8px]">
-              {" "}
-              <Select
-                value={adjustForm.movementType}
-                onChange={(e) =>
-                  setAdjustForm((f) => ({
-                    ...f,
-                    movementType: e.target.value,
-                  }))
-                }
-              >
-                {" "}
-                <option value="restock">Restock</option>{" "}
-                <option value="correction">Correction</option>{" "}
-                <option value="damaged_lost">Damaged/Lost</option>{" "}
-              </Select>{" "}
-              <div className="flex gap-[6px]">
-                {" "}
-                <Input
-                  value={adjustForm.quantity}
-                  onChange={(e) =>
-                    setAdjustForm((f) => ({
-                      ...f,
-                      quantity: e.target.value,
-                    }))
-                  }
-                  type="number"
-                  step="0.0001"
-                  placeholder="Amount"
-                  className="w-full"
-                />{" "}
-                <Input
-                  value={adjustForm.unit}
-                  onChange={(e) =>
-                    setAdjustForm((f) => ({
-                      ...f,
-                      unit: e.target.value,
-                    }))
-                  }
-                  placeholder="unit"
-                  className="w-[70px]"
-                />{" "}
-              </div>{" "}
-              <Input
-                value={adjustForm.lotNumber}
-                onChange={(e) =>
-                  setAdjustForm((f) => ({
-                    ...f,
-                    lotNumber: e.target.value,
-                  }))
-                }
-                placeholder="Lot number"
-              />{" "}
-              <Input
-                value={adjustForm.reason}
-                onChange={(e) =>
-                  setAdjustForm((f) => ({
-                    ...f,
-                    reason: e.target.value,
-                  }))
-                }
-                placeholder="Reason"
-              />{" "}
-              <Input
-                value={adjustForm.note}
-                onChange={(e) =>
-                  setAdjustForm((f) => ({
-                    ...f,
-                    note: e.target.value,
-                  }))
-                }
-                placeholder="Note"
-                className="col-span-full"
-              />{" "}
-            </div>{" "}
-            <Button
-              onClick={submitAdjustment}
-              variant="primary"
-              className="mt-[8px] w-full"
-              disabled={adjusting}
-            >
-              {adjusting ? "Applying…" : "Apply Adjustment"}
-            </Button>{" "}
-          </Card>
-        )}{" "}
-        <Card className="p-3 min-w-[0px]">
-          {" "}
-          <div className="text-ui-body text-ink-secondary mb-[8px]">
-            Movement History
-          </div>
-          {movementLoading ? (
-            <div className="text-ink-secondary text-ui-body">
-              Loading movements...
-            </div>
-          ) : movements.length === 0 ? (
-            <div className="text-ink-secondary text-ui-body">
-              No inventory movements yet.
-            </div>
-          ) : (
-            // overflowX spelled explicitly (not the `overflow` shorthand) so
-            // the serialized style attribute contains "overflow-x: auto" and
-            // the index.css scroll-shadow affordance selector matches.
-            <div className="max-h-[220px] overflow-y-auto overflow-x-auto">
-              {" "}
-              <Table className="w-full">
-                <THead>
-                  <TR>
-                    {["Date", "Type", "Amount", "Stock", "Job/Reason"].map(
-                      (h) => (
-                        <TH key={h}>{h}</TH>
-                      ),
-                    )}
-                  </TR>
-                </THead>
-                <TBody>
-                  {movements.map((m) => (
-                    <TR key={m.id}>
-                      <TD nums className="text-ink-secondary">
-                        {m.createdAt
-                          ? new Date(m.createdAt).toLocaleDateString()
-                          : "—"}
-                      </TD>
-                      <TD>
-                        <Badge
-                          tone={
-                            m.movementType === "damaged_lost"
-                              ? "alert"
-                              : "neutral"
-                          }
-                        >
-                          {m.movementType}
-                        </Badge>
-                      </TD>
-                      <TD nums>
-                        {m.quantity ?? "—"} {m.unit || ""}
-                      </TD>
-                      <TD nums>
-                        {m.stockBefore ?? "—"} → {m.stockAfter ?? "—"}
-                      </TD>
-                      <TD className="text-ink-secondary">
-                        {m.customerName ||
-                          m.metadata?.reason ||
-                          m.metadata?.note ||
-                          "—"}
-                      </TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>{" "}
-            </div>
-          )}
-        </Card>{" "}
-      </div>
-      )}{" "}
+        <ProductStockPanel
+          product={product}
+          showToast={showToast}
+          onInventoryChanged={onInventoryChanged}
+        />
+      )}
     </div>
   );
 }
@@ -4467,6 +4136,14 @@ const STATUS_OPTIONS = [
     label: "Retired",
   },
 ];
+const REGISTRY_VIEWS = [
+  ["all", "All", () => true],
+  ["public", "Public", (p) => p.customerVisibility === "public"],
+  ["portal", "Portal", (p) => p.customerVisibility === "portal_only"],
+  ["draft", "Drafts", (p) => p.contentStatus === "draft"],
+  ["needs_content", "Needs content", (p) => p.customerVisibility !== "internal_only" && !p.publicSummary],
+];
+
 function RegistryTab({ showToast }) {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -4532,55 +4209,16 @@ function RegistryTab({ showToast }) {
       showToast(`Failed: ${e.message}`);
     }
   };
-  const filtered = products.filter((p) => {
-    if (filter === "all") return true;
-    if (filter === "public") return p.customerVisibility === "public";
-    if (filter === "portal") return p.customerVisibility === "portal_only";
-    if (filter === "draft") return p.contentStatus === "draft";
-    if (filter === "needs_content")
-      return p.customerVisibility !== "internal_only" && !p.publicSummary;
-    return true;
-  });
+  const filtered = products.filter(REGISTRY_VIEWS.find(([key]) => key === filter)[2]);
   if (loadError) return <LoadRetry what="the registry" error={loadError} onRetry={() => { setLoadError(null); load(); }} />;
   if (loading)
     return <ActionFeedback>Loading...</ActionFeedback>;
   return (
     <div>
-      <div className="flex gap-[6px] mb-[12px] md:flex-wrap u-mobile-slider">
-        {[
-          {
-            key: "all",
-            label: "All Products",
-          },
-          {
-            key: "public",
-            label: "Public",
-          },
-          {
-            key: "portal",
-            label: "Portal",
-          },
-          {
-            key: "draft",
-            label: "Drafts",
-          },
-          {
-            key: "needs_content",
-            label: "Needs Content",
-          },
-        ].map((f) => (
-          <Button
-            key={f.key}
-            onClick={() => setFilter(f.key)}
-            variant={filter === f.key ? "primary" : "secondary"}
-            aria-pressed={filter === f.key}
-          >
-            {f.label}
-          </Button>
+      <div role="group" aria-label="Registry view" className="inv-tabs-row u-scroll-strip mb-3">
+        {REGISTRY_VIEWS.map(([key, label, matches]) => (
+          <CountTab key={key} label={label} showCount value={products.filter(matches).length} active={filter === key} onClick={() => setFilter(key)} />
         ))}
-        <span className="text-ink-secondary text-ui-body self-center ml-[8px]">
-          {filtered.length} product{filtered.length !== 1 ? "s" : ""}
-        </span>
       </div>
 
       <div className="grid gap-[8px]">
@@ -4593,9 +4231,9 @@ function RegistryTab({ showToast }) {
             (s) => s.value === (p.contentStatus || "draft"),
           );
           return (
-            <Card key={p.id} className="p-5 mb-3 p-[12px]">
-              <div className="flex items-center gap-[10px]">
-                <span className="text-zinc-900 font-medium flex-[1]">
+            <Card key={p.id} className="p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-ui-body text-zinc-900 font-medium basis-full md:basis-0 md:flex-1">
                   {p.name}
                 </span>
                 <span className="text-ui-body text-ink-secondary">
@@ -4608,15 +4246,16 @@ function RegistryTab({ showToast }) {
                   {stat.label}
                 </Badge>
                 {!isEditing && (
-                  <Button onClick={() => startEdit(p)} variant="secondary">
-                    Edit
-                  </Button>
+                  <>
+                    {p.publicSummary && <div className="basis-full text-ui-body text-ink-secondary md:order-1">{p.publicSummary}</div>}
+                    <Button onClick={() => startEdit(p)} variant="primary" className="w-full md:w-auto">Edit</Button>
+                  </>
                 )}
               </div>
 
               {isEditing && (
-                <div className="grid gap-[10px]">
-                  <div className="grid grid-cols-3 gap-[8px]">
+                <div className="mt-3 grid gap-3">
+                  <div className="grid gap-3 md:grid-cols-3">
                     <Field label="Visibility">
                       <Select
                         value={form.customerVisibility}
@@ -4665,7 +4304,7 @@ function RegistryTab({ showToast }) {
                     </Field>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-[8px]">
+                  <div className="grid gap-3 md:grid-cols-2">
                     <Field label="Target Pests (comma-separated)">
                       <Input
                         value={form.targetPests}
@@ -4722,7 +4361,7 @@ function RegistryTab({ showToast }) {
                     />
                   </Field>
 
-                  <div className="grid grid-cols-2 gap-[8px]">
+                  <div className="grid gap-3 md:grid-cols-2">
                     <Field label="Customer Safety Summary">
                       <Textarea
                         value={form.customerSafetySummary}
@@ -4753,23 +4392,10 @@ function RegistryTab({ showToast }) {
                     </Field>
                   </div>
 
-                  <div className="flex gap-[8px] justify-end">
-                    <Button
-                      onClick={() => setEditing(null)}
-                      variant="secondary"
-                    >
-                      Cancel
-                    </Button>
-                    <Button onClick={() => save(p.id)} variant="primary">
-                      Save Registry
-                    </Button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button variant="ghost" className="w-full" onClick={() => setEditing(null)}>Cancel</Button>
+                    <Button variant="primary" className="w-full" onClick={() => save(p.id)}>Save registry</Button>
                   </div>
-                </div>
-              )}
-
-              {!isEditing && p.publicSummary && (
-                <div className="mt-[6px] text-ui-body text-ink-secondary">
-                  {p.publicSummary}
                 </div>
               )}
             </Card>
@@ -4820,115 +4446,64 @@ function VendorsTab({ showToast }) {
   if (loadError) return <LoadRetry what="vendors" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
   if (loading) return <ActionFeedback>Loading vendors...</ActionFeedback>;
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-[12px]">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] items-start gap-3">
       {vendors.map((v) => (
-        <Card key={v.id} className="p-5 mb-3 mb-[0px]">
-          {" "}
-          <div className="flex justify-between items-start mb-[8px]">
-            {" "}
+        <Card key={v.id} className="grid content-start gap-2 p-4 text-ui-body text-ink-secondary">
+          <div className="flex items-start justify-between gap-2">
             <div>
-              <div className="text-ui-body font-medium text-zinc-900">
-                {v.name}
-              </div>
-              <div className="text-ui-body text-ink-secondary">{v.type}</div>
-            </div>{" "}
-            <div className="flex gap-[4px]">
-              {v.scrapingEnabled && <Badge tone="neutral">Scrape</Badge>}
-              {v.hasCredentials && <Badge tone="neutral">Login</Badge>}
+              <div className="font-medium text-zinc-900">{v.name}</div>
+              <div>{v.type}</div>
+            </div>
+            <div className="flex gap-1">
+              {v.hasCredentials && <Badge tone="neutral">Login saved</Badge>}
               {!v.active && <Badge tone="alert">Inactive</Badge>}
-            </div>{" "}
-          </div>{" "}
-          <div className="flex gap-[12px] text-ui-body text-ink-secondary mb-[8px]">
-            <span>{v.productCount} products</span>
-            <span>{v.bestPriceCount} best prices</span>
+            </div>
           </div>
+          <div>{v.productCount} products · {v.bestPriceCount} best prices</div>
           {v.website && (
-            <a
-              href={v.website}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-ui-body text-zinc-900 underline underline-offset-2 block mt-[4px]"
-            >
+            <a href={v.website} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center break-all text-zinc-900 underline underline-offset-2">
               {v.website}
             </a>
           )}
           {editing === v.id ? (
-            <VendorEditForm
-              vendor={v}
-              onSave={save}
-              onCancel={() => setEditing(null)}
-            />
+            <VendorEditForm vendor={v} onSave={save} onCancel={() => setEditing(null)} />
           ) : (
-            <Button
-              onClick={() => setEditing(v.id)}
-              variant="secondary"
-              className="mt-[8px] w-full"
-            >
-              Edit Credentials
-            </Button>
+            <Button variant="primary" className="w-full" onClick={() => setEditing(v.id)}>Edit login</Button>
           )}
         </Card>
       ))}
     </div>
   );
 }
+// A blank password keeps the saved one, so its box asks for a new password.
+const VENDOR_LOGIN_FIELDS = [
+  ["loginUsername", "Username"], ["loginEmail", "Email", { inputMode: "email" }],
+  ["loginPassword", "New password", { type: "password", autoComplete: "new-password" }],
+  ["accountNumber", "Account number"], ["loginUrl", "Login page", { inputMode: "url" }],
+];
 function VendorEditForm({ vendor, onSave, onCancel }) {
-  const [form, setForm] = useState({
-    loginUsername: vendor.loginUsername || "",
-    loginEmail: vendor.loginEmail || "",
-    loginPassword: "",
-    accountNumber: vendor.accountNumber || "",
-    loginUrl: vendor.loginUrl || "",
-  });
+  const [form, setForm] = useState(() => Object.fromEntries(
+    VENDOR_LOGIN_FIELDS.map(([key]) => [key, key === "loginPassword" ? "" : vendor[key] || ""]),
+  ));
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    await onSave(vendor.id, form);
+    setSaving(false);
+  };
   return (
-    <Card className="mt-[8px] p-3 bg-zinc-50">
-      {[
-        {
-          key: "loginUsername",
-          label: "Username",
-        },
-        {
-          key: "loginEmail",
-          label: "Email",
-        },
-        {
-          key: "loginPassword",
-          label: "Password",
-          type: "password",
-        },
-        {
-          key: "accountNumber",
-          label: "Account #",
-        },
-        {
-          key: "loginUrl",
-          label: "Login URL",
-        },
-      ].map((f) => (
-        <Field key={f.key} label={f.label} className="mb-[6px]">
-          <Input
-            value={form[f.key]}
-            onChange={(e) =>
-              setForm((p) => ({
-                ...p,
-                [f.key]: e.target.value,
-              }))
-            }
-            type={f.type || "text"}
-            placeholder={f.label}
-            className="w-full"
-          />
+    <div className="grid gap-3">
+      {VENDOR_LOGIN_FIELDS.map(([key, label, input]) => (
+        <Field key={key} label={label}>
+          {/* A phone must not capitalise or correct a login. */}
+          <Input autoCapitalize="none" autoCorrect="off" value={form[key]} onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))} {...input} />
         </Field>
       ))}
-      <div className="flex gap-[6px] mt-[8px]">
-        <Button onClick={() => onSave(vendor.id, form)} variant="primary">
-          Save
-        </Button>
-        <Button onClick={onCancel} variant="secondary">
-          Cancel
-        </Button>
-      </div>{" "}
-    </Card>
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" onClick={onCancel}>Cancel</Button>
+        <Button variant="primary" className="w-full" disabled={saving} onClick={save}>Save login</Button>
+      </div>
+    </div>
   );
 }
 
@@ -4964,12 +4539,14 @@ function ApprovalsTab({ showToast, onUpdate }) {
         setTotal(count);
         setLoadError(null);
         setLoading(false);
+        setDeciding(false);
       })
       // A failed read is a failure, not "No pending approvals".
       .catch((e) => {
         if (sequence !== loadSequence.current) return;
         setLoadError(e?.message || "Request failed");
         setLoading(false);
+        setDeciding(false);
       });
   };
   // A decision re-reads through the effect, so a POST that finishes after
@@ -4992,7 +4569,11 @@ function ApprovalsTab({ showToast, onUpdate }) {
     setPage(next);
   };
   const lastPage = Math.max(1, Math.ceil(total / APPROVALS_PER_PAGE));
+  // Held from a decision until the list after it is on screen: rows move up,
+  // so a second tap could land on another product.
+  const [deciding, setDeciding] = useState(false);
   const handleAction = async (id, action) => {
+    setDeciding(true);
     try {
       await adminFetch(`/admin/inventory/approvals/${id}/${action}`, {
         method: "POST",
@@ -5002,10 +4583,12 @@ function ApprovalsTab({ showToast, onUpdate }) {
       onUpdate();
     } catch (e) {
       showToast(`Failed: ${e.message}`);
+      setDeciding(false);
     }
   };
   const handleBulk = async (action) => {
     const generation = pageGeneration.current;
+    setDeciding(true);
     try {
       // Partial failures are real (codex GH r3 P2): the endpoint returns
       // 200 with per-id processed/skipped/failed — report them instead of
@@ -5036,6 +4619,7 @@ function ApprovalsTab({ showToast, onUpdate }) {
       onUpdate();
     } catch (e) {
       showToast(`Failed: ${e.message}`);
+      setDeciding(false);
     }
   };
   const toggleSel = (id) =>
@@ -5050,24 +4634,15 @@ function ApprovalsTab({ showToast, onUpdate }) {
   return (
     <div>
       {selected.size > 0 && (
-        <Card className="flex gap-[8px] items-center mb-[12px] p-3">
-          {" "}
-          <span className="text-ui-body font-medium text-zinc-900">
-            {selected.size} selected
-          </span>{" "}
-          <Button onClick={() => handleBulk("approve")} variant="primary">
-            Approve All
-          </Button>{" "}
-          <Button onClick={() => handleBulk("reject")} variant="danger">
-            Reject All
-          </Button>{" "}
-          <Button onClick={() => setSelected(new Set())} variant="secondary">
-            Clear
-          </Button>{" "}
+        <Card className="mb-3 grid grid-cols-2 items-center gap-2 p-3">
+          <span className="text-ui-body font-medium text-zinc-900">{selected.size} selected</span>
+          <Button variant="ghost" className="w-full" onClick={() => setSelected(new Set())}>Clear</Button>
+          <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleBulk("reject")}>Reject selected</Button>
+          <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleBulk("approve")}>Approve selected</Button>
         </Card>
       )}
       {approvals.length === 0 ? (
-        <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
+        <Card className="mb-3 p-4 text-ui-body text-ink-secondary">
           No pending approvals
         </Card>
       ) : (
@@ -5075,98 +4650,50 @@ function ApprovalsTab({ showToast, onUpdate }) {
           {approvals.map((a) => {
             const pct =
               a.price_change_pct ||
-              (a.old_price
+              (Number(a.old_price) > 0
                 ? (((a.new_price - a.old_price) / a.old_price) * 100).toFixed(1)
                 : null);
             const isUp = pct > 0;
+            const source = safeExternalHref(a.source_url);
             return (
-              <Card
-                key={a.id}
-                className="p-5 mb-3 mb-[0px] flex items-center gap-[12px]"
-              >
-                {" "}
-                <Checkbox
-                  aria-label={`Select ${a.product_name} from ${a.vendor_name}`}
-                  checked={selected.has(a.id)}
-                  onChange={() => toggleSel(a.id)}
-                />{" "}
-                <div className="flex-[1]">
-                  {" "}
-                  <div className="text-ui-body font-medium text-zinc-900">
-                    {a.product_name}
-                  </div>{" "}
-                  <div className="text-ui-body text-ink-secondary">
-                    {a.vendor_name} · {a.category}
+              <Card key={a.id} className="grid gap-3 p-4">
+                <div className="flex items-start gap-3 text-ui-body text-zinc-900">
+                  <Checkbox
+                    aria-label={`Select ${a.product_name} from ${a.vendor_name}`}
+                    checked={selected.has(a.id)}
+                    onChange={() => toggleSel(a.id)}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium">{a.product_name}</div>
+                    <div className="text-ink-secondary">{a.vendor_name} · {a.category}</div>
+                    {a.notes && <div>{a.notes}</div>}
+                    {source && (
+                      <a href={source} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-2">
+                        Price page ↗
+                      </a>
+                    )}
                   </div>
-                  {a.notes && (
-                    <div className="text-ui-body text-zinc-900 mt-[2px]">
-                      {a.notes}
-                    </div>
-                  )}
-                </div>{" "}
-                <div className="text-center min-w-[80px]">
-                  {a.old_price && (
-                    <div className="text-ui-body text-ink-secondary line-through">
-                      ${parseFloat(a.old_price).toFixed(2)}
-                    </div>
-                  )}
-                  <div className="text-ui-body font-medium text-zinc-900">
-                    ${parseFloat(a.new_price).toFixed(2)}
-                  </div>{" "}
+                  <div className="text-right u-nums">
+                    {Number(a.old_price) > 0 && (
+                      <div className="text-ink-secondary line-through">${parseFloat(a.old_price).toFixed(2)}</div>
+                    )}
+                    <div className="font-semibold">${parseFloat(a.new_price).toFixed(2)}</div>
+                    {a.new_quantity && <div className="text-ink-secondary">{a.new_quantity}</div>}
+                    {pct !== null && <Badge tone={isUp ? "warn" : "neutral"}>{isUp ? "+" : ""}{pct}%</Badge>}
+                  </div>
                 </div>
-                {pct !== null && (
-                  <Badge tone={isUp ? "strong" : "neutral"}>
-                    {isUp ? "+" : ""}
-                    {pct}%
-                  </Badge>
-                )}
-                <div className="flex gap-[4px]">
-                  {" "}
-                  <Button
-                    onClick={() => handleAction(a.id, "approve")}
-                    variant="primary"
-                  >
-                    Approve
-                  </Button>{" "}
-                  <Button
-                    onClick={() => handleAction(a.id, "reject")}
-                    variant="danger"
-                  >
-                    Reject
-                  </Button>{" "}
-                </div>{" "}
+                <div className="grid grid-cols-2 gap-2">
+                  <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleAction(a.id, "reject")}>Reject</Button>
+                  <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleAction(a.id, "approve")}>Approve</Button>
+                </div>
               </Card>
             );
           })}
         </div>
       )}
       {total > APPROVALS_PER_PAGE && (
-        <div className="flex justify-between items-center mt-[12px]">
-          <div className="text-ui-body text-ink-secondary">
-            Showing {(page - 1) * APPROVALS_PER_PAGE + 1}–
-            {(page - 1) * APPROVALS_PER_PAGE + approvals.length} of {total}{" "}
-            pending
-          </div>
-          <div className="flex gap-[6px]">
-            <Button
-              disabled={page <= 1}
-              onClick={() => goToPage(page - 1)}
-              variant="secondary"
-            >
-              ← Prev
-            </Button>
-            <span className="text-ui-body text-zinc-900">
-              {page} / {lastPage}
-            </span>
-            <Button
-              disabled={page >= lastPage}
-              onClick={() => goToPage(page + 1)}
-              variant="secondary"
-            >
-              Next →
-            </Button>
-          </div>
-        </div>
+        <TablePagination label="Approval pages" page={page} totalPages={lastPage} total={total} pageSize={APPROVALS_PER_PAGE}
+          itemLabel="pending" onPageChange={goToPage} />
       )}
     </div>
   );
@@ -5991,103 +5518,6 @@ function AddProtocolRow({
     </div>
   );
 }
-
-// ══════════════════════════════════════════════════════════════
-// SERVICE MARGINS TAB
-// ══════════════════════════════════════════════════════════════
-function MarginsTab({ showToast }) {
-  const [services, setServices] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    adminFetch("/admin/inventory/service-usage")
-      .then((d) => {
-        setServices(d.services || []);
-        setLoadError(null);
-        setLoading(false);
-      })
-      // A failed read is a failure, not "No service product mappings yet".
-      .catch((e) => {
-        setLoadError(e?.message || "Request failed");
-        setLoading(false);
-      });
-  }, [attempt]);
-  if (loadError) return <LoadRetry what="service margins" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); setAttempt((n) => n + 1); }} />;
-  if (loading) return <ActionFeedback>Loading service margins...</ActionFeedback>;
-  return (
-    <div>
-      {" "}
-      <div className="text-ui-body font-medium text-zinc-900 mb-[16px]">
-        COGS by Service Line
-      </div>
-      {services.length === 0 ? (
-        <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
-          No service product mappings yet.
-        </Card>
-      ) : (
-        services.map((svc) => (
-          <Card key={svc.serviceType} className="p-5 mb-3">
-            {" "}
-            <div className="flex justify-between items-center mb-[12px]">
-              {" "}
-              <div className="text-ui-body font-medium text-zinc-900">
-                {svc.serviceType}
-              </div>{" "}
-              <div className="text-ui-body font-medium text-zinc-900">
-                ${svc.totalCost.toFixed(2)}/app
-              </div>{" "}
-            </div>{" "}
-            {/* overflow-x wrapper: phones scroll the wide table instead of
-             clipping it; index.css adds the scroll-shadow affordance. */}
-            <div className="overflow-x-auto">
-              <Table className="w-full">
-                <THead>
-                  <TR>
-                    {[
-                      "Product",
-                      "Usage",
-                      "Per 1000sf",
-                      "Best Price",
-                      "Cost/App",
-                      "Cost Source",
-                    ].map((h) => (
-                      <TH key={h}>{h}</TH>
-                    ))}
-                  </TR>
-                </THead>
-                <TBody>
-                  {svc.products.map((p) => (
-                    <TR key={p.id}>
-                      <TD className="font-medium">
-                        {p.productName}{" "}
-                        {p.isPrimary && <Badge tone="neutral">Primary</Badge>}
-                      </TD>
-                      <TD nums>
-                        {p.usageAmount} {p.usageUnit}
-                      </TD>
-                      <TD nums>{p.usagePer1000sf || "—"}</TD>
-                      <TD nums>
-                        {p.bestPrice
-                          ? `$${parseFloat(p.bestPrice).toFixed(2)}`
-                          : "—"}
-                      </TD>
-                      <TD nums className="text-zinc-900">
-                        {p.costPerApp ? `$${p.costPerApp.toFixed(2)}` : "—"}
-                      </TD>
-                      <TD title={p.costWarning || ""}>{costSourceLabel(p)}</TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>{" "}
-            </div>
-          </Card>
-        ))
-      )}
-    </div>
-  );
-}
-
 // ══════════════════════════════════════════════════════════════
 // SCRAPE HEALTH TAB
 // ══════════════════════════════════════════════════════════════

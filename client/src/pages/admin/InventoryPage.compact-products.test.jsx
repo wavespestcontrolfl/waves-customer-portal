@@ -86,7 +86,6 @@ beforeEach(() => {
     if (path.includes('/inventory?')) {
       return Promise.resolve(reply({
         products: PRODUCTS,
-        categories: [{ name: 'General pest', count: 1 }],
         total: 1,
       }));
     }
@@ -111,7 +110,7 @@ describe('Inventory compact layout and products controls', () => {
     expect(low.nextElementSibling.nextElementSibling).toHaveAccessibleName('0 Restock');
   });
 
-  it('puts Pending Approvals, Restock, pricing, and More counts alongside All and Low Stock in one Products row, and reaches all counts on other tabs', async () => {
+  it('puts Pending Approvals, Restock and pricing beside All and Low Stock in one Products row, and repeats no count on another tab', async () => {
     mount('tab=products', 'admin');
     await screen.findByText('Synthetic barrier concentrate');
 
@@ -125,23 +124,17 @@ describe('Inventory compact layout and products controls', () => {
     expect(row).toContainElement(screen.getByRole('button', { name: /1 Restock/ }));
     expect(row).toContainElement(screen.getByRole('button', { name: /Priced 9/ }));
     expect(row).toContainElement(screen.getByRole('button', { name: /Needs Price 3/ }));
-    expect(screen.queryByRole('button', { name: /4 Vendors/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'More counts' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'More counts' }));
-    expect(screen.getByRole('button', { name: /4 Vendors/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /5 Scrape Jobs/ })).toBeInTheDocument();
-
-    // Navigating to Vendors tab makes all product counts reachable via Counts disclosure.
-    fireEvent.click(screen.getByRole('button', { name: /4 Vendors/ }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Counts' })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: 'Counts' }));
-    expect(screen.getByRole('button', { name: /12 Products/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /9 Priced/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /3 Needs Price/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /2 Low Stock/ })).toBeInTheDocument();
+    // A queue shortcut opens its tab. The tab names carry the two queue counts there.
+    fireEvent.click(screen.getByRole('button', { name: /1 Restock/ }));
+    const restock = await screen.findByRole('button', { name: 'Restock (1)' });
+    expect(restock).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByRole('button', { name: 'Counts' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^2 Pending Approvals/ })).not.toBeInTheDocument();
   });
 
-  it('provides one visible sticky search with clear, compact category and pricing filters without a Filters button, and Reset', async () => {
+  it('provides one visible sticky search with clear, the pricing filters without a Filters button or a category list, and Reset', async () => {
     mount('tab=products', 'admin');
     await screen.findByText('Synthetic barrier concentrate');
 
@@ -161,16 +154,16 @@ describe('Inventory compact layout and products controls', () => {
     expect(search).toHaveValue('');
 
     start.scrollIntoView.mockClear();
-    const categorySelect = screen.getByLabelText('Product category');
-    fireEvent.change(categorySelect, { target: { value: 'General pest' } });
+    expect(screen.queryByLabelText('Product category')).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: 'General pest' } });
     expect(start.scrollIntoView).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: /Needs Price 3/ }));
     await waitFor(() =>
-      expect(fetch.mock.calls.some(([u]) => String(u).includes('needsPricing=true') && String(u).includes('category=General%20pest'))).toBe(true),
+      expect(fetch.mock.calls.some(([u]) => String(u).includes('needsPricing=true') && /search=General(%20|\+)pest/.test(String(u)))).toBe(true),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
-    expect(categorySelect).toHaveValue('');
+    expect(search).toHaveValue('');
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument());
   });
 
@@ -289,8 +282,13 @@ describe('Inventory compact layout and products controls', () => {
     }
 
     cleanup();
-    mount('tab=margins', 'admin');
-    expect(await screen.findByRole('heading', { name: 'Service Margins', level: 2 })).toBeInTheDocument();
+    mount('tab=lawnFacts', 'admin');
+    expect(await screen.findByRole('heading', { name: /Lawn/, level: 2 })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Products' })).not.toHaveAttribute('aria-current', 'page');
+
+    // The Margins tab is retired: its saved link opens the product usage it was worked out from.
+    cleanup();
+    mount('tab=margins', 'admin');
+    expect(await screen.findByRole('button', { name: 'Product usage' })).toHaveAttribute('aria-current', 'page');
   });
 });

@@ -2402,7 +2402,7 @@ describe('NotificationBell admin — ranked list with an Area chip', () => {
     row('r4', 'FYI today', 0, { areaChip: 'System', version: 'v4' }),
     row('r5', 'FYI last week', 9, { version: 'v5' }),
   ];
-  const titlesOnScreen = () => screen.getAllByText(/ alert|FYI /).map((el) => el.textContent);
+  const titlesOnScreen = () => Array.from(document.querySelectorAll('.admin-bell-card-title')).map((el) => el.textContent);
 
   function serve({ ranked = true, pages = [RANKED_PAGE_1, RANKED_PAGE_2] } = {}) {
     const calls = [];

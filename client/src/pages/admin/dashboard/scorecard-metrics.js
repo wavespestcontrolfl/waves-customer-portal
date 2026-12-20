@@ -143,16 +143,17 @@ export function ebitdaVerdict(bridge) {
 
 // Today's Completion — /admin/dashboard/today-completion payload.
 export function completionVerdict(today) {
-  if (!today || !today.total) return null;
+  if (!today) return null;
   const done = today.completed || 0;
   const remaining = today.remaining || 0;
-  const problems = (today.cancelled || 0) + (today.noShow || 0);
-  const happened = `${done} of ${today.total} jobs completed${problems ? ` · ${problems} cancelled/no-show` : ""}.`;
+  const missed = [[today.skipped, "skipped"], [today.noShow, "no-show"], [today.cancelled, "cancelled"]].filter(([n]) => n > 0);
+  if (!today.total && !missed.length) return null;
+  const happened = `${done} of ${today.total || 0} jobs completed${missed.map(([n, label]) => ` · ${n} ${label}`).join("")}.`;
   if (remaining > 0) {
     return { happened, action: `${remaining} job${remaining === 1 ? "" : "s"} still on the board — clear them before end of day.`, tone: "neutral" };
   }
-  if (problems > 0) {
-    return { happened, action: "Day is closed out — follow up the cancelled/no-show visits for rebooking.", tone: "warn" };
+  if (missed.length) {
+    return { happened, action: "Day is closed out — follow up the visits that did not happen for rebooking.", tone: "warn" };
   }
   return { happened, action: "Day fully completed — nothing to chase.", tone: "good" };
 }
@@ -207,14 +208,14 @@ export function mrrVerdict(mrr) {
   // A dead-flat period isn't "pure growth" — say so plainly.
   if (!(mrr.new > 0) && !(mrr.churned > 0)) {
     return {
-      happened: "No recurring-revenue movement this period — nothing new sold, nothing lost.",
+      happened: "No recurring-revenue movement this month — nothing new sold, nothing lost.",
       action: "Flat MRR only compounds if you add to it — check the Growth tab for the channel to feed.",
       tone: "neutral",
     };
   }
-  const happened = `${usd(mrr.new || 0)} new recurring revenue vs ${usd(mrr.churned || 0)} lost — net ${mrr.net >= 0 ? "+" : "−"}${usd(Math.abs(mrr.net))}.`;
+  const happened = `${usd(mrr.new || 0)} new recurring revenue vs ${usd(mrr.churned || 0)} lost this month — net ${mrr.net >= 0 ? "+" : "−"}${usd(Math.abs(mrr.net))}.`;
   if (mrr.net < 0) {
-    return { happened, action: "Churn outran new sales this period — check the Action Inbox's at-risk MRR list before selling more.", tone: "bad" };
+    return { happened, action: "Churn outran new sales this month — check the at-risk accounts in Billing Recovery before selling more.", tone: "bad" };
   }
   if ((mrr.churned || 0) > 0) {
     return { happened, action: "Growing, but churn is nibbling — worth a look at why the lost accounts left.", tone: "good" };
@@ -250,7 +251,7 @@ export function mrrBridgeVerdict(m) {
     return {
       happened,
       action: churnLed
-        ? `Churn drove the loss (${m.churned.count} account${m.churned.count === 1 ? "" : "s"}) — work the Action Inbox at-risk list before chasing new sales.`
+        ? `Churn drove the loss (${m.churned.count} account${m.churned.count === 1 ? "" : "s"}) — work the at-risk accounts in Billing Recovery before chasing new sales.`
         : "Downgrades drove the loss — call the contracted accounts; a save beats a new sale.",
       tone: "bad",
     };

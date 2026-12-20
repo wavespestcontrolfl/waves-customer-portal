@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Mobile-only scrollable list view for Dispatch.
 //
 // Replaces the mobile time-grid calendar. Two modes:
@@ -14,7 +15,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { CalendarClock, ClipboardCheck, MapPin, MessageCircle, MoreHorizontal, Navigation } from 'lucide-react';
 import { usePhoneListPosition, PhoneListPreview } from '../../hooks/usePhoneListReturn';
 import { canMarkEnRoute, canRescheduleVisit, compactDayStop } from './visitActions';
-import { Badge } from '../ui';
+import { Badge, buttonStyles } from '../ui';
 import { serviceColor } from '../../lib/service-colors';
 import { TIMEZONE, etDateString, etParts, isETToday, addETDays } from '../../lib/timezone';
 import InlineTechPicker from './InlineTechPicker';
@@ -412,12 +413,9 @@ function ReviewVisitButton({ service, inlineVisit, compact, onEdit, className, b
   );
 }
 
-const STOP_ACTION_BTN_CLASS =
-  'inline-flex flex-col items-center justify-center border-hairline border-solid border-zinc-300 rounded-xs text-zinc-900 bg-white hover:bg-zinc-50 active:bg-zinc-100 font-bold u-focus-ring';
-const STOP_MESSAGE_BTN_CLASS =
-  'inline-flex flex-col items-center justify-center border-hairline border-solid border-[#065A8C] rounded-xs text-[#065A8C] bg-white hover:bg-zinc-50 active:bg-zinc-100 font-bold u-focus-ring';
-const STOP_PRIMARY_BTN_CLASS =
-  'inline-flex flex-col items-center justify-center border-hairline border-solid border-[#065A8C] rounded-xs text-white bg-[#065A8C] hover:bg-[#054A73] font-bold u-focus-ring';
+const STOP_ACTION_BTN_CLASS = buttonStyles({
+  variant: 'primary', density: 'comfortable', className: 'flex-col shrink-0 min-h-12',
+});
 
 function stopActionFlags({ service, inlineVisit, compact, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu }) {
   const flags = {
@@ -440,10 +438,10 @@ function StopActionSlider(props) {
   const { service, inlineVisit, compact, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu, onRefresh } = props;
   const { showEnRoute, showAudit, showProtocol, canAssignTechnician, hasActions } = stopActionFlags(props);
   if (!hasActions) return null;
-  const btnStyle = compact ? { height: 46 } : { height: 56, gap: 2, flex: '0 0 auto', minWidth: 88, paddingInline: 14 };
+  const btnStyle = compact ? { height: 48 } : { height: 56, gap: 2, flex: '0 0 auto', minWidth: 88, paddingInline: 14 };
   return (
-    <div className={compact ? 'phone-stop-actions' : 'u-mobile-slider flex items-stretch gap-2 md:flex-wrap'} style={{ marginTop: 10 }}>
-      <MapStopButton compact={compact} service={service} className={STOP_PRIMARY_BTN_CLASS} style={btnStyle} />
+    <div className={compact ? 'phone-stop-actions u-mobile-slider' : 'u-mobile-slider flex items-stretch gap-2 md:flex-wrap'} style={{ marginTop: 10 }}>
+      <MapStopButton compact={compact} service={service} className={STOP_ACTION_BTN_CLASS} style={btnStyle} />
       <EnRouteStopButton
         service={service} compact={compact} showEnRoute={showEnRoute}
         onEnRoute={onEnRoute} className={STOP_ACTION_BTN_CLASS} btnStyle={btnStyle}
@@ -454,11 +452,11 @@ function StopActionSlider(props) {
       />
       <MessageStopButton
         compact={compact} service={service} onMessage={onMessage} requireCustomerId={!canAssign}
-        className={STOP_MESSAGE_BTN_CLASS} style={btnStyle}
+        className={STOP_ACTION_BTN_CLASS} style={btnStyle}
       />
       <MoveStopButton
         compact={compact} service={service} canAssign={canAssign} onReschedule={onReschedule}
-        className={STOP_MESSAGE_BTN_CLASS} style={btnStyle}
+        className={STOP_ACTION_BTN_CLASS} style={btnStyle}
       />
       {showAudit && (
         <button
@@ -490,7 +488,7 @@ function StopActionSlider(props) {
       )}
       {canAssignTechnician && (
         <StopTechButton service={service} technicians={technicians} onRefresh={onRefresh}
-          primaryBtnClass={STOP_PRIMARY_BTN_CLASS} btnStyle={btnStyle} />
+          primaryBtnClass={STOP_ACTION_BTN_CLASS} btnStyle={btnStyle} />
       )}
       <MoreStopButton
         compact={compact} service={service} onOpenStopMenu={onOpenStopMenu}

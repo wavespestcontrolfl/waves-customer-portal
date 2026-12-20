@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <TechRosterPane> — left pane, fixed 240px wide. Pure list renderer
  * around <TechCard>. Uses the jobsById Map from useDispatchBoard for
@@ -17,11 +18,11 @@ export default function TechRosterPane({ techs, jobsById, selectedTechId, onSele
   const dragActive = !!draggingJobId;
   return (
     <aside className="w-full xl:w-60 xl:flex-shrink-0 bg-white xl:border-r border-hairline border-zinc-200 p-3 overflow-y-auto">
-      <h2 className="text-12 uppercase tracking-label font-medium text-ink-secondary mb-3 px-1">
+      <h2 className="text-14 font-medium text-ink-secondary mb-3 px-1">
         Tech Roster
       </h2>
       {techs.length === 0 ? (
-        <div className="text-12 text-ink-tertiary px-1 py-2">
+        <div className="text-14 text-ink-tertiary px-1 py-2">
           No active techs in the last 24h.
         </div>
       ) : (

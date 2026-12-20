@@ -17,6 +17,7 @@ vi.mock('../../lib/adminFetch', () => ({
     if (url.endsWith('/moving-email')) return { ok: true, json: async () => state.email };
     if (url.endsWith('/moving-link')) return { ok: true, json: async () => ({ url: 'https://wvs.example/m/abc', moveId: 'move-1', status: 'open' }) };
     if (url.endsWith('/apply-preview')) return { ok: true, json: async () => state.preview };
+    if (state.apply.offline && url.endsWith('/apply')) throw new TypeError('Failed to fetch');
     if (url.endsWith('/apply')) return { ok: state.apply.ok, status: state.apply.ok ? 200 : 409, json: async () => state.apply.body };
     return { ok: true, json: async () => state.list };
   }),
@@ -279,9 +280,11 @@ describe('CustomerMovingCardV2', () => {
     state.list = { text: null, moves: [{ ...applyMove, apply: { action: 'review', reason: null } }] };
     state.preview = PREVIEW;
     state.apply = { ok: true, body: { applied: true, summary: 'New home is primary: 40 Sample Road, Venice, FL 34285.' } };
-    render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
+    const onChanged = vi.fn(() => Promise.reject(new Error('offline')));
+    render(<CustomerMovingCardV2 customerId={CUSTOMER} onChanged={onChanged} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Apply move' }));
     const preview = await screen.findByTestId('apply-move-preview');
+    expect(onChanged).not.toHaveBeenCalled();
     expect(preview).toHaveTextContent('The new home becomes the primary address: 40 Sample Road, Venice, FL 34285.');
     expect(preview).toHaveTextContent('No text or email goes to the customer. No late-cancel fee.');
     expect(adminFetch).toHaveBeenCalledWith(`/admin/customers/${CUSTOMER}/moves/move-apply/apply-preview`);
@@ -294,6 +297,8 @@ describe('CustomerMovingCardV2', () => {
     // The card reads the moves again after the apply.
     await waitFor(() => expect(adminFetch.mock.calls.filter(([url]) => url === `/admin/customers/${CUSTOMER}/moves`)).toHaveLength(2));
     await waitFor(() => expect(screen.getByTestId('moving-status')).toHaveTextContent('Move applied Nov 21'));
+    // The record around the card reads its new address and visits too.
+    expect(onChanged).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('apply-move-action')).toBeNull();
     expect(screen.getByText(/^Move applied\. New home is primary/)).toBeInTheDocument();
   });
@@ -312,6 +317,17 @@ describe('CustomerMovingCardV2', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm Apply move' }));
     expect(await screen.findByText('The 2026-12-01 visit is already prepaid.')).toBeInTheDocument();
     await waitFor(() => expect(adminFetch.mock.calls.filter(([url]) => url === `/admin/customers/${CUSTOMER}/moves`)).toHaveLength(2));
+  });
+
+  it('Apply move: with no answer from the server, the card says so and keeps the preview open', async () => {
+    state.list = { text: null, moves: [{ ...applyMove, apply: { action: 'review', reason: null } }] };
+    state.preview = PREVIEW;
+    state.apply = { offline: true };
+    render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply move' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm Apply move' }));
+    expect(await screen.findByText('Apply move did not finish. Refresh the card before you try again.')).toBeInTheDocument();
+    expect(screen.getByTestId('apply-move-preview')).toBeInTheDocument();
   });
 
   it('Apply move: a blocked move shows its reason', async () => {

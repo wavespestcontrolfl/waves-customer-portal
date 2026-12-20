@@ -681,7 +681,7 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.queryByRole('button', { name: 'Health', exact: true })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await waitFor(() => expect(requests.at(-1).get('page')).toBe('2'));
-    fireEvent.change(screen.getByPlaceholderText('Search customers...'), { target: { value: 'Avery' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Customers search' }), { target: { value: 'Avery' } });
     fireEvent.click(screen.getAllByRole('button', { name: /^Filter/ })[0]);
     const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
     fireEvent.change(dialog.getByLabelText('Health grade'), { target: { value: 'A' } });
@@ -1131,7 +1131,7 @@ describe('CustomersPageV2 workflow state', () => {
 
     expect(await screen.findByRole('button', { name: 'Open Reachable Record customer profile' })).toBeInTheDocument();
     expect(pageRequests).toEqual([1, 2, 2, 1]);
-    expect(screen.getByText('Page 1 of 1')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
     expect(confirm).toHaveBeenCalled();
   });
 
@@ -1281,7 +1281,7 @@ describe('CustomersPageV2 workflow state', () => {
     render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
 
-    fireEvent.change(screen.getByPlaceholderText('Search customers...'), {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Customers search' }), {
       target: { value: 'Exact' },
     });
 
@@ -1360,13 +1360,13 @@ describe('CustomersPageV2 workflow state', () => {
     render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     expect(await screen.findByText('Avery Customer')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByPlaceholderText('Search customers...'), {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Customers search' }), {
       target: { value: 'fail' },
     });
 
     expect(await screen.findByText('Failed to load customers')).toBeInTheDocument();
     expect(screen.queryByText('Avery Customer')).not.toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Search customers...')).toHaveValue('fail');
+    expect(screen.getByRole('searchbox', { name: 'Customers search' })).toHaveValue('fail');
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 
@@ -1401,13 +1401,13 @@ describe('CustomersPageV2 workflow state', () => {
     render(<MemoryRouter initialEntries={[entry]}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.getAllByRole('link', { name: '10 Palm Ave, Unit 4, Naples FL 34102' })).toHaveLength(2);
-    const search = screen.getByPlaceholderText('Search customers...');
+    const search = screen.getByRole('searchbox', { name: 'Customers search' });
     fireEvent.change(search, { target: { value: 'Customer' } });
     fireEvent.click(screen.getByRole('button', { name: 'Open Avery Customer customer profile' }));
     const workspace = within(await screen.findByRole('region', { name: 'Customer 360 workspace' }));
     expect(workspace.getByTestId('customer-profile')).toHaveTextContent('customer-a');
     fireEvent.click(workspace.getByRole('button', { name: 'All customers', exact: true }));
-    expect(screen.getByPlaceholderText('Search customers...')).toHaveValue('Customer');
+    expect(screen.getByRole('searchbox', { name: 'Customers search' })).toHaveValue('Customer');
     fireEvent.click(await screen.findByRole('button', { name: 'Open Blake Customer customer profile' }));
     expect(within(screen.getByRole('region', { name: 'Customer 360 workspace' })).getByTestId('customer-profile')).toHaveTextContent('customer-b');
   });

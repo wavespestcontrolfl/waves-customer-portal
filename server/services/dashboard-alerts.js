@@ -25,6 +25,7 @@ const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { listAtRiskMrrAccounts, whereRecurringPlanCustomer } = require('./mrr-breakdown');
 const { autopayActivePredicate } = require('./autopay-eligibility');
 const { loadCloseoutStatuses, closeoutIssuesForVisit, factsFullyKnown } = require('./closeout-alerts');
+const { executeDashboardTool } = require('./intelligence-bar/dashboard-tools');
 const { runBoundedPool } = require('../utils/bounded-pool');
 
 const ALERTS_QUERY_CONCURRENCY = 4;
@@ -302,26 +303,18 @@ async function attachStandingAnchors(alerts, today = etDateString()) {
 const plural = (n, s = 's') => (n === 1 ? '' : s);
 
 async function collectOverdue60Alert(alerts, failures) {
-  // 1. Invoices 60+ days overdue. paid_at IS NULL is the source of truth
-  //    (matches /core-kpis AR Days + getOutstandingBalances). Excludes
-  //    drafts and voids. Date math anchored to ET so the boundary doesn't
-  //    drift at midnight UTC.
+  // 1. Invoices 60+ days overdue: the aging card's own read, so this row is
+  //    always the sum of its 61-90, 91-120 and 121+ buckets.
   try {
-    const overdue60 = await db('invoices')
-      .whereNull('paid_at')
-      .whereNotIn('status', ['draft', 'void'])
-      .whereRaw("due_date < ((NOW() AT TIME ZONE 'America/New_York')::date - INTERVAL '60 days')")
-      .select(
-        db.raw('COUNT(*) as count'),
-        db.raw('SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)) as amount'),
-      ).first();
-    const count = parseInt(overdue60?.count || 0);
+    const balances = await executeDashboardTool('get_outstanding_balances', {});
+    if (balances.error) throw new Error(balances.error);
+    const count = balances.over_60_count;
     if (count > 0) {
       alerts.push({
         id: 'ar_overdue_60',
         severity: 'critical',
         count,
-        amount: parseFloat(overdue60.amount || 0),
+        amount: balances.over_60_amount,
         label: `${count} invoice${count === 1 ? '' : 's'} 60+ days overdue`,
         href: '/admin/invoices',
       });
@@ -362,7 +355,8 @@ async function collectUnmappedCallsAlert(alerts, failures) {
       .where('c.direction', 'inbound')
       // The voice-agent sandbox number is deliberately uncatalogued.
       .modify((qb) => require('./voice-agent/relay-protocol').whereNotSandboxCall(qb, 'c.source'))
-      .whereRaw("c.created_at >= ((NOW() AT TIME ZONE 'America/New_York')::date)")
+      // ET midnight as an instant: a bare date compares at UTC midnight and counts last evening's calls.
+      .where('c.created_at', '>=', parseETDateTime(`${etDateString()}T00:00`))
       .whereNull('s.id')
       .countDistinct('c.to_phone as count').first();
     const count = parseInt(unmapped?.count || 0);
@@ -372,7 +366,7 @@ async function collectUnmappedCallsAlert(alerts, failures) {
         severity: 'critical',
         count,
         label: `${count} unmapped phone number${count === 1 ? '' : 's'} rang today`,
-        href: '/admin/communications',
+        href: '/admin/communications#tab=calls',
       });
     }
   } catch (err) { failures.push({ id: 'calls_unmapped_today' }); logger.error(`[dashboard-alerts] calls_unmapped_today: ${err.message}`); }
@@ -870,7 +864,7 @@ async function collectEstimateDraftsUnsentAlert(alerts, failures) {
         );
     }
     // Soonest deadline first (NULLs sort last in ASC): the link opens the
-    // draft that expires next, which the Estimates page scrolls to.
+    // draft that expires next.
     const draftRows = (await draftQuery
       .orderBy('d.expires_at', 'asc')
       .select('d.id')) || [];
@@ -883,7 +877,9 @@ async function collectEstimateDraftsUnsentAlert(alerts, failures) {
         count,
         members: queueMembers(draftRows.map((r) => r.id)),
         label: `${count} estimate draft${count === 1 ? '' : 's'} waiting to be sent`,
-        href: `/admin/estimates?estimateId=${encodeURIComponent(draftRows[0].id)}`,
+        href: count === 1
+          ? `/admin/pipeline?tab=estimates&selectedQuote=${encodeURIComponent(draftRows[0].id)}`
+          : '/admin/estimates?filter=drafts',
       });
     }
   } catch (err) { failures.push({ id: 'estimate_drafts_unsent' }); logger.error(`[dashboard-alerts] estimate_drafts_unsent: ${err.message}`); }

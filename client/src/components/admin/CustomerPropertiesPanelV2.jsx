@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import PropertyServiceAreas from "../tech/PropertyServiceAreas";
 import PropertyFertilizerMap from "../tech/PropertyFertilizerMap";
 import AddressAutocomplete, { sameAutocompleteAddress } from "../AddressAutocomplete";
-import { Input, inputStyles, useUiDensity, Select, Button, Card, CardBody, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter } from "../ui";
+import { ActionFeedback, Input, inputStyles, useUiDensity, Select, Button, Card, CardBody, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter } from "../ui";
 import { OCCUPANCY_OPTIONS, RELATIONSHIP_OPTIONS } from "../../lib/contact-roles";
 import { adminFetch } from "../../utils/admin-fetch";
 import CustomerSameFamilySection from "./CustomerSameFamilySection";
@@ -99,6 +99,7 @@ export default function CustomerPropertiesPanelV2({
   const [serviceAreasEnabled, setServiceAreasEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const selectedAddressRef = useRef(null);
@@ -160,7 +161,7 @@ export default function CustomerPropertiesPanelV2({
       cancelled = true;
       primaryPreviewSeq.current += 1;
     };
-  }, [customerId, refreshToken]);
+  }, [customerId, refreshToken, attempt]);
 
   const submitAdd = async (e) => {
     e.preventDefault();
@@ -328,9 +329,7 @@ export default function CustomerPropertiesPanelV2({
         </div>
 
         {loading && <div className="text-ui-label text-ink-secondary">Loading…</div>}
-        {loadErr && (
-          <div className="px-2 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">{loadErr}</div>
-        )}
+        {loadErr && <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>{loadErr}</ActionFeedback>}
 
         {!loading && !loadErr && (
           <div className="divide-y divide-zinc-200/60">

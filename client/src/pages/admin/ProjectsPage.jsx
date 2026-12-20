@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { BookOpen, Calendar, ClipboardList, Mail, Plus } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import { Badge, Button, Dialog, DialogBody, DialogFooter, Select } from "../../components/ui";
+import { Badge, Button, Select, useConfirmDialog } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import {
   beginCachedProjectsLoad, clearCachedProjectsList, getAdminReadCacheContext,
@@ -32,6 +32,7 @@ import {
 import ProjectFindingFieldInput, {
   hasCatalogBackedProjectFields,
   normalizeApplicationRows,
+  productFacts,
 } from "../../components/tech/ProjectFindingFieldInput";
 import {
   parseSections,
@@ -58,75 +59,6 @@ const {
 
 
 const MONO = "'JetBrains Mono', monospace";
-
-// C2 restyle: native confirm()/prompt() replaced with the shared Dialog
-// primitives. ask(message) resolves true/false; ask(message, { input:
-// "<placeholder>" }) renders a required text field and resolves the entered
-// string, or null on cancel. Messages keep their \n structure (pre-line).
-function useConfirmDialog() {
-  const [pending, setPending] = useState(null);
-  const [inputValue, setInputValue] = useState("");
-  // The resolver lives in a ref and the close handler is stable —
-  // Dialog's focus effect is keyed on onClose, so an inline handler that
-  // changes identity per keystroke would refocus the panel and blur the
-  // prompt input on every character (Codex P2).
-  const pendingRef = useRef(null);
-  const ask = useCallback(
-    (message, opts = {}) =>
-      new Promise((resolve) => {
-        setInputValue("");
-        pendingRef.current = { message, ...opts, resolve };
-        setPending(pendingRef.current);
-      }),
-    [],
-  );
-  const settle = useCallback((result) => {
-    if (pendingRef.current) pendingRef.current.resolve(result);
-    pendingRef.current = null;
-    setPending(null);
-  }, []);
-  const handleCancel = useCallback(() => {
-    settle(pendingRef.current && pendingRef.current.input ? null : false);
-  }, [settle]);
-  // Dialog focuses its panel via setTimeout on open — an autoFocus attribute
-  // loses that race, so the prompt input claims focus just after it.
-  const inputRef = useRef(null);
-  useEffect(() => {
-    if (!pending || !pending.input) return undefined;
-    const t = setTimeout(() => inputRef.current && inputRef.current.focus(), 50);
-    return () => clearTimeout(t);
-  }, [pending]);
-  const element = pending ? (
-    <Dialog open size="sm" onClose={handleCancel} aria-label="Confirmation">
-      <DialogBody>
-        <div style={{ fontSize: 14, color: ESTIMATE_TEXT, whiteSpace: "pre-line", lineHeight: 1.5 }}>
-          {pending.message}
-        </div>
-        {pending.input && (
-          <input
-            ref={inputRef}
-            value={inputValue}
-            onChange={(e) => setInputValue(e.target.value)}
-            placeholder={pending.input}
-            style={{ ...inputStyle, marginTop: 12 }}
-          />
-        )}
-      </DialogBody>
-      <DialogFooter>
-        <Button variant="secondary" onClick={handleCancel}>
-          Cancel
-        </Button>
-        <Button
-          onClick={() => settle(pending.input ? inputValue.trim() : true)}
-          disabled={pending.input ? !inputValue.trim() : false}
-        >
-          {pending.confirmLabel || "Confirm"}
-        </Button>
-      </DialogFooter>
-    </Dialog>
-  ) : null;
-  return [ask, element];
-}
 
 // C1/C2 restyle: the detail pane's chrome constants now carry the V2 zinc
 // ramp (whites/greys/black — owner direction). Names kept so the ~200
@@ -1928,18 +1860,8 @@ export function ProjectDetail({
       .catch(() => { /* product fields can still accept free text */ });
   }, [typeCfg, productCatalog.length]);
 
-  function handleProductSelect(fieldKey, product) {
-    const productName = product?.name || product?.product_name || "";
-    const epaRegistration = product?.epa_reg_number || product?.epaRegNumber || "";
-    const activeIngredient = product?.active_ingredient || product?.activeIngredient || "";
-    const hasEpaField = typeCfg?.findingsFields?.some((field) => field.key === "epa_registration");
-    const hasActiveIngredientField = typeCfg?.findingsFields?.some((field) => field.key === "active_ingredient");
-    setEditFindings((f) => ({
-      ...f,
-      [fieldKey]: productName || f[fieldKey] || "",
-      ...(hasEpaField && epaRegistration ? { epa_registration: epaRegistration } : {}),
-      ...(hasActiveIngredientField && activeIngredient ? { active_ingredient: activeIngredient } : {}),
-    }));
+  function handleProductSelect(change) {
+    setEditFindings((f) => ({ ...f, ...productFacts(typeCfg?.findingsFields, f, change) }));
     markDirty();
   }
 
@@ -2983,7 +2905,7 @@ export function ProjectDetail({
               }}
               inputStyle={inputStyle}
               products={productCatalog}
-              onProductSelect={(product) => handleProductSelect(field.key, product)}
+              onProductSelect={handleProductSelect}
             />
           </div>
         ))}

@@ -1839,22 +1839,22 @@
     },
     {
       "endpoint": "/admin/pricing-config/discount-rules",
-      "reviewed": "Handler: service_discount_rules select, empty on error; read end to end.",
+      "reviewed": "Handler: service_discount_rules select; read end to end. 2026-12-19: a database error is now passed on instead of answering an empty list, nothing else changed.",
       "scope": "broad",
       "signals": [],
       "unresolved": [],
-      "hash": "5e57ce7ce2c7a16d84755913c70e237f",
+      "hash": "1fcc998f0798cbbb8940eef4a1efa9cc",
       "freeText": {
         "notes": "note"
       }
     },
     {
       "endpoint": "/admin/pricing-config/lawn-brackets",
-      "reviewed": "Handler: lawn_pricing_brackets select grouped by track in memory, empty on error; read end to end.",
+      "reviewed": "Handler: lawn_pricing_brackets select grouped by track in memory; read end to end. 2026-12-19: a database error is now passed on instead of answering an empty list, nothing else changed.",
       "scope": "broad",
       "signals": [],
       "unresolved": [],
-      "hash": "846c25670494989f4a0d530f07396c65"
+      "hash": "fc77209c3a897f6e5c77c2b795b511c6"
     },
     {
       "endpoint": "/admin/pricing/offers",
@@ -2022,14 +2022,6 @@
       "signals": [],
       "unresolved": [],
       "hash": "d8be6622ba22d377d932198d0159ecdb"
-    },
-    {
-      "endpoint": "/admin/route-scorecard/status",
-      "reviewed": "Handler + routeScorecardEnabled (day-scorecard.js): returns one boolean from an env gate; read end to end.",
-      "scope": "broad",
-      "signals": [],
-      "unresolved": [],
-      "hash": "e6cf50d9fce6839d958d383ef9aa7ad3"
     },
     {
       "endpoint": "/admin/schedule/annual-prepay-availability",

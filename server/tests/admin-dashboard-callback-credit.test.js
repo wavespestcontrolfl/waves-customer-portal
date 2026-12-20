@@ -75,7 +75,9 @@ test('gate on: the callbacks move to the technician whose visits they correct; j
 
   expect(row(kpis, OWNER)).toMatchObject({ jobs: 10, revenue: 1000, callbacks: 0, callbackRate: 0 });
   expect(row(kpis, HIRE)).toMatchObject({ jobs: 8, revenue: 800, callbacks: 2, callbackRate: 25 });
-  expect(callbackCreditByTechnician).toHaveBeenCalledWith(fakeDb, expect.objectContaining({ start: expect.any(String), endDate: expect.any(String) }));
+  expect(callbackCreditByTechnician).toHaveBeenCalledWith(fakeDb, expect.objectContaining({
+    start: expect.any(String), endDate: expect.any(String), excludeInternalTests: true, // the same visits as the jobs count
+  }));
 });
 
 test('gate on: a credited technician with no job in the window gets a row; an id with no technicians row joins Unassigned', async () => {
