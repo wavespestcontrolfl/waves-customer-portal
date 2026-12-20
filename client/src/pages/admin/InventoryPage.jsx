@@ -4822,7 +4822,7 @@ function ProtocolsTab({
   const [editingRow, setEditingRow] = useState(null);
   const [editForm, setEditForm] = useState({});
   const [showAdd, setShowAdd] = useState(null);
-  const [adding, setAdding] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [newRow, setNewRow] = useState({
     productId: "",
     usageAmount: "",
@@ -4897,6 +4897,7 @@ function ProtocolsTab({
     });
   };
   const saveEdit = async (id) => {
+    setSaving(true);
     try {
       await adminFetch(`/admin/inventory/service-usage/${id}`, {
         method: "PUT",
@@ -4907,6 +4908,8 @@ function ProtocolsTab({
       load();
     } catch (e) {
       showToast(`Failed: ${e.message}`);
+    } finally {
+      setSaving(false);
     }
   };
   const [removing, setRemoving] = useState(null);
@@ -4921,7 +4924,7 @@ function ProtocolsTab({
       showToast("Select a product");
       return;
     }
-    setAdding(true);
+    setSaving(true);
     try {
       await adminFetch("/admin/inventory/service-usage", {
         method: "POST",
@@ -4949,7 +4952,7 @@ function ProtocolsTab({
     } catch (e) {
       showToast(`Failed: ${e.message}`);
     } finally {
-      setAdding(false);
+      setSaving(false);
     }
   };
   if (loadError) return <LoadRetry what="protocols" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
@@ -5024,14 +5027,8 @@ function ProtocolsTab({
       {showAdd && !services.find((s) => s.serviceType === showAdd) && (
         <Card className="mb-3 p-4">
           <h2 className="inv-detail-title">{showAdd}</h2>
-          <AddProtocolRow
-            products={products}
-            newRow={newRow}
-            setNewRow={setNewRow}
-            unitOpts={unitOpts} adding={adding}
-            onAdd={() => addRow(showAdd)}
-            onCancel={() => setShowAdd(null)}
-          />
+          <UsageForm products={products} row={newRow} setRow={setNewRow} unitOpts={unitOpts} saving={saving} action="Add product"
+            onSave={() => addRow(showAdd)} onCancel={() => setShowAdd(null)} />
         </Card>
       )}
       {visibleServices.length === 0 && !showAdd && (
@@ -5047,40 +5044,14 @@ function ProtocolsTab({
         return (
           <Card
             key={svc.serviceType}
-            className={
-              highlightService
-                ? "p-5 mb-3 border-warn-fg ring-2 ring-warn-bg"
-                : "p-5 mb-3"
-            }
+            className={cn("mb-3 p-4", highlightService && "border-warn-fg ring-2 ring-warn-bg")}
           >
-            {" "}
-            <div className="flex justify-between items-center mb-[12px]">
-              {" "}
-              <div className="text-ui-body font-medium text-zinc-900">
-                {svc.serviceType}
-              </div>{" "}
-              <div className="flex gap-[8px] items-center">
-                {" "}
-                <div className="text-ui-body font-medium text-zinc-900">
-                  ${svc.totalCost.toFixed(2)}/app
-                </div>{" "}
-                <Button
-                  onClick={() => {
-                    setCostHighlightLine(null);
-                    setShowAdd(
-                      showAdd === svc.serviceType ? null : svc.serviceType,
-                    );
-                  }}
-                  variant="primary"
-                >
-                  + Product
-                </Button>{" "}
-              </div>{" "}
-            </div>{" "}
-            {/* overflow-x wrapper: phones scroll the wide table instead of
-                 clipping it; index.css adds the scroll-shadow affordance. */}
-            <div className="overflow-x-auto">
-              <Table className="w-full">
+            <div className="mb-3 flex items-baseline justify-between gap-3">
+              <h2 className="inv-detail-title !m-0">{svc.serviceType}</h2>
+              <span className="shrink-0 text-ui-body font-medium text-zinc-900 u-nums">${svc.totalCost.toFixed(2)}/app</span>
+            </div>
+            <div className="-mx-4">
+              <Table layout="records" aria-label={`${svc.serviceType} products`}>
                 <THead>
                   <TR>
                     {[
@@ -5090,7 +5061,6 @@ function ProtocolsTab({
                       "Best Price",
                       "Cost/App",
                       "Cost Source",
-                      "Primary",
                       "Notes",
                       "",
                     ].map((h) => (
@@ -5104,106 +5074,11 @@ function ProtocolsTab({
                       costHighlightLine === serviceLine &&
                       (p.costWarning || !p.costPerApp);
                     return editingRow === p.id ? (
-                      <TR key={p.id} className="bg-zinc-50">
-                        <TD className="font-medium">{p.productName}</TD>
-                        <TD>
-                          <div className="flex gap-[4px]">
-                            <Input
-                              value={editForm.usageAmount}
-                              onChange={(e) =>
-                                setEditForm((f) => ({
-                                  ...f,
-                                  usageAmount: e.target.value,
-                                }))
-                              }
-                              type="number"
-                              step="0.01"
-                              className="w-[60px]"
-                            />
-
-                            <Select
-                              value={editForm.usageUnit}
-                              onChange={(e) =>
-                                setEditForm((f) => ({
-                                  ...f,
-                                  usageUnit: e.target.value,
-                                }))
-                              }
-                              className="w-[70px]"
-                            >
-                              {unitOpts.map((u) => (
-                                <option key={u} value={u}>
-                                  {u}
-                                </option>
-                              ))}
-                            </Select>
-                          </div>
-                        </TD>
-                        <TD>
-                          <Input
-                            value={editForm.usagePer1000sf}
-                            onChange={(e) =>
-                              setEditForm((f) => ({
-                                ...f,
-                                usagePer1000sf: e.target.value,
-                              }))
-                            }
-                            type="number"
-                            step="0.001"
-                            placeholder="—"
-                            className="w-[70px]"
-                          />
-                        </TD>
-                        <TD nums>
-                          {p.bestPrice
-                            ? `$${parseFloat(p.bestPrice).toFixed(2)}`
-                            : "—"}
-                        </TD>
-                        <TD nums className="text-zinc-900">
-                          {p.costPerApp ? `$${p.costPerApp.toFixed(2)}` : "—"}
-                        </TD>
-                        <TD className="text-ink-secondary">
-                          {costSourceLabel(p)}
-                        </TD>
-                        <TD>
-                          <Checkbox
-                            aria-label={`Set ${p.productName} as primary`}
-                            checked={editForm.isPrimary}
-                            onChange={(e) =>
-                              setEditForm((f) => ({
-                                ...f,
-                                isPrimary: e.target.checked,
-                              }))
-                            }
-                          />
-                        </TD>
-                        <TD>
-                          <Input
-                            value={editForm.notes}
-                            onChange={(e) =>
-                              setEditForm((f) => ({
-                                ...f,
-                                notes: e.target.value,
-                              }))
-                            }
-                            className="w-full"
-                          />
-                        </TD>
-                        <TD className="w-[80px]">
-                          <div className="flex gap-[4px]">
-                            <Button
-                              onClick={() => saveEdit(p.id)}
-                              variant="primary"
-                            >
-                              Save
-                            </Button>
-                            <Button
-                              onClick={() => setEditingRow(null)}
-                              variant="secondary"
-                            >
-                              ×
-                            </Button>
-                          </div>
+                      <TR key={p.id}>
+                        <TD colSpan={8}>
+                          <h3 className="inv-detail-title">{p.productName}</h3>
+                          <UsageForm row={editForm} setRow={setEditForm} unitOpts={unitOpts} saving={saving} action="Save"
+                            onSave={() => saveEdit(p.id)} onCancel={() => setEditingRow(null)} />
                         </TD>
                       </TR>
                     ) : (
@@ -5215,40 +5090,21 @@ function ProtocolsTab({
                           {p.productName}{" "}
                           {p.isPrimary && <Badge tone="neutral">Primary</Badge>}
                         </TD>
-                        <TD nums>
-                          {p.usageAmount ?? "—"} {p.usageUnit}
+                        <TD nums data-label="Usage">{p.usageAmount ?? "—"} {unitText(p.usageUnit)}</TD>
+                        <TD nums data-label="Per 1000sf">{p.usagePer1000sf || "—"}</TD>
+                        <TD nums data-label="Best price">{p.bestPrice ? `$${parseFloat(p.bestPrice).toFixed(2)}` : "—"}</TD>
+                        <TD nums data-label="Cost/App">{p.costPerApp ? `$${p.costPerApp.toFixed(2)}` : "—"}</TD>
+                        <TD data-label="Cost source">
+                          <div>
+                            {costSourceLabel(p)}
+                            {p.costWarning && <div className="text-warn-fg">{p.costWarning}</div>}
+                          </div>
                         </TD>
-                        <TD nums>{p.usagePer1000sf || "—"}</TD>
-                        <TD nums>
-                          {p.bestPrice
-                            ? `$${parseFloat(p.bestPrice).toFixed(2)}`
-                            : "—"}
-                        </TD>
-                        <TD nums className="text-zinc-900">
-                          {p.costPerApp ? `$${p.costPerApp.toFixed(2)}` : "—"}
-                        </TD>
-                        <TD title={p.costWarning || ""}>
-                          {costSourceLabel(p)}
-                        </TD>
-                        <TD />
-                        <TD className="text-ink-secondary max-w-[200px] overflow-hidden whitespace-nowrap text-ellipsis">
-                          {p.notes || "—"}
-                        </TD>
-                        <TD className="w-[80px]">
-                          <div className="flex gap-[4px]">
-                            <Button
-                              onClick={() => startEdit(p)}
-                              variant="secondary"
-                            >
-                              Edit
-                            </Button>{" "}
-                            <Button
-                              aria-label={`Remove ${p.productName}`}
-                              onClick={() => setRemoving({ ...p, serviceType: svc.serviceType })}
-                              variant="danger"
-                            >
-                              ×
-                            </Button>{" "}
+                        <TD data-label="Notes" className="text-ink-secondary">{p.notes || "—"}</TD>
+                        <TD>
+                          <div className="grid grid-cols-2 gap-2">
+                            <Button variant="ghost" aria-label={`Remove ${p.productName}`} onClick={() => setRemoving({ ...p, serviceType: svc.serviceType })}>Remove</Button>
+                            <Button variant="primary" onClick={() => startEdit(p)}>Edit</Button>
                           </div>
                         </TD>
                       </TR>
@@ -5257,17 +5113,15 @@ function ProtocolsTab({
                 </TBody>
               </Table>
             </div>
-            {showAdd === svc.serviceType && (
-              <Card className="mt-[8px] p-3 bg-zinc-50">
-                <AddProtocolRow
-                  products={products}
-                  newRow={newRow}
-                  setNewRow={setNewRow}
-                  unitOpts={unitOpts} adding={adding}
-                  onAdd={() => addRow(svc.serviceType)}
-                  onCancel={() => setShowAdd(null)}
-                />{" "}
-              </Card>
+            {showAdd === svc.serviceType ? (
+              <div className="mt-3">
+                <UsageForm products={products} row={newRow} setRow={setNewRow} unitOpts={unitOpts} saving={saving} action="Add product"
+                  onSave={() => addRow(svc.serviceType)} onCancel={() => setShowAdd(null)} />
+              </div>
+            ) : (
+              <Button variant="primary" className="mt-3 w-full md:w-auto" onClick={() => { setCostHighlightLine(null); setShowAdd(svc.serviceType); }}>
+                Add product
+              </Button>
             )}
           </Card>
         );
@@ -5285,34 +5139,37 @@ function ProtocolsTab({
     </div>
   );
 }
-function AddProtocolRow({ products, newRow, setNewRow, unitOpts, adding, onAdd, onCancel }) {
-  const set = (key, value) => setNewRow((row) => ({ ...row, [key]: value }));
+// Adds a product to a service, or (without the product list) edits one that is there.
+function UsageForm({ products, row, setRow, unitOpts, saving, action, onSave, onCancel }) {
+  const set = (key, value) => setRow((prev) => ({ ...prev, [key]: value }));
   return (
     <div className="grid grid-cols-2 items-end gap-3 md:grid-cols-4">
-      <Field label="Product" className="col-span-full">
-        <Select value={newRow.productId} onChange={(e) => set("productId", e.target.value)}>
-          <option value="">Select...</option>
-          {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </Select>
-      </Field>
+      {products && (
+        <Field label="Product" className="col-span-full">
+          <Select value={row.productId} onChange={(e) => set("productId", e.target.value)}>
+            <option value="">Select...</option>
+            {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </Select>
+        </Field>
+      )}
       <Field label="Amount">
-        <Input type="number" inputMode="decimal" step="0.01" value={newRow.usageAmount} onChange={(e) => set("usageAmount", e.target.value)} />
+        <Input type="number" inputMode="decimal" step="0.01" value={row.usageAmount} onChange={(e) => set("usageAmount", e.target.value)} />
       </Field>
       <Field label="Unit">
-        <Select value={newRow.usageUnit} onChange={(e) => set("usageUnit", e.target.value)}>
+        <Select value={row.usageUnit} onChange={(e) => set("usageUnit", e.target.value)}>
           {unitOpts.map((u) => <option key={u} value={u}>{unitText(u)}</option>)}
         </Select>
       </Field>
       <Field label="Per 1000sf">
-        <Input type="number" inputMode="decimal" step="0.001" value={newRow.usagePer1000sf} onChange={(e) => set("usagePer1000sf", e.target.value)} />
+        <Input type="number" inputMode="decimal" step="0.001" value={row.usagePer1000sf} onChange={(e) => set("usagePer1000sf", e.target.value)} />
       </Field>
-      <Checkbox label="Primary" checked={newRow.isPrimary} onChange={(e) => set("isPrimary", e.target.checked)} />
+      <Checkbox label="Primary" checked={row.isPrimary} onChange={(e) => set("isPrimary", e.target.checked)} />
       <Field label="Notes" className="col-span-full">
-        <Input value={newRow.notes} onChange={(e) => set("notes", e.target.value)} />
+        <Input value={row.notes} onChange={(e) => set("notes", e.target.value)} />
       </Field>
       <div className="col-span-full grid grid-cols-2 gap-2">
         <Button variant="ghost" className="w-full" onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" className="w-full" disabled={adding} onClick={onAdd}>Add product</Button>
+        <Button variant="primary" className="w-full" disabled={saving} onClick={onSave}>{action}</Button>
       </div>
     </div>
   );
