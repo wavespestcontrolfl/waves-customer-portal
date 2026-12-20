@@ -111,7 +111,6 @@ const HEADER_DEFAULTS = {
   navGridClassName: "grid-cols-2 lg:grid-cols-4",
   secondarySections: [],
   secondaryNavGridClassName: "grid-cols-2 lg:grid-cols-4",
-  hideSectionPicker: false,
   headingLevel: 1,
   sticky: true,
   variant: "workspace",
@@ -172,7 +171,7 @@ export default function AdminCommandHeader(rawProps) {
     className,
     headingLevel,
     sticky,
-    variant, hideSectionPicker,
+    variant,
   } = withHeaderDefaults(rawProps);
   const density = useUiDensity();
   const presentation = PRESENTATIONS[variant];
@@ -286,12 +285,11 @@ export default function AdminCommandHeader(rawProps) {
         {rawProps.beforeSections}
         {hasSections && (
           <AdminSectionNav
-            workspace={variant === "workspace"} hideSectionPicker={hideSectionPicker}
+            workspace={variant === "workspace"}
             label={ariaLabel || `${title} section`}
             className={cn(presentation.nav, navGridClassName)}
             active={activeKey}
             items={[...sections, ...overflowSections]}
-            onChange={onSectionChange}
           >
             {renderSections(sections, activeKey, onSectionChange)}
             <OverflowSectionsTrigger
@@ -307,10 +305,9 @@ export default function AdminCommandHeader(rawProps) {
         )}
         {hasSecondary && (
           <AdminSectionNav
-            workspace={variant === "workspace"} hideSectionPicker={hideSectionPicker}
+            workspace={variant === "workspace"}
             active={secondaryActiveKey}
             items={secondarySections}
-            onChange={onSecondaryChange}
             label={secondaryAriaLabel || `${title} sub-section`}
             className={cn(
               presentation.nav,

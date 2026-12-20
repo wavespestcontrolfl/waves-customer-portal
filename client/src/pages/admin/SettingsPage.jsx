@@ -371,7 +371,7 @@ export default function SettingsPage() {
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary staff-settings">
-      <AdminCommandHeader hideSectionPicker
+      <AdminCommandHeader
         variant="workspace"
         title="Settings"
         icon={SettingsIcon}

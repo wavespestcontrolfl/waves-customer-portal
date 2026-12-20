@@ -137,7 +137,7 @@ export default function AgentsHubPage() {
 
   return (
     <div className="flex flex-col bg-surface-page min-h-[calc(100vh-64px)] max-w-[1300px] mx-auto">
-      <AdminCommandHeader hideSectionPicker
+      <AdminCommandHeader
         title="Agents"
         icon={Bot}
         sections={VISIBLE_TABS}
