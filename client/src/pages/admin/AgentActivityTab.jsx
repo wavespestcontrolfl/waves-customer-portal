@@ -155,7 +155,7 @@ function ActivityRow({ item, onReview, onDone, doneBusy, focused }) {
   // The server sends `version` only for a row that can still be marked done.
   const canDone = item.kind === "digest" && !!item.notificationId && !!item.version;
   const doneButton = canDone && (
-    <Button size="sm" variant="secondary" onClick={() => onDone?.(item)} disabled={doneBusy}>
+    <Button size="sm" variant="ghost" onClick={() => onDone?.(item)} disabled={doneBusy}>
       Done
     </Button>
   );
@@ -362,7 +362,7 @@ export default function AgentActivityTab() {
       {error && (
         <div className="flex flex-wrap items-center justify-between gap-3 text-13 text-alert-fg" role="alert">
           <span>{error}</span>
-          <Button size="sm" variant="secondary" onClick={load} disabled={loading}>
+          <Button size="sm" onClick={load} disabled={loading}>
             {loading ? "Retrying…" : "Retry"}
           </Button>
         </div>

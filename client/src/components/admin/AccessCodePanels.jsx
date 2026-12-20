@@ -97,10 +97,10 @@ function Label({ children }) {
 function LifeToggle({ value, onChange, disabled }) {
   return (
     <div className="flex items-center gap-2" role="group" aria-label="How long the code works">
-      <Button size="sm" type="button" variant={value === "standing" ? "primary" : "secondary"} aria-pressed={value === "standing"} disabled={disabled} onClick={() => onChange("standing")}>
+      <Button size="sm" type="button" aria-pressed={value === "standing"} disabled={disabled} onClick={() => onChange("standing")}>
         Always
       </Button>
-      <Button size="sm" type="button" variant={value === "visit" ? "primary" : "secondary"} aria-pressed={value === "visit"} disabled={disabled} onClick={() => onChange("visit")}>
+      <Button size="sm" type="button" aria-pressed={value === "visit"} disabled={disabled} onClick={() => onChange("visit")}>
         This visit only
       </Button>
     </div>
@@ -246,7 +246,7 @@ export function ActiveCodeRow({ row, homes = [], onRetire }) {
         {confirming ? (
           <>
             <span className="text-ui-label text-ink-secondary">Retire this code?</span>
-            <Button size="sm" variant="secondary" disabled={busy} onClick={async () => { if (await run(() => onRetire(row), "Could not retire the code")) setConfirming(false); }}>
+            <Button size="sm" disabled={busy} onClick={async () => { if (await run(() => onRetire(row), "Could not retire the code")) setConfirming(false); }}>
               Yes, retire
             </Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>Keep</Button>

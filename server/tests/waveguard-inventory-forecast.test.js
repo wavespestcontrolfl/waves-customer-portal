@@ -68,6 +68,17 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 
+test('the day a product runs out follows the calendar when visit days come back as dates', async () => {
+  // A Wednesday and a Thursday: compared as text, "Thu" comes first and the Wednesday visit looks like the last one.
+  visits = readQuery([
+    { id: 'visit-1', scheduled_date: new Date('2030-01-09T00:00:00Z') },
+    { id: 'visit-2', scheduled_date: new Date('2030-01-10T00:00:00Z') },
+  ]);
+  const { products: [product] } = await buildWaveGuardInventoryForecast({ days: 2, limit: 20 });
+  expect(product).toMatchObject({ productId: 'short', firstShortDate: '2030-01-10' });
+  expect(product.appointments.map((visit) => visit.scheduledDate)).toEqual(['2030-01-09', '2030-01-10']);
+});
+
 test('forecast converts quantities, orders risks and preserves partial plan failures', async () => {
   const result = await buildWaveGuardInventoryForecast({ days: 2, limit: 20 });
   expect(result).toMatchObject({

@@ -3,6 +3,9 @@ import { describe, test, expect, beforeEach, afterEach } from 'vitest';
 import {
   checkGlassesCapability,
   getGlassesStatus,
+  isGlassesMicAvailable,
+  isGlassesMicReadySync,
+  warmGlassesCapability,
   captureGlassesPhoto,
   startGlassesClip,
   setGlassesInCase,
@@ -146,7 +149,11 @@ describe('wavesAdminGlasses native bridge', () => {
     window.webkit.messageHandlers.wavesAdmin.postMessage = (msg) => {
       posted.push(msg);
       setTimeout(() => {
-        if (msg.type === 'glassesStatus') {
+        if (msg.type === 'capabilities') {
+          window.dispatchEvent(new CustomEvent('wavesadmin:capabilities', {
+            detail: { requestId: msg.requestId, capabilities: ['handoffOpen', 'glasses'] },
+          }));
+        } else if (msg.type === 'glassesStatus') {
           window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
             detail: { requestId: msg.requestId, status: 'ok', connected: true, glassesMicReady: true },
           }));
@@ -164,5 +171,56 @@ describe('wavesAdminGlasses native bridge', () => {
     const rec = await startNativeGlassesRecorder({ onComplete: () => {}, onError: () => {} });
     expect(rec).toBeNull();
     expect(posted.some((m) => m.type === 'glassesStopVoice')).toBe(true);
+    expect(isGlassesMicReadySync()).toBe(false);
+  });
+
+  test('WavesAdmin/1.10 without glasses capability never sends glassesStatus and stays false synchronously', async () => {
+    window.webkit = {
+      messageHandlers: {
+        wavesAdmin: {
+          postMessage: (msg) => {
+            posted.push(msg);
+            if (msg.type === 'capabilities') {
+              setTimeout(() => {
+                window.dispatchEvent(new CustomEvent('wavesadmin:capabilities', {
+                  detail: { requestId: msg.requestId, capabilities: ['handoffOpen'] },
+                }));
+              }, 0);
+            }
+          },
+        },
+      },
+    };
+    expect(isGlassesMicReadySync()).toBe(false);
+    await expect(isGlassesMicAvailable()).resolves.toBe(false);
+    expect(isGlassesMicReadySync()).toBe(false);
+    expect(posted.some((m) => m.type === 'glassesStatus')).toBe(false);
+  });
+
+  test('warmGlassesCapability tracks passive mic readiness, clears on disconnect, and refreshes when stale', async () => {
+    expect(isGlassesMicReadySync()).toBe(false);
+    warmGlassesCapability();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(isGlassesMicReadySync()).toBe(true);
+
+    // Simulate 6 minutes elapsing without a deviceState event: sync check returns false
+    // without blocking and kicks off a background glassesStatus refresh for the next tap.
+    const realNow = Date.now;
+    const baseNow = realNow();
+    Date.now = () => baseNow + 6 * 60 * 1000;
+    try {
+      const beforeCount = posted.filter((m) => m.type === 'glassesStatus').length;
+      expect(isGlassesMicReadySync()).toBe(false);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(posted.filter((m) => m.type === 'glassesStatus').length).toBeGreaterThan(beforeCount);
+      expect(isGlassesMicReadySync()).toBe(true);
+    } finally {
+      Date.now = realNow;
+    }
+
+    window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
+      detail: { event: 'deviceState', connected: false, glassesMicReady: false },
+    }));
+    expect(isGlassesMicReadySync()).toBe(false);
   });
 });

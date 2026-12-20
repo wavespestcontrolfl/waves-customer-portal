@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { KeyRound, Search } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
   ActionFeedback, Badge, Button, Card, CardBody, Checkbox,
-  Field, Input, Select, Textarea, UiSurface,
+  Field, Input, SearchInput, Select, Textarea, UiSurface,
 } from "../../components/ui";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 import { FoundCodeCard } from "../../components/admin/AccessCodePanels";
@@ -321,8 +321,7 @@ function MergeIntoPanel({ neighborhood, initialTarget = null, busy, error, onSea
       ) : (
         <>
           <Field id={`merge-${neighborhood.id}-search`} label="Merge into">
-            <Input
-              type="search"
+            <SearchInput aria-label="Merge into"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               autoComplete="off"
@@ -539,7 +538,7 @@ function deriveGateCodesView({ onlyNeighborhood, tab, unplaced, unplacedFailed, 
 function GateCodesHeader({ sections, activeTab, onTabChange, busy, onNew, showSearch, search, onSearchChange, toast }) {
   return (
     <>
-      <AdminCommandHeader
+      <AdminCommandHeader hideSectionPicker
         variant="workspace"
         title="Neighborhood gate codes"
         icon={KeyRound}
@@ -551,23 +550,11 @@ function GateCodesHeader({ sections, activeTab, onTabChange, busy, onNew, showSe
       />
       {showSearch && (
         <div className="ui-field mb-3">
-          <label className="ui-label" htmlFor="gate-code-search">
-            Search people, addresses or neighborhoods
-          </label>
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-secondary"
-              size={16}
-              aria-hidden="true"
-            />
-            <Input
+          <SearchInput aria-label="Search people, addresses or neighborhoods"
               id="gate-code-search"
-              type="search"
-              className="pl-9"
               value={search}
               onChange={(event) => onSearchChange(event.target.value)}
             />
-          </div>
         </div>
       )}
       {toast && <ActionFeedback className="mb-3">{toast}</ActionFeedback>}

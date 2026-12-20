@@ -24,13 +24,21 @@ const D = {
   bg: "var(--surface-hover)",
   card: "var(--surface-primary)",
   border: "var(--border-default)",
-  heading: "var(--text-primary)",
+  borderStrong: "var(--border-strong)",
+  heading: "var(--waves-navy, var(--text-primary))",
   text: "var(--text-primary)",
   muted: "var(--text-secondary)",
-  green: "#15803D",
-  amber: "#A16207",
-  red: "#B91C1C",
-  blue: "#1D4ED8",
+  ocean: "var(--waves-ocean, #065a8c)",
+  ice: "var(--waves-ice, #e3f5fd)",
+  iceBorder: "var(--waves-ice-border, #b8e3fa)",
+  gold: "var(--waves-gold, #ffd700)",
+  goldBorder: "var(--waves-gold-border, #e0bd00)",
+  goldInk: "var(--waves-gold-ink, #04395e)",
+  green: "var(--status-green, #15803D)",
+  amber: "var(--status-amber, #A16207)",
+  red: "var(--waves-ring-alert, #c8312f)",
+  blue: "var(--waves-ocean, #065a8c)",
+  blueBg: "var(--waves-ice, #e3f5fd)",
   zinc: "var(--text-secondary)",
 };
 
@@ -157,11 +165,25 @@ function Bubble({ label, text, tone }) {
   );
 }
 
+function draftFilterStyle(selected) {
+  return {
+    minHeight: 44,
+    background: selected ? D.ice : D.card,
+    color: D.ocean,
+    border: `1px solid ${selected ? D.iceBorder : D.borderStrong}`,
+    borderRadius: 10,
+    padding: "6px 12px",
+    fontSize: 14,
+    fontWeight: selected ? 600 : 500,
+    cursor: "pointer",
+  };
+}
+
 function ActionButton({ children, onClick, disabled, tone }) {
   const palette = {
-    primary: { bg: D.heading, fg: D.card, border: D.heading },
-    danger: { bg: D.card, fg: D.red, border: "#FECACA" },
-    neutral: { bg: D.card, fg: D.text, border: D.border },
+    primary: { bg: D.gold, fg: D.goldInk, border: D.goldBorder, weight: 600 },
+    danger: { bg: "transparent", fg: D.red, border: "transparent", weight: 500 },
+    neutral: { bg: "transparent", fg: D.muted, border: "transparent", weight: 500 },
   }[tone || "neutral"];
   return (
     <button
@@ -172,10 +194,11 @@ function ActionButton({ children, onClick, disabled, tone }) {
         background: palette.bg,
         color: palette.fg,
         border: `1px solid ${palette.border}`,
-        borderRadius: 8,
-        padding: "7px 14px",
+        borderRadius: 10,
+        minHeight: 44,
+        padding: "8px 14px",
         fontSize: 14,
-        fontWeight: 500,
+        fontWeight: palette.weight,
         cursor: disabled ? "default" : "pointer",
         opacity: disabled ? 0.5 : 1,
       }}
@@ -196,12 +219,12 @@ function DraftCard({ draft, busy, onApprove, onRevise, onReject, onRevisionState
   }, [draft.id, onRevisionStateChange]);
 
   return (
-    <div style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 8, padding: 14, display: "grid", gap: 10 }}>
+    <div style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 14, boxShadow: "var(--waves-shadow-panel)", padding: 14, display: "grid", gap: 10 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span style={{ fontSize: 14, fontWeight: 700, color: D.heading }}>{draft.customerName || "Unknown customer"}</span>
         {toPhone && <span style={{ fontSize: 12, color: D.muted }}>{toPhone}</span>}
         <Chip>{laneLabel(lane)}</Chip>
-        {draft.intent && lane === "reply_draft" && <Chip bg="#DBEAFE" fg={D.blue}>{String(draft.intent).replace(/_/g, " ")}</Chip>}
+        {draft.intent && lane === "reply_draft" && <Chip bg={D.blueBg} fg={D.blue}>{String(draft.intent).replace(/_/g, " ")}</Chip>}
         <span style={{ marginLeft: "auto", fontSize: 12, color: D.muted }}>{timeLabel(draft.createdAt)}</span>
       </div>
 
@@ -223,10 +246,10 @@ function DraftCard({ draft, busy, onApprove, onRevise, onReject, onRevisionState
             style={{
               width: "100%",
               boxSizing: "border-box", background: D.card,
-              border: `1px solid ${D.border}`,
-              borderRadius: 8,
+              border: `1px solid ${D.borderStrong}`,
+              borderRadius: 10,
               padding: "8px 10px",
-              fontSize: 14,
+              fontSize: 16,
               color: D.text,
               lineHeight: 1.45,
               fontFamily: "inherit",
@@ -255,7 +278,7 @@ function DraftCard({ draft, busy, onApprove, onRevise, onReject, onRevisionState
               approve-as-written or reject — the server refuses a revision
               (PHOTO_TRIAGE_NOT_REVISABLE). Older ones stay revisable. */}
           {!(draft.intent === "photo_triage" && draft.flags?.gauge_version) && (
-            <ActionButton disabled={busy} onClick={() => {
+            <ActionButton tone="primary" disabled={busy} onClick={() => {
               onRevisionStateChange(draft.id, true);
               setRevising(true);
               setRevisedText(draft.draftResponse || "");
@@ -268,7 +291,7 @@ function DraftCard({ draft, busy, onApprove, onRevise, onReject, onRevisionState
           </ActionButton>
           <a
             href={communicationsHref(draft)}
-            style={{ marginLeft: "auto", fontSize: 13, color: D.blue, textDecoration: "none" }}
+            style={{ marginLeft: "auto", fontSize: 14, color: D.blue, textDecoration: "none" }}
           >
             Open in Communications
           </a>
@@ -468,11 +491,11 @@ export default function PendingDraftsTab({ embedded = false }) {
         </span>
         {lanes.length > 1 && (
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginLeft: 8 }}>
-            <button type="button" onClick={() => setLaneFilter("all")} style={{ background: effectiveFilter === "all" ? D.heading : D.card, color: effectiveFilter === "all" ? D.card : D.text, border: `1px solid ${D.border}`, borderRadius: 999, padding: "3px 10px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
+            <button type="button" onClick={() => setLaneFilter("all")} aria-pressed={effectiveFilter === "all"} style={draftFilterStyle(effectiveFilter === "all")}>
               All
             </button>
             {lanes.map(([lane, count]) => (
-              <button key={lane} type="button" onClick={() => setLaneFilter(lane)} style={{ background: effectiveFilter === lane ? D.heading : D.card, color: effectiveFilter === lane ? D.card : D.text, border: `1px solid ${D.border}`, borderRadius: 999, padding: "3px 10px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
+              <button key={lane} type="button" onClick={() => setLaneFilter(lane)} aria-pressed={effectiveFilter === lane} style={draftFilterStyle(effectiveFilter === lane)}>
                 {laneLabel(lane)} {count}
               </button>
             ))}
@@ -486,15 +509,15 @@ export default function PendingDraftsTab({ embedded = false }) {
       {error && (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, fontSize: 14, color: D.red }} role="alert">
           <span>{error}</span>
-          <button type="button" onClick={load} disabled={loading || busyId !== null} style={{ background: D.card, color: D.red, border: `1px solid ${D.red}`, borderRadius: 8, padding: "5px 12px", fontSize: 13, fontWeight: 500, cursor: loading ? "default" : "pointer" }}>
+          <button type="button" onClick={load} disabled={loading || busyId !== null} style={{ background: D.gold, color: D.goldInk, border: `1px solid ${D.goldBorder}`, borderRadius: 10, minHeight: 44, padding: "8px 14px", fontSize: 14, fontWeight: 600, cursor: loading ? "default" : "pointer" }}>
             {loading ? "Retrying…" : "Retry"}
           </button>
         </div>
       )}
 
       {!loading && !error && visible.length === 0 && (
-        <div style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 8, padding: 24, fontSize: 14, color: D.muted }}>
-          No pending drafts. Parked drafts from the click follow-up, campaign, seasonal, estimate-clarify, and photo-triage lanes land here for approval.
+        <div style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 14, boxShadow: "var(--waves-shadow-panel)", padding: 24, fontSize: 14, color: D.muted }}>
+          No pending drafts.
         </div>
       )}
 
@@ -524,7 +547,7 @@ export default function PendingDraftsTab({ embedded = false }) {
           type="button"
           onClick={loadOlder}
           disabled={loadingMore || busyId !== null}
-          style={{ justifySelf: "start", background: D.card, color: D.text, border: `1px solid ${D.border}`, borderRadius: 8, padding: "7px 14px", fontSize: 14, fontWeight: 500, cursor: loadingMore ? "default" : "pointer" }}
+          style={{ justifySelf: "start", background: D.gold, color: D.goldInk, border: `1px solid ${D.goldBorder}`, borderRadius: 10, minHeight: 44, padding: "8px 16px", fontSize: 14, fontWeight: 600, cursor: loadingMore ? "default" : "pointer" }}
         >
           {loadingMore ? "Loading older drafts" : "Load older drafts"}
         </button>

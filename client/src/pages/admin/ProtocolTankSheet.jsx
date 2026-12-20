@@ -391,7 +391,7 @@ export default function ProtocolTankSheet({ plan, safetyRules = [] }) {
   return (
     <>
       <Card className="p-4">
-        <div className="waves-field-no-print mb-4 flex justify-end"><Button variant="secondary" onClick={() => window.print()}>Print mixing reference</Button></div>
+        <div className="waves-field-no-print mb-4 flex justify-end"><Button onClick={() => window.print()}>Print mixing reference</Button></div>
         <FieldDocumentBody className="field-document-scroll protocol-tank-document">
           {renderSheet(false)}
         </FieldDocumentBody>

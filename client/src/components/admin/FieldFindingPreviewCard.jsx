@@ -51,7 +51,7 @@ function PhotoTakedownButton({ active, estimateId, status, state }) {
   };
   return (
     <div className="mt-2">
-      <Button type="button" variant="secondary" disabled={removing} onClick={onRemove}>Remove photo from customer view</Button>
+      <Button type="button" variant="ghost" disabled={removing} onClick={onRemove}>Remove photo from customer view</Button>
       {err && <div role="alert" className="mt-1 text-14 text-red-700">{err}</div>}
     </div>
   );

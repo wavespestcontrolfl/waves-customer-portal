@@ -9,12 +9,13 @@ import React, {
   useMemo,
 } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, ChevronDown, Clock, FilePlus2, Network, Trash2, Search, SlidersHorizontal } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, ChevronDown, Clock, FilePlus2, Network, Trash2 } from "lucide-react";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import { LeadVisitDisclosure } from "../../components/admin/SourceVisitLinks";
+import { MobileCreateAction } from "../../components/admin/AdminMobileActionSlot";
 import useIsMobile from "../../hooks/useIsMobile";
 import { useFeatureFlag } from "../../hooks/useFeatureFlag";
 import {
@@ -28,11 +29,10 @@ import {
   DialogTitle,
   Field,
   Input,
+  SearchInput,
   Select,
   Table,
-  TableColumnPicker,
   TablePagination,
-  TableToolbar,
   TBody,
   TD,
   TH,
@@ -49,6 +49,7 @@ import { isConsultationVisit } from "../../lib/consultationVisit";
 import ConsultationStatsPanel from "./ConsultationStatsPanel";
 import LeadFollowUpPanel from "../../components/admin/LeadFollowUpPanel";
 import ActionSlider from "../../components/admin/ActionSlider";
+import SectionChips from "../../components/admin/SectionChips";
 import { appointmentStartTimes, leadAppointmentDraft, withAppointmentService } from "../../lib/leadAppointmentDraft";
 import { leadServiceAddress } from "../../utils/format-address";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -432,6 +433,15 @@ const STATUSES = [
   "duplicate",
   "handled",
 ];
+const stageLabel = (status) => {
+  const words = status.replace(/_/g, " ");
+  return words[0].toUpperCase() + words.slice(1);
+};
+const LEAD_STAGE_OPTIONS = [
+  { value: "open", label: "Open" },
+  { value: "all", label: "All" },
+  ...STATUSES.map((value) => ({ value, label: stageLabel(value) })),
+];
 const CLOSED_STATUSES = [
   "won",
   "lost",
@@ -501,7 +511,7 @@ function LeadStage({ lead, updateLeadStatus, phone }) {
     >
       {/* 'handled' is system-set only: shown for a lead that has it, never offered */}
       {STATUSES.filter((s) => s !== "handled" || lead.status === "handled").map((s) => (
-        <option key={s} value={s}>{s.replace(/_/g, " ")}</option>
+        <option key={s} value={s}>{stageLabel(s)}</option>
       ))}
     </Select>
   );
@@ -1042,8 +1052,8 @@ function LeadCustomerPicker({ lead, selectedId, onPick }) {
   return (
     <div className="mb-3 grid gap-2">
       <Field label="Customer" required>
-        <Input
-          type="search"
+        <SearchInput
+          aria-label="Customer"
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -1284,13 +1294,12 @@ const LEAD_FILTER_KEYS = {
   search: "leadSearch",
   sort: "leadSort",
   page: "leadPage",
-  pageSize: "leadPageSize",
   source_name: "source_name",
   start_date: "start_date",
   end_date: "end_date",
   builder_warranty: "builder_warranty",
 };
-const LEAD_PAGE_SIZES = [25, 50, 100, 200];
+const LEAD_PAGE_SIZE = 50;
 const LEAD_VIEWS = [
   { value: "table", label: "List" },
   { value: "board", label: "Board" },
@@ -1309,37 +1318,23 @@ const LEAD_TABLE_COLUMNS = [
 ];
 const ALL_LEAD_TABLE_COLUMNS = LEAD_TABLE_COLUMNS.map((column) => column.id);
 
-function leadPageSizeFromParams(params) {
-  const requested = Number.parseInt(params.get("leadPageSize"), 10);
-  if (!Number.isFinite(requested)) return 50;
-  return LEAD_PAGE_SIZES.reduce(
-    (closest, size) =>
-      Math.abs(size - requested) < Math.abs(closest - requested)
-        ? size
-        : closest,
-    50,
-  );
-}
-
 // A link to one lead, a search or a source report looks at every stage unless it names one; the plain list shows open leads.
 function leadStatusFromParams(params, drill) {
   const status = params.get("leadStatus");
   if (status === "all") return "";
   if (["open", ...STATUSES].includes(status)) return status;
-  if (["lead", "leadId", "search"].some((key) => params.has(key))) return "";
+  if (["lead", "leadId", "search", "leadSearch"].some((key) => params.get(key))) return "";
   return drill?.status ?? "open";
 }
 
 function leadFiltersFromParams(params) {
   const drill = readSourceDrillParams(params);
-  const tableControlsEnabled = params.get("tableControls") === "1";
   return {
     status: leadStatusFromParams(params, drill),
     // `search` is what links send (Agent Ops: "follow up with this number").
     search: params.get("leadSearch") || params.get("search") || "",
     sort: params.get("leadSort") || "first_contact_at",
     page: Math.max(1, Number.parseInt(params.get("leadPage"), 10) || 1),
-    pageSize: tableControlsEnabled ? leadPageSizeFromParams(params) : 50,
     source_name: params.get("source_name") || "",
     start_date: params.get("start_date") || drill?.start_date || "",
     end_date: params.get("end_date") || drill?.end_date || "",
@@ -1457,10 +1452,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     ...f, customer_id: typeof pick === "function" ? pick(f.customer_id) : pick,
   })), []);
   const [contactMatches, setContactMatches] = useState(null);
-  const tableControlsEnabled = searchParams.get("tableControls") === "1";
-  const [visibleLeadColumns, setVisibleLeadColumns] = useState(
-    ALL_LEAD_TABLE_COLUMNS,
-  );
   useEffect(() => {
     setContactMatches(null);
     if (showModal !== "newLead" || (!formData.phone && !formData.email))
@@ -1504,19 +1495,18 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             updated.delete(key),
           );
           if (!next.source_name) updated.delete("period_label");
+          // Only what differs from the plain list stays in the address.
+          const plain = { status: next.status, page: 1, sort: "first_contact_at" };
           for (const [key, param] of Object.entries(LEAD_FILTER_KEYS)) {
-            if (key === "status") updated.set(param, next[key] || "all");
-            else if (key === "pageSize") {
-              if (
-                params.get("tableControls") === "1" &&
-                next[key] !== 50
-              )
-                updated.set(param, String(next[key]));
-              else updated.delete(param);
-            } else if (next[key] && !(key === "page" && next[key] === 1))
-              updated.set(param, String(next[key]));
+            if (next[key] && next[key] !== plain[key]) updated.set(param, String(next[key]));
             else updated.delete(param);
           }
+          // A stage is kept when somebody chose it, "All" too. Without one, a typed word looks at every stage and an empty box
+          // shows open leads again.
+          const stage = next.status === current.status
+            ? params.get("leadStatus") || params.get("status")
+            : next.status || "all";
+          if (stage && (stage !== "open" || next.search || next.source_name)) updated.set("leadStatus", stage);
           return updated;
         },
         {
@@ -1526,7 +1516,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     },
     [setSearchParams],
   );
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [debouncedSearch, setDebouncedSearch] = useState(filters.search);
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(filters.search), 250);
@@ -1536,8 +1525,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const [sourcePeriodLabel, setSourcePeriodLabel] = useState(
     () => readSourceDrillParams()?.period_label || "",
   );
-  const pipelineView =
-    searchParams.get("leadView") === "board" ? "board" : "table";
+  // The board works by dragging cards, so a phone always gets the list.
+  const boardOpen = !phone && searchParams.get("leadView") === "board";
   const setPipelineView = useCallback(
     (view) => {
       setSearchParams(
@@ -1624,6 +1613,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   }, []);
   const loadLeads = useCallback(
     async ({ silent = false } = {}) => {
+      // A word that is still being typed has already changed the stage: wait, and ask once for both.
+      if (filters.search !== debouncedSearch) return;
       // The requested scope depends on the view + filters, so a slow response
       // from a superseded request (quick Table↔Board toggle, filter change)
       // must never overwrite the current view's rows — only the newest
@@ -1635,22 +1626,16 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           setPipelineLoadState("loading");
         }
         const params = new URLSearchParams();
-        if (linkedLeadId) params.set("id", linkedLeadId);
         // List and board apply the same server-side filters and pagination.
-        const status = filters.status;
-        if (status) params.set("status", status);
-        if (debouncedSearch.trim())
-          params.set("search", debouncedSearch.trim());
-        if (filters.source_name) params.set("source_name", filters.source_name);
-        if (filters.builder_warranty)
-          params.set("builder_warranty", filters.builder_warranty);
-        if (filters.start_date) params.set("start_date", filters.start_date);
-        if (filters.end_date) params.set("end_date", filters.end_date);
+        const narrow = { ...filters, id: linkedLeadId, search: debouncedSearch.trim() };
+        ["id", "status", "search", "source_name", "builder_warranty", "start_date", "end_date"].forEach((key) => {
+          if (narrow[key]) params.set(key, narrow[key]);
+        });
         const sortField = { received_oldest: "first_contact_at", source_desc: "source" }[filters.sort] || filters.sort;
         params.set("sort", sortField);
         params.set("order", ["name", "source", "received_oldest"].includes(filters.sort) ? "asc" : "desc");
         params.set("page", filters.page);
-        params.set("limit", String(filters.pageSize));
+        params.set("limit", String(LEAD_PAGE_SIZE));
         const data = await adminFetch(`/admin/leads?${params}`);
         if (requestId !== leadsRequestRef.current) return; // superseded
         const total = data.total || 0;
@@ -1681,26 +1666,20 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       filters.status,
       filters.sort,
       filters.page,
-      filters.pageSize,
       filters.source_name,
       filters.start_date,
       filters.end_date,
       filters.builder_warranty,
+      filters.search,
       debouncedSearch,
     ],
   );
+  // A lead that leaves the list can empty the last page.
   useEffect(() => {
-    if (!tableControlsEnabled || pipelineLoadState !== "success") return;
-    const lastPage = Math.max(1, Math.ceil(leadsTotal / filters.pageSize));
+    if (pipelineLoadState !== "success") return;
+    const lastPage = Math.max(1, Math.ceil(leadsTotal / LEAD_PAGE_SIZE));
     if (filters.page > lastPage) setFilters((current) => ({ ...current, page: lastPage }));
-  }, [
-    tableControlsEnabled,
-    pipelineLoadState,
-    leadsTotal,
-    filters.page,
-    filters.pageSize,
-    setFilters,
-  ]);
+  }, [pipelineLoadState, leadsTotal, filters.page, setFilters]);
   const loadSources = useCallback(async ({ silent = false } = {}) => {
     try {
       if (!silent) setLoadError(null);
@@ -2077,29 +2056,18 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // ═════════════════════════════════════════════════════════════════════════
   const renderPipeline = () => {
     const draggingLead = leads.find((lead) => lead.id === draggingLeadId);
-    const resetLeadFilters = () => {
-      setFilters({
-        status: "open",
-        search: "",
-        sort: "first_contact_at",
-        page: 1,
-        pageSize: 50,
-      });
+    // What a dashboard, report or bell link narrowed the list to. The way out is "Show all leads".
+    const narrowedTo = [
+      filters.source_name,
+      sourcePeriodLabel || [filters.start_date, filters.end_date].filter(Boolean).join(" to "),
+      BUILDER_WARRANTY_FILTER_LABELS[filters.builder_warranty],
+    ].filter(Boolean).join(" · ");
+    const showAllLeads = () => {
+      setFilters({ status: "open", search: "", sort: "first_contact_at", page: 1 });
       setSourcePeriodLabel("");
     };
-    const canResetLeadFilters = [
-      filters.status !== "open",
-      filters.search,
-      filters.sort !== "first_contact_at",
-      filters.pageSize !== 50,
-      filters.source_name,
-      filters.start_date,
-      filters.end_date,
-      filters.builder_warranty,
-    ].some(Boolean);
-    const columnMode = tableControlsEnabled ? "preview" : queueLayout;
+    const columnMode = queueLayout;
     const renderedColumnIds = {
-      preview: visibleLeadColumns,
       phone: ["identity"],
       compact: ["identity", "status"],
       full: ALL_LEAD_TABLE_COLUMNS,
@@ -2119,213 +2087,41 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       if (lead && lead.status !== stage) updateLeadStatus(lead.id, stage, lead.status, lead.updated_at);
       setDraggingLeadId(null);
     };
-    const viewSwitcher = (
-      <div
-        role="group"
-        aria-label="Lead view"
-        className="hidden gap-[4px] md:flex"
-      >
-        {LEAD_VIEWS.map((view) => (
-          <Button
-            key={view.value}
-            onClick={() => setPipelineView(view.value)}
-            aria-pressed={pipelineView === view.value}
-            variant={pipelineView === view.value ? "primary" : "secondary"}
-          >
-            {view.label}
-          </Button>
-        ))}
-      </div>
-    );
-    const hasLegacyActiveFilters = [
-      filters.status !== "open",
-      filters.source_name,
-      filters.builder_warranty,
-      filters.sort !== "first_contact_at",
-    ].some(Boolean);
-    const legacyFilterMarker = hasLegacyActiveFilters && (
-      <span
-        aria-label="Active filters"
-        className="h-[6px] w-[6px] rounded-full bg-current"
-      />
-    );
-    const previewColumnPicker = tableControlsEnabled && (
-      <TableColumnPicker
-        label="Leads"
-        columns={LEAD_TABLE_COLUMNS}
-        visibleColumns={visibleLeadColumns}
-        onChange={setVisibleLeadColumns}
-      />
-    );
-    const filterButton = (
-      <Button
-        onClick={() => setFiltersOpen((open) => !open)}
-        aria-expanded={filtersOpen}
-        aria-controls="lead-queue-filters"
-        variant="secondary"
-        className="inline-flex gap-[6px] items-center"
-      >
-        <SlidersHorizontal size={18} aria-hidden /> Filters
-        {!tableControlsEnabled && legacyFilterMarker}
-      </Button>
-    );
-    const queueActions = (
-      <>
-        {filterButton}
-        {previewColumnPicker}
-        {viewSwitcher}
-      </>
-    );
-    const queueToolbar = tableControlsEnabled ? (
-      <TableToolbar
-        label="Leads"
-        search={filters.search}
-        onSearchChange={(search) =>
-          setFilters((current) => ({ ...current, search, page: 1 }))
-        }
-        searchPlaceholder="Search leads"
-        onReset={resetLeadFilters}
-        canReset={canResetLeadFilters}
-      >
-        {queueActions}
-      </TableToolbar>
-    ) : (
-      <div className="lead-queue-search flex gap-[8px] items-center flex-wrap">
-        <div className="relative flex-[1_1_180px] min-w-[0px]">
-          <Search
-            size={18}
-            aria-hidden
-            className="pointer-events-none absolute left-3 top-1/2 z-10 -translate-y-1/2 text-ink-secondary"
-          />
-          <Input
-            type="search"
-            aria-label="Search leads"
-            placeholder="Search leads"
-            value={filters.search}
-            onChange={(event) =>
-              setFilters((current) => ({
-                ...current,
-                search: event.target.value,
-                page: 1,
-              }))
-            }
-            className="w-full pl-10"
-          />
-        </div>
-        {queueActions}
-      </div>
-    );
-    const pipelineResultText = {
-      loading: "Loading leads…",
-      error: "Lead results unavailable",
-      success:
-        leadsTotal === 0
-          ? "No matching leads"
-          : `${(filters.page - 1) * filters.pageSize + 1}–${Math.min(filters.page * filters.pageSize, leadsTotal)} of ${leadsTotal} matching leads`,
-    }[pipelineLoadState];
     return (
       <>
-        <div className="mb-2 md:mb-4">
-          {queueToolbar}
-          <div
-            id="lead-queue-filters"
-            className={`flex flex-wrap items-end gap-[12px] mt-[12px] ${filtersOpen ? "" : "hidden md:flex"}`}
-          >
-              <LeadField
-                label="Stage"
-                value={filters.status || "all"}
-                onChange={(value) =>
-                  setFilters((f) => ({
-                    ...f,
-                    status: value === "all" ? "" : value,
-                    page: 1,
-                  }))
-                }
-                options={[
-                  {
-                    value: "open",
-                    label: "Open leads",
-                  },
-                  {
-                    value: "all",
-                    label: "All stages",
-                  },
-                  ...STATUSES.map((value) => ({
-                    value,
-                    label: value.replace(/_/g, " "),
-                  })),
-                ]}
-              />
-              <LeadField
-                label="Sort"
-                value={filters.sort}
-                onChange={(sort) =>
-                  setFilters((f) => ({
-                    ...f,
-                    sort,
-                    page: 1,
-                  }))
-                }
-                options={[
-                  {
-                    value: "first_contact_at",
-                    label: "Newest first",
-                  },
-                  { value: "received_oldest", label: "Oldest first" },
-                  { value: "source", label: "Source A–Z" },
-                  { value: "source_desc", label: "Source Z–A" },
-                  {
-                    value: "name",
-                    label: "Name A–Z",
-                  },
-                  {
-                    value: "status",
-                    label: "Stage",
-                  },
-                  {
-                    value: "response_time",
-                    label: "Response time",
-                  },
-                  {
-                    value: "monthly_value",
-                    label: "Monthly value",
-                  },
-                ]}
-              />
-              <div className="md:hidden">
-                <LeadField
-                  label="View"
-                  value={pipelineView}
-                  onChange={setPipelineView}
-                  options={LEAD_VIEWS}
-                />
-              </div>
-              <p className="text-ui-body">
-                {[
-                  filters.source_name,
-                  sourcePeriodLabel,
-                  BUILDER_WARRANTY_FILTER_LABELS[filters.builder_warranty],
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-              {!tableControlsEnabled && (
-                <Button
-                  onClick={resetLeadFilters}
-                  variant="secondary"
-                  className="mb-[12px]"
-                >
-                  Reset filters
-                </Button>
-              )}
+        <div className="mb-3 grid gap-3">
+          <div className="flex items-center gap-3">
+            <SearchInput
+              className="flex-1"
+              value={filters.search}
+              onChange={(event) => setFilters((current) => ({ ...current, search: event.target.value, page: 1 }))}
+            />
+            <SectionChips
+              label="Lead view"
+              className="hidden md:flex"
+              value={boardOpen ? "board" : "table"}
+              options={LEAD_VIEWS}
+              onChange={setPipelineView}
+            />
           </div>
-          <div
-            role="status"
-            aria-live="polite"
-            className="mt-2 text-ink-secondary text-ui-body md:mt-3"
-          >
-            {pipelineResultText}
-            {pipelineView === "board" ? " · column counts show this page" : ""}
+          <SectionChips
+            label="Stage"
+            value={filters.status || "all"}
+            options={LEAD_STAGE_OPTIONS}
+            onChange={(stage) => setFilters((current) => ({ ...current, status: stage === "all" ? "" : stage, page: 1 }))}
+          />
+          {narrowedTo && (
+            <div className="flex items-center justify-between gap-2 text-ui-body text-zinc-900">
+              <span className="min-w-0">{narrowedTo}</span>
+              <Button variant="ghost" className="shrink-0" onClick={showAllLeads}>Show all leads</Button>
+            </div>
+          )}
+          <div role="status" aria-live="polite" className="text-ui-body text-ink-secondary u-nums">
+            {{
+              loading: "Loading leads…",
+              error: "Lead results unavailable",
+              success: `${leadsTotal.toLocaleString("en-US")} ${leadsTotal === 1 ? "lead" : "leads"}${boardOpen ? " · column counts show this page" : ""}`,
+            }[pipelineLoadState]}
           </div>
         </div>
         {pipelineLoadState === "loading" && (
@@ -2344,7 +2140,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             <Card className="p-[0px]">
               <Table
                 className="lead-queue-table table-fixed"
-                data-table-controls={tableControlsEnabled}
                 data-mode={columnMode}
                 layout="records"
               >
@@ -2438,7 +2233,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                             </TD>],
                             ["status", <TD
                             key="status"
-                            data-label={tableControlsEnabled ? "Status" : undefined}
                             onClick={(e) => e.stopPropagation()}
                           >
                             {stage}
@@ -2468,7 +2262,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                             </TD>],
                             ["actions", <TD
                                 key="actions"
-                                data-label={tableControlsEnabled ? "Actions" : undefined}
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <Button
@@ -3583,57 +3376,18 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             })}
           </div>
           ),
-        }[pipelineView])}
-        {/* Pagination */}
-        {pipelineLoadState === "success" && (
-          tableControlsEnabled ? (
-            <TablePagination
-              label="Leads"
-              page={filters.page}
-              totalPages={Math.ceil(leadsTotal / filters.pageSize)}
-              total={leadsTotal}
-              pageSize={filters.pageSize}
-              itemLabel="leads"
-              pageSizeOptions={LEAD_PAGE_SIZES}
-              onPageChange={(page) =>
-                setFilters((current) => ({ ...current, page }))
-              }
-              onPageSizeChange={(pageSize) =>
-                setFilters((current) => ({ ...current, pageSize, page: 1 }))
-              }
-            />
-          ) : leadsTotal > 50 && (
-            <div className="flex justify-center gap-[8px] mt-[16px]">
-              {" "}
-              <Button
-                variant="secondary"
-                disabled={filters.page <= 1}
-                onClick={() =>
-                  setFilters((f) => ({
-                    ...f,
-                    page: f.page - 1,
-                  }))
-                }
-              >
-                Prev
-              </Button>{" "}
-              <span className="text-ink-secondary text-ui-body self-center">
-                Page {filters.page} of {Math.ceil(leadsTotal / 50)}
-              </span>{" "}
-              <Button
-                variant="secondary"
-                disabled={filters.page >= Math.ceil(leadsTotal / 50)}
-                onClick={() =>
-                  setFilters((f) => ({
-                    ...f,
-                    page: f.page + 1,
-                  }))
-                }
-              >
-                Next
-              </Button>{" "}
-            </div>
-          ))}
+        }[boardOpen ? "board" : "table"])}
+        {pipelineLoadState === "success" && leadsTotal > LEAD_PAGE_SIZE && (
+          <TablePagination
+            label="Leads"
+            page={filters.page}
+            totalPages={Math.ceil(leadsTotal / LEAD_PAGE_SIZE)}
+            total={leadsTotal}
+            pageSize={LEAD_PAGE_SIZE}
+            itemLabel="leads"
+            onPageChange={(page) => setFilters((current) => ({ ...current, page }))}
+          />
+        )}
       </>
     );
   };
@@ -3713,8 +3467,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             Lead Sources ({sources.length})
           </h2>{" "}
           <div className="flex gap-[8px]">
-            {" "}
-            <Button
+            <MobileCreateAction
               onClick={() => {
                 setFormData({
                   source_type: "phone_tracking",
@@ -3724,7 +3477,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               }}
             >
               + Add Source
-            </Button>{" "}
+            </MobileCreateAction>{" "}
           </div>{" "}
         </div>{" "}
         <SourceReadFeedback
@@ -5057,18 +4810,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           .lead-queue-record > td:last-child:not(:only-child) { padding-top: 8px !important; }
           .lead-queue-record select { width: 100%; }
           .lead-queue-table > tbody > tr:not(.lead-queue-record) > td > div { padding: 16px !important; }
-          .lead-queue-table[data-table-controls="true"] .lead-queue-record > td[data-label] {
-            display: grid !important;
-            grid-template-columns: 116px minmax(0, 1fr);
-            column-gap: 12px;
-          }
-          .lead-queue-table[data-table-controls="true"] .lead-queue-record > td[data-label]::before {
-            content: attr(data-label);
-            color: #71717a;
-            text-align: left;
-          }
         }
-        .lead-queue-table[data-table-controls="true"] td { overflow-wrap: normal; }
       `}</style>
       <LeadsWorkspaceNav
         active={tab}

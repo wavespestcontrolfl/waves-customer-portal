@@ -6,6 +6,10 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
+jest.mock('../services/epa-label-check-keep', () => ({
+  ...jest.requireActual('../services/epa-label-check-keep'), keptEpaSourceStatus: jest.fn(),
+}));
+const { keptEpaSourceStatus } = require('../services/epa-label-check-keep');
 const db = require('../models/db');
 const router = require('../routes/admin-protocols');
 
@@ -68,7 +72,8 @@ function stubDb(serviceRows, catalogRows = []) {
     }
     if (table === 'products_catalog') {
       return {
-        where: () => ({ select: async () => catalogRows }),
+        where: (conditions) => ({ select: async () => catalogRows.filter(row =>
+          Object.entries(conditions).every(([key, value]) => (key === 'active' ? row.active ?? true : row[key]) === value)) }),
       };
     }
     return {};
@@ -199,5 +204,55 @@ describe('service identity and label evidence', () => {
       expect(product.labelUrl).toBe(rows[0] === match && rows.length === 1 ? match.label_url : null);
       expect(JSON.stringify(data)).not.toMatch(/javascript:|9876|base_price|material_cost|labor_cost|\$\d/);
     }
+  });
+});
+
+
+describe('Field product reference', () => {
+  afterEach(() => jest.restoreAllMocks());
+  const productId = SVC_MOSQ_BARRIER.id;
+  const productSnapshot = { name: 'Training A', formulation: 'liquid', epa_reg_number: '123-456' };
+  const product = { ...productSnapshot, id: productId, active: true, tech_selectable: true,
+    label_url: '/labels/training-a.pdf', sds_url: '//unsafe.test/label.pdf', material_cost: 9876, default_rate: 6543,
+    label_rate_review: { draft: { note: 'Internal only' } } };
+
+  test('lists only active field products and checks access again for direct requests', async () => {
+    const inactive = { ...product, id: SVC_MOSQ_STATION.id, active: false };
+    const hidden = { ...product, id: SVC_WDO.id, tech_selectable: false };
+    stubDb([], [inactive, hidden, product]);
+    const catalog = await callPrograms({ services: '1', includeProducts: '1' });
+    expect(catalog.json.mock.calls[0][0].products).toEqual([
+      { id: productId, product: 'Training A', formulation: 'liquid', epa: '123-456' },
+    ]);
+    for (const id of [inactive.id, hidden.id, SVC_UNAVAILABLE.id]) {
+      expect((await callPrograms({ productId: id })).statusCode).toBe(404);
+    }
+    for (const query of [{ productId: [productId] }, { productId: 'bad' }, { productId, pdf: '1' }, { productId, serviceId: productId }]) {
+      expect((await callPrograms(query)).statusCode).toBe(400);
+    }
+    const result = await callPrograms({ productId });
+    expect(result.headers['Cache-Control']).toContain('no-store');
+    expect(result.json.mock.calls[0][0].products).toEqual([{ product: 'Training A', formulation: 'liquid', epa: '123-456',
+      labelUrl: 'https://portal.wavespestcontrol.com/labels/training-a.pdf', sdsUrl: null, directions: [] }]);
+  });
+
+  test('quotes only approved passages for the same formulation and current page, with no fallback rate', async () => {
+    jest.replaceProperty(process, 'env', { ...process.env, GATE_LABEL_PIPELINE: 'true', GATE_LABEL_RATE_REVIEW: 'true' });
+    const passage = { page: 2, quote: 'Example passage', useSite: 'Turf', targets: 'Ants', method: 'Backpack' };
+    const active = { status: 'approved', productSnapshot, source: { url: 'https://example.test/a.pdf#old', pageCount: 3 },
+      facts: { directions: [passage, { ...passage, page: 8 }, { ...passage, page: 0 }] } };
+    const reviewed = { ...product, label_rate_review: { active }, label_url: '/labels/../bad.pdf' };
+    async function lookup(row, status) {
+      stubDb([], [row]);
+      keptEpaSourceStatus.mockResolvedValue(status);
+      const result = await callPrograms({ productId });
+      const [match] = result.json.mock.calls[0][0].products;
+      expect(match.labelUrl).toBeNull();
+      return match.directions;
+    }
+    expect(await lookup(reviewed, 'current')).toEqual([{ ...passage, url: 'https://example.test/a.pdf#page=2' }]);
+    expect(await lookup(reviewed, 'changed')).toEqual([]);
+    expect(await lookup({ ...reviewed, formulation: 'dry' }, 'current')).toEqual([]);
+    expect(await lookup({ ...reviewed, label_rate_review: { active: { ...active, status: 'revoked' } } }, 'current')).toEqual([]);
   });
 });

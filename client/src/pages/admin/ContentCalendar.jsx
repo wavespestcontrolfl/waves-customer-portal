@@ -301,9 +301,9 @@ export default function ContentCalendar() {
     <UiSurface density="comfortable" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
-          <Button variant="secondary" aria-label="Previous month" onClick={() => shiftMonth(-1)}><ChevronLeft size={18} /></Button>
+          <Button aria-label="Previous month" onClick={() => shiftMonth(-1)}><ChevronLeft size={18} /></Button>
           <h2 className="m-0 min-w-0 text-center text-18 font-medium text-zinc-900">{monthName}</h2>
-          <Button variant="secondary" aria-label="Next month" onClick={() => shiftMonth(1)}><ChevronRight size={18} /></Button>
+          <Button aria-label="Next month" onClick={() => shiftMonth(1)}><ChevronRight size={18} /></Button>
         </div>
         <div className="flex flex-wrap items-center gap-3 text-ui-body text-ink-secondary">
           {Object.values(TYPE_LABELS).map(label => <Badge key={label} tone="neutral">{label}</Badge>)}
@@ -347,8 +347,8 @@ export default function ContentCalendar() {
         <Card className="p-4">
           <h3 className="m-0 mb-3 text-ui-body font-medium text-zinc-900">{new Date(month.year, month.month, selectedDay).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</h3>
           <div className="mb-3 flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={() => openSchedule("blog", selectedDay)}>Schedule Blog</Button>
-            <Button variant="secondary" onClick={() => openSchedule("social", selectedDay)}>Schedule Social</Button>
+            <Button onClick={() => openSchedule("blog", selectedDay)}>Schedule Blog</Button>
+            <Button onClick={() => openSchedule("social", selectedDay)}>Schedule Social</Button>
           </div>
           {getItemsForDay(selectedDay).length === 0 ? <div className="text-ui-body text-ink-secondary">No content scheduled for this day</div> : getItemsForDay(selectedDay).map((item, i) => (
             <div key={i} className="flex flex-wrap items-center gap-3 border-b border-hairline border-zinc-200 py-2 last:border-b-0 text-ui-body">
@@ -358,7 +358,7 @@ export default function ContentCalendar() {
               </div>
               <Badge tone="neutral">{statusLabel(item)}</Badge>
               {canUnschedule(item) && (
-                <Button variant="secondary" onClick={() => handleUnschedule(item)} loading={unscheduling === item.id} disabled={Boolean(unscheduling)}>Unschedule</Button>
+                <Button variant="ghost" onClick={() => handleUnschedule(item)} loading={unscheduling === item.id} disabled={Boolean(unscheduling)}>Unschedule</Button>
               )}
             </div>
           ))}
@@ -394,7 +394,7 @@ export default function ContentCalendar() {
           {scheduleForm.type === "blog" && <Checkbox label="Share to social after the post is live" checked={scheduleForm.autoShare} onChange={e => setScheduleForm(prev => ({ ...prev, autoShare: e.target.checked }))} />}
         </DialogBody>
         <DialogFooter>
-          <Button variant="secondary" onClick={closeSchedule} disabled={scheduling}>Cancel</Button>
+          <Button variant="ghost" onClick={closeSchedule} disabled={scheduling}>Cancel</Button>
           <Button onClick={handleSchedule} loading={scheduling}>Schedule</Button>
         </DialogFooter>
       </Dialog>

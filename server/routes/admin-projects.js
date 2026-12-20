@@ -1712,7 +1712,7 @@ router.get('/scheduled-service/:id/application-prefill', async (req, res, next) 
 // ---------------------------------------------------------------------------
 router.get('/', async (req, res, next) => {
   try {
-    const { status, project_type, customer_id, tech_id, limit = 100 } = req.query;
+    const { status, project_type, customer_id, tech_id, limit = 100, offset } = req.query;
 
     // Select project columns explicitly, excluding the heavy JSONB blobs the list
     // never needs (signature data URL up to 2MB, property profile, history) —
@@ -1735,10 +1735,11 @@ router.get('/', async (req, res, next) => {
       .select(
         ...lightSelect,
         ...blobFlags,
-        'c.first_name', 'c.last_name', 'c.city', 'c.state',
+        'c.first_name', 'c.last_name', 'c.address_line1', 'c.city', 'c.state',
         't.name as tech_name',
       )
       .orderBy('p.created_at', 'desc')
+      .orderBy('p.id') // a fixed order, so that pages neither repeat nor skip a report
       .limit(Math.min(Number(limit) || 100, 500));
 
     if (!isAdmin(req)) {
@@ -1759,6 +1760,7 @@ router.get('/', async (req, res, next) => {
     if (project_type) q = q.where('p.project_type', project_type);
     if (customer_id) q = q.where('p.customer_id', customer_id);
     if (tech_id) q = q.where('p.created_by_tech_id', tech_id);
+    if (parseInt(offset, 10) > 0) q = q.offset(parseInt(offset, 10));
 
     const rows = await q;
     if (!rows.length) return res.json({ projects: [] });
@@ -2921,13 +2923,14 @@ async function refreshWdoSignatureStaleness(req, before, after, { connection = d
   let sig = after.wdo_signature;
   if (typeof sig === 'string') { try { sig = JSON.parse(sig); } catch { sig = null; } }
   if (!sig || !sig.image) return null;
-  const sigFeeValues = Array.isArray(sig.fee_values) ? sig.fee_values : null;
-  const newHash = wdoContentHash(after, sigFeeValues);
+  // The text can be put back to what was signed. Changed photos cannot: only a new signature clears them.
+  if (sig.photos_stale) return true;
+  const newHash = wdoContentHash(after, sig.fee_values);
   const stale = sig.content_hash
     ? sig.content_hash !== newHash
     // Legacy signature: no hash to verify a revert against, so once stale it
     // stays stale until the licensee re-signs.
-    : (Boolean(sig.content_stale) || wdoContentHash(before, sigFeeValues) !== newHash);
+    : (Boolean(sig.content_stale) || wdoContentHash(before, sig.fee_values) !== newHash);
   if (Boolean(sig.content_stale) === stale) return stale;
   await connection('projects').where({ id: after.id }).update({
     wdo_signature: JSON.stringify({ ...sig, content_stale: stale }),
@@ -3006,12 +3009,12 @@ async function flagWdoSignatureStaleForPhotos(project, trx, lockedRow) {
   let sig = lockedRow ? lockedRow.wdo_signature : null;
   if (typeof sig === 'string') { try { sig = JSON.parse(sig); } catch { sig = null; } }
   if (!sig || !sig.image) return false;
-  if (sig.content_stale) return 'already_stale';
+  if (sig.photos_stale) return 'already_stale';
   await trx('projects').where({ id: project.id }).update({
-    wdo_signature: JSON.stringify({ ...sig, content_stale: true }),
+    wdo_signature: JSON.stringify({ ...sig, content_stale: true, photos_stale: true }),
     updated_at: db.fn.now(),
   });
-  return 'flagged';
+  return sig.content_stale ? 'already_stale' : 'flagged';
 }
 
 // Activity-trail companion to flagWdoSignatureStaleForPhotos — logged AFTER

@@ -6,6 +6,7 @@ import { ArrowDownToLine } from "lucide-react";
 import { adminFetch } from "../../lib/adminFetch";
 import { productLabelLink } from "../../lib/product-label";
 import { etDateString } from "../../lib/timezone";
+import { productSearch, namedProduct, matchingProducts } from "./fieldProductSearch";
 
 const API = "/admin/protocols/programs?";
 const topics = ["Mix rate", "This month", "Safety", "Label"];
@@ -26,7 +27,7 @@ function topicFor(text) {
 function useLibraryData(params) {
   const [result, setResult] = useState({});
   useEffect(() => {
-    if (!params) return;
+    if (!params) { setResult({}); return; }
     const controller = new AbortController();
     const { signal } = controller;
     adminFetch(API + params, { signal }).then(res => {
@@ -54,13 +55,14 @@ async function downloadServicePdf(params) {
 }
 
 const linkStyle = "pg-link inline-flex items-center min-h-[44px] font-bold underline px-1";
-function Sources({ products, rates }) {
+function Sources({ products, rates, reference }) {
   if (!products.length) return <p>See the booked job for product details.</p>;
   return products.map((p, i) => {
     const label = productLabelLink({ labelUrl: p.labelUrl, epaRegNumber: p.epa });
     return <div key={i} className="pg-tile p-3">
-      <strong>{p.product}</strong>{p.formulation && <span> · {p.formulation}</span>}
-      {rates && (!p.directions?.length ? <p>Rate not verified. Check the label.</p> :
+      {!reference && <strong>{p.product}</strong>}
+      <span>{[p.formulation, p.epa && p.epa !== "N/A" && "EPA " + p.epa].filter(Boolean).map((v, j) => <React.Fragment key={j}>{(!reference || j > 0) && " · "}{v}</React.Fragment>)}</span>
+      {rates && (!p.directions?.length ? <p>{p.noMatch ? "No reviewed match for that use." : "Rate not verified."} Check the label.</p> :
         p.directions.map((d, j) => <div key={j} className="mt-2">
           <strong>{[d.useSite, d.targets, d.method].filter(Boolean).join(" · ")}</strong>
           <p>{d.quote}</p>
@@ -88,39 +90,68 @@ function monthlyHighlights(data) {
   });
 }
 
-function QuickAnswer({ topic, detail }) {
+function QuickAnswer({ topic, detail, question, reference }) {
   if (!topic) return null;
-  if (detail.error) return <p role="alert">Could not load this SOP.</p>;
+  if (detail.error) return <p role="alert">Could not load the reference.</p>;
   const data = detail.data;
   if (!data) return <p role="status">Checking…</p>;
   if (!data.available) return <p role="alert">No matching SOP for this visit.</p>;
+  if (topic === "Checklist") return <section aria-label="Field checklist" className="pg-tile p-3 space-y-2">
+    {[...data.safetyRules, ...data.primaryLines, ...data.secondaryLines].map((line, i) => <p key={i}>{line}</p>)}
+  </section>;
   const month = topic === "This month";
-  const text = month ? monthlyHighlights(data) : data.safetyRules;
+  const text = month ? monthlyHighlights(data).slice(0, 3) : data.safetyRules;
   return <section aria-label={topic} aria-live="polite" className="space-y-2">
-    {month || topic === "Safety" ?
+    {!reference && (month || topic === "Safety") ?
       <div className="pg-tile p-3 space-y-2">
-        {text.length ? text.slice(0, month ? 3 : text.length).map((line, i) => <p key={i}>{line}</p>) : <p>{month ? "Open the SOP for this visit." : "Check the product label and safety sheet."}</p>}
+        {text.length ? text.map((line, i) => <p key={i}>{line}</p>) : <p>{month ? "Open the SOP for this visit." : "Check the product label and safety sheet."}</p>}
         {month && text.length > 0 && <p className="pg-muted">Check the booked job for conditions and amounts.</p>}
-      </div> : <Sources products={data.products} rates={topic === "Mix rate"} />}
+      </div> : <Sources products={matchingProducts(data.products, question)} rates={topic === "Mix rate"} reference={reference} />}
   </section>;
 }
 
-function Answers({ catalog, selected, selection, message, detail, topic, retry, choose }) {
+function ProductChoices({ products, pick }) {
+  if (!products.length) return null;
+  return <section aria-label="Product matches" className="space-y-1">
+    <h2 className="pg-heading font-bold">Products</h2>
+    {products.slice(0, 6).map(p => <button key={p.id} type="button" className={active(false) + " w-full text-left py-2"}
+      onClick={() => pick(p)}>{[p.product, p.formulation, p.epa !== "N/A" && p.epa].filter(Boolean).join(" · ")}</button>)}
+    {products.length > 6 && <p className="pg-muted">Type more to narrow results.</p>}
+  </section>;
+}
+
+function AnswerTopics({ options, topic, choose }) {
+  return <div className="u-scroll-strip flex gap-1.5 overflow-x-auto" role="group" aria-label="Quick answers">
+    {options.map(t => <button key={t} className={active(topic === t)} aria-pressed={topic === t} onClick={() => choose(t)}>{t}</button>)}
+  </div>;
+}
+
+function ServiceAnswer({ selected, detail, topic, choose, question }) {
+  if (selected.checklist) return <QuickAnswer topic="Checklist" detail={detail} />;
+  if (selected.available) return <>
+    <AnswerTopics options={topics} {...{ topic, choose }} />
+    <QuickAnswer {...{ topic, detail, question }} />
+  </>;
+  if (selected.isLawn) return <p>Select a grass type.</p>;
+  return <p>{selected.serviceKey === "general_appointment" ? "Choose the booked service for its SOP." : "SOP unavailable."}</p>;
+}
+
+function Answers({ catalog, selected, selection, message, detail, topic, retry, choose, question, reference }) {
   return <>
     {catalog.error ? <div role="alert">Could not load protocols. <Button variant="primary" density="comfortable" className="min-h-12 w-full" onClick={retry}>Retry</Button></div> :
       !catalog.data ? <p>Loading services…</p> : selection && !selected ? <p role="alert">Service unavailable.</p> : null}
     {message && <p role="status" className="pg-muted">{message}</p>}
-    {selected && <section className="space-y-2">
+    {reference ? <section className="space-y-2">
+      <h2 className="text-[20px] font-bold pg-heading">{reference.product}</h2>
+      <p className="pg-muted">Product reference · Check the booked job before use.</p>
+      <AnswerTopics options={["Label", "Mix rate"]} {...{ topic, choose }} />
+      <QuickAnswer {...{ detail, topic, question, reference }} />
+    </section> : selected && <section className="space-y-2">
       <h2 className="text-[20px] font-bold pg-heading">{selected.name}</h2>
       {detail.data?.available && <div className="pg-muted">
         {[detail.data.grass, detail.data.service?.month, detail.data.service?.visitTitle !== selected.name && detail.data.service?.visitTitle].filter(Boolean).join(" · ")}
       </div>}
-      {!selected.available ? <p>{selected.isLawn ? "Select a grass type." : "SOP unavailable."}</p> : <>
-        <div className="u-scroll-strip flex gap-1.5 overflow-x-auto" role="group" aria-label="Quick answers">
-          {topics.map(t => <button key={t} className={active(topic === t)} aria-pressed={topic === t} onClick={() => { choose(t); }}>{t}</button>)}
-        </div>
-        <QuickAnswer topic={topic} detail={detail} />
-      </>}
+      <ServiceAnswer {...{ selected, detail, topic, choose, question }} />
     </section>}
   </>;
 }
@@ -163,6 +194,46 @@ function serviceSearch(services, query, category) {
   return { needle, matches, visible };
 }
 
+function useFieldLibrary({ month, grass, stage, selection, productId, onCatalogKeys }) {
+  const [reload, setReload] = useState(0);
+  const filters = new URLSearchParams({ month, grass, reload });
+  const catalog = useLibraryData("services=1&includeProducts=1&" + filters);
+  const services = catalog.data?.services || [];
+  const products = catalog.data?.products || [];
+  const reference = products.find(p => p.id === productId);
+  const selected = services.find(s => s.id === selection || s.serviceKey === selection);
+  const params = s => new URLSearchParams({ serviceId: s.id, month, grass, ...(s === selected && stage ? { visit: stage } : {}) }).toString();
+  const target = reference ? "productId=" + reference.id : selected?.available ? params(selected) : "";
+  const detail = useLibraryData(target && target + "&reload=" + reload);
+  useEffect(() => {
+    if (catalog.data?.services) onCatalogKeys?.([...new Set(catalog.data.services.map(s => s.programKey).filter(Boolean))]);
+  }, [catalog.data, onCatalogKeys]);
+  useEffect(() => {
+    const refresh = () => setReload(n => n + 1);
+    window.addEventListener("online", refresh);
+    return () => window.removeEventListener("online", refresh);
+  }, []);
+  return { catalog, services, products, reference, selected, detail, params, retry: () => setReload(n => n + 1) };
+}
+
+function ServiceDownloads({ visible, selected, pick, params, setMessage }) {
+  const [busy, setBusy] = useState("");
+  async function download(s) {
+    setBusy(s.id); setMessage("");
+    try { await downloadServicePdf(params(s)); }
+    catch { setMessage("Could not download this file. Check the service and visit."); }
+    finally { setBusy(""); }
+  }
+  return <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+      {visible.map(s => <div key={s.id} className="flex items-stretch gap-2">
+        <button className={active(selected === s) + " flex-1 min-w-0 text-left py-2"} aria-pressed={selected === s} onClick={() => pick(s)}>{s.name}</button>
+        {s.available ? <Button variant="primary" density="comfortable" aria-label={"Download " + s.name + (s.checklist ? " checklist" : " SOP")} disabled={!!busy} onClick={() => download(s)} className="min-h-12 gap-1 px-2 w-28">
+          {busy === s.id ? "Saving…" : s.checklist ? "Checklist" : "Download"}<ArrowDownToLine className="shrink-0" size={16} aria-hidden />
+        </Button> : <span className="pg-muted inline-flex items-center justify-center w-28">{s.isLawn ? "Select grass" : "Unavailable"}</span>}
+      </div>)}
+    </div>;
+}
+
 export default function ProtocolIntelligenceBar({ searchParams, query: sharedQuery, onQueryChange, onCatalogKeys, barSlot }) {
   const [text, setText] = useState("");
   const query = sharedQuery ?? text;
@@ -172,67 +243,58 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
   const [selection, setSelection] = useState(searchParams.get("serviceId") || searchParams.get("serviceKey") || "");
   const [stage, setStage] = useState(searchParams.get("card") || "");
   const [category, setCategory] = useState(searchParams.get("category") || "");
-  const [topic, setTopic] = useState("");
+  const [productId, setProductId] = useState("");
+  const [answer, setAnswer] = useState({});
+  const { topic, question } = answer;
+  function reset() { setProductId(""); setAnswer({}); setMessage(""); change(""); }
   const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState("");
-  const [reload, setReload] = useState(0);
-  const filters = new URLSearchParams({ month, grass, reload });
-  const catalog = useLibraryData("services=1&" + filters);
-  const services = catalog.data?.services || [];
-  const selected = services.find(s => s.id === selection || s.serviceKey === selection);
+  const { catalog, services, products, reference, selected, detail, params, retry } =
+    useFieldLibrary({ month, grass, stage, selection, productId, onCatalogKeys });
+  const choices = productSearch(products, query);
   const { needle, matches, visible } = serviceSearch(services, query, category);
-  const params = s => new URLSearchParams({ serviceId: s.id, month, grass, ...(s === selected && stage ? { visit: stage } : {}) }).toString();
-  const detail = useLibraryData(selected?.available ? params(selected) + "&reload=" + reload : "");
-  useEffect(() => {
-    if (catalog.data?.services) onCatalogKeys?.([...new Set(catalog.data.services.map(s => s.programKey).filter(Boolean))]);
-  }, [catalog.data, onCatalogKeys]);
-  useEffect(() => {
-    const refresh = () => setReload(n => n + 1);
-    window.addEventListener("online", refresh);
-    return () => window.removeEventListener("online", refresh);
-  }, []);
   const top = React.useRef(null);
   function pick(s) {
     top.current?.scrollIntoView?.({ block: "start" });
     setSelection(s.id);
     if (category && category !== s.category) setCategory(s.category);
     if (s !== selected) setStage("");
-    setTopic(""); setMessage(""); change("");
+    reset();
+  }
+  function openProduct(p) {
+    setSelection(""); setStage(""); setProductId(p.id);
+    const exact = namedProduct([p], query);
+    setAnswer({ topic: exact && topicFor(query) === "Mix rate" ? "Mix rate" : "Label", question: exact ? query : "" });
+    setMessage(""); change("");
   }
   function ask(e) {
     e.preventDefault();
     const kind = topicFor(query);
+    const exact = namedProduct(choices, query);
     if (needle && matches.length === 1) pick(matches[0]);
-    else if (!matches.length && kind && selected?.available) { setTopic(kind); setMessage(""); change(""); }
-    else setMessage(kind ? "Choose a service first." : "Choose a service or a quick answer below.");
-  }
-  async function download(s) {
-    setBusy(s.id); setMessage("");
-    try { await downloadServicePdf(params(s)); }
-    catch { setMessage("Could not download this SOP. Check the service and visit."); }
-    finally { setBusy(""); }
+    else if (exact && selected) setMessage("Select the product to leave this service.");
+    else if (exact) openProduct(exact);
+    else if (choices.length) setMessage("Choose the exact product.");
+    else if (!matches.length && kind && (reference || selected?.available)) {
+      setAnswer({ topic: reference && kind !== "Mix rate" ? "Label" : kind, question: query });
+      setMessage(""); change("");
+    } else setMessage("Choose a service or product.");
   }
   const bar = <form onSubmit={ask} className="protocol-glance-root flex items-center gap-2" aria-label="Protocol Intelligence Bar">
     <SearchInput aria-label={barSlot ? "Search" : "Search protocols"} value={query} density="comfortable" className="flex-1 min-h-12"
-      onChange={e => { change(e.target.value); setMessage(""); setTopic(""); }} />
+      onChange={e => { change(e.target.value); setMessage(""); setAnswer({}); }} />
     <Button type="submit" variant="primary" density="comfortable" className="min-h-12 shrink-0 px-4">Ask</Button>
   </form>;
   return <div ref={top} className="protocol-glance-root space-y-3 font-sans text-[14px]">
     {barSlot ? createPortal(bar, barSlot) : bar}
-    <Answers {...{ catalog, selected, selection, message, detail, topic }} retry={() => setReload(n => n + 1)}
-      choose={t => { setTopic(t); setMessage(""); change(""); }} />
+    {!query && !selection && !productId && <p className="pg-muted">Search by service, product or EPA number.</p>}
+    <ProductChoices products={choices} pick={openProduct} />
+    <Answers {...{ catalog, selected, selection, message, detail, topic, question, reference }} retry={retry}
+      choose={t => { setAnswer({ topic: t, question: query || question }); setMessage(""); change(""); }} />
     <Filters {...{ catalog, services, category, month, grass }}
-      filter={value => { setCategory(value); setSelection(""); setStage(""); setTopic(""); setMessage(""); change(""); }}
-      chooseMonth={value => { setMonth(value); setTopic(""); if (selected?.isMonthly) setStage(""); }}
-      chooseGrass={value => { setGrass(value); setTopic(""); }} />
-    {catalog.data && !visible.length && <p className="pg-muted">No matching services.</p>}
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
-      {visible.map(s => <div key={s.id} className="flex items-stretch gap-2">
-        <button className={active(selected === s) + " flex-1 min-w-0 text-left py-2"} aria-pressed={selected === s} onClick={() => pick(s)}>{s.name}</button>
-        {s.available ? <Button variant="primary" density="comfortable" aria-label={"Download " + s.name + " SOP"} disabled={!!busy} onClick={() => download(s)} className="min-h-12 gap-1 px-2 w-28">
-          {busy === s.id ? "Saving…" : "Download"}<ArrowDownToLine size={16} aria-hidden />
-        </Button> : <span className="pg-muted inline-flex items-center justify-center w-28">{s.isLawn ? "Select grass" : "Unavailable"}</span>}
-      </div>)}
-    </div>
+      filter={value => { setCategory(value); setSelection(""); setStage(""); reset(); }}
+      chooseMonth={value => { setMonth(value); reset(); if (selected?.isMonthly) setStage(""); }}
+      chooseGrass={value => { setGrass(value); reset(); }} />
+    {catalog.data && !choices.length && !visible.length && <p className="pg-muted">No matching services.</p>}
+    <ServiceDownloads {...{ visible, selected, pick, params, setMessage }} />
   </div>;
 }

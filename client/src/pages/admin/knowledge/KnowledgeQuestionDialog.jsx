@@ -119,14 +119,12 @@ export default function KnowledgeQuestionDialog({ open, onClose, canFileBack = t
               )}
               <div className="ui-record-actions">
                 <Button
-                  variant="secondary"
                   disabled
                   title="Answer feedback is not available."
                 >
                   Good
                 </Button>
                 <Button
-                  variant="secondary"
                   disabled
                   title="Answer feedback is not available."
                 >
@@ -135,7 +133,6 @@ export default function KnowledgeQuestionDialog({ open, onClose, canFileBack = t
                 {canFileBack && !result.filedBack && (
                   result.queryId ? (
                     <Button
-                      variant="secondary"
                       loading={filingBack}
                       onClick={handleFileBack}
                     >
@@ -143,7 +140,6 @@ export default function KnowledgeQuestionDialog({ open, onClose, canFileBack = t
                     </Button>
                   ) : (
                     <Button
-                      variant="secondary"
                       disabled
                       aria-describedby="wiki-file-back-unavailable"
                     >

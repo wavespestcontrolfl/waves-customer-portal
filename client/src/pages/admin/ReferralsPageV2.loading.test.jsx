@@ -70,7 +70,7 @@ describe("Referrals page: promoters past the first page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Load more" }));
     expect(await screen.findByText("Example Promoter 51")).toBeInTheDocument();
     expect(promoterCalls.at(-1)).toContain("page=2");
-    fireEvent.change(screen.getByPlaceholderText("Search promoters..."), { target: { value: "Promoter 60" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search promoters" }), { target: { value: "Promoter 60" } });
     await waitFor(() => expect(screen.getByText("Example Promoter 60")).toBeInTheDocument(), { timeout: 3000 });
     expect(promoterCalls.at(-1)).toContain("search=Promoter+60");
   }, 30000);

@@ -2,14 +2,15 @@
 import "@testing-library/jest-dom/vitest";
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import BillingRecoveryPage, { formatMoney, daysSince, formatDateOnly, formatETDate, FREE_REASONS, completionDeepLink } from "./BillingRecoveryPage";
+import BillingRecoveryPage, { formatMoney, daysSince, formatDateOnly, formatETDate, completionDeepLink } from "./BillingRecoveryPage";
+import { FREE_REASONS } from "./billing-recovery/VisitDialogs";
 
 const visit = { scheduled_service_id: "visit-1", customer: "Queue Customer", service_type: "Pest control", completed_at: "2026-10-20T14:00:00Z", price: 129, billable: true };
 const payloads = {
   leaks: { summary: { leak_dollars: 129, leak_visits: 1, leak_customers: 1, review_dollars: 95, review_visits: 1 }, leaks: [visit], needs_review: [{ ...visit, scheduled_service_id: "visit-2", customer: "Review Customer", monthly_rate: 95 }] },
-  aging: { total_outstanding: 80, total_overdue: 80, invoice_count: 1, aging: { current: 0, days_30: 80, days_60: 0, days_90_plus: 0 }, top_balances: [{ invoice_id: "invoice-1", customer: "AR Customer", status: "overdue", due_date: "2026-10-01", amount: 80 }] },
+  aging: { total_outstanding: 80, total_overdue: 80, invoice_count: 1, aging: { current: 0, days_30: 80, days_60: 0, days_90_plus: 0 }, top_balances: [{ invoice_id: "invoice-1", invoice_number: "WPC-2026-0201", customer: "AR Customer", status: "overdue", days_past_due: 3, due_date: "2026-10-01", amount: 80 }] },
   drafts: { window_days: 90, summary: { count: 2, total: 184.3 }, drafts: [
     { invoice_id: "invoice-d1", invoice_number: "WPC-2026-0101", total: 129, customer_id: "customer-d1", first_name: "Draft", last_name: "Customer", scheduled_date: "2026-10-20", completed_at: "2026-10-20T14:00:00Z", service_type: "Lawn care", visit_marked_free: true },
     { invoice_id: "invoice-d2", invoice_number: "WPC-2026-0102", total: 55.3, customer_id: "customer-d2", first_name: "Second", last_name: "Draft", scheduled_date: "2026-10-22", completed_at: "2026-10-22T14:00:00Z", service_type: "Pest control", visit_marked_free: false },
@@ -31,20 +32,31 @@ function leaksFor(customer) {
   return { ...payloads.leaks, leaks: [{ ...visit, customer }], needs_review: [] };
 }
 
-function renderPage(path = "/admin/billing-recovery") {
-  return render(<MemoryRouter initialEntries={[path]}><BillingRecoveryPage /></MemoryRouter>);
+function Address() {
+  const { search } = useLocation();
+  return <output data-testid="address">{search}</output>;
 }
 
-function mockReads({ failLeaksOnce = false, failDrafts = false, draftsPayload = payloads.drafts, review, bill = { ok: true } } = {}) {
+function renderPage(tab) {
+  const path = `/admin/billing-recovery${tab ? `?tab=${tab}` : ""}`;
+  return render(<MemoryRouter initialEntries={[path]}><BillingRecoveryPage /><Address /></MemoryRouter>);
+}
+
+const tabs = () => within(screen.getByRole("navigation", { name: "Recovery section" }));
+const openTab = (name) => fireEvent.click(tabs().getByRole("button", { name: new RegExp(`^${name}`) }));
+const tabNames = () => tabs().getAllByRole("button").map((button) => button.textContent);
+const search = (value) => fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value } });
+
+function mockReads({ failLeaksOnce = false, failDrafts = false, draftsPayload = payloads.drafts, leaks = payloads.leaks, aging = payloads.aging, review, bill = { ok: true } } = {}) {
   let leakCalls = 0;
   const fetchMock = vi.fn(async (input, options = {}) => {
     const url = String(input);
     if (url.includes("/leaks?")) {
       leakCalls += 1;
       if (failLeaksOnce && leakCalls === 1) return response({ error: "Failed to load uninvoiced visits" }, false);
-      return response(review ? { ...payloads.leaks, needs_review: review } : payloads.leaks);
+      return response(review ? { ...leaks, needs_review: review } : leaks);
     }
-    if (url.endsWith("/aging")) return response(payloads.aging);
+    if (url.endsWith("/aging")) return response(aging);
     if (url.endsWith("/at-risk-mrr")) return response(payloads.risk);
     if (url.endsWith("/bill")) return response(bill, !bill.error);
     if (options.method === "POST") return response({ ok: true });
@@ -114,12 +126,148 @@ describe("completionDeepLink (status-only completions)", () => {
   });
 });
 
+describe("BillingRecoveryPage tabs and search", () => {
+  it("opens the tab in the link, falls back to Visits, and keeps the link in step", async () => {
+    mockReads();
+    renderPage("at-risk");
+    expect(await screen.findByText("Risk Account")).toBeInTheDocument();
+    expect(screen.queryByText("Queue Customer")).not.toBeInTheDocument();
+    openTab("Drafts");
+    expect(screen.getByTestId("address")).toHaveTextContent("?tab=drafts");
+    openTab("Visits");
+    expect(screen.getByTestId("address")).toBeEmptyDOMElement();
+    cleanup();
+    renderPage("nonsense");
+    expect(await screen.findByText("Queue Customer")).toBeInTheDocument();
+    expect(tabs().getByRole("button", { current: "page" })).toHaveTextContent("Visits 2");
+  });
+
+  it("searches every list at once by name, number, date, amount and status words", async () => {
+    mockReads({ review: [{ ...visit, scheduled_service_id: "visit-2", customer: "Review Customer", prepaid: 50, review_reasons: ["partial_prepay", "service_type"] }] });
+    renderPage();
+    await waitFor(() => expect(tabNames()).toEqual(["Visits 2", "Drafts 2", "Unpaid 1", "At risk 1"]));
+    expect(screen.getByRole("searchbox", { name: "Search" })).not.toHaveAttribute("placeholder");
+    const expected = {
+      "queue customer": [1, 0, 0, 0],
+      "  10/20 ": [2, 1, 0, 0],
+      "$129.00": [2, 1, 0, 0],
+      "may be a free visit": [1, 0, 0, 0],
+      "already paid": [1, 0, 0, 0],
+      "wpc-2026-0102": [0, 1, 0, 0],
+      "wpc-2026-0201": [0, 0, 1, 0],
+      "marked free": [0, 1, 0, 0],
+      "late": [0, 0, 1, 0],
+      "overdue": [0, 0, 1, 1],
+      "overdue invoice": [0, 0, 0, 1],
+      "nobody": [0, 0, 0, 0],
+    };
+    for (const [words, [visits, drafts, unpaid, atRisk]] of Object.entries(expected)) {
+      search(words);
+      expect([words, ...tabNames()]).toEqual([words, `Visits ${visits}`, `Drafts ${drafts}`, `Unpaid ${unpaid}`, `At risk ${atRisk}`]);
+    }
+    expect(screen.getByText("No match in the last 90 days.")).toBeInTheDocument();
+    search("");
+    expect(screen.getByText("Queue Customer")).toBeInTheDocument();
+  });
+
+  it("counts a customer once in a list's header, and the header follows the search", async () => {
+    const rows = [["visit-1", "customer-1", "Queue Customer"], ["visit-3", "customer-1", "Queue Customer"], ["visit-4", "customer-4", "Fourth Customer"]];
+    mockReads({ leaks: { ...payloads.leaks, needs_review: [], leaks: rows.map(([id, customer_id, customer]) => ({ ...visit, scheduled_service_id: id, customer_id, customer })) } });
+    renderPage();
+    expect(await screen.findByText("3 visits · 2 customers · $387.00")).toBeInTheDocument();
+    search("queue");
+    expect(screen.getByText("2 visits · 1 customer · $258.00")).toBeInTheDocument();
+  });
+
+  it("lists every unpaid bill, and counts and totals only the ones a search finds", async () => {
+    const balances = [["invoice-1", "AR Customer", 80], ["invoice-2", "Other Customer", 40]];
+    mockReads({ aging: { ...payloads.aging, invoice_count: 2, total_outstanding: 120, top_balances: balances.map(([invoice_id, customer, amount]) => ({ ...payloads.aging.top_balances[0], invoice_id, customer, amount })) } });
+    renderPage("unpaid");
+    expect(await screen.findByText("2 invoices · $120.00")).toBeInTheDocument();
+    expect(tabNames()).toContain("Unpaid 2");
+    expect(screen.getAllByText(/^WPC-2026-0201 · Due /)).toHaveLength(2);
+    search("ar customer");
+    expect(screen.getByText("1 invoice · $80.00")).toBeInTheDocument();
+    expect(tabNames()).toContain("Unpaid 1");
+  });
+
+  it("shows older visits and drafts on request, and goes back to the last 90 days", async () => {
+    const fetchMock = mockReads();
+    renderPage();
+    await screen.findByText("Queue Customer");
+    const days = (path) => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes(path)).map((url) => new URL(url, "http://local").searchParams.get("days"));
+    fireEvent.click(screen.getByRole("button", { name: "Show older visits" }));
+    await waitFor(() => expect(days("/leaks?")).toEqual(["90", "365"]));
+    expect(days("/unsent-drafts?")).toEqual(["90", "365"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Show the last 90 days only" }));
+    await waitFor(() => expect(days("/leaks?")).toEqual(["90", "365", "90"]));
+    openTab("Unpaid");
+    expect(screen.queryByRole("button", { name: /Show older/ })).not.toBeInTheDocument();
+  });
+});
+
+const posts = (fetchMock) => fetchMock.mock.calls.filter(([, options]) => options?.method === "POST");
+
+describe("BillingRecoveryPage visit popups", () => {
+  const openPopup = async (name) => {
+    fireEvent.click((await screen.findAllByRole("button", { name }))[0]);
+    return within(screen.getByRole("dialog"));
+  };
+
+  it.each([
+    ["a preset reason", "Warranty callback / re-treat", "", "Warranty callback / re-treat"],
+    ["a preset reason with a note", "Inspection (waived/credited)", " second look ", "Inspection (waived/credited) — second look"],
+    ["Other with a note", "Other (see note)", " Owner approved ", "Owner approved"],
+    ["Other with no note", "Other (see note)", "  ", "Other"],
+  ])("records %s as the reason a visit is free", async (_case, reason, note, recorded) => {
+    const fetchMock = mockReads();
+    renderPage();
+    const popup = await openPopup("Mark free");
+    expect(popup.getByLabelText("Reason")).toHaveValue("Warranty callback / re-treat");
+    fireEvent.change(popup.getByLabelText("Reason"), { target: { value: reason } });
+    fireEvent.change(popup.getByLabelText("Optional note"), { target: { value: note } });
+    fireEvent.click(popup.getByRole("button", { name: "Mark free" }));
+    expect(await screen.findByText("Visit marked intentionally free. No invoice was created.")).toBeInTheDocument();
+    expect(posts(fetchMock).map(([url, { body }]) => [url, JSON.parse(body)])).toEqual([["/api/admin/billing-recovery/visit-1/dismiss", { reason: recorded }]]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps the popup open with what was typed when a save is refused, and saves once per answer", async () => {
+    const refused = deferred();
+    const fetchMock = mockReads();
+    const answer = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url, options) => (String(url).endsWith("/dismiss") ? refused.promise : answer(url, options)));
+    renderPage();
+    const popup = await openPopup("Mark free");
+    fireEvent.change(popup.getByLabelText("Optional note"), { target: { value: "second look" } });
+    const save = popup.getByRole("button", { name: "Mark free" });
+    act(() => { fireEvent.click(save); fireEvent.click(save); });
+    expect(popup.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(popup.getByLabelText("Optional note")).toBeDisabled();
+    await act(async () => { refused.resolve(response({ error: "Visit is already invoiced." }, false)); await refused.promise; });
+    expect(await popup.findByText("Visit is already invoiced.")).toBeInTheDocument();
+    expect(popup.getByLabelText("Optional note")).toHaveValue("second look");
+    expect(save).toBeEnabled();
+    expect(posts(fetchMock)).toHaveLength(1);
+  });
+
+  it("asks for the covering invoice's number before it saves", async () => {
+    const fetchMock = mockReads();
+    renderPage();
+    const popup = await openPopup("Billed elsewhere");
+    fireEvent.change(popup.getByLabelText("Invoice number"), { target: { value: "  " } });
+    fireEvent.click(popup.getByRole("button", { name: "Save" }));
+    expect(await popup.findByText("Enter the invoice number that bills this visit.")).toBeInTheDocument();
+    expect(posts(fetchMock)).toHaveLength(0);
+  });
+});
+
 describe("BillingRecoveryPage create draft step", () => {
-  const posts = (fetchMock) => fetchMock.mock.calls.filter(([, options]) => options?.method === "POST");
   const reviewVisit = (extra) => ({ ...visit, scheduled_service_id: "visit-2", customer_id: "customer-2", customer: "Review Customer", ...extra });
   const tapReview = async () => {
     const table = await screen.findByRole("table", { name: "Needs review visits" });
     fireEvent.click(within(table).getByRole("button", { name: "Create draft" }));
+    return screen.findByRole("dialog", { name: "Create a draft invoice?" });
   };
 
   it.each([
@@ -129,26 +277,30 @@ describe("BillingRecoveryPage create draft step", () => {
     ["monthly", { monthly_rate: 55 }, "Has a monthly rate ($55.00)."],
     ["service_type", { service_type: "WDO Inspection" }, "Confirm this one should be billed."],
   ])("states the real reason (%s) and drafts only after a yes", async (reason, extra, words) => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const browserQuestion = vi.spyOn(window, "confirm");
     const fetchMock = mockReads({ review: [reviewVisit({ review_reasons: [reason], ...extra })] });
     renderPage();
-    await tapReview();
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining(words));
-    if (reason !== "monthly") expect(confirm).not.toHaveBeenCalledWith(expect.stringContaining("Has a monthly rate"));
+    let dialog = await tapReview();
+    expect(dialog).toHaveTextContent(words);
+    if (reason !== "monthly") expect(dialog).not.toHaveTextContent("Has a monthly rate");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(posts(fetchMock)).toHaveLength(0);
-    confirm.mockReturnValue(true);
-    await tapReview();
+    dialog = await tapReview();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create draft" }));
+    expect(browserQuestion).not.toHaveBeenCalled();
     await waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
     expect(posts(fetchMock)[0]).toEqual(["/api/admin/billing-recovery/visit-2/bill", expect.objectContaining({ body: "{}" })]);
     expect(await screen.findByText("Draft invoice created. Review and send it from Invoices.")).toBeInTheDocument();
   });
 
   it.each([["no reasons", undefined], ["a reason this page does not know", ["new_reason"]]])("still asks staff to check first when a review row has %s", async (_case, review_reasons) => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const fetchMock = mockReads({ review: [reviewVisit({ review_reasons })] });
     renderPage();
-    await tapReview();
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Confirm that no other bill, plan or payment already covers it."));
+    const dialog = await tapReview();
+    expect(dialog).toHaveTextContent("This visit needs review. Confirm that no other bill, plan or payment already covers it.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(posts(fetchMock)).toHaveLength(0);
   });
 
@@ -157,7 +309,7 @@ describe("BillingRecoveryPage create draft step", () => {
   it.each([
     ["a finished visit", {}, ["Create draft", "Billed elsewhere", "Mark free"]],
     ["a status-only visit", statusOnly, ["Open completion", "Mark free"]],
-    ["a visit on a prepay bill", { ...prepayBill, review_reasons: ["prepay_bill"] }, ["Create draft", "Billed elsewhere", "Mark free"]],
+    ["a visit on a prepay bill", { ...prepayBill, review_reasons: ["prepay_bill"] }, ["Billed elsewhere", "Create draft", "Mark free"]],
     ["a status-only visit on a prepay bill", { ...statusOnly, ...prepayBill, review_reasons: ["prepay_bill"] }, ["Open completion", "Mark free"]],
     ["a failed check for another bill", { review_reasons: ["coverage_unchecked"] }, ["Check again", "Billed elsewhere", "Mark free"]],
     ["a failed check on a prepay bill", { ...prepayBill, review_reasons: ["prepay_bill", "coverage_unchecked"] }, ["Check again", "Billed elsewhere", "Mark free"]],
@@ -208,12 +360,12 @@ describe("BillingRecoveryPage create draft step", () => {
     const answer = fetchMock.getMockImplementation();
     fetchMock.mockImplementation(async (url, options) => {
       if (String(url).endsWith("/bill")) return refused.promise;
-      return String(url).includes("/leaks?days=30") ? response({ ...payloads.leaks, leaks: [], needs_review: [] }) : answer(url, options);
+      return String(url).includes("/leaks?days=365") ? response({ ...payloads.leaks, leaks: [], needs_review: [] }) : answer(url, options);
     });
     renderPage();
     fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
-    fireEvent.change(screen.getByRole("combobox", { name: "Visit window" }), { target: { value: "30" } });
-    expect(await screen.findByText("No uninvoiced visits in this window.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show older visits" }));
+    expect(await screen.findByText("No uninvoiced visits in the last 365 days.")).toBeInTheDocument();
     await act(async () => { refused.resolve(response({ error: "Visit is already invoiced." }, false)); await refused.promise; });
     expect(await screen.findByRole("alert")).toHaveTextContent("Queue Customer: Visit is already invoiced.");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -234,48 +386,64 @@ describe("BillingRecoveryPage invoice aging section", () => {
   it("says each open bill's status in words, and opens that bill", async () => {
     const fetchMock = mockReads();
     const answer = fetchMock.getMockImplementation();
-    const statuses = { sent: "Sent", viewed: "Viewed", overdue: "Overdue", processing: "Payment processing" };
+    const statuses = { sent: "Sent", viewed: "Viewed", overdue: "Overdue" };
     fetchMock.mockImplementation(async (url, options) => (String(url).endsWith("/aging")
       ? response({ ...payloads.aging, top_balances: Object.keys(statuses).map((status) => (
         { invoice_id: `invoice-${status}`, customer: `Customer ${status}`, status, due_date: "2026-01-05", amount: 80 }
       )) })
       : answer(url, options)));
-    renderPage();
-    expect(await screen.findByRole("link", { name: "Customer sent" })).toBeInTheDocument();
+    renderPage("unpaid");
+    expect(await screen.findByRole("link", { name: /Customer sent/ })).toBeInTheDocument();
     for (const [status, words] of Object.entries(statuses)) {
-      const bill = screen.getByRole("link", { name: `Customer ${status}` });
+      const bill = screen.getByRole("link", { name: new RegExp(`Customer ${status}`) });
       expect(bill).toHaveAttribute("href", `/admin/invoices?invoice=invoice-${status}`);
-      expect(bill.nextSibling).toHaveTextContent(words);
+      expect(bill).toHaveTextContent(words);
     }
+  });
+
+  it.each([
+    ["sent", 12, ["12 days late", "Sent"]],
+    ["overdue", 1, ["1 day late"]],
+    ["overdue", 0, ["Overdue"]], // a card dispute sets this before the due date passes
+    ["viewed", -3, ["Viewed"]], // not due yet
+  ])("tags a bill stored as %s and %s days past due", async (status, days_past_due, tags) => {
+    const fetchMock = mockReads();
+    const answer = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url, options) => (String(url).endsWith("/aging")
+      ? response({ ...payloads.aging, top_balances: [{ invoice_id: "invoice-1", customer: "AR Customer", status, days_past_due, due_date: "2026-12-01", amount: 80 }] })
+      : answer(url, options)));
+    renderPage("unpaid");
+    const bill = await screen.findByRole("link", { name: /AR Customer/ });
+    expect([...bill.querySelectorAll("span")].map((tag) => tag.textContent)).toEqual(tags);
   });
 });
 
 describe("BillingRecoveryPage unsent drafts section", () => {
-  it("lists unsent drafts with invoice links and the visit-marked-free tag", async () => {
+  it("lists unsent drafts as links to the invoice and warns on a visit marked free", async () => {
     const fetchMock = mockReads();
-    renderPage();
-    expect(await screen.findByText("Unsent drafts")).toBeInTheDocument();
-    expect(await screen.findByText("Review drafts in Invoices. If a visit is marked free, resolve the conflict before sending.")).toBeInTheDocument();
-    expect(await screen.findByText("Draft Customer")).toBeInTheDocument();
-    expect(screen.getByText("Second Draft")).toBeInTheDocument();
+    renderPage("drafts");
+    const draft = await screen.findByRole("link", { name: /Draft Customer/ });
+    expect(draft).toHaveAttribute("href", "/admin/invoices?invoice=invoice-d1");
+    expect(draft).toHaveTextContent("WPC-2026-0101");
+    expect(screen.getByRole("link", { name: /Second Draft/ })).toBeInTheDocument();
     expect(screen.getByText("2 drafts · $184.30")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "WPC-2026-0101" })).toHaveAttribute("href", "/admin/invoices?invoice=invoice-d1");
-    expect(screen.getAllByText("visit marked free")).toHaveLength(1);
+    expect(screen.getAllByText("Visit marked free — resolve the conflict before sending")).toHaveLength(1);
     expect(screen.queryByText("No unsent drafts older than 24 hours.")).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith("/api/admin/billing-recovery/unsent-drafts?days=90", expect.anything());
   });
 
   it("labels recurring revenue and each account rate as monthly", async () => {
     mockReads();
-    renderPage();
-    expect(await screen.findByText("Monthly revenue at risk")).toBeInTheDocument();
-    expect(await screen.findByText("$95.00/mo · 1 account")).toBeInTheDocument();
-    expect(screen.getByText("$95.00/mo")).toBeInTheDocument();
+    renderPage("at-risk");
+    const account = await screen.findByRole("link", { name: /Risk Account/ });
+    expect(account).toHaveAttribute("href", "/admin/customers?customerId=customer-1");
+    expect(account).toHaveTextContent("$95.00/mo");
+    expect(screen.getByText("1 account · $95.00/mo")).toBeInTheDocument();
   });
 
   it("shows the empty line when there are no unsent drafts", async () => {
     mockReads({ draftsPayload: { window_days: 90, summary: { count: 0, total: 0 }, drafts: [] } });
-    renderPage();
+    renderPage("drafts");
     expect(await screen.findByText("No unsent drafts older than 24 hours.")).toBeInTheDocument();
   });
 
@@ -283,6 +451,8 @@ describe("BillingRecoveryPage unsent drafts section", () => {
     const fetchMock = mockReads({ failDrafts: true });
     renderPage();
     expect(await screen.findByText("Queue Customer")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    openTab("Drafts");
     expect(await screen.findByRole("alert")).toHaveTextContent("Unsent drafts couldn't be loaded.");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/unsent-drafts?")).length).toBe(2));
@@ -291,34 +461,38 @@ describe("BillingRecoveryPage unsent drafts section", () => {
 });
 
 describe("BillingRecoveryPage section reads", () => {
-  it("keeps healthy sections visible and retries only a failed source", async () => {
+  it("keeps the other tabs working when one read fails, states no count for it, and retries only that read", async () => {
     const fetchMock = mockReads({ failLeaksOnce: true });
     renderPage();
-    expect(await screen.findByText("AR Customer")).toBeInTheDocument();
-    expect(await screen.findByText("Risk Account")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("Visits couldn't be loaded.");
-    expect(screen.queryByText("No uninvoiced visits in this window.")).not.toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Visits couldn't be loaded.");
+    expect(screen.queryByText(/No uninvoiced visits/)).not.toBeInTheDocument();
+    await waitFor(() => expect(tabNames()).toEqual(["Visits", "Drafts 2", "Unpaid 1", "At risk 1"]));
+    openTab("Unpaid");
+    expect(screen.getByText("AR Customer")).toBeInTheDocument();
+    openTab("At risk");
+    expect(screen.getByText("Risk Account")).toBeInTheDocument();
+    openTab("Visits");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Queue Customer")).toBeInTheDocument();
-    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/leaks?")).length).toBe(2));
-    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/aging"))).toHaveLength(1);
-    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/at-risk-mrr"))).toHaveLength(1);
+    expect(tabNames()[0]).toBe("Visits 2");
+    const reads = (path) => fetchMock.mock.calls.filter(([url]) => String(url).includes(path));
+    expect([reads("/leaks?"), reads("/aging"), reads("/at-risk-mrr"), reads("/unsent-drafts?")].map((calls) => calls.length)).toEqual([2, 1, 1, 1]);
   });
 
-  it("does not let a slow 90-day response replace the selected 30-day queue", async () => {
+  it("does not let a slow 90-day response replace the older visits", async () => {
     const slow90 = deferred();
     vi.stubGlobal("fetch", vi.fn(async (input) => {
       const url = String(input);
       if (url.includes("/leaks?days=90")) return slow90.promise;
-      if (url.includes("/leaks?days=30")) return response(leaksFor("Thirty Day Customer"));
+      if (url.includes("/leaks?days=365")) return response(leaksFor("Older Customer"));
       if (url.endsWith("/aging")) return response(payloads.aging);
       if (url.endsWith("/at-risk-mrr")) return response(payloads.risk);
       if (url.includes("/unsent-drafts?")) return response(payloads.drafts);
       throw new Error(`Unexpected fetch: ${url}`);
     }));
     renderPage();
-    fireEvent.change(screen.getByRole("combobox", { name: "Visit window" }), { target: { value: "30" } });
-    expect(await screen.findByText("Thirty Day Customer")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show older visits" }));
+    expect(await screen.findByText("Older Customer")).toBeInTheDocument();
     await act(async () => { slow90.resolve(response(leaksFor("Ninety Day Customer"))); await slow90.promise; });
     expect(screen.queryByText("Ninety Day Customer")).not.toBeInTheDocument();
   });
@@ -372,15 +546,16 @@ describe("BillingRecoveryPage section reads", () => {
     const rowActions = () => screen.getAllByRole("button", { name: /^(Create draft|Billed elsewhere|Mark free)$/ });
     rowActions().forEach((button) => expect(button).toBeDisabled());
     // The total still counts the visit just billed, so it is not stated as fact.
-    const uninvoicedTile = within(screen.getByText("Uninvoiced").parentElement);
-    expect(uninvoicedTile.queryByText(/\$/)).not.toBeInTheDocument();
+    expect(screen.queryByText("1 visit · 1 customer · $129.00")).not.toBeInTheDocument();
+    expect(tabNames()[0]).toBe("Visits");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(leakCalls).toBe(3));
     rowActions().forEach((button) => expect(button).toBeDisabled());
     await act(async () => { retry.resolve(response(payloads.leaks)); await retry.promise; });
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     await waitFor(() => rowActions().forEach((button) => expect(button).toBeEnabled()));
-    expect(uninvoicedTile.getByText(/\$/)).toBeInTheDocument();
+    expect(screen.getAllByText("1 visit · 1 customer · $129.00")).toHaveLength(2);
+    expect(tabNames()[0]).toBe("Visits 2");
     expect(fetchMock.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
   });
 
@@ -395,9 +570,11 @@ describe("BillingRecoveryPage section reads", () => {
       }
       return answer(url, options);
     });
-    renderPage();
+    renderPage("drafts");
     expect(await screen.findByText("No unsent drafts older than 24 hours.")).toBeInTheDocument();
+    openTab("Visits");
     fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
+    openTab("Drafts");
     expect(await screen.findByRole("alert")).toHaveTextContent("Unsent drafts couldn't be refreshed.");
     expect(screen.queryByText("No unsent drafts older than 24 hours.")).not.toBeInTheDocument();
   });
@@ -411,16 +588,30 @@ describe("BillingRecoveryPage section reads", () => {
       return drafted ? response({ error: "down" }, false) : answer(url, options);
     });
     renderPage();
-    const totals = ["2 drafts · $184.30", "$95.00/mo · 1 account"];
-    for (const total of totals) expect(await screen.findByText(total)).toBeInTheDocument();
-    const lateBucket = within(screen.getByText("1–30 days").parentElement);
-    expect(lateBucket.getByText("$80.00")).toBeInTheDocument();
+    const views = [
+      ["Visits", ["Queue Customer", "Review Customer"], "1 visit · 1 customer · $129.00"],
+      ["Drafts", ["Draft Customer", "Second Draft"], "2 drafts · $184.30"],
+      ["Unpaid", ["AR Customer"], "1 invoice · $80.00"],
+      ["At risk", ["Risk Account"], "1 account · $95.00/mo"],
+    ];
+    const bucket = () => within(screen.getByText("1–30 days").parentElement);
+    await screen.findByText("Queue Customer");
+    await waitFor(() => expect(tabNames()).toEqual(["Visits 2", "Drafts 2", "Unpaid 1", "At risk 1"]));
+    for (const [name, , total] of views) {
+      openTab(name);
+      expect(screen.getAllByText(total).length).toBeGreaterThan(0);
+      if (name === "Unpaid") expect(bucket().getByText("$80.00")).toBeInTheDocument();
+    }
+    openTab("Visits");
     fireEvent.click(screen.getAllByRole("button", { name: "Create draft" })[0]);
-    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(4));
-    for (const total of [...totals, "1 visit"]) expect(screen.queryByText(total)).not.toBeInTheDocument();
-    expect(lateBucket.getByText("—")).toBeInTheDocument();
-    for (const name of ["Queue Customer", "Review Customer", "Draft Customer", "AR Customer", "Risk Account"]) {
-      expect(screen.getByText(name)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    await waitFor(() => expect(tabNames()).toEqual(["Visits", "Drafts", "Unpaid", "At risk"]));
+    for (const [name, rows, total] of views) {
+      openTab(name);
+      expect(screen.getByRole("alert")).toHaveTextContent("This list may be out of date.");
+      expect(screen.queryByText(total)).not.toBeInTheDocument();
+      if (name === "Unpaid") expect(bucket().getByText("—")).toBeInTheDocument();
+      for (const row of rows) expect(screen.getByText(row)).toBeInTheDocument();
     }
   });
 
@@ -473,7 +664,7 @@ describe("BillingRecoveryPage section reads", () => {
       if (options.method === "POST") return pendingPost.promise;
       if (url.includes("/leaks?")) {
         leakUrls.push(url);
-        return response(leaksFor(url.includes("days=30") ? "Thirty Day Customer" : "Ninety Day Customer"));
+        return response(leaksFor(url.includes("days=365") ? "Older Customer" : "Ninety Day Customer"));
       }
       if (url.endsWith("/aging")) return response(payloads.aging);
       if (url.endsWith("/at-risk-mrr")) return response(payloads.risk);
@@ -483,12 +674,12 @@ describe("BillingRecoveryPage section reads", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
     fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
-    fireEvent.change(screen.getByRole("combobox", { name: "Visit window" }), { target: { value: "30" } });
-    expect(await screen.findByText("Thirty Day Customer")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show older visits" }));
+    expect(await screen.findByText("Older Customer")).toBeInTheDocument();
     pendingPost.resolve(response({ ok: true }));
     expect(await screen.findByText("Draft invoice created. Review and send it from Invoices.")).toBeInTheDocument();
     await waitFor(() => expect(leakUrls).toHaveLength(3));
-    expect(leakUrls.map((url) => new URL(url, "http://local").searchParams.get("days"))).toEqual(["90", "30", "30"]);
+    expect(leakUrls.map((url) => new URL(url, "http://local").searchParams.get("days"))).toEqual(["90", "365", "365"]);
     // The window covers visits and drafts only; the other two read on open and after the action.
     expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/aging"))).toHaveLength(2);
     expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/at-risk-mrr"))).toHaveLength(2);

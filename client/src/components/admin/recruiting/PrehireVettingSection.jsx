@@ -129,7 +129,7 @@ function PrehireCheckRow({ meta, entry, saving, onSave }) {
         <form onSubmit={saveMeta} className="pl-7 flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
           <Input aria-label={`${meta.label} initials`} placeholder="Initials (e.g. AB)" value={initials} onChange={(e) => setInitials(e.target.value)} maxLength={10} className="sm:w-32" disabled={saving} />
           <Input aria-label={`${meta.label} note`} placeholder="Short note (date called, cert #, cleared…)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={240} className="flex-1" disabled={saving} />
-          <Button type="submit" size="sm" variant="secondary" disabled={saving}>Save</Button>
+          <Button type="submit" size="sm" disabled={saving}>Save</Button>
         </form>
       )}
     </li>
@@ -201,7 +201,7 @@ export default function PrehireVettingSection({ detail, onUpdated, disabled }) {
               {copied ? "Copied" : "Copy name"}
             </Button>
           )}
-          <Button type="button" size="sm" variant="secondary" onClick={openPrintForm}>
+          <Button type="button" size="sm" onClick={openPrintForm}>
             <Printer className="w-3.5 h-3.5" />
             Part 2 + MVR form
           </Button>

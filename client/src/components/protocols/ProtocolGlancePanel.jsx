@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { Button, SearchInput } from "../ui";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getAdminAuthToken } from "../../lib/adminAuth";
 import { formatGenericTag } from "../../lib/approved-product-generics";
@@ -242,11 +244,11 @@ function searchEntryMatches(cache, catalogItems, needle) {
   return hits.slice(0, 12);
 }
 
-function SearchBox({ query, onChange, hits, dismissed, showResults = true, onPick }) {
+function SearchBox({ admin, query, onChange, hits, dismissed, showResults = true, onPick }) {
   return (
     <div>
-      <label htmlFor="protocol-glance-search" className="sr-only">Search protocols</label>
-      <input id="protocol-glance-search" type="search" aria-label="Search protocols" value={query} onChange={(e) => onChange(e.target.value)} placeholder="Search services, visits, or products..." className="pg-input px-3" />
+      <SearchInput id="protocol-glance-search" aria-label={admin ? "Search" : "Search protocols"}
+        value={query} onChange={(e) => onChange(e.target.value)} />
       {showResults && query.trim() && !dismissed && (
         <div className="mt-2 space-y-1.5" role="region" aria-label="Protocol search results">
           {!hits.length ? <div className="pg-tile p-3 pg-muted">No matching protocol cards.</div> : hits.map((hit, i) => (
@@ -416,7 +418,7 @@ function GlanceCardFrame({ selectedKey, trackData, isLawnTrack, selectedMonth, s
           <div className="text-[14px] pg-muted">{serviceName}</div>
         </header>
         <CardContent selectedKey={selectedKey} trackData={trackData} isLawnTrack={isLawnTrack} selectedMonth={selectedMonth} currentVisit={currentVisit} safetyRules={safetyRules} primaryLines={primaryLines} cardId={cardId} onPlanChange={setMixPlan} />
-        <button type="button" onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); setSopInField(Boolean(e.currentTarget.closest(".tech-field"))); setSopOpen(true); }} className="pg-btn-primary w-full px-4">Full SOP</button>
+        <Button variant="primary" density="comfortable" onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); setSopInField(Boolean(e.currentTarget.closest(".tech-field"))); setSopOpen(true); }} className="w-full min-h-12">Full SOP</Button>
       </article>
       <ProtocolSopSheet open={sopOpen} onClose={() => setSopOpen(false)} inField={sopInField} serviceName={serviceName} visitTitle={visitTitle} safetyRules={safetyRules} primaryLines={primaryLines} secondaryLines={secondaryLines} mainGoal={stripPriceTokens(currentVisit?.main_goal)} visitNotes={stripLegacyNotes(currentVisit?.notes)} programNotes={(trackData.notes || []).map(stripPriceTokens).filter(Boolean)} labelProducts={labelProducts} />
     </>
@@ -439,7 +441,7 @@ function CatalogBody({ state, trackData }) {
     return (
       <div role="alert" className="pg-danger p-4 space-y-3 text-[14px]">
         <div className="font-bold pg-danger-text">Could not load protocols: {state.catalogError}</div>
-        <button type="button" onClick={state.retryCatalog} className={BTN(true)}>Try again</button>
+        <Button variant="primary" density="comfortable" onClick={state.retryCatalog} className="w-full min-h-12">Try again</Button>
       </div>
     );
   }
@@ -475,7 +477,7 @@ function ProgramReference({ searchParams = null, initialProgram = null, initialV
   const searchHits = useMemo(() => (query.trim() && !searchDismissed ? searchEntryMatches(state.programCache, state.catalogItems, query.trim().toLowerCase()) : []), [query, searchDismissed, state.programCache, state.catalogItems]);
   return (
     <div className="protocol-glance-root space-y-4 font-sans text-[14px]">
-      <SearchBox query={query} onChange={updateQuery} hits={searchHits} dismissed={searchDismissed} showResults={!state.loadingCatalog && !state.catalogError} onPick={(hit) => { setSearchDismissed(true); state.loadProgramKey(hit.key, { isLawn: state.lawnKeySet.has(hit.key), targetVisitIdx: hit.monthNum ? null : hit.visitIdx, targetMonth: hit.monthNum }); }} />
+      <SearchBox admin={Boolean(searchParams)} query={query} onChange={updateQuery} hits={searchHits} dismissed={searchDismissed} showResults={!state.loadingCatalog && !state.catalogError} onPick={(hit) => { setSearchDismissed(true); state.loadProgramKey(hit.key, { isLawn: state.lawnKeySet.has(hit.key), targetVisitIdx: hit.monthNum ? null : hit.visitIdx, targetMonth: hit.monthNum }); }} />
       <CatalogBody state={state} trackData={trackData} />
     </div>
   );

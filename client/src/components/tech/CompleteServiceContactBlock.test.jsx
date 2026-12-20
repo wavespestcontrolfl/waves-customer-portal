@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { clearEmailDrafts, loadEmailDrafts, updateEmailDrafts } from '../../lib/emailDrafts';
+import { AdminPortalShellContext } from './fieldPortal';
+import { VisitBody, SheetHeader } from './FastCompleteParts';
+import CompleteServiceContactBlock from './CompleteServiceContactBlock';
+
+vi.mock('../../hooks/useIsMobile', () => ({ default: () => false }));
+
+const staff = { id: 'test-operator', role: 'admin' };
+const service = {
+  id: 'test-visit', customerId: 'customer/1', customerName: 'Pat Example', serviceType: 'Pest Control',
+  customerPhone: '+19415550124', customerEmail: 'pat@example.com', gateWaypoint: { lat: 27, lng: -82 },
+  address: '123 Example Ln',
+};
+function mount(props = {}, user = staff) {
+  return render(
+    <MemoryRouter>
+      <Routes>
+        <Route element={<Outlet context={{ user }} />}>
+          <Route index element={<AdminPortalShellContext.Provider value="admin-shell-v2">
+            <CompleteServiceContactBlock service={service} {...props} />
+          </AdminPortalShellContext.Provider>} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ success: true, customers: [] }) })));
+});
+afterEach(() => {
+  cleanup();
+  clearEmailDrafts();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('Admin Complete Service', () => {
+  test('opens the current Customer 360 separately and keeps the visitor entrance in directions', () => {
+    mount({ visit: { serviceType: 'Lawn Care', customerName: 'Pat Jones', address: { line1: '5 Example St', city: 'Bradenton' } } });
+    for (const name of ['Pat Jones', 'Lawn Care']) {
+      const link = screen.getByRole('link', { name });
+      expect(link.getAttribute('href')).toBe('/admin/customers?customerId=customer%2F1');
+      expect(link.target).toBe('_blank');
+      expect(link.rel).toContain('noopener');
+    }
+    const address = screen.getByRole('link', { name: '5 Example St, Bradenton' });
+    expect(new URL(address.href).searchParams.get('waypoints')).toBe('27,-82');
+  });
+
+  test('uses the Waves call confirmation and targets the portal text composer without sending on open', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    mount();
+    expect(document.querySelector('a[href^="tel:"],a[href^="mailto:"]')).toBeNull();
+    const text = new URL(screen.getByRole('link', { name: 'Text' }).href);
+    expect(text.pathname).toBe('/admin/communications');
+    expect(Object.fromEntries(text.searchParams)).toEqual({ phone: service.customerPhone, action: 'sms', customerId: service.customerId });
+    expect(text.hash).toBe('#tab=sms');
+    const call = screen.getByRole('button', { name: /Call .* via Waves/ });
+    fireEvent.click(call);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Waves will call your phone first'));
+    expect(fetch).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    fireEvent.click(call);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, options] = fetch.mock.calls[0];
+    expect(url).toMatch(/\/admin\/communications\/call$/);
+    expect(JSON.parse(options.body)).toMatchObject({ to: service.customerPhone, customerIdHint: service.customerId });
+  });
+
+  test('prefills the portal composer and clears just an untouched prefill on close', () => {
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Email pat@example.com' }));
+    expect(screen.getByRole('dialog', { name: 'New email' })).toBeTruthy();
+    expect(screen.getByDisplayValue('pat@example.com').id).toBe('email-compose-to');
+    expect(fetch).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(loadEmailDrafts(staff.id).drafts.compose.to).toBe('');
+  });
+
+  test('preserves a different recipient’s draft', () => {
+    const session = loadEmailDrafts(staff.id);
+    const draft = { to: 'someone@example.com', subject: 'Earlier email', body: 'Unsaved text' };
+    updateEmailDrafts(session, existing => ({ ...existing, compose: draft }));
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: /Email pat/ }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText(/existing draft/)).toBeTruthy();
+    expect(session.drafts.compose).toEqual(draft);
+  });
+
+  test('does not restore stale schedule contacts over an explicitly empty live contact', () => {
+    mount({ contact: { phone: null, email: null } });
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Text' })).toBeNull();
+  });
+
+  test('keeps technician texts scoped and never falls back to the device dialer or mail app', () => {
+    mount({}, { id: 'tech', role: 'technician' });
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(document.querySelector('a[href^="tel:"],a[href^="mailto:"]')).toBeNull();
+    const text = new URL(screen.getByRole('link', { name: 'Text' }).href);
+    expect(text.searchParams.get('thread')).toBe(service.customerId);
+    cleanup();
+    mount({ service: { ...service, customerId: null } }, { id: 'tech', role: 'technician' });
+    expect(screen.queryByRole('link', { name: 'Text' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Pat Example' })).toBeNull();
+  });
+
+  test('keeps Today and field layouts isolated from the admin header', () => {
+    function sheet(shell) {
+      return <AdminPortalShellContext.Provider value={shell}>
+        <SheetHeader title="Complete service" bodyContact service={service} onViewDetails={() => {}} />
+        <VisitBody service={service} ctx={{}} />
+      </AdminPortalShellContext.Provider>;
+    }
+    const { rerender } = render(sheet(''));
+    expect(screen.getByRole('button', { name: 'Pat Example' }).closest('header')).toBeTruthy();
+    expect(document.querySelector('.waves-cs-contact')).toBeNull();
+    rerender(sheet('admin-shell-v2'));
+    expect(screen.getByRole('link', { name: 'Pat Example' }).closest('.tech-visit-body')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Details' }).closest('header')).toBeTruthy();
+  });
+});

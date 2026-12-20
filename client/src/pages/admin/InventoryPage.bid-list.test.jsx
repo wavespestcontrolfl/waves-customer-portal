@@ -46,19 +46,19 @@ beforeEach(() => { vi.stubGlobal('localStorage', { getItem: () => 'synthetic-tes
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('inventory bid kit product list setting', () => {
-  it('an unticked product starts unchecked; ticking and saving sends bidList true on the product PUT, with the helper line shown', async () => {
+  it('an unticked product starts unchecked; ticking and saving sends bidList true on the product PUT and says to sign the list off again', async () => {
     installFetch();
     mount('admin');
     await screen.findByText('Bid kit product list');
     const box = within(editor());
     expect(box.getByLabelText('Show on the Bid kit product list (bid work)')).not.toBeChecked();
-    expect(box.getByText(/Adds this product under 'Products proposed for bid work'\. You sign off the list again after a change\./)).toBeInTheDocument();
     fireEvent.click(box.getByLabelText('Show on the Bid kit product list (bid work)'));
-    fireEvent.click(box.getByRole('button', { name: 'Save' }));
+    fireEvent.click(box.getByRole('button', { name: 'Save bid list' }));
     await waitFor(() => expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
     const [url, init] = fetch.mock.calls.find(([, i]) => i?.method === 'PUT');
     expect(String(url)).toContain(`/admin/inventory/${productId}`);
     expect(JSON.parse(init.body)).toEqual({ bidList: true });
+    expect(await screen.findByText('Saved. Sign off the bid kit product list again.')).toBeInTheDocument();
   });
 
   it('a ticked product starts checked; unticking saves bidList false', async () => {
@@ -68,7 +68,7 @@ describe('inventory bid kit product list setting', () => {
     const box = within(editor());
     expect(box.getByLabelText('Show on the Bid kit product list (bid work)')).toBeChecked();
     fireEvent.click(box.getByLabelText('Show on the Bid kit product list (bid work)'));
-    fireEvent.click(box.getByRole('button', { name: 'Save' }));
+    fireEvent.click(box.getByRole('button', { name: 'Save bid list' }));
     await waitFor(() => expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
     const [, init] = fetch.mock.calls.find(([, i]) => i?.method === 'PUT');
     expect(JSON.parse(init.body)).toEqual({ bidList: false });

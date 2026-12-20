@@ -57,6 +57,7 @@ import { NOTICED_AMOUNT_DECLINED, sendWithNoticedAmountConfirm } from '../../lib
 import { cleanSearchInput } from '@search-query';
 import { rankDiscounts } from '../../lib/catalog-search';
 import ServiceSearchResults from './ServiceSearchResults';
+import { AppointmentSearchInput } from './AppointmentSearchInput';
 import { formatETDate, formatETTime } from '../../lib/timezone';
 import InPersonCardSheet from './InPersonCardSheet';
 import { CreateTimePromiseSection, createSaveBlocked, canSubmitWithTimePromise } from './TimePromiseChoice';
@@ -6004,7 +6005,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         aria-labelledby="new-appointment-title"
       >
         <style>{`
-          .waves-sq-date::-webkit-calendar-picker-indicator { opacity: 0.5; cursor: pointer; filter: grayscale(1); transition: opacity 0.15s; }
+          .waves-sq-date::-webkit-calendar-picker-indicator { opacity: 0.8; cursor: pointer; filter: grayscale(1); transition: opacity 0.15s; }
           .waves-sq-date::-webkit-calendar-picker-indicator:hover { opacity: 1; }
           .waves-sq-date::-webkit-datetime-edit { color: inherit; font-family: inherit; font-weight: 400; }
           .waves-sq-date::-webkit-datetime-edit-fields-wrapper { padding: 0; }
@@ -6063,28 +6064,15 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                   input — not to the whole block (the "+ New customer"
                   button used to push the dropdown below itself). */}
               <div style={{ position: 'relative' }}>
-                <input
+                <AppointmentSearchInput
                   ref={searchRef}
-                  type="text"
+                  name="appt-customer-search"
+                  aria-label="Search customers by name or phone"
                   value={customerSearch}
                   onChange={(e) => doSearch(e.target.value)}
-                  placeholder="Search by name or phone..."
-                  style={inputStyle}
-                  // iOS Safari treats a bare <input type="text"> as a generic field
-                  // and offers password / card / address autofill via the QuickType
-                  // bar. That bar overlaps the results dropdown and auto-corrects
-                  // typed text, so operators report "the search vanished". These
-                  // attributes opt out of every iOS autofill / autocorrect path.
-                  name="appt-customer-search"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  inputMode="search"
-                  enterKeyHint="search"
                 />
                 {customerSearch.trim().length >= 2 && (
-                  <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: D.card, border: `1px solid ${D.border}`, borderRadius: '0 0 10px 10px', maxHeight: 240, overflowY: 'auto', WebkitOverflowScrolling: 'touch', zIndex: 20 }}>
+                  <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: D.card, border: `1px solid ${D.border}`, borderRadius: '0 0 10px 10px', maxHeight: 240, overflowY: 'auto', overflowWrap: 'anywhere', WebkitOverflowScrolling: 'touch', zIndex: 20 }}>
                     {customerResults.map((c, at) => (
                       <Fragment key={c.id}>
                       {isApproximateRow(c) && !isApproximateRow(customerResults[at - 1]) && <DidYouMean />}
@@ -6255,7 +6243,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             </div>
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: D.card, borderRadius: 10, padding: 12, border: `1px solid ${D.border}` }}>
-              <div style={{ flex: 1 }}>
+              <div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
                 <div style={{ fontWeight: 500, color: D.text, fontSize: 14 }}>
                   {selectedCustomer.firstName} {selectedCustomer.lastName}
                   {selectedCustomer.profileLabel && selectedCustomer.profileLabel !== 'Primary' && <span style={{ color: D.muted, fontWeight: 500 }}> · {selectedCustomer.profileLabel}</span>}
@@ -7125,21 +7113,12 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           {/* Search box — shown initially (no services yet) or when adding another */}
           {(services.length === 0 || addingService) && (
             <div style={{ borderTop: services.length > 0 ? `1px solid ${D.border}` : 'none', paddingTop: services.length > 0 ? 12 : 0 }}>
-              <input
-                type="text"
+              <AppointmentSearchInput
+                name="appt-service-search"
+                aria-label={services.length === 0 ? 'Search services' : 'Search to add service'}
                 value={serviceSearch}
                 onChange={(e) => setServiceSearch(e.target.value)}
-                placeholder={services.length === 0 ? 'Search services' : 'Search to add service'}
-                style={inputStyle}
                 autoFocus={addingService}
-                // See customer-search input for the iOS autofill rationale.
-                name="appt-service-search"
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                inputMode="search"
-                enterKeyHint="search"
               />
               {cleanSearchInput(serviceSearch).length > 0 && (
                 <ServiceSearchResults
@@ -7154,7 +7133,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               {addingService && (
                 <button
                   onClick={() => { setAddingService(false); setServiceSearch(''); setServiceResults([]); }}
-                  style={{ background: 'none', border: 'none', color: D.muted, fontSize: 14, fontWeight: 500, cursor: 'pointer', marginTop: 6, padding: '4px 0', minHeight: 36, display: 'inline-flex', alignItems: 'center' }}
+                  style={{ background: 'none', border: 'none', color: D.muted, fontSize: 14, fontWeight: 500, cursor: 'pointer', marginTop: 6, padding: '4px 0', minHeight: 44, display: 'inline-flex', alignItems: 'center' }}
                 >Cancel</button>
               )}
             </div>

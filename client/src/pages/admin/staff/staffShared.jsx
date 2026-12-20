@@ -1,5 +1,4 @@
 export const API_BASE = import.meta.env.VITE_API_URL || "/api";
-// V2 token pass: teal/purple fold to zinc-900. Semantic green/amber/red preserved.
 // STATUS_COLORS / TYPE_COLORS / DOC_CAT_COLORS pulled out of palette into
 // explicit hex maps so completed/exported, shift/drive, and sop/offer_letter
 // stay visually distinct (would all collapse to zinc-900 under naive fold).
@@ -23,9 +22,12 @@ export const D = {
   input: "var(--staff-input, #FFFFFF)",
   heading: "var(--staff-heading, #09090B)",
   inputBorder: "var(--staff-input-border, #D4D4D8)",
-  docIconBg: "var(--staff-doc-icon-bg, #F1F7FA)",
-  docIconBorder: "var(--staff-doc-icon-border, #D5DEE5)",
-  docIconFg: "var(--staff-doc-icon-fg, #04395E)",
+  docIconBg: "var(--staff-doc-icon-bg, #e3f5fd)",
+  docIconBorder: "var(--staff-doc-icon-border, #b8e3fa)",
+  docIconFg: "var(--staff-doc-icon-fg, #065a8c)",
+  gold: "var(--waves-gold, #ffd700)",
+  goldBorder: "var(--waves-gold-border, #e0bd00)",
+  goldInk: "var(--waves-gold-ink, #04395e)",
 };
 export const tint = (color, pct = 14) => `color-mix(in srgb, ${color} ${pct}%, transparent)`;
 export const MONO = "'JetBrains Mono', monospace";
@@ -77,31 +79,38 @@ export function adminFetch(path, opts = {}) {
 export const sCard = {
   background: D.card,
   border: `1px solid ${D.border}`,
-  borderRadius: 6,
+  borderRadius: 14,
   padding: 16,
   marginBottom: 12,
-  boxShadow: "none",
+  boxShadow: "var(--waves-shadow-panel, none)",
 };
-export const sBtn = (bg, color) => ({
-  minHeight: 44,
-  padding: "0 16px",
-  background: bg,
-  color,
-  border: `1px solid ${bg === "transparent" ? D.border : bg}`,
-  borderRadius: 4,
-  fontSize: 14,
-  fontWeight: 500,
-  cursor: "pointer",
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  lineHeight: 1.3,
-});
+export const sBtn = (bg, color) => {
+  const isPrimary = color === D.white || (bg === D.card && color === D.teal);
+  const isQuiet = bg === "transparent" || (bg === D.card && (color === D.muted || color === D.red));
+  const resolvedBg = isPrimary ? D.gold : isQuiet ? "transparent" : bg;
+  const resolvedColor = isPrimary ? D.goldInk : color;
+  const resolvedBorder = isPrimary ? D.goldBorder : isQuiet ? "transparent" : bg === D.card ? D.inputBorder : bg;
+  return {
+    minHeight: 44,
+    padding: "0 16px",
+    background: resolvedBg,
+    color: resolvedColor,
+    border: `1px solid ${resolvedBorder}`,
+    borderRadius: 10,
+    fontSize: 14,
+    fontWeight: isPrimary ? 600 : 500,
+    cursor: "pointer",
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    lineHeight: 1.3,
+  };
+};
 export const sBadge = (bg, color) => ({
   fontSize: 14,
   lineHeight: 1.35,
   padding: "3px 8px",
-  borderRadius: 4,
+  borderRadius: 6,
   background: bg,
   color,
   fontWeight: 500,
@@ -112,8 +121,8 @@ export const sInput = {
   minHeight: 44,
   padding: "0 12px",
   background: D.input,
-  border: `1px solid ${D.border}`,
-  borderRadius: 4,
+  border: `1px solid ${D.inputBorder}`,
+  borderRadius: 10,
   color: D.text,
   fontSize: 16,
   outline: "none",
@@ -263,7 +272,7 @@ export function LoadFailedNotice({ children, onRetry }) {
       }}
     >
       <span style={{ flex: 1, minWidth: 200 }}>{children}</span>
-      <button type="button" onClick={onRetry} style={sBtn(D.card, D.text)}>
+      <button type="button" onClick={onRetry} style={sBtn(D.teal, D.white)}>
         Retry
       </button>
     </div>

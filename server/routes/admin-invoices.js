@@ -1649,6 +1649,15 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// Why the batch leaves a receipt out, by what the receipt claim answered.
+const RECEIPT_SKIP_REASONS = {
+  notPaid: 'invoice_not_paid',
+  inFlight: 'receipt_delivery_in_flight',
+  alreadySent: 'receipt_already_sent',
+  mayHaveArrived: 'receipt_may_have_arrived',
+};
+const receiptSkipReason = (claim) => RECEIPT_SKIP_REASONS[Object.keys(RECEIPT_SKIP_REASONS).find((key) => claim[key])];
+
 // POST /batch/send-receipts — first receipts for multiple paid invoices.
 // Same shape as /batch/send but gated to status='paid' (skipped otherwise)
 // and capped at BATCH_SEND_MAX to prevent accidental mass-sends from
@@ -1682,8 +1691,7 @@ router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
         continue;
       }
 
-      // The same queued-job claim as the single resend below, taken before
-      // the closeout so a queued receipt cannot deliver during it.
+      // The single resend's queued-job claim, taken before the closeout so a queued receipt cannot deliver during it.
       let claim;
       try {
         // requirePaid: the status read above can be overtaken by an Undo of the payment; the claim re-reads it under the claim lock.
@@ -1692,8 +1700,8 @@ router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
         failed.push({ invoiceId, error: `receipt claim failed: ${err.message}` });
         continue;
       }
-      if (claim.inFlight || claim.alreadySent || claim.notPaid) {
-        skipped.push({ invoiceId, reason: claim.notPaid ? 'invoice_not_paid' : claim.inFlight ? 'receipt_delivery_in_flight' : 'receipt_already_sent' });
+      if (receiptSkipReason(claim)) {
+        skipped.push({ invoiceId, reason: receiptSkipReason(claim) });
         continue;
       }
 

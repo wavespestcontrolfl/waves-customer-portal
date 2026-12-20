@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { showScheduleSaveNotice } from '../../components/schedule/ScheduleSaveNotice';
 import { useRecentDays, usePhoneListReturn, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
@@ -74,7 +76,6 @@ import {
 import TimeGridDay from "../../components/schedule/TimeGridDay";
 import RouteListDay, { DayLayoutToggle, useDayLayout } from "../../components/schedule/RouteListDay";
 import TimeGridDays from "../../components/schedule/TimeGridDays";
-import MobileWeekGrid from "../../components/schedule/MobileWeekGrid";
 import PhoneScheduleDay from "../../components/schedule/PhoneScheduleDay";
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList, { formatWindow, sortByWindow } from "../../components/schedule/MobileDispatchList";
@@ -94,7 +95,6 @@ import DispatchStagedHoldStrip, {
   shouldMarkCompletionStatusDone,
   useCompleteServiceDeepLink,
 } from "../../components/schedule/DispatchStagedHoldStrip";
-import GateCoverageBanner from "../../components/dispatch/GateCoverageBanner";
 import OnHoldStrip from "./OnHoldStrip";
 import CalendarRemindersStrip, { EditReminderModal, patchCalendarReminder } from "../../components/schedule/CalendarRemindersStrip";
 import { computeDispatchInlineIds, mergeScheduleFeedReminders } from "../../components/schedule/inlineReminders";
@@ -103,7 +103,7 @@ import ScheduleListView from "../../components/schedule/ScheduleListView";
 import { getAdminUser } from "../../lib/adminAuth";
 import { acquireVisitStepReloadHold } from "../../components/tech/TechNavigationLock";
 import useIsMobile from "../../hooks/useIsMobile";
-import { ActionFeedback, Button, cn } from "../../components/ui";
+import { ActionFeedback, Button, cn, useConfirmDialog } from "../../components/ui";
 import {
   etDateString,
   etStartOfWeek,
@@ -441,7 +441,6 @@ export function ScheduleFollowUps() {
         <Link className="text-14 u-focus-ring" to="/admin/dispatch?tab=schedule">Back to Schedule</Link>
       </div>
       <ForgottenMoneyStrip enabled refreshKey={refreshKey} />
-      <GateCoverageBanner enabled refreshKey={refreshKey} />
       <OnHoldStrip enabled refreshKey={refreshKey} onReschedule={(row) => setMoving(holdRowToReschedule(row))} />
       {moving && (
         <Suspense fallback={<div role="status">Opening visit…</div>}>
@@ -482,7 +481,7 @@ function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, 
       {children}
     </PhoneScheduleDay>
   );
-  const arrow = "min-w-11 h-11 px-3 md:min-w-8 md:h-8 md:px-2.5 rounded-sm border-hairline border-solid border-zinc-300 bg-white text-zinc-700 text-14 u-focus-ring hover:bg-zinc-50 inline-flex items-center justify-center flex-shrink-0";
+  const arrow = "min-w-11 min-h-11 px-3 waves-seg-btn rounded-sm text-14 u-focus-ring";
   return (
     <>
       <div className="flex justify-center items-center gap-1.5 mb-4 flex-wrap">
@@ -490,7 +489,7 @@ function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, 
         <span className="u-nums text-14 font-medium text-zinc-900 text-center px-2 md:min-w-[220px]">{dateHeader}</span>
         <button type="button" onClick={() => shiftDate(1)} className={arrow} title="Next">Next</button>
         {!isToday(date) && (
-          <Button size="sm" variant="secondary" onClick={() => setDate(formatDateISO(new Date()))}>Today</Button>
+          <Button density="comfortable" variant="ghost" className="min-h-11" onClick={() => setDate(formatDateISO(new Date()))}>Today</Button>
         )}
         {children}
       </div>
@@ -510,8 +509,8 @@ function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, 
           {["day", "week"].map((mode) => (
             <button type="button" key={mode} aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}
               className={cn(
-                "ui-btn-secondary inline-flex items-center justify-center text-14 font-medium px-2 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors",
-                viewMode === mode ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-ink-secondary border-zinc-300",
+                "inline-flex items-center justify-center text-14 font-medium px-2 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors",
+                viewMode === mode ? "waves-pill-selected" : "waves-seg-btn",
               )}>
               {mode === "day" ? "Day" : "Week"}
             </button>
@@ -525,7 +524,7 @@ function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, 
 function ScheduleBlockButton({ verifiedRole, onClick }) {
   if (verifiedRole !== "admin") return null;
   return (
-    <Button size="sm" variant="secondary" onClick={onClick}>
+    <Button density="comfortable" variant="primary" className="min-h-11 w-full sm:w-auto" onClick={onClick}>
       Block Time
     </Button>
   );
@@ -534,7 +533,7 @@ function ScheduleBlockButton({ verifiedRole, onClick }) {
 function RainOutRouteButton({ verifiedRole, enabled, activeTab, viewMode, onClick }) {
   if (verifiedRole !== "admin" || enabled !== true || activeTab !== "board" || viewMode !== "day") return null;
   return (
-    <Button size="sm" variant="secondary" onClick={onClick}>
+    <Button density="comfortable" variant="primary" className="min-h-11 w-full sm:w-auto" onClick={onClick}>
       Rain-Out Route
     </Button>
   );
@@ -794,29 +793,32 @@ export default function DispatchPageV2({
   // backdrop can confirm before discarding unsaved report edits
   // (Codex r14 P2). Re-synced on every editor mount; stale values after
   // unmount are unreachable (the backdrop only exists while mounted).
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [projectEditorDirty, setProjectEditorDirty] = useState(false);
   // ProjectDetail needs the types registry for form labels/fields; fetched
   // once on first open, then cached for the session.
   const [projectTypesRegistry, setProjectTypesRegistry] = useState(null);
+  const [projectTypesFailed, setProjectTypesFailed] = useState(false);
+  const [projectTypesRetry, setProjectTypesRetry] = useState(0);
   useEffect(() => {
     if (!continueProjectId || projectTypesRegistry) return;
-    // This page's adminFetch (utils/admin-fetch) returns the PARSED body,
-    // not a Response — calling .json() on it threw and permanently cached
-    // an empty registry, which blanked every findings field in the
-    // in-place editor (Codex round-2 P2).
+    let active = true;
+    setProjectTypesFailed(false);
+    // adminFetch returns the parsed registry. An empty response must stay
+    // retryable, or reopening the report would still leave its fields blank.
     adminFetch("/admin/projects/types")
-      .then((d) => {
-        // Only cache a real registry (Codex r15 P2): caching {} on a
-        // transient failure or empty payload satisfied the loaded-guard
-        // above and permanently blanked every findings field in the
-        // in-place editor. Left null, the next editor open retries.
-        const types = d?.types;
-        if (types && Object.keys(types).length) {
+      .then((data) => {
+        if (!active) return;
+        const types = data?.types;
+        if (types && typeof types === "object" && !Array.isArray(types) && Object.keys(types).length) {
           setProjectTypesRegistry(types);
+        } else {
+          setProjectTypesFailed(true);
         }
       })
-      .catch(() => {});
-  }, [continueProjectId, projectTypesRegistry]);
+      .catch(() => { if (active) setProjectTypesFailed(true); });
+    return () => { active = false; };
+  }, [continueProjectId, projectTypesRegistry, projectTypesRetry]);
   const [rescheduleService, setRescheduleService] = useState(null);
   const [editingService, setEditingService] = useState(null);
   const [detailService, setDetailService] = useState(null);
@@ -1384,10 +1386,17 @@ export default function DispatchPageV2({
     searchParams: scheduleParams, setSearchParams, date, viewMode, setViewMode, setDate, data, loading, handleComplete, completedVisitOwesCompletion,
   });
 
+  const closeProjectEditor = async () => {
+    if (projectEditorDirty && !(await confirm("Discard unsaved report edits?", { confirmLabel: "Discard edits" }))) return;
+    setContinueProjectId(null);
+    setContinueProjectService(null);
+    fetchSchedule(date);
+  };
+
   const handleEnRoute = useCallback(
     async (service) => {
       if (blockOfflineEnRoute()) return false;
-      if (!confirmEnRouteWithOpenOnSiteStop(data, service)) return false;
+      if (!(await confirmEnRouteWithOpenOnSiteStop(data, service, confirm))) return false;
       try {
         await adminFetch(`/admin/schedule/${service.id}/status`, {
           method: "PUT",
@@ -1396,11 +1405,11 @@ export default function DispatchPageV2({
         handleStatusChange(service.id, "en_route");
         return true;
       } catch (e) {
-        alert("En route failed: " + e.message);
+        showScheduleSaveNotice("En route failed: " + e.message);
         return false;
       }
     },
-    [data, handleStatusChange],
+    [data, handleStatusChange, confirm],
   );
 
   // Post-response completion bookkeeping across POST and staged/fast sheets.
@@ -1454,7 +1463,7 @@ export default function DispatchPageV2({
     [completingService, handleStatusChange, isMobile, data, deliverPaymentHandoff],
   );
 
-  // What opening a visit on the desktop Day board does (grid block or route
+  // What opening a visit on a desktop grid does (grid block or route
   // line): a block wearing the "Closeout owed" chip must open the completion
   // panel (resume), not the appointment editor, same routing the mobile list uses.
   const editBoardVisit = (svc) => {
@@ -1576,7 +1585,6 @@ export default function DispatchPageV2({
   //                    via `statsAvailable` instead.
   //   - Month:         row hidden entirely.
   const isDayView = viewMode === "day";
-  const isMultiDayView = viewMode === "5day" || viewMode === "week";
   // Identity-check incoming gridStats against the currently-visible range
   // before trusting them. The reset-on-change useEffect runs after render,
   // so a Week→Week date hop (or Week→5-Day mode swap) would briefly render
@@ -1585,6 +1593,7 @@ export default function DispatchPageV2({
   // for the current date+viewMode rejects the stale frame synchronously.
   const expectedDayCount =
     viewMode === "week" ? 7 : viewMode === "5day" ? 5 : 1;
+  const isMultiDayView = expectedDayCount > 1;
   // Plain const — etStartOfWeek is cheap, and a hook here would sit
   // below the loading/error early-returns above, breaking hook order.
   const expectedStart = isMultiDayView ? etStartOfWeek(date) : null;
@@ -1688,10 +1697,11 @@ export default function DispatchPageV2({
     <VisitDetailsContext.Provider value={visitDetails}>
     <div className="min-h-full bg-surface-page font-sans text-zinc-900 [&_button]:appearance-none">
       <DispatchOfflineBanner savedAt={offlineSnapshotAt} />
+      {confirmDialog}
       <div role="alert" hidden={!bookingLinkFailed}>
         <div className="flex items-center gap-2 mb-3 text-14 text-alert-fg">
           Could not load this customer. Return to Messages and try Book visit again.
-          <Button type="button" variant="secondary" className="min-h-11" onClick={() => setBookingLinkFailed(false)}>Dismiss</Button>
+          <Button type="button" variant="ghost" density="comfortable" className="min-h-11" onClick={() => setBookingLinkFailed(false)}>Dismiss</Button>
         </div>
       </div>
       {/* "↻ Sync AI Data" — right-aligned, only visible on non-board sub-tabs,
@@ -1703,7 +1713,7 @@ export default function DispatchPageV2({
         <div className="hidden md:flex justify-end mb-4">
           {" "}
           <Button
-            variant="secondary"
+            variant="primary" density="comfortable"
             onClick={syncDispatchAI}
             disabled={syncing}
           >
@@ -1887,15 +1897,7 @@ export default function DispatchPageV2({
           hideUnassignedRail={false}
           refreshKey={scheduleRefreshKey}
           owesCompletion={completionResumeMarked}
-          onEdit={(svc) => {
-            // A row wearing the "Closeout owed" chip resumes through the
-            // completion panel, same as the day grid and the mobile list.
-            if (completionResumeMarked(svc) || (svc.visitId && svc.visitCloseoutEnabled === true) || svc.visitCloseoutPacket) {
-              handleComplete(svc);
-            } else {
-              openVisitEditor(svc);
-            }
-          }}
+          onEdit={editBoardVisit}
           onComplete={handleComplete} onTreatmentPlan={openTreatmentPlan}
           onViewCustomer={openScheduleCustomer}
           onChange={() => fetchSchedule(date, { silent: true })}
@@ -1920,15 +1922,7 @@ export default function DispatchPageV2({
           hideUnassignedRail={isMobile}
           refreshKey={scheduleRefreshKey}
           owesCompletion={completionResumeMarked}
-          onEdit={(svc) => {
-            // A row wearing the "Closeout owed" chip resumes through the
-            // completion panel, same as the day grid and the mobile list.
-            if (completionResumeMarked(svc) || (svc.visitId && svc.visitCloseoutEnabled === true) || svc.visitCloseoutPacket) {
-              handleComplete(svc);
-            } else {
-              openVisitEditor(svc);
-            }
-          }}
+          onEdit={editBoardVisit}
           onComplete={handleComplete} onTreatmentPlan={openTreatmentPlan}
           onViewCustomer={openScheduleCustomer}
           onChange={() => fetchSchedule(date, { silent: true })}
@@ -2116,12 +2110,12 @@ export default function DispatchPageV2({
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ date: suggestion.suggestedDate }),
               });
-              alert(d.alreadyScheduled
+              showScheduleSaveNotice(d.alreadyScheduled
                 ? `Follow-up already on the books for ${d.appointment.scheduledDate}.`
                 : `Follow-up booked (pending) for ${d.appointment.scheduledDate}.`);
               setScheduleRefreshKey((k) => k + 1);
             } catch (e) {
-              alert(`Could not book the follow-up: ${e.message || 'unknown error'}`);
+              showScheduleSaveNotice(`Could not book the follow-up: ${e.message || 'unknown error'}`);
             }
           }}
           onViewDetails={
@@ -2393,26 +2387,14 @@ export default function DispatchPageV2({
           // MobileAppointmentDetailSheet (z-[100], base of the schedule sheet
           // ladder 100/105/110/115). It participates in that ladder — raising
           // it to the z-[120] modal contract would bury its own child sheets.
-          className="fixed inset-0 z-[100] bg-black/40 overflow-y-auto"
-          onClick={() => {
-            // A stray scrim tap must not silently discard unsaved report
-            // edits — the editor keeps them only in component state
-            // (Codex r14 P2).
-            if (
-              projectEditorDirty
-              && !confirm("Discard unsaved report edits?")
-            ) {
-              return;
-            }
-            setContinueProjectId(null);
-            setContinueProjectService(null);
-            fetchSchedule(date);
-          }}
+          className="ui-dialog fixed inset-0 z-[100] bg-black/40 overflow-y-auto"
+          onClick={closeProjectEditor}
         >
           <div
-            className="max-w-4xl mx-auto min-h-full sm:min-h-0 bg-white sm:bg-transparent my-0 sm:my-6 px-0 sm:px-4 box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+            className="max-w-4xl mx-auto min-h-full sm:min-h-0 bg-[var(--surface-primary,#fff)] sm:bg-transparent my-0 sm:my-6 px-0 sm:px-4 box-border pb-[env(safe-area-inset-bottom)]"
             onClick={(e) => e.stopPropagation()}
           >
+            <div aria-hidden="true" className="sticky top-0 z-20 h-[env(safe-area-inset-top,0px)] bg-[var(--surface-primary,#fff)]" />
             {/* cancelled/no_show retirements aren't "closed" to
                 projectCompletionIsClosed (it only knows completed/closed) —
                 gate the handoff on the terminal visit set too, or the pill
@@ -2423,9 +2405,7 @@ export default function DispatchPageV2({
                 String(continueProjectService.status),
               ) && (
               <div className="flex justify-end mb-2">
-                <button
-                  type="button"
-                  className="h-9 rounded-full bg-white border border-hairline border-solid border-zinc-200 text-14 font-medium text-ink-primary px-4"
+                <Button variant="primary" density="comfortable" className="w-full min-h-11"
                   onClick={() => {
                     // Pest-completion parity: appointment actions (cancel /
                     // no-show / reschedule / rain-out / price edit) for the
@@ -2442,28 +2422,20 @@ export default function DispatchPageV2({
                   }}
                 >
                   Details
-                </button>
+                </Button>
               </div>
+            )}
+            {projectTypesFailed && (
+              <ActionFeedback error className="bg-[var(--surface-primary,#fff)] p-3" onRetry={() => setProjectTypesRetry((n) => n + 1)}>
+                Could not load report fields.
+              </ActionFeedback>
             )}
             <ProjectDetail
               projectId={continueProjectId}
               reloadKey={projectReloadKey}
               onDirtyChange={setProjectEditorDirty}
               typesRegistry={projectTypesRegistry}
-              onClose={() => {
-                // Same dirty guard as the backdrop (Codex r15 P2): the
-                // header × inside ProjectDetail routes through this prop
-                // and must not silently discard unsaved edits either.
-                if (
-                  projectEditorDirty
-                  && !confirm("Discard unsaved report edits?")
-                ) {
-                  return;
-                }
-                setContinueProjectId(null);
-                setContinueProjectService(null);
-                fetchSchedule(date);
-              }}
+              onClose={closeProjectEditor}
               onChanged={(info) => {
                 // Silent: this fires while the editor is mounted — a loud
                 // refresh would unmount it through the loading gate.
@@ -2775,7 +2747,7 @@ export default function DispatchPageV2({
             // checkout on pre-edit totals (Codex r9 P1). Close it;
             // reopening re-derives fresh state.
             setCheckoutService(null);
-            alert(
+            showScheduleSaveNotice(
               "Line saved, but the schedule refresh didn't return this visit — reopen checkout to continue with updated totals.",
             );
           }}
@@ -2921,7 +2893,7 @@ export default function DispatchPageV2({
                 // unpaid; the stale banner invited a second collection
                 // (house review; mirrors the r9 line-edit alert).
                 setEditingService(null);
-                alert(
+                showScheduleSaveNotice(
                   "Prepayment recorded, but the schedule refresh didn't return this visit — reopen it to see the updated state.",
                 );
               }

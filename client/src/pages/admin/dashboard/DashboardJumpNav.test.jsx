@@ -48,17 +48,15 @@ function tab(name) {
     .getByRole("button", { name });
 }
 
-function renderNav() {
+function renderNav(periodProps = {}) {
   render(
     <div className="scroll-pane" style={{ overflowY: "auto" }}>
       <DashboardJumpNav
-        title="Dashboard"
-        dateLabel="Friday"
         sections={SECTIONS}
         period="mtd"
-        todayISO="2026-10-30"
         onSelectPeriod={() => {}}
         onApplyCustomRange={() => {}}
+        {...periodProps}
       />
       {SECTIONS.map((s) => <section key={s.id} id={s.id} />)}
     </div>,
@@ -71,6 +69,7 @@ function renderNav() {
 beforeEach(() => {
   frames = [];
   vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-10-30T16:00:00Z"));
   vi.stubGlobal("requestAnimationFrame", (cb) => frames.push(cb));
   vi.stubGlobal("cancelAnimationFrame", () => {});
   savedInnerHeight = window.innerHeight;
@@ -93,15 +92,32 @@ afterEach(() => {
   delete Element.prototype.scrollIntoView;
 });
 
-describe("DashboardJumpNav custom range", () => {
-  it("turns Apply off for a date that has not happened yet", () => {
-    renderNav();
+describe("DashboardJumpNav period row", () => {
+  it("marks the period in use and switches with one tap", () => {
+    const onSelectPeriod = vi.fn();
+    renderNav({ onSelectPeriod });
+    expect(screen.getByRole("button", { name: "This month" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "This quarter" }));
+    expect(onSelectPeriod).toHaveBeenCalledWith("qtd");
+  });
+
+  it("asks for a start date under Custom and turns Apply off for a date that has not happened yet", () => {
+    const onApplyCustomRange = vi.fn();
+    renderNav({ onApplyCustomRange });
     fireEvent.click(screen.getByRole("button", { name: "Custom" }));
-    const from = document.querySelector('input[type="date"]');
+    const from = screen.getByLabelText("Since");
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
     fireEvent.change(from, { target: { value: "2026-10-31" } });
     expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
     fireEvent.change(from, { target: { value: "2026-10-12" } });
-    expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onApplyCustomRange).toHaveBeenCalledWith("2026-10-12");
+    expect(screen.queryByLabelText("Since")).not.toBeInTheDocument();
+  });
+
+  it("names the custom start date on its chip", () => {
+    renderNav({ period: "custom", customRange: { from: "2026-10-12" } });
+    expect(screen.getByRole("button", { name: "Since Oct 12, 2026" })).toHaveAttribute("aria-pressed", "true");
   });
 });
 

@@ -1056,31 +1056,75 @@ function composeNightlyAuditEmail(data) {
   };
 }
 
-async function notifyOnHighIssues(composed, todayEt, raiseAlertFn) {
-  if (composed.highCount <= 0) return;
-  const raise = raiseAlertFn || require('../admin-alert-compose').raiseAdminAlert;
-  if (typeof raise !== 'function') return;
+const AUDIT_ISSUES_DEDUPE_PREFIX = 'auto-dispatch-audit-issues:';
+
+function isPersistedBell(created) {
+  const row = created && created.notification ? created.notification : created;
+  return Boolean(row && !row.suppressed && row.id && !row.done_at);
+}
+
+async function notifyOnHighIssues(composed, todayEt, raiseAlertFn, opts) {
+  let raisedToday = false;
+  if (composed.highCount > 0) {
+    const raise = raiseAlertFn || require('../admin-alert-compose').raiseAdminAlert;
+    try {
+      const created = await raise(
+        'ops_digest',
+        {
+          area: 'Schedule',
+          action: 'Auto-dispatch found issues',
+          why: `${composed.highCount} high-severity issue${composed.highCount === 1 ? '' : 's'} found in the nightly dispatch run.`,
+          severity: 'needs-you',
+          who: 'either',
+          subject: { type: 'check', id: `auto-dispatch-audit:${todayEt}` },
+          doneWhen: 'issues_reviewed',
+          link: '/admin/dispatch',
+        },
+        {
+          bell: true,
+          detail: composed.text,
+          dedupeKey: `${AUDIT_ISSUES_DEDUPE_PREFIX}${todayEt}`,
+          refreshOnDedupe: true,
+        },
+      );
+      if (!isPersistedBell(created)) return false;
+      raisedToday = true;
+    } catch (err) {
+      logger.warn(`[auto-dispatch-audit] admin alert failed (${err.code || 'error'})`);
+      return false;
+    }
+  }
+  const o = opts || {};
+  const conn = o.conn || db;
+  const keepToday = composed.highCount > 0;
+  if (o.supersedePriorAlerts) {
+    await o.supersedePriorAlerts(conn, todayEt, { keepToday });
+  } else if (!raiseAlertFn || o.hasExplicitDb) {
+    await supersedePriorAuditIssueBells(conn, todayEt, { keepToday });
+  }
+  return raisedToday;
+}
+
+// Supersede older open auto-dispatch-audit-issues:* bells so nightly runs never
+// stack duplicate issue cards (on issue runs, closes strictly earlier dates; on
+// clean runs, closes today and earlier dates). Lexicographic date fence prevents
+// a delayed rerun from closing a newer day's bell.
+async function supersedePriorAuditIssueBells(conn, todayEt, { keepToday = false } = {}) {
   try {
-    await raise(
-      'ops_digest',
-      {
-        area: 'Schedule',
-        action: 'Auto-dispatch found issues',
-        why: `${composed.highCount} high-severity issue${composed.highCount === 1 ? '' : 's'} found in the nightly dispatch run.`,
-        severity: 'needs-you',
-        who: 'either',
-        subject: { type: 'check', id: `auto-dispatch-audit:${todayEt}` },
-        doneWhen: 'issues_reviewed',
-        link: '/admin/dispatch',
-      },
-      {
-        bell: true,
-        detail: composed.text,
-        dedupeKey: `auto-dispatch-audit-issues:${todayEt}`,
-      },
-    );
+    const { doneColumns, openToCloser } = require('../notification-service')._private;
+    const todayKey = `${AUDIT_ISSUES_DEDUPE_PREFIX}${todayEt}`;
+    const cmp = keepToday ? '<' : '<=';
+    const resolution = keepToday
+      ? 'Superseded by a newer nightly auto-dispatch audit alert'
+      : 'Nightly auto-dispatch audit ran clean';
+    return await openToCloser(conn('notifications')
+      .where({ recipient_type: 'admin', category: 'ops_digest' })
+      .whereRaw("starts_with(COALESCE(metadata->>'dedupeKey', ''), ?)", [AUDIT_ISSUES_DEDUPE_PREFIX])
+      .whereRaw(`COALESCE(metadata->>'dedupeKey', '') ${cmp} ?`, [todayKey]), 'auto-dispatch')
+      .update(doneColumns({ by: 'auto-dispatch', resolution, keepExisting: true, conn }));
   } catch (err) {
-    logger.warn(`[auto-dispatch-audit] admin alert failed (${err.code || err.name || 'error'})`);
+    logger.warn(`[auto-dispatch-audit] prior alert supersede failed (${err.code || err.name || 'error'})`);
+    return 0;
   }
 }
 
@@ -1145,7 +1189,11 @@ async function runAutoDispatchAuditEmail(opts = {}) {
     return { skipped: 'disabled', ...composed };
   }
 
-  await notifyOnHighIssues(composed, todayEt, opts.raiseAdminAlert);
+  await notifyOnHighIssues(composed, todayEt, opts.raiseAdminAlert, {
+    conn,
+    hasExplicitDb: Boolean(opts.db),
+    supersedePriorAlerts: opts.supersedePriorAlerts,
+  });
 
   const delivery = await deliverAuditEmail({
     composed,
@@ -1196,5 +1244,6 @@ module.exports = {
     formatDayReplanStatusLine,
     loadNightAuditData,
     notifyOnHighIssues,
+    supersedePriorAuditIssueBells,
   },
 };

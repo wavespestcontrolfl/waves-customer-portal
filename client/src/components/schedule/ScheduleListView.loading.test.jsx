@@ -20,7 +20,7 @@ it('distinguishes failed search from zero matches and retries the same filter', 
   render(<ScheduleListView />);
   await screen.findByText('Synthetic Alpha');
   load.mockResolvedValueOnce(failure);
-  fireEvent.change(screen.getByPlaceholderText('Name or service…'), { target: { value: 'Synthetic' } });
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'Synthetic' } });
   await screen.findByRole('alert');
   expect(screen.queryByText('0 results')).not.toBeInTheDocument();
   expect(screen.queryByText('No appointments match your filters')).not.toBeInTheDocument();
@@ -43,8 +43,8 @@ it('ignores an obsolete failure after a newer search succeeds', async () => {
   await screen.findByText('Synthetic Alpha');
   let release;
   load.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
-  fireEvent.change(screen.getByPlaceholderText('Name or service…'), { target: { value: 'old' } });
-  fireEvent.change(screen.getByPlaceholderText('Name or service…'), { target: { value: 'Synthetic' } });
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'old' } });
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'Synthetic' } });
   await screen.findByText('Synthetic Alpha');
   await act(async () => { release(failure); });
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();

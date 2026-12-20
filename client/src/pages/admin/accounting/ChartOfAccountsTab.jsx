@@ -12,7 +12,7 @@ import {
   DialogTitle,
   DialogBody,
   DialogFooter,
-  Input,
+  Input, SearchInput,
   Select,
   Table,
   THead,
@@ -22,6 +22,7 @@ import {
   TD,
 } from "../../../components/ui";
 import { getJson, postJson, formatCents, ACCOUNT_TYPE_LABELS, ACCOUNT_TYPE_ORDER } from "./api";
+import { MobileCreateAction } from "../../../components/admin/AdminMobileActionSlot";
 
 const REGISTER_PAGE_SIZE = 100;
 
@@ -200,9 +201,8 @@ export default function ChartOfAccountsTab({ onChanged }) {
       <Card>
         <CardBody className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
           <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-3 min-w-0">
-            <Input
+            <SearchInput
               aria-label="Filter accounts"
-              placeholder="Filter code, name, or IRS line..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full sm:w-64"
@@ -214,7 +214,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
               ))}
             </Select>
           </div>
-          <Button variant="primary" onClick={() => setCreateOpen(true)}>New Account</Button>
+          <MobileCreateAction variant="primary" onClick={() => setCreateOpen(true)}>New Account</MobileCreateAction>
         </CardBody>
       </Card>
 
@@ -230,7 +230,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
               {register ? (
                 <Badge tone="strong">Closing Balance: {formatCents(register.closing_balance_cents)}</Badge>
               ) : null}
-              <Button variant="secondary" size="sm" onClick={() => setSelectedAccount(null)}>Close Register</Button>
+              <Button variant="ghost" size="sm" onClick={() => setSelectedAccount(null)}>Close Register</Button>
             </div>
           </CardHeader>
           <CardBody className="p-0">
@@ -245,7 +245,6 @@ export default function ChartOfAccountsTab({ onChanged }) {
                   <Input id="reg-to" type="date" value={registerTo} onChange={(e) => setRegisterTo(e.target.value)} />
                 </div>
                 <Button
-                  variant="secondary"
                   size="sm"
                   disabled={registerLoading}
                   onClick={() => fetchRegisterPage(selectedAccount, { offset: 0 })}
@@ -259,7 +258,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
                     Showing {registerOffset + 1}–{Math.min(registerOffset + (register.transactions?.length || 0), register.total)} of {register.total}
                   </span>
                   <Button
-                    variant="secondary"
+                    variant="ghost"
                     size="sm"
                     disabled={registerLoading || registerOffset <= 0}
                     onClick={() => fetchRegisterPage(selectedAccount, { offset: Math.max(0, registerOffset - REGISTER_PAGE_SIZE) })}
@@ -267,7 +266,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
                     Previous
                   </Button>
                   <Button
-                    variant="secondary"
+                    variant="ghost"
                     size="sm"
                     disabled={registerLoading || registerOffset + REGISTER_PAGE_SIZE >= register.total}
                     onClick={() => fetchRegisterPage(selectedAccount, { offset: registerOffset + REGISTER_PAGE_SIZE })}
@@ -348,7 +347,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
                       </TD>
                       <TD data-label="Balance" align="right" nums className="font-mono font-medium whitespace-nowrap text-[var(--waves-navy)]">{formatCents(a.balance_cents)}</TD>
                       <TD align="right" className="whitespace-nowrap">
-                        <Button variant="secondary" size="sm" onClick={() => openRegister(a)}>
+                        <Button size="sm" onClick={() => openRegister(a)}>
                           View Register
                         </Button>
                       </TD>
@@ -419,7 +418,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setCreateOpen(false)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</Button>
             <Button variant="primary" type="submit" loading={saving}>Create Account</Button>
           </DialogFooter>
         </form>

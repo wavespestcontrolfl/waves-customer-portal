@@ -1676,53 +1676,85 @@ const loadEmail = (trx, id, lock) => {
   return (lock ? query.forUpdate() : query).first(...emailSelect(trx));
 };
 
+const { selectOwnerCandidatesWithStamps } = require('./access-code-stamp-candidates');
+
 // A call with nothing to read yet (no transcript, still pending, rejected,
 // spam) waits, unless it filed something earlier and so must be cleared.
-const callCandidates = (conn, since, now) => whereNotSandboxCall(conn('call_log as c'), 'c.source')
-  .where('c.created_at', '>=', since).where('c.created_at', '<=', now)
-  .where(function directionKnown() {
-    this.where('c.direction', 'inbound').orWhereRaw("c.direction LIKE 'outbound%'");
-  })
-  .where(function transcribed() {
-    this.where(function hasWords() {
-      this.whereRaw("btrim(coalesce(c.transcription, '')) <> ''")
-        .whereRaw("COALESCE(c.processing_status, '') <> 'spam'")
-        .whereRaw("COALESCE(c.transcription_status, '') NOT IN ('pending', 'rejected')");
-    }).orWhereExists(function filed() {
-      this.select(1).from('customer_access_codes as f').whereRaw('f.source_id = c.id').where({ 'f.source_type': 'call', 'f.status': 'found' });
-    });
-  })
-  // a call with a customer needs that customer to be live; one without is
-  // matched by its far-end phone, or filed unlinked
-  .where(function ownerAvailable() {
-    this.whereNull('c.customer_id').orWhereExists(function availableCustomer() {
-      this.select(1).from('customers as k').whereRaw('k.id = c.customer_id').whereNull('k.deleted_at');
-    });
-  })
-  .whereNotExists(completedAttempt('c', { type: 'call_log', version: CALL_VERSION, hashSql: CALL_HASH_SQL }))
-  .orderBy('c.created_at').orderBy('c.id').limit(CALL_BATCH)
-  .select(...CALL_COLUMNS.map((column) => `c.${column}`));
+const CALL_ELIGIBLE_SQL = `(
+  (
+    btrim(coalesce(c.transcription, '')) <> ''
+    AND COALESCE(c.processing_status, '') <> 'spam'
+    AND COALESCE(c.transcription_status, '') NOT IN ('pending', 'rejected')
+  )
+  OR EXISTS (
+    SELECT 1 FROM customer_access_codes f
+    WHERE f.source_id = c.id AND f.source_type = 'call' AND f.status = 'found'
+  )
+) AND (
+  c.customer_id IS NULL
+  OR EXISTS (SELECT 1 FROM customers k WHERE k.id = c.customer_id AND k.deleted_at IS NULL)
+)`;
+
+const callCandidates = (conn, since, now) => {
+  const windowQuery = whereNotSandboxCall(conn('call_log as c'), 'c.source')
+    .where('c.created_at', '>=', since).where('c.created_at', '<=', now)
+    .where(function directionKnown() {
+      this.where('c.direction', 'inbound').orWhereRaw("c.direction LIKE 'outbound%'");
+    })
+    .select(
+      'c.id',
+      conn.raw('c.created_at AS order_at'),
+      conn.raw("(c.xmin::text || ':' || c.cmin::text || ':' || c.ctid::text) AS row_ver"),
+    );
+  return selectOwnerCandidatesWithStamps(conn, {
+    table: 'call_log',
+    alias: 'c',
+    type: 'call_log',
+    version: CALL_VERSION,
+    hashSql: CALL_HASH_SQL,
+    limit: CALL_BATCH,
+    windowQuery,
+    eligibleSql: CALL_ELIGIBLE_SQL,
+    selectColumns: CALL_COLUMNS.map((column) => `c.${column}`),
+  });
+};
 
 // An email stored a few minutes ago may not have been classified or filed by
 // the bid desk yet (settledSql), and one with no words and nothing filed waits.
-const emailCandidates = (conn, since, now) => conn('emails as e')
-  .where('e.received_at', '>=', since).where('e.received_at', '<=', now)
-  .where('e.received_at', '>=', new Date(now.getTime() - EMAIL_LOOKBACK_DAYS * 86400000))
-  .whereRaw(settledSql('e'))
-  .where(function hasWords() {
-    this.whereRaw("btrim(coalesce(e.body_text, '')) <> '' OR btrim(coalesce(e.body_html, '')) <> ''")
-      .orWhereExists(function filed() {
-        this.select(1).from('customer_access_codes as f').whereRaw('f.source_id = e.id').where({ 'f.source_type': 'email', 'f.status': 'found' });
-      });
-  })
-  .where(function ownerAvailable() {
-    this.whereNull('e.customer_id').orWhereExists(function availableCustomer() {
-      this.select(1).from('customers as k').whereRaw('k.id = e.customer_id').whereNull('k.deleted_at');
-    });
-  })
-  .whereNotExists(completedAttempt('e', { type: 'email', version: EMAIL_VERSION, hashSql: EMAIL_HASH_SQL }))
-  .orderBy('e.received_at').orderBy('e.id').limit(EMAIL_BATCH)
-  .select(...emailSelect(conn));
+const EMAIL_ELIGIBLE_SQL = `(
+  btrim(coalesce(e.body_text, '')) <> ''
+  OR btrim(coalesce(e.body_html, '')) <> ''
+  OR EXISTS (
+    SELECT 1 FROM customer_access_codes f
+    WHERE f.source_id = e.id AND f.source_type = 'email' AND f.status = 'found'
+  )
+) AND (
+  e.customer_id IS NULL
+  OR EXISTS (SELECT 1 FROM customers k WHERE k.id = e.customer_id AND k.deleted_at IS NULL)
+)`;
+
+const emailCandidates = (conn, since, now) => {
+  const windowQuery = conn('emails as e')
+    .where('e.received_at', '>=', since).where('e.received_at', '<=', now)
+    .where('e.received_at', '>=', new Date(now.getTime() - EMAIL_LOOKBACK_DAYS * 86400000))
+    .whereRaw(settledSql('e'))
+    .select(
+      'e.id',
+      conn.raw('e.received_at AS order_at'),
+      conn.raw("(e.xmin::text || ':' || e.cmin::text || ':' || e.ctid::text) AS row_ver"),
+    );
+  return selectOwnerCandidatesWithStamps(conn, {
+    table: 'emails',
+    alias: 'e',
+    type: 'email',
+    version: EMAIL_VERSION,
+    hashSql: EMAIL_HASH_SQL,
+    limit: EMAIL_BATCH,
+    windowQuery,
+    eligibleSql: EMAIL_ELIGIBLE_SQL,
+    selectColumns: emailSelect(conn),
+  });
+};
 
 const OWNER_SOURCES = {
   call: {

@@ -511,7 +511,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
           <div className="flex flex-wrap gap-2">
             <Button disabled={busy || !dueInput} onClick={() => save({ due_at: dueInput, expected_updated_at: dueEditedAt || bid.updated_at }, "Due date saved and confirmed")}>Save as confirmed</Button>
             {bid.due_at && !bid.due_confirmed && (
-              <Button variant="secondary" disabled={busy} onClick={() => save({ confirm_due: true, expected_updated_at: bid.updated_at }, "Date confirmed as read")}>Confirm date as read</Button>
+              <Button disabled={busy} onClick={() => save({ confirm_due: true, expected_updated_at: bid.updated_at }, "Date confirmed as read")}>Confirm date as read</Button>
             )}
             {bid.due_at && (
               <Button variant="ghost" disabled={busy} onClick={() => save({ due_at: null, expected_updated_at: bid.updated_at }, "Due date cleared")}>Clear date</Button>
@@ -585,7 +585,7 @@ function MarkEmail({ onMarked }) {
           <Input value={emailId} onChange={(event) => setEmailId(event.target.value)} placeholder="Email id" autoComplete="off" />
         </Field>
       </div>
-      <Button type="submit" variant="secondary" disabled={busy || !emailId.trim()}>Mark as bid</Button>
+      <Button type="submit" disabled={busy || !emailId.trim()}>Mark as bid</Button>
       {message.text && <ActionFeedback error={message.error}>{message.text}</ActionFeedback>}
     </form>
   );
@@ -599,7 +599,7 @@ function BidDeskControls({
     return (
       <div className="mb-3 flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Filter">
         {FILTERS.map(({ key, label }) => (
-          <Button key={key} size="sm" variant={filter === key ? "primary" : "secondary"} aria-pressed={filter === key} onClick={() => onFilterChange(key)}>
+          <Button key={key} size="sm" aria-pressed={filter === key} onClick={() => onFilterChange(key)}>
             {label}
           </Button>
         ))}
@@ -615,7 +615,6 @@ function BidDeskControls({
         label="Bid Desk"
         search={search}
         onSearchChange={onSearchChange}
-        searchPlaceholder="Search loaded bids"
         onReset={onReset}
         canReset={canReset}
       >

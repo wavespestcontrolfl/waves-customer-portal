@@ -1,3 +1,5 @@
+import { showScheduleSaveNotice } from './ScheduleSaveNotice';
+// admin-ui-standard: v1
 import { Button } from '../ui';
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
@@ -116,7 +118,7 @@ export default function SkipVisitOption({ service, enabled, origin, onSkipped })
       await skipVisit(service.id, origin, note);
       onSkipped?.(service);
     } catch (err) {
-      window.alert('Failed to skip visit: ' + err.message);
+      showScheduleSaveNotice('Failed to skip visit: ' + err.message);
     } finally {
       setBusy(false);
     }

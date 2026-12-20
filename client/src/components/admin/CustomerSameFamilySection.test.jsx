@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import CustomerSameFamilySection from './CustomerSameFamilySection';
 import CustomerPropertiesPanelV2 from './CustomerPropertiesPanelV2';
@@ -32,21 +32,27 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it('shows the heading, the help text and the other members with an Unlink button', async () => {
+it('shows the heading and the other members with an Unlink button, and says what a link does when linking', async () => {
   render(<CustomerSameFamilySection customerId="c1" />);
   expect(await screen.findByText('Sample Son')).toBeInTheDocument();
   expect(screen.getByText('Same family')).toBeInTheDocument();
-  expect(screen.getByText(/count as one family for the 10% Multi-Home Discount\. Linking sends nothing and changes no price\./)).toBeInTheDocument();
   expect(screen.getByText('2 Example Way, Venice, FL 34285')).toBeInTheDocument();
   expect(screen.queryByText('Sample Example')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Unlink' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Link a profile' }));
+  expect(screen.getByText(/count as one family for the 10% Multi-Home Discount\. Linking sends nothing and changes no price\./)).toBeInTheDocument();
 });
 
-it('unlink asks inline first, and only the confirm sends DELETE', async () => {
+it('unlink asks first: Cancel sends nothing, and only the named button sends DELETE', async () => {
   render(<CustomerSameFamilySection customerId="c1" />);
   fireEvent.click(await screen.findByRole('button', { name: 'Unlink' }));
+  const step = await screen.findByRole('dialog', { name: 'Unlink profile' });
+  expect(step).toHaveTextContent('Remove this profile from the family?');
+  fireEvent.click(within(step).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(step).not.toBeInTheDocument());
   expect(fetchMock.mock.calls.some(([, o]) => o?.method === 'DELETE')).toBe(false);
-  expect(screen.getByText('Remove this profile from the family?')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Unlink' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Unlink profile' }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([, o]) => o?.method === 'DELETE')).toBe(true));
   expect(await screen.findByText('Not linked to another profile.')).toBeInTheDocument();
 });

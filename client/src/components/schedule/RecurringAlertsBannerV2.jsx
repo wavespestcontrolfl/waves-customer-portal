@@ -1,3 +1,5 @@
+import { showScheduleSaveNotice } from './ScheduleSaveNotice';
+// admin-ui-standard: v1
 // client/src/components/schedule/RecurringAlertsBannerV2.jsx
 // Monochrome V2 of RecurringAlertsBanner. Strict 1:1 on data and behavior:
 //   - GET  /admin/schedule/recurring-alerts  (fetch list)
@@ -6,7 +8,7 @@
 // Visual changes: banner uses alert-bg/alert-fg (these ARE alerts requiring
 // action); warning emoji dropped; action buttons flatten to zinc+alert pattern.
 import { useState, useEffect, useCallback } from 'react';
-import { Button, cn } from '../ui';
+import { Button, cn, useConfirmDialog } from '../ui';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -28,9 +30,9 @@ function adminFetch(path, options = {}) {
   });
 }
 
-export default function RecurringAlertsBannerV2() {
+function useRecurringAlerts() {
   const [alerts, setAlerts] = useState([]);
-  const [expanded, setExpanded] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [busyId, setBusyId] = useState(null);
 
   const load = useCallback(async () => {
@@ -43,6 +45,11 @@ export default function RecurringAlertsBannerV2() {
   useEffect(() => { load(); }, [load]);
 
   const act = async (row, action) => {
+    if (action === 'cancel' || action === 'let_lapse') {
+      const label = action === 'cancel' ? 'Record cancellation' : 'Let lapse';
+      const subject = [row.customerName, row.serviceType].filter(Boolean).join(' · ') || 'this plan';
+      if (!(await confirm(`${label} for ${subject}?`, { confirmLabel: label }))) return;
+    }
     setBusyId(row.id);
     try {
       await adminFetch(`/admin/schedule/recurring-alerts/${row.id}/action`, {
@@ -51,17 +58,24 @@ export default function RecurringAlertsBannerV2() {
       });
       await load();
     } catch (e) {
-      window.alert('Failed: ' + e.message);
+      showScheduleSaveNotice('Failed: ' + e.message);
     }
     setBusyId(null);
   };
 
+  return { alerts, act, busyId, confirmDialog };
+}
+
+export default function RecurringAlertsBannerV2() {
+  const [expanded, setExpanded] = useState(false);
+  const { alerts, act, busyId, confirmDialog } = useRecurringAlerts();
   if (!alerts.length) return null;
   const annualCount = alerts.filter((a) => a.source === 'annual_prepay').length;
   const recurringCount = alerts.length - annualCount;
 
   return (
     <div className="bg-alert-bg border-hairline border-alert-fg/30 rounded-sm p-3 mb-3">
+      {confirmDialog}
       <button
         type="button"
         onClick={() => setExpanded((e) => !e)}

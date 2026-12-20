@@ -7,7 +7,7 @@
  * Dynamic Sales Ladder snapshot via authoritative rate resolver, and Paid-to-the-Cent Friday proof (zero customer PII).
  */
 const { readWeekShareSummary, MAX_PER_SHIFT_BAR_SHIFTS } = require('./production-share');
-const { readTechnicianLadderSnapshot, QUALITY_GATE_MIN_SCORE, resolveCommissionRateBps, resolveEffectiveCommissionRateForSale } = require('./dynamic-sales-ladder');
+const { readTechnicianLadderSnapshot, QUALITY_GATE_MIN_SCORE, resolveCommissionRateBps, newHireGrace } = require('./dynamic-sales-ladder');
 const { readArrivalOnTime } = require('./tech-scorecard-arrival');
 const { readCloseoutInTwoHours } = require('./tech-scorecard-closeout');
 const v2Calc = require('./tech-scorecard-v2-calc');
@@ -172,15 +172,17 @@ async function readLeanV3Snapshot(conn, technicianId, { today, asOfDate, isCurre
   const ladder = await readTechnicianLadderSnapshot(technicianId, { asOfDate: effectiveAsOf, todayDate: today }, conn);
   const fridayPay = await readFridayPayProof(conn, technicianId, today, dailyRings?.clockStatus || 'off_duty');
   const rateArgs = { effectivePlans90d: ladder.effectivePlans90d, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: priorMonthScore, isNewHireGrace, asOfDate: effectiveAsOf };
-  const liveRate = resolveEffectiveCommissionRateForSale(rateArgs);
   const previewRate = resolveCommissionRateBps(rateArgs);
+  const liveRate = ladder.gateEnabled ? previewRate : { rateBps: 1000, cappedBy: 'gate_dark' };
   return { dailyRings, weeklyPace, fridayPay, salesLadder: { ...ladder, hasLadderEvents: (ladder.activePlans90d + ladder.earlyCancels90d + ladder.exemptCancels90d) > 0, effectiveRateBps: liveRate.rateBps, effectiveCappedBy: liveRate.cappedBy, previewRateBps: previewRate.rateBps, pilotActive: previewRate.cappedBy !== 'pilot_ended', qualityGateMinScore: QUALITY_GATE_MIN_SCORE, qualityGateMet: !previewRate.qualityFloorApplied, currentMonthScore: currentMonthScore ?? null } };
 }
 
-async function readLeanV3ForScoreboard(conn, technicianId, { targetMonth, currentMonth, today, monthlyRaw, getMonth }) {
+async function readLeanV3ForScoreboard(conn, technicianId, { targetMonth, currentMonth, today, monthlyRaw, getMonth, hireDate }) {
   const isCurrentMonth = targetMonth === currentMonth;
-  const priorMonthRaw = await getMonth(v2Calc.previousYearMonth(targetMonth));
-  return readLeanV3Snapshot(conn, technicianId, { today, asOfDate: isCurrentMonth ? today : v2Calc.monthWindow(targetMonth).to, isCurrentMonth, priorMonthScore: priorMonthRaw.complete ? priorMonthRaw.score : null, isNewHireGrace: priorMonthRaw.status === 'pre_hire', currentMonthScore: monthlyRaw.complete ? monthlyRaw.score : null });
+  const prior = v2Calc.previousYearMonth(targetMonth);
+  const priorMonthRaw = await getMonth(prior);
+  const grace = newHireGrace(hireDate, prior);
+  return readLeanV3Snapshot(conn, technicianId, { today, asOfDate: isCurrentMonth ? today : v2Calc.monthWindow(targetMonth).to, isCurrentMonth, priorMonthScore: !grace && priorMonthRaw.complete ? priorMonthRaw.score : null, isNewHireGrace: grace, currentMonthScore: monthlyRaw.complete ? monthlyRaw.score : null });
 }
 
 module.exports = {

@@ -216,7 +216,7 @@ function SectionTitle({ children, right }) {
 }
 function Pill({ label, active, onClick }) {
   return (
-    <Button onClick={onClick} variant="secondary" aria-pressed={active}>
+    <Button onClick={onClick} aria-pressed={active}>
       {label}
     </Button>
   );
@@ -580,8 +580,7 @@ export default function WavesPPCDashboard() {
           <Button
             key={t.id}
             onClick={() => setTab(t.id)}
-            className="shrink-0 whitespace-nowrap"
-            variant="secondary" aria-pressed={tab === t.id}
+            className="shrink-0 whitespace-nowrap" aria-pressed={tab === t.id}
           >
             {t.label}
           </Button>

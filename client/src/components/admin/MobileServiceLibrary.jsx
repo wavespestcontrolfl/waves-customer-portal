@@ -4,7 +4,7 @@
 //   - Categories       — services grouped by `category`, item counts + subcategory counts
 //   - Discounts        — list from GET /admin/discounts with % / $ suffix
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -23,7 +23,10 @@ import {
   UiSurface,
 } from "../ui";
 import { SERVICE_CATEGORY_LABELS as CATEGORY_LABELS } from "../../constants/serviceCategories";
+import { changedFields } from "../../lib/formChanges";
 import { buildMobileServicePayload } from "../../lib/serviceLibraryPayload";
+import SaveActions from "../../pages/admin/service-library/SaveActions";
+import useRecords from "../../pages/admin/service-library/useRecords";
 import { cleanSearchInput, matchesRecordQuery } from "@search-query";
 import { filterAndRankServices } from "@service-search";
 import { rankDiscounts } from "../../lib/catalog-search";
@@ -40,12 +43,14 @@ async function aFetch(path, opts = {}) {
   });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(body?.error || `HTTP ${response.status}`);
+    throw Object.assign(new Error(body?.error || `HTTP ${response.status}`), {
+      code: body?.code,
+    });
   }
   return response.json();
 }
 
-async function fetchAllServices(params = new URLSearchParams()) {
+async function fetchAllServices(params) {
   const rows = [];
   let offset = 0;
   let total = 0;
@@ -88,7 +93,7 @@ function SearchBar({ value, onChange, placeholder }) {
   );
 }
 
-function Header({ title, onBack, onAdd, addVariant = "primary", centerTitle = false }) {
+function Header({ title, onBack, onAdd, showAdd = true, addVariant = "primary", centerTitle = false }) {
   return (
     <div className="mb-3 flex min-h-12 items-center justify-between">
       {" "}
@@ -105,7 +110,7 @@ function Header({ title, onBack, onAdd, addVariant = "primary", centerTitle = fa
           {title}
         </h2>
       )}
-      {onAdd ? (
+      {showAdd && onAdd ? (
         <Button
           variant={addVariant}
           onClick={onAdd}
@@ -318,33 +323,30 @@ function CategoryDetail({ group }) {
   );
 }
 
+// The open record keeps its place until it is closed, also when its latest copy no longer fits the list.
+function withOpenRecord(records, found, openId) {
+  const open = records.find((record) => record.id === openId);
+  if (!open || found.includes(open)) return found;
+  return records.filter((record) => record === open || found.includes(record));
+}
+
 // ── Discounts view ──────────────────────────────────────────────────────
-function DiscountsView({ onBack }) {
-  const [discounts, setDiscounts] = useState([]);
-  const [loading, setLoading] = useState(true);
+const fetchDiscounts = () =>
+  aFetch("/admin/discounts").then((data) => (Array.isArray(data) ? data : []));
+
+function DiscountsView({ onBack, onSecondaryNav }) {
+  const { records: discounts, loading, error: loadError, reload: load, showSaved } = useRecords(fetchDiscounts);
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState(null);
   const [creating, setCreating] = useState(false);
-  const [loadError, setLoadError] = useState("");
-
-  const load = useCallback(() => {
-    setLoading(true);
-    setLoadError("");
-    return aFetch("/admin/discounts")
-      .then((d) => {
-        // Endpoint returns a raw array.
-        setDiscounts(Array.isArray(d) ? d : d.discounts || []);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setLoadError(err?.message || "Failed to load discounts");
-        setLoading(false);
-      });
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const [saving, setSaving] = useState(false);
+  const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setExpandedId, "add-discount", "Add Discount");
+  const loadLatest = () => {
+    setSaving(true);
+    return fetchDiscounts()
+      .then((rows) => showSaved(rows.find((d) => d.id === expandedId)))
+      .finally(() => setSaving(false));
+  };
 
   const formatAmount = (d) => {
     const amt = Number(d.amount || 0);
@@ -364,23 +366,23 @@ function DiscountsView({ onBack }) {
     return amt ? String(amt) : "—";
   };
 
-  const list = rankDiscounts(
+  const found = rankDiscounts(
     discounts.filter((d) => d.is_active !== false),
     query,
     formatAmount,
   );
+  const list = withOpenRecord(discounts, found, expandedId);
 
   return (
-    <div className="mx-auto max-w-[640px] pb-10">
+    // While a save runs, nothing else here can be tapped, so its answer always finds the same list and form.
+    <fieldset disabled={saving} className="m-0 mx-auto min-w-0 max-w-[640px] border-0 p-0 pb-10">
       <Header
         title="Discounts"
         centerTitle
         onBack={onBack}
+        showAdd={!onSecondaryNav}
         addVariant={creating || expandedId !== null ? "secondary" : "primary"}
-        onAdd={() => {
-          setCreating(true);
-          setExpandedId(null);
-        }}
+        onAdd={openCreateForm}
       />{" "}
       <SearchBar
         value={query}
@@ -391,6 +393,8 @@ function DiscountsView({ onBack }) {
         <div className="mb-3">
           <DiscountEditPanel
             discount={null}
+            saving={saving}
+            setSaving={setSaving}
             onCancel={() => setCreating(false)}
             onSaved={async () => {
               await load();
@@ -452,12 +456,13 @@ function DiscountsView({ onBack }) {
                 </button>
                 {isOpen && (
                   <DiscountEditPanel
+                    key={d.updated_at}
                     discount={d}
+                    saving={saving}
+                    setSaving={setSaving}
+                    onLoadLatest={loadLatest}
                     onCancel={() => setExpandedId(null)}
-                    onSaved={async () => {
-                      await load();
-                      setExpandedId(null);
-                    }}
+                    onSaved={() => load().then(() => setExpandedId(null))}
                   />
                 )}
               </div>
@@ -465,7 +470,7 @@ function DiscountsView({ onBack }) {
           })}
         </div>
       )}
-    </div>
+    </fieldset>
   );
 }
 
@@ -477,7 +482,7 @@ const DISCOUNT_TYPES = [
   { value: "free_service", label: "Free service" },
 ];
 
-function DiscountEditPanel({ discount, onCancel, onSaved }) {
+function DiscountEditPanel({ discount, saving, setSaving, onLoadLatest, onCancel, onSaved }) {
   const isNew = !discount?.id;
   const availableDiscountTypes = DISCOUNT_TYPES.filter(
     (type) =>
@@ -492,11 +497,19 @@ function DiscountEditPanel({ discount, onCancel, onSaved }) {
     discount?.amount != null ? String(discount.amount) : "0",
   );
   const [isActive, setIsActive] = useState(discount?.is_active !== false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [outdated, setOutdated] = useState(false);
 
   const submit = async (e) => {
     e.preventDefault();
+    const payload = {
+      name: name.trim(),
+      discount_type: discountType,
+      amount: amount === "" ? null : Number(amount),
+      is_active: isActive,
+    };
+    const changes = isNew ? payload : changedFields(discount, payload);
+    if (!Object.keys(changes).length) return onCancel();
     setSaving(true);
     setError(null);
     try {
@@ -504,20 +517,20 @@ function DiscountEditPanel({ discount, onCancel, onSaved }) {
         isNew ? "/admin/discounts" : `/admin/discounts/${discount.id}`,
         {
           method: isNew ? "POST" : "PUT",
-          body: JSON.stringify({
-            name: name.trim(),
-            discount_type: discountType,
-            amount: amount === "" ? 0 : Number(amount),
-            is_active: isActive,
-          }),
+          // The server refuses a change made on an older copy than its own.
+          body: JSON.stringify({ ...changes, expected_updated_at: discount?.updated_at }),
         },
       );
       await onSaved();
     } catch (err) {
       setError(err.message || "Save failed");
+      setOutdated(err.code === "record_changed");
+    } finally {
       setSaving(false);
     }
   };
+  // The latest copy opens a new editor. Until it is here, this one keeps what was typed.
+  const loadLatest = () => onLoadLatest().catch(() => setError("The latest values did not load. Try again."));
 
   return (
     <form onSubmit={submit} className={editPanelChrome}>
@@ -581,20 +594,13 @@ function DiscountEditPanel({ discount, onCancel, onSaved }) {
         onChange={(e) => setIsActive(e.target.checked)}
       />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div className="flex gap-2 justify-end pt-1">
-        {" "}
-        <Button
-          type="button"
-          onClick={onCancel}
-          disabled={saving}
-          variant="secondary"
-        >
-          Cancel
-        </Button>{" "}
-        <Button type="submit" loading={saving}>
-          {saveButtonLabel(saving, isNew)}
-        </Button>{" "}
-      </div>{" "}
+      <SaveActions
+        outdated={outdated}
+        onLoadLatest={loadLatest}
+        label={saveButtonLabel(saving, isNew)}
+        saving={saving}
+        onCancel={onCancel}
+      />
     </form>
   );
 }
@@ -623,7 +629,7 @@ function ServiceCatalogActions({ showAdd = true, onAdd, onOpenCategories, creati
   );
 }
 
-function useMobileCatalogHeaderAction(onSecondaryNav, setCreating, setExpandedId) {
+function useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setExpandedId, key, label) {
   const onAdd = useCallback(() => {
     setCreating(true);
     setExpandedId(null);
@@ -631,51 +637,36 @@ function useMobileCatalogHeaderAction(onSecondaryNav, setCreating, setExpandedId
   useEffect(() => {
     if (!onSecondaryNav) return undefined;
     onSecondaryNav({
-      actions: [
-        {
-          key: "add-service",
-          label: "Add Service",
-          icon: Plus,
-          onClick: onAdd,
-        },
-      ],
+      actions: [{ key, label, icon: Plus, onClick: onAdd, disabled: saving }],
     });
     return () => onSecondaryNav(null);
-  }, [onSecondaryNav, onAdd]);
+  }, [onSecondaryNav, onAdd, saving, key, label]);
   return onAdd;
 }
 
+const STATUS_PARAMS = {
+  active: { is_active: "true" },
+  inactive: { is_active: "false" },
+  archived: { is_archived: "true" },
+};
+
 function AllServicesView({ onOpenCategories, onSecondaryNav }) {
-  const [services, setServices] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState(null);
   const [status, setStatus] = useState("active");
   const [creating, setCreating] = useState(false);
-  const [loadError, setLoadError] = useState("");
-  const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, setCreating, setExpandedId);
-
-  const load = useCallback(() => {
-    setLoading(true);
-    setLoadError("");
-    const params = new URLSearchParams();
-    if (status === "active") params.set("is_active", "true");
-    if (status === "inactive") params.set("is_active", "false");
-    if (status === "archived") params.set("is_archived", "true");
-    return fetchAllServices(params)
-      .then((rows) => {
-        setServices(rows);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setLoadError(err?.message || "Failed to load services");
-        setLoading(false);
-      });
-  }, [status]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const [saving, setSaving] = useState(false);
+  const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setExpandedId, "add-service", "Add Service");
+  // The list is hidden while it is read, and only the newest read counts, so no editor opens on a
+  // copy about to be replaced.
+  const fetchShown = useCallback(() => fetchAllServices(STATUS_PARAMS[status]), [status]);
+  const { records: services, loading, error: loadError, reload: load, showSaved } = useRecords(fetchShown);
+  const loadLatest = () => {
+    setSaving(true);
+    return fetchAllServices({ include_archived: "true" })
+      .then((rows) => showSaved(rows.find((s) => s.id === expandedId)))
+      .finally(() => setSaving(false));
+  };
 
   const formatDuration = (m) => {
     const n = Number(m || 0);
@@ -694,12 +685,14 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
   };
 
   const cleanedQuery = cleanSearchInput(query);
-  const list = cleanedQuery
+  const found = cleanedQuery
     ? filterAndRankServices(services, cleanedQuery, { includeDescription: true })
     : [...services].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  const list = withOpenRecord(services, found, expandedId);
 
   return (
-    <div className="mx-auto max-w-[640px] pb-10">
+    // While a save runs, nothing else here can be tapped, so its answer always finds the same list and form.
+    <fieldset disabled={saving} className="m-0 mx-auto min-w-0 max-w-[640px] border-0 p-0 pb-10">
       <ServiceCatalogActions
         showAdd={!onSecondaryNav}
         creating={creating}
@@ -711,6 +704,8 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
         <div className="mb-3">
           <ServiceEditPanel
             service={null}
+            saving={saving}
+            setSaving={setSaving}
             onCancel={() => setCreating(false)}
             onSaved={async () => {
               setCreating(false);
@@ -812,12 +807,13 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
                 </button>
                 {isOpen && (
                   <ServiceEditPanel
+                    key={s.updated_at}
                     service={s}
+                    saving={saving}
+                    setSaving={setSaving}
+                    onLoadLatest={loadLatest}
                     onCancel={() => setExpandedId(null)}
-                    onSaved={async () => {
-                      await load();
-                      setExpandedId(null);
-                    }}
+                    onSaved={() => load().then(() => setExpandedId(null))}
                   />
                 )}
               </div>
@@ -825,7 +821,7 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
           })}
         </div>
       )}
-    </div>
+    </fieldset>
   );
 }
 
@@ -835,15 +831,13 @@ const PRICING_TYPES = [
   { value: "quoted", label: "Quoted" },
 ];
 
-function ServiceEditPanel({ service, onCancel, onSaved }) {
-  const originalService = useRef(service);
+function ServiceEditPanel({ service, saving, setSaving, onLoadLatest, onCancel, onSaved }) {
   const isNew = !service?.id;
   const isArchived = !!service?.is_archived;
   const [name, setName] = useState(service?.name || "");
+  // Some services have no duration on purpose, so a stored blank opens as a blank.
   const [duration, setDuration] = useState(
-    service?.default_duration_minutes != null
-      ? String(service.default_duration_minutes)
-      : "60",
+    String((isNew ? 60 : service.default_duration_minutes) ?? ""),
   );
   const [pricingType, setPricingType] = useState(
     service?.pricing_type || "variable",
@@ -868,17 +862,40 @@ function ServiceEditPanel({ service, onCancel, onSaved }) {
     !!service?.requires_customer_notice,
   );
   const [closeoutTouched, setCloseoutTouched] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [outdated, setOutdated] = useState(false);
   const toggleCloseout = (setter, value) => {
     setCloseoutTouched(true);
     setter(value);
   };
 
-  const submit = async (e) => {
-    e.preventDefault();
+  const send = async (changes) => {
     setSaving(true);
     setError(null);
+    try {
+      await aFetch(
+        isNew ? "/admin/services" : `/admin/services/${service.id}`,
+        {
+          method: isNew ? "POST" : "PUT",
+          // The server refuses a change made on an older copy than its own.
+          body: JSON.stringify({ ...changes, expected_updated_at: service?.updated_at }),
+        },
+      );
+      await onSaved();
+    } catch (err) {
+      setError(err.message || "Save failed");
+      setOutdated(err.code === "record_changed");
+    } finally {
+      setSaving(false);
+    }
+  };
+  // The latest copy opens a new editor. Until it is here, this one keeps what was typed.
+  const loadLatest = () => onLoadLatest().catch(() => setError("The latest values did not load. Try again."));
+
+  const submit = (e) => {
+    e.preventDefault();
+    // Left alone, a new service takes its rules from its category. The server marks an old one's
+    // rules "manual" when one of them is sent.
     const closeoutPayload = closeoutTouched
       ? {
           requires_service_report: requiresServiceReport,
@@ -887,66 +904,30 @@ function ServiceEditPanel({ service, onCancel, onSaved }) {
             requiredPhotoCount === "" ? 0 : Number(requiredPhotoCount),
           requires_customer_signature: requiresCustomerSignature,
           requires_customer_notice: requiresCustomerNotice,
-          closeout_requirements_source: "manual",
+          ...(isNew && { closeout_requirements_source: "manual" }),
         }
-      : isNew
-        ? {}
-        : {
-            requires_service_report: requiresServiceReport,
-            requires_application_log: requiresApplicationLog,
-            required_photo_count:
-              requiredPhotoCount === "" ? 0 : Number(requiredPhotoCount),
-            requires_customer_signature: requiresCustomerSignature,
-            requires_customer_notice: requiresCustomerNotice,
-            closeout_requirements_source:
-              service?.closeout_requirements_source || "inferred_v1",
-          };
-    try {
-      await aFetch(
-        isNew ? "/admin/services" : `/admin/services/${service.id}`,
-        {
-          method: isNew ? "POST" : "PUT",
-          body: JSON.stringify(buildMobileServicePayload({
-            service,
-            originalService: originalService.current,
-            isNew,
-            name,
-            duration,
-            pricingType,
-            basePrice,
-            isActive,
-            closeoutPayload,
-          })),
-        },
-      );
-      await onSaved();
-    } catch (err) {
-      setError(err.message || "Save failed");
-      setSaving(false);
-    }
+      : {};
+    const payload = buildMobileServicePayload({
+      originalService: service,
+      isNew,
+      name,
+      duration,
+      pricingType,
+      basePrice,
+      isActive,
+      closeoutPayload,
+    });
+    if (Object.keys(payload).length) send(payload);
+    else onCancel();
   };
 
-  const restore = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      await aFetch(`/admin/services/${service.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ is_archived: false, is_active: true }),
-      });
-      await onSaved();
-    } catch (err) {
-      setError(err.message || "Restore failed");
-      setSaving(false);
-    }
-  };
+  const restore = () => send({ is_archived: false, is_active: true });
 
   return (
     <form onSubmit={submit} className={editPanelChrome}>
-      {isNew && (
+      {isNew ? (
         <div className="text-16 font-medium text-ink-primary">New Service</div>
-      )}
-      {!isNew && (
+      ) : (
         <div className="bg-white border-hairline border-zinc-200 rounded-sm px-3 py-2">
           {" "}
           <div className="text-ui-caption font-medium text-ink-tertiary">
@@ -1060,29 +1041,18 @@ function ServiceEditPanel({ service, onCancel, onSaved }) {
         />
       </div>
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div className="flex gap-2 justify-end pt-1">
-        {isArchived && (
-          <Button
-            type="button"
-            onClick={restore}
-            disabled={saving}
-            variant="secondary"
-          >
-            Restore
-          </Button>
-        )}
-        <Button
-          type="button"
-          onClick={onCancel}
-          disabled={saving}
-          variant="secondary"
-        >
-          Cancel
-        </Button>{" "}
-        <Button type="submit" loading={saving}>
-          {saveButtonLabel(saving, isNew)}
-        </Button>{" "}
-      </div>{" "}
+      {isArchived && !outdated && (
+        <Button onClick={restore}>
+          Restore
+        </Button>
+      )}
+      <SaveActions
+        outdated={outdated}
+        onLoadLatest={loadLatest}
+        label={saveButtonLabel(saving, isNew)}
+        saving={saving}
+        onCancel={onCancel}
+      />
     </form>
   );
 }
@@ -1116,7 +1086,7 @@ export default function MobileServiceLibrary({
     />
   );
   if (view === "categories") content = <CategoriesView onBack={() => setView("services")} />;
-  if (view === "discounts") content = <DiscountsView onBack={backToCatalog} />;
+  if (view === "discounts") content = <DiscountsView onBack={backToCatalog} onSecondaryNav={onSecondaryNav} />;
   return (
     <UiSurface
       density="touch"
