@@ -515,6 +515,8 @@ describe('admin billing-recovery routes', () => {
       // coverage that cannot be read: neither an ended prepay nor a safe one-click leak
       row('unverified', { prepaid_amount: '40.00', prepaid_method: 'annual_prepay_invoice' }),
       row('unread', {}),
+      // the prepay cannot be read, but the combined invoice pays for it: it leaves the list
+      row('unread-but-paid', { source_estimate_id: 'est-1', billing_mode: 'per_application', estimated_price: null, per_application_fee: '55.00' }),
     ];
     const covers = jest.spyOn(require('../services/annual-prepay-renewals'), 'annualPrepayCoversVisit')
       .mockImplementation(async (visit, conn, { throwOnError } = {}) => {
@@ -524,6 +526,7 @@ describe('admin billing-recovery routes', () => {
     const verdict = jest.spyOn(require('../services/billing-lane'), 'siblingInvoiceCoverageVerdict')
       .mockImplementation(async (visit) => {
         if (visit.id === 'combined') return { status: 'needs_review' };
+        if (visit.id === 'unread-but-paid') return { status: 'covered' };
         throw new Error('combined invoice unreadable');
       });
     db.mockImplementation((arg) => {
@@ -922,6 +925,22 @@ describe('admin billing-recovery routes', () => {
       expect(pairs(failed.needs_review)).toEqual([['ss-1', null], ['ss-2', null], ['ss-3', null]]);
       expect(failed.needs_review.every((r) => r.review_reasons.includes('coverage_unchecked'))).toBe(true);
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('unpaid prepay bills could not be read'));
+    });
+
+    test('an old prepay stamp adds no second reason when a prepay bill covers the visit', async () => {
+      db.mockImplementation((arg) => {
+        if (typeof arg === 'object' && arg.ss) return makeQB({ rows: [{ ...rows[0], prepaid_amount: '40.00', prepaid_method: 'annual_prepay_invoice' }] });
+        if (arg === 'annual_prepay_terms as t') return makeQB({ rows: [neverPaid] });
+        throw new Error(`unexpected table ${JSON.stringify(arg)}`);
+      });
+      const Renewals = require('../services/annual-prepay-renewals');
+      bought = jest.spyOn(Renewals, 'termBoughtVisit').mockResolvedValue(true);
+      const covers = jest.spyOn(Renewals, 'annualPrepayCoversVisit').mockResolvedValue(false);
+      try {
+        expect((await fetchLeaks()).needs_review.map((r) => r.review_reasons)).toEqual([['prepay_bill']]);
+      } finally {
+        covers.mockRestore();
+      }
     });
 
     test('a visit whose coverage cannot be verified keeps that reason even when a prepay bill matches it', async () => {

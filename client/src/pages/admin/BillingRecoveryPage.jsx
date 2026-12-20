@@ -367,7 +367,7 @@ function UnsentDraftsSection({ read }) {
 const BALANCE_STATUS_LABELS = { sent: "Sent", viewed: "Viewed", processing: "Payment processing" };
 
 function BalanceRow({ balance }) {
-  const late = daysLate(balance.due_date);
+  const late = balance.status === "processing" ? 0 : daysLate(balance.due_date); // a payment on its way is not late
   return (
     <div className="money-row">
       <div className="money-row-main">

@@ -89,10 +89,11 @@ function reviewReasons(r, prepayBill, coverage) {
   if (prepayBill) reasons.push('prepay_bill');
   if (coverage !== 'none') reasons.push(coverage);
   // Bill ignores an annual stamp that does not cover the visit and refuses every
-  // other part payment (billing-recovery-bill.js priceRefusalOrAmount).
+  // other part payment (billing-recovery-bill.js priceRefusalOrAmount). Beside a
+  // prepay bill that does cover the visit, such a stamp says nothing more.
   if (parseFloat(r.prepaid_amount || 0) > 0) {
     if (r.prepaid_method !== ANNUAL_PREPAY_PREPAID_METHOD) reasons.push('partial_prepay');
-    else if (coverage !== 'coverage_unchecked') reasons.push('prepay_not_covering');
+    else if (!prepayBill && coverage !== 'coverage_unchecked') reasons.push('prepay_not_covering');
   }
   // Autopay-active by design, and the monthly cron skips it, so its
   // monthly_rate is no second reason.
@@ -298,8 +299,8 @@ function visitForPrepayCoverage(row) {
 }
 
 // What already pays for a listed visit, checked as strictly as Bill checks it:
-// 'covered' (it leaves the list), 'combined_invoice' (that invoice needs a review),
-// 'coverage_unchecked' (a read failed, logged) or 'none'.
+// 'covered' (it leaves the list, even when the other read failed), 'combined_invoice'
+// (that invoice needs a review), 'coverage_unchecked' (a read failed) or 'none'.
 async function coverageState(r) {
   // A discounted annual-prepay slice is intentionally < the undiscounted
   // estimated_price, so a LIVE-covered annual visit passes the "not fully
@@ -309,11 +310,12 @@ async function coverageState(r) {
   // visit id and PAF/termite-grace scope columns so PAF-held and termite-renewal-grace
   // visits are excluded alongside stamped annual prepays.
   const { annualPrepayCoversVisit } = require('../services/annual-prepay-renewals');
+  let prepayRead = true;
   try {
     if (await annualPrepayCoversVisit(visitForPrepayCoverage(r), db, { throwOnError: true })) return 'covered';
   } catch (err) {
     logger.warn(`[billing-recovery] annual prepay of visit ${r.scheduled_service_id} could not be verified: ${err.message}`);
-    return 'coverage_unchecked';
+    prepayRead = false;
   }
   // A visit billed on its trip's combined first-application invoice has no
   // invoice of its own, so the leak query lists it — and Bill refuses it
@@ -323,8 +325,9 @@ async function coverageState(r) {
   // still be owed, and hiding it could read as handled; Bill refuses those
   // with the reason. Leak rows exclude callbacks by construction.
   const combined = await siblingCoverageStatus(r, db, { trustRowStamp: true });
-  if (combined === 'needs_review') return 'combined_invoice';
-  return combined === 'error' ? 'coverage_unchecked' : combined;
+  if (combined === 'covered') return combined;
+  if (!prepayRead || combined === 'error') return 'coverage_unchecked';
+  return combined === 'needs_review' ? 'combined_invoice' : 'none';
 }
 
 async function assertVisitNotPrepaidForDismiss(visit, trx) {

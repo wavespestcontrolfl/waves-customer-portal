@@ -231,6 +231,7 @@ describe("BillingRecoveryPage invoice aging section", () => {
       ? response({ ...payloads.aging, top_balances: [
         { invoice_id: "invoice-late", customer: "Late Customer", status: "sent", due_date: "2026-01-05", amount: 80 },
         { invoice_id: "invoice-next", customer: "Next Customer", status: "viewed", due_date: "2199-01-05", amount: 40 },
+        { invoice_id: "invoice-paying", customer: "Paying Customer", status: "processing", due_date: "2026-01-05", amount: 60 },
       ] })
       : answer(url, options)));
     renderPage();
@@ -239,6 +240,9 @@ describe("BillingRecoveryPage invoice aging section", () => {
     expect(late.parentElement).toHaveTextContent(/\d+ days late/);
     expect(late.parentElement).toHaveTextContent("Sent");
     expect(screen.getByRole("link", { name: "Next Customer" }).parentElement).not.toHaveTextContent("late");
+    const paying = screen.getByRole("link", { name: "Paying Customer" }).parentElement;
+    expect(paying).toHaveTextContent("Payment processing");
+    expect(paying).not.toHaveTextContent("late");
   });
 });
 
