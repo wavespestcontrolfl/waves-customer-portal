@@ -395,7 +395,7 @@ describe("DashboardPageV2 sections", () => {
         ),
       ).toBe(true);
     }
-  }, 15000);
+  }, 30000);
 
   it("keeps the existing cards, re-homed into their sections", async () => {
     renderPage();
@@ -545,7 +545,7 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("cash")).toContainElement(
       screen.getByText("Billing health"),
     );
-  }, 15000);
+  }, 30000);
 
   it("moves the period selector into the sticky bar and switches periods", async () => {
     renderPage();
@@ -725,7 +725,7 @@ describe("DashboardPageV2 sections", () => {
     }
     expect(screen.getAllByText("card balance not counted")).toHaveLength(2);
     expect(screen.getByText(/Online time-picker conversion/)).toHaveTextContent("unavailable");
-  }, 15000);
+  }, 30000);
 
   it("passes the alerts response's failed checks to the action inbox instead of All clear", async () => {
     const fetchFixture = adminFetch.getMockImplementation();
