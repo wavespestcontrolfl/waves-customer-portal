@@ -1238,13 +1238,12 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
     linkedKeyRef.current = key;
     if (!linked) {
       setSelectedKey((prev) => prev || (templates.find((t) => t.mode === "service") || templates[0]).template_key);
-      return;
+      return undefined;
     }
     setFilter(linked.mode || "all");
     setSelectedKey(key);
-    window.setTimeout(() => {
-      document.getElementById(`email-template-row-${key}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
-    }, 80);
+    const timer = window.setTimeout(() => document.getElementById(`email-template-row-${key}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 80);
+    return () => window.clearTimeout(timer);
   }, [routeHash, templates]);
 
   const loadTemplates = useCallback(() => {
