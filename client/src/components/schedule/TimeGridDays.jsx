@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // Multi-day time grid (5-day or 7-day Week views).
@@ -19,7 +20,7 @@ import {
   pointerWithin,
 } from '@dnd-kit/core';
 import { Check, ChevronLeft, ChevronRight, CloudRain, Leaf } from 'lucide-react';
-import { cn } from '../ui';
+import { Button, cn } from '../ui';
 import RescheduleConfirmModal from './RescheduleConfirmModal';
 import { SERIES_ACK_REQUIRED, apiErrorMessage, parseSeriesAckError } from './seriesMove';
 import { etStartOfWeek } from '../../lib/timezone';
@@ -1083,9 +1084,9 @@ export default function TimeGridDays({
     return (
       <div className="py-10 text-center text-14 text-alert-fg">
         <div>Failed to load this week: {loadError.message || String(loadError)}</div>
-        <button type="button" className="underline mt-2" onClick={() => setRetryKey((key) => key + 1)}>
+        <Button variant="primary" density="comfortable" type="button" className="min-h-11" onClick={() => setRetryKey((key) => key + 1)}>
           Retry
-        </button>
+        </Button>
       </div>
     );
   }
@@ -1151,9 +1152,9 @@ export default function TimeGridDays({
           style={{ borderTop: '1px solid #E4E4E7' }}
         >
           <span>{status.text}</span>
-          <button type="button" className="underline" hidden={!status.retry} onClick={reloadWeek}>
+          <Button variant="primary" density="comfortable" type="button" className="min-h-11" hidden={!status.retry} onClick={reloadWeek}>
             Refresh
-          </button>
+          </Button>
         </div>
       )}
       <RescheduleConfirmModal
