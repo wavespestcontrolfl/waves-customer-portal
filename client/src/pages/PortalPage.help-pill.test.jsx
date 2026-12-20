@@ -5,11 +5,8 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { BrowserRouter } from 'react-router-dom';
-import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-// Many lanes share this machine; a resolved-mock chain can pass 1000 ms.
-configure({ asyncUtilTimeout: 5000 });
 
 // Any api method not explicitly mocked returns a forever-pending promise, so
 // untested widgets sit in their loading states instead of crashing the render.
