@@ -195,16 +195,28 @@ function useAlertsOverview(enabled) {
 }
 
 function NeedsYouTab({ overview, query }) {
+  const rawAlerts = overview.alerts?.alerts;
   const filteredInboxAlerts = useMemo(() => {
-    if (!Array.isArray(overview.alerts?.alerts)) return overview.alerts?.alerts ?? null;
-    return filterByText(overview.alerts.alerts, query, alertSearchText);
-  }, [overview.alerts, query]);
+    if (!Array.isArray(rawAlerts)) return rawAlerts ?? null;
+    return filterByText(rawAlerts, query, alertSearchText);
+  }, [rawAlerts, query]);
+  const emptySearchMatch = Boolean(query && Array.isArray(rawAlerts) && rawAlerts.length > 0 && filteredInboxAlerts.length === 0);
 
   return (
     <>
       <TodayQuickBar today={overview.today} todayError={overview.errors.today} />
       {overview.loading && !overview.alerts ? (
         <ActionFeedback className="mb-4">Loading</ActionFeedback>
+      ) : emptySearchMatch ? (
+        <Card className="mb-4">
+          <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle>Action inbox</CardTitle>
+            <Badge tone="neutral">0 of {rawAlerts.length}</Badge>
+          </CardHeader>
+          <CardBody>
+            <div className="text-14 text-ink-secondary">No open alerts match your search.</div>
+          </CardBody>
+        </Card>
       ) : (
         <ActionInbox alerts={filteredInboxAlerts} stale={Boolean(overview.errors.alerts)} failures={overview.alerts?.failures} />
       )}

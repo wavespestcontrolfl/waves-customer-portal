@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle, buttonStyles } from "../../../components/ui";
+import useVisiblePageRefresh from "../../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../../utils/admin-fetch";
 
 const PAGE_LIMIT = 30;
+const REFRESH_MS = 60000;
 
 function timeAgo(iso) {
   if (!iso) return "";
@@ -31,9 +33,10 @@ function matchesNotification(item, query) {
   return hay.includes(query);
 }
 
-function mergeRows(prev, rows, append) {
-  if (!append) return rows;
-  return [...prev, ...rows.filter((r) => !prev.some((p) => p.id === r.id))];
+function mergeRows(prev, rows, mode) {
+  if (mode === "append") return [...prev, ...rows.filter((r) => !prev.some((p) => p.id === r.id))];
+  if (mode === "prepend") return [...rows, ...prev.filter((p) => !rows.some((r) => r.id === p.id))];
+  return rows;
 }
 
 function FeedItemActions({ item, href, canMarkDone, isBusy, onOpen, onDone }) {
@@ -90,6 +93,11 @@ async function fetchFeedPage({ before = null, page = 1 } = {}) {
   };
 }
 
+function nextFeedMode(append, restart, keepOlderPages) {
+  if (append && !restart) return "append";
+  return keepOlderPages ? "prepend" : "replace";
+}
+
 function useAlertsFeed() {
   const [items, setItems] = useState([]);
   const [nextCursor, setNextCursor] = useState(null);
@@ -99,33 +107,47 @@ function useAlertsFeed() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
   const reqIdRef = useRef(0);
+  const pageRef = useRef(1);
+  pageRef.current = page;
 
-  const loadFeed = useCallback(async ({ before = null, nextPage = 1, append = false } = {}) => {
-    const reqId = ++reqIdRef.current;
-    setLoadingMore(append);
-    setLoading(!append);
+  const applyPage = useCallback((res, append, nextPage, silent) => {
+    const keepOlderPages = silent && pageRef.current > 1;
+    const mode = nextFeedMode(append, res.restart, keepOlderPages);
+    setItems((prev) => mergeRows(prev, res.rows, mode));
+    if (!keepOlderPages) {
+      setNextCursor(res.next);
+      setPage(mode === "append" ? nextPage : 1);
+      setHasMore(res.hasMore);
+    }
     setError(null);
+  }, []);
+
+  const loadFeed = useCallback(async ({ before = null, nextPage = 1, append = false, silent = false } = {}) => {
+    const reqId = ++reqIdRef.current;
+    if (!silent) {
+      setLoadingMore(append);
+      setLoading(!append);
+      setError(null);
+    }
     try {
       const res = await fetchFeedPage({ before, page: nextPage });
-      if (reqId !== reqIdRef.current) return;
-      const shouldAppend = append && !res.restart;
-      setItems((prev) => mergeRows(prev, res.rows, shouldAppend));
-      setNextCursor(res.next);
-      setPage(shouldAppend ? nextPage : 1);
-      setHasMore(res.hasMore);
+      if (reqId === reqIdRef.current) applyPage(res, append, nextPage, silent);
     } catch (err) {
-      if (reqId === reqIdRef.current) setError(err?.message || "Notifications could not be loaded.");
+      if (reqId === reqIdRef.current && !silent) setError(err?.message || "Notifications could not be loaded.");
     } finally {
-      if (reqId === reqIdRef.current) {
+      if (reqId === reqIdRef.current && !silent) {
         setLoading(false);
         setLoadingMore(false);
       }
     }
-  }, []);
+  }, [applyPage]);
 
   useEffect(() => {
     loadFeed();
   }, [loadFeed]);
+
+  const revalidate = useCallback(() => loadFeed({ silent: true }), [loadFeed]);
+  useVisiblePageRefresh(revalidate, { intervalMs: REFRESH_MS });
 
   return { items, setItems, nextCursor, page, hasMore, loading, loadingMore, error, loadFeed };
 }

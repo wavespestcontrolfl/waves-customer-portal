@@ -18,8 +18,9 @@ vi.mock("../../hooks/useDispatchAlerts", () => ({
   useDispatchAlerts: () => mockUseDispatchAlerts(),
 }));
 
+const mockUseVisiblePageRefresh = vi.fn();
 vi.mock("../../hooks/useRenderedTabBeacon", () => ({ default: vi.fn() }));
-vi.mock("../../hooks/useVisiblePageRefresh", () => ({ default: vi.fn() }));
+vi.mock("../../hooks/useVisiblePageRefresh", () => ({ default: (...args) => mockUseVisiblePageRefresh(...args) }));
 
 const DEFAULT_DISPATCH = {
   alerts: [
@@ -141,6 +142,11 @@ describe("AdminAlertsPage", () => {
     fireEvent.change(search, { target: { value: "overdue" } });
     expect(screen.getByText("6 overdue invoices")).toBeInTheDocument();
     expect(screen.queryByText("4 unsent drafts")).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "zzzz-no-match" } });
+    expect(screen.getByText("No open alerts match your search.")).toBeInTheDocument();
+    expect(screen.getByText("0 of 2")).toBeInTheDocument();
+    expect(screen.queryByText("All clear")).not.toBeInTheDocument();
   });
 
   it("switches to Board tab and renders consolidated dispatch alerts", async () => {
@@ -232,6 +238,34 @@ describe("AdminAlertsPage", () => {
     expect(await screen.findByText("Second page notification")).toBeInTheDocument();
     const expectedParams = new URLSearchParams({ limit: "30", page: "2", before: cursor });
     expect(adminFetch).toHaveBeenCalledWith(`/admin/notifications?${expectedParams.toString()}`);
+  });
+
+  it("revalidates Feed via visible-page refresh so newly arrived alerts appear", async () => {
+    let calls = 0;
+    adminFetch.mockImplementation((url) => {
+      if (String(url).startsWith("/admin/notifications")) {
+        calls += 1;
+        return Promise.resolve({
+          notifications: calls === 1 ? [] : [{
+            id: "n-new",
+            version: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            title: "New call missed",
+            created_at: new Date().toISOString(),
+            read_at: null,
+          }],
+          hasMore: false,
+          next: null,
+        });
+      }
+      return Promise.resolve({});
+    });
+
+    renderAlerts("/admin/alerts?tab=feed");
+    expect(await screen.findByText("No open notifications.")).toBeInTheDocument();
+    const feedRefreshCall = mockUseVisiblePageRefresh.mock.calls.at(-1);
+    expect(typeof feedRefreshCall?.[0]).toBe("function");
+    feedRefreshCall[0]();
+    expect(await screen.findByText("New call missed")).toBeInTheDocument();
   });
 
   it("keeps filtering Stale visits after Oldest first paging without refetching on search", async () => {
