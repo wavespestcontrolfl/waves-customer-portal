@@ -84,7 +84,7 @@ export default function AssessmentsHubPage() {
       density="comfortable"
       className="mx-auto max-w-[1200px] text-ui-body"
     >
-      <AdminCommandHeader
+      <AdminCommandHeader hideSectionPicker
         title="Assessments"
         icon={Camera}
         sections={fieldOnly ? [] : TAB_LIST}
