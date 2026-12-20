@@ -16,7 +16,7 @@ const output = path.join(root, ".tmp/admin-referrals-foundation");
 const promoterFixture = {
   id: "promoter-1",
   first_name: "Morgan",
-  lastName: "Example",
+  last_name: "Example",
   customer_phone: "9415550101",
   referral_code: "MORGAN1",
   referral_link: "https://example.invalid/ref/MORGAN1",
@@ -31,8 +31,8 @@ const promoterFixture = {
 
 const referralFixture = {
   id: "referral-1",
-  referral_firstName: "Avery",
-  referral_lastName: "Example",
+  referral_first_name: "Avery",
+  referral_last_name: "Example",
   referral_phone: "9415550102",
   referral_email: "avery@example.invalid",
   promoter_first: "Morgan",
@@ -44,7 +44,7 @@ const referralFixture = {
 const payoutFixture = {
   id: "payout-1",
   first_name: "Morgan",
-  lastName: "Example",
+  last_name: "Example",
   amount_cents: 2500,
   method: "service_credit",
   status: "pending",
