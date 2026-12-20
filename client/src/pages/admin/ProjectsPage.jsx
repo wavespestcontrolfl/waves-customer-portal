@@ -1,13 +1,14 @@
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { BookOpen, Calendar, ClipboardList, Mail, Plus } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import { Badge, Button, Select, useConfirmDialog } from "../../components/ui";
+import { ActionFeedback, Badge, Button, SearchInput, useConfirmDialog } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import {
-  beginCachedProjectsLoad, clearCachedProjectsList, getAdminReadCacheContext,
+  clearCachedProjectsList, getAdminReadCacheContext, readCachedProjectsList,
   readCachedProjectTypes, writeCachedProjectsList, writeCachedProjectTypes,
 } from "../../lib/projectsReadCache";
+import { isOverdueWdoDraft, reportMatches, reportSearchTokens } from "../../lib/reportSearch";
 import { registerLeaveGuard } from "../../lib/navigation-guard";
 import CreateProjectModal from "../../components/tech/CreateProjectModal";
 import { IssueWarrantyAction } from "../../components/admin/IssueWarrantyDialog";
@@ -103,10 +104,6 @@ const OFFICIAL_TERMITE_DOCUMENT_TYPES = new Set([WDO_TYPE, CERTIFICATE_TYPE]);
 const UNSAVED_CAPTION_MESSAGE =
   "Save or cancel the photo caption you are editing first. The report and its PDF use saved captions only.";
 const ROBOTO_FONT = "'Roboto', Arial, sans-serif";
-const GENERAL_TYPE_LABELS = Object.fromEntries(
-  Object.entries(TYPE_LABELS).filter(([key]) => key !== WDO_TYPE),
-);
-const GENERAL_PROJECT_TYPES = Object.keys(GENERAL_TYPE_LABELS);
 const PROJECT_TYPES_WITH_PREP_GUIDES = new Set([
   "termite_inspection",
   "termite_treatment",
@@ -163,14 +160,6 @@ function getAdminRole() {
   } catch {
     return null;
   }
-}
-
-function mergeProjectsUnique(...lists) {
-  const byId = new Map();
-  lists.flat().forEach((p) => {
-    if (p?.id && !byId.has(p.id)) byId.set(p.id, p);
-  });
-  return Array.from(byId.values());
 }
 
 function fmtDate(d) {
@@ -1251,16 +1240,16 @@ const confirmDiscardReport = () =>
 export default function ProjectsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialProjectId = searchParams.get("projectId");
-  const [projects, setProjects] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [filterStatus, setFilterStatus] = useState("");
-  const [filterType, setFilterType] = useState("");
+  // null until the first answer.
+  const [projects, setProjects] = useState(readCachedProjectsList);
+  const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   // ProjectDetail's onDirtyChange: the open report holds unsaved field or
   // photo caption edits.
   const [editorDirty, setEditorDirty] = useState(false);
   const [typesRegistry, setTypesRegistry] = useState(() => readCachedProjectTypes());
-  const [createMode, setCreateMode] = useState(null);
+  const [typesFailed, setTypesFailed] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const loadSeqRef = useRef(0);
   const isMobile = useIsMobile(900);
@@ -1268,44 +1257,33 @@ export default function ProjectsPage() {
 
   const loadProjects = useCallback(async () => {
     const seq = ++loadSeqRef.current;
-    const { key: cacheKey, ctx: cacheCtx } = beginCachedProjectsLoad(filterStatus, filterType, setProjects, setLoading);
+    const cacheCtx = getAdminReadCacheContext();
     setError("");
-    const qs = new URLSearchParams({ limit: "500" });
-    if (filterStatus) qs.set("status", filterStatus);
-    if (filterType) qs.set("project_type", filterType);
     try {
-      const requests = [adminFetch(`/admin/projects?${qs.toString()}`)];
-      if (!filterType) {
-        const wdoQs = new URLSearchParams(qs);
-        wdoQs.set("project_type", WDO_TYPE);
-        requests.push(adminFetch(`/admin/projects?${wdoQs.toString()}`));
-      }
-      const responses = await Promise.all(requests);
-      const payloads = await Promise.all(responses.map((res) => readJsonResponse(res, "Could not load projects")));
+      const data = await readJsonResponse(await adminFetch("/admin/projects?limit=500"), "Could not load the reports.");
       if (seq !== loadSeqRef.current) return;
-      const merged = mergeProjectsUnique(payloads.flatMap((data) => data.projects || []));
-      writeCachedProjectsList(cacheKey, merged, cacheCtx);
-      setProjects(merged);
+      writeCachedProjectsList(data.projects || [], cacheCtx);
+      setProjects(data.projects || []);
     } catch (e) {
       if (seq !== loadSeqRef.current) return;
-      clearCachedProjectsList(cacheKey);
-      setError(e.message || "Could not load projects"); setProjects([]);
-    } finally { if (seq === loadSeqRef.current) setLoading(false); }
-  }, [filterStatus, filterType]);
+      clearCachedProjectsList();
+      setError(e.message || "Could not load the reports.");
+    }
+  }, []);
 
   useEffect(() => {
     loadProjects();
   }, [loadProjects]);
 
-  // A deep link opens its report by id even when the capped directory lists
-  // (500 general + 500 WDO) do not hold it: ProjectDetail loads the report
+  // A deep link opens its report by id even when the capped directory list
+  // (the newest 500) does not hold it: ProjectDetail loads the report
   // itself and shows its own error when the id is missing or not reachable.
   useEffect(() => {
     if (!initialProjectId) {
       setSelectedId(null);
       return;
     }
-    const match = projects.find(
+    const match = (projects || []).find(
       (project) => String(project.id) === String(initialProjectId),
     );
     setSelectedId(match?.id ?? initialProjectId);
@@ -1395,61 +1373,46 @@ export default function ProjectsPage() {
     };
   }, [editorDirty, selectedId]);
 
-  useEffect(() => {
+  const loadTypes = useCallback(async () => {
     const cacheCtx = getAdminReadCacheContext();
-    adminFetch("/admin/projects/types")
-      .then((r) => readJsonResponse(r, "Could not load project types"))
-      .then((d) => { writeCachedProjectTypes(d.types, cacheCtx); setTypesRegistry(d.types); })
-      .catch((e) => setError(e.message || "Could not load project types"));
+    setTypesFailed(false);
+    try {
+      const data = await readJsonResponse(await adminFetch("/admin/projects/types"), "Could not load the report fields.");
+      writeCachedProjectTypes(data.types, cacheCtx);
+      setTypesRegistry(data.types);
+    } catch {
+      setTypesFailed(true);
+    }
   }, []);
 
-  const regularProjects = projects.filter(
-    (p) =>
-      p.project_type !== WDO_TYPE &&
-      (!filterType || p.project_type === filterType),
+  useEffect(() => {
+    loadTypes();
+  }, [loadTypes]);
+
+  // WDO and pre-treat certificates start from their scheduled visit, never here (owner ruling
+  // 2026-07-13), so nothing is offered until the registry says which types those are.
+  const startableTypes = Object.keys(TYPE_LABELS).filter(
+    (key) => typesRegistry?.[key] && !typesRegistry[key].appointmentManaged && !typesRegistry[key].linkedCreationOnly,
   );
-  const wdoProjects = projects.filter((p) => p.project_type === WDO_TYPE);
-  const showRegularProjects = filterType !== WDO_TYPE;
-  const showWdoProjects = !filterType || filterType === WDO_TYPE;
+  const showDirectory = !(isMobile && selectedId);
 
   return (
     <div className="max-w-[1300px] mx-auto text-ink-primary">
-      <AdminCommandHeader
+      {showDirectory && <AdminCommandHeader
         title="Reports"
         icon={ClipboardList}
-        action={{
+        action={isAdmin ? {
           label: "New report",
           icon: Plus,
           className: "!text-14",
-          onClick: () => setCreateMode("general"),
-        }}
-      />
-      {/* Filters */}
-      <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mb-3 bg-white px-3 py-2.5 rounded-[14px] border-hairline border-zinc-200">
-        <FilterSelect ariaLabel="Filter by status"
-          value={filterStatus}
-          onChange={(e) => setFilterStatus(e.target.value)}
-        >
-          <option value="">All statuses</option>
-          {["draft", "sent", "closed"].map((s) => (
-            <option key={s} value={s}>
-              {STATUS_STYLES[s].label}
-            </option>
-          ))}
-        </FilterSelect>
-        <FilterSelect ariaLabel="Filter by type"
-          value={filterType}
-          onChange={(e) => setFilterType(e.target.value)}
-        >
-          <option value="">All types</option>
-          {Object.entries(TYPE_LABELS).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </FilterSelect>
-      </div>
-      {error && <Alert tone="error">{error}</Alert>}
+          onClick: () => setCreating(true),
+        } : undefined}
+      />}
+      {showDirectory && <SearchInput density="touch" className="mb-3" value={query} onChange={(e) => setQuery(e.target.value)} />}
+      {typesFailed && !typesRegistry && (
+        <ActionFeedback error onRetry={loadTypes} className="mb-3">Could not load the report fields.</ActionFeedback>
+      )}
+      {error && <ActionFeedback error onRetry={loadProjects} className="mb-3">{error}</ActionFeedback>}
       <div
         style={{
           display: "grid",
@@ -1461,39 +1424,20 @@ export default function ProjectsPage() {
           gap: 16,
         }}
       >
-        {/* List — hidden on mobile while a detail is open */}
-        <div className="min-w-0"
-          style={{
-            display: isMobile && selectedId ? "none" : "flex",
-            flexDirection: "column",
-            gap: 8,
-          }}
-        >
-          {showRegularProjects &&
-            (loading ? (
-              <div className="p-6 text-14 text-zinc-500">Loading…</div>
-            ) : regularProjects.length === 0 ? (
-              <div className="p-6 bg-white rounded-sm border border-dashed border-zinc-300 text-14 text-zinc-500 text-center">
-                No reports match these filters.
-              </div>
-            ) : (
-              regularProjects.map((p) => (
-                <ProjectRow
-                  key={p.id}
-                  project={p}
-                  active={selectedId === p.id}
-                  onSelect={() => selectProject(p.id)}
-                />
-              ))
-            ))}
-
-          {showWdoProjects && (
-            <WdoReportsSection
-              projects={wdoProjects}
-              selectedId={selectedId}
-              onSelect={selectProject}
-            />
-          )}
+        {/* Kept mounted behind an open report so a phone returns to the same place in the list. */}
+        <div hidden={!showDirectory} className="flex min-w-0 flex-col gap-2 [&[hidden]]:hidden">
+          {projects === null
+            ? !error && <div className="p-6 text-14 text-ink-secondary">Loading…</div>
+            : (
+              <ReportList
+                reports={projects}
+                query={query}
+                onQuery={setQuery}
+                typesRegistry={typesRegistry}
+                selectedId={selectedId}
+                onSelect={selectProject}
+              />
+            )}
         </div>
         {/* Detail — keyed by project id so switching projects remounts the
             panel: stale edit state or an in-flight load for project A can
@@ -1510,28 +1454,15 @@ export default function ProjectsPage() {
           />
         )}
       </div>
-      {createMode && (
+      {creating && (
         <CreateProjectModal
           theme="light"
           allowAiDraft
-          defaultProjectType=""
-          allowedProjectTypes={
-            /* linkedCreationOnly (WDO, pre-treat cert — owner ruling
-               2026-07-13) create from their scheduled visit, never ad hoc.
-               FAIL CLOSED while the registry is loading/unavailable (Codex
-               P2): an unfiltered list here would override the modal's own
-               registry filtering and resurrect the linked-only lanes. */
-            typesRegistry
-              ? GENERAL_PROJECT_TYPES.filter(
-                  (key) =>
-                    !typesRegistry?.[key]?.appointmentManaged &&
-                    !typesRegistry?.[key]?.linkedCreationOnly,
-                )
-              : []
-          }
-          onClose={() => setCreateMode(null)}
+          defaultProjectType={startableTypes.length === 1 ? startableTypes[0] : ""}
+          allowedProjectTypes={startableTypes}
+          onClose={() => setCreating(false)}
           onCreated={(p) => {
-            setCreateMode(null);
+            setCreating(false);
             loadProjects();
             if (p?.id) selectProject(p.id);
           }}
@@ -1541,131 +1472,85 @@ export default function ProjectsPage() {
   );
 }
 
-function WdoReportsSection({ projects, selectedId, onSelect }) {
-  const urgentCount = projects.filter((p) => {
-    if (p.status === "sent" || p.status === "closed") return false;
-    const created = p.created_at ? new Date(p.created_at).getTime() : 0;
-    return created && Date.now() - created > 24 * 60 * 60 * 1000;
-  }).length;
-
+function ReportList({ reports, query, onQuery, typesRegistry, selectedId, onSelect }) {
+  const rows = useMemo(
+    () => reports.map((report) => {
+      const display = getReportDisplay(report, typesRegistry);
+      return { report, display, tokens: reportSearchTokens(report, display) };
+    }),
+    [reports, typesRegistry],
+  );
+  const shown = rows.filter(({ tokens }) => reportMatches(tokens, query));
+  const overdueCount = reports.filter((report) => isOverdueWdoDraft(report)).length;
+  const showsOverdue = query === "overdue";
   return (
-    <section className="mt-4 pt-4 border-t border-hairline border-zinc-200 flex flex-col gap-2 min-w-0">
-      {" "}
-      <div className="flex items-start justify-between gap-2.5">
-        {" "}
-        <div>
-          {" "}
-          <div className="text-14 font-medium text-zinc-500 uppercase tracking-label">
-            WDO Inspection Reports
-          </div>{" "}
-          <div className="text-14 text-ink-primary mt-1">
-            Real-estate reports, realtor sharing, and closing-sensitive
-            documentation.
-          </div>
-          {urgentCount > 0 && (
-            <div className="text-14 text-alert-fg font-medium mt-1">
-              {urgentCount} draft{urgentCount === 1 ? "" : "s"} older than 24h
-            </div>
-          )}
-        </div>{" "}
-        {/* + New WDO removed (owner ruling 2026-07-13): WDO reports are
-            created from their scheduled visit in Dispatch / the tech
-            portal, never ad hoc. */}
-      </div>
-      {projects.length === 0 ? (
-        <div className="p-4 bg-white rounded-sm border border-dashed border-zinc-300 text-14 text-zinc-500 text-center">
-          No WDO reports match these filters.
+    <>
+      {overdueCount > 0 && (
+        <div className="flex items-center justify-between gap-2 text-14 font-medium text-alert-fg">
+          {overdueCount === 1 ? "1 WDO draft is over 24 hours old" : `${overdueCount} WDO drafts are over 24 hours old`}
+          <Button variant="ghost" density="touch" onClick={() => onQuery(showsOverdue ? "" : "overdue")}>
+            {showsOverdue ? "Show all" : "Show"}
+          </Button>
         </div>
-      ) : (
-        projects.map((p) => (
-          <ProjectRow
-            key={p.id}
-            project={p}
-            active={selectedId === p.id}
-            onSelect={() => onSelect(p.id)}
-            compactType="WDO"
-          />
-        ))
       )}
-    </section>
+      {shown.length === 0 && (
+        <div className="p-6 text-14 text-ink-secondary text-center">
+          {query.trim() ? "No reports match." : "No reports yet."}
+        </div>
+      )}
+      {shown.map(({ report, display }) => (
+        <ProjectRow
+          key={report.id}
+          project={report}
+          display={display}
+          active={String(selectedId) === String(report.id)}
+          onSelect={() => onSelect(report.id)}
+        />
+      ))}
+    </>
   );
 }
 
-function FilterSelect({ value, onChange, ariaLabel, children }) {
-  // Shared Select primitive (its own caret) — fills its 2-col cell on phones
-  // and hugs content from sm+.
-  return (
-    <Select
-      density="touch"
-      aria-label={ariaLabel}
-      value={value}
-      onChange={onChange}
-      className={`min-w-0 w-full sm:!w-auto cursor-pointer !text-14 ${value ? "text-ink-primary" : "text-ink-secondary"}`}
-    >
-      {children}
-    </Select>
-  );
+// A held report has not reached the customer: only its invoice was sent.
+function reportStatus(report) {
+  if (["held", "releasing"].includes(report.report_hold_status)) return { tone: "warn", label: "Held" };
+  if (isOverdueWdoDraft(report)) return { tone: "alert", label: "Overdue draft" };
+  return STATUS_STYLES[report.status] || STATUS_STYLES.draft;
 }
 
-function getProjectRowDisplay(project, compactType) {
-  const status = STATUS_STYLES[project.status] || STATUS_STYLES.draft;
-  const isComplete = project.status === "sent" || project.status === "closed";
-  const typeLabel = compactType || TYPE_LABELS[project.project_type] || project.project_type || "Report";
-  const rawTitle = String(project.title || "").trim();
-  const title = rawTitle && rawTitle.toLowerCase() !== String(typeLabel).trim().toLowerCase() ? rawTitle : "";
-  const photoLabel = project.photo_count > 0
-    ? `${project.photo_count} ${project.photo_count === 1 ? "photo" : "photos"}`
+function getReportDisplay(report, typesRegistry) {
+  const fullTypeLabel = typesRegistry?.[report.project_type]?.label || "";
+  const typeLabel = TYPE_LABELS[report.project_type] || fullTypeLabel || "Report";
+  const rawTitle = String(report.title || "").trim();
+  const title = rawTitle && rawTitle.toLowerCase() !== typeLabel.toLowerCase() ? rawTitle : "";
+  const photoLabel = report.photo_count > 0
+    ? `${report.photo_count} ${report.photo_count === 1 ? "photo" : "photos"}`
     : "";
-  return { status, isComplete, typeLabel, title, photoLabel };
+  const status = reportStatus(report);
+  return { statusLabel: status.label, statusTone: status.tone, typeLabel, fullTypeLabel, title, photoLabel };
 }
 
-function ProjectRow({ project, active, onSelect, compactType }) {
-  const { status, isComplete, typeLabel, title, photoLabel } = getProjectRowDisplay(project, compactType);
+function ProjectRow({ project, display, active, onSelect }) {
+  const { statusLabel, statusTone, typeLabel, title, photoLabel } = display;
+  const facts = [fmtDate(project.project_date || project.created_at), project.tech_name || "Tech", photoLabel].filter(Boolean);
   return (
     <button
       type="button"
       onClick={onSelect}
-      className={`text-left w-full min-w-0 whitespace-normal [overflow-wrap:anywhere] min-h-[48px] cursor-pointer bg-white rounded-[14px] p-3.5 flex flex-col gap-1.5 border u-focus-ring ${
-        active ? "border-zinc-900 ring-1 ring-zinc-900" : "border-hairline border-zinc-200 hover:border-zinc-400"
+      aria-current={active ? "true" : undefined}
+      className={`u-focus-ring flex min-h-[48px] w-full min-w-0 cursor-pointer flex-col gap-1 whitespace-normal rounded-[14px] border bg-[var(--surface-primary)] p-3 text-left text-14 text-[var(--text-secondary)] [overflow-wrap:anywhere] ${
+        active ? "border-[var(--waves-ocean)]" : "border-[var(--border-default)] hover:bg-[var(--surface-hover)]"
       }`}
     >
-      <div className="flex items-start justify-between gap-2 w-full min-w-0">
-        <div className="min-w-0 flex-1 text-14 font-medium text-ink-primary [overflow-wrap:anywhere]">
-          {project.customer_name || "Customer"}
-        </div>
-        <span
-          className={`shrink-0 inline-flex items-center gap-1.5 whitespace-nowrap text-14 font-medium uppercase tracking-label ${
-            isComplete ? "text-zinc-500" : "text-zinc-700"
-          }`}
-        >
-          <span
-            aria-hidden="true"
-            className={`project-status-dot h-[5px] w-[5px] rounded-full box-border ${
-              isComplete ? "border-[1px] border-solid border-zinc-500" : "border-[1px] border-solid border-zinc-700"
-            }`}
-          />
-          {status.label}
-        </span>
-      </div>
-      <div className="w-full min-w-0 text-14 font-medium text-ink-secondary [overflow-wrap:anywhere]">
-        {typeLabel}
-      </div>
-      {title && (
-        <div className="w-full min-w-0 text-14 text-ink-secondary [overflow-wrap:anywhere]">
-          {title}
-        </div>
-      )}
-      <div className="w-full min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-14 text-ink-secondary">
-        <span>{fmtDate(project.project_date || project.created_at)}</span>
-        <span>·</span>
-        <span className="min-w-0 [overflow-wrap:anywhere]">{project.tech_name || "Tech"}</span>
-        {photoLabel && (
-          <>
-            <span>·</span>
-            <span>{photoLabel}</span>
-          </>
-        )}
-      </div>
+      <span className="flex w-full min-w-0 items-start justify-between gap-2">
+        <span className="min-w-0 flex-1 font-medium text-[var(--text-primary)]">{project.customer_name || "Customer"}</span>
+        <Badge tone={statusTone} density="touch" className="shrink-0">{statusLabel}</Badge>
+      </span>
+      <span className="font-medium">{typeLabel}</span>
+      {title && <span>{title}</span>}
+      <span className="flex min-w-0 flex-wrap gap-x-3">
+        {facts.map((fact) => <span key={fact}>{fact}</span>)}
+      </span>
     </button>
   );
 }

@@ -166,14 +166,16 @@ describe('project-report-links batching and GET /api/admin/projects performance'
       customer_id: `cust-${(idx % 4) + 1}`,
       first_name: 'Sam',
       last_name: `Client${idx + 1}`,
+      address_line1: `${idx + 1} Example Ave`,
       report_token: `${String(idx + 1).padStart(2, '0')}${'f'.repeat(30)}`,
       wdo_signed: idx % 2 === 0,
     }));
     const seqRows = twelveRows.map((r) => ({ id: r.id, customer_id: r.customer_id }));
     let seqQueries = 0;
+    const listQuery = makeListQuery(twelveRows);
     db.mockImplementation((table) => {
       callLog.push(table);
-      if (table === 'projects as p') return makeListQuery(twelveRows);
+      if (table === 'projects as p') return listQuery;
       if (table === 'project_photos') return makeListQuery([{ project_id: 'proj-1', n: '3' }]);
       if (table === 'projects') {
         const q = makeListQuery(seqRows);
@@ -191,6 +193,9 @@ describe('project-report-links batching and GET /api/admin/projects performance'
     expect(out.projects).toHaveLength(12);
     expect(seqQueries).toBe(1);
     expect(out.projects[0].photo_count).toBe(3);
+    // The list's search finds a report by its street.
+    expect(listQuery.select.mock.calls[0]).toContain('c.address_line1');
+    expect(out.projects[0].address_line1).toBe('1 Example Ave');
     expect(out.projects[0].report_url).toBe(`/report/project/sam-client1-01${'f'.repeat(10)}`);
     expect(out.projects[4].report_url).toBe(`/report/project/sam-client5-2-05${'f'.repeat(10)}`);
   });

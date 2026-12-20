@@ -1735,7 +1735,7 @@ router.get('/', async (req, res, next) => {
       .select(
         ...lightSelect,
         ...blobFlags,
-        'c.first_name', 'c.last_name', 'c.city', 'c.state',
+        'c.first_name', 'c.last_name', 'c.address_line1', 'c.city', 'c.state',
         't.name as tech_name',
       )
       .orderBy('p.created_at', 'desc')
