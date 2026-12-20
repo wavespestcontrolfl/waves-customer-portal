@@ -53,9 +53,13 @@ function updateMicReady(status, handler) {
 
 export const isGlassesBridgeAvailable = () => Boolean(nativeHandler());
 
-function requestNative(eventName, payload, timeoutMs = 20000) {
+function requestNative(eventName, payload, timeoutMs = 20000, onSettled = null) {
   const handler = nativeHandler();
-  if (!handler) return Promise.resolve({ status: 'unavailable', message: 'Waves Admin iOS app is required for Meta glasses.' });
+  if (!handler) {
+    const res = { status: 'unavailable', message: 'Waves Admin iOS app is required for Meta glasses.' };
+    onSettled?.(res);
+    return Promise.resolve(res);
+  }
   const requestId = `wv-g-${Date.now()}-${nextReqSeq++}`;
   return new Promise((resolve) => {
     let settled = false;
@@ -65,6 +69,7 @@ function requestNative(eventName, payload, timeoutMs = 20000) {
       settled = true;
       if (timer) clearTimeout(timer);
       window.removeEventListener(eventName, onEvent);
+      onSettled?.(detail);
       resolve(detail);
     };
     const onEvent = (ev) => {
@@ -117,15 +122,13 @@ export async function checkGlassesCapability() {
 
 export const getGlassesStatus = () => {
   const handler = syncPassiveHandler();
-  return requestNative(GLASSES_EVENT, { type: 'glassesStatus' }, 6000).then((res) => {
-    if (passiveState.handler === handler) {
-      if (res?.status === 'ok') updateMicReady(res, handler);
-      else if (res?.status === 'failed' || res?.status === 'unavailable') {
-        passiveState.micReady = false;
-        passiveState.micReadyAt = Date.now();
-      }
+  return requestNative(GLASSES_EVENT, { type: 'glassesStatus' }, 6000, (res) => {
+    if (passiveState.handler !== handler) return;
+    if (res?.status === 'ok') updateMicReady(res, handler);
+    else if (res?.status === 'failed' || res?.status === 'unavailable') {
+      passiveState.micReady = false;
+      passiveState.micReadyAt = Date.now();
     }
-    return res;
   });
 };
 

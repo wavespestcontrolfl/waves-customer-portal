@@ -37,7 +37,6 @@
     {"id":"5b3847de7505bb26429054db","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":352,"handler":"CommunityGatesPanel"},"operation":{"method":"GET","endpoint":"/admin/community-gates","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"CeHVhZTj-3JcPCBst89KJeY_Wp-lTJohhHTb5C0Dwp4","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
     {"id":"8500918a6854cff2108af2c1","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":41,"handler":"apiJson"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"NuAhqfCDQQ1wcb0GAAHctF9rmAO8nSFmhKbEyk0hQi8","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
     {"id":"b1e5390fd015f8c0936cb2a5","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":384,"handler":"patchGate"},"operation":{"method":"PATCH","endpoint":"/admin/community-gates/gates/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TiYYajvjbqS7lvQoRoRxuJOKlUBYSrps6mExhDLN8aw","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
-    {"id":"709b03ae312e1afbe9d09823","module":"shared admin","ui":{"file":"client/src/components/dispatch/GateCoverageBanner.jsx","line":14,"handler":"GateCoverageBanner"},"operation":{"method":"GET","endpoint":"/admin/community-gates/coverage","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"_mbayqpBRU5HtxPSy7leeFGDVux7zXrHxjiu2ns9KWM","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
     {"id":"1e0d3e1579874a626df3adad","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":323,"handler":"useProtocolCatalog"},"operation":{"method":"GET","endpoint":"/admin/protocols/programs","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"q3iRcs69dZYeWg6r7jbR11BgGvlIJZ-3U36O8vpvtVA","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/programs, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"6336a6c92fdaa511cab7add1","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":115,"handler":"LawnSection"},"operation":{"method":"GET","endpoint":"/admin/equipment-systems/calibrations","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"bjTFsdbCVFW_0kbhpAMqyct6rpSOxfWd0KGk68W8Goo","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/equipment-systems/calibrations, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"8ce1e62e7cb6ba4d0d4a1351","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":127,"handler":"LawnSection"},"operation":{"method":"GET","endpoint":"/admin/protocols/lawn-mix","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"6_cJspO3YCta1cEs40k_y44LHMkLw9BOgaO5jnYQbzE","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/lawn-mix, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
@@ -10249,7 +10248,7 @@
       "module": "ProjectsPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ProjectsPage.jsx",
-        "line": 2061,
+        "line": 1906,
         "handler": "handleSend"
       },
       "operation": {
@@ -10258,17 +10257,18 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "5wWzHe65aTPbetxUMyAC5ztxvhk9pZMTOCufGiJ9FaM",
+      "reviewedFingerprint": "LSm4THPyxjmPddLeU1IatVZnr-WjqPlx-g60lSQrdT0",
       "tools": [],
       "evidence": [
         "server/tests/wdo-report-hold.test.js",
-        "client/src/pages/admin/ProjectsPage.report-hold.test.jsx"
+        "client/src/pages/admin/ProjectsPage.report-hold.test.jsx",
+        "client/src/pages/admin/ProjectsPage.editor.test.jsx"
       ],
       "permission": "Existing requireAdmin on POST /api/admin/projects/:id/send (server/routes/admin-projects.js).",
       "approval": "Staff confirm the routing preview first; a held WDO report also shows the early-release warning, and the server refuses if the hold changed since the preview.",
       "inputsAndEffects": "Optional override reason, the previewed hold state, and whether the dialog was a resend. Emails (and texts) the customer the project report; a held WDO report is released early through the payment-hold release.",
       "exception": {
-        "review": "Send report: the hold suites cover the plain send, the early release of a held report, and the hold-changed refusals.",
+        "review": "Send report: the hold suites cover the plain send, the early release of a held report, and the hold-changed refusals. Admin audit 2026-12-19 (Reports lane): the resend flag (expected_sent) now comes from the report just saved and read back, not from the one on screen. Endpoint, method, confirm step and permissions are unchanged.",
         "reason": "Customer-facing report delivery that only staff start from the project drawer. The owner sends customer messages himself, so no Intelligence Bar tool sends reports; this surface stays unsupported/unverified in the capability denominator."
       }
     },
@@ -14964,6 +14964,30 @@
       },
       "baselineFingerprint": "4l91hiJ7dY2Il9lDplYzcF5SiVKKaxEVKghgWVy9ejs",
       "status": "unmapped"
+    },
+    {
+      "id": "661fb7f3c26080d18b8081ab",
+      "module": "ProjectsPage.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/ProjectsPage.jsx",
+        "line": 1780,
+        "handler": "saveFields"
+      },
+      "operation": {
+        "method": "PUT",
+        "endpoint": "/admin/projects/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "OWCTXl6BuCOiP_UwKzTAjQ_QQtSGRpNeBU_7LAqhXHE",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/ProjectsPage.editor.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Reports lane): Save and the save before a send became one helper that returns the stored report. Endpoint, method and body are unchanged.",
+        "reason": "Saves the open report form. No Intelligence Bar parity is claimed."
+      }
     },
     {
       "id": "580a82b2d950493699e18720",
@@ -26609,22 +26633,6 @@
       "status": "unmapped"
     },
     {
-      "id": "9ede21f8afbde6f270486181",
-      "module": "ProjectsPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/ProjectsPage.jsx",
-        "line": 1724,
-        "handler": "saveEdits"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/projects/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "zK8VL2lUf3ylrChg2xxxhS-H1BBNln_Wu2MXLbjZ3wM",
-      "status": "unmapped"
-    },
-    {
       "id": "9f2da9a622c7a9ea0e96b623",
       "module": "SEOPage.jsx",
       "ui": {
@@ -32120,7 +32128,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/tech/FastCompleteVoiceFill.jsx",
-        "line": 135,
+        "line": 187,
         "handler": "useNoteClip"
       },
       "operation": {
@@ -32129,9 +32137,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "XS-rnPmEDv9YvTxMHVCoiiRWA88xGKWGrEezRX4Fku8",
+      "reviewedFingerprint": "ZgsA0xbaTlxA2OMvxTRtwUgO3ppChMChCoDpJuV3cDs",
       "exception": {
-        "review": "Fast Complete voice fill on the report flow (GATE_FAST_COMPLETE_VOICE_FILL; owner 2026-10-03 \"always our transcriber\", then \"extend to recurring pest\"): the note mic on any pest visit's report-flow sheet records a clip and sends it to POST /admin/dispatch/:id/fast-complete/voice-fill/dictation, which transcribes it with the sheet's own product names (services/fast-complete-voice-fill.js transcribeVisitClip) and answers the words for the note box. The route stores nothing. Tests: server admin-dispatch-fast-complete-voice-fill-report-flow.test.js, client FastCompleteSheet.report-voice-products.test.jsx.",
+        "review": "Fast Complete voice fill on the report flow (GATE_FAST_COMPLETE_VOICE_FILL; owner 2026-10-03 \"always our transcriber\", then \"extend to recurring pest\"): the note mic on any pest visit's report-flow sheet records a clip and sends it to POST /admin/dispatch/:id/fast-complete/voice-fill/dictation, which transcribes it with the sheet's own product names (services/fast-complete-voice-fill.js transcribeVisitClip) and answers the words for the note box. The route stores nothing. Tests: server admin-dispatch-fast-complete-voice-fill-report-flow.test.js, client FastCompleteSheet.report-voice-products.test.jsx. PR #9916 adds optional privacy-safe numeric capture telemetry headers with no route behavior change.",
         "reason": "A read-only helper inside the completion sheet: it proposes values for the form and the person confirms and completes it. Not an operator action for the Intelligence Bar to map."
       }
     },
@@ -34345,6 +34353,25 @@
       }
     },
     {
+      "id": "7b4b4a322321f8f8cf5395aa",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/RecurringAlertsBannerV2.jsx",
+        "line": 40,
+        "handler": "useRecurringAlerts"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/schedule/recurring-alerts",
+        "resolution": "literal_or_template"
+      },
+      "baselineFingerprint": "iIb5dQdzck2WL_J1SdaNBR9fJof_VIzg9L930rLGNK0",
+      "status": "unmapped",
+      "baselineSource": "8c6f41d3b7bc610d635bf31f6477993f72f197da",
+      "relocatedFrom": "ca8db509af6dbb938320aa16",
+      "relocationReview": "The recurring alerts GET moved from RecurringAlertsBannerV2 to useRecurringAlerts. It keeps the same path, request and permissions. Intelligence Bar support remains unverified."
+    },
+    {
       "id": "ca8db509af6dbb938320aa16",
       "module": "shared admin",
       "ui": {
@@ -35732,22 +35759,6 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "HCTeVHa3mQ2AvFqtkk4SiSegMSDG485M_VjFQgHM8_E",
-      "status": "unmapped"
-    },
-    {
-      "id": "d36804769cc27ddabeddd3cd",
-      "module": "ProjectsPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/ProjectsPage.jsx",
-        "line": 1706,
-        "handler": "saveDirtyProjectEdits"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/projects/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "zK8VL2lUf3ylrChg2xxxhS-H1BBNln_Wu2MXLbjZ3wM",
       "status": "unmapped"
     },
     {
@@ -43049,7 +43060,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/hooks/useVoiceFill.js",
-        "line": 47,
+        "line": 48,
         "handler": "useVoiceFill"
       },
       "operation": {
@@ -43058,9 +43069,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "nD9EwnXuza4hm_Z0BEppk9sUON_orOkDs6YzHehYMNs",
+      "reviewedFingerprint": "9Nv2715I57exKS90LyY1vnG3UpDoMLKcLSI4FVXWHcE",
       "exception": {
-        "review": "Fast Complete voice fill (GATE_FAST_COMPLETE_VOICE_FILL; owner rulings 2026-10-02 \"one tap per product\" and \"confirm visit taps too\", 2026-10-03 \"always our transcriber\"): the mic on the pest re-service Fast Complete sheet records a clip and sends it to POST /admin/dispatch/:id/fast-complete/voice-fill/clip, which transcribes it with the sheet's own product names (services/fast-complete-voice-fill.js voiceFillFromClip) and returns a validated proposal plus Checks. The sheet applies it as unconfirmed taps the technician confirms one by one; the route stores nothing and completes nothing, and no transcript reaches the browser. Tests: server admin-dispatch-fast-complete-voice-fill-clip.test.js and fast-complete-voice-fill.test.js, client FastCompleteSheet.voice-fill.test.jsx, useVoiceFill.test.jsx and fast-complete-voice-plan.test.js.",
+        "review": "Fast Complete voice fill (GATE_FAST_COMPLETE_VOICE_FILL; owner rulings 2026-10-02 \"one tap per product\" and \"confirm visit taps too\", 2026-10-03 \"always our transcriber\"): the mic on the pest re-service Fast Complete sheet records a clip and sends it to POST /admin/dispatch/:id/fast-complete/voice-fill/clip, which transcribes it with the sheet's own product names (services/fast-complete-voice-fill.js voiceFillFromClip) and returns a validated proposal plus Checks. The sheet applies it as unconfirmed taps the technician confirms one by one; the route stores nothing and completes nothing, and no transcript reaches the browser. Tests: server admin-dispatch-fast-complete-voice-fill-clip.test.js and fast-complete-voice-fill.test.js, client FastCompleteSheet.voice-fill.test.jsx, useVoiceFill.test.jsx and fast-complete-voice-plan.test.js. PR #9916 adds optional privacy-safe numeric capture telemetry headers with no route behavior change.",
         "reason": "A read-only helper inside the completion sheet: it proposes values for the form and the person confirms and completes it. Not an operator action for the Intelligence Bar to map."
       }
     },

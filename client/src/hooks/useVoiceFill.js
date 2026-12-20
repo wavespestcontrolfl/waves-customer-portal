@@ -13,7 +13,7 @@
 //   error        a short message for the tech, or ''
 //   unavailable  the gate is off (404): voice fill is not offered, silently
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { clipPostOptions } from './serverDictation';
+import { captureTelemetryOption } from './serverDictation';
 
 export const VOICE_FILL_ERROR = "Couldn't fill from your words — tap the answers instead";
 export const VOICE_FILL_NOTHING_HEARD = "Didn't catch anything — tap the mic and try again";
@@ -45,7 +45,7 @@ export default function useVoiceFill({ request, serviceId, sheet }) {
       // form sent as multipart. A refusal arrives as a thrown { status, code }.
       let result;
       try {
-        result = await request(`/admin/dispatch/${encodeURIComponent(serviceId)}/fast-complete/voice-fill/clip`, clipPostOptions(form, captureMeta));
+        result = await request(`/admin/dispatch/${encodeURIComponent(serviceId)}/fast-complete/voice-fill/clip`, { method: 'POST', body: form, ...captureTelemetryOption(captureMeta) });
       } catch (err) {
         if (!mounted.current) return null;
         // Gate off: 404 { enabled: false }. Not an error.

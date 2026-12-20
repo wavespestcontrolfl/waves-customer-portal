@@ -9,7 +9,7 @@
 // browser.
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import useSpeechDictation from '../../hooks/useSpeechDictation';
-import { clipPostOptions } from '../../hooks/serverDictation';
+import { captureTelemetryOption } from '../../hooks/serverDictation';
 import useVoiceFill from '../../hooks/useVoiceFill';
 import { lawnRowWatch, planLawnVoiceFill, planVoiceFill, unresolvedChecks } from '../../lib/fast-complete-voice-plan';
 import { Button, Textarea } from '../ui';
@@ -184,7 +184,7 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
     setState((p) => ({ ...p, error: '', retrying: true }));
     try {
       const form = buildNoteClipForm(blob, durationSeconds);
-      const data = await request(`/admin/dispatch/${encodeURIComponent(serviceId)}/fast-complete/voice-fill/dictation`, clipPostOptions(form, captureMeta));
+      const data = await request(`/admin/dispatch/${encodeURIComponent(serviceId)}/fast-complete/voice-fill/dictation`, { method: 'POST', body: form, ...captureTelemetryOption(captureMeta) });
       if (!refs.current.mounted) return;
       setPendingClip(null);
       applyResponse(data);

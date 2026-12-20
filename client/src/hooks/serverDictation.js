@@ -166,10 +166,10 @@ export function captureTelemetryHeaders(meta) {
   return headers;
 }
 
-/** Builds fetch options for clip FormData POSTs, attaching capture telemetry headers only when present. */
-export function clipPostOptions(form, captureMeta) {
+/** Returns `{ headers }` for clip POST requests only when capture telemetry headers are present. */
+export function captureTelemetryOption(captureMeta) {
   const headers = captureTelemetryHeaders(captureMeta);
-  return Object.keys(headers).length ? { method: "POST", body: form, headers } : { method: "POST", body: form };
+  return Object.keys(headers).length ? { headers } : {};
 }
 export function transcribeOnServer(blob, durationSeconds, { customerId, serviceId, phone, channel, captureMeta } = {}, token, options) {
   const ids = new URLSearchParams();
