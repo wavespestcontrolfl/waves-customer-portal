@@ -167,7 +167,7 @@ describe('CustomerNeighborhoodBlock', () => {
     });
     render(<CustomerNeighborhoodBlock customerId="customer-a" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Change neighborhood' }));
-    fireEvent.change(screen.getByLabelText('Find a neighborhood'), { target: { value: 'pines' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search neighborhoods' }), { target: { value: 'pines' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Sample Pines · Sarasota' }));
     expect(await screen.findByText('Set by office')).toBeInTheDocument();
     expect(screen.getByText('Sample Pines')).toBeInTheDocument();
@@ -187,9 +187,9 @@ describe('CustomerNeighborhoodBlock', () => {
     });
     render(<CustomerNeighborhoodBlock customerId="customer-a" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Change neighborhood' }));
-    fireEvent.change(screen.getByLabelText('Find a neighborhood'), { target: { value: 'pines' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search neighborhoods' }), { target: { value: 'pines' } });
     expect(await screen.findByRole('button', { name: 'Sample Pines · Sarasota' })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Find a neighborhood'), { target: { value: 'oaks' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search neighborhoods' }), { target: { value: 'oaks' } });
     await waitFor(() => expect(calls.some((c) => c.path === `${BASE}?q=oaks&limit=8&picker=1`)).toBe(true));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Sample Pines · Sarasota' })).toBeNull());
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);

@@ -89,7 +89,6 @@ function stubFetch({ onPut } = {}) {
 async function openPanel() {
   render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="contacts" />);
   await screen.findAllByText('Avery Customer');
-  fireEvent.click(await screen.findByText('View routing & override recipients'));
   const panel = await screen.findByTestId('contact-notification-choices');
   // The panel mounts with "Loading…" before its own fetch resolves; under CI
   // load that first paint can be the one findByTestId returns, so wait for the

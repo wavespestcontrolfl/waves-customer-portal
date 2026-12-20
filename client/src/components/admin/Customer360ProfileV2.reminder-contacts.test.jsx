@@ -71,7 +71,6 @@ function stubFetch(list) {
 async function openComms() {
   render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="contacts" />);
   await screen.findAllByText('Avery Customer');
-  fireEvent.click(await screen.findByText('View routing & override recipients'));
 }
 
 describe('Customer 360 -> named on a call (texts only)', () => {

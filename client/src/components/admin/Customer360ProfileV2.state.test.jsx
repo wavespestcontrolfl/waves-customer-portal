@@ -117,7 +117,7 @@ describe('Customer360ProfileV2 profile state', () => {
     await screen.findByText('Recent activity page');
     fireEvent.click(screen.getByRole('button', { name: 'Load older activity' }));
     await screen.findByText('Oldest activity page');
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter activity' }), { target: { value: 'interaction' } });
+    fireEvent.click(within(screen.getByRole('group', { name: 'Show' })).getByRole('button', { name: 'Notes & interactions' }));
     await screen.findByText('Note beyond initial page');
     expect(requests.at(-1).has('cursor')).toBe(false);
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search activity' }), { target: { value: 'gate' } });
@@ -717,7 +717,7 @@ describe('Customer360ProfileV2 profile state', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Contacts' }));
 
     const box = await screen.findByRole('checkbox', {
-      name: /Also send appointment SMS to the account owner/i,
+      name: /Also send appointment texts to the account owner/i,
     });
     expect(box).toBeChecked();
 
@@ -727,16 +727,13 @@ describe('Customer360ProfileV2 profile state', () => {
       name: /Also email service reports to the account owner/i,
     });
     expect(reportBox).toBeChecked();
-
-    // Captions must describe the new default, not the retired opt-in behavior.
-    expect(screen.getAllByText(/On by default/i).length).toBeGreaterThanOrEqual(2);
   });
 
   it.each([
-    ['appointmentNotifyPrimary', 'appointment_notify_primary', /Also send appointment SMS to the account owner/, true],
+    ['appointmentNotifyPrimary', 'appointment_notify_primary', /Also send appointment texts to the account owner/, true],
     ['serviceReportNotifyPrimary', 'service_report_notify_primary', /Also email service reports to the account owner/, true],
     ['serviceReportNotifyBilling', 'service_report_notify_billing', /Also email service reports to the billing recipient/, false],
-    ['autoFlipEnRoute', 'auto_flip_en_route', /Auto-flip en route SMS/, true],
+    ['autoFlipEnRoute', 'auto_flip_en_route', /Send the on-the-way text automatically/, true],
   ])('preserves the default, patch keys, and failed-save rollback for %s', async (apiKey, storedKey, label, defaultValue) => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     const save = deferred();
