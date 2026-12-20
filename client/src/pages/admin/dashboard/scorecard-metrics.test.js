@@ -192,6 +192,15 @@ describe("remaining card verdicts", () => {
     expect(v.action).toContain("2 jobs");
   });
 
+  it("completionVerdict: a skipped or cancelled visit is never a fully completed day", () => {
+    const v = completionVerdict({ total: 5, completed: 4, remaining: 0, cancelled: 2, noShow: 0, skipped: 1 });
+    expect(v.happened).toBe("4 of 5 jobs completed · 1 skipped · 2 cancelled.");
+    expect(v).toMatchObject({ tone: "warn", action: expect.stringContaining("rebooking") });
+    expect(completionVerdict({ total: 0, completed: 0, remaining: 0, cancelled: 2 }).tone).toBe("warn");
+    expect(completionVerdict({ total: 5, completed: 5, remaining: 0, cancelled: 0 }).action).toContain("fully completed");
+    expect(completionVerdict({ total: 0, completed: 0, remaining: 0, cancelled: 0 })).toBeNull();
+  });
+
   it("mrrVerdict: negative net is a churn alarm", () => {
     const v = mrrVerdict({ net: -55, new: 0, churned: 55 });
     expect(v.tone).toBe("bad");

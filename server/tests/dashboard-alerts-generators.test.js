@@ -24,6 +24,11 @@ jest.mock('../services/annual-prepay-renewals', () => ({
   getCardExpiryExemptions: jest.fn(async () => ({ customerIds: new Set(), chargeMethodIdsByCustomer: new Map() })),
 }));
 
+const mockBalances = jest.fn();
+jest.mock('../services/intelligence-bar/dashboard-tools', () => ({
+  executeDashboardTool: (name, input) => mockBalances(name, input),
+}));
+
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { listAtRiskMrrAccounts } = require('../services/mrr-breakdown');
@@ -268,7 +273,7 @@ describe('Action Inbox generators', () => {
       && String(c.args[0]).includes("e.estimate_data #>> '{deliveryState,firstDeliveredAt}'") && String(c.args[0]).includes('IS NOT NULL'))).toBe(true);
   });
 
-  test('estimate_drafts_unsent: one warn action for sendable estimator drafts, linking the one that expires first', async () => {
+  test('estimate_drafts_unsent: one warn action for sendable estimator drafts, linking the list that shows them all', async () => {
     const { INTERNAL_TEST_CUSTOMERS } = require('../services/internal-test-customers');
     // Rows arrive in expires_at order (the query sorts); membership is sorted.
     const capture = primeDb({ 'estimates as d': [{ id: 'draft-b' }, { id: 'draft-a' }] });
@@ -282,7 +287,7 @@ describe('Action Inbox generators', () => {
       count: 2,
       members: ['draft-a', 'draft-b'],
       label: '2 estimate drafts waiting to be sent',
-      href: '/admin/estimates?estimateId=draft-b',
+      href: '/admin/estimates?filter=drafts',
     });
 
     const drafts = capture.filter((c) => c.table === 'estimates as d');
@@ -305,7 +310,7 @@ describe('Action Inbox generators', () => {
     expect(alerts.find((a) => a.id === 'estimate_drafts_unsent')).toMatchObject({
       count: 1,
       label: '1 estimate draft waiting to be sent',
-      href: '/admin/estimates?estimateId=draft-1',
+      href: '/admin/pipeline?tab=estimates&selectedQuote=draft-1',
     });
 
     primeDb({ 'estimates as d': [] });
@@ -782,9 +787,27 @@ describe('Action Inbox generators', () => {
     expect(window).toBeDefined();
   });
 
+  test('ar_overdue_60 repeats the aging card: the same read, the same count and dollars', async () => {
+    primeDb({});
+    mockBalances.mockResolvedValue({ over_60_count: 2, over_60_amount: 500 });
+    const { alerts, failures } = await computeDashboardAlertsUncached();
+    expect(mockBalances).toHaveBeenCalledWith('get_outstanding_balances', {});
+    expect(alerts.find((a) => a.id === 'ar_overdue_60')).toMatchObject({ count: 2, amount: 500, label: '2 invoices 60+ days overdue' });
+    expect(failures.map((f) => f.id)).not.toContain('ar_overdue_60');
+  });
+
+  test('ar_overdue_60: a failed read is a failed check, never "nothing overdue"', async () => {
+    // The alerts cron clears a row that is absent and not listed as failed.
+    primeDb({});
+    mockBalances.mockResolvedValue({ error: 'connection lost' });
+    const { alerts, failures } = await computeDashboardAlertsUncached();
+    expect(alerts.find((a) => a.id === 'ar_overdue_60')).toBeUndefined();
+    expect(failures.map((f) => f.id)).toContain('ar_overdue_60');
+  });
+
   test('legacy watch-state generators are back-tagged kind:"alert"', async () => {
+    mockBalances.mockResolvedValue({ over_60_count: 2, over_60_amount: 500 });
     primeDb({
-      invoices: { count: '2', amount: '500' },
       leads: leadsResult({ waiting: [{ id: 'lead-a' }], unattributed: { count: 0 } }),
     });
     const { alerts } = await computeDashboardAlertsUncached();

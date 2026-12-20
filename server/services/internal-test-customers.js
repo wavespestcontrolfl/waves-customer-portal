@@ -47,7 +47,20 @@ function isInternalTestContact({ customerId, firstName, lastName, email, phone }
   return phoneDigits.length === 10 && phoneDigits === ownerPhoneLast10();
 }
 
+// NOT EXISTS rather than a join, so a row with no customer (a payer statement
+// settlement; DECISIONS.md 2026-06-21 payer P3) stays in business-wide totals.
+function whereNotInternalTestCustomer(qb, customerIdColumn) {
+  if (INTERNAL_TEST_CUSTOMERS.length === 0) return qb;
+  return qb.whereNotExists(function () {
+    this.select('itc.id')
+      .from('customers as itc')
+      .whereColumn('itc.id', customerIdColumn)
+      .whereRaw("LOWER(COALESCE(itc.first_name, '') || ' ' || COALESCE(itc.last_name, '')) = ANY(?)", [INTERNAL_TEST_CUSTOMERS]);
+  });
+}
+
 module.exports = {
+  whereNotInternalTestCustomer,
   INTERNAL_TEST_CUSTOMERS,
   INTERNAL_TEST_CUSTOMER_IDS,
   INTERNAL_TEST_EMAILS,
