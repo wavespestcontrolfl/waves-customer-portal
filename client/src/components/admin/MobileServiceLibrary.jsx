@@ -323,12 +323,19 @@ function CategoryDetail({ group }) {
   );
 }
 
+// The open record keeps its place until it is closed, also when its latest copy no longer fits the list.
+function withOpenRecord(records, found, openId) {
+  const open = records.find((record) => record.id === openId);
+  if (!open || found.includes(open)) return found;
+  return records.filter((record) => record === open || found.includes(record));
+}
+
 // ── Discounts view ──────────────────────────────────────────────────────
 const fetchDiscounts = () =>
   aFetch("/admin/discounts").then((data) => (Array.isArray(data) ? data : []));
 
 function DiscountsView({ onBack, onSecondaryNav }) {
-  const { records: discounts, loading, error: loadError, reload: load, refresh } = useRecords(fetchDiscounts);
+  const { records: discounts, loading, error: loadError, reload: load, showSaved } = useRecords(fetchDiscounts);
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState(null);
   const [creating, setCreating] = useState(false);
@@ -336,7 +343,9 @@ function DiscountsView({ onBack, onSecondaryNav }) {
   const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setExpandedId, "add-discount", "Add Discount");
   const loadLatest = () => {
     setSaving(true);
-    return refresh().finally(() => setSaving(false));
+    return fetchDiscounts()
+      .then((rows) => showSaved(rows.find((d) => d.id === expandedId)))
+      .finally(() => setSaving(false));
   };
 
   const formatAmount = (d) => {
@@ -357,11 +366,12 @@ function DiscountsView({ onBack, onSecondaryNav }) {
     return amt ? String(amt) : "—";
   };
 
-  const list = rankDiscounts(
+  const found = rankDiscounts(
     discounts.filter((d) => d.is_active !== false),
     query,
     formatAmount,
   );
+  const list = withOpenRecord(discounts, found, expandedId);
 
   return (
     // While a save runs, nothing else here can be tapped, so its answer always finds the same list and form.
@@ -648,12 +658,14 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
   const [saving, setSaving] = useState(false);
   const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setExpandedId, "add-service", "Add Service");
   // The list is hidden while it is read, and only the newest read counts, so no editor opens on a
-  // copy about to be replaced. The latest copy for an open editor is read behind it (refresh).
+  // copy about to be replaced.
   const fetchShown = useCallback(() => fetchAllServices(STATUS_PARAMS[status]), [status]);
-  const { records: services, loading, error: loadError, reload: load, refresh } = useRecords(fetchShown);
+  const { records: services, loading, error: loadError, reload: load, showSaved } = useRecords(fetchShown);
   const loadLatest = () => {
     setSaving(true);
-    return refresh().finally(() => setSaving(false));
+    return fetchAllServices({ include_archived: "true" })
+      .then((rows) => showSaved(rows.find((s) => s.id === expandedId)))
+      .finally(() => setSaving(false));
   };
 
   const formatDuration = (m) => {
@@ -673,9 +685,10 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
   };
 
   const cleanedQuery = cleanSearchInput(query);
-  const list = cleanedQuery
+  const found = cleanedQuery
     ? filterAndRankServices(services, cleanedQuery, { includeDescription: true })
     : [...services].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  const list = withOpenRecord(services, found, expandedId);
 
   return (
     // While a save runs, nothing else here can be tapped, so its answer always finds the same list and form.

@@ -102,7 +102,8 @@ describe("MobileServiceLibrary", () => {
             saves.push(body);
             return { ok: true, json: async () => row };
           }
-          const rows = [row];
+          const left = String(url).includes("is_active=true") && !row.is_active;
+          const rows = left ? [] : [row];
           return { ok: true, json: async () => (view === "services" ? { services: rows, total: 1 } : rows) };
         }),
       );
@@ -149,6 +150,17 @@ describe("MobileServiceLibrary", () => {
       await waitFor(() => expect(screen.getByRole("spinbutton", { name: box })).toHaveValue(95));
       expect(name()).toHaveValue(opened.name);
       expect(name()).toBeEnabled();
+    });
+
+    it("keeps the editor open on a latest copy that no longer fits the list", async () => {
+      await open();
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Fixture" } });
+      row = { ...row, name: "Elsewhere", is_active: false, updated_at: "2026-12-19T15:05:00.000Z" };
+      rename("Renamed");
+      fireEvent.click(await screen.findByRole("button", { name: "Load the latest" }));
+
+      await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Elsewhere"));
+      expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked();
     });
 
     it("closes without a request when nothing was changed", async () => {

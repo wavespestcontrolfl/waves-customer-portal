@@ -111,6 +111,7 @@ function toETDateTimeLocal(value) {
 function discountFormValues(discount) {
   const values = Object.fromEntries(Object.keys(EMPTY).map((key) => [key, discount[key] ?? ""]));
   values.color ||= EMPTY.color; // a colour box cannot be blank
+  if (values.show_in_estimates === "") values.show_in_estimates = true; // how the estimator reads a blank
   values.promo_code_expiry = toETDateTimeLocal(values.promo_code_expiry);
   return values;
 }

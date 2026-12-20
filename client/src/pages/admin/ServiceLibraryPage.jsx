@@ -283,7 +283,7 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
   // The form follows the newest copy. Edits move onto it only when this pane's own write made it;
   // someone else's copy has to be loaded, and the edit typed again.
   useEffect(() => {
-    if (isNew || saving || outdated || svc.updated_at < version.current) return;
+    if (isNew || saving || outdated) return;
     const latest = serviceFormValues(svc);
     setForm((current) => keepEdits(current, saved, latest));
     setSaved(latest);

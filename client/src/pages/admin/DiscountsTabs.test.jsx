@@ -250,6 +250,17 @@ describe("DiscountsSection", () => {
     await waitFor(() => expect(saves).toEqual([{ priority: "100" }]));
   });
 
+  it("shows a blank 'Show in Estimates' as on, as the estimator reads it, and can switch it off", async () => {
+    const { saves } = stubSharedDiscount({ id: 7, name: "Summer", discount_type: "percentage", amount: "8.00", is_active: true, show_in_estimates: null });
+    render(<DiscountsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const shown = screen.getByRole("checkbox", { name: "Show in Estimates" });
+    expect(shown).toBeChecked();
+    fireEvent.click(shown);
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(saves).toEqual([{ show_in_estimates: false }]));
+  });
+
   it("does not switch on a discount whose terms someone else changed, and shows the new terms", async () => {
     const { saves, theySave } = stubSharedDiscount({ id: 7, name: "Summer", discount_type: "percentage", amount: "8.00", is_active: false });
     render(<DiscountsSection />);

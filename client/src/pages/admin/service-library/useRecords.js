@@ -29,16 +29,11 @@ export default function useRecords(fetchAll, active = true) {
     if (active) reload();
   }, [active, reload]);
 
-  // For an open editor: its row stays on screen, with what was typed in it, until the latest rows
-  // are here. A failed read is the editor's to show.
-  const refresh = async () => {
-    const newest = latestRead.current;
-    const rows = await fetchAll();
-    if (newest === latestRead.current) setRecords(rows);
+  // A save answers with the saved row. It shows at once, also when the next read fails.
+  const showSaved = (row) => {
+    const { id } = row;
+    setRecords((rows) => rows.map((r) => (r.id === id ? row : r)));
   };
 
-  // A save answers with the saved row. It shows at once, also when the next read fails.
-  const showSaved = (row) => setRecords((rows) => rows.map((r) => (r.id === row.id ? row : r)));
-
-  return { records, loading, error, reload, refresh, showSaved };
+  return { records, loading, error, reload, showSaved };
 }
