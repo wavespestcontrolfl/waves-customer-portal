@@ -8,12 +8,15 @@ import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 
 // This embedded page keeps its Tier-2 inline style system.
 const D = {
-  bg: "var(--surface-hover)", card: "var(--surface-primary)", border: "var(--border-default)", heading: "var(--text-primary)",
-  text: "var(--text-primary)", muted: "var(--text-secondary)", red: "#991B1B",
+  bg: "var(--surface-page)", subtle: "var(--surface-hover)", card: "var(--surface-primary)", border: "var(--border-default)",
+  heading: "var(--waves-navy, var(--text-primary))", text: "var(--text-primary)", muted: "var(--text-secondary)",
+  ocean: "var(--waves-ocean, #065a8c)", ice: "var(--waves-ice, #e3f5fd)",
+  gold: "var(--waves-gold, #ffd700)", goldBorder: "var(--waves-gold-border, #e0bd00)", goldInk: "var(--waves-gold-ink, #04395e)",
+  red: "var(--waves-ring-alert, #c8312f)", redBg: "var(--waves-tint-alert-bg, #fef2f2)", redBorder: "var(--waves-tint-alert-border, #fecaca)",
 };
-const panelStyle = { background: D.card, border: `1px solid ${D.border}`, borderRadius: 12, minWidth: 0, overflow: "hidden" };
+const panelStyle = { background: D.card, border: `1px solid ${D.border}`, borderRadius: 14, boxShadow: "var(--waves-shadow-panel)", minWidth: 0, overflow: "hidden" };
 const sectionStyle = { padding: "12px 14px", borderBottom: `1px solid ${D.border}` };
-const linkStyle = { color: D.heading, textDecoration: "underline", overflowWrap: "anywhere" };
+const linkStyle = { color: D.ocean, textDecoration: "underline", overflowWrap: "anywhere" };
 const ATTENTION = new Set(["failed", "completed_with_errors"]);
 const LABELS = { dry_run: "Dry-run", apply: "Apply", completed_with_errors: "Completed with errors", no_change: "No change" };
 const label = (value) => LABELS[value] || String(value || "Unknown").replace(/_/g, " ");
@@ -22,17 +25,17 @@ const fmt = (value) => value ? formatETDateTime(value, { month: "short", day: "n
 const dateOnly = (value) => String(value || "").slice(0, 10);
 
 function Chip({ children, alert = false }) {
-  return <span style={{ display: "inline-flex", padding: "2px 8px", borderRadius: 6, background: alert ? "#FEE2E2" : D.bg, color: alert ? D.red : D.text, fontSize: 14, fontWeight: 500 }}>{children}</span>;
+  return <span style={{ display: "inline-flex", padding: "2px 8px", borderRadius: 6, background: alert ? D.redBg : D.subtle, border: alert ? `1px solid ${D.redBorder}` : "none", color: alert ? D.red : D.text, fontSize: 14, fontWeight: 500 }}>{children}</span>;
 }
 
 function HeaderButton({ onClick, disabled = false, primary = false, icon: Icon, children }) {
-  return <button type="button" onClick={onClick} disabled={disabled} style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 40, padding: "0 12px", borderRadius: 8, fontSize: 14, fontWeight: 500, fontFamily: "inherit", cursor: disabled ? "default" : "pointer", background: primary ? D.heading : D.card, color: primary ? D.card : D.text, border: `1px solid ${D.border}`, opacity: disabled ? 0.6 : 1 }}>
+  return <button type="button" onClick={onClick} disabled={disabled} style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 44, padding: "0 14px", borderRadius: 10, fontSize: 14, fontWeight: primary ? 600 : 500, fontFamily: "inherit", cursor: disabled ? "default" : "pointer", background: primary ? D.gold : "transparent", color: primary ? D.goldInk : D.ocean, border: `1px solid ${primary ? D.goldBorder : "transparent"}`, opacity: disabled ? 0.6 : 1 }}>
     {Icon && <Icon size={16} aria-hidden="true" />}{children}
   </button>;
 }
 
 function ErrorNotice({ children }) {
-  return <div role="alert" style={{ background: "#FEE2E2", color: D.red, padding: 12, borderRadius: 8, margin: "12px 0" }}>{children}</div>;
+  return <div role="alert" style={{ background: D.redBg, border: `1px solid ${D.redBorder}`, color: D.red, padding: 12, borderRadius: 10, margin: "12px 0" }}>{children}</div>;
 }
 
 // The flex rule as the run recorded it (config.js flexPolicyFacts): the night freeze in hours, the widest band, and
@@ -75,7 +78,7 @@ function Policy({ config }) {
 }
 
 function Placement({ title, date, start, end, technician, status }) {
-  return <div style={{ background: D.bg, borderRadius: 6, padding: 10 }}>
+  return <div style={{ background: D.subtle, borderRadius: 10, padding: 10 }}>
     <div style={{ fontWeight: 500 }}>{title}</div>
     <div>{formatETDateOnly(date) || "No placement recorded"} {start && `${String(start).slice(0, 5)}–${String(end || "—").slice(0, 5)} ET`}</div>
     <div>Technician: {shortId(technician)} · {label(status)}</div>
@@ -163,11 +166,11 @@ function Decision({ log, onRefresh, onSavingChange }) {
 function RunDetails({ selected, state, onRefresh, onSavingChange }) {
   if (!selected) return <p style={sectionStyle}>Select a run to see its decisions.</p>;
   if (state.loading && !state.data) return <p style={sectionStyle}>Loading decisions…</p>;
-  if (state.error && !state.data) return <div style={sectionStyle}><ErrorNotice>{state.error}</ErrorNotice><HeaderButton onClick={onRefresh}>Retry decisions</HeaderButton></div>;
+  if (state.error && !state.data) return <div style={sectionStyle}><ErrorNotice>{state.error}</ErrorNotice><HeaderButton primary onClick={onRefresh}>Retry decisions</HeaderButton></div>;
   if (!state.data) return null;
   const { run, logs } = state.data;
   return <>
-    {state.error && <div style={sectionStyle}><ErrorNotice>{state.error}</ErrorNotice><HeaderButton onClick={onRefresh}>Retry decisions</HeaderButton></div>}
+    {state.error && <div style={sectionStyle}><ErrorNotice>{state.error}</ErrorNotice><HeaderButton primary onClick={onRefresh}>Retry decisions</HeaderButton></div>}
     <div style={sectionStyle}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}><Chip alert={ATTENTION.has(run.status)}>{label(run.status)}</Chip><Chip>{label(run.mode)}</Chip></div>
       <p>{fmt(run.started_at)} ET · {run.triggered_by === "catch_up" ? "catch-up" : (run.triggered_by || "Unknown trigger")} · Run {shortId(run.id)}</p>
@@ -302,13 +305,13 @@ export default function AutoDispatchPage({ embedded = false }) {
     </div>
     {runError && <ErrorNotice>{runError}</ErrorNotice>}
     {runMessage && <p role="status">{runMessage}</p>}
-    {list.error && <div><ErrorNotice>{list.error}</ErrorNotice><HeaderButton onClick={loadRuns} disabled={list.loading}>{list.loading ? "Retrying…" : "Retry runs"}</HeaderButton></div>}
+    {list.error && <div><ErrorNotice>{list.error}</ErrorNotice><HeaderButton primary onClick={loadRuns} disabled={list.loading}>{list.loading ? "Retrying…" : "Retry runs"}</HeaderButton></div>}
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(320px,1fr)_minmax(360px,1.4fr)]">
       <section style={panelStyle} aria-label="Recent runs">
         <h3 style={{ ...sectionStyle, margin: 0, fontSize: 14, fontWeight: 500 }}>Recent runs</h3>
         {list.loading && <p style={sectionStyle}>Loading runs…</p>}
         {!list.loading && !list.error && list.runs.length === 0 && <p style={sectionStyle}>No runs yet. Run a dry-run to start.</p>}
-        {list.runs.map((run) => <button type="button" key={run.id} onClick={() => selectRun(run.id)} aria-pressed={selected === run.id} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", background: selected === run.id ? D.bg : D.card, cursor: "pointer", border: "none", borderBottom: `1px solid ${D.border}`, borderLeft: selected === run.id ? `3px solid ${D.heading}` : "3px solid transparent", fontSize: 14 }}>
+        {list.runs.map((run) => <button type="button" key={run.id} onClick={() => selectRun(run.id)} aria-pressed={selected === run.id} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", background: selected === run.id ? D.ice : D.card, color: D.text, cursor: "pointer", border: "none", borderBottom: `1px solid ${D.border}`, borderLeft: selected === run.id ? `3px solid ${D.ocean}` : "3px solid transparent", fontSize: 14 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 6 }}><Chip alert={ATTENTION.has(run.status)}>{label(run.status)}</Chip><Chip>{label(run.mode)}</Chip></div>
             <div>{fmt(run.started_at)} ET</div>
