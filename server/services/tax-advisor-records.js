@@ -25,12 +25,16 @@ function formatAdvisorReport(r, brief) {
   if (!r) return null;
   const snap = parseJsonb(r.financial_snapshot, {}), unverified = isLegacyReport(r, snap), date = dateOnlyString(r.report_date) || r.report_date;
   if (brief) return { date, grade: r.grade, unverified, summary: unverified ? 'Unverified legacy data-only report. Check Profit & Loss and the filing calendar.' : r.executive_summary };
-  const list = (v) => (unverified ? [] : parseJsonb(v, []));
+  // Older model responses can contain null entries or nested objects in text fields.
+  const list = (v, label) => (unverified ? [] : parseJsonb(v, []))
+    .filter((item) => typeof item?.[label] === 'string' && item[label].trim())
+    .map((item) => Object.fromEntries(Object.entries(item)
+      .filter(([, value]) => value == null || ['number', 'string'].includes(typeof value))));
   return {
     id: r.id, date, period: r.period, grade: r.grade, modelUsed: r.model_used || null, unverified, unverifiedReason: unverified ? LEGACY_REASON : null,
     summary: unverified ? LEGACY_REASON : (typeof r.executive_summary === 'string' ? r.executive_summary : ''),
-    financialSnapshot: unverified ? {} : snap, regulationChanges: list(r.regulation_changes), savingsOpportunities: list(r.savings_opportunities),
-    deductionGaps: list(r.deduction_gaps), complianceAlerts: list(r.compliance_alerts), actionItems: list(r.action_items), smsSent: r.sms_sent,
+    financialSnapshot: unverified ? {} : snap, regulationChanges: list(r.regulation_changes, 'change'), savingsOpportunities: list(r.savings_opportunities, 'title'),
+    deductionGaps: list(r.deduction_gaps, 'deduction'), complianceAlerts: list(r.compliance_alerts, 'alert'), actionItems: list(r.action_items, 'action'), smsSent: r.sms_sent,
   };
 }
 

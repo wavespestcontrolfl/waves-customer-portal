@@ -139,7 +139,7 @@ describe('GET /admin/tax/advisor/reports', () => {
         regulation_changes: 'not-json',
         savings_opportunities: null,
         deduction_gaps: JSON.stringify([{ deduction: 'Home office' }]),
-        compliance_alerts: JSON.stringify([{ alert: 'Q4 1040-ES due Jan 15, 2027', deadline: '2027-01-15', severity: 'high' }]),
+        compliance_alerts: JSON.stringify([null, [], { alert: {} }, { alert: 'Safe', action: {}, deadline: [] }, { alert: 'Q4 1040-ES due Jan 15, 2027', deadline: '2027-01-15', severity: 'high' }]),
         action_items: 42,
         sms_sent: false,
       },
@@ -164,6 +164,7 @@ describe('GET /admin/tax/advisor/reports', () => {
       actionItems: [],
     });
 
+    expect(body.reports[1].complianceAlerts[0]).toEqual({ alert: 'Safe' });
     expect(body.reports[1]).toMatchObject({
       id: 'rep-bad-snapshot',
       date: '2026-12-13',
@@ -173,7 +174,7 @@ describe('GET /admin/tax/advisor/reports', () => {
       regulationChanges: [],
       savingsOpportunities: [],
       deductionGaps: [{ deduction: 'Home office' }],
-      complianceAlerts: [{ alert: 'Q4 1040-ES due Jan 15, 2027', deadline: '2027-01-15', severity: 'high' }],
+      complianceAlerts: [{ alert: 'Safe' }, { alert: 'Q4 1040-ES due Jan 15, 2027', deadline: '2027-01-15', severity: 'high' }],
       actionItems: [],
     });
   });

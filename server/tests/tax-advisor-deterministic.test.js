@@ -160,6 +160,7 @@ describe('TaxAdvisor deterministic Sunday run', () => {
 
     expect(mockAnthropicCreate).not.toHaveBeenCalled();
     expect(mockRecordOwnerAlert).not.toHaveBeenCalled();
+    expect(dbState.tablesQueried).not.toContain('technicians');
     expect(dbState.tablesQueried).not.toContain('revenue_daily');
     expect(mockPaidRevenueForWindow).toHaveBeenCalledWith(mockDb, '2026-01-01', '2026-04-19');
     expect(mockSalesTaxCollectedForWindow).toHaveBeenCalledWith(mockDb, '2026-01-01', '2026-04-19');
@@ -273,13 +274,19 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     ]);
   });
 
+  test('checks sync coverage before reading totals so a concurrent sync cannot certify an earlier read', async () => {
+    await TaxAdvisor.gatherFinancialSnapshot();
+    const ledger = mockDb.mock.calls.findIndex(([table]) => table === 'stripe_sync_state');
+    expect(mockDb.mock.invocationCallOrder[ledger]).toBeLessThan(mockPaidRevenueForWindow.mock.invocationCallOrder[0]);
+  });
+
   test('ledger coverage requires a sync after the final Eastern day, including across UTC midnight', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-04-20T11:00:00Z'));
     for (const last_sync_at of [null, '2026-04-20T03:59:59Z']) {
       dbState.balanceSync = { last_sync_at };
       const report = await TaxAdvisor.generateWeeklyReport({ useAi: false });
       expect(report).toMatchObject({ status: 'partial', financial_snapshot: { provisional: true, partial: true } });
-      expect(report.executive_summary).toMatch(/revenue and sales tax are provisional/);
+      expect(report.executive_summary.slice(0, 200)).toMatch(/revenue and sales tax are provisional/);
     }
     dbState.balanceSync = { last_sync_at: '2026-04-20T04:00:00Z' };
     const complete = await TaxAdvisor.generateWeeklyReport({ useAi: false });
@@ -333,6 +340,7 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     const report = await TaxAdvisor.generateWeeklyReport(null); // bad options input guarded safely
     expect(mockAnthropicCreate).toHaveBeenCalledTimes(1);
     const systemPrompt = mockAnthropicCreate.mock.calls[0][0].system;
+    expect(systemPrompt).toMatch(/Employees: .*W-2 employee/);
     expect(systemPrompt).not.toContain('All services are taxable');
     expect(systemPrompt).not.toContain('Files monthly FL DR-15');
     expect(systemPrompt).not.toContain('7% across all service counties');

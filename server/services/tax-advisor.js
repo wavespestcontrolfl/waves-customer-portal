@@ -325,11 +325,11 @@ function reportWindow(requestedYear) {
 function markPartial(report, gaps, aiFallback) {
   withPartialNote(report, gaps);
   if (report.financial_snapshot.aiEntriesAdjusted) {
-    report.executive_summary += ' Partial data: the portal removed or corrected invalid AI entries.';
+    report.executive_summary = 'Partial data: the portal removed or corrected invalid AI entries. ' + report.executive_summary;
     gaps.push('invalid AI fields');
   }
   if (report.financial_snapshot.provisional) {
-    report.executive_summary += ' Partial data: revenue and sales tax are provisional. Stripe has not confirmed complete records for this period.';
+    report.executive_summary = 'Partial data: revenue and sales tax are provisional. Check Stripe coverage. ' + report.executive_summary;
     gaps.push('Stripe ledger coverage');
   }
   if (aiFallback || gaps.length) report.financial_snapshot.partial = true;
@@ -362,7 +362,6 @@ class TaxAdvisor {
     const taxRates = await this.getCurrentTaxRates(gaps);
     const exemptions = await this.getExemptionStatus(gaps);
     const procurement = await this.getProcurementSummary(gaps);
-    const staff = await this.getStaffSummary();
 
     const analysisData = {
       snapshot,
@@ -379,6 +378,7 @@ class TaxAdvisor {
       return this.finalizeReport(this.generateFallbackReport(analysisData, gaps, { aiUnavailable: useAi }), analysisData, gaps, { aiFallback: useAi });
     }
 
+    const staff = await this.getStaffSummary();
     const year = etParts().year;
     try {
       const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -399,6 +399,7 @@ BUSINESS CONTEXT:
 - Entity: Waves Pest Control, LLC — single-member LLC, taxed as sole proprietorship (Schedule C)
 - Owner-operator in Southwest Florida (Manatee, Sarasota, Charlotte counties)
 - Services: pest control, termite, rodent exclusion, mosquito programs (WaveGuard), lawn care, tree & shrub
+- Employees: ${staff}
 - Sales taxability & rates vary by service/property and county — rely strictly on live taxRates and financial data; never assume all services are taxable or a flat 7% rate
 - Open filing periods from tax_filing_calendar (use exact records; never assume cadence): ${formatFilingPeriods(deadlines)}
 - Use the supplied equipment, expenses and procurement records. Never assume certificate, exemption or extension approval.
@@ -553,11 +554,12 @@ Please search for current FL and federal tax changes, then provide your analysis
 
   async gatherFinancialSnapshot(gaps = [], requestedYear) {
     const { year, startDate, endDate } = reportWindow(requestedYear);
-    const [paid, tax, expenses, provisional] = await Promise.all([
+    // A sync finishing during the reads cannot certify amounts read before it.
+    const provisional = await provisionalRevenue(endDate).catch(() => true);
+    const [paid, tax, expenses] = await Promise.all([
       paidRevenueForWindow(db, startDate, endDate).then(finiteNum).catch((err) => noteGap(gaps, 'revenue', err, null)),
       salesTaxCollectedForWindow(db, startDate, endDate).then(finiteNum).catch((err) => noteGap(gaps, 'sales tax collected', err, null)),
       advisorExpenses(year, startDate, endDate).catch((err) => noteGap(gaps, 'year-to-date expenses', err, null)),
-      provisionalRevenue(endDate).catch(() => true),
     ]);
     return {
       reportSource: 'verified_records', windowStart: startDate, windowEnd: endDate, provisional,

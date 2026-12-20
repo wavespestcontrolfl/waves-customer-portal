@@ -10,6 +10,8 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { DEDUCTIBLE_SQL, loadAdvisorAlerts, formatAdvisorReport } = require('../tax-advisor-records');
+const { pnlPayRunWagesLive } = require('../../config/feature-gates');
+const { leaveOutPayRunCategory } = require('../pay-run-books');
 const { computeQuarterlyEstimate } = require('../pnl-report');
 const { etDateString, etParts, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 
@@ -219,9 +221,14 @@ async function getExpenses(input) {
   const limit = Math.min(rawLimit || 30, 200);
   const year = String(etParts().year);
 
-  let query = db('expenses').leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id')
-    .select('expenses.*', 'expense_categories.name as category_name', db.raw(`${DEDUCTIBLE_SQL} AS bounded_deductible`))
-    .where('expenses.tax_year', year);
+  const wages = pnlPayRunWagesLive?.();
+  const expenseQuery = () => {
+    const rows = db('expenses').where('expenses.tax_year', year)
+      .leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id');
+    return wages ? leaveOutPayRunCategory(rows) : rows;
+  };
+  let query = expenseQuery()
+    .select('expenses.*', 'expense_categories.name as category_name', db.raw(`${DEDUCTIBLE_SQL} AS bounded_deductible`));
 
   if (category) query = query.whereILike('expense_categories.name', `%${category}%`);
   if (date_from) query = query.where('expenses.expense_date', '>=', date_from);
@@ -235,8 +242,7 @@ async function getExpenses(input) {
   const expenses = await query.limit(limit);
 
   // Category summary
-  const byCat = await db('expenses').where('tax_year', year)
-    .leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id')
+  const byCat = await expenseQuery()
     .select('expense_categories.name', db.raw('SUM(amount) as total'), db.raw('COUNT(*) as count'))
     .groupBy('expense_categories.name').orderByRaw('SUM(amount) DESC');
 
