@@ -79,7 +79,7 @@ describe('Schedule & Dispatch audit Batch 3 — Alerts, TechOut, TechCard & Admi
       />,
     );
     expect(screen.getByText('2 / 5 jobs')).toBeInTheDocument();
-    expect(screen.getByText('on_site')).toBeInTheDocument();
+    expect(screen.getByText('On site')).toBeInTheDocument();
   });
 
   it('P2: TechOutSection renders error banner with Retry on transient 500 failure and recovers', async () => {
