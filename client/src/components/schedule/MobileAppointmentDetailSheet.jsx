@@ -35,7 +35,7 @@ import { OnSiteContactSection } from './OnSiteContactRow';
 import MobileCustomerDetailSheet from './MobileCustomerDetailSheet';
 import RainOutSheet from './RainOutSheet';
 import { formatTimeWindow } from './timeWindow';
-import { Badge } from '../ui';
+import { Badge, buttonStyles } from '../ui';
 import { toldBadgeText } from './dayOnlyPromise';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import BillingLaneCard from './BillingLaneCard';
@@ -141,7 +141,7 @@ function CustomerMessageAction({ service, onMessage, adminActions, savingNote, o
       type="button"
       onClick={onTrigger}
       disabled={savingNote}
-      className="w-full rounded-sm bg-white text-[#065A8C] border border-hairline border-solid border-[#065A8C] font-bold hover:bg-zinc-50 u-focus-ring mt-3 disabled:opacity-50"
+      className={buttonStyles({ density: 'comfortable', className: 'w-full mt-3' })}
       style={{ minHeight: 44, padding: '12px 16px', fontSize: 16 }}
     >
       Message
@@ -152,7 +152,7 @@ function CustomerMessageAction({ service, onMessage, adminActions, savingNote, o
 function VisitSheetHeader({ service, adminActions, onEdit, onReschedule, onClose, savingNote, actionBusy, openAfterSave }) {
   return (
     <div
-      className="sticky top-0 bg-white flex items-center justify-between gap-2 px-3 border-b border-hairline border-zinc-200"
+      className="sticky top-0 z-[1] bg-white flex items-center justify-between gap-2 px-3 border-b border-hairline border-zinc-200"
       style={{ height: 'calc(64px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
       <button
@@ -160,7 +160,7 @@ function VisitSheetHeader({ service, adminActions, onEdit, onReschedule, onClose
         onClick={onClose}
         disabled={savingNote}
         aria-label="Close"
-        className="inline-flex items-center justify-center rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-bold u-focus-ring disabled:opacity-50"
+        className={buttonStyles({ density: 'comfortable', variant: 'ghost' })}
         style={{ height: 44, padding: '0 18px', fontSize: 14 }}
       >
         Close
@@ -170,7 +170,7 @@ function VisitSheetHeader({ service, adminActions, onEdit, onReschedule, onClose
           type="button"
           onClick={() => openAfterSave(onReschedule)}
           disabled={!!actionBusy || savingNote}
-          className="min-h-11 rounded-sm border-0 bg-[#FFD700] px-3 text-14 font-bold text-[color:#04395E] u-focus-ring disabled:opacity-50"
+          className={buttonStyles({ density: 'comfortable', className: 'px-3 min-h-11' })}
         >
           Reschedule
         </button>
@@ -181,7 +181,7 @@ function VisitSheetHeader({ service, adminActions, onEdit, onReschedule, onClose
           onClick={() => openAfterSave(onEdit)}
           disabled={savingNote}
           aria-label="Edit appointment"
-          className="rounded-sm border-0 bg-[#065A8C] hover:bg-[#054A73] text-white font-bold u-focus-ring disabled:opacity-50"
+          className={buttonStyles({ density: 'comfortable' })}
           style={{ height: 44, padding: '0 16px', fontSize: 14 }}
         >
           Edit
@@ -209,7 +209,7 @@ function attachEditableNote(service, note, notesEditable) {
 
 function AppointmentNoteSection({ service, notesEditable, note, noteDirty, noteSavedAt, savingNote, onChange, onSaveAndClose }) {
   return (
-    <section className="mt-8">
+    <section className="mt-4 rounded-[14px] border border-zinc-200 bg-white p-4">
       <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
         Appointment note
       </div>
@@ -223,7 +223,7 @@ function AppointmentNoteSection({ service, notesEditable, note, noteDirty, noteS
             rows={4}
             className="w-full bg-white border-hairline border-zinc-300 rounded-sm px-3 py-3 text-ink-primary focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900 disabled:opacity-60"
             style={{ fontSize: 16, resize: 'vertical', minHeight: 96, fontFamily: 'inherit' }}
-            hintStyle={{ fontSize: 13 }}
+            hintStyle={{ fontSize: 14 }}
           />
           <div className="flex items-center justify-between mt-2">
             <span className="text-ink-tertiary" style={{ fontSize: 14 }}>
@@ -233,7 +233,7 @@ function AppointmentNoteSection({ service, notesEditable, note, noteDirty, noteS
               type="button"
               onClick={onSaveAndClose}
               disabled={savingNote}
-              className="rounded-sm border-0 bg-[#065A8C] hover:bg-[#054A73] text-white font-bold u-focus-ring disabled:opacity-50"
+              className={buttonStyles({ density: 'comfortable' })}
               style={{ minHeight: 44, padding: '8px 18px', fontSize: 14 }}
             >
               {savingNote ? 'Saving' : noteDirty ? 'Save note' : 'Done'}
@@ -766,7 +766,7 @@ export default function MobileAppointmentDetailSheet({
   return createPortal(
     <div
       ref={dialogRef}
-      className="fixed inset-0 z-[100] bg-white overflow-y-auto [&_button]:appearance-none"
+      className="ui-dialog visit-sheet fixed inset-0 z-[100] bg-surface-page overflow-y-auto [&_button]:appearance-none"
       role="dialog"
       aria-modal="true"
       aria-label="Appointment details"
@@ -783,17 +783,15 @@ export default function MobileAppointmentDetailSheet({
         openAfterSave={(action) => withSavedNote(() => action?.(serviceWithNote()))}
       />
 
-      <div
-        className="px-4 pt-4 mx-auto"
-        style={{ maxWidth: 560, paddingBottom: 'calc(40px + env(safe-area-inset-bottom, 0px))' }}
-      >
+      <div className="px-4 pt-4 mx-auto max-w-[560px] pb-[calc(140px+env(safe-area-inset-bottom,0px))]">
         <ArrivalAlertHeader arrivalAlert={arrivalAlert} wrapAction={withSavedNote} savingNote={savingNote} />
+        <div className={canCompleteService ? 'grid grid-cols-2 gap-2' : ''}>
         {canCompleteService && (
           <button
             type="button"
             onClick={completeService}
             disabled={savingNote || projectCompletionClosed}
-            className="w-full rounded-sm border-0 bg-[#065A8C] hover:bg-[#054A73] text-white font-bold u-focus-ring"
+            className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
             style={{ padding: '14px 20px', fontSize: 16, opacity: savingNote || projectCompletionClosed ? 0.6 : 1 }}
           >
             {savingNote ? 'Saving note' : projectBackedCompletion ? projectCompletionLabel : 'Complete service'}
@@ -805,11 +803,12 @@ export default function MobileAppointmentDetailSheet({
           type="button"
           onClick={handleReviewAction}
           disabled={!hasCheckoutAmount && !canCompleteService}
-          className={`w-full rounded-sm font-bold u-focus-ring ${canCompleteService ? 'bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 mt-3' : 'border-0 bg-[#065A8C] text-white'}`}
+          className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
           style={{ padding: '14px 20px', fontSize: 16, opacity: (!hasCheckoutAmount && !canCompleteService) ? 0.55 : 1 }}
         >
           {hasCheckoutAmount ? 'Review & checkout' : canCompleteService ? (projectBackedCompletion ? (linkedProject?.id ? 'Open project details' : 'Review project details') : 'Review visit details') : 'Visit complete'}
         </button>
+        </div>
         {coveredByMembership && !isPrepaid && (
           <div className="text-ink-secondary text-center mt-2" style={{ fontSize: 14 }}>
             Covered by WaveGuard {tierLabel(tier)} — no charge needed
@@ -878,7 +877,7 @@ export default function MobileAppointmentDetailSheet({
           <button
             type="button"
             onClick={() => setShowOutcome(true)}
-            className="w-full rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-bold u-focus-ring mt-3"
+            className={buttonStyles({ density: 'comfortable', className: 'w-full mt-3' })}
             style={{ padding: '13px 20px', fontSize: 16 }}
           >
             Consultation outcome
@@ -889,7 +888,7 @@ export default function MobileAppointmentDetailSheet({
             type="button"
             onClick={() => withSavedNote(() => onTreatmentPlan?.(serviceWithNote()))}
             disabled={savingNote}
-            className="w-full rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-bold u-focus-ring mt-3 disabled:opacity-50"
+            className={buttonStyles({ density: 'comfortable', className: 'w-full mt-3' })}
             style={{ padding: '13px 20px', fontSize: 16 }}
           >
             Treatment plan
@@ -904,7 +903,7 @@ export default function MobileAppointmentDetailSheet({
 
         {/* Customer */}
         {service.customerId && (
-          <section className="mt-8">
+          <section className="mt-4 rounded-[14px] border border-zinc-200 bg-white p-4">
             <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
               Customer
             </div>
@@ -959,7 +958,7 @@ export default function MobileAppointmentDetailSheet({
                       type="button"
                       onClick={sendCardRequestLink}
                       disabled={cardLinkSending}
-                      className="w-full rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-bold u-focus-ring"
+                      className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
                       style={{ padding: '13px 20px', fontSize: 16, opacity: cardLinkSending ? 0.6 : 1 }}
                     >
                       {cardLinkSending ? 'Sending...' : 'Text card / Auto Pay link'}
@@ -972,7 +971,7 @@ export default function MobileAppointmentDetailSheet({
         )}
 
         {/* Services and items */}
-        <section className="mt-8">
+        <section className="mt-4 rounded-[14px] border border-zinc-200 bg-white p-4">
           <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
             Services and items
           </div>
@@ -1118,7 +1117,7 @@ export default function MobileAppointmentDetailSheet({
           <button
             type="button"
             onClick={() => setShowPrepaySwitch(true)}
-            className="w-full rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-bold u-focus-ring"
+            className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
             style={{ padding: '13px 20px', fontSize: 16, marginTop: 10 }}
           >
             Switch to annual prepay
@@ -1139,7 +1138,7 @@ export default function MobileAppointmentDetailSheet({
         )}
 
         {/* Date and time */}
-        <section className="mt-8">
+        <section className="mt-4 rounded-[14px] border border-zinc-200 bg-white p-4">
           <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
             Date and time
           </div>
@@ -1162,7 +1161,7 @@ export default function MobileAppointmentDetailSheet({
 
         {/* Location */}
         {service.address && (
-          <section className="mt-8">
+          <section className="mt-4 rounded-[14px] border border-zinc-200 bg-white p-4">
             <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
               Location
             </div>
@@ -1180,7 +1179,7 @@ export default function MobileAppointmentDetailSheet({
                 target="_blank"
                 rel="noreferrer"
                 aria-label="Open in Maps"
-                className="inline-flex items-center justify-center rounded-sm bg-white border border-hairline border-solid border-[#065A8C] text-[#065A8C] font-bold u-focus-ring"
+                className={buttonStyles({ density: 'comfortable' })}
                 style={{ minHeight: 44, padding: '0 14px', fontSize: 14, textDecoration: 'none' }}
               >
                 Map
@@ -1225,7 +1224,7 @@ export default function MobileAppointmentDetailSheet({
                   type="button"
                   onClick={() => setConfirmingCancel(true)}
                   disabled={!!actionBusy}
-                  className="w-full rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-bold u-focus-ring disabled:opacity-50"
+                  className={buttonStyles({ density: 'comfortable', variant: 'ghost', className: 'w-full' })}
                   style={{ padding: '14px 20px', fontSize: 16 }}
                 >
                   Cancel appointment
@@ -1283,12 +1282,12 @@ export default function MobileAppointmentDetailSheet({
                       ))}
                     </div>
                   </div>
-                  <div className="mt-4 flex flex-col gap-2">
+                  <div className="mt-4 grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={cancelAppointment}
                       disabled={!!actionBusy}
-                      className="w-full rounded-sm border-0 bg-[#C8312F] text-white font-bold u-focus-ring disabled:opacity-50"
+                      className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
                       style={{ padding: '14px 20px', fontSize: 16 }}
                     >
                       {actionBusy === 'cancel'
@@ -1299,7 +1298,7 @@ export default function MobileAppointmentDetailSheet({
                       type="button"
                       onClick={() => setConfirmingCancel(false)}
                       disabled={!!actionBusy}
-                      className="w-full rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-bold u-focus-ring disabled:opacity-50"
+                      className={buttonStyles({ density: 'comfortable', variant: 'ghost', className: 'w-full' })}
                       style={{ padding: '14px 20px', fontSize: 16 }}
                     >
                       Keep appointment
@@ -1328,7 +1327,7 @@ export default function MobileAppointmentDetailSheet({
               type="button"
               onClick={() => withSavedNote(() => setShowRainOut(true))}
               disabled={!!actionBusy || savingNote}
-              className="w-full rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-bold u-focus-ring disabled:opacity-50"
+              className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
               style={{ padding: '14px 20px', fontSize: 16 }}
             >
               Quick Move Appointment
@@ -1339,7 +1338,7 @@ export default function MobileAppointmentDetailSheet({
               type="button"
               onClick={() => withSavedNote(() => onBookNext?.(serviceWithNote()))}
               disabled={savingNote}
-              className="w-full rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-bold u-focus-ring disabled:opacity-50"
+              className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
               style={{ padding: '14px 20px', fontSize: 16 }}
             >
               Book next appointment
@@ -1437,7 +1436,7 @@ function NewCallerLinkPanel({ serviceId, onLinked }) {
   };
 
   return (
-    <section className="mt-8" aria-label="Link customer">
+    <section className="mt-4 rounded-[14px] border border-zinc-200 bg-white p-4" aria-label="Link customer">
       <div className="text-zinc-900 font-medium" style={{ fontSize: 20, marginBottom: 10 }}>
         Customer
       </div>
@@ -1448,7 +1447,7 @@ function NewCallerLinkPanel({ serviceId, onLinked }) {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="mt-3 w-full border border-hairline border-solid border-zinc-300 rounded-sm bg-white text-zinc-900 font-medium hover:bg-zinc-50"
+          className={buttonStyles({ density: 'comfortable', className: 'w-full mt-3' })}
           style={{ fontSize: 14, minHeight: 44 }}
         >
           Link customer
@@ -1499,7 +1498,7 @@ function NewCallerLinkPanel({ serviceId, onLinked }) {
                 type="button"
                 disabled={busy}
                 onClick={link}
-                className="w-full rounded-sm border-0 bg-zinc-900 text-white font-medium disabled:opacity-50"
+                className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
                 style={{ fontSize: 14, minHeight: 44 }}
               >
                 {busy ? 'Linking…' : `Link to ${nameOf(picked)}`}

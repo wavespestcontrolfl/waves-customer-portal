@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // Square-style day-view time grid for Dispatch.
 // Tech columns × 30-min time rows from 6 AM → 8 PM. Drag a block to a new (tech, time)
@@ -18,7 +20,7 @@ import {
   pointerWithin,
 } from '@dnd-kit/core';
 import { BookOpen, Leaf, ShieldCheck } from 'lucide-react';
-import { Badge, cn } from '../ui';
+import { Badge, Button, cn } from '../ui';
 import RescheduleConfirmModal from './RescheduleConfirmModal';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
 import {
@@ -722,14 +724,12 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
           const customerId = service.customerId || service.customer_id;
           if (customerId) onViewCustomer?.(service);
         }}
-        className={cn(
-          'text-left text-14 leading-tight font-medium truncate u-focus-ring rounded-[3px]',
-          'text-inherit bg-transparent border-0 p-0 cursor-pointer'
-        )}
+        className="text-left text-14 leading-tight font-medium truncate u-focus-ring rounded-[3px] text-inherit bg-transparent border-0 p-0 cursor-pointer"
         title={(service.customerId || service.customer_id) ? 'Open customer profile' : undefined}
       >
         {service.customerName || 'Unassigned'}
       </button>
+      <VisitDetailsButton service={service} />
       {owesCompletion?.(service) && <CloseoutOwedChip />}
       {service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && effectiveHeight >= SLOT_HEIGHT * 2 && (
         <span
@@ -1259,6 +1259,7 @@ function AllDayStrip({ services, onEdit, onProtocol, onTreatmentPlan, onViewAudi
           >
             {svc.customerName || 'Unassigned'} · {serviceDisplayName(svc)}
           </button>
+          <VisitDetailsButton service={svc} />
           {owesCompletion?.(svc) && <CloseoutOwedChip onClick={() => onEdit?.(svc)} />}
           <DispatchReadinessStrip readiness={svc.readiness} onOpen={onProtocol ? () => onProtocol(svc) : null} compact />
           {isLawnService(svc) && onTreatmentPlan && (
@@ -1339,7 +1340,7 @@ function RailItem({ service, onEdit, onProtocol, onTreatmentPlan, onViewAudit, o
       style={{ background: statusBlockFill(service.status) || undefined, border: `1px solid ${statusBlockFill(service.status) || '#E4E4E7'}`, ...dragStyle }}
       title={`${service.customerName || 'Unassigned'} · ${serviceDisplayName(service)} · ${service.windowDisplay || timeLabel}${bulkSelectHint(onToggleSelect)}`}
     >
-      <div className="u-nums opacity-90 mb-0.5">{timeLabel}</div>
+      <div className="u-nums opacity-90 mb-0.5 flex items-center justify-between">{timeLabel}<VisitDetailsButton service={service} /></div>
       <button
         type="button"
         onPointerDown={(e) => e.stopPropagation()}
@@ -1493,68 +1494,31 @@ function BulkActionBar({ count, defaultDate, selectedServices, onMove, onUnassig
   });
   return (
     <div
-      className="flex flex-wrap items-center gap-2 px-3 py-2 bg-zinc-900 text-white text-14"
+      className="flex flex-wrap items-center gap-2 px-3 py-2 bg-white text-ink-primary text-14"
       style={{ borderBottom: '1px solid #E4E4E7' }}
     >
       <span className="u-nums font-medium">{count} selected</span>
       <span className="mx-1 text-zinc-500">·</span>
-      <label className="flex items-center gap-1.5 text-14 text-zinc-300">
+      <label className="flex items-center gap-1.5 text-14 text-ink-secondary">
         Move to
         <input
           type="date"
           value={targetDate}
           onChange={(e) => setTargetDate(e.target.value)}
           disabled={busy}
-          className="u-nums text-14 text-zinc-900 bg-white px-2 py-1 rounded-sm"
-          style={{ border: '1px solid #3F3F46' }}
+          className="u-nums min-h-11 text-16 text-ink-primary bg-white px-2 py-1 border-hairline border-zinc-300 rounded-sm"
         />
       </label>
-      <button
-        type="button"
-        onClick={() => onMove(targetDate)}
-        disabled={busy || !targetDate || targetDate === defaultDate}
-        className="px-3 py-1 rounded-sm bg-white text-zinc-900 text-14 font-medium disabled:opacity-40 disabled:cursor-not-allowed"
-      >
-        Apply
-      </button>
-      <span className="mx-1 text-zinc-500">·</span>
-      <button
-        type="button"
-        onClick={onUnassign}
-        disabled={busy}
-        className="px-3 py-1 rounded-sm text-14 text-white disabled:opacity-40"
-        style={{ border: '1px solid #52525B' }}
-      >
-        Unassign all
-      </button>
-      {/* Visit group office action (visit-group-scope.md §3): Separate
-          splits a grouped row back out. */}
-      {separate && (
-        <>
-          <span className="mx-1 text-zinc-500">·</span>
-          <button
-            type="button"
-            onClick={onSeparate}
-            disabled={busy}
-            className="px-3 py-1 rounded-sm text-14 text-white disabled:opacity-40"
-            style={{ border: '1px solid #52525B' }}
-            title="Split this service out of its visit"
-          >
-            Separate
-          </button>
-        </>
-      )}
-      <div className="flex-1" />
-      <button
-        type="button"
-        onClick={onClear}
-        disabled={busy}
-        className="px-3 py-1 rounded-sm text-14 text-zinc-300 hover:text-white disabled:opacity-40"
-      >
-        Clear
-      </button>
+      <div className="u-scroll-strip flex min-w-0 flex-1 gap-2 [&>button]:shrink-0 [&>button]:min-h-11">
+        <Button density="comfortable" onClick={() => onMove(targetDate)} disabled={busy || !targetDate || targetDate === defaultDate}>Apply</Button>
+        <Button density="comfortable" onClick={onUnassign} disabled={busy}>Unassign all</Button>
+        {separate && (
+          <Button density="comfortable" onClick={onSeparate} disabled={busy} title="Split this service out of its visit">Separate</Button>
+        )}
+        <Button variant="ghost" density="comfortable" onClick={onClear} disabled={busy}>Clear</Button>
+      </div>
       {(bulkConflicts.conflictCount > 0 || bulkConflicts.truncated) && (
-        <span className="basis-full text-14" style={{ color: '#FDE68A' }}>
+        <span className="basis-full text-14 text-alert-fg">
           {bulkConflicts.conflictCount > 0
             ? `⚠️ ${bulkConflicts.conflictCount} of the selected visits overlap existing appointments on ${targetDate}.`
             : '⚠️ Overlap check covered only the first 25 selected visits.'}

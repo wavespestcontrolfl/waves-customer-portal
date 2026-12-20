@@ -250,4 +250,21 @@ describe("WorkQueue", () => {
     expect(screen.queryByText("Customer 3")).not.toBeInTheDocument();
     expect(screen.getByText(/Showing 3 of 10\+/)).toBeInTheDocument();
   });
+
+  it("leaves out texts marked Done, and does not claim more when the page already reached older history", async () => {
+    const waiting = { id: "w", twilioSid: "SMw", customerName: "Waiting Sender", body: "Are you coming?", responseNeedsResponse: true, createdAt: "2026-12-15T15:00:00Z" };
+    const history = Array.from({ length: 24 }, (_, i) => ({ id: `h-${i}`, body: `Old ${i}`, responseNeedsResponse: false }));
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const p = new URL(String(url), "http://localhost").pathname;
+      if (p.endsWith("/communications/log")) return json({ messages: [waiting, ...history], hasMore: true });
+      if (p.endsWith("/followup-queue")) return json({ hotClicks: [], staleDrafts: [], quietCallers: [] });
+      return json({ calls: [] });
+    }));
+    mountQueue();
+    const group = (await screen.findByText("Waiting Sender")).closest("[class*='overflow-hidden']");
+    expect(within(group).getByText("1", { exact: true })).toBeInTheDocument();
+    expect(within(group).queryByText(/\+/)).not.toBeInTheDocument();
+    const log = fetch.mock.calls.map(([url]) => String(url)).find((url) => url.includes("/communications/log"));
+    expect(new URL(log, "http://localhost").searchParams.get("excludeHandled")).toBe("true");
+  });
 });

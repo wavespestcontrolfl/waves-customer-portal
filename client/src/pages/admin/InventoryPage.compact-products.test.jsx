@@ -86,7 +86,6 @@ beforeEach(() => {
     if (path.includes('/inventory?')) {
       return Promise.resolve(reply({
         products: PRODUCTS,
-        categories: [{ name: 'General pest', count: 1 }],
         total: 1,
       }));
     }
@@ -141,7 +140,7 @@ describe('Inventory compact layout and products controls', () => {
     expect(screen.getByRole('button', { name: /2 Low Stock/ })).toBeInTheDocument();
   });
 
-  it('provides one visible sticky search with clear, compact category and pricing filters without a Filters button, and Reset', async () => {
+  it('provides one visible sticky search with clear, the pricing filters without a Filters button or a category list, and Reset', async () => {
     mount('tab=products', 'admin');
     await screen.findByText('Synthetic barrier concentrate');
 
@@ -161,16 +160,16 @@ describe('Inventory compact layout and products controls', () => {
     expect(search).toHaveValue('');
 
     start.scrollIntoView.mockClear();
-    const categorySelect = screen.getByLabelText('Product category');
-    fireEvent.change(categorySelect, { target: { value: 'General pest' } });
+    expect(screen.queryByLabelText('Product category')).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: 'General pest' } });
     expect(start.scrollIntoView).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: /Needs Price 3/ }));
     await waitFor(() =>
-      expect(fetch.mock.calls.some(([u]) => String(u).includes('needsPricing=true') && String(u).includes('category=General%20pest'))).toBe(true),
+      expect(fetch.mock.calls.some(([u]) => String(u).includes('needsPricing=true') && /search=General(%20|\+)pest/.test(String(u)))).toBe(true),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
-    expect(categorySelect).toHaveValue('');
+    expect(search).toHaveValue('');
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument());
   });
 
@@ -212,7 +211,8 @@ describe('Inventory compact layout and products controls', () => {
 
     // Delete confirmation works through the single row DOM.
     fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
-    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    expect(screen.getByRole('dialog', { name: 'Delete Synthetic barrier concentrate?' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete product' }));
     await waitFor(() =>
       expect(fetch.mock.calls.some(([u, o]) => String(u).includes('/admin/inventory/p-1') && o?.method === 'DELETE')).toBe(true),
     );

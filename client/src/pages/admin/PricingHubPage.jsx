@@ -86,7 +86,7 @@ export default function PricingHubPage() {
           second row instead of stacking a second header. */}
       {/* Width goes on the header itself (its sticky box must stay a direct
           child of the element that also contains the area content). */}
-      <AdminCommandHeader variant="workspace"
+      <AdminCommandHeader hideSectionPicker variant="workspace"
           className="max-w-[1300px] mx-auto"
           title="Pricing"
           icon={Calculator}

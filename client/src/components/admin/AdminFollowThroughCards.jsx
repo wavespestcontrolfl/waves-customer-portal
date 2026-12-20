@@ -15,7 +15,7 @@ export default function AdminFollowThroughCards(props) {
   // The admin shell also serves technician logins (Promises tab, dashboard).
   const openCall = useCanAccessCalls();
   return <>
-    <RescheduleProposalCards ui={ui} pollMs={props.pollMs} openCall={openCall} />
+    <RescheduleProposalCards ui={ui} pollMs={props.pollMs} openCall={openCall} onOpenCount={props.onProposalCount} />
     <FollowThroughCards {...props} ui={ui} openCall={openCall} />
   </>;
 }

@@ -21,6 +21,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { AdminMobileActionSlot } from "../../components/admin/AdminMobileActionSlot";
 import {
   Badge,
   Button,
@@ -1236,6 +1237,7 @@ function EventInboxView() {
 }
 
 export default function NewsletterPage() {
+  const [mobileActionSlot, setMobileActionSlot] = useState(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = useMemo(() => {
     const requested = searchParams.get("tab");
@@ -1377,14 +1379,13 @@ export default function NewsletterPage() {
   // live on leaves — surface them on their owning parent group's label.
   const groupBadgeLabel = (g) => {
     const badged = g.tabs.find((k) => tabCounts[k] != null);
-    return badged != null
-      ? `${g.label} (${Number(tabCounts[badged]).toLocaleString()})`
+    return badged != null ? `${g.label} (${Number(tabCounts[badged]).toLocaleString()})`
       : g.label;
   };
   return (
     <UiSurface density="comfortable" className="space-y-4">
       <div className="space-y-0">
-        {" "}
+        <AdminMobileActionSlot slotRef={setMobileActionSlot} />
         <AdminCommandHeader hideSectionPicker
           title="Newsletter"
           icon={MailPlus}
@@ -1449,7 +1450,7 @@ export default function NewsletterPage() {
             onRefresh={() => setRefreshKey((k) => k + 1)}
           />
         )}
-        {tab === "subscribers" && <SubscribersView />}
+        {tab === "subscribers" && <SubscribersView mobileActionTarget={mobileActionSlot} />}
         {tab === "events" && <EventInboxView />}
         {tab === "automations" && <EmailAutomationsPanelV2 />}
       </div>

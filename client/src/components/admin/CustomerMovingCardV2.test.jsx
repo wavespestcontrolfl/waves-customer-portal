@@ -279,9 +279,11 @@ describe('CustomerMovingCardV2', () => {
     state.list = { text: null, moves: [{ ...applyMove, apply: { action: 'review', reason: null } }] };
     state.preview = PREVIEW;
     state.apply = { ok: true, body: { applied: true, summary: 'New home is primary: 40 Sample Road, Venice, FL 34285.' } };
-    render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
+    const onChanged = vi.fn(() => Promise.reject(new Error('offline')));
+    render(<CustomerMovingCardV2 customerId={CUSTOMER} onChanged={onChanged} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Apply move' }));
     const preview = await screen.findByTestId('apply-move-preview');
+    expect(onChanged).not.toHaveBeenCalled();
     expect(preview).toHaveTextContent('The new home becomes the primary address: 40 Sample Road, Venice, FL 34285.');
     expect(preview).toHaveTextContent('No text or email goes to the customer. No late-cancel fee.');
     expect(adminFetch).toHaveBeenCalledWith(`/admin/customers/${CUSTOMER}/moves/move-apply/apply-preview`);
@@ -294,6 +296,8 @@ describe('CustomerMovingCardV2', () => {
     // The card reads the moves again after the apply.
     await waitFor(() => expect(adminFetch.mock.calls.filter(([url]) => url === `/admin/customers/${CUSTOMER}/moves`)).toHaveLength(2));
     await waitFor(() => expect(screen.getByTestId('moving-status')).toHaveTextContent('Move applied Nov 21'));
+    // The record around the card reads its new address and visits too.
+    expect(onChanged).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('apply-move-action')).toBeNull();
     expect(screen.getByText(/^Move applied\. New home is primary/)).toBeInTheDocument();
   });

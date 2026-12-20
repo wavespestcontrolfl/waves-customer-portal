@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Dispatch-side "Quick Move Appointment" sheet — the admin equivalent of the
 // tech app's QuickMoveSheet (pages/tech/TechHomePage.jsx). Moves this visit
 // (or the rest of the assigned tech's route) for weather or a schedule delay
@@ -16,6 +17,8 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Button, UiSurface } from '../ui';
+import { useFieldPortalClass } from '../tech/fieldPortal';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import {
@@ -320,24 +323,25 @@ function authHeaders() {
   };
 }
 
+// The field app also opens this sheet outside the admin theme.
+const MOVE_CHOICE = [
+  '!bg-[var(--surface-primary,Canvas)] !text-[color:var(--waves-ocean,CanvasText)] !border-[color:var(--border-strong,GrayText)]',
+  'aria-pressed:!bg-[var(--waves-ice,ButtonFace)] aria-pressed:ring-2 aria-pressed:ring-[var(--waves-ocean,Highlight)]',
+].join(' ');
+
 // "Let {first} pick a day": the one MOVE TO row
 // that hands the visit to the customer instead of booking a time. Styled like
 // the preset rows above it; the muted second line names what the text offers.
 function PickRow({ first, pick, active, onClick }) {
   return (
-    <button
-      type="button"
+    <Button
       onClick={onClick}
-      style={{
-        textAlign: 'left', padding: '11px 13px', borderRadius: 10, fontSize: 14, fontWeight: 500,
-        border: `1px solid ${active ? '#18181B' : '#D4D4D8'}`,
-        background: active ? '#F4F4F5' : '#FFFFFF', color: '#18181B', cursor: 'pointer',
-        display: 'flex', flexDirection: 'column', gap: 2,
-      }}
+      aria-pressed={active}
+      className={`w-full text-left flex-col !items-start ${MOVE_CHOICE}`}
     >
       <span>{`Let ${first} pick a day`}</span>
-      <span style={{ color: '#71717A', fontWeight: 400 }}>{`Texts ${first} 6 route-fit times · pick by ${pick.pickByLabel}`}</span>
-    </button>
+      <span style={{ color: 'var(--text-secondary, inherit)', fontWeight: 400 }}>{`Texts ${first} 6 route-fit times · pick by ${pick.pickByLabel}`}</span>
+    </Button>
   );
 }
 
@@ -349,8 +353,8 @@ function MoveSmsPreview({ first, previewBody, labelStyle }) {
     <div data-testid="quick-move-sms-preview" style={{ marginBottom: 14 }}>
       <div style={labelStyle}>{`${first.toUpperCase()} GETS THIS TEXT`}</div>
       <div style={{
-        background: '#FAFAFA', border: '0.5px solid #D4D4D8', borderRadius: 10, padding: '10px 12px',
-        fontSize: 14, color: '#18181B', whiteSpace: 'pre-line', overflowWrap: 'anywhere',
+        background: 'var(--surface-page, Canvas)', border: '0.5px solid var(--border-strong, lightgray)', borderRadius: 10, padding: '10px 12px',
+        fontSize: 14, color: 'var(--text-primary, CanvasText)', whiteSpace: 'pre-line', overflowWrap: 'anywhere',
       }}
       >
         {previewBody}
@@ -370,9 +374,9 @@ function noteFooterBudget(smsSeg, note, isCustomReason, overBudget) {
 function MoveNoteFooter({ smsSeg, note, isCustomReason, noteBlocked, noteBlockedCopy, overBudget, scope, routeCount }) {
   let messageNode = null;
   if (noteBlocked) {
-    messageNode = <span style={{ color: '#B91C1C' }}>{noteBlockedCopy}</span>;
+    messageNode = <span className="text-alert-fg">{noteBlockedCopy}</span>;
   } else if (overBudget) {
-    messageNode = <span style={{ color: '#B91C1C' }}>{ERROR_COPY.note_too_many_segments}</span>;
+    messageNode = <span className="text-alert-fg">{ERROR_COPY.note_too_many_segments}</span>;
   } else if (isCustomReason) {
     messageNode = 'Sent as: "Hi {name}, " + your message, then the new time + link. Leave blank for the standard move text.';
   } else if (scope === 'route' && routeCount > 0 && note.trim()) {
@@ -380,10 +384,10 @@ function MoveNoteFooter({ smsSeg, note, isCustomReason, noteBlocked, noteBlocked
   }
   const budget = noteFooterBudget(smsSeg, note, isCustomReason, overBudget);
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginTop: 4, fontSize: 14, color: '#71717A' }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginTop: 4, fontSize: 14, color: 'var(--text-secondary, GrayText)' }}>
       <span>{messageNode}</span>
       {budget && (
-        <span style={{ flexShrink: 0, color: budget.alert ? '#B91C1C' : '#71717A' }}>
+        <span className={budget.alert ? 'shrink-0 text-alert-fg' : 'shrink-0 text-ink-secondary'}>
           {budget.text}
         </span>
       )}
@@ -399,10 +403,10 @@ function MoveNotificationSection({
   const placeholder = isCustomReason
     ? 'Your message (optional) — the text already says hi, so skip the greeting; leave blank for the standard move text'
     : 'Add a note to the text (optional) — added to the end of the message';
-  const borderColor = (noteBlocked || overBudget) ? '#DC2626' : '#D4D4D8';
+  const borderColor = (noteBlocked || overBudget) ? '#DC2626' : 'var(--border-strong, lightgray)';
   return (
     <>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: notify ? 10 : 18, cursor: 'pointer', fontSize: 14, color: '#18181B' }}>
+      <label style={{ display: 'flex', minHeight: 48, alignItems: 'center', gap: 10, marginBottom: notify ? 10 : 18, cursor: 'pointer', fontSize: 14, color: 'var(--text-primary, CanvasText)' }}>
         <input type="checkbox" checked={notify} onChange={(e) => onToggleNotify(e.target.checked)} style={{ width: 18, height: 18 }} />
         Text the customer about this move
       </label>
@@ -419,8 +423,8 @@ function MoveNotificationSection({
               placeholder={placeholder}
               style={{
                 width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10,
-                fontSize: 14, border: `1px solid ${borderColor}`,
-                background: '#FFFFFF', color: '#18181B', fontFamily: 'inherit', resize: 'vertical',
+                fontSize: 16, border: `1px solid ${borderColor}`,
+                background: 'var(--surface-primary, Canvas)', color: 'var(--text-primary, CanvasText)', fontFamily: 'inherit', resize: 'vertical',
               }}
             />
             <MoveNoteFooter
@@ -445,13 +449,13 @@ function PickPreview({ first, pick, reason, labelStyle }) {
     <>
       <div style={labelStyle}>{`${first.toUpperCase()} GETS THIS TEXT`}</div>
       <div style={{
-        background: '#FAFAFA', border: '0.5px solid #D4D4D8', borderRadius: 10, padding: '10px 12px',
-        fontSize: 14, color: '#18181B', whiteSpace: 'pre-line', marginBottom: 8,
+        background: 'var(--surface-page, Canvas)', border: '0.5px solid var(--border-strong, lightgray)', borderRadius: 10, padding: '10px 12px',
+        fontSize: 14, color: 'var(--text-primary, CanvasText)', whiteSpace: 'pre-line', marginBottom: 8,
       }}
       >
         {pick.previewByReason?.[reason]}
       </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginBottom: 18, fontSize: 14, color: '#71717A' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginBottom: 18, fontSize: 14, color: 'var(--text-secondary, GrayText)' }}>
         <span>No note in this mode.</span>
         {pick.segments && <span style={{ flexShrink: 0 }}>{`${pick.segments.remaining} left · 2-segment limit`}</span>}
       </div>
@@ -460,54 +464,18 @@ function PickPreview({ first, pick, reason, labelStyle }) {
 }
 
 function RainOutCloseButton({ busy, onClick }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={busy}
-      aria-label="Close"
-      style={{
-        background: 'transparent', border: 'none', color: '#71717A', fontSize: 24,
-        cursor: busy ? 'default' : 'pointer', minWidth: 44, minHeight: 44,
-        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        opacity: busy ? 0.5 : 1,
-      }}
-    >
-      ×
-    </button>
-  );
+  return <Button variant="ghost" onClick={onClick} disabled={busy} aria-label="Close" className="w-12 shrink-0 !text-18">×</Button>;
 }
 
 function RainOutFooterActions({ busy, moveLocked, pickSelected, committed, first, onCancel, onCommit }) {
   return (
-    <div style={{ display: 'flex', gap: 10 }}>
-      <button
-        type="button"
-        onClick={onCancel}
-        disabled={busy}
-        style={{
-          flex: 1, padding: '13px 20px', borderRadius: 9999, fontSize: 15, fontWeight: 500,
-          border: '1px solid #E4E4E7', background: '#FFFFFF', color: '#18181B',
-          cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.5 : 1,
-        }}
-      >
-        Cancel
-      </button>
-      <button
-        type="button"
-        onClick={onCommit}
-        disabled={moveLocked}
-        style={{
-          flex: 2, padding: '13px 20px', borderRadius: 9999, fontSize: 15, fontWeight: 500,
-          border: '1px solid #18181B', background: '#18181B', color: '#FFFFFF',
-          cursor: moveLocked ? 'default' : 'pointer',
-          opacity: moveLocked ? 0.5 : 1,
-        }}
-      >
+    <div className="grid grid-cols-2 gap-2">
+      <Button variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>
+      <Button onClick={onCommit} disabled={moveLocked} className="[overflow-wrap:anywhere]">
         {pickSelected
           ? (busy ? 'Sending…' : committed ? 'Sent' : `Text ${first} to pick a day`)
           : (busy ? 'Moving…' : committed ? 'Moved' : 'Move appointment')}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -515,27 +483,9 @@ function RainOutFooterActions({ busy, moveLocked, pickSelected, committed, first
 function RainOutInitialErrorActions({ visible, onCancel, onRetry }) {
   if (!visible) return null;
   return (
-    <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
-      <button
-        type="button"
-        onClick={onCancel}
-        style={{
-          flex: 1, padding: '13px 20px', borderRadius: 9999, fontSize: 15, fontWeight: 500,
-          border: '1px solid #E4E4E7', background: '#FFFFFF', color: '#18181B', cursor: 'pointer',
-        }}
-      >
-        Cancel
-      </button>
-      <button
-        type="button"
-        onClick={onRetry}
-        style={{
-          flex: 1, padding: '13px 20px', borderRadius: 9999, fontSize: 15, fontWeight: 500,
-          border: '1px solid #18181B', background: '#18181B', color: '#FFFFFF', cursor: 'pointer',
-        }}
-      >
-        Retry
-      </button>
+    <div className="mt-3 grid grid-cols-2 gap-2">
+      <Button variant="ghost" onClick={onCancel}>Cancel</Button>
+      <Button onClick={onRetry}>Retry</Button>
     </div>
   );
 }
@@ -576,6 +526,7 @@ function applyInitialSlot(answer, reason, setReason, setSelectedKey) {
 // `allowRouteScope` false (a non-admin login, which POST /rain-out refuses
 // scope 'route' for): this stop only, no whole-route chip.
 export default function RainOutSheet({ service, initialReason, onClose, onDone, allowRouteScope = true }) {
+  const fieldClass = useFieldPortalClass();
   const isMobile = useIsMobile();
   // Shared dialog focus contract (hooks/useModalFocus): focus moves into the
   // sheet on open, Tab stays inside, Escape closes it, and focus returns to the
@@ -972,17 +923,12 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
     ? busy || committed
     : !selected || busy || committed || noteBlocked || overBudget || routeBlocked;
 
-  const chipStyle = (active) => ({
-    padding: '7px 14px', borderRadius: 16, fontSize: 14, fontWeight: 500,
-    border: `1px solid ${active ? '#18181B' : '#D4D4D8'}`,
-    background: active ? '#18181B' : '#FFFFFF',
-    color: active ? '#FFFFFF' : '#18181B', cursor: 'pointer',
-  });
-
-  const sectionLabel = { fontSize: 14, fontWeight: 500, color: '#71717A', letterSpacing: '0.04em', marginBottom: 8 };
+  const sectionLabel = { fontSize: 14, fontWeight: 500, color: 'var(--text-secondary, GrayText)', marginBottom: 8 };
 
   return createPortal(
-    <div
+    <UiSurface
+      density="touch"
+      className={fieldClass || 'ui-dialog'}
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
@@ -991,21 +937,20 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
       style={{
         position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 110,
         display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
-        fontFamily: 'Roboto, system-ui, sans-serif',
       }}
     >
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          background: '#FFFFFF', borderRadius: '16px 16px 0 0', width: '100%',
+          background: 'var(--surface-primary, Canvas)', borderRadius: '16px 16px 0 0', width: '100%',
           maxWidth: 560, maxHeight: '88vh', overflowY: 'auto', padding: 20,
-          border: '1px solid #E4E4E7', borderBottom: 'none',
+          border: '1px solid var(--border-default, lightgray)', borderBottom: 'none',
           ...(isMobile
             ? {
                 width: '100%', maxWidth: 'none', height: '100%', maxHeight: 'none',
                 borderRadius: 0, boxSizing: 'border-box', overflowY: 'auto',
                 paddingTop: 'calc(20px + env(safe-area-inset-top, 0px))',
-                paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))',
+                paddingBottom: 'max(140px, env(safe-area-inset-bottom, 0px))',
                 paddingLeft: 'calc(20px + env(safe-area-inset-left, 0px))',
                 paddingRight: 'calc(20px + env(safe-area-inset-right, 0px))',
               }
@@ -1013,19 +958,16 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 4 }}>
-          <div style={{ fontSize: 18, fontWeight: 500, color: '#18181B' }}>Quick Move Appointment</div>
+          <div style={{ fontSize: 18, fontWeight: 500, color: 'var(--text-primary, CanvasText)' }}>Quick Move Appointment</div>
           <RainOutCloseButton busy={busy} onClick={closeIfIdle} />
         </div>
-        <div style={{ fontSize: 14, color: '#71717A', marginBottom: 16 }}>
+        <div className="mb-4 text-14 text-ink-secondary [overflow-wrap:anywhere]">
           {service.customerName || 'Customer'}
           {options?.today?.rainChance != null && ` · today ${options.today.rainChance}% rain`}
         </div>
 
         {error && (
-          <div style={{
-            marginBottom: 12, fontSize: 14, padding: '8px 10px', borderRadius: 8,
-            background: '#FEF2F2', border: '1px solid #FECACA', color: '#B91C1C',
-          }}>
+          <div role="alert" className="mb-3 rounded-md border border-red-200 bg-alert-bg p-2 text-14 text-alert-fg">
             {error}
           </div>
         )}
@@ -1037,20 +979,14 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
         />
 
         {routeLoadError && (
-          <div style={{
-            marginBottom: 12, fontSize: 14, padding: '8px 10px', borderRadius: 8,
-            background: '#FEF2F2', border: '1px solid #FECACA', color: '#B91C1C',
-          }}>
+          <div role="alert" className="mb-3 rounded-md border border-red-200 bg-alert-bg p-2 text-14 text-alert-fg">
             {`Could not refresh the rest of the route for this reason (${routeLoadError}). This stop alone still works.`}
-            {' '}
-            <button type="button" onClick={() => setRouteRetry((n) => n + 1)} style={{ font: 'inherit', fontWeight: 600, color: 'inherit', textDecoration: 'underline', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}>
-              Retry
-            </button>
+            <Button className="mt-2 w-full" onClick={() => setRouteRetry((n) => n + 1)}>Retry</Button>
           </div>
         )}
 
         {!options && !error && (
-          <div style={{ color: '#71717A', fontSize: 14, padding: 20, textAlign: 'center' }}>Loading options…</div>
+          <div style={{ color: 'var(--text-secondary, GrayText)', fontSize: 14, padding: 20, textAlign: 'center' }}>Loading options…</div>
         )}
 
         {options && (
@@ -1065,9 +1001,9 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
               onChange={(e) => pickReason(e.target.value)}
               aria-label="Reason"
               style={{
-                width: '100%', padding: '11px 40px 11px 13px', borderRadius: 10, fontSize: 14,
-                fontWeight: 500, border: '1px solid #D4D4D8', background: '#FFFFFF',
-                color: '#18181B', fontFamily: 'inherit', cursor: 'pointer', marginBottom: 18,
+                width: '100%', padding: '11px 40px 11px 13px', borderRadius: 10, fontSize: 16, minHeight: 48,
+                fontWeight: 500, border: '1px solid var(--border-strong, lightgray)', background: 'var(--surface-primary, Canvas)',
+                color: 'var(--text-primary, CanvasText)', fontFamily: 'inherit', cursor: 'pointer', marginBottom: 18,
                 appearance: 'none', WebkitAppearance: 'none', MozAppearance: 'none',
                 backgroundImage: `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2371717A' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>")`,
                 backgroundRepeat: 'no-repeat', backgroundPosition: 'right 12px center', backgroundSize: '16px',
@@ -1090,48 +1026,44 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
             <div style={sectionLabel}>MOVE TO</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 18 }}>
               {visibleOptions.length === 0 && !pick && (
-                <div style={{ fontSize: 14, color: '#71717A' }}>No preset slots — pick a custom time below.</div>
+                <div style={{ fontSize: 14, color: 'var(--text-secondary, GrayText)' }}>No preset slots — pick a custom time below.</div>
               )}
               {visibleOptions.map((opt) => {
                 const key = keyOf(opt);
                 const active = key === selectedKey;
                 return (
-                  <button
+                  <Button
                     key={key}
                     type="button"
                     onClick={() => setSelectedKey(key)}
-                    style={{
-                      textAlign: 'left', padding: '11px 13px', borderRadius: 10, fontSize: 14, fontWeight: 500,
-                      border: `1px solid ${active ? '#18181B' : '#D4D4D8'}`,
-                      background: active ? '#F4F4F5' : '#FFFFFF', color: '#18181B',
-                      cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                    }}
+                    aria-pressed={active}
+                    className={`w-full text-left !justify-between ${MOVE_CHOICE}`}
                   >
                     <span>
                       {opt.display}
                       {opt.driveMinutes != null && (
-                        <span style={{ color: '#71717A', fontWeight: 400 }}>{` · +${opt.driveMinutes} min drive`}</span>
+                        <span style={{ color: 'var(--text-secondary, inherit)', fontWeight: 400 }}>{` · +${opt.driveMinutes} min drive`}</span>
                       )}
                       {opt.kind === 'same_day' && !EXTRA_REASON_CODES.has(reason) && reason !== CUSTOM_REASON && (
-                        <span style={{ color: '#71717A', fontWeight: 400 }}> — storm may pass</span>
+                        <span style={{ color: 'var(--text-secondary, inherit)', fontWeight: 400 }}> — storm may pass</span>
                       )}
                     </span>
                     {(conflictsFor(opt).length > 0 || opt.rainChance != null || opt.dayAlreadyLate) && (
                       <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
                         {opt.dayAlreadyLate && (
-                          <span data-testid="already-late-tag" style={{ fontSize: 14, fontWeight: 500, color: '#854D0E' }}>already late</span>
+                          <span data-testid="already-late-tag" className="text-14 font-medium text-warn-fg">already late</span>
                         )}
                         {conflictsFor(opt).length > 0 && (
-                          <span style={{ fontSize: 14, fontWeight: 500, color: '#B45309' }}>overlaps</span>
+                          <span className="text-14 font-medium text-warn-fg">overlaps</span>
                         )}
                         {opt.rainChance != null && (
-                          <span style={{ fontSize: 14, fontWeight: 500, color: opt.rainChance >= 50 ? '#B45309' : '#15803D' }}>
+                          <span className={opt.rainChance >= 50 ? 'text-warn-fg' : 'text-green-700'}>
                             {opt.rainChance}% rain{opt.rainScope === 'day' ? ' that day' : ''}
                           </span>
                         )}
                       </span>
                     )}
-                  </button>
+                  </Button>
                 );
               })}
 
@@ -1143,28 +1075,24 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
                   time the dispatcher agreed on with the customer ("let's do
                   3 PM today"). Never for a technician who may only hand off. */}
               {!options.customerPickOnly && (
-              <button
+              <Button
                 type="button"
                 onClick={pickCustom}
-                style={{
-                  textAlign: 'left', padding: '11px 13px', borderRadius: 10, fontSize: 14, fontWeight: 500,
-                  border: `1px solid ${isCustom ? '#18181B' : '#D4D4D8'}`,
-                  background: isCustom ? '#F4F4F5' : '#FFFFFF', color: '#18181B',
-                  cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                }}
+                aria-pressed={isCustom}
+                className={`w-full text-left !justify-between ${MOVE_CHOICE}`}
               >
                 <span>Custom time</span>
                 {customOption && (
-                  <span style={{ fontSize: 14, fontWeight: 500, color: '#18181B' }}>
+                  <span style={{ fontSize: 14, fontWeight: 500, color: 'var(--text-primary, CanvasText)' }}>
                     {fmtDateLabel(customDate, todayStr)} · {fmtTime(customOption.window.start)}
                   </span>
                 )}
-              </button>
+              </Button>
               )}
             </div>
 
             {options.customerPickOnly && (
-              <div style={{ fontSize: 14, color: '#71717A', marginBottom: 16 }}>Moving this visit to a set time needs the office.</div>
+              <div style={{ fontSize: 14, color: 'var(--text-secondary, GrayText)', marginBottom: 16 }}>Moving this visit to a set time needs the office.</div>
             )}
 
             {isCustom && (
@@ -1182,8 +1110,8 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
                     disabled={!!options?.sameDayOnly}
                     onChange={(e) => setCustomDate(e.target.value)}
                     style={{
-                      width: '100%', padding: '10px 12px', borderRadius: 10, fontSize: 14, fontWeight: 500,
-                      border: '1px solid #D4D4D8', background: '#FFFFFF', color: '#18181B', fontFamily: 'inherit',
+                      width: '100%', padding: '10px 12px', borderRadius: 10, fontSize: 16, minHeight: 48, fontWeight: 500,
+                      border: '1px solid var(--border-strong, lightgray)', background: 'var(--surface-primary, Canvas)', color: 'var(--text-primary, CanvasText)', fontFamily: 'inherit',
                     }}
                   />
                 </div>
@@ -1204,8 +1132,8 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
                       setCustomStart(snapped ? snapped.start : '');
                     }}
                     style={{
-                      width: '100%', padding: '10px 12px', borderRadius: 10, fontSize: 14, fontWeight: 500,
-                      border: `1px solid ${customElapsed ? '#DC2626' : '#D4D4D8'}`, background: '#FFFFFF', color: '#18181B', fontFamily: 'inherit',
+                      width: '100%', padding: '10px 12px', borderRadius: 10, fontSize: 16, minHeight: 48, fontWeight: 500,
+                      border: `1px solid ${customElapsed ? '#DC2626' : 'var(--border-strong, lightgray)'}`, background: 'var(--surface-primary, Canvas)', color: 'var(--text-primary, CanvasText)', fontFamily: 'inherit',
                     }}
                   />
                 </div>
@@ -1233,7 +1161,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
             )}
 
             {customElapsed && (
-              <div style={{ fontSize: 14, color: '#B91C1C', marginTop: -8, marginBottom: 18 }}>
+              <div className="-mt-2 mb-4 text-14 text-alert-fg">
                 {runningLateFloorMin > 0 && hhmmToMin(customWindow?.start) < runningLateFloorMin
                   ? `Running late needs a time after the current window — pick ${fmtTime(minTodayStart)} or later.`
                   : `That hour has already started today — pick ${fmtTime(minTodayStart)} or later.`}
@@ -1244,10 +1172,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
                 overlapAdvisory: true so tapping Move still books the overlap
                 with a warning and texts the customer if notify is checked. */}
             {activeConflicts.length > 0 && selected && (
-              <div style={{
-                fontSize: 14, padding: '8px 10px', borderRadius: 8, marginTop: -8, marginBottom: 18,
-                background: '#FFFBEB', border: '1px solid #FDE68A', color: '#B45309',
-              }}>
+              <div className="-mt-2 mb-4 rounded-md border border-amber-200 bg-warn-bg p-2 text-14 text-warn-fg">
                 {`⚠️ This time overlaps ${conflictLabel(activeConflicts[0])}`}
                 {activeConflicts.length > 1 && ` and ${activeConflicts.length - 1} more`}
                 {' — moving here will double-book this slot and still text the customer if checked. Pick a different time to avoid stacking.'}
@@ -1257,10 +1182,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
             {/* GATE_TECH_SHIFT_HOURS: the tapped stop's own picked hour. The line the move would state
                 (checkTarget, or the offered option), from the live check of a picked time first. */}
             {selected && activeSource?.shiftWarning && (
-              <div data-testid="quick-move-shift-warning" style={{
-                fontSize: 14, padding: '8px 10px', borderRadius: 8, marginTop: -8, marginBottom: 18,
-                background: '#FFFBEB', border: '1px solid #FDE68A', color: '#B45309',
-              }}>
+              <div data-testid="quick-move-shift-warning" className="-mt-2 mb-4 rounded-md border border-amber-200 bg-warn-bg p-2 text-14 text-warn-fg">
                 {`⚠️ ${activeSource.shiftWarning} Shift hours alone do not block this move.`}
               </div>
             )}
@@ -1270,20 +1192,20 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
               formatTime={fmtTime}
               style={{
                 fontSize: 14, padding: '8px 10px', borderRadius: 8, marginTop: -8, marginBottom: 18,
-                background: '#FFFBEB', border: '1px solid #FDE68A', color: '#B45309',
+                background: 'var(--waves-tint-warn-bg, #FFFBEB)', border: '1px solid var(--waves-tint-warn-border, #FDE68A)', color: 'var(--waves-tint-warn-ink, #B45309)',
               }}
             />
 
             {!pickSelected && allowRouteScope && routeCount > 0 && reason !== 'customer_noshow' && reason !== 'gate_locked' && !isCustomReason && (
               <>
                 <div style={sectionLabel}>SCOPE</div>
-                <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
-                  <button type="button" onClick={() => setScope('job')} style={chipStyle(scope === 'job')}>
+                <div className="mb-4 grid grid-cols-2 gap-2">
+                  <Button type="button" onClick={() => setScope('job')} aria-pressed={scope === 'job'} className={MOVE_CHOICE}>
                     This stop
-                  </button>
-                  <button type="button" onClick={() => setScope('route')} style={chipStyle(scope === 'route')}>
+                  </Button>
+                  <Button type="button" onClick={() => setScope('route')} aria-pressed={scope === 'route'} className={MOVE_CHOICE}>
                     This + rest of route ({routeStale ? '…' : routeCount})
-                  </button>
+                  </Button>
                 </div>
               </>
             )}
@@ -1320,7 +1242,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
           </>
         )}
       </div>
-    </div>,
+    </UiSurface>,
     document.body,
   );
 }

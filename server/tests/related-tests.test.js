@@ -10,6 +10,8 @@ const {
   findBasenameMatches,
   normalizeServerTests,
   normalizeClientTests,
+  listClientRelated,
+  selectLocalClientSuites,
   selectLocalServerSuites,
   buildVitestRelatedArgs,
   buildVitestRunArgs,
@@ -158,6 +160,51 @@ describe('run-related-tests', () => {
       });
       expect(unlimited.truncated).toBe(false);
       expect(unlimited.suites).toHaveLength(6);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('listClientRelated follows imports, mocks and the shared setup file to the tests they reach', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rel-client-'));
+    const src = path.join(tmp, 'client', 'src');
+    const write = (rel, text) => {
+      fs.mkdirSync(path.dirname(path.join(src, rel)), { recursive: true });
+      fs.writeFileSync(path.join(src, rel), text);
+    };
+    const related = (rel) => listClientRelated([`client/src/${rel}`], tmp).map((f) => path.relative(src, f)).sort();
+    try {
+      write('lib/price.js', 'export const price = 1;');
+      write('ui/Box.jsx', "import { price } from '../lib/price';");
+      write('ui/index.js', "export { Box } from './Box';");
+      write('pages/Page.jsx', "const Box = lazy(() => import('../ui'));");
+      write('pages/Page.test.jsx', "import Page from './Page';");
+      write('lib/mocked.test.js', "vi.mock('./price.js', () => ({}));");
+      write('lib/other.test.js', "import { it } from 'vitest';");
+      write('polyfill.js', '');
+      write('test-setup.js', "import './polyfill';");
+
+      expect(related('lib/price.js')).toEqual(['lib/mocked.test.js', 'pages/Page.test.jsx']);
+      expect(related('lib/other.test.js')).toEqual(['lib/other.test.js']);
+      expect(related('polyfill.js')).toEqual(['lib/mocked.test.js', 'lib/other.test.js', 'pages/Page.test.jsx']);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('selectLocalClientSuites runs every related file at the cap, and the edited and same-name ones above it', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rel-client-cap-'));
+    try {
+      const files = [0, 1, 2, 3].map((i) => path.join(tmp, 'client', 'src', `view-${i}.test.jsx`));
+      fs.mkdirSync(path.dirname(files[0]), { recursive: true });
+      files.forEach((f) => fs.writeFileSync(f, 'test("ok", () => {});'));
+      const select = (maxSuites) => selectLocalClientSuites({
+        clientSide: ['client/src/Card.jsx', 'client/src/view-3.test.jsx'], related: files, byGrep: [files[1]], maxSuites, repoRoot: tmp,
+      });
+
+      expect(select(4)).toMatchObject({ truncated: false, totalMatched: 4 });
+      expect(select(3)).toEqual({ truncated: true, totalMatched: 4, suites: ['src/view-3.test.jsx', 'src/view-1.test.jsx'] });
+      expect(select(0)).toMatchObject({ truncated: false, totalMatched: 4 });
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

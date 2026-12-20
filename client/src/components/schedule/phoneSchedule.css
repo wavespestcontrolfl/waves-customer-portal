@@ -111,30 +111,8 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
   text-decoration: none;
 }
 .phone-stop-actions > :is(a, button) svg { flex-shrink: 0; }
-:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > a {
-  min-width: 122px;
-  background: var(--waves-gold);
-  color: var(--waves-gold-ink);
-  border-color: var(--waves-gold-border);
-}
-:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > a:hover { background: var(--waves-gold-hover); }
-:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > a:active { background: var(--waves-gold-active); }
-:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button {
-  background: var(--surface-primary);
-  border-color: var(--border-strong);
-  color: var(--waves-ocean);
-}
-:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button.phone-en-route-btn {
-  min-width: 132px;
-  background: var(--waves-ice);
-  border-color: var(--waves-ice-border);
-  color: var(--waves-ocean);
-}
-:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button.phone-review-btn {
-  background: var(--waves-ice);
-  border-color: var(--waves-ice-border);
-  color: var(--waves-ocean);
-}
+.phone-stop-actions > a { min-width: 122px; }
+.phone-stop-actions > button.phone-en-route-btn { min-width: 132px; }
 :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] {
   min-width: 46px;
   width: 46px;

@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 /**
  * CalendarViewsV2.jsx
@@ -19,7 +21,7 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Card, CardBody, cn } from '../ui';
+import { Button, Card, CardBody, cn } from '../ui';
 import {
   DndContext,
   PointerSensor,
@@ -111,21 +113,17 @@ export function ViewModeSelectorV2({ viewMode, onViewModeChange, allowed }) {
     ? ALL_MODES.filter((m) => allowed.includes(m.id))
     : ALL_MODES;
 
-  // Newsletter-style separate-pill buttons (Dashboard / Compose / History
-  // pattern from NewsletterPage.jsx) — gap between each, hairline border
-  // that flips to a solid black pill when active.
   return (
     <div className="inline-flex flex-wrap gap-1.5">
       {modes.map((m) => (
         <button
           key={m.id}
           type="button"
+          aria-pressed={viewMode === m.id}
           onClick={() => onViewModeChange(m.id)}
           className={cn(
-            'h-8 px-3 text-14 uppercase font-medium tracking-label rounded-sm border-hairline u-focus-ring transition-colors',
-            viewMode === m.id
-              ? 'bg-zinc-900 text-white border-zinc-900'
-              : 'bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-50',
+            'min-h-11 px-3 text-14 font-medium rounded-sm u-focus-ring',
+            viewMode === m.id ? 'waves-pill-selected' : 'waves-seg-btn',
           )}
         >
           {m.label}
@@ -147,13 +145,7 @@ function CalendarLoadError({ label, onRetry }) {
       <div className="text-14 text-ink-secondary mb-3">
         Couldn&rsquo;t load the {label}. Check your connection and try again.
       </div>
-      <button
-        type="button"
-        onClick={onRetry}
-        className="h-8 px-3 text-14 uppercase font-medium tracking-label rounded-sm border-hairline bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-50 u-focus-ring transition-colors"
-      >
-        Retry
-      </button>
+      <Button variant="primary" density="comfortable" className="min-h-11 w-full sm:w-auto" onClick={onRetry}>Retry</Button>
     </div>
   );
 }
@@ -322,7 +314,7 @@ function MonthServiceChip({ service, onViewCustomer }) {
       {...attributes}
       {...(dragDisabled ? {} : listeners)}
       className={cn(
-        'text-14 truncate leading-tight select-none px-1.5 py-0.5 rounded-[3px] font-medium',
+        'min-w-0 flex-1 text-14 truncate leading-tight select-none px-1.5 py-0.5 rounded-[3px] font-medium',
         dragDisabled ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing',
         completed && 'bg-zinc-200 text-zinc-500 line-through',
         service.status === 'skipped' && 'bg-alert-bg text-alert-fg',
@@ -393,7 +385,10 @@ function MonthDayCell({ day, di, onDateClick, onViewCustomer }) {
           blue pill, mirroring the swimlane block palette. */}
       <div className="hidden md:block space-y-1">
         {day.services.slice(0, 6).map((s) => (
-          <MonthServiceChip key={s.id} service={{ ...s, scheduledDate: day.date }} onViewCustomer={onViewCustomer} />
+          <div key={s.id} className="flex items-center gap-1">
+            <MonthServiceChip service={{ ...s, scheduledDate: day.date }} onViewCustomer={onViewCustomer} />
+            <VisitDetailsButton service={{ ...s, scheduledDate: day.date }} />
+          </div>
         ))}
       </div>
       {day.count > 6 && (

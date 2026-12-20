@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,9 +18,6 @@ vi.mock("../../components/tech/ProjectFindingFieldInput", () => ({
 vi.mock("../ProjectReportViewPage", () => ({ parseSections: () => null, TERMITE_COMPLIANCE_SECTIONS: {} }));
 
 import ProjectsPage, { PhotoThumb, ProjectDetail } from "./ProjectsPage";
-
-configure({ asyncUtilTimeout: 5000 });
-vi.setConfig({ testTimeout: 15000 });
 
 const project = {
   id: "project-1",

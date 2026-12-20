@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { Button } from '../ui';
 import { CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, MessageCircle, MoreHorizontal } from 'lucide-react';
 import { formatETDateOnly, formatETTime, isETToday } from '../../lib/timezone';
 import { formatWindow, sortByWindow } from './MobileDispatchList';
@@ -170,10 +172,10 @@ function FocusActions({ stop, rawName, isAdmin, isMobile, onMessage, onReviewVis
   const canMessage = Boolean(onMessage && customerMessageHref(stop, { requireCustomerId: !isAdmin }));
   const primaryAction = isMobile ? onReviewVisit : onViewStop;
   return (
-    <div className="route-focus-actions">
-      {canMessage && <button type="button" className="route-focus-btn route-focus-btn--message" onClick={() => onMessage(stop)} title="Message customer" aria-label={rawName ? `Message ${rawName}` : 'Message customer'}><MessageCircle size={18} strokeWidth={2.2} aria-hidden="true" /><span>Message</span></button>}
-      {primaryAction && <button type="button" className="route-focus-btn route-focus-btn--primary" onClick={() => primaryAction(stop)}>{isMobile ? 'Review visit' : 'View stop'}</button>}
-      {onOpenStopMenu && <button type="button" className="route-focus-btn route-focus-btn--more" onClick={() => onOpenStopMenu(stop)} aria-haspopup="dialog" aria-label={rawName ? `More actions for ${rawName}` : 'More actions'}><MoreHorizontal size={20} strokeWidth={2.2} aria-hidden="true" /></button>}
+    <div className="route-focus-actions u-mobile-slider">
+      {canMessage && <Button variant="primary" density="comfortable" className="flex-1 min-w-fit min-h-12 gap-2 px-2 whitespace-nowrap" onClick={() => onMessage(stop)} title="Message customer" aria-label={rawName ? `Message ${rawName}` : 'Message customer'}><MessageCircle size={18} strokeWidth={2.2} aria-hidden="true" /><span>Message</span></Button>}
+      {primaryAction && <Button variant="primary" density="comfortable" className="flex-1 min-w-fit min-h-12 px-2 whitespace-nowrap" onClick={() => primaryAction(stop)}>{isMobile ? 'Review visit' : 'View stop'}</Button>}
+      {onOpenStopMenu && <Button variant="primary" density="comfortable" className="shrink-0 w-12 min-h-12 px-0" onClick={() => onOpenStopMenu(stop)} aria-haspopup="dialog" aria-label={rawName ? `More actions for ${rawName}` : 'More actions'}><MoreHorizontal size={20} strokeWidth={2.2} aria-hidden="true" /></Button>}
     </div>
   );
 }

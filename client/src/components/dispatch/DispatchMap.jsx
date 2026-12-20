@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <DispatchMap> — center pane. Google Maps via @react-google-maps/api
  * (pinned 2.20.8 in client/package.json — DON'T let the version float;
@@ -204,8 +205,8 @@ export default function DispatchMap({
 
   if (loadError) {
     return (
-      <div className="flex-1 flex items-center justify-center text-14 text-alert-fg bg-surface-page">
-        Failed to load Google Maps. Check VITE_GOOGLE_MAPS_API_KEY.
+      <div className="flex-1 flex items-center justify-center p-4 text-center text-14 text-alert-fg bg-surface-page">
+        Map unavailable. You can still use the roster and alerts.
       </div>
     );
   }

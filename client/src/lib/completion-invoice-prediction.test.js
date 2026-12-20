@@ -9,6 +9,7 @@ import golden from './completion-invoice-prediction.golden.json';
 
 const predict = (service, extra = {}) => completionInvoicePrediction({ service, visitPrice: service.estimatedPrice, ...extra });
 const NAMED = [
+  ['an in-flight bank payment needs no second payment and holds the review', { estimatedPrice: 90, createInvoiceOnComplete: true, checkoutInvoiceStatus: 'processing' }, {}, { willInvoice: false, reviewAwaitsPayment: true }],
   ['a priced visit that bills', { estimatedPrice: 90, createInvoiceOnComplete: true }, {}, { willInvoice: true, reviewAwaitsPayment: true }],
   ['a priced visit with no billing signal', { estimatedPrice: 90 }, {}, { willInvoice: false, reviewAwaitsPayment: false }],
   ['a WaveGuard tier alone bills a priced visit', { estimatedPrice: 90, waveguardTier: 'Gold' }, {}, { willInvoice: true, reviewAwaitsPayment: true }],
