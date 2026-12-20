@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useEffect, useMemo, useState } from "react";
 import { ActionFeedback, Button, Checkbox, Input } from "../ui";
 import { adminLoginUrl } from "../../utils/admin-fetch";
@@ -44,7 +45,7 @@ function ProductDocRow({ product, selectedKeys, atCap, disabled, onToggle }) {
       <div className="flex flex-wrap items-center gap-2 shrink-0">
         {product.hasLabel && (
           <label
-            className={`inline-flex items-center gap-1.5 min-h-9 px-2.5 py-1 rounded-sm border text-14 cursor-pointer select-none ${
+            className={`inline-flex items-center gap-1.5 min-h-11 px-2.5 py-1 rounded-sm border text-14 cursor-pointer select-none ${
               labelChecked ? "border-zinc-900 bg-zinc-100 font-medium" : "border-zinc-200 bg-white"
             } ${(disabled || (!labelChecked && atCap)) ? "opacity-50 cursor-not-allowed" : ""}`}
           >
@@ -59,7 +60,7 @@ function ProductDocRow({ product, selectedKeys, atCap, disabled, onToggle }) {
         )}
         {product.hasSds && (
           <label
-            className={`inline-flex items-center gap-1.5 min-h-9 px-2.5 py-1 rounded-sm border text-14 cursor-pointer select-none ${
+            className={`inline-flex items-center gap-1.5 min-h-11 px-2.5 py-1 rounded-sm border text-14 cursor-pointer select-none ${
               sdsChecked ? "border-zinc-900 bg-zinc-100 font-medium" : "border-zinc-200 bg-white"
             } ${(disabled || (!sdsChecked && atCap)) ? "opacity-50 cursor-not-allowed" : ""}`}
           >
@@ -135,7 +136,7 @@ export default function ProductDocsPicker({ estimateId, selected = [], onChange,
       <ActionFeedback error className="my-2">
         <span>{loadError}</span>
         <div className="mt-2">
-          <Button variant="secondary" onClick={() => setRetryKey((k) => k + 1)}>
+          <Button className="w-full sm:w-auto" onClick={() => setRetryKey((k) => k + 1)}>
             Retry product labels
           </Button>
         </div>
@@ -175,7 +176,7 @@ export default function ProductDocsPicker({ estimateId, selected = [], onChange,
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
-          className="w-full text-left flex flex-wrap items-center justify-between gap-2 font-medium text-14 text-ink-primary bg-transparent border-0 p-0 shadow-none u-focus-ring"
+          className="min-h-11 w-full text-left flex flex-wrap items-center justify-between gap-2 font-medium text-14 text-ink-primary bg-transparent border-0 p-0 shadow-none u-focus-ring"
         >
           <span className="inline-flex flex-wrap items-center gap-2 min-w-0">
             <span>Product labels &amp; SDS (optional)</span>
@@ -208,7 +209,7 @@ export default function ProductDocsPicker({ estimateId, selected = [], onChange,
                   disabled={disabled}
                   aria-label={`Remove ${label}`}
                   onClick={() => removeDoc(item.productId, item.docType)}
-                  className="shrink-0 bg-transparent border-0 p-0.5 text-ink-secondary hover:text-ink-primary disabled:opacity-50"
+                  className="size-11 shrink-0 bg-transparent border-0 text-ink-secondary hover:text-ink-primary disabled:opacity-50"
                 >
                   ×
                 </button>
@@ -222,8 +223,7 @@ export default function ProductDocsPicker({ estimateId, selected = [], onChange,
         <div className="space-y-2">
           <Input
             type="search"
-            aria-label="Filter products by name or EPA #"
-            placeholder="Filter products by name or EPA #"
+            aria-label="Search"
             disabled={disabled}
             value={search}
             onChange={(e) => setSearch(e.target.value)}

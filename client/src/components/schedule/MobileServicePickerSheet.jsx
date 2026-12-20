@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Full-screen picker shown from MobileCheckoutSheet's "Add Service" button.
 // Mirrors the Jobber-style "Add Service" reference: X-close header, search
 // bar, scrollable list of services with thumbnail + duration + price.
@@ -7,6 +8,7 @@
 
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
+import { Button, Input } from '../ui';
 import { cleanSearchInput } from '@search-query';
 import { filterAndRankServices } from '@service-search';
 import { ServicePickerSubtitle, TermiteInspectionHint } from './ServiceSearchResults';
@@ -75,54 +77,53 @@ export default function MobileServicePickerSheet({
     : [...services].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 
   return (
-    <div className={`fixed inset-0 z-[110] bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
+    <div className={`ui-dialog fixed inset-0 z-[110] bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
       <div
         className="sticky top-0 bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
         style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
-        <button
-          type="button"
+        <Button
           onClick={onClose}
           aria-label="Close"
-          className="flex items-center justify-center h-11 w-11 u-focus-ring text-zinc-900"
+          variant="ghost"
+          density="comfortable"
+          className="w-11"
         >
           <X size={22} strokeWidth={1.75} />
-        </button>
+        </Button>
         <div className="flex-1 text-center font-medium text-zinc-900" style={{ fontSize: 16 }}>
           Add Service
         </div>
         <div className="w-11" />
       </div>
 
-      <div className="px-4 pt-4 pb-10 mx-auto" style={{ maxWidth: 640 }}>
+      <div className="px-4 pt-4 pb-[140px] md:pb-10 mx-auto" style={{ maxWidth: 640 }}>
         <div className="relative mb-3">
-          <span aria-hidden className="absolute left-4 top-1/2 -translate-y-1/2 text-ink-tertiary" style={{ fontSize: 14 }}>⌕</span>
-          <input
+          <Input
             type="search"
             inputMode="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search All Services"
-            className="block w-full bg-white text-16 text-ink-primary border border-hairline border-zinc-200 rounded-sm h-12 pl-10 pr-4 focus:outline-none focus:ring-2 focus:ring-zinc-900"
+            aria-label="Search"
+            className="w-full min-h-12 text-16"
           />
         </div>
 
         {loading ? (
-          <div className="p-10 text-center text-ink-secondary" style={{ fontSize: 13 }}>Loading…</div>
+          <div className="p-10 text-center text-ink-secondary" style={{ fontSize: 14 }}>Loading…</div>
         ) : loadError ? (
           <div className="p-8 text-center" role="alert">
             <div className="text-alert-fg" style={{ fontSize: 14, marginBottom: 12 }}>{loadError}</div>
-            <button
-              type="button"
+            <Button
               onClick={() => setReloadNonce((n) => n + 1)}
-              className="rounded-full bg-zinc-900 text-white font-medium u-focus-ring"
-              style={{ padding: '10px 20px', fontSize: 14 }}
+              density="comfortable"
+              className="w-full sm:w-auto"
             >
               Retry
-            </button>
+            </Button>
           </div>
         ) : list.length === 0 ? (
-          <div className="p-10 text-center text-ink-secondary" style={{ fontSize: 13 }}>No services</div>
+          <div className="p-10 text-center text-ink-secondary" style={{ fontSize: 14 }}>No services</div>
         ) : (
           <div className="flex flex-col">
             {list.map((s) => {
@@ -137,16 +138,16 @@ export default function MobileServicePickerSheet({
                 >
                   <div
                     className="flex items-center justify-center rounded-sm shrink-0"
-                    style={{ width: 56, height: 56, background: s.color || '#BFDBFE' }}
+                    style={{ width: 56, height: 56, background: s.color || 'var(--waves-ice)' }}
                     aria-hidden
                   >
                     <img src="/waves-logo.png" alt="" className="w-10 h-10 object-contain" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="font-medium text-ink-primary truncate" style={{ fontSize: 15 }}>{s.name}</div>
+                    <div className="font-medium text-ink-primary [overflow-wrap:anywhere]" style={{ fontSize: 14 }}>{s.name}</div>
                     <ServicePickerSubtitle service={s} className="text-ink-secondary" style={{ marginTop: 2 }} />
                     {duration && (
-                      <div className="text-ink-tertiary truncate" style={{ fontSize: 12, marginTop: 2 }}>{duration}</div>
+                      <div className="text-ink-tertiary truncate" style={{ fontSize: 14, marginTop: 2 }}>{duration}</div>
                     )}
                   </div>
                   <div className="u-nums font-medium text-ink-primary shrink-0" style={{ fontSize: 14 }}>{price}</div>

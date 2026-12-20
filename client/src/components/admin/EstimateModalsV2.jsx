@@ -1,10 +1,10 @@
+// admin-ui-standard: v1
 // client/src/components/admin/EstimateModalsV2.jsx
-// Monochrome V2 of FollowUpModal + DeclineModal. Strict 1:1 with V1 on:
+// Estimate actions retain the original contracts:
 //   - FollowUp: POST /admin/estimates/:id/follow-up { message }
 //   - Decline:  PATCH /admin/estimates/:id       { status, declineReason }
 //   - Default SMS copy (first name + first address segment)
 //   - DECLINE_REASONS list (imported from EstimatePage.jsx)
-// Reskinned with Dialog primitive, zinc ramp, alert-fg on destructive confirm.
 import React, { useEffect, useRef, useState } from "react";
 import {
   Button,
@@ -79,7 +79,7 @@ export function FollowUpModalV2({ estimate, onClose, onSent }) {
   return (
     <Dialog open onClose={handleClose} size="md">
       {" "}
-      <DialogHeader>
+      <DialogHeader className="[overflow-wrap:anywhere]">
         {" "}
         <DialogTitle>Follow Up — {estimate.customerName}</DialogTitle>{" "}
         <div className="text-ui-body text-ink-secondary mt-0.5">
@@ -90,7 +90,6 @@ export function FollowUpModalV2({ estimate, onClose, onSent }) {
         {" "}
         <Field
           label="SMS Message"
-          help="Delivered via Twilio · replies route to the shared inbox"
         >
           <Textarea
             value={message}
@@ -103,9 +102,9 @@ export function FollowUpModalV2({ estimate, onClose, onSent }) {
           />
         </Field>{" "}
       </DialogBody>{" "}
-      <DialogFooter>
+      <DialogFooter className="max-md:portrait:pb-[140px] max-md:!grid max-md:grid-cols-2 max-md:[&>button]:px-2">
         {" "}
-        <Button variant="secondary" onClick={onClose} disabled={sending}>
+        <Button variant="ghost" onClick={onClose} disabled={sending}>
           Cancel
         </Button>{" "}
         <Button
@@ -166,7 +165,7 @@ export function DeclineModalV2({ estimate, onClose, onSaved, reasonOnly = false 
   return (
     <Dialog open onClose={handleClose} size="sm">
       {" "}
-      <DialogHeader>
+      <DialogHeader className="[overflow-wrap:anywhere]">
         {" "}
         <DialogTitle>{reasonOnly ? "Pick reason" : "Mark as lost"}</DialogTitle>{" "}
         <div className="text-ui-body text-ink-secondary mt-0.5">
@@ -176,7 +175,7 @@ export function DeclineModalV2({ estimate, onClose, onSaved, reasonOnly = false 
       </DialogHeader>{" "}
       <DialogBody>
         {" "}
-        <div className="text-ui-body font-medium text-ink-secondary uppercase tracking-label mb-2">
+        <div className="text-ui-body font-medium text-ink-secondary mb-2">
           Reason
         </div>{" "}
         <div className="flex flex-col gap-1.5">
@@ -186,10 +185,10 @@ export function DeclineModalV2({ estimate, onClose, onSaved, reasonOnly = false 
               <React.Fragment key={r.code}>
                 <label
                   className={cn(
-                    "flex items-center gap-2.5 px-3 py-2 rounded-xs cursor-pointer",
+                    "flex min-h-11 items-center gap-2 px-3 py-2 rounded-sm cursor-pointer",
                     "text-ui-body border-hairline transition-colors",
                     selected
-                      ? "bg-zinc-50 border-zinc-900 text-zinc-900"
+                      ? "bg-[var(--waves-ice)] border-[var(--waves-ocean)] text-[var(--waves-navy)]"
                       : "bg-white border-zinc-300 text-ink-secondary hover:bg-zinc-50",
                   )}
                 >
@@ -233,13 +232,13 @@ export function DeclineModalV2({ estimate, onClose, onSaved, reasonOnly = false 
           })}
         </div>{" "}
       </DialogBody>{" "}
-      <DialogFooter>
+      <DialogFooter className="max-md:portrait:pb-[140px] max-md:!grid max-md:grid-cols-2 max-md:[&>button]:px-2">
         {" "}
-        <Button variant="secondary" onClick={onClose} disabled={saving}>
+        <Button variant="ghost" onClick={onClose} disabled={saving}>
           Cancel
         </Button>{" "}
         <Button
-          variant={reasonOnly ? "primary" : "danger"}
+          variant="primary"
           onClick={handleSave}
           disabled={saving || incomplete}
         >
@@ -309,7 +308,7 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
   return (
     <Dialog open onClose={handleClose} size="md">
       {" "}
-      <DialogHeader>
+      <DialogHeader className="[overflow-wrap:anywhere]">
         {" "}
         <DialogTitle>Extend estimate</DialogTitle>{" "}
         <div className="text-ui-body text-ink-secondary mt-0.5">
@@ -331,17 +330,17 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
       </DialogHeader>{" "}
       <DialogBody>
         {" "}
-        <div className="text-ui-body font-medium text-ink-secondary uppercase tracking-label mb-2">
+        <div className="text-ui-body font-medium text-ink-secondary mb-2">
           Add time
         </div>{" "}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 mb-3">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-3 [&>button]:px-2">
           {EXTEND_PRESETS.map((d) => {
             const selected = days === d;
             return (
               <Button
                 key={d}
-                type="button"
-                variant="secondary" aria-pressed={selected}
+                className="aria-pressed:!bg-[var(--waves-ice)]"
+                aria-pressed={selected}
                 onClick={() => setDays(d)}
               >
                 +{d} days
@@ -349,8 +348,8 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
             );
           })}{" "}
           <Button
-            type="button"
-            variant="secondary" aria-pressed={days === "custom"}
+            className="aria-pressed:!bg-[var(--waves-ice)]"
+            aria-pressed={days === "custom"}
             onClick={() => setDays("custom")}
           >
             Custom
@@ -395,9 +394,9 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
           </span>{" "}
         </label>{" "}
       </DialogBody>{" "}
-      <DialogFooter>
+      <DialogFooter className="max-md:portrait:pb-[140px] max-md:!grid max-md:grid-cols-2 max-md:[&>button]:px-2">
         {" "}
-        <Button variant="secondary" onClick={onClose} disabled={sending}>
+        <Button variant="ghost" onClick={onClose} disabled={sending}>
           Cancel
         </Button>{" "}
         <Button

@@ -378,11 +378,13 @@ describe('saved estimate send confirmation',()=>{
   expect(await screen.findByText('Suggested')).toBeInTheDocument();
   expect(screen.getByText('0/4 selected')).toBeInTheDocument();
 
-  fireEvent.change(screen.getByLabelText('Filter products by name or EPA #'),{target:{value:'7969'}});
+  const search = screen.getByRole('searchbox', { name: 'Search' });
+  expect(search).not.toHaveAttribute('placeholder');
+  fireEvent.change(search,{target:{value:'7969'}});
   expect(screen.getByText('Termidor SC')).toBeInTheDocument();
   expect(screen.queryByText('LESCO 0-0-16')).not.toBeInTheDocument();
 
-  fireEvent.change(screen.getByLabelText('Filter products by name or EPA #'),{target:{value:''}});
+  fireEvent.change(search,{target:{value:''}});
   fireEvent.click(screen.getByLabelText('Attach Termidor SC Label'));
   fireEvent.click(screen.getByLabelText('Attach Termidor SC SDS'));
   fireEvent.click(screen.getByLabelText('Attach LESCO 0-0-16 Label'));

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Customer 360 — "Cancel plan…" (cancel-flow lane C3).
 //
 // Admin-side cancellation on the SAME engine the customer portal uses. The
@@ -21,7 +22,6 @@ import {
   Radio,
   Select,
   Textarea,
-  cn,
 } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
 import { formatETDate, formatETDateOnly } from "../../lib/timezone";
@@ -62,7 +62,7 @@ function CancelReasonField({ reasonCode, onChange, reasonCodes, required, disabl
     const label = acceptedReasonCode ? (REASON_LABELS[acceptedReasonCode] || acceptedReasonCode) : "None recorded";
     return (
       <div className="flex flex-col gap-1 sm:col-span-2">
-        <span className="text-12 uppercase tracking-label text-ink-secondary">Reason (from original cancellation)</span>
+        <span className="text-14 font-medium text-ink-secondary">Reason (from original cancellation)</span>
         <div className="px-3 py-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 text-14 text-zinc-900">
           {label}
         </div>
@@ -73,7 +73,7 @@ function CancelReasonField({ reasonCode, onChange, reasonCodes, required, disabl
   const quickCodes = QUICK_REASON_CODES.filter((code) => available.includes(code));
   return (
     <div className="flex flex-col gap-2 sm:col-span-2">
-      <label htmlFor="cancel-plan-reason" className="text-12 uppercase tracking-label text-ink-secondary">
+      <label htmlFor="cancel-plan-reason" className="text-14 font-medium text-ink-secondary">
         Reason {required ? "(required)" : "(optional)"}
       </label>
       {quickCodes.length > 0 && (
@@ -81,21 +81,16 @@ function CancelReasonField({ reasonCode, onChange, reasonCodes, required, disabl
           {quickCodes.map((code) => {
             const selected = reasonCode === code;
             return (
-              <button
+              <Button
                 key={code}
                 type="button"
                 disabled={disabled}
                 aria-pressed={selected}
                 onClick={() => onChange(code)}
-                className={cn(
-                  "min-h-8 px-2.5 py-1 rounded-sm border-hairline text-14 transition-colors u-focus-ring disabled:opacity-50",
-                  selected
-                    ? "bg-zinc-900 text-white border-zinc-900"
-                    : "bg-white text-zinc-800 border-zinc-300 hover:bg-zinc-50",
-                )}
+                className="min-h-11 px-3 aria-pressed:!bg-[var(--waves-ice)]"
               >
                 {REASON_LABELS[code] || code}
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -283,8 +278,8 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
     <Dialog open onClose={() => !running && onClose()} size="md" layer={layer}>
       <DialogHeader>
         <DialogTitle>Cancel plan</DialogTitle>
-        <div className="text-14 text-ink-secondary mt-1">
-          {customer.firstName} {customer.lastName} — same engine the customer portal uses. Nothing happens until you press the red button.
+        <div className="text-14 text-ink-secondary mt-1 [overflow-wrap:anywhere]">
+          {customer.firstName} {customer.lastName}
         </div>
       </DialogHeader>
       <DialogBody className="flex flex-col gap-4 text-14">
@@ -296,7 +291,7 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
           <>
             {/* SCOPE */}
             <fieldset className="flex flex-col gap-2 border-0 p-0 m-0 min-w-0">
-              <legend className="text-12 uppercase tracking-label text-ink-secondary mb-1 p-0">Scope</legend>
+              <legend className="text-14 font-medium text-ink-secondary mb-1 p-0">Scope</legend>
               <Radio
                 id="cancel-plan-scope-all"
                 name="cancel-plan-scope"
@@ -351,7 +346,6 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
                     <span>An unfinished cancellation of {r.labels.join(", ")} still has follow-up steps open.</span>
                     <Button
                       size="sm"
-                      variant="secondary"
                       className="shrink-0 whitespace-nowrap"
                       disabled={running}
                       onClick={() => { setWholeAccount(false); setFamilies([...r.families]); }}
@@ -365,7 +359,7 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
             {/* EFFECTIVE DATE — only a choice for an annual-prepay whole-account cancel */}
             {wholeAccount && prepay && (
               <fieldset className="flex flex-col gap-2 border-0 p-0 m-0 min-w-0">
-                <legend className="text-12 uppercase tracking-label text-ink-secondary mb-1 p-0">Effective</legend>
+                <legend className="text-14 font-medium text-ink-secondary mb-1 p-0">Effective</legend>
                 <Radio
                   id="cancel-plan-effective-term"
                   name="cancel-plan-effective"
@@ -443,7 +437,7 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
                 acceptedReasonCode={preview?.reasonCode || null}
               />
               <label className="flex flex-col gap-1 sm:col-span-2">
-                <span className="text-12 uppercase tracking-label text-ink-secondary">Note (optional)</span>
+                <span className="text-14 font-medium text-ink-secondary">Note (optional)</span>
                 <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} disabled={running} maxLength={2000} aria-label="Note" />
               </label>
             </div>
@@ -543,12 +537,12 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
           <div className="px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-14">{runErr}</div>
         )}
       </DialogBody>
-      <DialogFooter>
-        <Button variant="secondary" onClick={onClose} disabled={running}>
+      <DialogFooter className="max-md:portrait:pb-[140px] max-md:!grid max-md:grid-flow-col max-md:auto-cols-fr max-md:[&>button]:px-2 [overflow-wrap:anywhere]">
+        <Button variant="ghost" onClick={onClose} disabled={running}>
           {result ? "Close" : "Close without cancelling"}
         </Button>
         {!result && (
-          <Button variant="danger" onClick={commit} disabled={!canCommit}>
+          <Button variant="primary" onClick={commit} disabled={!canCommit}>
             {running ? "Working…" : `Cancel ${scopeLabel}`}
           </Button>
         )}

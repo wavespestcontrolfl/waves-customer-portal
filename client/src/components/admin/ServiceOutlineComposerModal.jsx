@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -344,13 +345,13 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
   const staleReasons = activeOutline?.staleReasons || savedOutline?.staleReasons || [];
 
   return createPortal(
-    <div className="fixed inset-0 z-[120] flex items-end justify-center bg-zinc-950/45 md:items-center md:p-4" role="dialog" aria-modal="true">
+    <div className="ui-dialog fixed inset-0 z-[120] flex items-end justify-center bg-zinc-950/45 md:items-center md:p-4" role="dialog" aria-modal="true" aria-labelledby="outline-heading">
       <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-t-md border border-zinc-200 bg-white shadow-xl md:rounded-md max-md:box-border max-md:h-full max-md:max-h-full max-md:max-w-none max-md:rounded-none max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)] max-md:pl-[env(safe-area-inset-left)] max-md:pr-[env(safe-area-inset-right)]">
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-zinc-200 px-5 py-4">
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            <div className="flex flex-wrap items-center gap-2">
               <Sprout size={18} strokeWidth={1.75} className="text-emerald-700" />
-              <h2 className="text-base font-medium text-zinc-950">{program ? program.heading : "Lawn service outline"}</h2>
+              <h2 id="outline-heading" className="ui-dialog-title text-18 font-medium">{program ? program.heading : "Lawn service outline"}</h2>
               {validation.status && (
                 <Badge tone={statusTone(validation.status)} className="inline-flex items-center gap-1">
                   {validationIcon(validation.status)}
@@ -369,19 +370,19 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
               </div>
             )}
             {hasExistingSnapshot && (
-              <p className="mt-2 text-xs leading-5 text-zinc-500">
+              <p className="mt-2 text-14 leading-5 text-zinc-500">
                 Existing packet snapshot · Content {activeOutline.contentLibraryVersion || "v?"} · Protocol {activeOutline.protocolVersion || "v?"} · Product facts {activeOutline.productRegistryVersion || "v?"}
               </p>
             )}
             {staleReasons.length > 0 && (
-              <div className="mt-2 rounded-xs border border-red-200 bg-red-50 px-3 py-2 text-xs leading-5 text-red-800">
+              <div className="mt-2 rounded-xs border border-red-200 bg-red-50 px-3 py-2 text-14 leading-5 text-red-800">
                 Regenerate recommended: {staleReasons.join(", ")}.
               </div>
             )}
           </div>
-          <button type="button" onClick={onClose} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xs border border-zinc-300 text-zinc-600 hover:bg-zinc-50" aria-label="Close">
+          <Button variant="ghost" onClick={onClose} className="w-11 shrink-0" aria-label="Close">
             <X size={16} strokeWidth={1.75} />
-          </button>
+          </Button>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto lg:grid lg:overflow-hidden lg:grid-cols-[280px_minmax(0,1fr)_300px]">
@@ -389,7 +390,7 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
             <div className="space-y-4">
               {!program && (
                 <label className="block">
-                  <span className="text-xs font-medium uppercase tracking-wide text-zinc-500">Turf type</span>
+                  <span className="text-14 font-medium text-zinc-500">Turf type</span>
                   <select value={turfType} onChange={(event) => setTurfType(event.target.value)} className="mt-1 h-10 w-full rounded-xs border border-zinc-300 bg-white px-3 text-sm text-zinc-900">
                     {TURF_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>{option.label}</option>
@@ -399,7 +400,7 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
               )}
 
               <label className="block">
-                <span className="text-xs font-medium uppercase tracking-wide text-zinc-500">Detail level</span>
+                <span className="text-14 font-medium text-zinc-500">Detail level</span>
                 <select value={detailLevel} onChange={(event) => setDetailLevel(event.target.value)} className="mt-1 h-10 w-full rounded-xs border border-zinc-300 bg-white px-3 text-sm text-zinc-900">
                   <option value="concise">Concise</option>
                   <option value="standard">Standard</option>
@@ -412,20 +413,20 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
                   <input type="checkbox" checked={includeProductCards} onChange={(event) => setIncludeProductCards(event.target.checked)} className="mt-1" />
                   <span>
                     Include approved product cards
-                    <span className="block text-xs leading-5 text-zinc-500">Only products with approved public facts can show.</span>
+                    <span className="block text-14 leading-5 text-zinc-500">Only products with approved public facts can show.</span>
                   </span>
                 </label>
               )}
 
-              <Button type="button" variant="secondary" className="w-full justify-center" onClick={loadPreview} disabled={loading}>
+              <Button type="button" className="w-full justify-center" onClick={loadPreview} disabled={loading}>
                 <RefreshCw size={14} strokeWidth={1.75} className="mr-2" />
                 {loading ? "Refreshing..." : "Refresh Preview"}
               </Button>
 
               {packet?.id && (
                 <div className="rounded-xs border border-zinc-200 bg-white p-3">
-                  <div className="text-xs font-medium uppercase tracking-wide text-zinc-500">Regeneration</div>
-                  <p className="mt-1 text-xs leading-5 text-zinc-500">Creates a new packet from current approved modules, facts, protocol, and local rules.</p>
+                  <div className="text-14 font-medium text-zinc-500">Regeneration</div>
+                  <p className="mt-1 text-14 leading-5 text-zinc-500">Creates a new packet from current approved modules, facts, protocol, and local rules.</p>
                   {confirmJurisdiction && (
                     <label className="mt-2 block text-sm text-zinc-700">
                       Which fertilizer rule applies to this service address?
@@ -441,7 +442,7 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
                     <input type="checkbox" checked={revokeOldOnRegenerate} onChange={(event) => setRevokeOldOnRegenerate(event.target.checked)} className="mt-1" />
                     <span>Revoke previous link only if the new outline is ready to share</span>
                   </label>
-                  <Button type="button" variant="secondary" className="mt-3 w-full justify-center" onClick={regenerate} disabled={saving || loading || (confirmJurisdiction && !selectedJurisdiction)}>
+                  <Button type="button" className="mt-3 w-full justify-center" onClick={regenerate} disabled={saving || loading || (confirmJurisdiction && !selectedJurisdiction)}>
                     <RefreshCw size={14} strokeWidth={1.75} className="mr-2" />
                     Regenerate
                   </Button>
@@ -468,9 +469,9 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
                       {outline.productCards.map((product) => (
                         <div key={product.id} className="rounded-md border border-zinc-200 p-3">
                           <div className="text-sm font-medium text-zinc-950">{product.name}</div>
-                          <div className="mt-1 text-xs text-zinc-500">{product.category}</div>
+                          <div className="mt-1 text-14 text-zinc-500">{product.category}</div>
                           <p className="mt-2 text-sm leading-5 text-zinc-600">{product.summary}</p>
-                          {product.epaRegistrationNumber && <div className="mt-2 text-xs text-zinc-500">EPA Reg. No. {product.epaRegistrationNumber}</div>}
+                          {product.epaRegistrationNumber && <div className="mt-2 text-14 text-zinc-500">EPA Reg. No. {product.epaRegistrationNumber}</div>}
                         </div>
                       ))}
                     </div>
@@ -532,7 +533,7 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
                         </span>
                         <span>
                           <span className="block font-medium text-zinc-900">{formatEventLabel(event.event_type)}</span>
-                          <span className="block text-xs text-zinc-500">{formatEventTime(event.created_at)}</span>
+                          <span className="block text-14 text-zinc-500">{formatEventTime(event.created_at)}</span>
                         </span>
                       </li>
                     ))}
@@ -543,22 +544,22 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
           </aside>
         </div>
 
-        <div className="grid shrink-0 grid-cols-2 gap-2 border-t border-zinc-200 bg-white px-5 py-3 md:flex md:flex-wrap md:items-center md:justify-end">
-          <Button type="button" variant="secondary" onClick={() => saveDraft()} disabled={saving || loading}>
+        <div className="u-mobile-slider flex shrink-0 gap-2 max-md:portrait:pb-[140px] border-t border-zinc-200 bg-white px-5 py-3 md:flex-wrap md:items-center md:justify-end">
+          <Button type="button" onClick={() => saveDraft()} disabled={saving || loading}>
             {saving ? "Saving..." : "Save Draft"}
           </Button>
-          <Button type="button" variant="secondary" onClick={copyLink} disabled={saving || loading || blocked || (existingMode && !publicUrl)}>
+          <Button type="button" onClick={copyLink} disabled={saving || loading || blocked || (existingMode && !publicUrl)}>
             <Copy size={14} strokeWidth={1.75} className="mr-2" />
             {existingMode && !publicUrl ? "Current Link Hidden" : existingMode ? "Copy Current Link" : "Copy Link"}
           </Button>
-          <Button type="button" variant="secondary" onClick={openPublicLink} disabled={!publicUrl}>
+          <Button type="button" onClick={openPublicLink} disabled={!publicUrl}>
             Open Link
           </Button>
-          <Button type="button" variant="secondary" onClick={() => send("sms")} disabled={!!sending || blocked || !estimate?.customerPhone}>
+          <Button type="button" onClick={() => send("sms")} disabled={!!sending || blocked || !estimate?.customerPhone}>
             <MessageSquare size={14} strokeWidth={1.75} className="mr-2" />
             {sending === "sms" ? "Sending..." : existingMode ? "Send Existing SMS" : "Send SMS"}
           </Button>
-          <Button type="button" variant="secondary" onClick={() => send("email")} disabled={!!sending || blocked || !estimate?.customerEmail}>
+          <Button type="button" onClick={() => send("email")} disabled={!!sending || blocked || !estimate?.customerEmail}>
             <Mail size={14} strokeWidth={1.75} className="mr-2" />
             {sending === "email" ? "Sending..." : existingMode ? "Send Existing Email" : "Send Email"}
           </Button>
