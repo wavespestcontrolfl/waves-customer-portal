@@ -8,6 +8,7 @@ import { seriesScopeSaveNotice, showScheduleSaveNotice } from './ScheduleSaveNot
 // field sent here). Parent refetches the schedule on success so the
 // checkout sheet's totals reflect the change.
 
+import { buttonStyles } from '../ui/Button';
 import { createPortal } from 'react-dom';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { X, ChevronRight, Check } from 'lucide-react';
@@ -303,10 +304,10 @@ export default function MobileServiceEditModal({
   if (!service) return null;
 
   return createPortal(
-    <div className={`fixed inset-0 z-[115] bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}>
+    <div className={`ui-dialog visit-sheet fixed inset-0 z-[115] bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}>
       {/* Header: X + title + Save */}
       <div
-        className="box-border sticky top-0 z-[1] shrink-0 bg-white border-b border-hairline border-zinc-200 flex items-center"
+        className="box-border sticky top-0 z-[1] shrink-0 bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
         style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
         <button
@@ -328,9 +329,9 @@ export default function MobileServiceEditModal({
           type="button"
           onClick={() => handleSave()}
           disabled={saving}
-          className="bg-zinc-900 text-white font-medium u-focus-ring"
+          className={buttonStyles({ density: 'comfortable' })}
           style={{
-            height: 56,
+            height: 44,
             padding: '0 18px',
             fontSize: 15,
             opacity: saving ? 0.6 : 1,
@@ -340,11 +341,11 @@ export default function MobileServiceEditModal({
         </button>
       </div>
 
-      <div className="mx-auto" style={{ maxWidth: 560 }}>
+      <div className="mx-auto pb-[calc(140px+env(safe-area-inset-bottom,0px))]" style={{ maxWidth: 560 }}>
         {/* Tier list */}
         <div
           className="uppercase tracking-label font-medium text-ink-tertiary"
-          style={{ fontSize: 11, padding: '18px 16px 10px' }}
+          style={{ fontSize: 14, padding: '18px 16px 10px' }}
         >
           {baseName.toUpperCase()}: CHOOSE ONE
         </div>
@@ -374,7 +375,7 @@ export default function MobileServiceEditModal({
                   </div>
                   <div
                     className="text-ink-tertiary u-nums"
-                    style={{ fontSize: 12, marginTop: 2 }}
+                    style={{ fontSize: 14, marginTop: 2 }}
                   >
                     {opt.duration} min · {opt.subtitle}
                   </div>
@@ -391,11 +392,11 @@ export default function MobileServiceEditModal({
                   style={{
                     width: 22,
                     height: 22,
-                    background: selected ? '#18181B' : 'transparent',
+                    background: selected ? 'var(--waves-navy, currentColor)' : 'transparent',
                     border: selected ? 'none' : '1.5px solid #D4D4D8',
                   }}
                 >
-                  {selected && <Check size={14} className="text-white" strokeWidth={3} />}
+                  {selected && <Check size={14} style={{ color: 'var(--surface-primary, white)' }} strokeWidth={3} />}
                 </span>
               </button>
             );
@@ -443,7 +444,7 @@ export default function MobileServiceEditModal({
             <div
               id={priceScopeLabelId}
               className="uppercase tracking-label font-medium text-ink-tertiary"
-              style={{ fontSize: 11, padding: '18px 16px 10px' }}
+              style={{ fontSize: 14, padding: '18px 16px 10px' }}
             >
               Apply price change to
             </div>
@@ -474,11 +475,11 @@ export default function MobileServiceEditModal({
                       style={{
                         width: 22,
                         height: 22,
-                        background: selected ? '#18181B' : 'transparent',
+                        background: selected ? 'var(--waves-navy, currentColor)' : 'transparent',
                         border: selected ? 'none' : '1.5px solid #D4D4D8',
                       }}
                     >
-                      {selected && <Check size={14} className="text-white" strokeWidth={3} />}
+                      {selected && <Check size={14} style={{ color: 'var(--surface-primary, white)' }} strokeWidth={3} />}
                     </span>
                   </button>
                 );
@@ -580,7 +581,7 @@ export default function MobileServiceEditModal({
           />
           <span
             className="text-ink-tertiary"
-            style={{ fontSize: 13 }}
+            style={{ fontSize: 14 }}
           >
             mins
           </span>
@@ -604,7 +605,7 @@ export default function MobileServiceEditModal({
         >
           <div
             className="uppercase tracking-label font-medium text-ink-tertiary"
-            style={{ fontSize: 11, marginBottom: 6 }}
+            style={{ fontSize: 14, marginBottom: 6 }}
           >
             Notes
           </div>
@@ -618,18 +619,18 @@ export default function MobileServiceEditModal({
             className="w-full text-zinc-900 u-focus-ring"
             style={{ fontSize: 14, background: 'transparent', border: 'none', outline: 'none', resize: 'vertical', minHeight: 60, padding: 0 }}
             hintClassName="text-ink-tertiary"
-            hintStyle={{ fontSize: 12, marginTop: 4 }}
+            hintStyle={{ fontSize: 14, marginTop: 4 }}
           />
         </div>
 
         {sharedStopAsk && (
           <div role="group" aria-label="This stop has more than one service" style={{ padding: '12px 16px', fontSize: 14 }} className="text-zinc-900">
             <div className="font-medium">This stop has more than one service. Nothing was changed.</div>
-            <div className="flex gap-2" style={{ marginTop: 10 }}>
-              <button type="button" disabled={saving} onClick={() => handleSave('together')} className="bg-zinc-900 text-white font-medium u-focus-ring" style={{ minHeight: 44, padding: '0 14px', fontSize: 14, borderRadius: 6 }}>
+            <div className="grid grid-cols-2 gap-2" style={{ marginTop: 10 }}>
+              <button type="button" disabled={saving} onClick={() => handleSave('together')} className={buttonStyles({ density: 'comfortable', className: 'w-full' })} style={{ minHeight: 44, padding: '0 14px', fontSize: 14, borderRadius: 6 }}>
                 Change the whole stop
               </button>
-              <button type="button" disabled={saving} onClick={() => handleSave('separate')} className="bg-white text-zinc-900 font-medium u-focus-ring border border-zinc-300" style={{ minHeight: 44, padding: '0 14px', fontSize: 14, borderRadius: 6 }}>
+              <button type="button" disabled={saving} onClick={() => handleSave('separate')} className={buttonStyles({ density: 'comfortable', className: 'w-full' })} style={{ minHeight: 44, padding: '0 14px', fontSize: 14, borderRadius: 6 }}>
                 Separate this service
               </button>
             </div>
@@ -638,7 +639,7 @@ export default function MobileServiceEditModal({
         {error && (
           <div
             className="text-alert-fg"
-            style={{ padding: '12px 16px', fontSize: 13 }}
+            style={{ padding: '12px 16px', fontSize: 14 }}
           >
             {error}
           </div>

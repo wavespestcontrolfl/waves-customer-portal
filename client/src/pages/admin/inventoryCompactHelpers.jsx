@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Plus, Search, X } from "lucide-react";
-import { Button, Input, Select, cn } from "../../components/ui";
+import {
+  ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input, Select, cn,
+} from "../../components/ui";
 
 const formatStatCount = (value) => (value == null ? "—" : String(value));
 const formatStockText = (p) =>
@@ -251,5 +253,41 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
       </div>
       <ExtraCountsStrip open={countsOpen} items={extra} onSelect={openTabShortcut} />
     </>
+  );
+}
+
+// A delete names what it removes, and a refusal (the product still has
+// records) is shown here, where the decision is being made.
+export function ConfirmDeleteDialog({ title, action, onCancel, onConfirm, children }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const confirm = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await onConfirm();
+    } catch (e) {
+      setError(e?.message || "Request failed");
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open size="sm" onClose={busy ? undefined : onCancel}>
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+      </DialogHeader>
+      <DialogBody>
+        <div className="text-ui-body">{children}</div>
+        {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
+      </DialogBody>
+      <DialogFooter>
+        <div className="grid w-full grid-cols-2 gap-2">
+          <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={onCancel}>Cancel</Button>
+          <Button type="button" variant="primary" className="w-full" disabled={busy} onClick={confirm}>
+            {busy ? "Deleting…" : action}
+          </Button>
+        </div>
+      </DialogFooter>
+    </Dialog>
   );
 }

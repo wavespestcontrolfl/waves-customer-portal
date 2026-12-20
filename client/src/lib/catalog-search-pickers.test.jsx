@@ -258,11 +258,12 @@ describe('MobileItemDiscountPickerSheet multi-word search', () => {
     render(<MobileItemDiscountPickerSheet desktopVisible onClose={() => {}} onSelect={() => {}} />);
     await screen.findByText('WaveGuard Gold 15% Off');
 
-    fireEvent.change(screen.getByPlaceholderText('Search'), { target: { value: 'wave 15' } });
+    const input = screen.getByRole('searchbox', { name: 'Search' });
+    fireEvent.change(input, { target: { value: 'wave 15' } });
     expect(screen.getByText('WaveGuard Gold 15% Off')).toBeInTheDocument();
     expect(screen.queryByText('New Neighbor $25 Off')).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByPlaceholderText('Search'), { target: { value: '12.5%' } });
+    fireEvent.change(input, { target: { value: '12.5%' } });
     expect(screen.getByText('Loyalty')).toBeInTheDocument();
     expect(screen.getByText('12.5%')).toBeInTheDocument();
     expect(screen.queryByText('13%')).not.toBeInTheDocument();
