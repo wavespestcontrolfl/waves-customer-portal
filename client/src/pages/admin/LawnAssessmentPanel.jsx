@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { cleanSearchInput, matchesRecordQuery } from "@search-query";
-import { ArrowLeft, Leaf } from "lucide-react";
+import { ArrowLeft, Leaf, Plus } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import ActionSlider from "../../components/admin/ActionSlider";
 import {
@@ -130,10 +130,36 @@ function CapturePhotoTips({ open, onToggle }) {
   );
 }
 
+// The customer search on the list step. While it is on screen the hub header
+// shows New Assessment, which puts the cursor in this search.
+function CustomerSearch({ value, onChange, onSecondaryNav }) {
+  const searchRef = useRef(null);
+  useEffect(() => {
+    if (!onSecondaryNav) return undefined;
+    onSecondaryNav({
+      actions: [
+        { key: "new-assessment", label: "New Assessment", icon: Plus, onClick: () => searchRef.current.focus() },
+      ],
+    });
+    return () => onSecondaryNav(null);
+  }, [onSecondaryNav]);
+  return (
+    <SearchInput
+      ref={searchRef}
+      value={value}
+      onChange={onChange}
+      aria-label="Search today's lawn customers"
+    />
+  );
+}
+
 // `embedded` — rendered as the "Field Assessment" tab inside
 // AssessmentsHubPage: the hub owns the AdminCommandHeader, so skip ours and
-// render the Back action as an inline button instead.
-export default function LawnAssessmentPanel({ embedded = false }) {
+// render the Back action as an inline button instead. With `onSecondaryNav`
+// the hub header also owns New Assessment (same spot as Schedule's Add
+// Appointment): it puts the cursor in the customer search, and tapping a
+// customer starts their assessment.
+export default function LawnAssessmentPanel({ embedded = false, onSecondaryNav }) {
   // 'profile' step lets the tech edit a customer's turf profile from
   // the lawn-care surface — feeds the WaveGuard plan engine later.
   const [step, setStep] = useState("select"); // select, capture, analyzing, review, history, profile
@@ -564,10 +590,10 @@ export default function LawnAssessmentPanel({ embedded = false }) {
       {/* STEP 1: Select Customer */}
       {step === "select" && (
         <div>
-          <SearchInput
+          <CustomerSearch
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            aria-label="Search today's lawn customers"
+            onSecondaryNav={onSecondaryNav}
           />{" "}
           <div className="mt-3 grid grid-cols-1 gap-2">
             {filteredCustomers.slice(0, 20).map((c) => (
@@ -608,7 +634,6 @@ export default function LawnAssessmentPanel({ embedded = false }) {
                     label="Customer actions"
                     className="max-w-full"
                     actions={[
-                      { key: "assess", label: "New Assessment", density: "touch", onClick: () => startAssessment(c) },
                       { key: "profile", label: "Profile", density: "touch", onClick: () => { setSelectedCustomer(c); loadTurfProfile(c.id); } },
                       { key: "history", label: "History", density: "touch", onClick: () => { loadHistory(c.id); setSelectedCustomer(c); } },
                     ]}
