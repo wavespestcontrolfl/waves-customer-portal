@@ -721,7 +721,8 @@ describe("DashboardPageV2 sections", () => {
       "Google Reviews", "Call → Booking", "Net Plan Revenue", "Net Customers", "Retention",
       "Collection Rate", "AR Days", "Autopay Coverage", "Card Balance Owed",
     ]) {
-      const tile = screen.getAllByText(label).map((node) => node.parentElement.textContent).find((text) => text.startsWith(label) && text.includes("—"));
+      const tile = screen.getAllByText(label).filter((node) => node.tagName !== "H2").map((node) => node.parentElement.textContent)
+        .find((text) => text.startsWith(label) && text.includes("—"));
       expect(tile, label).toMatch(/unavailable$/);
     }
     expect(screen.getAllByText("card balance not counted")).toHaveLength(2);
