@@ -11,6 +11,8 @@ const { etParts, etDateString } = require('../utils/datetime-et');
 const { drawFieldMasthead, drawFieldFooter } = require('./pdf/field-pdf');
 const { PDF_COLORS: ink, PDF_TYPE } = require('./pdf/pdf-tokens');
 
+const { labelSections, searchAliases, referenceFor, catalogLabel, archivedReference } = require('./protocol-product-documents');
+
 const columns = ['id', 'service_key', 'name', 'category'];
 // These catalog identities still use the name rules on the job card. Never
 // publish a new service just because its category has a fallback program.
@@ -101,27 +103,36 @@ const documents = [...identity, 'label_url', 'sds_url', 'label_rate_review'];
 const selectable = { active: true, tech_selectable: true };
 
 async function listFieldProducts(db) {
-  const rows = await db('products_catalog').where(selectable).select(identity);
-  return rows.map(p => ({ id: p.id, product: clean(p.name), epa: p.epa_reg_number, formulation: p.formulation }))
+  const rows = await db('products_catalog').where(selectable).select([...identity, 'label_url']);
+  const aliases = searchAliases(rows);
+  return rows.map(p => ({ id: p.id, product: clean(p.name), epa: p.epa_reg_number, formulation: p.formulation,
+    ...(aliases.has(p.id) && { searchAlias: aliases.get(p.id) }), ...(archivedReference(p) && { archived: true }) }))
     .sort((a, b) => a.product.localeCompare(b.product));
 }
 
 async function loadFieldProduct(db, id) {
   const [p] = await db('products_catalog').where({ ...selectable, id }).select(documents);
   if (!p) return null;
+  const archive = archivedReference(p);
+  if (archive) return { ...archive, directions: [] };
   const [product] = await withDirections([{ product: p.name }], [p]);
   return product;
 }
 
-async function productSources(db, rows) {
+async function productSources(db, rows, isTree) {
   if (!rows.length) return [];
   const catalog = await db('products_catalog').where({ active: true }).select(documents);
-  const matched = rows.map(row => {
+  const refs = [];
+  const matched = rows.map((row, i) => {
     const candidates = catalog.filter(p => p.name.trim().toLowerCase() === row.product.trim().toLowerCase()
       && (!row.epa || row.epa === p.epa_reg_number));
+    if (!candidates.length || archivedReference(candidates[0])) {
+      refs[i] = referenceFor(row, catalog, isTree);
+      return null;
+    }
     return candidates.length === 1 ? candidates[0] : null;
   });
-  return withDirections(rows, matched);
+  return withDirections(rows, matched, refs);
 }
 
 function validDirection(d, pageCount) {
@@ -130,7 +141,17 @@ function validDirection(d, pageCount) {
     && [d.targets, d.method].every(v => typeof v === 'string');
 }
 
-async function withDirections(rows, matched) {
+function documentFields(p, ref) {
+  return {
+    formulation: p?.formulation || ref?.formulation,
+    sections: p ? labelSections(p) : ref?.sections,
+    labelUrl: documentLink(catalogLabel(p) || ref?.labelUrl),
+    sdsUrl: documentLink(p?.sds_url || ref?.sdsUrl),
+    ...(ref?.archived && { archived: true, documentNote: ref.documentNote }),
+  };
+}
+
+async function withDirections(rows, matched, refs = []) {
   const status = await checkReviewedRateSources([...new Set(matched.filter(Boolean))]).catch(() => ({}));
   return rows.map((row, i) => {
     const p = matched[i];
@@ -141,9 +162,12 @@ async function withDirections(rows, matched) {
       ? review.directions.filter(d => validDirection(d, review.source.pageCount))
         .map(({ quote, page, useSite, targets, method }) =>
           ({ quote, page, useSite, targets, method, url: source.split('#')[0] + '#page=' + page })) : [];
-    return { product: clean(row.product), epa: row.epa || p?.epa_reg_number, formulation: p?.formulation,
-      labelUrl: documentLink(p?.label_url), sdsUrl: documentLink(p?.sds_url), directions };
+    return { product: clean(row.product), epa: row.epa || p?.epa_reg_number, ...documentFields(p, refs[i]), directions };
   }).filter(Boolean);
+}
+
+function uniqueSources(sources) {
+  return [...new Map(sources.map(r => [JSON.stringify([r.product, r.epa]), r])).values()];
 }
 
 async function loadFieldServiceDetail(db, protocols, serviceId, options) {
@@ -153,7 +177,8 @@ async function loadFieldServiceDetail(db, protocols, serviceId, options) {
   if (!service.available) return { service, available: false, unavailableReason: service.unavailableReason };
   const guide = service.programKey === 'tree_shrub' && treeShrubFieldGuide(step);
   const sources = guide?.mixRates || step.mixRates || (service.isLawn ? lawnProducts(step) : []);
-  const products = service.procedureOnly ? [] : await productSources(db, sources);
+  // A product may appear once per application method. List its documents once.
+  const products = service.procedureOnly ? [] : await productSources(db, uniqueSources(sources), Boolean(guide));
   const body = { service, products, grass: service.isLawn ? program.name : null,
     effectiveDate: step.effective_date || program.effective_date || null, primaryLines: lines(step.primary), secondaryLines: lines(step.secondary),
     safetyRules: (program.safety_rules || []).map(clean).filter(Boolean), mainGoal: clean(step.main_goal),
@@ -206,9 +231,10 @@ function renderServiceSopPdf(detail) {
     }
     if (detail.products.length) heading('Product documents');
     for (const product of detail.products) {
-      line(product.product);
-      if (product.labelUrl) line('Product label', product.labelUrl);
-      else line(product.epa ? 'EPA registration ' + product.epa : 'Label unavailable');
+      line([product.product, product.epa && product.epa !== 'N/A' && 'EPA ' + product.epa].filter(Boolean).join(' · '));
+      if (product.documentNote) line(product.documentNote);
+      if (product.labelUrl) line(product.archived ? 'Archived label' : 'Product label', product.labelUrl);
+      else line('Label unavailable');
       if (product.sdsUrl) line('Safety data sheet', product.sdsUrl);
     }
     const { count } = doc.bufferedPageRange();
