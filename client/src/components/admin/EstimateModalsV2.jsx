@@ -30,12 +30,21 @@ import {
 // redirects on 401 and retries 429 once (UI audit F0076).
 import { adminFetch } from "../../utils/admin-fetch";
 
-function EstimateActionError({ message }) {
-  if (!message) return null;
+function EstimateActionFooter({ error, onClose, busy, children }) {
   return (
-    <ActionFeedback error className="mx-5 mb-2 max-h-[25dvh] shrink-0 overflow-y-auto break-words">
-      {message}
-    </ActionFeedback>
+    <>
+      {error && (
+        <ActionFeedback error className="mx-5 mb-2 max-h-[25dvh] shrink-0 overflow-y-auto break-words">
+          {error}
+        </ActionFeedback>
+      )}
+      <DialogFooter className="max-md:portrait:pb-[140px] max-md:!grid max-md:grid-cols-2 max-md:[&>button]:px-2">
+        <Button variant="ghost" onClick={onClose} disabled={busy}>
+          Cancel
+        </Button>
+        {children}
+      </DialogFooter>
+    </>
   );
 }
 
@@ -114,20 +123,15 @@ export function FollowUpModalV2({ estimate, onClose, onSent }) {
           />
         </Field>{" "}
       </DialogBody>{" "}
-      <EstimateActionError message={actionError} />
-      <DialogFooter className="max-md:portrait:pb-[140px] max-md:!grid max-md:grid-cols-2 max-md:[&>button]:px-2">
-        {" "}
-        <Button variant="ghost" onClick={onClose} disabled={sending}>
-          Cancel
-        </Button>{" "}
+      <EstimateActionFooter error={actionError} onClose={onClose} busy={sending}>
         <Button
           variant="primary"
           onClick={handleSend}
           disabled={sending || !message.trim()}
         >
           {sending ? "Sending…" : "Send Follow-Up SMS"}
-        </Button>{" "}
-      </DialogFooter>{" "}
+        </Button>
+      </EstimateActionFooter>
     </Dialog>
   );
 }
@@ -247,20 +251,15 @@ export function DeclineModalV2({ estimate, onClose, onSaved, reasonOnly = false 
           })}
         </div>{" "}
       </DialogBody>{" "}
-      <EstimateActionError message={actionError} />
-      <DialogFooter className="max-md:portrait:pb-[140px] max-md:!grid max-md:grid-cols-2 max-md:[&>button]:px-2">
-        {" "}
-        <Button variant="ghost" onClick={onClose} disabled={saving}>
-          Cancel
-        </Button>{" "}
+      <EstimateActionFooter error={actionError} onClose={onClose} busy={saving}>
         <Button
           variant="primary"
           onClick={handleSave}
           disabled={saving || incomplete}
         >
           {saving ? "Saving…" : reasonOnly ? "Save reason" : "Mark as Lost"}
-        </Button>{" "}
-      </DialogFooter>{" "}
+        </Button>
+      </EstimateActionFooter>
     </Dialog>
   );
 }
@@ -412,12 +411,7 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
           </span>{" "}
         </label>{" "}
       </DialogBody>{" "}
-      <EstimateActionError message={actionError} />
-      <DialogFooter className="max-md:portrait:pb-[140px] max-md:!grid max-md:grid-cols-2 max-md:[&>button]:px-2">
-        {" "}
-        <Button variant="ghost" onClick={onClose} disabled={sending}>
-          Cancel
-        </Button>{" "}
+      <EstimateActionFooter error={actionError} onClose={onClose} busy={sending}>
         <Button
           variant="primary"
           onClick={handleExtend}
@@ -428,8 +422,8 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
             : silent || !hasPhone
               ? `Extend +${effectiveDays}d`
               : `Extend +${effectiveDays}d & text`}
-        </Button>{" "}
-      </DialogFooter>{" "}
+        </Button>
+      </EstimateActionFooter>
     </Dialog>
   );
 }
