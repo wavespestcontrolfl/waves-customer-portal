@@ -422,6 +422,35 @@ describe('mobile access to appointment availability', () => {
     }
   });
 
+  it.each([
+    ['saves an edited appointment note before opening the confirm step', true],
+    ['stays on the sheet without opening the confirm step when the appointment note cannot be saved', false],
+  ])('%s', async (_label, noteSaves) => {
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      if (!noteSaves) throw new Error('offline');
+      return { ok: true, json: async () => ({ success: true }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('alert', vi.fn());
+    try {
+      render(<MobileAppointmentDetailSheet service={{ ...baseService, status: 'confirmed' }} onBillingChanged={vi.fn()} onClose={vi.fn()} />);
+      fireEvent.change(screen.getByRole('textbox', { name: 'Appointment note' }), { target: { value: 'Gate unlocked by owner' } });
+      fireEvent.click(screen.getByRole('button', { name: 'No treatment needed' }));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/admin/dispatch/55/note',
+        expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ notes: 'Gate unlocked by owner' }) })));
+      if (noteSaves) {
+        expect(await screen.findByRole('button', { name: 'Complete visit' })).toBeTruthy();
+      } else {
+        await waitFor(() => expect(globalThis.alert).toHaveBeenCalled());
+        expect(screen.queryByRole('button', { name: 'Complete visit' })).toBeNull();
+        expect(screen.getByRole('textbox', { name: 'Appointment note' }).value).toBe('Gate unlocked by owner');
+      }
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps the confirm step open with the server reason when the closeout is refused, and retries on the same key', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 502, json: async () => ({ error: 'The completion text could not be sent.' }) });
     vi.stubGlobal('fetch', fetchMock);

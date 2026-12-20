@@ -53,9 +53,10 @@ async function completeWithNoTreatment(serviceId, note, idempotencyKey) {
  * @param {object} props
  * @param {object} props.service        the visit (its `id` is read)
  * @param {boolean} [props.disabled]    another action on the sheet is running
+ * @param {Function} props.beforeOpen   runs the open step once the sheet's unsaved appointment note is saved
  * @param {Function} [props.onCompleted] called with `service` once the visit is closed
  */
-export default function NoTreatmentOption({ service, disabled = false, onCompleted }) {
+export default function NoTreatmentOption({ service, disabled = false, beforeOpen, onCompleted }) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -84,7 +85,7 @@ export default function NoTreatmentOption({ service, disabled = false, onComplet
       <Button
         type="button"
         density="comfortable"
-        onClick={() => setOpen(true)}
+        onClick={() => beforeOpen(() => setOpen(true))}
         disabled={disabled}
         className="w-full"
         style={{ padding: '14px 20px', fontSize: 16 }}

@@ -1315,7 +1315,7 @@ export default function MobileAppointmentDetailSheet({
             }}
           />
           {canCompleteService && !projectBackedCompletion && (
-            <NoTreatmentOption service={service} disabled={!!actionBusy || savingNote} onCompleted={onBillingChanged} />
+            <NoTreatmentOption service={service} disabled={!!actionBusy || savingNote} beforeOpen={withSavedNote} onCompleted={onBillingChanged} />
           )}
           {canRainOut && (
             <button

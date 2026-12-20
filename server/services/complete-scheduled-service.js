@@ -5154,7 +5154,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     const runCompanionValidation = () => {
       // An invoice-issued closeout carries no form at all — companion
       // sections included (pre-push P1); the panel's guards are untouched.
-      if (isIncompleteVisit || issuedInvoiceCloseout) return null;
+      if (findingsWaived || issuedInvoiceCloseout) return null;
       const declaredCompanions = Array.isArray(completionProfile?.companions)
         ? completionProfile.companions
         : [];
@@ -5293,7 +5293,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // capture their structured findings instead of the Tree/Shrub closeout —
     // the client hides that UI in typed mode, so requiring the payload here
     // would make those jobs impossible to complete (Codex P1).
-    const treeShrubCloseoutRequired = !isIncompleteVisit
+    const treeShrubCloseoutRequired = !findingsWaived
       && !typedFindingsType
       && !issuedInvoiceCloseout
       && ['tree_shrub', 'palm'].includes(reportServiceLine);
@@ -5310,7 +5310,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // lawn + tree/shrub visit could never close on its invoice (GitHub r7
     // P1 #4127) — the legacy Tree/Shrub form gate above already does.
     const treeShrubPhotoGateRequired = treeShrubCloseoutRequired
-      || ((typedFindingsType === 'tree_shrub' || hasTreeShrubCompanion) && !isIncompleteVisit && !issuedInvoiceCloseout);
+      || ((typedFindingsType === 'tree_shrub' || hasTreeShrubCompanion) && !findingsWaived && !issuedInvoiceCloseout);
     // GATE_AWAY_WATCH (owner 2026-10-31): a performed visit whose own scheduled day is inside the member's away
     // window needs AWAY_WATCH_MIN_PHOTOS uploaded photos. Not performed (inspection_only, customer_declined,
     // incomplete) and the invoice-issued closeout (no photos submitted) are exempt. Gate off: no read, no rule.

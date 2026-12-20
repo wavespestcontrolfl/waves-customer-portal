@@ -145,7 +145,7 @@ describe('source contracts', () => {
     // Gate per observed owner, re-read until stable, then the mint lock and the invoice row.
     expect(completion).toMatch(/let gateOwner = String\(svc\.customer_id\);\s*for \(let hop = 0; ; hop \+= 1\) \{\s*await trx\.raw\(\s*'SELECT pg_advisory_xact_lock\(hashtext\(\?\), hashtext\(\?::text\)\)',\s*\['invoice-issued-closeout', gateOwner\],\s*\);\s*const gatedOwner = await trx\('scheduled_services'\)\.where\(\{ id: svc\.id \}\)\.first\('customer_id'\);[\s\S]{0,700}?svc\.customer_id = gatedOwner\.customer_id;\s*gateOwner = observedOwner;\s*\}\s*(?:\s*\/\/[^\n]*\n)*\s*const ScheduledInvoiceMint = require\('\.\.\/services\/scheduled-invoice-mint'\);\s*await ScheduledInvoiceMint\.acquireScheduledInvoiceMintLock\(trx, svc\.id\);/);
     // The companion photo gate skips the closeout like the legacy form gate.
-    expect(completion).toMatch(/const treeShrubPhotoGateRequired = treeShrubCloseoutRequired\s*\|\| \(\(typedFindingsType === 'tree_shrub' \|\| hasTreeShrubCompanion\) && !isIncompleteVisit && !issuedInvoiceCloseout\);/);
+    expect(completion).toMatch(/const treeShrubPhotoGateRequired = treeShrubCloseoutRequired\s*\|\| \(\(typedFindingsType === 'tree_shrub' \|\| hasTreeShrubCompanion\) && !findingsWaived && !issuedInvoiceCloseout\);/);
     // Committed-then-failed: released to side_effects_pending before the rethrow.
     expect(completion).toMatch(/if \(!markedSucceeded && completionAttempt\) \{\s*await CompletionAttempts\.releaseCompletionAttemptForResume\(completionAttempt, err\);\s*\}\s*logger\.error\(\s*`\[dispatch\] Post-commit error/);
     const dedupe = fs.readFileSync(path.join(__dirname, '../services/customer-dedupe.js'), 'utf8');
@@ -416,6 +416,23 @@ postgres('invoice issued ⇒ visit completed through the canonical completion (P
     expect(await mockPg('invoices').where({ customer_id: f.customerId })).toHaveLength(0);
     expect(chargeInvoiceWithSavedCard).not.toHaveBeenCalled();
     expect(ReviewService.enrollPostService).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a rodent visit with an exclusion companion', { serviceType: 'Fixture Rodent Trapping Service', category: 'rodent',
+      profile: { project_type: 'rodent_trapping', companion_types: JSON.stringify([{ type: 'rodent_exclusion' }]) } }],
+    ['a lawn visit with a tree and shrub companion', { serviceType: 'Fixture Monthly Lawn Care Service', category: 'lawn',
+      profile: { companion_types: JSON.stringify([{ type: 'tree_shrub' }]) } }],
+  ])('No treatment needed closes %s without companion findings or photos', async (_label, { profile, ...visit }) => {
+    await fixture({ ...visit, day: etDateString(), profile: { completion_mode: 'service_report', creates_service_record: true, ...profile } });
+    await mockPg('invoices').where({ id: f.invoiceId }).del();
+    const { completeScheduledService } = require('../services/complete-scheduled-service');
+    const done = await completeScheduledService({ serviceId: f.serviceId, idempotencyKey: randomUUID(),
+      body: { visitOutcome: 'inspection_only', noTreatmentNeeded: true, products: [], areasServiced: [], sendCompletionSms: false, requestReview: false },
+      actor: { techRole: 'admin', technicianId: f.techId, technician: null } });
+    expect(done).toMatchObject({ status: 200 });
+    expect((await mockPg('scheduled_services').where({ id: f.serviceId }).first()).status).toBe('completed');
+    expect(await mockPg('invoices').where({ customer_id: f.customerId })).toHaveLength(0);
   });
 
   test('a profile with companion sections closes without them (no companion_findings_required)', async () => {
