@@ -7677,10 +7677,10 @@ function CreateInvoice({
   };
   const lineAmount = invoiceLineAmount;
   const serviceLineItems = lineItems.filter((i) => i._kind !== "discount");
-  const subtotal = serviceLineItems.reduce(
-    (sum, i) => sum + Math.max(0, lineAmount(i)),
-    0,
-  );
+  // Subtotal and discount are rounded to cents before the tax, as the server does it.
+  const subtotal = Math.round(
+    serviceLineItems.reduce((sum, i) => sum + Math.max(0, lineAmount(i)), 0) * 100,
+  ) / 100;
   // GATE_DISCOUNT_STACKING: computeInvoiceLineDiscountTotal (module scope,
   // above) is the ONE place this form's discount total is computed — used
   // here AND directly by AdminInvoicesPage.discount-stacking-parity.test.jsx
@@ -7712,7 +7712,7 @@ function CreateInvoice({
     if (disc.discount_type === "free_service") return baseAmount;
     return 0;
   };
-  const totalDiscountAmt = Math.min(subtotal, lineDiscountAmt);
+  const totalDiscountAmt = Math.min(subtotal, Math.round(lineDiscountAmt * 100) / 100);
   const afterDiscount = subtotal - totalDiscountAmt;
   const isCommercial =
     selectedCustomer?.property_type === "commercial" ||
