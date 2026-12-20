@@ -125,8 +125,13 @@ describe('Admin overlay layering and safe-area guard', () => {
       expect(content, `${rel} must pad env(safe-area-inset-top)`).toContain('safe-area-inset-top');
     }
     const techHome = fs.readFileSync(path.join(SRC_ROOT, 'pages/tech/TechHomePage.jsx'), 'utf8');
-    const safeTopMatches = techHome.match(/safe-area-inset-top/g) || [];
-    // Project report overlay + ProjectServicePicker + Quick Move sheet.
-    expect(safeTopMatches.length).toBeGreaterThanOrEqual(3);
+    const fieldCss = fs.readFileSync(path.join(SRC_ROOT, 'components/tech/tech-field.css'), 'utf8');
+    // Check the report overlay and both field sheets separately. A repeated
+    // inset on one must not cover a missing inset on another.
+    expect(techHome).toMatch(/padding:\s*'env\(safe-area-inset-top[^}]*\}\}\s*onClick=\{closeProjectEditor\}/);
+    expect(techHome).toContain('tf-picker-backdrop');
+    expect(fieldCss).toMatch(/\.tf-picker-backdrop\s*\{[^}]*padding:\s*[^;]*env\(safe-area-inset-top/);
+    expect(techHome).toContain('tf-qm-backdrop');
+    expect(fieldCss).toMatch(/\.tf-qm-backdrop\s*\{[^}]*padding:\s*[^;]*env\(safe-area-inset-top/);
   });
 });

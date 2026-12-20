@@ -133,12 +133,14 @@ const STAGES = [
   { key: "estimate_sent", label: "Est. Sent" },
   { key: "estimate_viewed", label: "Est. Viewed" },
   { key: "follow_up", label: "Follow Up" },
+  { key: "negotiating", label: "Negotiating" },
   { key: "won", label: "Won" },
   { key: "active_customer", label: "Active" },
   { key: "at_risk", label: "At Risk" },
   { key: "churned", label: "Churned" },
   { key: "past_customer", label: "Past Customer" },
   { key: "lost", label: "Lost" },
+  { key: "dormant", label: "Dormant" },
 ];
 
 const STAGE_MAP = {};

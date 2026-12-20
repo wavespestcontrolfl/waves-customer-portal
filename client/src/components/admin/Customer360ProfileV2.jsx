@@ -81,7 +81,7 @@ import {
 } from "lucide-react";
 import { CustomerActionBar, customerEstimateHref } from "./StickyActionBar";
 import { canMessageCustomer, useCustomerSms } from "./customer360/CustomerSmsPanel";
-import { ActiveCodeRow, AddCodeForm, FoundCodeCard } from "./AccessCodePanels";
+import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessCodePanels";
 import HomeNoteSection from "../../pages/tech/HomeNoteSection";
 import Customer360Sections, { CUSTOMER_360_SECTIONS, CUSTOMER_WORKSPACE_SECTIONS } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
@@ -653,6 +653,7 @@ const STAGE_LABELS = {
   estimate_sent: "Est. Sent",
   estimate_viewed: "Est. Viewed",
   follow_up: "Follow Up",
+  negotiating: "Negotiating",
   won: "Won",
   active_customer: "Active",
   at_risk: "At Risk",
@@ -3032,22 +3033,19 @@ function TermiteStationsPanel({ customerId }) {
     adminFetch(`/admin/dispatch/customers/${customerId}/property-map`)
       .then((res) => {
         if (cancelled) return;
+        // The server could not read the saved stations. An empty map here would
+        // let the office draw a second set over the ones it cannot see.
+        if (res?.stationsLoaded === false) throw new Error("Saved stations could not be loaded");
         setMap(res || { available: false, reason: "empty_response" });
         setAllStations((Array.isArray(res?.stations) ? res.stations : []).map((station) => ({
           id: String(station.id),
           number: station.number,
           program: station.program || "termite",
           label: station.label || null,
-          shape: station.geometryImage && station.geometryImage.type === "circle"
-            ? station.geometryImage
-            : null,
+          shape: station.geometryImage?.type === "circle" ? station.geometryImage : null,
           stale: Boolean(station.staleMark),
         })));
-        setNumberBases({
-          termite: Number(res?.nextStationNumberByProgram?.termite) || Number(res?.nextStationNumber) || 1,
-          rodent: Number(res?.nextStationNumberByProgram?.rodent) || 1,
-          trapping: Number(res?.nextStationNumberByProgram?.trapping) || 1,
-        });
+        setNumberBases({ termite: 1, rodent: 1, trapping: 1, ...res?.nextStationNumberByProgram });
       })
       .catch((e) => {
         if (cancelled) return;
@@ -3261,7 +3259,7 @@ function TermiteStationsPanel({ customerId }) {
                   onSetStatus={() => {}}
                   onRemoveStation={removePin}
                   showStatuses={false}
-                  maxStations={Number(map?.stationCap) || 80}
+                  maxStations={Number(map.stationCap) || 80}
                   program={program}
                   disabled={saving}
                 />
@@ -3271,7 +3269,7 @@ function TermiteStationsPanel({ customerId }) {
                   {saving ? "Saving…" : "Save stations"}
                 </Button>
                 {msg && <span className="text-ui-label text-zinc-700">{msg}</span>}
-                {err && map && (
+                {err && (
                   <span className="text-ui-label text-alert-fg">{err}</span>
                 )}
               </div>
@@ -5501,7 +5499,7 @@ function CustomerWorkspaceHeader({
   const name =
     [c.firstName, c.lastName].filter(Boolean).join(" ").trim() ||
     "Unnamed customer";
-  const address = c.address ? formatAddress(c.address) : "";
+  const address = formatAddress(c.address);
   const contacts = ["", "2", "3"]
     .map((suffix) => ({
       name: c[`serviceContact${suffix}Name`],
@@ -5657,7 +5655,7 @@ function CustomerWorkspaceHeader({
                 Call
               </Button>
             )}
-            <span>{c.phone}</span>
+            <span>{phoneLabel(c.phone)}</span>
           </div>
         )}
         {c.email && (
@@ -5738,7 +5736,7 @@ function CustomerContactLinks({
           customerIdHint={customerIdHint}
           className={phoneClassName}
         >
-          {phone}
+          {phoneLabel(phone)}
         </CallBridgeLink>
       )}
       {email && (
@@ -5804,7 +5802,7 @@ function CustomerMessageTime({ message, inverted = false }) {
     </div>
   );
 }
-function CustomerSmsMessage({ message: m, embedded, reactionBadges }) {
+function CustomerSmsMessage({ message: m, reactionBadges }) {
   const inbound = m.direction === "inbound";
   return (
     <div
@@ -5817,7 +5815,7 @@ function CustomerSmsMessage({ message: m, embedded, reactionBadges }) {
     >
       {" "}
       <div>{m.body}</div>
-      {embedded && m.media?.length > 0 && (
+      {m.media?.length > 0 && (
         <Suspense fallback={<span>Loading attachments…</span>}>
           <CustomerMessageMedia
             media={m.media}
@@ -6171,6 +6169,53 @@ function CustomerOverlayNavigation({
   );
 }
 
+// One save at a time, and a good save clears the last error.
+function CustomerReviewSwitch({ c, customerId, setData, setProfileActionErr }) {
+  const [saving, setSaving] = useState(false);
+  const patch = (fields) =>
+    setData((prev) => (prev ? { ...prev, customer: { ...prev.customer, ...fields } } : prev));
+  const save = async (val) => {
+    const previous = { hasLeftGoogleReview: !!c.hasLeftGoogleReview, reviewMarkedAt: c.reviewMarkedAt || null };
+    setSaving(true);
+    setProfileActionErr("");
+    patch({ hasLeftGoogleReview: val, reviewMarkedAt: val ? new Date().toISOString() : null });
+    try {
+      await adminFetch(`/admin/customers/${customerId}`, {
+        method: "PUT",
+        body: JSON.stringify({ hasLeftGoogleReview: val }),
+      });
+    } catch (err) {
+      patch(previous);
+      setProfileActionErr(err.message || "Review status failed to save");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="flex items-center justify-between mb-4 pb-3 border-b border-hairline border-zinc-200">
+      <div>
+        <div id="has-left-review-v2-label" className="text-ui-body font-medium text-zinc-900">
+          Already left a Google review
+        </div>
+        <div id="has-left-review-v2-desc" className="text-ui-caption text-ink-secondary">
+          When on, this customer is excluded from review-request and 48h followup SMS.
+        </div>
+        {c.reviewMarkedAt && c.hasLeftGoogleReview && (
+          <div className="text-ui-caption text-ink-tertiary mt-0.5 u-nums">Marked {fmtDate(c.reviewMarkedAt)}</div>
+        )}
+      </div>
+      <Switch
+        id="has-left-review-v2"
+        aria-labelledby="has-left-review-v2-label"
+        aria-describedby="has-left-review-v2-desc"
+        checked={!!c.hasLeftGoogleReview}
+        disabled={saving}
+        onChange={save}
+      />
+    </div>
+  );
+}
+
 function CustomerProfileOverview({
   embedded,
   isAdmin,
@@ -6195,6 +6240,7 @@ function CustomerProfileOverview({
   addressNeighbors,
   setData,
   setProfileActionErr,
+  reloadCustomer,
   billingSummary,
   addressReview,
 }) {
@@ -6225,7 +6271,7 @@ function CustomerProfileOverview({
           see a 403 here. */}
       {isAdmin && <CustomerRequestsPanel customerId={customerId} />}
       {/* GET /admin/customers/:id/moves is requireAdmin: the card renders nothing until that read succeeds. */}
-      {isAdmin && <CustomerMovingCardV2 customerId={customerId} />}
+      {isAdmin && <CustomerMovingCardV2 customerId={customerId} onChanged={reloadCustomer} />}
       {/* both customer-scoped zone endpoints are requireAdmin — a
                   technician session would only 403 on expand */}
       {!embedded && isAdmin && <AdminPropertyTools customerId={customerId} />}
@@ -6309,7 +6355,7 @@ function CustomerProfileOverview({
                     {name}
                   </div>{" "}
                   <div className="text-14 text-ink-secondary truncate">
-                    {[n.phone, STAGE_LABELS[n.pipelineStage] || n.pipelineStage]
+                    {[n.phone && phoneLabel(n.phone), STAGE_LABELS[n.pipelineStage] || n.pipelineStage]
                       .filter(Boolean)
                       .join(" · ") || "No contact on file"}
                   </div>{" "}
@@ -6346,69 +6392,7 @@ function CustomerProfileOverview({
       )}
       {/* The review flag is stripped from a technician's copy: the switch would read off for every customer. */}
       {isAdmin && (
-      <div className="flex items-center justify-between mb-4 pb-3 border-b border-hairline border-zinc-200">
-        {" "}
-        <div>
-          {" "}
-          <div id="has-left-review-v2-label" className="text-ui-body font-medium text-zinc-900">
-            Already left a Google review
-          </div>{" "}
-          <div id="has-left-review-v2-desc" className="text-ui-caption text-ink-secondary">
-            When on, this customer is excluded from review-request and 48h
-            followup SMS.
-          </div>
-          {c.reviewMarkedAt && c.hasLeftGoogleReview && (
-            <div className="text-ui-caption text-ink-tertiary mt-0.5 u-nums">
-              Marked {fmtDate(c.reviewMarkedAt)}
-            </div>
-          )}
-        </div>{" "}
-        <Switch
-          id="has-left-review-v2"
-          aria-labelledby="has-left-review-v2-label"
-          aria-describedby="has-left-review-v2-desc"
-          checked={!!c.hasLeftGoogleReview}
-          disabled={!isAdmin}
-          onChange={async (val) => {
-            const previousHasLeftGoogleReview = !!c.hasLeftGoogleReview;
-            const previousReviewMarkedAt = c.reviewMarkedAt || null;
-            setData((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    customer: {
-                      ...prev.customer,
-                      hasLeftGoogleReview: val,
-                      reviewMarkedAt: val ? new Date().toISOString() : null,
-                    },
-                  }
-                : prev,
-            );
-            try {
-              await adminFetch(`/admin/customers/${customerId}`, {
-                method: "PUT",
-                body: JSON.stringify({ hasLeftGoogleReview: val }),
-              });
-            } catch (err) {
-              setData((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      customer: {
-                        ...prev.customer,
-                        hasLeftGoogleReview: previousHasLeftGoogleReview,
-                        reviewMarkedAt: previousReviewMarkedAt,
-                      },
-                    }
-                  : prev,
-              );
-              setProfileActionErr(
-                err.message || "Review status failed to save",
-              );
-            }
-          }}
-        />{" "}
-      </div>
+        <CustomerReviewSwitch c={c} customerId={customerId} setData={setData} setProfileActionErr={setProfileActionErr} />
       )}{" "}
       {!embedded && (
         <>
@@ -7832,23 +7816,19 @@ function NeighborhoodPicker({ property, onSaved, onCancel }) {
 
 function PropertyNeighborhood({ property, showAddress, onUpdated }) {
   const [changing, setChanging] = useState(false);
-  const [confirmError, setConfirmError] = useState("");
+  const [confirmState, setConfirmState] = useState({});
   const hood = property.neighborhood;
   // A link made from the customer's own words is kept out of the shared gate
   // codes until the office confirms it: the same office pick as Change, with
   // the neighborhood already shown.
   const fromCustomer = Boolean(hood) && property.neighborhoodSource === "caller";
-  const confirm = async () => {
-    setConfirmError("");
-    try {
-      const updated = await adminFetch(`/admin/neighborhood-access/properties/${property.id}/neighborhood`, {
-        method: "PUT",
-        body: JSON.stringify({ neighborhoodId: hood.id }),
-      });
-      onUpdated(updated);
-    } catch (err) {
-      setConfirmError(apiErrorMessage(err, "Could not confirm the neighborhood"));
-    }
+  const confirm = () => {
+    setConfirmState({ busy: true });
+    adminFetch(`/admin/neighborhood-access/properties/${property.id}/neighborhood`, {
+      method: "PUT",
+      body: JSON.stringify({ neighborhoodId: hood.id }),
+    }).then((updated) => { onUpdated(updated); setConfirmState({}); })
+      .catch((err) => setConfirmState({ error: apiErrorMessage(err, "Could not confirm the neighborhood") }));
   };
   // Label, street, unit and city, so two properties in one building never
   // read the same (their Change buttons name the same text).
@@ -7875,6 +7855,7 @@ function PropertyNeighborhood({ property, showAddress, onUpdated }) {
               <button
                 type="button"
                 onClick={confirm}
+                disabled={confirmState.busy}
                 aria-label={`Confirm neighborhood${showAddress ? ` for ${heading}` : ""}`}
                 className="text-ui-label text-zinc-900 underline underline-offset-2 hover:no-underline u-focus-ring"
               >
@@ -7892,7 +7873,7 @@ function PropertyNeighborhood({ property, showAddress, onUpdated }) {
           </span>
         )}
       </div>
-      {confirmError && <ActionFeedback error>{confirmError}</ActionFeedback>}
+      {confirmState.error && <ActionFeedback error>{confirmState.error}</ActionFeedback>}
       {fromCustomer && (
         <div className="py-1 text-ui-label text-ink-tertiary italic">Confirm the neighborhood to use its gate entries.</div>
       )}
@@ -7983,8 +7964,9 @@ export function CustomerNeighborhoodBlock({ customerId }) {
 // Active codes, the ones found in texts that wait for a one-tap office save,
 // and an add form. Admin-only; renders nothing at all when the section is off
 // (404) or the viewer is not a full admin (403). The visit picker uses the
-// visits the access-codes API returns with their homes.
-export function CustomerAccessCodesBlock({ customerId }) {
+// visits the access-codes API returns with their homes. `onChanged` runs after
+// a code is added, accepted or retired: that also fills the gate rows above.
+export function CustomerAccessCodesBlock({ customerId, onChanged }) {
   const [codes, setCodes] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [adding, setAdding] = useState(false);
@@ -8003,8 +7985,8 @@ export function CustomerAccessCodesBlock({ customerId }) {
         visits: Array.isArray(data?.visits) ? data.visits : null,
       });
     } catch (err) {
-      if (mine !== seq.current || err?.status === 404 || err?.status === 403) return;
-      setLoadError(apiErrorMessage(err, "Could not load access codes"));
+      if (mine !== seq.current) return;
+      setLoadError([403, 404].includes(err?.status) ? "" : apiErrorMessage(err, "Could not load access codes"));
     }
   }, [customerId]);
 
@@ -8016,10 +7998,9 @@ export function CustomerAccessCodesBlock({ customerId }) {
     return () => { seq.current += 1; };
   }, [load]);
 
-  const post = async (path, body) => {
-    await adminFetch(`/admin/access-codes${path}`, { method: "POST", body: JSON.stringify(body || {}) });
-    await load();
-  };
+  // The code is saved once this answers: a failed re-read of the rows above waits for the next one.
+  const post = (path, body) => adminFetch(`/admin/access-codes${path}`, { method: "POST", body: JSON.stringify(body || {}) })
+    .then(() => { Promise.resolve(onChanged?.()).catch(() => {}); return load(); });
 
   if (loadError) {
     return (
@@ -8373,7 +8354,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
           />
         )}
         {isAdmin && <CustomerNeighborhoodBlock customerId={customerId} />}
-        {isAdmin && <CustomerAccessCodesBlock customerId={customerId} />}
+        {isAdmin && <CustomerAccessCodesBlock customerId={customerId} onChanged={() => (isSecondarySelected ? loadScopedPrefs(selectedPropertyId) : onSaved?.())} />}
       </>
     );
   }
@@ -8514,7 +8495,7 @@ function CustomerProfileProperty({
             ["Irrigation", prefs.has_irrigation ? "Yes" : null],
           ].map(
             ([label, val]) =>
-              val && (
+              val ? (
                 <div
                   key={label}
                   className="flex justify-between py-1 text-ui-label border-b border-hairline border-zinc-200/60"
@@ -8523,7 +8504,7 @@ function CustomerProfileProperty({
                   <span className="text-ink-secondary">{label}</span>{" "}
                   <span className="text-zinc-900 u-nums">{val}</span>{" "}
                 </div>
-              ),
+              ) : null,
           )}
         </div>{" "}
         <div>
@@ -8638,7 +8619,7 @@ function CustomerProfileCompliance({
                 {nutrientRows.map((r) => (
                   <TR key={r.id}>
 
-                    <TD>{fmtDate(r.application_date)}</TD>
+                    <TD>{fmtDateOnly(r.application_date)}</TD>
                     <TD className="text-zinc-900">{r.product_name}</TD>
                     <TD className="u-nums">{r.analysis || "—"}</TD>
                     <TD className="u-nums">
@@ -8719,7 +8700,7 @@ function CustomerProfileCompliance({
                 Total nitrogen applied YTD:{" "}
                 <span className="u-nums text-zinc-900">
                   {fmtNumber(nutrientSummary.nApplied)}
-                </span>
+                </span>{" "}
                 lb N / 1k sqft
               </div>{" "}
             </div>{" "}
@@ -9063,7 +9044,7 @@ function CustomerProfileEditor({
         className="admin-shell-v2 fixed inset-0 bg-black/70 z-[1100] flex items-start sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
         onClick={(e) => {
           e.stopPropagation();
-          if (!savingEdit) setEditOpen(false);
+          if (!savingEdit && !deletingCustomer) setEditOpen(false);
         }}
       >
         {" "}
@@ -9082,7 +9063,7 @@ function CustomerProfileEditor({
               Edit customer
             </div>{" "}
             <button data-ui-text-action
-              onClick={() => !savingEdit && setEditOpen(false)}
+              onClick={() => !savingEdit && !deletingCustomer && setEditOpen(false)}
               aria-label="Close"
               className="text-ink-secondary text-22 leading-none px-1 hover:text-zinc-900 u-focus-ring"
             >
@@ -10303,7 +10284,6 @@ function CustomerConversation({
   linkRequest,
   setCommsLoaded,
   reloadCustomer,
-  retryTimeline,
   smsReply,
   setSmsReply,
   smsErr,
@@ -10356,7 +10336,6 @@ function CustomerConversation({
             <Fragment key={message.id || i}>
               <Message
                 message={message}
-                embedded={embedded}
                 reactionBadges={likeView.badges}
               />
               {message.id === likeView.likeMessageId ? (
@@ -10588,7 +10567,7 @@ function CustomerWorkspacePresentation({
                   <strong>
                     {c.firstName} {c.lastName}
                   </strong>
-                  <p className="text-14 text-ink-secondary">{c.phone}</p>
+                  <p className="text-14 text-ink-secondary">{phoneLabel(c.phone)}</p>
                 </div>
                 <Button
                   variant="secondary"
@@ -11200,7 +11179,7 @@ function useCustomerProfileEditor({
   const [editErr, setEditErr] = useState("");
   const [deletingCustomer, setDeletingCustomer] = useState(false);
   const editModalRef = useModalFocus(editOpen, () => {
-    if (!savingEdit) setEditOpen(false);
+    if (!savingEdit && !deletingCustomer) setEditOpen(false);
   });
   // Single seeding path for the edit-customer modal — the desktop pill, the
   // mobile Edit pill, and the ⋯ menu item must prefill identical fields (the
@@ -11878,7 +11857,7 @@ export default function Customer360ProfileV2({
   onClose,
   onCustomerMutation,
   onSelectCustomer,
-  feedbackEnabled = false,
+  feedbackEnabled,
   initialTab = "overview",
   initialScheduledServiceId = null,
   embedded = false,
@@ -12024,7 +12003,6 @@ export default function Customer360ProfileV2({
     revision: profileVersion,
   });
   const timeline = history.items;
-  const filteredTimeline = timeline;
   const timelineMissingSources = history.meta.missingSources || [];
   const timelineError = Boolean(history.error);
   const timelineRetrying = history.loading;
@@ -12189,7 +12167,6 @@ export default function Customer360ProfileV2({
       linkRequest={linkRequest}
       setCommsLoaded={setCommsLoaded}
       reloadCustomer={reloadCustomer}
-      retryTimeline={retryTimeline}
       smsReply={smsReply}
       setSmsReply={setSmsReply}
       smsErr={smsErr}
@@ -12227,6 +12204,7 @@ export default function Customer360ProfileV2({
         addressNeighbors={addressNeighbors}
         setData={setData}
         setProfileActionErr={setProfileActionErr}
+        reloadCustomer={reloadCustomer}
         billingSummary={billingSummary}
         addressReview={isAdmin ? (
           <CustomerGeocodeReviewPanel
@@ -12323,7 +12301,7 @@ export default function Customer360ProfileV2({
       <CustomerProfileTimeline
         isAdmin={isAdmin}
         timelineError={timelineError}
-        filteredTimeline={filteredTimeline}
+        filteredTimeline={timeline}
         setTimelineFilter={setTimelineFilter}
         timelineFilter={timelineFilter}
         retryTimeline={retryTimeline}

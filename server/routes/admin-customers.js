@@ -2118,6 +2118,18 @@ function cleanOptionalState(value) {
   return cleaned ? cleaned.slice(0, 2) : null;
 }
 
+// True when a save changes where the customer lives. "10 Main Street" resent as
+// "10 Main St" is the same place, so the stored row is normalized first.
+function customerAddressMoved(before, updates) {
+  const former = normalizeAdminAddressInput({
+    addressLine1: before.address_line1, addressLine2: before.address_line2,
+    city: before.city, state: before.state, zip: before.zip,
+  });
+  const was = { ...before, address_line1: former.addressLine1, address_line2: former.addressLine2 };
+  return ['address_line1', 'address_line2', 'city', 'state', 'zip']
+    .some((field) => updates[field] !== undefined && (updates[field] || null) !== (was[field] || null));
+}
+
 // normalizeAdminAddressInput moved to utils/intake-normalize (shared with
 // the contact-correction lane) — imported above; _private still exposes it.
 
@@ -4847,8 +4859,9 @@ const customerUpdateHandler = async (req, res, next) => {
           // move must never leave the former home's lat/lng readable beside
           // the new address — the weekly watering sweep would fetch the old
           // premise's rainfall under the new home (codex #3565 gh-r46). The
-          // async re-geocode below refills them.
-          if (['address_line1', 'city', 'state', 'zip'].some((f) => updates[f] !== undefined)) {
+          // async re-geocode below refills them. The record editor resends the
+          // address on every save, so an unchanged one keeps its pin.
+          if (customerAddressMoved(lockedBefore, updates)) {
             await trx('customers').where({ id: req.params.id }).update({ latitude: null, longitude: null });
           }
           // Only an ACTUAL rate change invalidates the attribution (codex
