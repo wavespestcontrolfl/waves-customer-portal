@@ -478,6 +478,18 @@ describe('recordManualPayment — settlement', () => {
     expect(InvoiceService.sendReceipt).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ['a timeout may still have reached the customer', 'uncertain', { ok: false, error: 'provider said so', deliveryOutcome: 'uncertain' }],
+    ['a refusal is a definite failure', 'not_sent', { ok: false, error: 'provider said so' }],
+    ['an accepted text is sent, even when the bookkeeping after it failed', 'accepted', { ok: true }],
+  ])('the receipt text says what is known: %s', async (_name, deliveryOutcome, expected) => {
+    settle(openInvoice());
+    InvoiceService.sendReceipt.mockRejectedValueOnce(Object.assign(new Error('provider said so'), { providerOutcome: { deliveryOutcome } }));
+    const out = await recordManualPayment('inv-1', { method: 'cash' });
+    expect(out.receipt).toEqual({ email: { ok: true }, sms: expected });
+    expect(ReceiptDeliveryQueue.recordOperatorReceiptDelivered.mock.calls.some(([, leg]) => leg === 'sms')).toBe(expected.ok);
+  });
+
   test('the inline receipt holds the invoice\'s receipt-job claim around both legs and hands it back with the email outcome', async () => {
     settle(openInvoice());
     await recordManualPayment('inv-1', { method: 'cash' });

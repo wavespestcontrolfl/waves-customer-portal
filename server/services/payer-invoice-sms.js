@@ -34,8 +34,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { payerTextInvoiceProblem, last10 } = require('./messaging/validators/payer-recipient');
-const { isValidNanpNumber, nanpNationalDigits } = require('../utils/phone');
+const { payerTextInvoiceProblem, payerTextNumber, last10 } = require('./messaging/validators/payer-recipient');
 const { etCalendarDayOf } = require('../utils/datetime-et');
 const { publicPortalUrl } = require('../utils/portal-url');
 const { shortenOrPassthrough, invoiceShortCodePrefix } = require('./short-url');
@@ -166,18 +165,12 @@ async function loadSendFacts(dbh, invoiceId) {
   const invoice = await dbh('invoices').where({ id: invoiceId }).first();
   const problem = payerTextInvoiceProblem(invoice);
   if (problem) return { skip: result(false, problem.code.toLowerCase(), problem.reason) };
-  const payer = await dbh('payers').where({ id: invoice.payer_id }).first();
-  if (!payer || payer.active === false) return { skip: result(false, 'payer_inactive', 'The invoice payer is missing or inactive') };
-  if (!clean(payer.ap_phone)) return { skip: result(false, 'payer_phone_missing', 'The payer has no AP phone') };
-  if (!isValidNanpNumber(payer.ap_phone)) return { skip: result(false, 'payer_phone_invalid', 'The payer AP phone is not a valid US number') };
   if (!invoice.token) return { skip: result(false, 'no_pay_link', 'The invoice has no pay link') };
   const customer = await dbh('customers').where({ id: invoice.customer_id }).first();
   if (!customer) return { skip: result(false, 'customer_missing', 'The invoice customer was not found') };
-  // The homeowner must never get a payer's pay link, even when the numbers were entered the same.
-  if (last10(customer.phone) && last10(customer.phone) === last10(payer.ap_phone)) {
-    return { skip: result(false, 'payer_phone_is_customer_phone', 'The payer AP phone is the customer\'s own phone') };
-  }
-  return { invoice, payer, customer, to: `+1${nanpNationalDigits(payer.ap_phone)}` };
+  const payer = await dbh('payers').where({ id: invoice.payer_id }).first();
+  const { to, code, reason } = payerTextNumber(payer, customer);
+  return to ? { invoice, payer, customer, to } : { skip: result(false, code, reason) };
 }
 
 // What the canonical send answered, as this module's result. Only an ACCEPTED provider handoff is a sent text.

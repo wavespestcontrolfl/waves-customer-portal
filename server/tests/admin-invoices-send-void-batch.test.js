@@ -845,6 +845,42 @@ describe('POST /batch/send held vs. failed classification', () => {
     });
   });
 
+  describe('GET /:id/recipients on a payer invoice', () => {
+    const invoiceId = 'a1000000-0000-4000-8000-000000000001';
+    const rows = {
+      invoices: { id: invoiceId, customer_id: 'cust-1', payer_id: 7, payer_snapshot: { ap_email: 'ap@example.test' }, status: 'draft', total: '150.00' },
+      customers: { id: 'cust-1', first_name: 'Sam', phone: '+19415550111' },
+      payers: { active: true, ap_email: 'ap@example.test', ap_phone: '(941) 555-0123' },
+    };
+    const payerSmsPhone = async (over = {}) => {
+      db.mockImplementation((table) => {
+        const q = { where: () => q, select: () => q, first: async () => ({ ...rows[table], ...over[table] }) };
+        return q;
+      });
+      return withServer(async (baseUrl) => (await (await fetch(`${baseUrl}/admin/invoices/${invoiceId}/recipients`)).json()).payerSmsPhone);
+    };
+    beforeEach(() => { process.env.GATE_PAYER_INVOICE_SMS = 'true'; });
+    afterEach(() => { delete process.env.GATE_PAYER_INVOICE_SMS; });
+
+    test('names the payer number its text goes to', async () => {
+      await expect(payerSmsPhone()).resolves.toBe('+19415550123');
+    });
+
+    test.each([
+      ['the payer has no phone', { payers: { ap_phone: '' } }],
+      ['the payer number is the homeowner\'s own', { payers: { ap_phone: '941-555-0111' } }],
+      ['the payer is inactive', { payers: { active: false } }],
+      ['the invoice is on the payer\'s statement', { invoices: { payer_statement_id: 3 } }],
+    ])('names none when %s', async (_why, over) => {
+      await expect(payerSmsPhone(over)).resolves.toBeNull();
+    });
+
+    test('names none while payer texts are off', async () => {
+      delete process.env.GATE_PAYER_INVOICE_SMS;
+      await expect(payerSmsPhone()).resolves.toBeNull();
+    });
+  });
+
   test.each([['/batch/send', 'invoices'], ['/batch/send-receipts', 'receipts']])('%s refuses more than 25 before anything is read or sent', async (path, noun) => {
     await withServer(async (baseUrl) => {
       const response = await post(baseUrl, path, { invoiceIds: Array.from({ length: 26 }, (_, i) => `inv-${i}`) });

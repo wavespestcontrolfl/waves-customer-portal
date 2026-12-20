@@ -447,10 +447,21 @@ function publicEmailRecipient(recipient) {
   };
 }
 
+// The payer's own number, when its pay-link text follows the accepted email (GATE_PAYER_INVOICE_SMS); null when no text goes.
+async function payerSmsPhoneFor(invoice, customer) {
+  const { payerTextInvoiceProblem, payerTextNumber } = require('../services/messaging/validators/payer-recipient');
+  if (!require('../config/feature-gates').payerInvoiceSmsLive() || payerTextInvoiceProblem(invoice)) return null;
+  const payer = await db('payers').where({ id: invoice.payer_id }).first('active', 'ap_phone');
+  return payerTextNumber(payer, customer).to || null;
+}
+
 async function getInvoiceDeliveryRecipients(invoiceId) {
   const invoice = await db('invoices')
     .where({ id: invoiceId })
-    .select('id', 'customer_id', 'invoice_number', 'payer_id', 'payer_snapshot', 'status', 'sent_at')
+    .select(
+      'id', 'customer_id', 'invoice_number', 'payer_id', 'payer_snapshot', 'status', 'sent_at',
+      'payer_statement_id', 'scheduled_send_error', 'total', 'credit_applied', 'amount_paid',
+    )
     .first();
   if (!invoice) return null;
 
@@ -484,6 +495,7 @@ async function getInvoiceDeliveryRecipients(invoiceId) {
         role: 'payer',
       },
       smsRecipient: null,
+      payerSmsPhone: await payerSmsPhoneFor(invoice, customer),
       emailRecipient: payerRcpt,
       billingPreference: {
         name: payerRcpt?.name || '',

@@ -372,6 +372,23 @@ function classifyReceiptClaim(claim) {
   return { queued: false, canSend: true, error: null };
 }
 
+// The receipt text's result. A provider timeout is 'uncertain': the text may have arrived, so it must not read as a failure
+// that invites a second one. A text the provider accepted is sent, even when the bookkeeping after it failed.
+async function sendReceiptText(id, hasEmailLeg) {
+  const { smsDelivery } = require('./invoice-receipt-resend');
+  let answer = null;
+  let thrown = null;
+  try {
+    answer = await InvoiceService.sendReceipt(id, { force: true, recordActivity: false, hasEmailLeg, operatorInitiated: true });
+  } catch (err) {
+    thrown = err;
+  }
+  const delivery = smsDelivery(answer, thrown);
+  if (delivery === 'sent') return { ok: true };
+  const error = thrown?.message || answer?.reason || answer?.code || 'not-sent';
+  return delivery === 'unknown' ? { ok: false, error, deliveryOutcome: 'uncertain' } : { ok: false, error };
+}
+
 async function sendInlineReceiptChannels(id, claim, via, database) {
   const { sendReceiptEmail } = require('./invoice-email');
   const { recordOperatorReceiptDelivered, releaseOperatorReceiptClaim } = require('./receipt-delivery-queue');
@@ -388,10 +405,8 @@ async function sendInlineReceiptChannels(id, claim, via, database) {
       if (emailDelivered) await recordOperatorReceiptDelivered(claim, 'email');
     }
     if (smsLeg) {
-      const r = await InvoiceService.sendReceipt(id, { force: true, recordActivity: false, hasEmailLeg: emailLeg, operatorInitiated: true })
-        .catch((err) => ({ sent: false, reason: err.message }));
-      smsDelivered = r.sent === true;
-      smsResult = smsDelivered ? { ok: true } : { ok: false, error: r.reason || r.code || 'not-sent' };
+      smsResult = await sendReceiptText(id, emailLeg);
+      smsDelivered = smsResult.ok;
       if (smsDelivered) await recordOperatorReceiptDelivered(claim, 'sms');
     }
     if (emailDelivered || smsDelivered) await database('invoices').where({ id }).update({ receipt_sent_at: database.fn.now() });

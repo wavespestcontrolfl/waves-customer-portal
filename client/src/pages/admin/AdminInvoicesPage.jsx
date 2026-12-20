@@ -226,6 +226,13 @@ async function adminUpload(path, formData) {
 // statement); a "withdrawn to payer" invoice refuses every collection path.
 const INITIAL_SEND_STATUSES = new Set(["draft", "scheduled"]);
 const RESEND_STATUSES = new Set(["sent", "viewed", "overdue"]);
+// The server's isFirstDeliveryRow (routes/admin-invoices.js): nothing has gone out on any channel yet.
+// An unvoided draft keeps its delivery stamps, so the status alone does not say it.
+const isFirstDeliveryRow = (row) =>
+  INITIAL_SEND_STATUSES.has(row.status) &&
+  !row.sent_at &&
+  !row.sms_sent_at &&
+  !row.email_sent_at;
 
 function isPayerBilledInvoice(row) {
   return Boolean(row.payer_id) || /^payer_billed:/.test(String(row.scheduled_send_error || ""));
@@ -2385,8 +2392,9 @@ function InvoiceList({
       showToast(`Pick at most ${BATCH_SEND_MAX} ${noun}s per batch`, "error");
       return;
     }
-    const again = invoices.filter(
-      (i) => selected.has(i.id) && RESEND_STATUSES.has(i.status),
+    // Rows on screen, so one opened from a link counts too. A paid row is picked for its receipt.
+    const again = rows.filter(
+      (i) => selected.has(i.id) && i.status !== "paid" && !isFirstDeliveryRow(i),
     ).length;
     if (
       !confirm(
@@ -4388,6 +4396,8 @@ function SendInvoiceModal({
   const defaultEmail = recipients?.emailRecipient?.email || "";
   const defaultEmailRole = recipients?.emailRecipient?.role || "primary";
   const smsPhone = recipients?.smsRecipient?.phone || "";
+  // The payer's text follows its own email, so a one-time recipient gets none.
+  const payerSmsPhone = !useOverride && recipients?.payerSmsPhone;
   const overrideEmail = recipientEmail.trim();
   const overrideValid = !useOverride || isEmailLike(overrideEmail);
   const emailChannel = useOverride ? overrideValid : !!defaultEmail;
@@ -4417,12 +4427,7 @@ function SendInvoiceModal({
   //     channel — { firstDelivery: true } must never carry override intent.
   //   - otherwise: an ordinary Resend.
   const isParked = invoice.review_hold === true;
-  const isFirstDelivery =
-    (invoice.status === "draft" || invoice.status === "scheduled") &&
-    !isParked &&
-    !invoice.sent_at &&
-    !invoice.sms_sent_at &&
-    !invoice.email_sent_at;
+  const isFirstDelivery = !isParked && isFirstDeliveryRow(invoice);
   const send = async () => {
     if (sendingRef.current) return;
     if (!canSend) return;
@@ -4511,6 +4516,9 @@ function SendInvoiceModal({
                   value={smsPhone || "No phone on file, so no text goes out"}
                   missing={!smsPhone}
                 />
+              )}
+              {payerSmsPhone && (
+                <DeliveryRow label="SMS pay link" value={payerSmsPhone} detail="Goes to the payer once the email is accepted" />
               )}
               <DeliveryRow
                 label="Invoice email"

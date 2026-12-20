@@ -561,6 +561,8 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
     expect(paymentRecordedToast({ email: { ok: true }, sms: { ok: true } }, both)).toEqual(["Payment recorded · receipt sent (email + sms)", "ok"]);
     expect(paymentRecordedToast({ email: { ok: true }, sms: { ok: false, error: "opted out" } }, both))
       .toEqual(["Payment recorded · receipt sent (email). Receipt: SMS failed: opted out.", "error"]);
+    expect(paymentRecordedToast({ email: { ok: true }, sms: { ok: false, error: "timed out", deliveryOutcome: "uncertain" } }, both))
+      .toEqual(["Payment recorded · receipt sent (email). Receipt: SMS may have been delivered (timed out). Check before sending it again.", "error"]);
     expect(paymentRecordedToast({ email: { ok: false, error: "mailbox full" }, sms: null }, { email: true, sms: false }))
       .toEqual(["Payment recorded. Receipt: Email failed: mailbox full.", "error"]);
   });

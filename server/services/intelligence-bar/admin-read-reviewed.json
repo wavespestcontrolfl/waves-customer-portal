@@ -1404,7 +1404,7 @@
     },
     {
       "endpoint": "/admin/invoices/:id/recipients",
-      "reviewed": "Handler + getInvoiceDeliveryRecipients: invoice id, number, customer name, primary contact, sms and email recipients, billing preference or the payer AP contact. Explicit columns; PayerService.attachToInvoice only fills the in-memory invoice. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-read 2026-11-04 (technician visibility H8/A10): only the router's staff exemption changed (a UUID-only single-invoice GET; the card-on-file POSTs behind GATE_TECH_CARD_ON_FILE); this route and its handler are unchanged for an admin, the bar's caller. Re-reviewed 2026-11-18 (#7957 checkout receipt): only the feature-gates import line in admin-invoices.js gained checkoutTenderReceiptLive; the handler chain, signals and unresolved are unchanged.",
+      "reviewed": "Handler + getInvoiceDeliveryRecipients: invoice id, number, customer name, primary contact, sms and email recipients, billing preference or the payer AP contact. Explicit columns; PayerService.attachToInvoice only fills the in-memory invoice. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-read 2026-11-04 (technician visibility H8/A10): only the router's staff exemption changed (a UUID-only single-invoice GET; the card-on-file POSTs behind GATE_TECH_CARD_ON_FILE); this route and its handler are unchanged for an admin, the bar's caller. Re-reviewed 2026-11-18 (#7957 checkout receipt): only the feature-gates import line in admin-invoices.js gained checkoutTenderReceiptLive; the handler chain, signals and unresolved are unchanged. Re-reviewed 2026-12-19 (#9831): a payer invoice also names the payer's own AP phone (payerSmsPhone, kept) when its pay-link text follows the accepted email; payerSmsPhoneFor reads the payers row (active, ap_phone) and applies payerTextInvoiceProblem and payerTextNumber, both pure. The invoice select gained only the columns those rules read. The unresolved call is Array.includes on a constant list. No write, no send.",
       "scope": "invoice",
       "scopeParam": "id",
       "params": {
@@ -1421,6 +1421,7 @@
         "customerId",
         "customerName",
         "payerBilled",
+        "payerSmsPhone",
         "primaryContact.name",
         "primaryContact.email",
         "primaryContact.phone",
@@ -1435,8 +1436,10 @@
         "billingPreference.email"
       ],
       "signals": [],
-      "unresolved": [],
-      "hash": "235fceb4b31c8b075091a36358151d5a"
+      "unresolved": [
+        "services/messaging/validators/payer-recipient.js#SEND_FINALIZABLE_STATUSES.includes"
+      ],
+      "hash": "0b2b2077bb43287c231349ce5b1f4320"
     },
     {
       "endpoint": "/admin/invoices/customers/search",

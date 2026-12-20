@@ -1060,12 +1060,17 @@ describe("Invoice sends and results tell the truth", () => {
   });
 
   it("says how many picked invoices already went out before it sends them again", async () => {
-    rows = [...drafts(1), { ...invoice, id: "invoice-sent", invoice_number: "WPC-QA-002", status: "sent" }];
+    // The last one is a draft again after an undone void: it keeps the stamp of its first email.
+    rows = [
+      ...drafts(1),
+      { ...invoice, id: "invoice-sent", invoice_number: "WPC-QA-002", status: "sent" },
+      { ...invoice, id: "invoice-unvoided", invoice_number: "WPC-QA-003", status: "draft", email_sent_at: "2026-09-08T15:00:00Z" },
+    ];
     window.confirm.mockReturnValue(false);
     await openPage();
-    fireEvent.click(screen.getByRole("button", { name: "Select sendable (2)" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Send 2" }));
-    expect(window.confirm).toHaveBeenCalledWith("Send 2 invoices via SMS + email?\n\n1 already went out and will be sent again.");
+    fireEvent.click(screen.getByRole("button", { name: "Select sendable (3)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Send 3" }));
+    expect(window.confirm).toHaveBeenCalledWith("Send 3 invoices via SMS + email?\n\n2 already went out and will be sent again.");
     expect(requests.some(request => request.key === batchKey)).toBe(false);
   });
 
@@ -1091,6 +1096,19 @@ describe("Invoice sends and results tell the truth", () => {
     expect(await dialog.findByText("Bill-to payer")).toBeInTheDocument();
     expect(dialog.queryByText("SMS pay link")).not.toBeInTheDocument();
     expect(dialog.queryByText("Primary customer")).not.toBeInTheDocument();
+  });
+
+  it("names the payer number that gets a text after the email, unless the email goes to someone else", async () => {
+    rows = [{ ...invoice, payer_id: "payer-example" }];
+    overrides.set(`GET /api/admin/invoices/${invoice.id}/recipients`, () => response({ customerName: "Avery Example", payerBilled: true, smsRecipient: null, payerSmsPhone: "+19415550123", emailRecipient: { name: "Example Builders", email: "ap@example.invalid", role: "payer" } }));
+    await openPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ }));
+    await screen.findByRole("button", { name: "Resend", exact: true });
+    const dialog = await dialogFrom("Resend", "Resend invoice");
+    expect(await dialog.findByText("+19415550123")).toBeInTheDocument();
+    expect(dialog.getByText("Goes to the payer once the email is accepted")).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Send invoice email to someone else" }));
+    expect(dialog.queryByText("+19415550123")).not.toBeInTheDocument();
   });
 
   it("opens an attachment in a tab made during the tap, and closes it again when the link fails", async () => {
