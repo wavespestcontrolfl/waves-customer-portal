@@ -1040,12 +1040,15 @@ function cashKind(stored, live) {
   return null;
 }
 
+// An account that could not be read may be a credit card, unless Plaid calls it something else.
+const mayBeCard = (a) => !a.plaid_type || a.plaid_type === 'credit';
+
 // One connection's balances from Plaid's FREE /accounts/get read. Never throws
 // for a single connection; never calls /accounts/balance/get (paid per call).
 async function readItemCashBalances(item) {
-  const unavailable = (reason) => ({ unavailable: { institution_name: item.institution_name || null, reason } });
-  if (item.status === 'login_required') return unavailable('login_required');
   const stored = await db('plaid_accounts').where({ plaid_item_id: item.id, enabled: true });
+  const unavailable = (reason) => ({ unavailable: { institution_name: item.institution_name || null, reason, may_hold_card: stored.some(mayBeCard) } });
+  if (item.status === 'login_required') return unavailable('login_required');
   // A connection in setup that has never synced is a fresh link the owner has not confirmed
   // (connectItem enables accounts by default, so enabled rows are no proof): reading it could
   // count a replacement connection's bank twice. Only an established feed (it synced before)
@@ -1074,7 +1077,7 @@ async function readItemCashBalances(item) {
     // An enabled account the bank no longer lists would drop out of the total
     // without a word; name it so the card says why the total is short.
     if (!l) {
-      notShared.push({ institution_name: item.institution_name || null, reason: 'not_shared', mask: a.mask || null, account_type: a.account_type, plaid_type: a.plaid_type || null });
+      notShared.push({ institution_name: item.institution_name || null, reason: 'not_shared', mask: a.mask || null, account_type: a.account_type, may_hold_card: mayBeCard(a) });
       continue;
     }
     const kind = cashKind(a, l);
@@ -1084,7 +1087,7 @@ async function readItemCashBalances(item) {
   // An established connection the sync put back in setup (registerNewAccounts: the bank
   // reported a new or re-issued account) keeps its token and its enabled accounts: their
   // balances still count, and one line asks the owner to confirm the accounts.
-  if (item.status === 'setup') notShared.push({ institution_name: item.institution_name || null, reason: 'needs_confirmation' });
+  if (item.status === 'setup') notShared.push({ institution_name: item.institution_name || null, reason: 'needs_confirmation', may_hold_card: false });
   return { cash, owed, notShared };
 }
 

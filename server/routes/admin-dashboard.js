@@ -635,11 +635,17 @@ async function queryCoreMomentum(start, endDate, lost, lostMRR) {
       .modify(whereNotInternalTestCustomer, 'customers.id')
       .whereRaw(`${CONVERSION_DATE_SQL} >= ?`, [start]).whereRaw(`${CONVERSION_DATE_SQL} <= ?`, [endDate])
       .select(db.raw('COUNT(*) as c'), db.raw('COALESCE(SUM(monthly_rate), 0) as mrr')).first();
+    // A plan that started and ended inside the window is a gain and a loss, as on the recurring plans card beside this tile.
+    const endedRow = await db('customers').modify(whereNotInternalTestCustomer, 'customers.id')
+      .where((gone) => gone.whereIn('pipeline_stage', ['churned', 'dormant']).orWhereNotNull('deleted_at'))
+      .whereRaw(`${CONVERSION_DATE_SQL} >= ?`, [start]).whereRaw(`${CONVERSION_DATE_SQL} <= ?`, [endDate])
+      .select(db.raw(`COALESCE(SUM(${PLAN_RATE_SQL}), 0) as mrr`)).first();
+    const endedMRR = parseFloat(endedRow?.mrr || 0);
     const newCount = parseInt(newRow?.c || 0);
     const newMRR = parseFloat(newRow?.mrr || 0);
     return {
       customers: { new: newCount, lost, net: newCount - lost },
-      mrr: { new: newMRR, churned: lostMRR, net: Math.round((newMRR - lostMRR) * 100) / 100 },
+      mrr: { new: newMRR + endedMRR, churned: lostMRR + endedMRR, net: Math.round((newMRR - lostMRR) * 100) / 100 },
     };
   } catch (err) {
     logger.error(`[admin-dashboard] net momentum failed: ${err.message}`);
@@ -2442,8 +2448,7 @@ router.get('/cash-runway', requireFullAccess, cacheRoute(600), async (_req, res,
     const { computeForecast } = require('../services/cash-forecast/engine');
     const forecast = computeForecast(await loadForecastInput());
     // A card the forecast could not read is not in its total. $0 with a card missing means "not known", never "owes nothing".
-    const cardPartial = forecast.missing.some((gap) => ['balance_unavailable', 'card_balance_unavailable', 'card_not_in_feed'].includes(gap.kind)
-      || (gap.kind === 'account_unavailable' && gap.reason !== 'needs_confirmation' && (gap.plaid_type || 'credit') === 'credit'));
+    const cardPartial = forecast.missing.some((gap) => gap.may_hold_card || ['balance_unavailable', 'card_balance_unavailable', 'card_not_in_feed'].includes(gap.kind));
     res.json({
       fetched_at: new Date().toISOString(),
       today: forecast.today,
