@@ -1,4 +1,6 @@
+// admin-ui-standard: v1
 import { useEffect, useMemo, useState } from 'react';
+import { SearchInput } from '../ui/SearchInput';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { SPRAYER_PRESETS, computeSiteMix } from '../../lib/product-use-rates';
 
@@ -223,10 +225,7 @@ export default function TechProductMixTab({ serviceLine = null }) {
         <h3>All-Inventory Mix Calculator</h3>
         <p className="tf-muted">Pick any active chemical to compute tank, surfactant (% v/v), or bag amounts (no mL for sprays).</p>
         <div className="tf-stack">
-          <label>
-            Search chemical
-            <input type="search" className="tf-input" placeholder="e.g. Strobe Pro, Taurus, Surf-AC, Heritage G" value={query} onChange={(e) => setQuery(e.target.value)} />
-          </label>
+          <SearchInput density="touch" aria-label="Search chemical" value={query} onChange={(e) => setQuery(e.target.value)} />
           <label>
             Product ({filtered.length})
             <select aria-label="Inventory product" className="tf-input" value={product?.id || ''} onChange={(e) => { setSelectedId(e.target.value); setSiteKey(''); }}>

@@ -73,7 +73,7 @@ async function loadAttemptLedgerRows(conn, paymentIntentId) {
   if (!paymentIntentId) return [];
   const rows = await conn('payments')
     .where({ stripe_payment_intent_id: String(paymentIntentId) })
-    .select('id', 'customer_id', 'status', 'superseded_by_payment_id', 'payment_date', 'description', 'metadata');
+    .select('id', 'customer_id', 'status', 'superseded_by_payment_id', 'payment_date', 'description', 'metadata', 'created_at');
   return Array.isArray(rows) ? rows : [];
 }
 
@@ -154,6 +154,8 @@ module.exports = {
   validBilledMonth,
   parseJson,
   ledgerInvoiceId,
+  loadAttemptLedgerRows,
+  extractAllocationInvoiceIds,
   rowBilledMonth,
   monthlyDuesContextOf,
   failedAllocationInvoiceIds,

@@ -42,6 +42,7 @@ ANALYSIS RULES:
 - Use ↑↓ arrows, not words
 - Name specific customers for critical issues
 - Running experiments (get_experiment_results): one line each at the end of the content & SEO section; "too early" until the readiness note says otherwise
+- Ads data (get_ads_performance): weekSpend/weekClicks/weekConversions cover the 7 complete ET days ending yesterday (weekWindow, excluding today). When weekDataAvailable or monthDataAvailable is false (null values), report ad metrics as unavailable — never write $0 or 0 conversions. Include advisorDate alongside advisorGrade when present.
 
 SAVED REPORT — operations_section (save_weekly_report): list EVERY kpi from get_operations_snapshot's kpis array, one per line — label, last7 value, the last30 baseline (for a 'current'-window kpi like AR days, write "as of today — no 30-day baseline" instead of a baseline number; never present it as a 7-day-vs-30-day comparison), the target (or "no target set"), and the tone (write "unavailable" instead of a tone when last7 or tone is null — never "on target"; EXCEPTION: collection_rate with lowSample true — write "too few invoices to grade" instead, never "unavailable" or "on target") — plus the rest of the operations narrative (completion rate, unassigned, weather). This is the durable record; the SMS only surfaces the outliers.
 
@@ -81,7 +82,7 @@ const TOOLS = [
     {
       type: 'custom',
       name: 'get_ads_performance',
-      description: `Get Google Ads performance: spend this week and MTD, leads generated, cost per lead, CPA (cost per acquisition), ROAS, top campaign by leads, worst campaign by CPA, and budget utilization. Also returns the most recent AI campaign advisor grade and recommendations.`,
+      description: `Get Google Ads performance for the last 7 complete ET days ending yesterday (weekWindow, excluding today) plus MTD (monthWindow): weekSpend, weekClicks, weekConversions, weekImpressions, weekCPA, monthSpend, monthConversions, monthCPA, weekDataAvailable, monthDataAvailable. When no daily rows exist in a window, values are null and *DataAvailable is false — report unavailable, never $0. Also returns the latest ad_advisor_reports grade (advisorGrade) and date (advisorDate).`,
       input_schema: { type: 'object', properties: {} },
     },
 

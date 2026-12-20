@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <ContractsPage> — top-level "Contracts" surface at /admin/contracts.
  *

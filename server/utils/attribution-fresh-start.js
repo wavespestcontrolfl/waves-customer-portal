@@ -12,7 +12,7 @@
 // Env-overridable (ATTRIBUTION_FRESH_START=YYYY-MM-DD) for a future re-reset;
 // set it empty to disable the floor. Invalid values fail open (no floor).
 
-const { etDateString, parseETDateTime } = require('./datetime-et');
+const { etDateString, formatETDateWithYear, parseETDateTime } = require('./datetime-et');
 
 const DEFAULT_ATTRIBUTION_FRESH_START = '2026-07-01';
 
@@ -42,7 +42,7 @@ function applyAttributionFreshStart(win, freshStart) {
     freshStart,
     // Label-less windows (the reconciliation script's {from, to}) still get
     // clipped + stamped with `freshStart`; they just render their own note.
-    ...(win.label ? { label: `${win.label} (data since ${freshStart})` } : {}),
+    ...(win.label ? { label: `${win.label} (data since ${formatETDateWithYear(freshStart)})` } : {}),
   };
 }
 

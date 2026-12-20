@@ -145,7 +145,7 @@
   .ui-records-table > :where(table) > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ui-records-table > :where(table) > :where(tbody) > .ui-table-row { display: grid; grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 10px; }
   .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell { display: block; min-width: 0; padding: 0; }
-  .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell[data-label] { display: grid; grid-template-columns: 116px minmax(0, 1fr); column-gap: 12px; }
+  .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell[data-label] { display: grid; grid-template-columns: 116px minmax(0, 1fr); column-gap: 12px; text-align: left; }
   .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell[data-label]::before { content: attr(data-label); color: var(--text-secondary, #52525b); text-align: left; }
   .bid-desk-table > table > tbody > .ui-table-row > .ui-table-cell[data-label] { grid-template-columns: 88px minmax(0, 1fr); }
   .bid-desk-table > table > tbody > .ui-table-row > .bid-desk-project-cell[data-label] { display: block; }

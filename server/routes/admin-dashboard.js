@@ -4,7 +4,7 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { requireFullAccess } = require('../services/intelligence-bar/ib-access');
-const { etDateString, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, etWeekStart, addETDays, parseETDateTime, validCalendarDate } = require('../utils/datetime-et');
+const { etDateString, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, etWeekStart, addETDays, formatETDateWithYear, parseETDateTime, validCalendarDate } = require('../utils/datetime-et');
 const { cacheRoute } = require('../utils/route-cache');
 const featureGates = require('../config/feature-gates');
 const { applyAssignable, normalizeWorkDays } = require('../services/technician-eligibility');
@@ -130,13 +130,13 @@ function minDateStr(a, b) { return a <= b ? a : b; }
 // are added. Rolling windows are inclusive of today (last_7 = today + prior 6).
 const PERIOD_LABELS = {
   today: 'Today',
-  wtd: 'Week to Date',
+  wtd: 'This week',
   last_7: 'Last 7 days',
   last_30: 'Last 30 days',
-  mtd: 'Month to Date',
+  mtd: 'This month',
   last_90: 'Last 90 days',
-  qtd: 'Quarter to Date',
-  ytd: 'Year to Date',
+  qtd: 'This quarter',
+  ytd: 'This year',
 };
 function periodStartDate(period) {
   const today = etDateString();
@@ -946,7 +946,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
 
     return {
       period: range ? 'custom' : period,
-      periodLabel: range ? `Since ${start}` : periodLabel(period),
+      periodLabel: range ? `Since ${formatETDateWithYear(start)}` : periodLabel(period),
       service: {
         completionRate,
         scheduled: svcDenom, // non-cancelled, so the tile's "completed/scheduled" matches the rate
@@ -1047,7 +1047,7 @@ function ibError(toolName) {
 function resolveDashboardWindow(query = {}) {
   const range = parseCustomRange(query);
   if (range && range.from) {
-    return { from: range.from, to: etDateString(), label: `Since ${range.from}` };
+    return { from: range.from, to: etDateString(), label: `Since ${formatETDateWithYear(range.from)}` };
   }
   const p = String(query.period || 'mtd').toLowerCase();
   return { from: periodStartDate(p), to: etDateString(), label: periodLabel(p) };
@@ -1851,10 +1851,8 @@ function parseCustomRange(query) {
 // disables, invalid fails open. See utils/attribution-fresh-start.js.
 const ATTRIBUTION_FRESH_START = resolveAttributionFreshStart();
 
-function resolveAttributionWindow(period, range) {
-  const win = range && range.from
-    ? { from: range.from, to: etDateString(), label: `Since ${range.from}` }
-    : { from: periodStartDate(period), to: etDateString(), label: periodLabel(period) };
+function resolveAttributionWindow(query) {
+  const win = resolveDashboardWindow(query);
   // Attribution data before the fresh start is known-dirty (city-page buckets
   // blended with GBP dials, pre-realignment costs) — clip every window at the
   // baseline. The floored label flows to the card sub + the leads drill.
@@ -1906,7 +1904,7 @@ router.get('/churn-reasons', dashboardCache, async (req, res, next) => {
 router.get('/lead-funnel', dashboardCache, async (req, res, next) => {
   try {
     const { buildLeadFunnel, buildFunnelBreakdown, FUNNEL_BREAKDOWN_SQL } = require('../services/lead-funnel');
-    const win = resolveAttributionWindow(req.query.period, parseCustomRange(req.query));
+    const win = resolveAttributionWindow(req.query);
     // Effective paid signal mirrors splitFacebookByPaid: a Meta click id
     // (fbclid/_fbc) OR the explicit flag — is_paid alone is NULL on most
     // historical rows and would misfile click-attributed paid Meta as organic.
@@ -1981,7 +1979,7 @@ router.get('/channel-roi', dashboardCache, async (req, res, next) => {
   try {
     // Lazy require, mirroring the sibling handlers' service requires.
     const { fetchChannelAttribution } = require('./admin-ads');
-    const win = resolveAttributionWindow(req.query.period, parseCustomRange(req.query));
+    const win = resolveAttributionWindow(req.query);
     // Every dashboard window ends today, so the fetch's single `since` bound
     // (lead_date >= from) reproduces from→to exactly. Fixed monthly costs
     // prorate to the window's inclusive day span — a one-day window carries
@@ -2007,11 +2005,8 @@ router.get('/service-lines', dashboardCache, async (req, res, next) => {
     // Close rate and retention take the plain period; only the cost-per-customer
     // input is floored at the attribution fresh start (pre-floor ad data is dirty,
     // estimate outcomes and cohorts are not).
-    const range = parseCustomRange(req.query);
-    const win = range && range.from
-      ? { from: range.from, to: etDateString(), label: `Since ${range.from}` }
-      : { from: periodStartDate(req.query.period), to: etDateString(), label: periodLabel(req.query.period) };
-    const adWin = resolveAttributionWindow(req.query.period, range);
+    const win = resolveDashboardWindow(req.query);
+    const adWin = resolveAttributionWindow(req.query);
     res.json(await computeServiceLines(win, { adWin }));
   } catch (err) { next(err); }
 });
@@ -2019,7 +2014,7 @@ router.get('/service-lines', dashboardCache, async (req, res, next) => {
 // under "Unmapped" so a missing seed row is visible, not invisible.
 router.get('/calls-by-source', dashboardCache, async (req, res, next) => {
   try {
-    const win = resolveAttributionWindow(req.query.period, parseCustomRange(req.query));
+    const win = resolveAttributionWindow(req.query);
     // Direct equality match — the 20260428000003 backfill normalized
     // every call_log.to_phone to E.164, and admin-import-sheets.js +
     // the Twilio webhooks both write E.164 going forward, so the
@@ -2107,7 +2102,7 @@ async function queryLeadsSourceRoi(win) {
 
 router.get('/leads-by-source', dashboardCache, async (req, res, next) => {
   try {
-    const win = resolveAttributionWindow(req.query.period, parseCustomRange(req.query));
+    const win = resolveAttributionWindow(req.query);
     const [rows, roiResult] = await Promise.all([
       excludeInternalLeads(
         applyETTimestampWindow(
@@ -2187,7 +2182,7 @@ router.get('/leads-by-source', dashboardCache, async (req, res, next) => {
 // shop or has the web caught up?". Reads leads.first_contact_channel.
 router.get('/channel-mix', dashboardCache, async (req, res, next) => {
   try {
-    const win = resolveAttributionWindow(req.query.period, parseCustomRange(req.query));
+    const win = resolveAttributionWindow(req.query);
     const rows = await excludeInternalLeads(
       applyETTimestampWindow(db('leads').whereNull('deleted_at').modify(scopeToProspects), 'first_contact_at', win.from, win.to)
     ).select(

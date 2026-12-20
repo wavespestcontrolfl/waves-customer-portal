@@ -361,6 +361,36 @@ describe('WDO signature content binding', () => {
     });
   });
 
+  test('putting the findings back never clears a signature that changed photos made stale', async () => {
+    // The photo pages are outside the content hash: the licensee has not seen the new ones.
+    const signature = {
+      image: PNG_DATA_URL,
+      signer_name: 'Adam Benetti',
+      content_hash: expectedContentHash(WDO_FINDINGS, '2026-06-10'),
+      content_stale: true,
+      photos_stale: true,
+    };
+    const projects = chain({ first: jest.fn().mockResolvedValue(wdoProject({ wdo_signature: JSON.stringify(signature) })) });
+    const activityLog = chain();
+    db.mockImplementation((table) => {
+      if (table === 'projects') return projects;
+      if (table === 'activity_log') return activityLog;
+      throw new Error(`Unexpected table query: ${table}`);
+    });
+
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/projects/project-1`, {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ findings: WDO_FINDINGS }),
+      });
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(body.signature_stale).toBe(true);
+      expect(projects.update.mock.calls.some(([row]) => row.wdo_signature)).toBe(false);
+    });
+  });
+
   test('/send 422s with signature_stale when the signature is flagged stale', async () => {
     const project = wdoProject({
       wdo_signature: JSON.stringify({ image: PNG_DATA_URL, signer_name: 'A', content_stale: true }),

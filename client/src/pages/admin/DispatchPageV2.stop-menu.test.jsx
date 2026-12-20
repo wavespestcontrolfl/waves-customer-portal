@@ -157,14 +157,16 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     });
   }
 
-  it('keeps day tools and search one tap away without fetching another schedule', async () => {
+  it('shows Block Time alongside appointment search without fetching another schedule', async () => {
     renderDispatch('admin');
-    fireEvent.click(await screen.findByRole('button', { name: 'Day tools' }));
-    expect(screen.getByRole('button', { name: 'Block Time' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Block Time' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Day tools' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Rain-Out Route' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Search appointments' }));
-    expect(screen.getByLabelText('Search clients for upcoming appointments')).toHaveFocus();
-    expect(screen.queryByRole('button', { name: 'Block Time' })).toBeNull();
+    const search = screen.getByRole('searchbox', { name: 'Search' });
+    expect(search).toHaveFocus();
+    expect(search).not.toHaveAttribute('placeholder');
+    expect(screen.getByRole('button', { name: 'Block Time' })).toBeVisible();
     expect(adminFetch.mock.calls.filter(([url]) => url.startsWith('/admin/schedule?date='))).toHaveLength(1);
     expect(writes()).toEqual([]);
   });

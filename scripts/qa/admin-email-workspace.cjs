@@ -359,7 +359,7 @@ async function main() {
         await page.getByRole('heading', { name: a.subject, exact: true }).waitFor();
         assert.equal(await page.getByRole('heading', { name: a.subject, exact: true }).evaluate((node) => document.activeElement === node), true);
         const downloading = page.waitForEvent('download');
-        await page.getByRole('link', { name: /Patio notes.pdf/ }).click();
+        await page.getByRole('button', { name: /Patio notes.pdf/ }).click();
         const download = await downloading;
         assert.equal(download.suggestedFilename(), 'Patio notes.pdf');
         assert.equal(await download.failure(), null);

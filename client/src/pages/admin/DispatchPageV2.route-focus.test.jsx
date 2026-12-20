@@ -171,14 +171,14 @@ describe('Today on an office phone', () => {
     expect(adminFetch.mock.calls.filter(([, options]) => options?.method && options.method !== 'GET')).toEqual([]);
   });
 
-  it('shares one set of arrows with the calendar, search and day tools', async () => {
+  it('shares one set of arrows with the calendar and appointment search', async () => {
     appointments = [NEXT];
     renderPage({ role: 'admin' });
     expect(await screen.findByText('Day strip')).toBeVisible();
     expect(screen.queryByText(/(Money|Hold) queue/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Previous day' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Next day' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Day tools' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Search appointments' }));
     expect(screen.getByText('Day strip')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Search appointments' })).toBeEnabled();
   });

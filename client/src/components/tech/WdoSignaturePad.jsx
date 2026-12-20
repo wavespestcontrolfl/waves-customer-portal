@@ -13,7 +13,8 @@ const CANVAS_CSS_HEIGHT = 160;
 // that can unmount this pad (the create sheet's sign step) can hold its exits
 // until the POST/DELETE settles — leaving mid-mutation strands the caller with
 // stale signed/unsigned state.
-export default function WdoSignaturePad({ projectId, signature, defaultSignerName = "", defaultSignerIdCard = "", onChanged, onBusyChange }) {
+// waitReason (optional): why the signature cannot be saved yet. The ink stays in the box meanwhile.
+export default function WdoSignaturePad({ projectId, signature, defaultSignerName = "", defaultSignerIdCard = "", waitReason, onChanged, onBusyChange }) {
   const canvasRef = useRef(null);
   const drawing = useRef(false);
   const hasDrawn = useRef(false);
@@ -204,6 +205,7 @@ export default function WdoSignaturePad({ projectId, signature, defaultSignerNam
     }
   }
 
+  const problem = waitReason || error;
   const card = {
     border: "1px solid var(--border-default, #d4d4d8)",
     borderRadius: 10,
@@ -220,18 +222,17 @@ export default function WdoSignaturePad({ projectId, signature, defaultSignerNam
   if (signature?.signed && !editing) {
     const when = signature.signed_at ? new Date(signature.signed_at).toLocaleString() : "";
     const stale = !!signature.content_stale;
+    const signed = `Signed${signature.signer_name ? ` by ${signature.signer_name}` : ""}${when ? ` · ${when}` : ""}`;
     return (
       <div style={card}>
         <div style={label}>Licensee signature</div>
         {stale ? (
           <div style={{ fontSize: 13, color: "var(--status-amber, #b45309)", marginBottom: 8 }}>
-            ⚠ Signed{signature.signer_name ? ` by ${signature.signer_name}` : ""}{when ? ` · ${when}` : ""}, but the
+            ⚠ {signed}, but the
             report changed after signing — clear &amp; re-sign before it can be sent.
           </div>
         ) : (
-          <div style={{ fontSize: 13, color: "var(--status-green, #16a34a)", marginBottom: 8 }}>
-            ✓ Signed{signature.signer_name ? ` by ${signature.signer_name}` : ""}{when ? ` · ${when}` : ""}
-          </div>
+          <div style={{ fontSize: 13, color: "var(--status-green, #16a34a)", marginBottom: 8 }}>✓ {signed}</div>
         )}
         <button type="button" style={btn} onClick={clearSaved} disabled={saving}>
           Clear &amp; re-sign
@@ -274,9 +275,9 @@ export default function WdoSignaturePad({ projectId, signature, defaultSignerNam
           onTouchCancel={endDraw}
         />
       </div>
-      {error ? <div style={{ color: "var(--status-red, #dc2626)", fontSize: 13, marginTop: 6 }}>{error}</div> : null}
+      {problem ? <div role="alert" style={{ color: "var(--status-red, #dc2626)", fontSize: 13, marginTop: 6 }}>{problem}</div> : null}
       <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-        <button type="button" style={{ ...btn, background: "var(--text-primary, #0f172a)", color: "var(--surface-page, #fff)", borderColor: "var(--text-primary, #0f172a)" }} onClick={save} disabled={saving}>
+        <button type="button" style={{ ...btn, background: "var(--text-primary, #0f172a)", color: "var(--surface-page, #fff)", borderColor: "var(--text-primary, #0f172a)" }} onClick={save} disabled={saving || Boolean(waitReason)}>
           {saving ? "Saving…" : "Save signature"}
         </button>
         <button type="button" style={btn} onClick={() => initCanvas()} disabled={saving}>Clear</button>

@@ -1,89 +1,80 @@
-import { fmtInt, fmtMoney } from "../../../components/dashboard/charts";
+// admin-ui-standard: v1
+import { EmptyState, fmtInt, fmtMoney } from "../../../components/dashboard/chartPrimitives";
 import { Table, TBody, TD, TH, THead, TR, UiSurface } from "../../../components/ui";
 import DashboardFeed from "./DashboardFeed";
 import SampleBadge from "./SampleBadge";
 
-// "By service line" (/admin/dashboard/service-lines) — four numbers per line for
-// the selected period: close rate (accepted / resolved), open estimates over 7
-// days, first-90-day retention, and ad cost per new customer. A "—" means the
-// server could not compute it (or there was nothing to divide by), never zero.
-// Counts sit ON the row (n= everywhere, low-sample pill) — never tooltip-only.
-// Strict zinc: these are context for a decision, not alerts.
+// "By service line" (/admin/dashboard/service-lines): close rate, open estimates over 7 days, first-90-day
+// retention and ad cost per new customer. "—" means the server could not compute it (or had nothing to divide
+// by), never zero. Counts sit on the row, never in a tooltip.
 const dash = "—";
 const fmtPct = (v) => (v == null ? dash : `${v}%`);
 
-function Sub({ children }) {
-  return <div className="u-nums whitespace-nowrap text-ui-caption text-ink-secondary">{children}</div>;
-}
-
-// Wins that came in another way (an expired offer the customer booked later).
-function BookedOtherWay({ count }) {
-  return count > 0 ? <Sub>incl. {fmtInt(count)} booked another way</Sub> : null;
+function Cell({ label, value, notes = [], n }) {
+  const lines = notes.filter(Boolean);
+  return (
+    <TD data-label={label} align="right" nums className={value === dash && !lines.length ? "max-[1100px]:!hidden" : undefined}>
+      <div>
+        <div className="font-medium text-zinc-900">{value}</div>
+        {lines.map((note) => <div key={note} className="text-ink-secondary">{note}</div>)}
+        {n > 0 && <SampleBadge n={n} />}
+      </div>
+    </TD>
+  );
 }
 
 function LineRow({ line }) {
-  const resolved = line.resolved ?? 0;
-  const ret = line.ret90;
-  const cac = line.cac;
+  const { ret90, cac } = line;
+  const decided = line.accepted != null;
+  const cohort = ret90?.cohort || 0;
   return (
     <TR className="align-top">
       <TD>
-        <div className="whitespace-nowrap text-ui-body text-ink-primary">{line.label || line.key}</div>
-        <Sub>{line.sent == null ? dash : `${fmtInt(line.sent)} sent`}</Sub>
+        <div className="font-medium text-zinc-900">{line.label || line.key}</div>
+        {line.sent != null && <div className="u-nums text-ink-secondary">{fmtInt(line.sent)} sent</div>}
       </TD>
-      <TD align="right" nums className="whitespace-nowrap font-medium text-zinc-900">
-        <div>{fmtPct(line.close_rate)}</div>
-        {line.accepted != null && (
-          <Sub>{fmtInt(line.accepted)}/{fmtInt(resolved)} resolved</Sub>
-        )}
-        <BookedOtherWay count={line.booked_other_way} />
-        {line.accepted != null && resolved > 0 && <SampleBadge n={resolved} />}
-      </TD>
-      <TD align="right" nums className="whitespace-nowrap text-ink-secondary">
-        {line.aging7 == null ? dash : fmtInt(line.aging7)}
-      </TD>
-      <TD align="right" nums className="whitespace-nowrap text-ink-secondary">
-        <div>{ret ? fmtPct(ret.rate) : dash}</div>
-        {ret && ret.cohort > 0 && <Sub>{fmtInt(ret.retained)}/{fmtInt(ret.cohort)} kept</Sub>}
-        {ret && ret.cohort > 0 && <SampleBadge n={ret.cohort} />}
-      </TD>
-      <TD align="right" nums className="whitespace-nowrap text-ink-secondary">
-        <div>{cac && cac.value != null ? fmtMoney(cac.value) : dash}</div>
-        {cac && cac.converted > 0 && (
-          <Sub>{fmtMoney(cac.spend)} / {fmtInt(cac.converted)} won</Sub>
-        )}
-        {cac && cac.value == null && cac.spend > 0 && <Sub>{fmtMoney(cac.spend)} spend, none won</Sub>}
-      </TD>
+      <Cell
+        label="Close rate"
+        value={fmtPct(line.close_rate)}
+        notes={[
+          decided && `${fmtInt(line.accepted)}/${fmtInt(line.resolved)} resolved`,
+          // Wins that came in another way (an expired offer the customer booked later).
+          line.booked_other_way > 0 && `incl. ${fmtInt(line.booked_other_way)} booked another way`,
+        ]}
+        n={decided ? line.resolved : 0}
+      />
+      <Cell label="Open over 7 days" value={line.aging7 == null ? dash : fmtInt(line.aging7)} />
+      <Cell
+        label="90-day retention"
+        value={fmtPct(ret90?.rate)}
+        notes={[cohort > 0 && `${fmtInt(ret90.retained)}/${fmtInt(cohort)} kept`]}
+        n={cohort}
+      />
+      <Cell label="Cost per new customer" value={cac?.value != null ? fmtMoney(cac.value) : dash} notes={[spendNote(cac)]} />
     </TR>
   );
 }
 
-function Tiles({ data }) {
+function spendNote(cac) {
+  if (cac?.converted > 0) return `${fmtMoney(cac.spend)} / ${fmtInt(cac.converted)} won`;
+  return cac?.spend > 0 && `${fmtMoney(cac.spend)} spend, none won`;
+}
+
+function Lines({ data }) {
   const lines = data?.lines || [];
-  const caveats = data?.caveats || [];
-  if (!lines.length) return <div className="text-ui-caption text-ink-secondary">No service-line activity this period.</div>;
+  if (!lines.length) return <EmptyState>No service-line activity this period.</EmptyState>;
   return (
     <UiSurface>
-      {/* Wide table scrolls inside the card — never the page. */}
-      <Table>
+      <Table layout="records" aria-label="By service line">
         <THead>
           <TR>
             <TH>Line</TH>
-            <TH align="right" className="whitespace-nowrap">Close rate</TH>
-            <TH align="right" className="whitespace-nowrap">Open &gt;7d</TH>
-            <TH align="right" className="whitespace-nowrap">90-day retention</TH>
-            <TH align="right" className="whitespace-nowrap">Cost per new customer</TH>
+            {["Close rate", "Open over 7 days", "90-day retention", "Cost per new customer"].map((label) => <TH key={label} align="right">{label}</TH>)}
           </TR>
         </THead>
-        <TBody>
-          {lines.map((line) => <LineRow key={line.key} line={line} />)}
-        </TBody>
+        <TBody>{lines.map((line) => <LineRow key={line.key} line={line} />)}</TBody>
       </Table>
-      {caveats.length > 0 && (
-        <ul className="mt-3 list-disc space-y-1 pl-4 text-ui-caption text-ink-secondary">
-          {caveats.map((c) => <li key={c}>{c}</li>)}
-        </ul>
-      )}
+      {(data.caveats || []).map((c) => <p key={c} className="m-0 mt-3 text-14 text-ink-secondary">{c}</p>)}
     </UiSurface>
   );
 }
@@ -91,7 +82,7 @@ function Tiles({ data }) {
 export default function ServiceLineTiles({ data, pending, onRetry }) {
   return (
     <DashboardFeed value={data} pending={pending} label="service line numbers" onRetry={onRetry}>
-      <Tiles data={data} />
+      <Lines data={data} />
     </DashboardFeed>
   );
 }

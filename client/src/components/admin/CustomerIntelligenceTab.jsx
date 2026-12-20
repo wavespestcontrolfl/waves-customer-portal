@@ -2,6 +2,40 @@
 // Extracted from the retired V1 CustomersPage.jsx shared-utility module.
 // Lazy-loaded by CustomersPageV2 for the AI Advisor view.
 import { useState, useEffect, useRef } from "react";
+import { formatETDate } from "../../lib/timezone";
+
+const CURRENT_OUTREACH_WINDOW_MS = 30 * 86400000;
+
+function selectCurrentOutreach(items, nowMs = Date.now()) {
+  const list = Array.isArray(items) ? items : [];
+  const cutoffMs = nowMs - CURRENT_OUTREACH_WINDOW_MS;
+  const seen = new Set();
+  const pendingOutreach = list
+    .map((item) => {
+      const date = item?.created_at;
+      const ms = date instanceof Date ? date.getTime() : typeof date === "string" ? Date.parse(date) : NaN;
+      return { item, ms };
+    })
+    .filter(({ ms }) => Number.isFinite(ms) && ms > cutoffMs && ms <= nowMs)
+    .sort((a, b) => b.ms - a.ms)
+    .filter(({ item }) => {
+      const key = item.customer_id != null && item.customer_id !== "" ? `c:${item.customer_id}` : `r:${item.id}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .map(({ item }) => item);
+  return { pendingOutreach, excludedOutreachCount: list.length - pendingOutreach.length };
+}
+
+function ExcludedOutreachNotice({ count }) {
+  if (!count) return null;
+  return (
+    <p style={{ color: D.muted, fontSize: 14, margin: 0 }}>
+      {count} older, duplicate, or undated pending {count === 1 ? "draft is" : "drafts are"} hidden. This list shows the latest draft per customer from the last 30 days.
+    </p>
+  );
+}
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const D = {
@@ -35,6 +69,11 @@ function adminFetch(path, options = {}) {
 // =============================================================================
 // CUSTOMER INTELLIGENCE TAB
 // =============================================================================
+function currentOpportunities(result) {
+  if (!Number.isFinite(result?.totalCustomers)) throw new Error("Incomplete intelligence summary");
+  return { ...result, ...selectCurrentOutreach(result.pendingOutreach) };
+}
+
 function CustomerIntelligenceTab() {
   const [retryKey, setRetryKey] = useState(0);
   const [data, setData] = useState(null);
@@ -57,8 +96,8 @@ function CustomerIntelligenceTab() {
     let cancelled = false;
     setLoading(true);
     adminFetch("/admin/customers/intelligence")
+      .then(currentOpportunities)
       .then((result) => {
-        if (!result || !Number.isFinite(result.totalCustomers)) throw new Error("Incomplete intelligence summary");
         if (!cancelled) setData(result);
       })
       .catch(() => { if (!cancelled) setData(null); })
@@ -89,10 +128,7 @@ function CustomerIntelligenceTab() {
     const seq = ++refreshSeqRef.current;
     const uncertaintySnapshot = uncertainSeqRef.current;
     try {
-      const result = await adminFetch("/admin/customers/intelligence");
-      if (!result || !Number.isFinite(result.totalCustomers)) {
-        throw new Error("Incomplete intelligence summary");
-      }
+      const result = currentOpportunities(await adminFetch("/admin/customers/intelligence"));
       if (seq !== refreshSeqRef.current) return true;
       setData(result);
       setUncertainApprovals((current) => Object.fromEntries(
@@ -307,8 +343,9 @@ function CustomerIntelligenceTab() {
         </div>
       )}
       {pendingOutreach.length + upsells.length === 0 && (
-        <p style={{ color: D.muted, fontSize: 14 }}>No pending outreach or upsell opportunities. Use Directory filters to find customers by health or past retention outcomes.</p>
+        <p style={{ color: D.muted, fontSize: 14 }}>No current outreach or upsell opportunities. Use Directory filters to find customers by health or past retention outcomes.</p>
       )}
+      <ExcludedOutreachNotice count={data.excludedOutreachCount} />
       {/* Pending Outreach */}
       {pendingOutreach.length > 0 && (
         <div
@@ -351,7 +388,7 @@ function CustomerIntelligenceTab() {
                 }}
               >
                 {o.first_name} {o.last_name} — {o.outreach_type?.toUpperCase()}{" "}
-                ({o.outreach_strategy?.replace(/_/g, " ")})
+                ({o.outreach_strategy?.replace(/_/g, " ")}) · {formatETDate(o.created_at, { month: "short", day: "numeric" })}
               </div>{" "}
               <div
                 style={{
@@ -640,7 +677,6 @@ function CustomerIntelligenceTab() {
           </div>{" "}
         </div>
       )}
-
 
     </div>
   );

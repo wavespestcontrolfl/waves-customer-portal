@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import DocumentRequestsPage from "./DocumentRequestsPage";
@@ -117,4 +117,44 @@ it("omits the 5 KPI stat cards and never fetches /admin/contracts/requests/stats
   expect(screen.queryByText("Failed delivery")).not.toBeInTheDocument();
   expect(screen.queryByText("Signed this week")).not.toBeInTheDocument();
   expect(adminFetch.mock.calls.some(([p]) => p.includes("/requests/stats"))).toBe(false);
+});
+
+it("renders blank search input, preserved status tab state, primary row actions, and ghost destructive cancel flow", async () => {
+  adminFetch.mockImplementation((path) => {
+    if (path.startsWith("/admin/contracts/requests?")) {
+      return Promise.resolve(response({ requests: [request("r1", "Bora-Care Wood Treatment Agreement")] }));
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+
+  mount();
+  await screen.findByText("Bora-Care Wood Treatment Agreement");
+
+  const searchInput = screen.getByLabelText("Search requests");
+  expect(searchInput).toHaveAttribute("type", "search");
+  expect(searchInput).not.toHaveAttribute("placeholder");
+
+  const openTab = screen.getByRole("button", { name: "Open" });
+  expect(openTab).toHaveAttribute("aria-current", "page");
+  expect(openTab).not.toHaveClass("ui-btn-primary");
+
+  const emailBtn = screen.getByRole("button", { name: "Email", exact: true });
+  expect(emailBtn).toHaveClass("ui-btn-primary");
+  expect(emailBtn.parentElement).toHaveClass("u-mobile-slider");
+  expect(screen.getByRole("button", { name: "SMS", exact: true })).toHaveClass("ui-btn-primary");
+  expect(screen.getByRole("button", { name: "Remind", exact: true })).toHaveClass("ui-btn-primary");
+  expect(screen.getByRole("button", { name: "New link", exact: true })).toHaveClass("ui-btn-primary");
+
+  const cancelTrigger = screen.getByRole("button", { name: "Cancel", exact: true });
+  expect(cancelTrigger).not.toHaveClass("ui-btn-primary");
+  expect(cancelTrigger).not.toHaveClass("bg-alert-fg");
+
+  fireEvent.click(cancelTrigger);
+  const dialog = await screen.findByRole("dialog");
+  const keepBtn = within(dialog).getByRole("button", { name: "Keep request" });
+  const confirmCancelBtn = within(dialog).getByRole("button", { name: "Cancel request" });
+  expect(keepBtn).not.toHaveClass("ui-btn-primary");
+  expect(keepBtn).not.toHaveClass("ui-btn-secondary");
+  expect(confirmCancelBtn).toHaveClass("ui-btn-primary");
+  expect(confirmCancelBtn).not.toHaveClass("bg-alert-fg");
 });

@@ -264,7 +264,14 @@ router.get('/bi/reports', requireAdmin, async (req, res, next) => {
     const reports = await db('weekly_bi_reports')
       .orderBy('created_at', 'desc')
       .limit(parseInt(limit));
-    res.json({ reports });
+    let advisorPriorities = null;
+    try {
+      const { buildAdvisorPriorities } = require('../services/advisor-priorities');
+      advisorPriorities = await buildAdvisorPriorities();
+    } catch (err) {
+      logger.warn(`Advisor priorities unavailable on /bi/reports: ${err.message}`);
+    }
+    res.json({ reports, ...(advisorPriorities ? { advisorPriorities } : {}) });
   } catch (err) { next(err); }
 });
 

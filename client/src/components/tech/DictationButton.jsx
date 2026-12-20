@@ -43,8 +43,9 @@ import { formatElapsed } from "../../hooks/useMicMeter";
  *                   take the words: a send that got no answer then asks to
  *                   send the same recording again (useSpeechDictation)
  */
-function micLabel({ uploading, listening, title }) {
+export function dictationButtonLabel({ starting, uploading, listening, title = "Dictate" }) {
   if (uploading) return "Transcribing";
+  if (starting && !listening) return "Starting microphone…";
   return listening ? "Stop dictation" : title;
 }
 
@@ -71,6 +72,38 @@ export function MicLevelBars({ level = 0, dark = false, migrated = false }) {
       {heights.map((h, i) => (
         <span key={i} className={`w-0.5 rounded-full transition-all duration-75 ${color}`} style={{ height: `${h}px` }} />
       ))}
+    </span>
+  );
+}
+
+export function StartingStatusPill({ onCancel, migrated = false }) {
+  return (
+    <span
+      data-testid="dictation-starting-status"
+      data-focused-box-mic="true"
+      className={
+        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs shadow-sm " +
+        (migrated ? "border-zinc-300 bg-white text-zinc-700" : "border-sky-200 bg-white text-zinc-700")
+      }
+      onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
+    >
+      <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+      <span>Starting…</span>
+      {typeof onCancel === "function" ? (
+        <button
+          type="button"
+          data-focused-box-mic="true"
+          onPointerDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onCancel}
+          aria-label="Cancel dictation"
+          title="Cancel dictation (Esc)"
+          className="inline-flex h-4 w-4 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+        >
+          ×
+        </button>
+      ) : null}
     </span>
   );
 }
@@ -105,6 +138,14 @@ export function RecordingStatusPill({ elapsedSeconds = 0, audioLevel = 0, onCanc
       ) : null}
     </span>
   );
+}
+
+export function DictationStatusPill({ starting, recording, elapsedSeconds = 0, audioLevel = 0, onCancel, migrated = false }) {
+  if (recording && typeof onCancel === "function") {
+    return <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={onCancel} migrated={migrated} />;
+  }
+  if (starting) return <StartingStatusPill onCancel={onCancel} migrated={migrated} />;
+  return null;
 }
 
 // column-reverse pins the text to the bottom of the box, so when it runs past its max lines the oldest words scroll off the top.
@@ -236,18 +277,15 @@ export default function DictationButton({
     if (disabled && listening) cancel();
   }, [disabled, listening, cancel]);
 
-  const canCancelRecording = Boolean(recording && typeof abandon === "function");
-  useEscapeAbandon(canCancelRecording, abandon);
+  useEscapeAbandon(Boolean(recording || starting), abandon);
 
   if (!supported) return null;
 
-  const label = micLabel({ uploading, listening, title });
+  const label = dictationButtonLabel({ starting, uploading, listening, title });
   const extras = (
     <>
       {liveText && <LiveWordsBubble text={liveText} migrated={migrated} palette={palette} />}
-      {canCancelRecording && (
-        <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} migrated={migrated} />
-      )}
+      <DictationStatusPill starting={starting} recording={recording} elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} migrated={migrated} />
     </>
   );
   const control = (
@@ -255,7 +293,7 @@ export default function DictationButton({
       type="button"
       onClick={toggle}
       disabled={disabled || uploading}
-      aria-busy={uploading || undefined}
+      aria-busy={starting || uploading || undefined}
       title={label}
       aria-label={label}
       aria-pressed={btnProps.pressed}

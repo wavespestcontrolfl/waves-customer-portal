@@ -354,6 +354,9 @@ app.use('/api/public/visit-check', require('./routes/public-visit-check'));
 // other dark public routes use (codex P0 r1 on #5399). The route re-runs it.
 app.use('/api/booking/preferred-time', ...require('./routes/booking').preferredTimePreParserGuard);
 
+// Ahead of every staff route: a 502 or 504 would reach staff without its reason.
+app.use(['/api/admin', '/api/tech', '/api/ai/admin'], require('./middleware/keep-error-reason').keepErrorReason);
+
 // Staff two-step code step (GATE_ADMIN_MFA, dark): no-store/noindex headers
 // and the generic unknown-route 404 while the gate is off, mounted in the same
 // position — above cors(), the global `/api/` limiter, the login limiter and

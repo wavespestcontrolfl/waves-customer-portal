@@ -75,6 +75,17 @@ async function openEdit() {
 }
 
 describe("entries the server refuses to change", () => {
+  it("labels all ten fields on phones and keeps the two actions together", async () => {
+    stub({ entry: { ...ENTRY, notes: "Follow up next visit" } });
+    render(<EntriesTab showToast={vi.fn()} />);
+    const row = await entryRow();
+    expect(row.closest(".ui-records-table")).toBeInTheDocument();
+    expect(row).toHaveClass("ui-table-row");
+    expect(Array.from(row.querySelectorAll(".ui-table-cell[data-label]"), (cell) => cell.dataset.label))
+      .toEqual(["Date", "Tech", "Type", "Clock In", "Clock Out", "Duration", "Customer", "Service", "Notes", "Status"]);
+    expect(within(row.lastElementChild).getAllByRole("button").map((button) => button.textContent)).toEqual(["Edit", "Void"]);
+  });
+
   it("marks an approved entry and links its edit form to the week in Approvals", async () => {
     stub({ entry: { ...ENTRY, approval_status: "approved" } });
     const onOpenApprovals = vi.fn();
@@ -128,11 +139,11 @@ describe("entries the server refuses to change", () => {
 
   it("shows the server's reason for a refused void", async () => {
     stub({ del: () => json({ error: REFUSAL }, 409) });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const showToast = vi.fn();
     render(<EntriesTab showToast={showToast} />);
 
     fireEvent.click(within(await entryRow()).getByRole("button", { name: "Void" }));
+    fireEvent.click(screen.getByRole("button", { name: "Void entry" }));
     await waitFor(() => expect(showToast).toHaveBeenCalledWith(`Void failed: ${REFUSAL}`));
     expect(showToast).not.toHaveBeenCalledWith("Entry voided");
   });

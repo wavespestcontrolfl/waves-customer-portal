@@ -12,7 +12,6 @@ const logger = require('../logger');
 const { etDateString } = require('../../utils/datetime-et');
 const { dateOnlyString, validDateOnly } = require('../../utils/date-only');
 const { auditHygieneProposalApply } = require('../audit-log');
-const { upsertProposal, buildIdempotencyKey } = require('./proposal-store');
 const { hasAuthoritativeZeroPrice, resolveBillingLane } = require('../billing-lane');
 const {
   visitPriceDecisionRecorded,
@@ -21,6 +20,13 @@ const {
   estimateDiscountContext,
   propertyMatches,
 } = require('../completion-pricing');
+const {
+  safeLoadTierDiscounts,
+  resolveTierUpgradedEstimateAmount,
+  buildLockedVisitForProof,
+  retireStalePendingPriceFix,
+  persistOrCheckPriceFixProposal,
+} = require('./tier-upgrade-price-proof');
 const { normalizedStampedStreet, samePropertyKey } = require('../estimate-property-linkage');
 
 const RULE_PRICE_FIX = 'integrity.visit_base_price_fix';
@@ -426,7 +432,7 @@ function isQuoteUnitAllowed(quote, line, isRecurring) {
   );
 }
 
-function acceptedEstimateProof(est, visit, serviceIndex) {
+function acceptedEstimateProof(est, visit, serviceIndex, tierDiscounts) {
   if (!est || !serviceIndex) return null;
   const { scheduleLinesFromEstimate } = require('../../routes/admin-customers')._private;
   const lines = scheduleLinesFromEstimate(est, serviceIndex, { includeSourceLines: true });
@@ -436,13 +442,17 @@ function acceptedEstimateProof(est, visit, serviceIndex) {
   );
   if (match.status === 'ambiguous') return { blocked: true };
   if (match.status !== 'matched' || !match.line) return null;
-  const quote = acceptedPricing(match.line, estimateDiscountContext(est));
-  const unitMatches = visit.is_recurring === true ? quote?.unit === 'application' : quote?.unit === 'one_time';
-  if (unitMatches && money(quote?.amount) === 0) return { blocked: true, explicitZero: true };
+  const discountCtx = estimateDiscountContext(est);
+  const quote = acceptedPricing(match.line, discountCtx);
+  const { unit, amount } = quote || {};
+  const unitMatches = visit.is_recurring === true ? unit === 'application' : unit === 'one_time';
+  if (unitMatches && money(amount) === 0) return { blocked: true, explicitZero: true };
   if (!isQuoteUnitAllowed(quote, match.line, visit.is_recurring)) return { blocked: true };
+  const adjusted = resolveTierUpgradedEstimateAmount(est, visit, match.line, quote, discountCtx, tierDiscounts);
+  if (adjusted.blocked) return adjusted.tierValid ? { blocked: true, tierValid: true } : { blocked: true };
   const feeFlags = estimateFeeFlags(est);
   return {
-    amount: money(quote.amount),
+    amount: adjusted.amount,
     proof_source: 'accepted_estimate',
     stripped_setup_fee: feeFlags.strippedSetupFee,
     stripped_card_fee: feeFlags.strippedCardFee,
@@ -609,13 +619,13 @@ function compareProofTimes(a, b) {
   return 0;
 }
 
-function resolveEstimateProofForVisit(visit, custEsts, serviceIndex, parentById, addr) {
+function resolveEstimateProofForVisit(visit, custEsts, serviceIndex, parentById, addr, tierDiscounts = null) {
   const linkedEstId = resolveLinkedEstimateId(visit, parentById);
   if (linkedEstId) {
     const linked = custEsts.find((e) => String(e.id) === linkedEstId && propertyMatches(visit, e, addr));
     if (!linked) return { blocked: true, linked: true };
-    const estProof = acceptedEstimateProof(linked, visit, serviceIndex);
-    if (!estProof || estProof.blocked) return { blocked: true, linked: true };
+    const estProof = acceptedEstimateProof(linked, visit, serviceIndex, tierDiscounts);
+    if (!estProof || estProof.blocked) return { blocked: true, linked: true, tierValid: estProof?.tierValid === true };
     return {
       proof: estProof,
       proofId: linked.id,
@@ -626,9 +636,9 @@ function resolveEstimateProofForVisit(visit, custEsts, serviceIndex, parentById,
 
   const estPool = custEsts.filter((e) => propertyMatches(visit, e, addr));
   for (const est of estPool) {
-    const estProof = acceptedEstimateProof(est, visit, serviceIndex);
+    const estProof = acceptedEstimateProof(est, visit, serviceIndex, tierDiscounts);
     const proofAt = estimateProofTime(est);
-    if (estProof?.blocked) return { blocked: true, linked: false, proofAt };
+    if (estProof?.blocked) return { blocked: true, linked: false, proofAt, tierValid: estProof.tierValid === true };
     if (estProof) return { proof: estProof, proofId: est.id, linked: false, proofAt };
   }
   return null;
@@ -745,13 +755,21 @@ function pickUnlinkedProof(estMatch, invMatch) {
   return estMatch;
 }
 
-function resolveVisitPriceProof(visit, estByCust, invByCust, serviceIndex = null, { parentById = null, customerAddr = null } = {}) {
+function resolveVisitPriceProof(visit, estByCust, invByCust, serviceIndex, opts) {
+  const { parentById, customerAddr, tierDiscounts, tierState } = opts || {};
   const custKey = String(visit.customer_id);
   const addr = customerAddr || customerAddressForVisit(visit);
-  const estMatch = resolveEstimateProofForVisit(visit, estByCust.get(custKey) || [], serviceIndex, parentById, addr);
-  if (estMatch?.linked) return estMatch.blocked ? null : estMatch;
+  const estMatch = resolveEstimateProofForVisit(visit, estByCust.get(custKey) || [], serviceIndex, parentById, addr, tierDiscounts);
+  if (estMatch?.linked) {
+    if (tierState) tierState.tierValid = Boolean(estMatch.tierValid);
+    return estMatch.blocked ? null : estMatch;
+  }
   const invMatch = resolveInvoiceProofForVisit(visit, invByCust.get(custKey) || [], addr, serviceIndex);
-  return pickUnlinkedProof(estMatch, invMatch);
+  const picked = pickUnlinkedProof(estMatch, invMatch);
+  if (!picked && tierState && estMatch?.tierValid) {
+    tierState.tierValid = !invMatch || compareProofTimes(estMatch.proofAt, invMatch.proofAt) >= 0;
+  }
+  return picked;
 }
 
 function isVisitMonthlyLane(row) {
@@ -760,17 +778,24 @@ function isVisitMonthlyLane(row) {
   return resolveBillingLane(row).mode === 'monthly_membership';
 }
 
-async function processVisitPriceFix(visit, { estByCust, invByCust, serviceIndex, parentById, database, runId, dryRun = false }) {
+async function processVisitPriceFix(visit, { estByCust, invByCust, serviceIndex, parentById, tierDiscounts, database, runId, dryRun = false }) {
   if (visitPriceDecisionRecorded(visit) || isCustomCadenceVisit(visit)) return 'skip';
   if (hasAuthoritativeZeroPrice(visit.estimated_price, visit.primary_line_price)) return 'skip';
   if (isVisitMonthlyLane(visit)) return 'skip';
-  const resolved = resolveVisitPriceProof(visit, estByCust, invByCust, serviceIndex, { parentById });
-  if (!resolved || !(resolved.proof.amount > 0)) return 'skip';
+  const tierState = { tierValid: false };
+  const resolved = resolveVisitPriceProof(visit, estByCust, invByCust, serviceIndex, { parentById, tierDiscounts, tierState });
+  if (!resolved || !(resolved.proof.amount > 0)) {
+    await retireStalePendingPriceFix(database, visit.id, { ruleId: RULE_PRICE_FIX, dryRun, when: tierState.tierValid });
+    return 'skip';
+  }
   const currentPrice = money(visit.estimated_price);
   if (
     currentPrice != null
     && Math.abs(Math.round(currentPrice * 100) - Math.round(resolved.proof.amount * 100)) <= PENNY_ROUNDING_TOLERANCE_CENTS
-  ) return 'skip';
+  ) {
+    await retireStalePendingPriceFix(database, visit.id, { ruleId: RULE_PRICE_FIX, dryRun });
+    return 'skip';
+  }
 
   const proposalInput = {
     rule_id: RULE_PRICE_FIX,
@@ -799,16 +824,12 @@ async function processVisitPriceFix(visit, { estByCust, invByCust, serviceIndex,
     },
   };
 
-  if (dryRun) {
-    const existing = await database('data_hygiene_proposals')
-      .where({ idempotency_key: buildIdempotencyKey(proposalInput) })
-      .first('id');
-    return existing ? 'duplicate' : 'would_create';
-  }
-
-  const res = await upsertProposal(proposalInput, { trx: database, run_id: runId });
-
-  return res.inserted ? 'created' : 'duplicate';
+  return persistOrCheckPriceFixProposal(database, proposalInput, {
+    visitId: visit.id,
+    ruleId: RULE_PRICE_FIX,
+    runId,
+    dryRun,
+  });
 }
 
 async function loadSeriesParentsById(database, visits) {
@@ -892,19 +913,14 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       's.discount_amount',
       's.discount_dollars',
       'svc.service_key',
-      'c.billing_mode',
-      'c.waveguard_tier',
-      'c.monthly_rate',
-      'c.address_line1',
-      'c.address_line2',
-      'c.city',
-      'c.zip',
+      'c.billing_mode', 'c.waveguard_tier', 'c.monthly_rate',
+      'c.address_line1', 'c.address_line2', 'c.city', 'c.zip',
     );
 
   if (!Array.isArray(visits) || !visits.length) return { created: 0, would_create: 0, duplicates: 0, errors: 0, scanned: 0 };
 
   const custIds = [...new Set(visits.map((v) => String(v.customer_id)))];
-  const [estimates, paidInvoices, catalog, parentById, coveredIds] = await Promise.all([
+  const [estimates, paidInvoices, catalog, parentById, coveredIds, tierDiscounts] = await Promise.all([
     database('estimates')
       .whereIn('customer_id', custIds)
       .where('status', 'accepted')
@@ -945,6 +961,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
     ),
     loadSeriesParentsById(database, visits),
     findCoveredAndBusyVisitIds(database, visits),
+    safeLoadTierDiscounts(database),
   ]);
 
   const { indexServicesForSchedule } = require('../../routes/admin-customers')._private;
@@ -967,7 +984,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
     if (linkedEstId && committedEstIds.has(linkedEstId)) continue;
     try {
       const status = await processVisitPriceFix(visit, {
-        estByCust, invByCust, serviceIndex, parentById, database, runId, dryRun,
+        estByCust, invByCust, serviceIndex, parentById, tierDiscounts, database, runId, dryRun,
       });
       if (status === 'created') created += 1;
       else if (status === 'would_create') wouldCreate += 1;
@@ -1048,7 +1065,7 @@ async function lockRowNoWait(trx, { table, id, lockMode = 'forUpdate', columns }
   }
 }
 
-async function revalidateLockedEstimateProof(trx, { proofId, visit, serviceIndex, addr, targetPrice }) {
+async function revalidateLockedEstimateProof(trx, { proofId, visit, serviceIndex, addr, targetPrice, tierDiscounts = null }) {
   const lockedEst = await lockRowNoWait(trx, {
     table: 'estimates',
     id: proofId,
@@ -1060,7 +1077,7 @@ async function revalidateLockedEstimateProof(trx, { proofId, visit, serviceIndex
   if (String(lockedEst.customer_id) !== String(visit.customer_id) || !propertyMatches(visit, lockedEst, addr)) {
     return 'stale';
   }
-  const rechecked = acceptedEstimateProof(lockedEst, visit, serviceIndex);
+  const rechecked = acceptedEstimateProof(lockedEst, visit, serviceIndex, tierDiscounts);
   if (!rechecked || rechecked.blocked || Math.round(money(rechecked.amount) * 100) !== Math.round(targetPrice * 100)) {
     return 'stale';
   }
@@ -1130,7 +1147,7 @@ async function revalidateLockedInvoiceProof(trx, { resolved, visit, serviceIndex
   return 'valid';
 }
 
-async function lockAndRevalidateResolvedProof(trx, { resolved, visit, serviceIndex, addr, targetPrice }) {
+async function lockAndRevalidateResolvedProof(trx, { resolved, visit, serviceIndex, addr, targetPrice, tierDiscounts = null }) {
   if (resolved.proof.proof_source === 'accepted_estimate') {
     return revalidateLockedEstimateProof(trx, {
       proofId: resolved.proofId,
@@ -1138,6 +1155,7 @@ async function lockAndRevalidateResolvedProof(trx, { resolved, visit, serviceInd
       serviceIndex,
       addr,
       targetPrice,
+      tierDiscounts,
     });
   }
   if (resolved.proof.proof_source === 'prior_paid_invoice') {
@@ -1327,9 +1345,9 @@ async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurre
 
   const evidence = parseJson(proposal.evidence, {});
   if (!isRecordedProofStillLive(evidence, estimates, paidInvoices)) return 'stale';
+  const tierDiscounts = await safeLoadTierDiscounts(trx, { forShare: true });
   const { indexServicesForSchedule } = require('../../routes/admin-customers')._private;
-  const svcMatch = visit.service_id ? catalog.find((r) => String(r.id) === String(visit.service_id)) : null;
-  const visitWithKey = { ...visit, service_key: visit.service_key_snapshot || svcMatch?.service_key || null };
+  const visitWithKey = buildLockedVisitForProof(visit, catalog, customer);
   const addr = customerAddressForVisit(visit, customer);
   const serviceIndex = indexServicesForSchedule(catalog);
   const resolved = resolveVisitPriceProof(
@@ -1337,7 +1355,7 @@ async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurre
     buildVisitIndexByCustomer(estimates || []),
     buildVisitIndexByCustomer(paidInvoices || []),
     serviceIndex,
-    { parentById, customerAddr: addr },
+    { parentById, customerAddr: addr, tierDiscounts },
   );
   if (!evidenceMatchesResolvedProof(evidence, resolved, targetPrice)) return 'stale';
   return lockAndRevalidateResolvedProof(trx, {
@@ -1346,6 +1364,7 @@ async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurre
     serviceIndex,
     addr,
     targetPrice,
+    tierDiscounts,
   });
 }
 
@@ -1442,4 +1461,8 @@ module.exports = {
   scanBasePriceFixProposals,
   runIntegrityPhase3Scan,
   applyIntegrityPriceFixProposal,
+  _private: {
+    acceptedEstimateProof,
+    resolveTierUpgradedEstimateAmount,
+  },
 };
