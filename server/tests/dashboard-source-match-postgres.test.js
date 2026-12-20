@@ -122,13 +122,17 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     const left = { active: false, pipeline_stage: 'churned', pipeline_stage_changed_at: new Date(), member_since: dayFromToday(-200) };
     await customer({ ...left, monthly_rate: null, churn_mrr: 65 }); // cancelled: the wind-down cleared the rate
     await customer({ ...left, monthly_rate: 40, churn_mrr: 40 }); // older cancellation that kept it: counted once
+    // Left months ago and moved to dormant now: lost then, not a second time now.
+    await customer({ ...left, pipeline_stage: 'dormant', churned_at: dayFromToday(-90), monthly_rate: null, churn_mrr: 70 });
+    await customer({ ...left, member_since: today, monthly_rate: null, churn_mrr: 25 }); // joined and left inside the window: a gain and a loss
+    await customer({ pipeline_stage: 'new_lead', deleted_at: new Date(), member_since: null, monthly_rate: 90 }); // an archived lead was never a plan
     await customer({ monthly_rate: 59, member_since: today });
     await customer({ monthly_rate: 80, member_since: dayFromToday(-200), churn_mrr: 30 }); // came back: not a loss
     await customer({ ...testAccount(), ...left, monthly_rate: null, churn_mrr: 500 });
     await customer({ ...testAccount(), monthly_rate: 500, member_since: today });
     const after = await read();
-    expect(after.mrr.churned - before.mrr.churned).toBeCloseTo(105, 2);
-    expect(after.mrr.new - before.mrr.new).toBeCloseTo(59, 2);
+    expect(after.mrr.churned - before.mrr.churned).toBeCloseTo(130, 2);
+    expect(after.mrr.new - before.mrr.new).toBeCloseTo(84, 2);
     expect(after.mrr.net - before.mrr.net).toBeCloseTo(-46, 2);
     expect(after.customers.lost - before.customers.lost).toBe(2);
     expect(after.customers.new - before.customers.new).toBe(1);

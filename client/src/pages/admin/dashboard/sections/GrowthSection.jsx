@@ -31,12 +31,11 @@ function googleReviewsHero(k) {
   const rating = k?.googleReviewRating;
   const count = k?.googleReviewCount;
   const unresponded = Number(k?.googleUnresponded) || 0;
+  const needReply = unresponded > 0 ? ` · ${fmtInt(unresponded)} need reply` : "";
   return {
     label: "Google Reviews",
     value: rating != null ? `${Number(rating).toFixed(1)}★` : "—",
-    sub: count
-      ? `${fmtInt(count)} reviews${unresponded > 0 ? ` · ${fmtInt(unresponded)} need reply` : ""}`
-      : "Google Business Profile",
+    sub: count == null ? "unavailable" : `${fmtInt(count)} reviews${needReply}`,
     alert: unresponded > 0,
   };
 }
@@ -160,23 +159,17 @@ export default function GrowthSection({
       {/* Sales Capture gauge + Revenue trend — capture rate next to the
           revenue it drives. */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4 md:mb-5">
-        {salesCapture && (
-          <ChartCard
-            title="Sales capture"
-            sub={`${fmtMoney(salesCapture.captured)} captured of ${fmtMoney(
-              (salesCapture.captured || 0) + (salesCapture.missed || 0),
-            )} estimated · ${periodTag(salesCapture)}`}
-          >
-            <CaptureGauge
-              captureRate={salesCapture.captureRate}
-              captured={salesCapture.captured}
-              missed={salesCapture.missed}
-              wonCount={salesCapture.wonCount}
-              lostCount={salesCapture.lostCount}
-            />
+        <ChartCard
+          title="Sales capture"
+          sub={salesCapture && `${fmtMoney(salesCapture.captured)} captured of ${fmtMoney(
+            (salesCapture.captured || 0) + (salesCapture.missed || 0),
+          )} estimated · ${periodTag(salesCapture)}`}
+        >
+          <DashboardFeed value={salesCapture} pending={pending.salesCapture} label="sales capture" onRetry={onRetry}>
+            <CaptureGauge {...salesCapture} />
             <Verdict verdict={captureVerdict(salesCapture)} />
-          </ChartCard>
-        )}
+          </DashboardFeed>
+        </ChartCard>
         {data?.kpis && <ChartCard
           title={`Revenue — ${new Date().toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "America/New_York" })}`}
           sub={
@@ -259,9 +252,9 @@ export default function GrowthSection({
                     : "—"
                 }
                 sub={
-                  salesUnavailable
-                    ? "lead metrics unavailable"
-                    : `${sales.bookedFromCalls ?? 0} booked / ${sales.inboundCalls ?? 0} calls`
+                  salesUnavailable || sales.inboundCalls == null
+                    ? "unavailable"
+                    : `${sales.bookedFromCalls ?? 0} booked / ${sales.inboundCalls} calls`
                 }
                 chart={{ kind: "gauge", value: salesUnavailable ? null : sales.callToBooking, max: 100 }}
               />
@@ -296,19 +289,14 @@ export default function GrowthSection({
           </DashboardFeed>
           <Verdict verdict={funnelVerdict(funnel)} />
         </ChartCard>
-        {revenueByCity ? (
-          <ChartCard
-            title="Revenue by city"
-            sub={`${fmtMoney(revenueByCity.total || 0)} · ${periodTag(revenueByCity)}`}
-          >
-            <RevenueByCity
-              cities={revenueByCity.cities || []}
-              total={revenueByCity.total || 0}
-            />
-          </ChartCard>
-        ) : (
-          <div />
-        )}
+        <ChartCard
+          title="Revenue by city"
+          sub={revenueByCity && `${fmtMoney(revenueByCity.total || 0)} · ${periodTag(revenueByCity)}`}
+        >
+          <DashboardFeed value={revenueByCity} pending={pending.revenueByCity} label="revenue by city" onRetry={onRetry}>
+            <RevenueByCity cities={revenueByCity?.cities} total={revenueByCity?.total} />
+          </DashboardFeed>
+        </ChartCard>
       </div>
 
       {/* By service line — close rate, aging backlog, 90-day retention and ad

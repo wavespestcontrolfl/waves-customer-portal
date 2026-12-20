@@ -23,7 +23,7 @@ function CashStat({ label, value, sub, alert = false }) {
   );
 }
 
-function lowStatProps(baseLabel, netLabel, entry, fallbackSub, openingKnown) {
+function lowStatProps(baseLabel, netLabel, entry, fallbackSub, { openingKnown, cardKnown }) {
   if (!openingKnown) {
     return {
       label: netLabel,
@@ -35,7 +35,7 @@ function lowStatProps(baseLabel, netLabel, entry, fallbackSub, openingKnown) {
   return {
     label: baseLabel,
     value: fmtSignedMoney(entry?.usd),
-    sub: entry?.week_start ? `week of ${entry.week_start}` : fallbackSub,
+    sub: !cardKnown ? "card balance not counted" : entry?.week_start ? `week of ${entry.week_start}` : fallbackSub,
     alert: entry?.usd != null && entry.usd < 0,
   };
 }
@@ -44,12 +44,13 @@ export default function CashRunwayCard({ data }) {
   if (!data || !data.opening) return <EmptyState>Cash forecast unavailable</EmptyState>;
   const bankUsd = data.opening.bank_usd;
   const openingKnown = bankUsd != null;
+  const cardKnown = data.opening.card_owed_usd != null;
   const bankSub = !openingKnown
     ? "bank feed unavailable"
     : data.opening.partial ? "partial bank feed" : "live bank pool";
-  const booked = lowStatProps("13-Wk Low (Booked)", "13-Wk Net Low (Booked)", data.lowest?.booked, "booked work only", openingKnown);
+  const booked = lowStatProps("13-Wk Low (Booked)", "13-Wk Net Low (Booked)", data.lowest?.booked, "booked work only", { openingKnown, cardKnown });
   const expectedFallback = data.expected_available === false ? "needs prior-year receipts" : "booked + seasonal new work";
-  const expected = lowStatProps("13-Wk Low (Expected)", "13-Wk Net Low (Expected)", data.lowest?.expected, expectedFallback, openingKnown);
+  const expected = lowStatProps("13-Wk Low (Expected)", "13-Wk Net Low (Expected)", data.lowest?.expected, expectedFallback, { openingKnown, cardKnown });
 
   return (
     <UiSurface>
@@ -63,7 +64,7 @@ export default function CashRunwayCard({ data }) {
         <CashStat
           label="Card Balance Owed"
           value={fmtSignedMoney(data.opening.card_owed_usd)}
-          sub="open credit card balance"
+          sub={!cardKnown ? "card feed unavailable" : data.opening.card_partial ? "partial card feed" : "open credit card balance"}
         />
         <CashStat {...booked} />
         <CashStat {...expected} />

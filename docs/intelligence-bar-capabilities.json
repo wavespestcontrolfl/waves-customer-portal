@@ -6965,7 +6965,7 @@
       "module": "dashboard",
       "ui": {
         "file": "client/src/pages/admin/dashboard/useDashboardData.js",
-        "line": 53,
+        "line": 155,
         "handler": "fetchDashboard"
       },
       "operation": {
@@ -6974,9 +6974,9 @@
         "resolution": "unresolved"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "LbWNT9NdTGr1QoWUYmcBSWfORFJjnCq7JRrUOqNIE6k",
+      "reviewedFingerprint": "0VKxftZ8SKK9rvqa_kQjWHGoHo_ssY1q6EDssU0R8-0",
       "exception": {
-        "review": "PR #4646 dashboard loading preparation, integrated by #4647; bounded read-only requests to the existing dashboard endpoints with timeout, abort, and per-feed failure handling.",
+        "review": "PR #4646 dashboard loading preparation, integrated by #4647; bounded read-only requests to the existing dashboard endpoints with timeout, abort, and per-feed failure handling. 2026-12-19, #9858: an explicit retry now sends fetch cache \"reload\" to read past the 60-second answer cache; the request is still a bounded read.",
         "reason": "The consolidated adminFetch transport reads the fixed REQUESTS table. It adds no Intelligence Bar tool or verified domain capability. The original per-endpoint dashboard census entries remain recorded and unsupported scopes are not promoted."
       }
     },
@@ -47107,14 +47107,6 @@
           "line": 1404,
           "method": "GET",
           "path": "/review-trend",
-          "guards": [
-            "dashboardCache"
-          ]
-        },
-        {
-          "line": 1519,
-          "method": "GET",
-          "path": "/lead-source",
           "guards": [
             "dashboardCache"
           ]
