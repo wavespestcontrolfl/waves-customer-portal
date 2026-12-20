@@ -243,11 +243,12 @@ function settingsDraftFrom(config) {
 // The PUT /config body: only the knobs that differ from the saved config.
 function settingsPatch(draft, config) {
   const patch = {};
-  for (const [key, , unit] of SETTING_FIELDS) {
+  for (const [key, label, unit] of SETTING_FIELDS) {
     const typed = draft[key];
-    if (typed === "" || typed == null) continue;
+    const blank = typed === "" || typed == null;
+    if (blank && config?.[key] == null) continue;
     const n = Number(typed);
-    if (!Number.isFinite(n)) return { error: `${key.replace(/_/g, " ")} must be a number.` };
+    if (blank || !Number.isFinite(n)) return { error: `${label} must be a number.` };
     const value = unit === "cents" ? Math.round(n * 100) : n;
     if (!config || value !== Number(config[key])) patch[key] = value;
   }
@@ -554,7 +555,7 @@ function SettingsCard({ open, onToggle, draft, onDraft, saving, disabled = false
                   inputMode="decimal"
                   step={unit === "pct" ? "0.5" : "1"}
                   min={FLOOR_ONE.has(key) ? "1" : "0"}
-                  disabled={saving}
+                  disabled={saving || disabled}
                   value={draft[key]}
                   onChange={(e) => onDraft(key, e.target.value)}
                 />
@@ -850,7 +851,12 @@ export default function RateReviewPage({ embedded = false } = {}) {
       return;
     }
     const current = Number(row.current_rate_cents) || 0;
-    const cents = Math.max(current, isMonthly(row) ? Math.round(parsed * 100) : Math.round(parsed) * 100);
+    const cents = isMonthly(row) ? Math.round(parsed * 100) : Math.round(parsed) * 100;
+    if (cents < current) {
+      dropDraft(row.id);
+      setFeedback({ ok: false, text: `${displayName(row)}: the proposed amount cannot be below today's rate of ${dollars(current)}. Nothing was saved.` });
+      return;
+    }
     if (cents === Number(row.proposed_rate_cents)) {
       dropDraft(row.id);
       return;

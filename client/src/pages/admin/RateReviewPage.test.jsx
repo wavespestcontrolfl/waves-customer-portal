@@ -237,16 +237,26 @@ describe("RateReviewPage", () => {
     expect(input).toHaveValue(112);
   });
 
-  it("an unchanged or below-current amount sends nothing", async () => {
+  it("an unchanged or below-current amount saves nothing, and a cut says why", async () => {
+    rows = rows.map((r) => (r.id === ROW_A ? { ...r, current_rate_cents: 10550 } : r));
     await renderLoaded();
     const input = screen.getByLabelText("Proposed per application for Fixture Whitfield");
     fireEvent.change(input, { target: { value: "117" } });
     fireEvent.blur(input);
     fireEvent.change(input, { target: { value: "80" } });
     fireEvent.blur(input);
-    await waitFor(() => expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1));
-    // Below the current rate clamps to it ($105) — never a cut.
-    expect(calls.find((c) => c.method === "PUT").body).toEqual({ proposed_rate_cents: 10500 });
+    expect(await screen.findByText("Fixture Whitfield: the proposed amount cannot be below today's rate of $105.50. Nothing was saved.")).toBeInTheDocument();
+    expect(input).toHaveValue(117);
+    expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
+  });
+
+  it("a cleared setting is an error that names the field, never a silent no-change", async () => {
+    await renderLoaded();
+    fireEvent.click(screen.getByRole("button", { name: "Cost block" }));
+    fireEvent.change(screen.getByLabelText("Cap (%)"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Cap (%) must be a number.")).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
   });
 
   it("the Include checkbox toggles green ↔ skipped through one PUT", async () => {
@@ -517,6 +527,8 @@ describe("RateReviewPage", () => {
     await act(async () => { panelProps.current.onBusyChange(true); });
     expect(screen.getByLabelText("Include Fixture Whitfield")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Approve batch · send 3 notices" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Cost block" }));
+    expect(screen.getByLabelText("Cap (%)")).toBeDisabled();
     await act(async () => { panelProps.current.onBusyChange(false); panelProps.current.onChanged(); });
     await waitFor(() => expect(batchGets).toBe(before + 1));
     expect(screen.getByLabelText("Include Fixture Whitfield")).toBeEnabled();

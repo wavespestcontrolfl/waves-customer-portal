@@ -9,6 +9,7 @@
 // previewed, never the live form state. Sends NOTICES only: it never
 // touches monthly_rate.
 import { useEffect, useRef, useState } from "react";
+import { addETDays, etDateString } from "../../lib/timezone";
 import { Badge, Button, Card, Field, Input, Select, UiSurface, Table, THead, TBody, TR, TH, TD, ActionFeedback } from "../../components/ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -35,10 +36,9 @@ const LOCATION_OPTIONS = [
   { value: "venice", label: "Venice" },
 ];
 
-function isoDatePlusDays(days) {
-  const d = new Date(Date.now() + days * 24 * 3600 * 1000);
-  return d.toISOString().slice(0, 10);
-}
+// Eastern days, as the server counts its 30-day minimum: in the evening the UTC
+// date is already tomorrow.
+const isoDatePlusDays = (days) => etDateString(addETDays(new Date(), days));
 
 export default function AdminPriceChangePage({ embedded = false } = {}) {
   const [locationId, setLocationId] = useState("");

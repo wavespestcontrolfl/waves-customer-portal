@@ -8,7 +8,7 @@
 // its reason), and Send posts the preview's digest: if the list or the cost
 // block changed in between, the server refuses and the panel reloads.
 // Dark behind GATE_RATE_REVIEW — every route answers 404 while it is off.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { adminFetch } from "../../utils/admin-fetch";
 import {
   ActionFeedback, Badge, Button, Card, CardBody, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle,
@@ -105,14 +105,20 @@ export default function RateReviewSendPanel({ batchKey, disabled = false, refres
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
+  // Only the newest read may land: an approval, a prepare and a cost block save
+  // can each start one, and an older answer would show a list that is gone.
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
     if (!batchKey) return;
+    const seq = ++loadSeq.current;
     setState("loading");
     try {
       const data = await adminFetch(`/admin/rate-review/batches/${batchKey}/send-preview`);
+      if (loadSeq.current !== seq) return;
       setPreview(data);
       setState("ready");
     } catch (e) {
+      if (loadSeq.current !== seq) return;
       if (e.status === 404) setState("off");
       else { setError(e.message || "Could not load the send preview."); setState("error"); }
     }
