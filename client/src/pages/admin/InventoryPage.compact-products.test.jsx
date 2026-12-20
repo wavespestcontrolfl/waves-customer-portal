@@ -234,7 +234,11 @@ describe('Inventory compact layout and products controls', () => {
       const pricesBtn = screen.getByRole('button', { name: 'Prices' });
       expect(productsBtn).toHaveAttribute('aria-current', 'page');
       expect(scrollSpy).toHaveBeenCalledWith({ inline: 'center', block: 'nearest' });
-      expect(screen.getByRole('button', { name: 'Add Product' })).toBeInTheDocument();
+      const addProductBtn = screen.getByRole('button', { name: 'Add Product' });
+      expect(addProductBtn).toBeInTheDocument();
+      expect(addProductBtn).toHaveClass('ui-command-action', 'ui-btn-primary', 'inv-add-btn');
+      expect(addProductBtn.querySelector('svg')).toBeInTheDocument();
+      expect(addProductBtn.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Vendors' })).toBeInTheDocument();
 
       // ArrowRight moves focus across the horizontal section strip.

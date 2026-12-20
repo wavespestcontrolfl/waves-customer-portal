@@ -205,3 +205,36 @@ it("waits for a phone menu to open before building actions and preserves focus o
   expect(trigger.closest("details").open).toBe(false);
   expect(trigger).toHaveFocus();
 });
+
+it("omits MapPin and CalendarDays in compact rows while keeping Maps link, date text, and other icons", () => {
+  const customers = [
+    {
+      id: "c1",
+      firstName: "Jordan",
+      lastName: "Brooks",
+      phone: "(941) 555-0102",
+      address: "9 Lake Rd, Venice, FL 34285",
+      tier: "Gold",
+      nextServiceDate: "2026-11-10",
+      overdueInvoiceCount: 2,
+    },
+    {
+      id: "c2",
+      firstName: "Jordan",
+      lastName: "Brooks",
+      phone: "(941) 555-0103",
+      address: "4 Main St, Venice, FL 34285",
+    },
+  ];
+  const { container } = render(<CustomerDirectoryTable compact canEdit customers={customers} />);
+  const firstRow = container.querySelector('tr[data-place-id="c1"]');
+  const mapsLink = screen.getByRole("link", { name: "9 Lake Rd, Venice, FL 34285" });
+  expect(mapsLink.href).toContain(encodeURIComponent("9 Lake Rd, Venice, FL 34285"));
+  expect(mapsLink.querySelector("svg")).toBeNull();
+  const nextServiceCell = firstRow.querySelector('td[data-label="Next service"]');
+  expect(nextServiceCell).toHaveTextContent("Next Nov 10");
+  expect(nextServiceCell.querySelector("svg")).toBeNull();
+  expect(firstRow.querySelector(".directory-phone svg")).toBeInTheDocument();
+  expect(firstRow.querySelector('td[data-label="WaveGuard Tier"] svg')).toBeInTheDocument();
+  expect(firstRow.querySelector('td[data-label="Attention"] svg')).toBeInTheDocument();
+});

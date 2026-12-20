@@ -1019,7 +1019,7 @@ function CompactCategoryChips({ counts, selectedView, onChange }) {
   );
 }
 
-function ServiceSecondaryPanes({ isMobile, tab, catalogReset, onBackToCatalog }) {
+function ServiceSecondaryPanes({ isMobile, tab, catalogReset, onBackToCatalog, onSecondaryNav }) {
   if (tab === "protocols") return null;
   if (isMobile) {
     return (
@@ -1027,6 +1027,7 @@ function ServiceSecondaryPanes({ isMobile, tab, catalogReset, onBackToCatalog })
         initialView={tab === "discounts" ? "discounts" : "services"}
         resetToken={catalogReset}
         onBackToCatalog={onBackToCatalog}
+        onSecondaryNav={onSecondaryNav}
       />
     );
   }
@@ -1238,10 +1239,8 @@ export default function ServiceLibraryPage() {
       )}
 
       <ServiceSecondaryPanes
-        isMobile={isMobile}
-        tab={tab}
-        catalogReset={catalogReset}
-        onBackToCatalog={() => setTab("catalog")}
+        isMobile={isMobile} tab={tab} catalogReset={catalogReset}
+        onBackToCatalog={() => setTab("catalog")} onSecondaryNav={setSecondary}
       />
 
       {isDesktopCatalog &&
