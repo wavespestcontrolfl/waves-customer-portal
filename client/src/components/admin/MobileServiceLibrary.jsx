@@ -509,20 +509,14 @@ function AllServicesView({ onSecondaryNav }) {
   const found = cleanedQuery
     ? filterAndRankServices(services, cleanedQuery, { includeDescription: true })
     : [...services].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
-  const inCategory = category
-    ? found.filter((s) => (s.category || "other") === category)
-    : found;
+  const inCategory = found.filter((s) => !category || (s.category || "other") === category);
   const list = withOpenRecord(services, inCategory, expandedId);
 
   return (
     // While a save runs, nothing else here can be tapped, so its answer always finds the same list and form.
     <fieldset disabled={saving} className="m-0 mx-auto min-w-0 max-w-[640px] border-0 p-0 pb-10">
       {!onSecondaryNav && (
-        <Button
-          variant={creating || expandedId !== null ? "secondary" : "primary"}
-          onClick={openCreateForm}
-          className="mb-3 w-full"
-        >
+        <Button variant={creating || expandedId !== null ? "secondary" : "primary"} onClick={openCreateForm} className="mb-3 w-full">
           Add Service
         </Button>
       )}
@@ -546,14 +540,7 @@ function AllServicesView({ onSecondaryNav }) {
         onChange={setQuery}
         placeholder="Search All Services"
       />
-      <CategoryFilter
-        services={services}
-        value={category}
-        onChange={(next) => {
-          setCategory(next);
-          setExpandedId(null);
-        }}
-      />
+      <CategoryFilter services={services} value={category} onChange={setCategory} />
       <div className="mb-3 grid grid-cols-4 gap-2" role="group" aria-label="Service status">
         {[
           ["active", "Active"],
@@ -617,13 +604,7 @@ function AllServicesView({ onSecondaryNav }) {
                       {s.name}
                     </div>
                     <div className="mt-1 truncate text-ui-caption text-ink-tertiary">
-                      {[
-                        CATEGORY_LABELS[s.category || "other"] || s.category,
-                        duration,
-                        s.is_archived && "Archived",
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
+                      {[CATEGORY_LABELS[s.category || "other"] || s.category, duration, s.is_archived && "Archived"].filter(Boolean).join(" · ")}
                     </div>
                   </div>{" "}
                   <div className="flex items-center gap-2">
