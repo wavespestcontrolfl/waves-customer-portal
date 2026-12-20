@@ -458,7 +458,7 @@ function AlertCardFooter(props) {
   const layoutClass = count === 2
     ? 'grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end'
     : count >= 3
-      ? 'u-scroll-strip flex items-center gap-2 overflow-x-auto pb-1 sm:justify-end'
+      ? 'u-scroll-strip flex items-center gap-2 overflow-x-auto pb-1 justify-start'
       : 'flex items-center justify-end gap-2';
 
   return (

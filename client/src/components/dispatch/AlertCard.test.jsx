@@ -234,6 +234,14 @@ describe('visit not closed out card', () => {
     payload: { source: 'missed_appointment_check', log_id: 'log-1', scheduled_date: '2026-09-29', window_start: '09:00:00', window_end: '10:00:00', service_type: 'Pest Control', ...payload },
   });
 
+  it('keeps the first closeout action reachable when all four buttons overflow a narrow pane', () => {
+    render(<AlertCard alert={{ ...card(), unbilled_arrived_amount: 15 }} onOpenJob={vi.fn()} onOpenCloseout={vi.fn()} onDecide={vi.fn()} />);
+    const strip = screen.getByRole('button', { name: 'Open closeout' }).parentElement;
+    expect(strip.children).toHaveLength(4);
+    expect(strip.classList.contains('overflow-x-auto')).toBe(true);
+    expect(strip.className).not.toContain('justify-end');
+  });
+
   it('states the visit was still open, never that it was missed, and offers both decisions', () => {
     const { container } = render(<AlertCard alert={card()} onResolve={vi.fn()} onOpenJob={vi.fn()} onDecide={vi.fn()} />);
     expect(screen.getByText('Visit not closed out')).toBeTruthy();
