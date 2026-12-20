@@ -618,3 +618,20 @@ describe('TimeGridDay drive labels', () => {
     expect(screen.queryByText(/min drive in/)).toBeNull();
   });
 });
+
+it('keeps the selected date readable and selects a neighboring day from the week strip', () => {
+  const onDateChange = vi.fn();
+  render(
+    <TimeGridDay date="2026-07-15" services={SERVICES} technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
+      onDateChange={onDateChange} />,
+  );
+
+  const current = screen.getByRole('button', { pressed: true, name: /W\s*15/ });
+  expect(current).toHaveClass('waves-pill-selected');
+  expect(current).not.toHaveClass('text-zinc-900');
+  expect(within(current).getByText('W')).not.toHaveClass('text-zinc-300');
+  const next = screen.getByRole('button', { pressed: false, name: /T\s*16/ });
+  expect(next).not.toHaveClass('waves-pill-selected');
+  fireEvent.click(next);
+  expect(onDateChange).toHaveBeenCalledWith('2026-07-16');
+});

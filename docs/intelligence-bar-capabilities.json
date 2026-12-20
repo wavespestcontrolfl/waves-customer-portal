@@ -37,7 +37,6 @@
     {"id":"5b3847de7505bb26429054db","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":352,"handler":"CommunityGatesPanel"},"operation":{"method":"GET","endpoint":"/admin/community-gates","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"CeHVhZTj-3JcPCBst89KJeY_Wp-lTJohhHTb5C0Dwp4","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
     {"id":"8500918a6854cff2108af2c1","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":41,"handler":"apiJson"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"NuAhqfCDQQ1wcb0GAAHctF9rmAO8nSFmhKbEyk0hQi8","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
     {"id":"b1e5390fd015f8c0936cb2a5","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":384,"handler":"patchGate"},"operation":{"method":"PATCH","endpoint":"/admin/community-gates/gates/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TiYYajvjbqS7lvQoRoRxuJOKlUBYSrps6mExhDLN8aw","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
-    {"id":"709b03ae312e1afbe9d09823","module":"shared admin","ui":{"file":"client/src/components/dispatch/GateCoverageBanner.jsx","line":14,"handler":"GateCoverageBanner"},"operation":{"method":"GET","endpoint":"/admin/community-gates/coverage","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"_mbayqpBRU5HtxPSy7leeFGDVux7zXrHxjiu2ns9KWM","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
     {"id":"1e0d3e1579874a626df3adad","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":323,"handler":"useProtocolCatalog"},"operation":{"method":"GET","endpoint":"/admin/protocols/programs","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"q3iRcs69dZYeWg6r7jbR11BgGvlIJZ-3U36O8vpvtVA","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/programs, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"6336a6c92fdaa511cab7add1","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":115,"handler":"LawnSection"},"operation":{"method":"GET","endpoint":"/admin/equipment-systems/calibrations","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"bjTFsdbCVFW_0kbhpAMqyct6rpSOxfWd0KGk68W8Goo","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/equipment-systems/calibrations, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"8ce1e62e7cb6ba4d0d4a1351","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":127,"handler":"LawnSection"},"operation":{"method":"GET","endpoint":"/admin/protocols/lawn-mix","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"6_cJspO3YCta1cEs40k_y44LHMkLw9BOgaO5jnYQbzE","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/lawn-mix, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
@@ -21352,22 +21351,6 @@
       "status": "unmapped"
     },
     {
-      "id": "7e739542ecca1a59878f96ee",
-      "module": "ProjectsPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/ProjectsPage.jsx",
-        "line": 1221,
-        "handler": "ProjectsPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/projects",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "4AzhvPyUGL40tWDPEYerOY9ful3lPld698U7MRl5qSI",
-      "status": "unmapped"
-    },
-    {
       "id": "7e8075dc6265360624d2f14e",
       "module": "GBPManagement.jsx",
       "ui": {
@@ -29306,7 +29289,7 @@
       "module": "ProjectsPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ProjectsPage.jsx",
-        "line": 1217,
+        "line": 1266,
         "handler": "ProjectsPage"
       },
       "operation": {
@@ -29314,8 +29297,16 @@
         "endpoint": "/admin/projects",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "anAa_RO962M7tRrNT9V2oRtQgUnfAcKcyCsUG_WuqCo",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "iNIRNWHimS7Hb_qCXjy_gD5_gFIuJOABZDvq21QDp54",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/ProjectsPage.list.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Reports lane): one unfiltered list, read 500 at a time, took the place of two filtered requests, and the page's search took the place of the type and status filters. Endpoint, method and permissions are unchanged.",
+        "reason": "Read-only report list. No Intelligence Bar parity is claimed."
+      }
     },
     {
       "id": "af011f1a4ad0cb63e0a791d6",

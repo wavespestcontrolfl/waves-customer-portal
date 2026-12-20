@@ -10,18 +10,23 @@ const emptyDraft = () => ({ key: '', kind: 'procedure', access: 'staff', source:
 const compactBox = { ...box, padding: '14px 16px' };
 const compactFieldStyle = { display: 'grid', gap: 4, fontSize: 14, minWidth: 0 };
 
-function DocumentFilters({ search, onSearch, kind, onKind, at, onAt, canManage }) {
+// The office mounts with manage even while the profile is loading. Keep its
+// existing layout independent of which controls the profile can access.
+const officeStyle = (_, style) => ({ style });
+const fieldStyle = className => ({ className });
+
+function DocumentFilters({ appearance, search, onSearch, kind, onKind, at, onAt, canManage }) {
   const [showHistory, setShowHistory] = useState(false);
   return (
-    <div style={{ ...compactBox, display: 'grid', gap: 10 }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: 10 }}>
+    <div {...appearance('tf-card tf-card-main', { ...compactBox, display: 'grid', gap: 10 })}>
+      <div {...appearance('tf-docs-filter-grid', { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: 10 })}>
         <label style={compactFieldStyle}>
-          <span style={{ fontWeight: 600, color: D.accent }}>Search documents</span>
-          <input type="search" style={inputStyle} value={search} onChange={e => onSearch(e.target.value)} placeholder="PTO, vehicle release, complaints…" />
+          <span {...appearance('tf-docs-label', { fontWeight: 600, color: D.accent })}>Search documents</span>
+          <input type="search" {...appearance('tf-input', inputStyle)} value={search} onChange={e => onSearch(e.target.value)} placeholder="PTO, vehicle release, complaints…" />
         </label>
         <label style={compactFieldStyle}>
-          <span style={{ fontWeight: 600, color: D.accent }}>Document type</span>
-          <select style={inputStyle} value={kind} onChange={e => onKind(e.target.value)}>
+          <span {...appearance('tf-docs-label', { fontWeight: 600, color: D.accent })}>Document type</span>
+          <select {...appearance('tf-input', inputStyle)} value={kind} onChange={e => onKind(e.target.value)}>
             <option value="all">All types</option>
             <option value="policy">Policies</option>
             <option value="procedure">Procedures / SOPs</option>
@@ -53,6 +58,29 @@ function DocumentFilters({ search, onSearch, kind, onKind, at, onAt, canManage }
   );
 }
 
+function DocumentList({ items, kind, canManage, appearance, select }) {
+  if (!items) return <p {...appearance('tf-muted')}>Loading documents…</p>;
+  const visible = items.filter(item => kind === 'all' || item.staff_kind === kind);
+  return (
+    <div style={{ display: 'grid', gap: 12 }}>
+      {!visible.length && <p {...appearance('tf-card tf-card-main tf-muted', box)}>{canManage ? 'No matching documents. Start a reviewed draft or create a document above.' : 'No issued documents are available for this view.'}</p>}
+      {visible.map(item => (
+        <button key={item.id} data-issued={Boolean(item.issued)}
+          {...appearance('tf-card tf-card-main tf-docs-row', { ...box, borderLeft: `4px solid ${item.issued ? D.accent : D.gold}`, cursor: 'pointer', textAlign: 'left', width: '100%', color: D.text, fontSize: 14 })}
+          onClick={() => select(item.id, item.version_id)}>
+          <div style={{ ...row, justifyContent: 'space-between' }}>
+            <strong {...appearance('tf-docs-row-title', { fontSize: 18, color: D.accent })}>{item.title}</strong>
+            <span {...appearance('tf-tag tf-docs-badge', { textTransform: 'capitalize', fontWeight: 600, color: item.issued ? D.accent : '#92400E', background: item.issued ? D.bg : D.warm, padding: '3px 10px', borderRadius: 999, border: `1px solid ${item.issued ? D.border : D.gold}` })}>
+              {item.staff_kind} · v{item.version_number} · {item.issued ? 'Issued' : 'Draft'}{item.staff_access === 'admin' ? ' · Admin only' : ''}{item.onboarding_required ? ' · Required at onboarding' : ''}
+            </span>
+          </div>
+          <div {...appearance('tf-muted tf-docs-meta', { marginTop: 8, color: D.muted })}>Owner role: {item.owner_role || 'Unassigned'} · <span>Review: {reviewLabel(item.review_on)}</span></div>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export default function StaffDocumentLibrary({ manage = false }) {
   const [params, setParams] = useSearchParams();
   const selected = params.get('document'); const selectedVersion = params.get('version');
@@ -71,6 +99,7 @@ export default function StaffDocumentLibrary({ manage = false }) {
   const [reload, setReload] = useState(0);
   const [profileReload, setProfileReload] = useState(0);
   const [startersReload, setStartersReload] = useState(0);
+  const appearance = manage ? officeStyle : fieldStyle;
   const canManage = manage && profile?.can_manage;
 
   useEffect(() => {
@@ -117,23 +146,21 @@ export default function StaffDocumentLibrary({ manage = false }) {
     setEditing({ id: detail.document.id, base_version_id: latest.id, kind: detail.document.staff_kind,
       source: { title: detail.version.title, body: detail.version.body, metadata: detail.version.staff_metadata } });
   }
-  return <div style={{ color: D.text, fontSize: 14, fontFamily: 'Inter, sans-serif', lineHeight: 1.6, display: 'grid', gap: 12, minWidth: 0 }} data-testid="staff-document-library">
-    <section style={{ ...compactBox, borderLeft: `4px solid ${D.blue}` }}>
-      <div style={{ ...row, justifyContent: 'space-between' }}><h2 style={{ fontSize: 20, margin: 0, color: D.accent }}>Staff documents</h2>{canManage && <div style={row}><button style={buttonStyle} onClick={() => { setPolicyEditor(true); setEditing(null); setMessage(''); }}>Shared policy values</button><button style={primaryStyle} onClick={() => { setEditing(emptyDraft()); setPolicyEditor(false); setMessage(''); }}>New document</button></div>}</div>
-      {message && <p role="status" style={{ padding: '10px 12px', background: D.successBg, border: `1px solid ${D.successBorder}`, color: D.successText, borderRadius: 6 }}>{message}</p>}{Object.entries(errors).filter(([, errText]) => errText).map(([scope, errText]) => <div key={scope} style={{ ...row, marginTop: 8, padding: '10px 12px', background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', borderRadius: 6 }}><p role="alert" style={{ margin: 0, flex: 1 }}>{errText}</p><button type="button" style={buttonStyle} onClick={() => { setRequestError(scope, ''); if (scope === 'profile') setProfileReload(v => v + 1); else if (scope === 'starters') setStartersReload(v => v + 1); else setReload(v => v + 1); }}>Retry</button></div>)}
+  return <div style={{ color: D.text, fontSize: 14, fontFamily: manage ? 'Inter, sans-serif' : 'inherit', lineHeight: 1.6, display: 'grid', gap: 12, minWidth: 0 }} data-testid="staff-document-library">
+    <section {...appearance('tf-docs-head', { ...compactBox, borderLeft: `4px solid ${D.blue}` })}>
+      <div style={{ ...row, justifyContent: 'space-between' }}><h2 {...appearance('tf-docs-title', { fontSize: 20, margin: 0, color: D.accent })}>Staff documents</h2>{canManage && <div style={row}><button style={buttonStyle} onClick={() => { setPolicyEditor(true); setEditing(null); setMessage(''); }}>Shared policy values</button><button style={primaryStyle} onClick={() => { setEditing(emptyDraft()); setPolicyEditor(false); setMessage(''); }}>New document</button></div>}</div>
+      {message && <p role="status" {...appearance('tf-alert tf-signoff-ok', { padding: '10px 12px', background: D.successBg, border: `1px solid ${D.successBorder}`, color: D.successText, borderRadius: 6 })}>{message}</p>}
+      {Object.entries(errors).filter(([, errText]) => errText).map(([scope, errText]) => <div key={scope} {...appearance('tf-alert tf-error tf-docs-error', { ...row, marginTop: 8, padding: '10px 12px', background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', borderRadius: 6 })}><p role="alert" style={{ margin: 0, flex: 1 }}>{errText}</p><button type="button" {...appearance('tf-button', buttonStyle)} onClick={() => { setRequestError(scope, ''); if (scope === 'profile') setProfileReload(v => v + 1); else if (scope === 'starters') setStartersReload(v => v + 1); else setReload(v => v + 1); }}>Retry</button></div>)}
       {canManage && <Field label="Start from a reviewed draft"><select style={{ ...inputStyle, marginTop: 8 }} value="" onChange={e => { const starter = starters.find(item => item.key === e.target.value); if (starter) { setEditing(structuredClone(starter)); setPolicyEditor(false); setMessage(''); } }}><option value="">Choose a draft…</option>{starters.map(starter => <option key={starter.key} value={starter.key}>{starter.source.title}</option>)}</select></Field>}
     </section>
     {editing ? <DocumentEditor key={`${editing.id || editing.key}-${editing.base_version_id || 'new'}`} initial={editing} onClose={() => setEditing(null)} onSaved={(id, version) => { select(id, version); saved('Draft revision saved.'); }} /> : policyEditor ? <PolicyValuesEditor onClose={() => setPolicyEditor(false)} onSaved={text => { setPolicyEditor(false); saved(text); }} /> : <>
       {selected ? <>
-        <div style={{ width: 'min(100%, 816px)', margin: '0 auto' }}><button style={{ ...buttonStyle, justifySelf: 'start' }} onClick={() => select(null)}>← All staff documents</button></div>
-        {errors.detail || errors.profile ? null : !detail || !profile ? <p>Loading document…</p> : <DocumentReader key={detail.version.id} detail={detail} people={profile.people} selfId={profile.self_id} manage={canManage} onVersion={id => select(selected, id)} onEdit={editCurrent} onSaved={saved} />}
+        <div style={{ width: 'min(100%, 816px)', margin: '0 auto' }}><button {...appearance('tf-button tf-btn-outline', { ...buttonStyle, justifySelf: 'start' })} onClick={() => select(null)}>← All staff documents</button></div>
+        {errors.detail || errors.profile ? null : !detail || !profile ? <p {...appearance('tf-muted')}>Loading document…</p> : <DocumentReader key={detail.version.id} detail={detail} people={profile.people} selfId={profile.self_id} manage={canManage} onVersion={id => select(selected, id)} onEdit={editCurrent} onSaved={saved} />}
       </> : <>
         <OnboardingStatus enabled={canManage} key={reload} />
-        <DocumentFilters search={search} onSearch={setSearch} kind={kind} onKind={setKind} at={at} onAt={setAt} canManage={canManage} />
-        {errors.list ? null : !items ? <p>Loading documents…</p> : <div style={{ display: 'grid', gap: 12 }}>
-          {!items.filter(item => kind === 'all' || item.staff_kind === kind).length && <p style={box}>{canManage ? 'No matching documents. Start a reviewed draft or create a document above.' : 'No issued documents are available for this view.'}</p>}
-          {items.filter(item => kind === 'all' || item.staff_kind === kind).map(item => <button key={item.id} style={{ ...box, borderLeft: `4px solid ${item.issued ? D.accent : D.gold}`, cursor: 'pointer', textAlign: 'left', width: '100%', color: D.text, fontSize: 14 }} onClick={() => select(item.id, item.version_id)}><div style={{ ...row, justifyContent: 'space-between' }}><strong style={{ fontSize: 18, color: D.accent }}>{item.title}</strong><span style={{ textTransform: 'capitalize', fontWeight: 600, color: item.issued ? D.accent : '#92400E', background: item.issued ? D.bg : D.warm, padding: '3px 10px', borderRadius: 999, border: `1px solid ${item.issued ? D.border : D.gold}` }}>{item.staff_kind} · v{item.version_number} · {item.issued ? 'Issued' : 'Draft'}{item.staff_access === 'admin' ? ' · Admin only' : ''}{item.onboarding_required ? ' · Required at onboarding' : ''}</span></div><div style={{ marginTop: 8, color: D.muted }}>Owner role: {item.owner_role || 'Unassigned'} · Review: {reviewLabel(item.review_on)}</div></button>)}
-        </div>}
+        <DocumentFilters appearance={appearance} search={search} onSearch={setSearch} kind={kind} onKind={setKind} at={at} onAt={setAt} canManage={canManage} />
+        {!errors.list && <DocumentList items={items} kind={kind} canManage={canManage} appearance={appearance} select={select} />}
       </>}
     </>}
   </div>;

@@ -17,7 +17,6 @@ const STATS = {
   products: { total: 17, priced: 11, needsPrice: 6, lowStock: 2 },
   vendors: { total: 3 },
   approvals: { pending: 1 },
-  scrapeJobs: { completed: 0 },
   restockRequests: { open: 2 },
 };
 

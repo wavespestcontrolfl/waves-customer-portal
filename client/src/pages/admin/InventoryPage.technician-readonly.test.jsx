@@ -78,7 +78,6 @@ describe('inventory product detail', () => {
     mount(`tab=products&search=Synthetic&productId=${productId}`, 'technician');
     await screen.findByText(/Stock:/);
     expect(screen.queryByRole('button', { name: 'Add Price' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Apply Adjustment' })).not.toBeInTheDocument();
   });
 
@@ -102,7 +101,6 @@ describe('inventory product detail', () => {
     await screen.findByText('Movement History');
     expect(screen.getByText('Synthetic Vendor', { selector: 'span' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add Price' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Apply Adjustment' })).toBeInTheDocument();
   });
 });

@@ -1,4 +1,4 @@
-import { cn } from "../../../components/ui";
+import { Button, cn } from "../../../components/ui";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 
 export const ACTIVITY_STATUSES = {
@@ -57,24 +57,17 @@ export function isNamedCompetitor(item) {
   return item?.skip_reason === "named_competitor_review";
 }
 
-export function PhoneFrame({ src }) {
-  // The App Store capture already includes the app's own top bar, so no hardware
-  // notch is drawn over it — just a rounded bezel + screen for a clean mockup.
-  return (
-    <div className="relative rounded-[2rem] border-[5px] border-zinc-900 bg-zinc-900 shadow-2xl ring-1 ring-white/10">
-      <img src={src} alt="Waves customer app" className="block w-full rounded-[1.6rem]" loading="lazy" />
-    </div>
-  );
-}
-
 export function PillTab({ active, onClick, children }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={cn(
-        "h-9 shrink-0 rounded-full px-4 text-14 font-medium transition-colors u-focus-ring",
-        active ? "bg-[#43B02A] text-white" : "bg-white/10 text-white/80 hover:bg-white/20",
+        "min-h-11 rounded-[10px] border px-1 sm:px-4 text-14 font-medium transition-colors u-focus-ring",
+        active
+          ? "border-[var(--waves-ice-border)] bg-[var(--waves-ice)] text-[var(--waves-ocean)]"
+          : "border-transparent text-[var(--text-secondary)] hover:bg-[var(--waves-ice)]",
       )}
     >
       {children}
@@ -93,11 +86,11 @@ export function KpiRow({ children, cols = 4 }) {
 export function Kpi({ label, value, emphasize }) {
   return (
     <div className="rounded-2xl border border-zinc-200 bg-white p-3 sm:p-4">
-      <div className="text-14 uppercase tracking-label text-zinc-400">{label}</div>
+      <div className="text-14 uppercase tracking-label text-[var(--text-secondary)]">{label}</div>
       <div
         className={cn(
           "mt-1 text-22 leading-none tabular-nums sm:text-28",
-          emphasize ? "font-medium text-[#43B02A]" : "text-zinc-900",
+          emphasize ? "font-medium text-[var(--waves-ocean)]" : "text-zinc-900",
         )}
       >
         {value}
@@ -109,7 +102,7 @@ export function Kpi({ label, value, emphasize }) {
 export function ListHeader({ icon: Icon, title, count }) {
   return (
     <div className="mb-2.5 flex items-center gap-2">
-      <Icon size={15} strokeWidth={2} className="text-[#2E7D20]" />
+      <Icon size={15} strokeWidth={2} className="text-[var(--waves-ring-quality)]" />
       <span className="text-14 uppercase tracking-label text-zinc-500">{title}</span>
       {typeof count === "number" && (
         <span className="rounded-full bg-zinc-100 px-2 text-14 tabular-nums text-zinc-500">{count}</span>
@@ -123,9 +116,12 @@ export function RowCard({ active, onClick, children }) {
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={cn(
         "w-full rounded-2xl border p-3 text-left transition-colors sm:p-4 u-focus-ring",
-        active ? "border-[#43B02A] bg-[#F1F9EE]" : "border-zinc-200 bg-white hover:border-[#43B02A] hover:bg-[#F8FCF6]",
+        active
+          ? "border-[var(--waves-ocean)] bg-[var(--waves-ice)]"
+          : "border-zinc-200 bg-white hover:border-[var(--waves-ocean)]",
       )}
     >
       {children}
@@ -143,11 +139,11 @@ export function PanelHeader({ icon: Icon, title, onBack }) {
       <button
         type="button"
         onClick={onBack}
-        className="-ml-1 inline-flex h-7 items-center gap-1 rounded-full px-1.5 text-14 text-zinc-600 hover:bg-zinc-100 lg:hidden u-focus-ring"
+        className="-ml-1 inline-flex min-h-11 items-center gap-1 rounded-full px-1.5 text-14 text-zinc-600 hover:bg-zinc-100 lg:hidden u-focus-ring"
       >
         <ArrowLeft size={15} strokeWidth={2} /> Back
       </button>
-      <Icon size={15} strokeWidth={2} className="text-[#2E7D20]" />
+      <Icon size={15} strokeWidth={2} className="text-[var(--waves-ring-quality)]" />
       <span className="text-14 uppercase tracking-label text-zinc-500">{title}</span>
     </div>
   );
@@ -155,16 +151,16 @@ export function PanelHeader({ icon: Icon, title, onBack }) {
 
 export function Empty({ children }) {
   return (
-    <div className="rounded-2xl border border-zinc-200 bg-white p-8 text-center text-14 text-zinc-400">{children}</div>
+    <div className="rounded-2xl border border-zinc-200 bg-white p-8 text-center text-14 text-[var(--text-secondary)]">{children}</div>
   );
 }
 
 export function Tag({ tone = "neutral", className, children }) {
   const cls = {
     neutral: "bg-zinc-100 text-zinc-600",
-    green: "bg-[#EAF5E4] text-[#2E7D20]",
-    forest: "bg-[#143D2A] text-white",
-    alert: "bg-[#FEECEB] text-[#B42318]",
+    green: "bg-[var(--waves-ice)] text-[var(--waves-ring-quality)]",
+    forest: "bg-[var(--waves-ice)] text-[var(--waves-ocean)]",
+    alert: "bg-[var(--waves-tint-alert-bg)] text-[var(--waves-ring-alert)]",
   }[tone];
   return (
     <span
@@ -180,33 +176,10 @@ export function Tag({ tone = "neutral", className, children }) {
   );
 }
 
-export function ActionBtn({ variant = "green", size = "md", disabled, onClick, children }) {
-  const tone = {
-    green: "bg-[#43B02A] text-white hover:bg-[#3A9A24] border-transparent",
-    secondary: "bg-white text-zinc-800 border-zinc-300 hover:bg-zinc-50",
-    danger: "bg-white text-[#B42318] border-[#F1C7C2] hover:bg-[#FEF3F2]",
-  }[variant];
-  const sizing = size === "sm" ? "h-9 px-3.5 text-14" : "h-11 px-4 text-14 sm:h-10";
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        "inline-flex items-center justify-center gap-1.5 rounded-full border font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 u-focus-ring",
-        sizing,
-        tone,
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
 export function Field({ label, value }) {
   return (
     <div className="grid grid-cols-[84px_minmax(0,1fr)] gap-2 text-14">
-      <span className="text-zinc-400">{label}</span>
+      <span className="text-[var(--text-secondary)]">{label}</span>
       <span className="break-words text-zinc-900">{value}</span>
     </div>
   );
@@ -220,7 +193,7 @@ export function Section({ icon: Icon, ok, title, children }) {
           <Icon
             size={15}
             strokeWidth={2}
-            className={ok === undefined ? "text-zinc-500" : ok ? "text-[#2E7D20]" : "text-[#B42318]"}
+            className={ok === undefined ? "text-zinc-500" : ok ? "text-[var(--waves-ring-quality)]" : "text-[var(--waves-ring-alert)]"}
           />
         )}
         <span className="text-14 uppercase tracking-label text-zinc-500">{title}</span>
@@ -237,7 +210,7 @@ export function ExternalAnchor({ href, label }) {
       target="_blank"
       rel="noreferrer"
       onClick={(event) => event.stopPropagation()}
-      className="inline-flex w-fit items-center gap-1.5 text-14 font-medium text-[#2E7D20] hover:underline"
+      className="inline-flex w-fit items-center gap-1.5 text-14 font-medium text-[var(--waves-ring-quality)] hover:underline"
     >
       <ExternalLink size={14} strokeWidth={2} />
       {label}
@@ -249,7 +222,7 @@ export function LinkContext({ title, value }) {
   if (!value) return null;
   return (
     <Section title={title}>
-      <div className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded-md bg-[#FAF7EF] p-3 text-14 leading-relaxed text-zinc-600">
+      <div className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded-md bg-[var(--surface-page)] p-3 text-14 leading-relaxed text-zinc-600">
         {value}
       </div>
     </Section>
@@ -273,15 +246,16 @@ export function DecisionButtons({ actions, allowed, pending, disabled = false, o
   return (
     <div className="flex flex-wrap gap-2">
       {actions.map(({ decision, label, icon: Icon, variant }) => (
-        <ActionBtn
+        <Button
           key={decision}
           variant={variant}
+          className="flex-1"
           disabled={disabled || !!pending || !allowed[`can_${decision}`]}
           onClick={() => onDecision(decision)}
         >
           <Icon size={15} strokeWidth={2} />
           {pending === decision ? "Working…" : label}
-        </ActionBtn>
+        </Button>
       ))}
     </div>
   );
