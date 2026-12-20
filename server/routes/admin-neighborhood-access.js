@@ -26,7 +26,11 @@
  *                                     neighborhood (a second is 409). Read back as
  *                                     gateLocation.
  * POST   /visits/:visitId/entries   — from a visit: add a keypad code to that
- *                                     visit's neighborhood ({ code, gateLabel? })
+ *                                     visit's neighborhood ({ code, gateLabel? });
+ *                                     a stop in no active neighborhood saves it to
+ *                                     the visit's home instead ({ scope: 'home' })
+ *                                     and rings the office to place the home
+ *                                     (owner 2026-12-20; services/visit-home-gate-code.js)
  * POST   /visits/:visitId/entries/:entryId/wrong — from a visit: report a
  *                                     neighborhood code wrong ({ code }: the code shown)
  * POST   /:neighborhoodId/merge     — merge this neighborhood into another of the
@@ -42,7 +46,7 @@
  * every route but the two /visits ones requires full admin, and every
  * response is no-store. The /visits routes (owner ruling 2026-10-03) also admit a technician, only
  * through a visit assigned to them: an added code is live at once, a code
- * marked wrong drops to needs_confirm and the office decides. No bell. QR / app passes are stored as instructions only,
+ * marked wrong drops to needs_confirm and the office decides. No bell, but for a code saved to an unplaced home. QR / app passes are stored as instructions only,
  * never as a code.
  *
  * Never log a code or an instructions value — ids and error codes only (knex
@@ -53,7 +57,7 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const {
-  isKeypadCode, lockCommunity, matchKey, visitNeighborhoodIds, parseGateLocation,
+  isKeypadCode, lockCommunity, matchKey, visitHomes, parseGateLocation,
 } = require('../services/neighborhood-access');
 const { isTechnicianRequest, lockOwnedLiveVisit } = require('../services/technician-visit-scope');
 const { emitDispatchJobUpdate } = require('../services/dispatch-assignment');
@@ -61,6 +65,7 @@ const {
   mergeNeighborhood, undoMerge, mergesInto, suggestMerges, dismissSuggestion,
 } = require('../services/neighborhood-merge');
 const { unplacedHomes } = require('../services/neighborhood-naming');
+const { saveHomeGateCode, ringUnplacedHome, closeUnplacedHomeBell } = require('../services/visit-home-gate-code');
 
 const router = express.Router();
 router.use(adminAuthenticate);
@@ -348,7 +353,8 @@ const NO_NEIGHBORHOOD = {
 //      reassignment or cancellation landing meanwhile cannot let a former
 //      assignee's write through;
 //   3. the neighborhood row (the lock every writer of its entries takes first).
-// Returns { neighborhoodId } or { status, body }.
+// Returns { neighborhoodId } or { status, body }; a stop in no active
+// neighborhood also carries `home` when it is at a live home.
 const VISIT_COLUMNS = [
   'scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.property_id',
   'scheduled_services.service_address_line1', 'scheduled_services.service_address_zip',
@@ -372,11 +378,13 @@ async function lockVisitNeighborhood(trx, req, visitId) {
     throw err;
   }
   if (visit.customer_id !== peek.customer_id) return notFound;
-  const neighborhoodId = (await visitNeighborhoodIds(trx, [visit])).get(visit.id);
-  if (!neighborhoodId) return NO_NEIGHBORHOOD;
-  const hood = await trx('neighborhoods').where({ id: neighborhoodId }).forUpdate().first('id', 'active');
-  if (!hood || !hood.active) return NO_NEIGHBORHOOD;
-  return { neighborhoodId };
+  const home = (await visitHomes(trx, [visit])).get(visit.id);
+  // In no active neighborhood: a live home can still keep its own gate code.
+  const none = { ...NO_NEIGHBORHOOD, ...(home?.live ? { home: { customerId: visit.customer_id, propertyId: home.propertyId } } : {}) };
+  if (!home?.neighborhoodId) return none;
+  const hood = await trx('neighborhoods').where({ id: home.neighborhoodId }).forUpdate().first('id', 'active');
+  if (!hood || !hood.active) return none;
+  return { neighborhoodId: home.neighborhoodId };
 }
 
 // Returns { error } or { value: { code, gate_label } }. Keypad codes only: an
@@ -402,6 +410,8 @@ router.post('/visits/:visitId/entries', requireTechOrAdmin, async (req, res) => 
   try {
     const result = await gateWrite(async (trx) => {
       const where = await lockVisitNeighborhood(trx, req, req.params.visitId);
+      // A home in no neighborhood keeps the code itself; the office is told to place it.
+      if (where.home) return saveHomeGateCode(trx, { ...where.home, code, staffId: req.technicianId });
       if (where.status) return where;
       const { neighborhoodId } = where;
       // The code that worked at the gate is the confirmed one (owner ruling
@@ -437,6 +447,7 @@ router.post('/visits/:visitId/entries', requireTechOrAdmin, async (req, res) => 
       return { status: 201, body: { id: newId, status: 'active' } };
     });
     await announceGateChange(req, result);
+    if (result.unplaced) await ringUnplacedHome(db, result.unplaced);
     return res.status(result.status).json(result.body);
   } catch (err) {
     if (err && err.code === '23505') return res.status(409).json({ error: 'That code is already on file for this neighborhood' });
@@ -715,6 +726,7 @@ router.put('/properties/:propertyId/neighborhood', async (req, res) => {
       const updated = await trx('customer_properties').where({ id: propertyId }).first(PROPERTY_COLUMNS);
       return { status: 200, body: (await propertyViews(trx, [updated]))[0] };
     });
+    if (result.status === 200) await closeUnplacedHomeBell(db, propertyId);
     return res.status(result.status).json(result.body);
   } catch (err) {
     if (err && err.code === '23505') return res.status(409).json({ error: 'That neighborhood already exists' });
