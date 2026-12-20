@@ -107,7 +107,6 @@ export default function AdminDispatchPage() {
   const isAdmin = verifiedRole === "admin";
 
   const tabList = isAdmin ? TAB_LIST : TAB_LIST.filter((t) => !t.adminOnly);
-  const navGridClassName = isAdmin ? "grid-cols-4" : "grid-cols-2";
 
   // The first allowed tab is Board for an admin or Schedule for a technician.
   const tab = tabList.find((item) => item.key === searchParams.get(TAB_KEY))?.key ?? tabList[0].key;
@@ -156,13 +155,11 @@ export default function AdminDispatchPage() {
   const renderHeader = (gateCodes = {}) => (
     <div className="shrink-0">
       <AdminCommandHeader hideSectionPicker
-        title="Schedule"
-        icon={CalendarDays}
+        title="Schedule" icon={CalendarDays}
         sections={tabList}
-        activeKey={tab}
-        onSectionChange={setTab}
+        activeKey={tab} onSectionChange={setTab}
         ariaLabel="Schedule section"
-        navGridClassName={navGridClassName}
+        navGridClassName={isAdmin ? "grid-cols-4" : "grid-cols-2"}
         beforeSections={tab === TABS.PROTOCOLS && (
           <div ref={setProtocolBarSlot} className="ui-command-top-slot pb-2.5 md:px-4 md:pb-3" />
         )}
