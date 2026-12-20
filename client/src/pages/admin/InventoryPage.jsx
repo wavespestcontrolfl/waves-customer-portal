@@ -5299,6 +5299,11 @@ const DEFAULT_PROTOCOL_SERVICE = {
   rodent: "Rodent Control",
   tree_shrub: "Tree & Shrub",
 };
+function protocolLibraryHref(serviceLine) {
+  const category = { pest: "pest_control", lawn: "lawn_care" }[serviceLine] || serviceLine;
+  return `/admin/dispatch?tab=protocols&category=${encodeURIComponent(category)}`;
+}
+
 function ProtocolsTab({
   showToast,
   initialServiceLine = "all",
@@ -5621,13 +5626,13 @@ function ProtocolsTab({
                     )}
                     <Button
                       onClick={() => {
-                        window.location.href = "/admin/dispatch?tab=protocols";
+                        window.location.href = protocolLibraryHref(line.serviceLine);
                       }}
                       variant={
                         line.templateCount === 0 ? "danger" : "secondary"
                       }
                     >
-                      Templates
+                      Service SOPs
                     </Button>{" "}
                   </div>{" "}
                 </Card>
