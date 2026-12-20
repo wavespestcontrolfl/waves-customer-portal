@@ -7,7 +7,7 @@ import { adminFetch } from '../../lib/adminFetch';
 import { centsToDollars, dayLabel } from '../payroll/payrollFormat';
 
 // Tech Rewards Plan D5-6 (owner 2026-11-20): one technician's pay for one calendar year, under the scoreboard. The
-// technician sees their OWN statement (Staff page, Time > Scoreboard, behind GATE_TECH_REWARDS_SCOREBOARD); the owner
+// technician sees their OWN statement (Staff page, Time > Scoreboard); the owner
 // opens any one technician's (Staff > Team > Scoreboard preview, not gated). Both load the same server object
 // (services/tech-rewards-year-statement.js): sums of what payroll stored on the finalized paychecks with a pay date in
 // the year. These are the amounts on finalized paychecks, not estimates. The words never say "paid": a finalized check

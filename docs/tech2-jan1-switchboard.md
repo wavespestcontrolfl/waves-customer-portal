@@ -29,6 +29,6 @@ Verify payroll core prerequisites first (`GATE_PAYROLL=true` and `GATE_PAYROLL_P
 - `GATE_PAYROLL_PRODUCTION_SHARE=true` (hourly vs production-share weekly pay calculation).
 - `GATE_COMMISSION_SOLD_BY=true` and `GATE_PAYROLL_COMMISSION_LEDGER=true` (new-sale commission tracking on collected recurring accounts).
 - `GATE_PAYROLL_MERCURY_STATUS=true` and `GATE_PAYROLL_MERCURY_PAY=true` (after `MERCURY_API_KEY` is set and tested).
-- `GATE_TECH_REWARDS_SCOREBOARD=true`, `GATE_TECH_REWARDS_MONTHLY_BONUS=true`, `GATE_PAYROLL_REVIEW_BONUS_IMPORT=true`.
+- `GATE_TECH_REWARDS_MONTHLY_BONUS=true`, `GATE_PAYROLL_REVIEW_BONUS_IMPORT=true` (the technician scoreboard itself is live with no switch, owner 2026-12-20).
 - `GATE_PAYROLL_FAMILY_EMPLOYEE=true` (only if applicable for January payroll).
 - **Hold until pre-launch test approval:** `GATE_TECH_TRUCK_PHOTO_CHECK` (paid AI vision spend).

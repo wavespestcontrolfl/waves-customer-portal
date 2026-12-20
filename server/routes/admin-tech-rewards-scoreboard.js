@@ -1,6 +1,6 @@
 /**
- * Owner preview of technician Scoreboard v2 (Monthly Scorecard v2 PR 8). Admin only, NOT behind
- * GATE_TECH_REWARDS_SCOREBOARD so the owner checks numbers and handles reviews before turning tech view on.
+ * Owner view of any technician's Scoreboard v2 (Monthly Scorecard v2 PR 8). Admin only: the owner checks
+ * numbers and handles reviews here.
  *
  * GET  /                                        { technicians: [{ id, name, active? }] }
  * GET  /waiting-on-you                          { waitingOnYou: { totalCount, truckPhotoChecks, topPrizeChoices, missingHireDates } }

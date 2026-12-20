@@ -146,7 +146,21 @@ describe('Lean Scoreboard v3 UI cards', () => {
     expect(container.textContent).not.toMatch(/\$/);
   });
 
-  it('TechFieldWinCardSlot fails closed when scoreboard gate is off and never fetches the board', async () => {
+  it('Win Card shows the rings off shift, and stays one quiet line while driving or with a stop open', () => {
+    const rings = () => screen.queryByRole('img', { name: /Route ring/i });
+    const card = (props) => render(<MemoryRouter><TechFieldWinCard leanV3={LEAN_V3} {...props} /></MemoryRouter>);
+    const offShift = card();
+    expect(rings()).toBeInTheDocument();
+    offShift.unmount();
+    const driving = card({ leanV3: { ...LEAN_V3, dailyRings: { ...LEAN_V3.dailyRings, drivingNow: true } } });
+    expect(rings()).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Full scoreboard' })).toBeInTheDocument();
+    driving.unmount();
+    card({ compact: true });
+    expect(rings()).not.toBeInTheDocument();
+  });
+
+  it('TechFieldWinCardSlot stays hidden when the server says unavailable and never fetches the board', async () => {
     adminFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ available: false }) });
     const { container } = render(
       <MemoryRouter>

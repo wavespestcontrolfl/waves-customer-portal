@@ -14,7 +14,7 @@ import PersonalScorecard from './PersonalScorecard';
 import YearStatement from './YearStatement';
 
 // Tech Scorecard v2 (PR 8 of 8, owner rulings 2026-11-27 / 2026-11-28 Waterfall flat-cap lock).
-// Shared between the technician's own Scoreboard tab (behind GATE_TECH_REWARDS_SCOREBOARD) and
+// Shared between the technician's own Scoreboard tab and
 // the owner's Scoreboard preview (admin only, not gated, with the "Waiting on you" panel).
 // Owner monthly rating removed. No customer data is shown.
 
@@ -322,7 +322,7 @@ export function ScoreboardView({ scoreboard, onMonthChange, onSelectPrizeChoice,
   </UiSurface>;
 }
 
-// Staff page, Time > Scoreboard: the signed-in technician's own board (GATE_TECH_REWARDS_SCOREBOARD).
+// Staff page, Time > Scoreboard: the signed-in technician's own board.
 export default function Scoreboard() {
   const [selectedMonth, setSelectedMonth] = useState('');
   const board = useTechScoreboard(selectedMonth);

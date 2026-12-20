@@ -2,14 +2,13 @@
 
 /**
  * Parked-Push Policy Guard & Thu/Fri Scoreboard Recaps (owner ruling 2026-12-18):
- * Dark behind GATE_TECH_REWARDS_SCOREBOARD ($0 staff push/in-app only; zero Twilio SMS/customer comms),
+ * Live with the scoreboard (owner 2026-12-20; $0 staff push/in-app only; zero Twilio SMS/customer comms),
  * max 2 scoreboard pushes/ET day (atomic advisory-locked cap), ephemeral + beforeHandoff recheck so pushes
  * never deliver while driving or after clock-out, and lock-screen safe (zero dollar figures on push banners).
  */
 const db = require('../models/db');
 const logger = require('./logger');
 const pushNotifications = require('./push-notifications');
-const { techRewardsScoreboardLive } = require('../config/feature-gates');
 const { getScoreboardV2 } = require('./tech-scorecard-v2-scoreboard');
 const { applyAssignable } = require('./technician-eligibility');
 const { etDateString, etParts } = require('../utils/datetime-et');
@@ -18,10 +17,8 @@ const { STAFF_TIME_ZONE } = require('../utils/staff-time-work-date');
 const MAX_SCOREBOARD_PUSHES_PER_DAY = 2;
 const SCOREBOARD_NOTIFICATION_PREFIX = 'scoreboard_';
 const SCOREBOARD_URL = '/admin/timetracking?tab=scoreboard';
-const gateOn = () => techRewardsScoreboardLive() === true;
 
-function evaluatePushEligibility({ gateEnabled, clockedIn, driving, todayPushCount }) {
-  if (!gateEnabled) return { allowed: false, reason: 'gate_dark' };
+function evaluatePushEligibility({ clockedIn, driving, todayPushCount }) {
   if (!clockedIn) return { allowed: false, reason: 'off_clock' };
   if (driving) return { allowed: false, reason: 'driving' };
   if (Number(todayPushCount) >= MAX_SCOREBOARD_PUSHES_PER_DAY) return { allowed: false, reason: 'daily_cap_reached' };
@@ -58,13 +55,11 @@ async function readTechPushState(trx, technicianId, today) {
 }
 
 async function sendScoreboardPushIfAllowed(technicianId, notice, { dedupeKey, now = new Date(), conn = db, push = pushNotifications } = {}) {
-  const enabled = gateOn();
-  if (!enabled) return { sent: false, reason: 'gate_dark' };
   const today = etDateString(now);
   const key = dedupeKey || `${notice.type}:${technicianId}:${today}`;
   const claimed = await conn.transaction(async (trx) => {
     await trx.raw("SELECT pg_advisory_xact_lock(hashtext('scoreboard_push:' || ?))", [String(technicianId).toLowerCase()]);
-    const check = evaluatePushEligibility({ gateEnabled: enabled, ...(await readTechPushState(trx, technicianId, today)) });
+    const check = evaluatePushEligibility(await readTechPushState(trx, technicianId, today));
     if (!check.allowed) return { sent: false, reason: check.reason };
     const inserted = await trx('tech_notifications').insert({
       technician_id: technicianId, type: notice.type, message: `${notice.title}: ${notice.body}`,
@@ -73,14 +68,13 @@ async function sendScoreboardPushIfAllowed(technicianId, notice, { dedupeKey, no
     return inserted.length ? { sent: true, reason: null, notificationId: inserted[0]?.id || inserted[0] } : { sent: false, reason: 'already_sent' };
   });
   if (!claimed.sent) return claimed;
-  const beforeHandoff = async () => { if (!gateOn()) return false; const live = await readTechPushState(conn, technicianId, today); return live.clockedIn && !live.driving; };
+  const beforeHandoff = async () => { const live = await readTechPushState(conn, technicianId, today); return live.clockedIn && !live.driving; };
   await push.sendToAdminUser(technicianId, { title: notice.title, body: notice.body, url: notice.url || SCOREBOARD_URL, tag: key, priority: 'low', ephemeral: true }, { beforeHandoff })
     .catch((err) => logger.warn(`[scoreboard-v3-push] push failed (${err.code || err.name || 'err'})`));
   return claimed;
 }
 
 async function dispatchWeeklyRecaps(kind, { now = new Date(), conn = db } = {}) {
-  if (!gateOn()) return { skipped: true, reason: 'gate_dark', sent: 0 };
   const today = etDateString(now);
   const techs = await applyAssignable(conn('technicians').where({ employment_type: 'w2', role: 'technician' })).select('id');
   let sent = 0;
@@ -102,7 +96,6 @@ function weeklyRecapKindForTime(now = new Date()) {
 }
 
 async function dispatchWeeklyRecapsIfDue({ now = new Date(), conn = db } = {}) {
-  if (!gateOn()) return { skipped: true, reason: 'gate_dark', sent: 0 };
   const kind = weeklyRecapKindForTime(now);
   return kind ? dispatchWeeklyRecaps(kind, { now, conn }) : { skipped: true, reason: 'outside_window', sent: 0 };
 }

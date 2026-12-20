@@ -203,7 +203,7 @@ const TECHNICIAN_ALLOW_LIST = [
   // A technician's own finalized pay stubs (owner 2026-10-28; inside "pay and growth" of the
   // 2026-10-02 ruling). The router scopes both reads to req.technicianId. Pay runs, W-4s and tax forms stay admin-only.
   { bucket: 'pay-growth', methods: READ, pattern: /^\/api\/tech\/payroll\/checks(\/[^/]+\/stub)?$/ },
-  // A technician's own rewards scoreboard (GATE_TECH_REWARDS_SCOREBOARD, owner 2026-11-20, Tech Rewards Plan D5-4). The router
+  // A technician's own rewards scoreboard (owner 2026-11-20, Tech Rewards Plan D5-4; live for every technician 2026-12-20). The router
   // reads only req.technicianId and refuses any other id with 403. Under the board, their own yearly pay statement (D5-6).
   { bucket: 'pay-growth', methods: READ, pattern: /^\/api\/tech\/rewards-scoreboard(\/availability|\/year-statement)?$/ },
 

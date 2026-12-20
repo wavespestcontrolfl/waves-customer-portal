@@ -1,36 +1,29 @@
 /**
- * A technician's own rewards scoreboard (Monthly Scorecard v2 PR 8), dark behind GATE_TECH_REWARDS_SCOREBOARD.
+ * A technician's own rewards scoreboard (Monthly Scorecard v2 PR 8). Live for every technician (owner 2026-12-20).
  *
  * GET /?month=YYYY-MM           { scoreboard }: the signed-in technician's Monthly Scorecard v2 (6 parts,
  *                               flat monthly bonus, monthly reviews + step, streak, busy-season top prize,
  *                               flat stay bonus, YTD commission). No customer PII.
  * GET /year-statement?year=YYYY { statement }: the signed-in technician's pay statement for one calendar year,
  *                               from their finalized paychecks (services/tech-rewards-year-statement.js).
- * GET /availability             { available }: light check for showing the Scoreboard tab.
+ * GET /availability             { available: true }: kept for installed app copies that still ask before showing the tab.
  *
  * Own numbers only (owner ruling 2026-11-04): a technician sees their own numbers, never another technician's.
- * Off answers 404 { enabled: false } after staff login check and before any query. Read only. No-store.
+ * Staff login is checked before any query. Read only. No-store.
  */
 const express = require('express');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
-const { techRewardsScoreboardLive } = require('../config/feature-gates');
 const scoreboard = require('../services/tech-rewards-scoreboard');
 const scoreboardV2 = require('../services/tech-scorecard-v2-scoreboard');
 const { getYearStatement } = require('../services/tech-rewards-year-statement');
 
 const router = express.Router();
 
-const gateOn = () => typeof techRewardsScoreboardLive === 'function' && techRewardsScoreboardLive();
-
 router.use(adminAuthenticate, requireTechOrAdmin);
 router.get('/availability', (req, res) => {
   res.set('Cache-Control', 'private, no-store');
-  res.json({ available: gateOn() });
-});
-router.use((req, res, next) => {
-  if (!gateOn()) return res.status(404).json({ enabled: false });
-  return next();
+  res.json({ available: true });
 });
 router.use((req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
 

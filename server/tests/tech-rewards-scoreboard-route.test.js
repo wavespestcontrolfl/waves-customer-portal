@@ -67,10 +67,9 @@ beforeAll(async () => {
   techBase = `http://127.0.0.1:${server.address().port}/api/tech/rewards-scoreboard`;
   adminBase = `http://127.0.0.1:${server.address().port}/api/admin/tech-rewards-scoreboard`;
 });
-afterAll(async () => { delete process.env.GATE_TECH_REWARDS_SCOREBOARD; await new Promise((resolve) => server.close(resolve)); });
+afterAll(async () => { await new Promise((resolve) => server.close(resolve)); });
 beforeEach(() => {
   jest.clearAllMocks();
-  process.env.GATE_TECH_REWARDS_SCOREBOARD = 'true';
   scoreboardV2.getScoreboardV2.mockResolvedValue({ version: 2, technician: { id: OWN, name: 'Sample Alpha' } });
   scoreboardV2.getWaitingOnYou.mockResolvedValue({ totalCount: 0, truckPhotoChecks: [], topPrizeChoices: [], missingHireDates: [] });
   scoreboard.listTechnicians.mockResolvedValue([{ id: OWN, name: 'Sample Alpha' }]);
@@ -79,22 +78,10 @@ beforeEach(() => {
   getYearStatement.mockResolvedValue({ technician: { id: OWN, name: 'Sample Alpha' }, year: 2027 });
 });
 
-describe('tech route (gated, own numbers only)', () => {
-  test('gate off answers 404 { enabled: false } after the login check and before any read', async () => {
-    for (const off of [undefined, '1', 'TRUE', 'on', 'false']) {
-      if (off === undefined) delete process.env.GATE_TECH_REWARDS_SCOREBOARD; else process.env.GATE_TECH_REWARDS_SCOREBOARD = off;
-      const response = await get(techBase);
-      expect(response.status).toBe(404);
-      expect(await response.json()).toEqual({ enabled: false });
-    }
-    expect(scoreboardV2.getScoreboardV2).not.toHaveBeenCalled();
-  });
-
-  test('no route here is public, gate on or off', async () => {
+describe('tech route (own numbers only)', () => {
+  test('no route here is public', async () => {
     expect((await get(techBase, '', null)).status).toBe(401);
     expect((await get(techBase, '', 'customer')).status).toBe(403);
-    delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
-    expect((await get(techBase, '', null)).status).toBe(401);
     expect(scoreboardV2.getScoreboardV2).not.toHaveBeenCalled();
   });
 
@@ -131,14 +118,8 @@ describe('tech route (gated, own numbers only)', () => {
   });
 });
 
-describe('tech yearly pay statement (same gate, own numbers only)', () => {
-  test('gate off answers 404 before any read, and no login is refused first', async () => {
-    delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
-    const response = await get(techBase, '/year-statement?year=2027');
-    expect(response.status).toBe(404);
-    expect(await response.json()).toEqual({ enabled: false });
-    expect((await get(techBase, '/year-statement', null)).status).toBe(401);
-    process.env.GATE_TECH_REWARDS_SCOREBOARD = 'true';
+describe('tech yearly pay statement (own numbers only)', () => {
+  test('no login is refused before any read', async () => {
     expect((await get(techBase, '/year-statement', null)).status).toBe(401);
     expect((await get(techBase, '/year-statement', 'customer')).status).toBe(403);
     expect(getYearStatement).not.toHaveBeenCalled();
@@ -202,21 +183,16 @@ describe('technician allow-list', () => {
 
 describe('tech availability check', () => {
   test('answers only whether the tab shows, never reads a board, and needs staff login', async () => {
-    let response = await get(techBase, '/availability');
+    const response = await get(techBase, '/availability');
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ available: true });
-    delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
-    response = await get(techBase, '/availability');
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ available: false });
     expect((await get(techBase, '/availability', null)).status).toBe(401);
     expect(scoreboardV2.getScoreboardV2).not.toHaveBeenCalled();
   });
 });
 
-describe('admin preview, waiting-on-you, truck-photo resolve, and prize choice (not gated)', () => {
-  test('works with the gate off: lists technicians, loads waiting-on-you, opens board with month', async () => {
-    delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
+describe('admin preview, waiting-on-you, truck-photo resolve, and prize choice', () => {
+  test('lists technicians, loads waiting-on-you, opens board with month', async () => {
     const list = await get(adminBase, '', 'admin');
     expect(list.status).toBe(200);
     expect(await list.json()).toEqual({ technicians: [{ id: OWN, name: 'Sample Alpha' }] });

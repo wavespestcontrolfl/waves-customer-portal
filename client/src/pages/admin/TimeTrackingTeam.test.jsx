@@ -142,7 +142,7 @@ describe('TimeTrackingPage protocol-audit deep-link resolution', () => {
   });
 });
 
-describe('TimeTrackingPage scoreboard deep-link resolution (GATE_TECH_REWARDS_SCOREBOARD)', () => {
+describe('TimeTrackingPage scoreboard deep-link resolution', () => {
   it('opens only while the gate answers, waits while it is pending, and falls back when off', () => {
     expect(resolveStaffTab('scoreboard', 'technician', false, 'off', 'ready')).toBe('scoreboard');
     expect(resolveStaffTab('scoreboard', 'technician', false, 'off', 'loading')).toBeNull();

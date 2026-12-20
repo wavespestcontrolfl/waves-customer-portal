@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../lib/adminFetch';
 
-// Whether the Scoreboard tab shows (GATE_TECH_REWARDS_SCOREBOARD): the one light request the Staff page makes on every load.
+// Whether the Scoreboard tab shows (the server answers yes for every staff login since 2026-12-20): the one light request the Staff page makes on every load.
 // It reads no figures; the board itself loads only when the tab opens (useTechScoreboard). status is
 // 'loading' | 'off' | 'ready' | 'error'. Anything but 'ready' hides the tab, so it fails closed.
 export default function useTechScoreboardAvailability() {

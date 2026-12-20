@@ -162,8 +162,6 @@ function RouteColumn({ loading, error, stops, inlineReminders = [], onReminderSt
           ? <StopCard stop={nextStop} featured onOpen={onOpen} disabled={busy} gaps={toolGaps} sameCommunity={isSameCommunityAsPrevious(stops, nextStop)} />
           : <div className="tf-card tf-card-main"><MapPin aria-hidden="true" /><h2>{emptyTitle}</h2><p className="tf-muted">Refresh to check for schedule updates.</p></div>)}
         <StillOpen stops={stillOpen} onOpen={onOpen} disabled={busy} />
-        <TechFieldWinCardSlot refreshKey={`${completed}:${stops.length}`}
-          compact={stops.some(isActiveStop)} />
       </div>
       {!loading && !error && routeEntries.length > 0 && (
         <section className="tf-area-route">
@@ -297,6 +295,8 @@ export default function TechFieldHome({ section, truckCheck, toolGaps, stops, in
   return (
     <div className="tf-page">
       <TodayHeading loading={loading} refreshing={refreshing} error={error} completed={completed} stops={stops} serviceCount={serviceCount} openCount={openCount} onRetry={onRetry} />
+      {/* The scoreboard leads Today (owner 2026-12-20): the first thing a technician sees each day. */}
+      <TechFieldWinCardSlot refreshKey={`${completed}:${stops.length}`} compact={stops.some(isActiveStop)} />
       {onboarding}
       {rainChance >= 40 && <div className="tf-alert"><CloudRain size={18} aria-hidden="true" /> {rainChance}% rain today</div>}
       {error && <div role="alert" className="tf-alert tf-error">{error}<div><button type="button" className="tf-button" onClick={onRetry}>Retry route</button></div></div>}

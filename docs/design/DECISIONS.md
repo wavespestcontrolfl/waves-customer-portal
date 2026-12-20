@@ -3659,3 +3659,9 @@ Owner 2026-12-01 (Option A after a read-only historical replay of the linked che
 **Supersedes** The "ONE primary action per screen" limit in the 2026-12-15 and 2026-12-19 entries above and in the redesign spec, and the "deferred until after Jan 25" hold for each screen an audit touches.
 **Retained** Waves blues for navigation and selection, the 14px floor, light and dark parity, red for alerts only, `.tech-field` readability, zero prices for technicians, Customers status colors, Autopilot green, customer Liquid Glass, and 1:1 data, endpoints and behavior on visual changes.
 **Revisit if** staff cannot tell the main action from the others on a busy screen, or a quiet text action gets missed.
+
+## 2026-12-20 — The scoreboard leads the technician's Today, live with no gate
+
+**Decision** The owner ruled that a technician must see the scoreboard every day ("the landing screen needs to be the scoreboard", "just make it live"). The win card moves from under the next stop to the top of `/admin/today`, directly under the date, on phone and computer. It now shows the three rings and the Gold / plans / reviews counts off shift too, so the morning open and the end of the day both show it. `GATE_TECH_REWARDS_SCOREBOARD` is removed: the Scoreboard tab, the win card and the Thursday / Friday recap pushes are live for every technician.
+**Retained** One quiet line while driving or with a stop open, zero dollar figures on the card, own numbers only, technician accounts only (the owner's login still lands on the Dashboard), and the route, time clock and Schedule tab unchanged below it.
+**Revisit if** the card pushes the next stop too far down on a small phone, or a technician reports a number that does not match their pay.

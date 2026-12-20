@@ -42,7 +42,6 @@ postgres('yearly pay statement', () => {
   let otherTechId;
   let w4Id;
   let otherW4Id;
-  const OLD = process.env.GATE_TECH_REWARDS_SCOREBOARD;
 
   // A paycheck in the given status: insert as a draft (the protect trigger lets a draft change), then move the check
   // and its run to their final status. Gross is always the sum of its parts, as payroll-calc.js stores it. A pay line
@@ -99,7 +98,6 @@ postgres('yearly pay statement', () => {
   });
   beforeEach(async () => {
     jest.clearAllMocks();
-    process.env.GATE_TECH_REWARDS_SCOREBOARD = 'true';
     trx = await database.transaction();
     mockConnection = trx;
     techId = randomUUID();
@@ -115,7 +113,6 @@ postgres('yearly pay statement', () => {
   });
   afterEach(async () => {
     await trx.rollback();
-    if (OLD === undefined) delete process.env.GATE_TECH_REWARDS_SCOREBOARD; else process.env.GATE_TECH_REWARDS_SCOREBOARD = OLD;
   });
   afterAll(async () => {
     if (server) await new Promise((resolve) => server.close(resolve));
@@ -265,12 +262,4 @@ postgres('yearly pay statement', () => {
     expect((await api(`${adminUrl}/not-a-uuid/year-statement?year=2026`, { role: 'admin' })).status).toBe(400);
   });
 
-  it('the technician route is off with the gate off; the office preview still works', async () => {
-    await addCheck('2026-06-08', '2026-06-19', { regular: 100000 });
-    delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
-    const off = await own();
-    expect(off.status).toBe(404);
-    expect(off.body).toEqual({ enabled: false });
-    expect((await api(`${adminUrl}/${techId}/year-statement?year=2026`, { role: 'admin' })).body.statement.pay.grossCents).toBe(100000);
-  });
 });

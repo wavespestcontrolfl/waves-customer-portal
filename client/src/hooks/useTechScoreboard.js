@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../lib/adminFetch';
 
-// The caller's own Monthly Scorecard v2 (GATE_TECH_REWARDS_SCOREBOARD). One request when the tab opens
+// The caller's own Monthly Scorecard v2. One request when the tab opens
 // (or when a different month is picked): a 404 means the gate is off. status is 'loading' | 'off' | 'ready' | 'error'.
 export default function useTechScoreboard(month = '', refreshKey = 0) {
   const [state, setState] = useState({ status: 'loading', scoreboard: null, error: '' });

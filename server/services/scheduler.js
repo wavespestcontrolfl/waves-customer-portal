@@ -1158,10 +1158,7 @@ async function runDaytimeHourlyAlertsTick() {
   } catch (err) {
     logger.error(`[report-only-payment-alert] tick failed: ${err.message}`);
   }
-  const gates = require('../config/feature-gates');
-  if (gates.techRewardsScoreboardLive()) {
-    try { await runExclusive('scoreboard-v3-weekly-recap', () => require('./tech-scoreboard-v3-notifications').dispatchWeeklyRecapsIfDue()); } catch (err) { logger.error(`[scoreboard-v3-push] weekly recap failed: ${err.message}`); }
-  }
+  try { await runExclusive('scoreboard-v3-weekly-recap', () => require('./tech-scoreboard-v3-notifications').dispatchWeeklyRecapsIfDue()); } catch (err) { logger.error(`[scoreboard-v3-push] weekly recap failed: ${err.message}`); }
 }
 
 async function runTwoMinuteLiveAndWideNetTick() {
@@ -1535,7 +1532,7 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // HOURLY 8 AM-8 PM ET at :41 — report-only payment alert + dark-gated Scoreboard v3 Thu/Fri parked recaps.
+  // HOURLY 8 AM-8 PM ET at :41 — report-only payment alert + Scoreboard v3 Thu/Fri parked recaps.
   cron.schedule('41 8-20 * * *', runDaytimeHourlyAlertsTick, { timezone: 'America/New_York' });
 
   // EVERY 15 MIN at :11 — the Mercury paycheck status poller (owner plan A, 2026-10-30). READ-ONLY toward Mercury:

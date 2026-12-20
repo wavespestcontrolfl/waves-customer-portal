@@ -140,25 +140,16 @@ describe('Lean Scoreboard v3 daily rings & price-privacy pace', () => {
 });
 
 describe('Lean Scoreboard v3 parked-push guard & Thu/Fri recaps', () => {
-  const OLD_GATE = process.env.GATE_TECH_REWARDS_SCOREBOARD;
-
   beforeEach(() => {
     jest.clearAllMocks();
-    process.env.GATE_TECH_REWARDS_SCOREBOARD = 'true';
   });
 
-  afterAll(() => {
-    if (OLD_GATE === undefined) delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
-    else process.env.GATE_TECH_REWARDS_SCOREBOARD = OLD_GATE;
-  });
-
-  test('evaluatePushEligibility blocks gate_dark, off_clock, driving, and >= 2 pushes/day cap', () => {
+  test('evaluatePushEligibility blocks off_clock, driving, and >= 2 pushes/day cap', () => {
     expect(MAX_SCOREBOARD_PUSHES_PER_DAY).toBe(2);
-    expect(evaluatePushEligibility({ gateEnabled: false, clockedIn: true, driving: false, todayPushCount: 0 })).toEqual({ allowed: false, reason: 'gate_dark' });
-    expect(evaluatePushEligibility({ gateEnabled: true, clockedIn: false, driving: false, todayPushCount: 0 })).toEqual({ allowed: false, reason: 'off_clock' });
-    expect(evaluatePushEligibility({ gateEnabled: true, clockedIn: true, driving: true, todayPushCount: 0 })).toEqual({ allowed: false, reason: 'driving' });
-    expect(evaluatePushEligibility({ gateEnabled: true, clockedIn: true, driving: false, todayPushCount: 2 })).toEqual({ allowed: false, reason: 'daily_cap_reached' });
-    expect(evaluatePushEligibility({ gateEnabled: true, clockedIn: true, driving: false, todayPushCount: 1 })).toEqual({ allowed: true, reason: null });
+    expect(evaluatePushEligibility({ clockedIn: false, driving: false, todayPushCount: 0 })).toEqual({ allowed: false, reason: 'off_clock' });
+    expect(evaluatePushEligibility({ clockedIn: true, driving: true, todayPushCount: 0 })).toEqual({ allowed: false, reason: 'driving' });
+    expect(evaluatePushEligibility({ clockedIn: true, driving: false, todayPushCount: 2 })).toEqual({ allowed: false, reason: 'daily_cap_reached' });
+    expect(evaluatePushEligibility({ clockedIn: true, driving: false, todayPushCount: 1 })).toEqual({ allowed: true, reason: null });
   });
 
   function makePushConn({ clockedIn = true, driving = false, todayPushCount = 0, insertRows = [{ id: 'notif-1' }] } = {}) {
@@ -197,12 +188,6 @@ describe('Lean Scoreboard v3 parked-push guard & Thu/Fri recaps', () => {
     expect(notice.body).not.toMatch(/\$/);
     expect(notice.body).toMatch(/88% of your weekly pace bar\. 10% current origination rate/);
 
-    delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
-    const darkConn = makePushConn();
-    expect(await sendScoreboardPushIfAllowed(TECH_ID, notice, { conn: darkConn })).toEqual({ sent: false, reason: 'gate_dark' });
-    expect(darkConn.transaction).not.toHaveBeenCalled();
-
-    process.env.GATE_TECH_REWARDS_SCOREBOARD = 'true';
     expect(await sendScoreboardPushIfAllowed(TECH_ID, notice, { conn: makePushConn({ clockedIn: false }) })).toEqual({ sent: false, reason: 'off_clock' });
     expect(await sendScoreboardPushIfAllowed(TECH_ID, notice, { conn: makePushConn({ driving: true }) })).toEqual({ sent: false, reason: 'driving' });
     expect(await sendScoreboardPushIfAllowed(TECH_ID, notice, { conn: makePushConn({ todayPushCount: 2 }) })).toEqual({ sent: false, reason: 'daily_cap_reached' });

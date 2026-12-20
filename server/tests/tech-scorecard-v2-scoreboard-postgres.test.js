@@ -89,7 +89,6 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
   let server;
   let baseUrl;
   const ADMIN_ID = randomUUID();
-  const OLD_GATE = process.env.GATE_TECH_REWARDS_SCOREBOARD;
 
   const api = async (method, path, { role = 'admin', actor = ADMIN_ID, body } = {}) => {
     const response = await fetch(`${baseUrl}${path}`, {
@@ -122,7 +121,6 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
 
   beforeEach(async () => {
     jest.clearAllMocks();
-    process.env.GATE_TECH_REWARDS_SCOREBOARD = 'true';
     trx = await database.transaction();
     mockConnection = trx;
     await trx('technicians').insert({
@@ -133,8 +131,6 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
 
   afterEach(async () => {
     await trx.rollback();
-    if (OLD_GATE === undefined) delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
-    else process.env.GATE_TECH_REWARDS_SCOREBOARD = OLD_GATE;
   });
 
   afterAll(async () => {

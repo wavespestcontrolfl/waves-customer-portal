@@ -182,13 +182,14 @@ function FieldCounts({ board, salesLadder }) {
   );
 }
 
-// The field summary contains counts only. Keep it quiet while traveling or off shift.
+// The field summary contains counts only. It leads Today and shows off shift too (owner 2026-12-20), so a
+// technician sees it every day; it stays one quiet line while traveling or with a stop open.
 export function TechFieldWinCard({ leanV3, board = {}, compact, scoreboardHref = '/admin/timetracking?tab=scoreboard' }) {
   if (!leanV3?.dailyRings) return null;
   const { dailyRings, salesLadder } = leanV3;
-  const paused = compact || dailyRings.drivingNow !== false || dailyRings.pausedAtClockOut || dailyRings.clockStatus !== 'clocked_in';
+  const paused = compact || dailyRings.drivingNow !== false;
   const score = board.monthly?.complete ? board.monthly.score : null;
-  return <section className="tf-card mt-3" aria-label="Today's win card">
+  return <section className="tf-card mb-3" aria-label="Today's win card">
     {dailyRings.drivingNow === false && <TodayScoreLink score={score} href={scoreboardHref} />}
     <Link to={scoreboardHref} aria-label="Full scoreboard" className="tf-card-top tf-card-top--next"
       style={{ justifyContent: 'space-between', textDecoration: 'none', textTransform: 'none', letterSpacing: 0, minHeight: 44 }}>
