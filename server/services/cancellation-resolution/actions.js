@@ -40,6 +40,32 @@ async function timelineNote(customerId, subject, body) {
   }
 }
 
+const CANCEL_ASK_TITLES = Object.freeze({
+  owner_call: 'Call a customer from cancel flow',
+  owner_text: 'Text a customer from cancel flow',
+  transfer_request: 'Review a plan transfer request',
+  configure_services: 'Reprice a customer plan',
+  book_reservice: 'Book a free re-service',
+  program_change: 'Review a program change',
+});
+
+function pushCancelFlowAsk({ customerId, caseId, kind, link }) {
+  try {
+    const { pushPortalAsk, customerShortName } = require('../portal-ask-push');
+    void customerShortName(customerId).then((short) => pushPortalAsk({
+      itemKey: `cancel-resolution:${kind}:${caseId}`,
+      title: CANCEL_ASK_TITLES[kind] || 'Review a portal cancel-flow request',
+      body: `${short} submitted a request in the portal`,
+      link: link || `/admin/customers?customerId=${encodeURIComponent(customerId)}`,
+      customerId,
+    })).catch((err) => {
+      logger.warn(`[cancel-actions] portal push failed for ${kind}:${caseId}: ${err?.message || 'error'}`);
+    });
+  } catch (err) {
+    logger.warn(`[cancel-actions] portal push failed for ${kind}:${caseId}: ${err?.message || 'error'}`);
+  }
+}
+
 // Owner-facing task with a per-case dedupe key: accepting the same card
 // twice (double tap, retry) never raises two bells.
 async function ownerTask({ customerId, caseId, kind, title, body, link = null, metadata = {} }) {
@@ -52,6 +78,9 @@ async function ownerTask({ customerId, caseId, kind, title, body, link = null, m
     metadata: { kind, customerId, cancellationCaseId: caseId, ...metadata },
   });
   if (!row || !row.id) throw codedError('owner_task_failed', 'Could not open the office task');
+  if (!row.deduped && !row.suppressed) {
+    pushCancelFlowAsk({ customerId, caseId, kind, link });
+  }
   return row;
 }
 

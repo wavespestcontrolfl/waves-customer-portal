@@ -14,9 +14,6 @@
     "server/routes/ops-digest-ingest.js": {
       "dynamic-bell-category": 1
     },
-    "server/routes/requests.js": {
-      "silenced-needs-you-bell": 1
-    },
     "server/routes/stripe-webhook.js": {
       "silenced-needs-you-bell": 1
     },

@@ -98,7 +98,7 @@ function composeFor(kind, spec, { action, why = '', link, subject }) {
 }
 
 // The deliverOpsDigest call: quiet (fyi audience, Activity only) unless the owner chose the kind to ring.
-function digestFor(kind, spec, composed, { text, dedupeKey, itemKeys, metadata, supersedePrior }) {
+function digestFor(kind, spec, composed, { text, dedupeKey, itemKeys, metadata, supersedePrior, onRing }) {
   const keys = Array.isArray(itemKeys) && itemKeys.length ? itemKeys.map(String) : null;
   return {
     key: `owner-alert:${kind}`,
@@ -115,6 +115,7 @@ function digestFor(kind, spec, composed, { text, dedupeKey, itemKeys, metadata, 
     refreshOnDedupe: true,
     ...(keys ? { itemKeys: keys, count: keys.length } : {}),
     ...(supersedePrior ? { supersedePrior: true } : {}),
+    ...(typeof onRing === 'function' ? { onRing } : {}),
     metadata: { ...(metadata || {}), ...composed.metadata, ownerAlert: kind },
     sendEmail: noEmail,
   };
