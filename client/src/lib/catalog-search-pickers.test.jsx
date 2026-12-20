@@ -226,6 +226,7 @@ describe('MobileServicePickerSheet multi-word & WDO alias search', () => {
     await screen.findByText('WDO Inspection');
 
     const input = screen.getByRole('searchbox', { name: 'Search' });
+    expect(input).not.toHaveAttribute('placeholder');
     fireEvent.change(input, { target: { value: 'termite insp' } });
 
     expect(screen.getByText('WDO Inspection')).toBeInTheDocument();
