@@ -216,34 +216,38 @@ const INVOICE_EMAIL_PAY_LINK_TOKEN = '[pay link]';
 // The ONE chokepoint of a payer invoice's email: the office send (invoice.js sendViaSMSAndEmail), the automatic visit-completion
 // send (complete-scheduled-service.js sendPayerInvoiceToApIfEligible) and every resend call this function. After the provider has
 // ACCEPTED the email (sendInvoiceEmailCore returned ok), a payer-billed invoice's pay link is also texted to the payer's AP phone
-// (GATE_PAYER_INVOICE_SMS, payer-invoice-sms.js). The text never changes this function's result.
+// (GATE_PAYER_INVOICE_SMS, payer-invoice-sms.js). The text never changes the email's result; an office send to a payer also
+// gets the text's own outcome (payerText), because its popup named the number.
 async function sendInvoiceEmail(invoiceId, options = {}) {
   const emailResult = await sendInvoiceEmailCore(invoiceId, options);
   if (emailResult && emailResult.ok === true && emailResult.preview !== true) {
-    await textPayerAfterAcceptedEmail(invoiceId, options, emailResult);
+    const payerText = await textPayerAfterAcceptedEmail(invoiceId, options, emailResult);
+    if (payerText && options.operatorInitiated === true && emailResult.recipient?.role === 'payer') return { ...emailResult, payerText };
   }
   return emailResult;
 }
 
-// Best effort and silent to the caller: a refused or failed text is logged by the sender (a window-held automatic text is
-// queued by the sender for the window open), and nothing here throws.
+// Best effort: a refused or failed text is logged by the sender (a window-held automatic text is queued by the sender for the
+// window open), and nothing here throws. Returns the text's outcome as a delivery leg, or null when none was attempted.
 // A one-off recipient (recipientOverride: an operator naming a bookkeeper or realtor) did not receive the payer's email, so no
 // payer text follows it. The text's episode is the persisted email row (emailMessageId), the same value on a send and on its
 // provider-deduped replay. The SMTP fallback has no row or replay, so its episode is the acceptance time. A deduped replay with
 // neither a row id nor a stored time is not provably a new episode: no text.
 async function textPayerAfterAcceptedEmail(invoiceId, options, emailResult) {
-  if (options.previewOnly === true || options.recipientOverride) return;
-  if (emailResult.deduped && !emailResult.emailMessageId && !emailResult.sentAt) return;
+  if (options.previewOnly === true || options.recipientOverride) return null;
+  if (emailResult.deduped && !emailResult.emailMessageId && !emailResult.sentAt) return null;
   try {
     const { sendPayerInvoiceText } = require('./payer-invoice-sms');
-    await sendPayerInvoiceText({
+    const text = await sendPayerInvoiceText({
       invoiceId,
       operatorInitiated: options.operatorInitiated === true,
       emailMessageId: emailResult.emailMessageId || null,
       emailAcceptedAt: emailResult.deduped ? emailResult.sentAt : new Date(),
     });
+    return { ok: text.sent || text.code === 'already_texted', error: text.reason, deliveryOutcome: text.deliveryOutcome };
   } catch (err) {
     logger.warn(`[invoice-email] payer text hook failed for invoice ${invoiceId}: ${err.message}`);
+    return { ok: false, error: err.message };
   }
 }
 

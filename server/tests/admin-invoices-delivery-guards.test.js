@@ -523,6 +523,17 @@ describe('POST /admin/invoices/batch/send — only a row the operator confirmed 
     });
   });
 
+  test('an id listed twice is sent once, also when its resend was confirmed', async () => {
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/invoices/batch/send`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoiceIds: [RESEND_ID, RESEND_ID], resendIds: [RESEND_ID] }),
+      });
+      expect(await res.json()).toMatchObject({ sent_count: 1 });
+      expect(InvoiceService.sendViaSMSAndEmail).toHaveBeenCalledTimes(1);
+    });
+  });
+
   // The audit's exact scenario: a parked row that ALSO carries sms_sent_at
   // used to slip through as an ordinary resend (operatorInitiated:true
   // alone used to clear the hold). It must now be reported held, not sent.

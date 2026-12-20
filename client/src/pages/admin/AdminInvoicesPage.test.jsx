@@ -557,6 +557,17 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
       .toEqual(["Invoice sent (email). SMS may have been delivered (timed out). Check before sending it again.", "error"]);
   });
 
+  it("invoiceSentToast says what became of the payer's text when the popup named the number", () => {
+    const toast = (payerText, named = true) =>
+      invoiceSentToast({ ok: true, sms: { ok: false }, email: { ok: true, payerText } }, { email: true, sms: false, payerText: named });
+    expect(toast({ ok: true })).toEqual(["Invoice sent (email + payer text)", "ok"]);
+    expect(toast({ ok: false, error: "Recipient is suppressed" }))
+      .toEqual(["Invoice sent (email). Payer text failed: Recipient is suppressed.", "error"]);
+    expect(toast({ ok: false, error: "timed out", deliveryOutcome: "uncertain" }))
+      .toEqual(["Invoice sent (email). Payer text may have been delivered (timed out). Check before sending it again.", "error"]);
+    expect(toast({ ok: false, error: "The payer has no mobile number" }, false)).toEqual(["Invoice sent (email)", "ok"]);
+  });
+
   it("paymentRecordedToast says what happened to the receipt", () => {
     const both = { email: true, sms: true };
     expect(paymentRecordedToast(null, both)).toEqual(["Payment recorded", "ok"]);
@@ -574,6 +585,11 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
     expect(paymentPlanCreatedToast({ ok: true })).toEqual(["Payment plan created and emailed", "ok"]);
     expect(paymentPlanCreatedToast({ ok: false, skipped: true, reason: "missing_email" }))
       .toEqual(["Payment plan created, but not emailed to the customer: no email on file", "error"]);
+    expect(paymentPlanCreatedToast({ ok: false, skipped: true, error: "Plan is no longer active" }))
+      .toEqual(["Payment plan created, but not emailed to the customer: Plan is no longer active", "error"]);
+    // A send that broke off can still have reached the customer.
+    expect(paymentPlanCreatedToast({ ok: false, error: "socket hang up" }))
+      .toEqual(["Payment plan created, but the customer's email is not confirmed: socket hang up", "error"]);
     expect(paymentPlanCreatedToast(undefined))
       .toEqual(["Payment plan created, but not emailed to the customer: the email did not send", "error"]);
   });

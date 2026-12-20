@@ -4456,6 +4456,7 @@ function SendInvoiceModal({
       onSent(res, {
         email: emailChannel || !!loadError,
         sms: !!smsPhone || !!loadError,
+        payerText: !!payerSmsPhone,
       });
     } catch (err) {
       onError(resendConflictMessage(err) || `Invoice send failed: ${err.message}`);
@@ -4725,12 +4726,12 @@ function SendInvoiceModal({
 // email tagged deliveryOutcome "uncertain") may still have reached the
 // customer. A requested leg is "sent", "uncertain" (never offer a resend) or
 // "failed" (with its reason).
-const RECEIPT_CHANNEL_LABELS = { email: "Email", sms: "SMS" };
+const RECEIPT_CHANNEL_LABELS = { email: "Email", sms: "SMS", payerText: "Payer text" };
 export function receiptDeliveryOutcome(res, requested) {
   const body = res || {};
   const byKind = { sent: [], uncertain: [], failed: [] };
   const said = { sent: [], uncertain: [], failed: [] };
-  const keys = ["email", "sms"].filter((key) => requested && requested[key]);
+  const keys = Object.keys(RECEIPT_CHANNEL_LABELS).filter((key) => requested && requested[key]);
   for (const key of keys) {
     // A response with no per-leg results falls back to its overall flag.
     const leg = body[key] || { ok: !!body.ok };
@@ -4774,10 +4775,11 @@ export function invoiceSentToast(res, requested) {
   const { recipient, cc } = res.email || {};
   const to = recipient?.email ? ` to ${recipient.email}` : "";
   const copies = cc?.length ? `, CC ${cc.join(", ")}` : "";
-  const went = [res.sms?.ok && "SMS", res.email?.ok && `email${to}${copies}`]
+  const payerText = res.email?.payerText;
+  const went = [res.sms?.ok && "SMS", res.email?.ok && `email${to}${copies}`, payerText?.ok && "payer text"]
     .filter(Boolean)
     .join(" + ");
-  const { problems } = receiptDeliveryOutcome(res, requested);
+  const { problems } = receiptDeliveryOutcome({ ...res, payerText }, requested);
   return [
     `Invoice sent (${went})${problems && `. ${problems}`}`,
     problems ? "error" : "ok",
@@ -6427,6 +6429,10 @@ const PLAN_EMAIL_REASONS = {
 // Creating a plan emails it to the customer. Exported for tests.
 export function paymentPlanCreatedToast(email) {
   if (email?.ok) return ["Payment plan created and emailed", "ok"];
+  // A send that broke off can still have reached the customer.
+  if (email?.error && !email.skipped) {
+    return [`Payment plan created, but the customer's email is not confirmed: ${email.error}`, "error"];
+  }
   const why =
     PLAN_EMAIL_REASONS[email?.reason] || email?.error || "the email did not send";
   return [`Payment plan created, but not emailed to the customer: ${why}`, "error"];

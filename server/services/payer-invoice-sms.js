@@ -190,7 +190,8 @@ async function settleOutcome(dbh, outcome, invoice, payer) {
   const code = o.code || 'not_sent';
   const reason = o.reason || o.error || 'The text was not sent';
   logger.warn(`[payer-invoice-sms] invoice ${invoice.id} text not sent: ${code} (${reason})`);
-  return result(false, code, reason, o.deferred ? { deferred: true, nextAllowedAt: o.nextAllowedAt } : {});
+  const unknown = o.deliveryOutcome === 'uncertain' ? { deliveryOutcome: 'uncertain' } : {};
+  return result(false, code, reason, o.deferred ? { deferred: true, nextAllowedAt: o.nextAllowedAt } : unknown);
 }
 
 // The text for these facts: a fresh pay link and the body. Run for the live send and again for a held text's replay, so

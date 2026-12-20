@@ -1105,7 +1105,7 @@ describe("Invoice sends and results tell the truth", () => {
     expect(dialog.queryByText("Primary customer")).not.toBeInTheDocument();
   });
 
-  it("names the payer number that gets a text after the email, unless the email goes to someone else", async () => {
+  it("names the payer number that gets a text after the email, unless the email goes to someone else, and says when that text failed", async () => {
     rows = [{ ...invoice, payer_id: "payer-example" }];
     overrides.set(`GET /api/admin/invoices/${invoice.id}/recipients`, () => response({ customerName: "Avery Example", payerBilled: true, smsRecipient: null, payerSmsPhone: "+19415550123", emailRecipient: { name: "Example Builders", email: "ap@example.invalid", role: "payer" } }));
     await openPage();
@@ -1114,8 +1114,13 @@ describe("Invoice sends and results tell the truth", () => {
     const dialog = await dialogFrom("Resend", "Resend invoice");
     expect(await dialog.findByText("+19415550123")).toBeInTheDocument();
     expect(dialog.getByText("Goes to the payer once the email is accepted")).toBeInTheDocument();
-    fireEvent.click(dialog.getByRole("checkbox", { name: "Send invoice email to someone else" }));
+    const someoneElse = dialog.getByRole("checkbox", { name: "Send invoice email to someone else" });
+    fireEvent.click(someoneElse);
     expect(dialog.queryByText("+19415550123")).not.toBeInTheDocument();
+    fireEvent.click(someoneElse);
+    overrides.set(`POST /api/admin/invoices/${invoice.id}/send`, () => response({ ok: true, sms: { ok: false }, email: { ok: true, payerText: { ok: false, error: "Recipient is suppressed" } } }));
+    fireEvent.click(dialog.getByRole("button", { name: /Send|Resend/, exact: false }));
+    expect(await screen.findByText("Invoice sent (email). Payer text failed: Recipient is suppressed.")).toBeInTheDocument();
   });
 
   it("opens an attachment in a tab made during the tap, and closes it again when the link fails", async () => {

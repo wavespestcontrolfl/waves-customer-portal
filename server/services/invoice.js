@@ -9682,7 +9682,7 @@ const InvoiceService = {
           // An office send: the payer text that follows an accepted payer email (payer-invoice-sms.js) may go outside the send window.
           ...(operatorInitiated ? { operatorInitiated: true } : {}),
         });
-        if (r?.ok) email.ok = true;
+        if (r?.ok) Object.assign(email, { ok: true, payerText: r.payerText });
         if (r?.deduped) email.deduped = true;
         if (r?.sentAt) email.sentAt = r.sentAt;
         if (r?.error) email.error = r.error;

@@ -1564,7 +1564,7 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
     const held = [];
     const skipped = [];
 
-    for (const invoiceId of invoiceIds) {
+    for (const invoiceId of new Set(invoiceIds)) {
       // Shared with the catch below: a conflict on a confirmed resend must still fail the batch entry.
       const firstDeliveryOnly = !confirmedResends.has(invoiceId);
       try {
@@ -1649,11 +1649,12 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST /batch/send-receipts — resend receipts for multiple paid invoices.
+// POST /batch/send-receipts — first receipts for multiple paid invoices.
 // Same shape as /batch/send but gated to status='paid' (skipped otherwise)
 // and capped at BATCH_SEND_MAX to prevent accidental mass-sends from
-// the Needs-receipt filter. Each invoice goes through the same email +
-// SMS pipeline as /:id/send-receipt so behavior matches single-send.
+// the Needs-receipt filter. That list offers only receipts nobody has sent,
+// so one that went out since it loaded is skipped. Each invoice goes through
+// the same email + SMS pipeline as /:id/send-receipt.
 router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
   try {
     const { invoiceIds } = req.body || {};
@@ -1670,7 +1671,7 @@ router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
     const failed = [];
     const skipped = [];
 
-    for (const invoiceId of invoiceIds) {
+    for (const invoiceId of new Set(invoiceIds)) {
       const invoice = await db('invoices').where({ id: invoiceId }).first();
       if (!invoice) {
         failed.push({ invoiceId, error: 'not found' });
@@ -1686,7 +1687,7 @@ router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
       let claim;
       try {
         // requirePaid: the status read above can be overtaken by an Undo of the payment; the claim re-reads it under the claim lock.
-        claim = await claimReceiptJobForOperatorSend(invoiceId, { sawUnsent: !invoice.receipt_sent_at, requirePaid: true });
+        claim = await claimReceiptJobForOperatorSend(invoiceId, { sawUnsent: true, requirePaid: true });
       } catch (err) {
         failed.push({ invoiceId, error: `receipt claim failed: ${err.message}` });
         continue;
