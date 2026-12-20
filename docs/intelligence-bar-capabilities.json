@@ -37115,7 +37115,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/tech/CreateProjectModal.jsx",
-        "line": 1746,
+        "line": 2094,
         "handler": "chargeCardAndFinish"
       },
       "operation": {
@@ -37123,8 +37123,16 @@
         "endpoint": "/admin/projects/:param/send",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "ApoqvPtclnzPvViD92zhaOFFaYBvma928Hd_7O4Pub4",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "F3hg6mh17X2zKWc8p76gEmMzcRClMymGhchCI9nCYl4",
+      "tools": [],
+      "evidence": [
+        "client/src/components/tech/CreateProjectModal.send-safety.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Reports lane): the first send says so (expected_sent: false), so the server refuses a second copy. Endpoint and method are unchanged.",
+        "reason": "Sends a customer message after a staff confirm or a saved-card charge. No Intelligence Bar parity is claimed."
+      }
     },
     {
       "id": "dabfee7ff116a992c03b7a6f",
@@ -39322,7 +39330,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/tech/CreateProjectModal.jsx",
-        "line": 1647,
+        "line": 1987,
         "handler": "sendReportAndFinish"
       },
       "operation": {
@@ -39330,8 +39338,16 @@
         "endpoint": "/admin/projects/:param/send",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "ApoqvPtclnzPvViD92zhaOFFaYBvma928Hd_7O4Pub4",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "MmJZYpgjgfhZfWcyW9lr4dOxxX3ANvs8noBhMO6-fb8",
+      "tools": [],
+      "evidence": [
+        "client/src/components/tech/CreateProjectModal.send-safety.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Reports lane): the first send says so (expected_sent: false), so the server refuses a second copy. Endpoint and method are unchanged.",
+        "reason": "Sends a customer message after a staff confirm or a saved-card charge. No Intelligence Bar parity is claimed."
+      }
     },
     {
       "id": "e79fab12d8c9f03b31da4b09",
@@ -41152,7 +41168,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/tech/CreateProjectModal.jsx",
-        "line": 1638,
+        "line": 1901,
         "handler": "sendInvoiceAndFinish"
       },
       "operation": {
@@ -41160,13 +41176,17 @@
         "endpoint": "/admin/projects/:param/send-with-invoice",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "6cMKfEdsgMnYJwmhQkkOS-J13T-txGR1Ikn11JaiVQY",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "5muzsdz4dnOuS38zBwQiGr0-7Jn92zsuGZwHRXYJrV4",
+      "reviewedFingerprint": "XsGZynZc6Mh0ciEuW9ANWPxTeC4t2854GTSTQIu0sQE",
       "exception": {
-        "review": "GATE_WDO_REPORT_PAYMENT_HOLD removal (gate-removal batch 2): the call lost only its hold_report_until_paid body field; the gate was off in production and no report was ever held.",
+        "review": "GATE_WDO_REPORT_PAYMENT_HOLD removal (gate-removal batch 2): the call lost only its hold_report_until_paid body field; the gate was off in production and no report was ever held. Admin audit 2026-12-19 (Reports lane): the same request, now made through the one helper that stops a second send after an unclear answer. Endpoint, method and body are unchanged.",
         "reason": "Existing tech sheet POST to /admin/projects/:id/send-with-invoice (dry run or send of the report together with the invoice). Endpoint and method are unchanged; only the optional hold body field was removed with the hold path. Intelligence Bar parity remains unsupported and unverified."
-      }
+      },
+      "baselineFingerprint": "6cMKfEdsgMnYJwmhQkkOS-J13T-txGR1Ikn11JaiVQY",
+      "tools": [],
+      "evidence": [
+        "client/src/components/tech/CreateProjectModal.send-safety.test.jsx"
+      ]
     },
     {
       "id": "f17ded439c97e6796f6ec196",
