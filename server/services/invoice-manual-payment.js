@@ -367,7 +367,8 @@ async function enrollPaidInvoiceReviewWithAlert(updatedInvoice) {
 function classifyReceiptClaim(claim) {
   if (claim.inFlight && !claim.byOperator) return { queued: true, canSend: false, error: null };
   if (claim.inFlight) return { queued: false, canSend: false, error: 'another receipt send for this invoice is in progress — resend from the Invoices page' };
-  if (claim.alreadySent) return { queued: false, alreadySent: true, mayHaveArrived: claim.mayHaveArrived, canSend: false, error: null };
+  // A receipt that may have arrived is never repeated by itself. Staff can send it again from the invoice.
+  if (claim.alreadySent || claim.mayHaveArrived) return { queued: false, alreadySent: true, mayHaveArrived: claim.mayHaveArrived, canSend: false, error: null };
   if (claim.error) return { queued: false, canSend: false, error: `receipt claim failed: ${claim.error}` };
   return { queued: false, canSend: true, error: null };
 }

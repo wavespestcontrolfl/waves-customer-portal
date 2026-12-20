@@ -540,13 +540,14 @@ describe('recordManualPayment — settlement', () => {
   });
 
   test.each([
-    ['delivered', { alreadySent: true }],
-    ['possibly delivered, by a visit text nobody confirmed', { alreadySent: true, mayHaveArrived: true }],
-  ])('a receipt the claim step found already %s is not sent again, and the answer says which', async (_name, claim) => {
+    ['delivered', { alreadySent: true }, { alreadySent: true }],
+    ['possibly delivered, by a visit text nobody confirmed', { alreadySent: true, mayHaveArrived: true }, { alreadySent: true, mayHaveArrived: true }],
+    ['possibly delivered, by an earlier send nobody confirmed', { id: null, finishedJobId: 'job-1', mayHaveArrived: true }, { alreadySent: true, mayHaveArrived: true }],
+  ])('a receipt the claim step found already %s is not sent again, and the answer says which', async (_name, claim, answer) => {
     settle(openInvoice());
     ReceiptDeliveryQueue.claimReceiptJobForOperatorSend.mockResolvedValueOnce(claim);
     const out = await recordManualPayment('inv-1', { method: 'cash' });
-    expect(out.receipt).toEqual(claim);
+    expect(out.receipt).toEqual(answer);
     expect(sendReceiptEmail).not.toHaveBeenCalled();
     expect(InvoiceService.sendReceipt).not.toHaveBeenCalled();
   });

@@ -544,8 +544,8 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
     expect(noticeApplyReceiptNote({ alreadySent: true })).toBe(" — receipt already sent");
     // The visit text carried the receipt, but its provider never answered.
     const unsure = { alreadySent: true, mayHaveArrived: true };
-    expect(paymentRecordedToast(unsure, { email: true, sms: true })).toEqual([expect.stringContaining("may have arrived with the visit text"), "error"]);
-    expect(noticeApplyReceiptNote(unsure)).toContain("may have arrived with the visit text");
+    expect(paymentRecordedToast(unsure, { email: true, sms: true })).toEqual([expect.stringContaining("may have arrived already"), "error"]);
+    expect(noticeApplyReceiptNote(unsure)).toContain("may have arrived already");
     expect(noticeApplyReceiptNote({ queued: true })).toBe(" — receipt on its way");
     expect(noticeApplyReceiptNote({ email: { ok: false }, sms: null })).toBe(" — receipt not delivered");
   });

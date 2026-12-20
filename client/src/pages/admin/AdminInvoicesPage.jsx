@@ -1543,7 +1543,7 @@ function noticeMetaLine(n) {
 export function noticeApplyReceiptNote(receipt) {
   if (receipt == null) return " — receipt unknown, check the invoice";
   if (receipt.queued) return " — receipt on its way";
-  if (receipt.mayHaveArrived) return " — receipt may have arrived with the visit text, check before you send it";
+  if (receipt.mayHaveArrived) return " — receipt may have arrived already, check before you send it";
   if (receipt.alreadySent) return " — receipt already sent";
   const legs = [receipt.email?.ok && "email", receipt.sms?.ok && "SMS"].filter(Boolean).join(" + ");
   return legs ? ` — receipt sent (${legs})` : " — receipt not delivered";
@@ -4792,7 +4792,7 @@ export function paymentRecordedToast(receipt, requested) {
   if (!receipt) return ["Payment recorded", "ok"];
   if (receipt.queued) return ["Payment recorded · receipt on its way", "ok"];
   if (receipt.mayHaveArrived)
-    return ["Payment recorded. Receipt may have arrived with the visit text. Check before you send it.", "error"];
+    return ["Payment recorded. Receipt may have arrived already. Check before you send it.", "error"];
   if (receipt.alreadySent) return ["Payment recorded · receipt already sent", "ok"];
   const { sent, problems } = receiptDeliveryOutcome(receipt, requested);
   const headline = sent.length
