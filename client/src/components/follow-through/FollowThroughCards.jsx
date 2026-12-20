@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
+import { formatPhone } from '../../lib/formatPhone';
 import { TIMEZONE } from '../../lib/timezone';
 
 const API = '/admin/call-recordings';
@@ -23,21 +24,22 @@ const humanize = (value) => String(value || '').replace(/_/g, ' ');
 const possiblyKept = (r) => r.fulfillment?.strength === 'association' ? r.fulfillment : null;
 
 const DEFAULT_POLL_MS = 30000;
-const EMPTY_TEXT = { true: 'Loading follow-through…', false: 'No follow-through needs attention.' };
+const SNOOZES = [['two_hours', 'Snooze 2 hours'], ['tomorrow', 'Snooze to next working morning']];
+const yes = async () => true;
 
 // One behavior layer; the admin and tech adapters supply their own native
 // style systems. Both read and settle the same server records: open callback
 // cards Waves owes, from the commitments ledger, acted on through the
 // versioned PATCH route (expected_at fences a stale card).
-//   hints=false hides rows carrying an association hint (the Owed tab's
-//   "Show possibly-kept" filter); pollMs is the background refresh cadence —
+//   pollMs is the background refresh cadence —
 //   each read also runs the ledger's fulfillment refresh window, so a fleet
 //   of tech tabs polls far less often than the office queue; onSummary reports
 //   whether the cards loaded enabled, their open/overdue counts, and whether
 //   more pages remain, so a host can fold them into its own summary.
 // `openCall` = the viewer may place a call and open the call behind a promise
 // (admin-only: the call bridge and call records are owner-only routes).
-export default function FollowThroughCards({ ui, onSummary, hints = true, pollMs = DEFAULT_POLL_MS, openCall = true, refreshKey }) {
+// `confirm` asks before a Dismiss; the field page dismisses in one tap.
+export default function FollowThroughCards({ ui, onSummary, pollMs = DEFAULT_POLL_MS, openCall = true, refreshKey, confirm = yes }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -54,7 +56,7 @@ export default function FollowThroughCards({ ui, onSummary, hints = true, pollMs
   // whole range so "Load more" rows and the queue position survive it.
   const pages = useRef(1);
   const fetchPage = useCallback((page) =>
-    adminFetch(`${API}/commitments/open?party=waves&kind=callback${hints ? '' : '&hints=0'}&limit=${PAGE}&offset=${page * PAGE}`), [hints]);
+    adminFetch(`${API}/commitments/open?party=waves&kind=callback&limit=${PAGE}&offset=${page * PAGE}`), []);
   // Loads one more page (append) or re-reads pages 0..count-1 (replace).
   const load = useCallback(async ({ page = null, count = 1 } = {}) => {
     const seq = ++request.current;
@@ -80,28 +82,16 @@ export default function FollowThroughCards({ ui, onSummary, hints = true, pollMs
       setError('');
     } catch (err) {
       if (!mounted.current || seq !== request.current) return;
-      // A failed replacement read reports the cards disabled: the host must
-      // not keep suppressing its own rows on a flag the cards no longer hold.
-      setData((old) => old?.pending ? null : old);
       setError(err.message || 'Could not load follow-through.');
     } finally { if (seq === request.current) reading.current = false; }
   }, [fetchPage]);
   const refresh = useCallback(() => load({ count: pages.current }), [load]);
-  // Actions resolve their post-action refresh through the latest filter, not
-  // the closure they were started under (a hints change mid-flight would
-  // otherwise repaint the previous filter and cancel the newer request).
   const refreshRef = useRef(refresh);
   // refreshKey: the host reopened a callback itself, so its card shows now and not at the next poll.
   useEffect(() => { refreshRef.current = refresh; if (refreshKey) refresh(); }, [refresh, refreshKey]);
   useEffect(() => {
     mounted.current = true;
     pages.current = 1;
-    // A filter change starts over: the rows and pagination of the previous
-    // query never outlive it (a failed replacement read shows the error, not
-    // the old filter's cards; there is no stale "Load more" to mix pages).
-    // The enabled flag carries over so the host does not flip its own list
-    // while the replacement read is pending.
-    setData((old) => ({ callbacks_enabled: old?.callbacks_enabled, commitments: [], has_more: false, pending: true }));
     load({ page: 0 });
     const tick = () => { if (!document.hidden && !busyRef.current && !reading.current) refresh(); };
     const timer = setInterval(tick, pollMs);
@@ -123,7 +113,7 @@ export default function FollowThroughCards({ ui, onSummary, hints = true, pollMs
       if (mounted.current) setError(err.message || 'That action did not finish.');
     } finally { busyRef.current = false; if (mounted.current) setBusy(null); }
   };
-  const { Card, Button, Text, Select, Link } = ui;
+  const { Card, Button, Text, Link } = ui;
   const enabled = data?.callbacks_enabled === true;
   const callbacks = data?.commitments || [];
   const open = enabled ? callbacks.length : 0;
@@ -133,7 +123,7 @@ export default function FollowThroughCards({ ui, onSummary, hints = true, pollMs
   const overdueCount = enabled ? callbacks.filter(isOverdue).length : 0;
   const hasMore = enabled && data?.has_more === true;
   useEffect(() => { onSummary?.({ enabled, open, overdue: overdueCount, hasMore }); }, [onSummary, enabled, open, overdueCount, hasMore]);
-  if (!enabled && !error) return null;
+  if (!(callbacks.length && enabled) && !error && !notice) return null;
   const snoozed = callbacks.filter((r) => r.snoozed_until && new Date(r.snoozed_until).getTime() > now);
   const renderCallback = (r) => {
     const due = dueAt(r);
@@ -146,30 +136,28 @@ export default function FollowThroughCards({ ui, onSummary, hints = true, pollMs
       {r.human_note && <Text>Note: {r.human_note}</Text>}
       {possiblyKept(r) && <Text tone="alert">Possibly kept: {humanize(possiblyKept(r).kind)}{possiblyKept(r).matched_at ? ` on ${when(possiblyKept(r).matched_at)}` : ''} · {humanize(possiblyKept(r).basis)} — confirm with Done</Text>}
       {/* A technician's feed carries no phone number: the line starts at the call time. */}
-      <Text tone="muted">{phone(r) ? `${phone(r)} · ` : ''}Call {when(r.call_started_at)}{r.owner_name ? ` · ${r.owner_name}` : ''}</Text>
+      <Text tone="muted">{phone(r) ? `${formatPhone(phone(r))} · ` : ''}Call {when(r.call_started_at)}{r.owner_name ? ` · ${r.owner_name}` : ''}</Text>
       {r.owner_name && r.owner_active === false && <Text tone="alert">Assigned to {r.owner_name}, who is no longer active — take this over</Text>}
       {snoozed.includes(r) && <Text tone="muted">Snoozed until {when(r.snoozed_until)}</Text>}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex md:flex-wrap gap-2 u-mobile-slider">
         {openCall && <Button disabled={!!busy || !phone(r)} onClick={() => act(r.id, () => adminFetch('/admin/communications/call', { method: 'POST', body: JSON.stringify({
           to: phone(r), customerId: r.customer_id || undefined, relatedCommitmentId: r.id, expected_at: r.updated_at,
         }) }), 'The staff phone is ringing. Press 1 to connect.')}>Call</Button>}
         <Button secondary disabled={!!busy} onClick={() => act(r.id, () => patch(`${API}/commitments/${r.id}`, { action: 'fulfill', expected_at: r.updated_at }))}>Done</Button>
-        <Button secondary disabled={!!busy} onClick={() => act(r.id, () => patch(`${API}/commitments/${r.id}`, { action: 'dismiss', expected_at: r.updated_at }))}>Dismiss</Button>
-        <Select aria-label={`Snooze callback for ${who(r)}`} value="" disabled={!!busy} onChange={(e) => {
-          const snooze = e.target.value;
-          if (snooze) act(r.id, () => patch(`${API}/commitments/${r.id}`, { action: 'snooze', snooze, expected_at: r.updated_at }));
-        }}><option value="">Snooze…</option><option value="two_hours">2 hours</option><option value="tomorrow">Next working morning</option></Select>
+        {openCall && <Link href={`/admin/communications#tab=calls&call=${r.call_log_id}`}>Open call</Link>}
+        {SNOOZES.map(([snooze, label]) => <Button key={snooze} secondary disabled={!!busy} onClick={() => act(r.id, () => patch(`${API}/commitments/${r.id}`, { action: 'snooze', snooze, expected_at: r.updated_at }))}>{label}</Button>)}
+        <Button secondary quiet disabled={!!busy} onClick={async () => {
+          if (await confirm(`Dismiss the callback to ${who(r)}?`, { confirmLabel: 'Dismiss' })) act(r.id, () => patch(`${API}/commitments/${r.id}`, { action: 'dismiss', expected_at: r.updated_at }));
+        }}>Dismiss</Button>
       </div>
-      {openCall && <Link href={`/admin/communications#tab=calls&call=${r.call_log_id}`}>Open call</Link>}
     </Card>;
   };
   return <section aria-label="Follow-through" className="space-y-3 mb-5">
-    <div className="flex items-center justify-between gap-2"><Text tone="title">Follow-through</Text><Button secondary disabled={!!busy} onClick={() => { if (!reading.current) refresh(); }}>Refresh</Button></div>
+    <Text tone="title">Follow-through</Text>
     {error && <div role="alert"><Text tone="alert">{error}</Text></div>}
     {notice && <div role="status"><Text>{notice}</Text></div>}
     {callbacks.filter((r) => !snoozed.includes(r)).map(renderCallback)}
     {snoozed.length > 0 && <details><summary className="cursor-pointer py-2">{snoozed.length} snoozed callback{snoozed.length === 1 ? '' : 's'}</summary><div className="space-y-3">{snoozed.map(renderCallback)}</div></details>}
-    {enabled && !callbacks.length && <Text tone="muted">{EMPTY_TEXT[String(data.pending === true)]}</Text>}
     {data?.has_more && <Button secondary disabled={!!busy} onClick={() => load({ page: pages.current })}>Load more</Button>}
   </section>;
 }

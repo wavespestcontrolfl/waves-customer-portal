@@ -28633,7 +28633,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/follow-through/FollowThroughCards.jsx",
-        "line": 55,
+        "line": 59,
         "handler": "FollowThroughCards"
       },
       "operation": {
@@ -28642,7 +28642,7 @@
         "resolution": "unresolved"
       },
       "status": "reviewed_exception",
-      "reviewedFingerprint": "uXAwumquLMgOAp_ZKKcQSFeRcxnaOPBx-WhkpHQSDKY",
+      "reviewedFingerprint": "TxpJsTbh5jgD_KF3wXfh9GcuXomyY6OAuA7fu3PtkZk",
       "exception": {
         "review": "Callback cards transplant onto the merged commitments ledger, 2026-09-11: request/route tracing, eight component tests and the Owed/field-workspace page tests.",
         "reason": "Reads the open callback cards Waves owes from GET /admin/call-recordings/commitments/open?party=waves&kind=callback (page walk by offset). Read-only staff worklist; no tool parity claimed."
