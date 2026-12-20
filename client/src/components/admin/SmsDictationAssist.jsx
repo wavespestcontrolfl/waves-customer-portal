@@ -36,8 +36,12 @@ function restoreCaret(el, nextCaret) {
 }
 
 export function mergeMoneyWarnings(prev, incoming) {
-  const changes = [...(prev?.changes || []), ...(incoming?.changes || [])];
-  const ambiguous = [...(prev?.ambiguous || []), ...(incoming?.ambiguous || [])];
+  const dedup = (arr, keyFn) => {
+    const seen = new Set();
+    return arr.filter((x) => { const k = keyFn(x); return k && !seen.has(k) && seen.add(k); });
+  };
+  const changes = dedup([...(prev?.changes || []), ...(incoming?.changes || [])], (c) => (c?.from ? `${c.from}|${c.to}` : ""));
+  const ambiguous = dedup([...(prev?.ambiguous || []), ...(incoming?.ambiguous || [])], (a) => a?.heard || "");
   return changes.length || ambiguous.length ? { changes, ambiguous } : null;
 }
 
@@ -114,8 +118,8 @@ function useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, s
       }
       const { text: nextBody } = spliceComposerWithCaret(targetUndo.prevBody, targetUndo.start, targetUndo.end, res.text);
       msgBodyRef.current = nextBody;
-      setMsgBody((prev) => (String(prev || "") === targetUndo.afterBody ? nextBody : prev));
       setUndo({ ...targetUndo, afterBody: nextBody, rawBody: targetUndo.afterBody, snippet: res.text, tidied: true });
+      setMsgBody((prev) => (String(prev || "") === targetUndo.afterBody ? nextBody : prev));
       onTidied(nextBody, res);
     } finally {
       if (reqIdRef.current === reqId) {
@@ -156,8 +160,8 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
   useEffect(() => {
     const body = String(msgBody || "");
     if (!body.trim()) { setUndo(null); setMoney(null); setSuggestions([]); }
-    else if (undo && body !== undo.afterBody) setUndo(null);
-  }, [msgBody, undo]);
+    else setUndo((cur) => (cur && body !== cur.afterBody ? null : cur));
+  }, [msgBody]);
 
   const dictation = useSpeechDictation((text, meta) => {
     if (text) insertAtCursor(text, { rawSnippet: meta?.rawText || null, preserveUndo: true });

@@ -221,7 +221,7 @@ const NEGATION_WORD_LIST = "not|never|no|none|cannot|nothing|neither|nor|without
 const SINGLE_NEGATION_RE = new RegExp(`^(?:${NEGATION_WORD_LIST})$`, 'i');
 const COMMITMENT_WORD_RE = /^(?:may|might|could|should|would|can|will|shall|must|did|do|does|was|were|is|are|been|have|has|had|treat|spray|charge|refund|cancel|promise|guarantee)$/i;
 const NO_CORRECTION_PREV_RE = /^(?:with|there|there's|zero|a|an|the|of|for|in|on|at|to|by|from|and|or|but|if|when|while|after|before)$/i;
-const NO_WAIT_NOUN_RE = /^(?:time|times|list|lists|period|periods|room|rooms|fee|fees|delay|delays)$/i;
+const NO_WAIT_FOLLOW_RE = /^(?:time|times|list|lists|period|periods|room|rooms|fee|fees|delay|delays|until|till|for|on|to|here|there|around|a|an|the|long|longer)$/i;
 const NAME_LEAD_IN_RE = /^(?:hi|hey|hello|dear|thanks|thank|mr|mrs|ms|miss|dr|with|for|from|ask|tell|call|text|email|named)$/i;
 const FILLER_WORDS = new Set(['um', 'uh', 'er', 'erm', 'ah', 'uhh', 'umm', 'hmm', 'like']);
 const CORRECTION_PAIR_UNITS = new Set(['am', 'pm', 'percent', 'gallon', 'gallons', 'gal', 'gals', 'ounce', 'ounces', 'oz', 'pound', 'pounds', 'lb', 'lbs', 'minute', 'minutes', 'min', 'mins', 'hour', 'hours', 'hr', 'hrs', 'day', 'days', 'week', 'weeks', 'month', 'months', 'dollar', 'dollars']);
@@ -230,48 +230,40 @@ const SELF_CORRECTION_MARKERS = [['no', 'wait'], ['no', 'actually'], ['no', 'sor
 
 const DISCARDED_NUM_BEFORE_CORRECTION_RE = /(?:[-−]?\$[-−]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)|(?<!\w)[-−]?\.\d+%?|(?<!\w)[-−]\d+(?:[.:/]\d+)*%?#?\*?|\b\d+(?:[.:/]\d+)*%?#?\*?)(?:\s*(?:am|pm))?\s*,?\s*(?:no,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)|actually,?\s+(?:make\s+that|let'?s\s+do)?|scratch\s+that)/gi;
 
-function cleanWordToken(tok, caseSensitive = false) {
-  const leadRe = caseSensitive ? /^[^A-Za-z0-9$#*.-]+/ : /^[^a-z0-9$#*.-]+/;
-  const trailRe = caseSensitive ? /[^A-Za-z0-9%#*]+$/ : /[^a-z0-9%#*]+$/;
-  return tok
-    .replace(leadRe, '')
-    .replace(/^-+(?![$\d]|\.\d)/, '')
-    .replace(/^\.+(?=\D|$)/, '')
-    .replace(trailRe, '');
-}
+const normalizeSigns = (text) => String(text || '').replace(/\u2212/g, '-').replace(/(^|[\s(\["'])-\s+(?=\$|\d|\.\d)/g, '$1-');
+const cleanWordToken = (tok) => tok.replace(/^[^A-Za-z0-9$#*.-]+/, '').replace(/^-+(?![$\d]|\.\d)/, '').replace(/^\.+(?=\D|$)/, '').replace(/[^A-Za-z0-9%#*]+$/, '');
 
-function tokenizeWords(text) {
-  return String(text || '')
-    .toLowerCase()
+function tokenizeWithBreaks(text, keepCase = false) {
+  const parts = normalizeSigns(keepCase ? text : String(text || '').toLowerCase())
     .replace(/[\u2018\u2019]/g, "'")
-    .replace(/\u2212/g, '-')
     .split(/[\s—–]+/)
-    .flatMap((part) => part.split(/(?<=[a-z0-9])-(?=[a-z0-9])/))
-    .map((tok) => cleanWordToken(tok, false))
-    .filter(Boolean);
+    .flatMap((part) => part.split(/(?<=[A-Za-z0-9])-(?=[A-Za-z0-9])/));
+  const tokens = [];
+  const sentenceBreakBefore = new Set();
+  let endedSentence = false;
+  for (const part of parts) {
+    const clean = cleanWordToken(part);
+    if (!clean) continue;
+    if (endedSentence) sentenceBreakBefore.add(tokens.length);
+    tokens.push(clean);
+    endedSentence = /[.!?]["')\]]*$/.test(part);
+  }
+  return { tokens, sentenceBreakBefore };
 }
 
-function tokenizeRawWords(text) {
-  return String(text || '')
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/\u2212/g, '-')
-    .split(/[\s—–]+/)
-    .flatMap((part) => part.split(/(?<=[A-Za-z0-9])-(?=[A-Za-z0-9])/))
-    .map((tok) => cleanWordToken(tok, true))
-    .filter(Boolean);
-}
+const tokenizeWords = (text) => tokenizeWithBreaks(text, false).tokens;
+const tokenizeRawWords = (text) => tokenizeWithBreaks(text, true).tokens;
 
-function findSelfCorrectionSpans(tokens) {
+function findSelfCorrectionSpans(tokens, sentenceBreakBefore) {
   const spans = [];
-  for (let i = 0; i < tokens.length; i += 1) {
+  const blockedPrev = (tok) => SINGLE_NEGATION_RE.test(tok) || COMMITMENT_WORD_RE.test(tok) || NO_CORRECTION_PREV_RE.test(tok);
+  for (let i = 1; i < tokens.length; i += 1) {
     const marker = SELF_CORRECTION_MARKERS.find((seq) => seq.every((w, k) => tokens[i + k] === w));
     if (!marker) continue;
     const markerEnd = i + marker.length;
-    if (i === 0 || markerEnd >= tokens.length) continue;
-    const prev = tokens[i - 1];
-    if (SINGLE_NEGATION_RE.test(prev) || COMMITMENT_WORD_RE.test(prev) || NO_CORRECTION_PREV_RE.test(prev)) continue;
-    if (marker[0] === 'no' && marker[1] === 'wait' && NO_WAIT_NOUN_RE.test(tokens[markerEnd])) continue;
-    const hasPairUnit = i >= 2 && CORRECTION_PAIR_UNITS.has(prev) && NUMERIC_TOKEN_RE.test(tokens[i - 2]);
+    if (markerEnd >= tokens.length || sentenceBreakBefore.has(i) || blockedPrev(tokens[i - 1])) continue;
+    if (marker[0] === 'no' && marker[1] === 'wait' && NO_WAIT_FOLLOW_RE.test(tokens[markerEnd])) continue;
+    const hasPairUnit = i >= 2 && CORRECTION_PAIR_UNITS.has(tokens[i - 1]) && NUMERIC_TOKEN_RE.test(tokens[i - 2]);
     spans.push({ start: hasPairUnit ? i - 2 : i - 1, end: markerEnd, markerStart: i });
   }
   return spans;
@@ -279,32 +271,16 @@ function findSelfCorrectionSpans(tokens) {
 
 function countFactualNegations(tokens, correctionSpans = []) {
   const markerIndices = new Set();
-  for (const s of correctionSpans) {
-    for (let idx = s.markerStart; idx < s.end; idx += 1) markerIndices.add(idx);
-  }
-  let count = 0;
-  for (let i = 0; i < tokens.length; i += 1) {
-    if (!markerIndices.has(i) && SINGLE_NEGATION_RE.test(tokens[i])) count += 1;
-  }
-  return count;
+  for (const s of correctionSpans) for (let idx = s.markerStart; idx < s.end; idx += 1) markerIndices.add(idx);
+  return tokens.filter((tok, i) => !markerIndices.has(i) && SINGLE_NEGATION_RE.test(tok)).length;
 }
 
 function canSkipSlice(tokens, from, to, correctionByStart) {
-  let idx = from;
-  while (idx < to) {
+  for (let idx = from; idx < to;) {
     const spanEnd = correctionByStart.get(idx);
-    if (spanEnd != null && spanEnd <= to) {
-      idx = spanEnd;
-      continue;
-    }
-    if (FILLER_WORDS.has(tokens[idx])) {
-      idx += 1;
-      continue;
-    }
-    if (tokens[idx] === 'you' && idx + 1 < to && tokens[idx + 1] === 'know') {
-      idx += 2;
-      continue;
-    }
+    if (spanEnd != null && spanEnd <= to) { idx = spanEnd; continue; }
+    if (FILLER_WORDS.has(tokens[idx])) { idx += 1; continue; }
+    if (tokens[idx] === 'you' && idx + 1 < to && tokens[idx + 1] === 'know') { idx += 2; continue; }
     return false;
   }
   return true;
@@ -391,13 +367,12 @@ function preservesWordOrder(b, rawB, a, spans, verifiedNames) {
  * front. Treat back." -> "Treat front. Do not treat back.").
  */
 function validateProtectedFacts(before, after, { verifiedNames = [] } = {}) {
-  const b = String(before || '');
-  const a = String(after || '');
+  const b = normalizeSigns(before);
+  const a = normalizeSigns(after);
   if (!a.trim()) return false;
 
-  const normNum = (tok) => tok.replace(/\u2212/g, '-');
-  const beforeNums = (b.replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, '').match(PROTECTED_NUM_RE) || []).map(normNum);
-  const afterNums = (a.match(PROTECTED_NUM_RE) || []).map(normNum);
+  const beforeNums = b.replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, '').match(PROTECTED_NUM_RE) || [];
+  const afterNums = a.match(PROTECTED_NUM_RE) || [];
   const afterCounts = new Map();
   for (const tok of afterNums) afterCounts.set(tok, (afterCounts.get(tok) || 0) + 1);
   for (const tok of beforeNums) {
@@ -406,9 +381,9 @@ function validateProtectedFacts(before, after, { verifiedNames = [] } = {}) {
     afterCounts.set(tok, n - 1);
   }
 
-  const beforeTokens = tokenizeWords(b);
+  const { tokens: beforeTokens, sentenceBreakBefore } = tokenizeWithBreaks(b, false);
   const afterTokens = tokenizeWords(a);
-  const correctionSpans = findSelfCorrectionSpans(beforeTokens);
+  const correctionSpans = findSelfCorrectionSpans(beforeTokens, sentenceBreakBefore);
   if (countFactualNegations(afterTokens) < countFactualNegations(beforeTokens, correctionSpans)) return false;
 
   return preservesWordOrder(beforeTokens, tokenizeRawWords(b), afterTokens, correctionSpans, verifiedNames);

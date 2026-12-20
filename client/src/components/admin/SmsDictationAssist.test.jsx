@@ -4,6 +4,7 @@ import React, { useCallback, useRef, useState } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import SmsDictationAssist, { useSmsComposerDictation } from './SmsDictationAssist';
+import useSmsDraft from '../../hooks/useSmsDraft';
 
 let lastTranscriptCallback = null;
 let mockDictationState = {
@@ -250,5 +251,63 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Use $60' }));
     await waitFor(() => expect(textarea).toHaveValue('$60 per application.'));
+  });
+
+  test('with production useSmsDraft store: consecutive dictations and Tidy keep Undo/Use raw text and deduplicate unchanged money warnings', async () => {
+    localStorage.setItem('waves_admin_token', 'staff-jwt');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        text: 'Total is sixty dollars.',
+        cleaned: true,
+        money: { changes: [{ from: 'sixty dollars', to: '$60' }], ambiguous: [] },
+      }),
+    }));
+    mockDictationState = { ...mockDictationState, tidyAvailable: true };
+
+    function ProdDraftHarness() {
+      const { msgBody, setMsgBody } = useSmsDraft({ ownerId: 'admin-1', recipientKey: '+19415550199' });
+      const smsComposerRef = useRef(null);
+      const dict = useSmsComposerDictation({
+        selectedCustomerId: 'cust-9',
+        toNumber: '+19415550199',
+        msgBody,
+        smsComposerRef,
+        setMsgBody,
+      });
+      return (
+        <div>
+          <textarea ref={smsComposerRef} aria-label="SMS body" value={msgBody} onChange={(e) => { setMsgBody(e.target.value); dict.clearTransient(); }} />
+          <SmsDictationAssist dict={dict} />
+        </div>
+      );
+    }
+
+    render(<ProdDraftHarness />);
+    const textarea = screen.getByLabelText('SMS body');
+    await waitFor(() => expect(typeof lastTranscriptCallback).toBe('function'));
+
+    // Consecutive dictations with useSmsDraft must keep Undo/Tidy alive.
+    lastTranscriptCallback('Hi there.');
+    await waitFor(() => expect(textarea).toHaveValue('Hi there.'));
+    expect(screen.getByTestId('dictation-tidy-btn')).toBeInTheDocument();
+
+    textarea.focus();
+    textarea.setSelectionRange(9, 9);
+    lastTranscriptCallback('um total is sixty dollars', {
+      money: { changes: [{ from: 'sixty dollars', to: '$60' }], ambiguous: [] },
+    });
+    await waitFor(() => expect(textarea).toHaveValue('Hi there. um total is sixty dollars'));
+    expect(screen.getByTestId('dictation-tidy-btn')).toBeInTheDocument();
+
+    // Tidy keeps Use raw text + Undo dictation alive and never duplicates the unchanged money button.
+    fireEvent.click(screen.getByTestId('dictation-tidy-btn'));
+    await waitFor(() => expect(textarea).toHaveValue('Hi there. Total is sixty dollars.'));
+    expect(screen.getByRole('button', { name: 'Use raw text' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo dictation' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Use $60' })).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use raw text' }));
+    await waitFor(() => expect(textarea).toHaveValue('Hi there. um total is sixty dollars'));
   });
 });

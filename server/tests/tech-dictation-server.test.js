@@ -384,6 +384,11 @@ describe('server dictation endpoint', () => {
         expect(asSpoken.text).toBe('Hi Sara, 2/3 done.\n\nGate code 0047, send now.');
         expect(asSpoken.commands).toBeUndefined();
 
+        // Decimal measurements formatted by dictation-format never produce "at 1 AM / at 1 PM" suggestions.
+        const rateClip = await say(baseUrl, 'I sprayed at one point five ounces per gallon.');
+        expect(rateClip.text).toBe('I sprayed at 1.5 ounces per gallon.');
+        expect(rateClip.suggestions).toBeUndefined();
+
         // Explicit 1-tap Tidy runs cleanupDictationTranscript + respellRecordName behind GATE_DICTATION_CLEANUP.
         mockCleanup.mockResolvedValueOnce({ text: 'Hi Sarah, move it to Wednesday.', cleaned: true });
         const tidyRes = await fetch(`${baseUrl}/api/tech/dictation/tidy?channel=sms&customer_id=${CUSTOMER_ID}`, {

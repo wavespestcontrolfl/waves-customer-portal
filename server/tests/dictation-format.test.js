@@ -88,9 +88,12 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('We have no wait times this week.', 'We have wait times this week.')).toBe(false);
     expect(validateProtectedFacts('We have no wait times this week.', 'We have times this week.')).toBe(false);
     expect(validateProtectedFacts('See you at 2 PM, no wait 3 PM.', 'See you at 2 PM, wait 3 PM.')).toBe(false);
-    // Negative signs on dollar amounts and numbers must never disappear.
+    expect(validateProtectedFacts('We can spray today. No, wait until Friday.', 'We can spray until Friday.')).toBe(false);
+    // Negative signs on dollar amounts and numbers (adjacent or separated, ASCII or Unicode minus) must never disappear.
     expect(validateProtectedFacts('Your balance is -$50.', 'Your balance is $50.')).toBe(false);
     expect(validateProtectedFacts('Your balance is -$50.', 'Your balance is -$50.')).toBe(true);
+    expect(validateProtectedFacts('Your balance is − $50.', 'Your balance is $50.')).toBe(false);
+    expect(validateProtectedFacts('Your balance is - $50.', 'Your balance is $50.')).toBe(false);
     expect(validateProtectedFacts('Credit (-$50.) applied.', 'Credit ($50.) applied.')).toBe(false);
   });
 });
