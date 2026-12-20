@@ -536,6 +536,8 @@ describe('admin billing-recovery routes', () => {
       // coverage that cannot be read: neither an ended prepay nor a safe one-click leak
       row('unverified', { prepaid_amount: '40.00', prepaid_method: 'annual_prepay_invoice' }),
       row('unread', {}),
+      // one read failed and the combined invoice needs a review: both are said
+      row('un-combined', { source_estimate_id: 'est-1', billing_mode: 'per_application', estimated_price: null, per_application_fee: '55.00' }),
       // the prepay cannot be read, but the combined invoice pays for it: it leaves the list
       row('unread-but-paid', { source_estimate_id: 'est-1', billing_mode: 'per_application', estimated_price: null, per_application_fee: '55.00' }),
     ];
@@ -546,7 +548,7 @@ describe('admin billing-recovery routes', () => {
       });
     const verdict = jest.spyOn(require('../services/billing-lane'), 'siblingInvoiceCoverageVerdict')
       .mockImplementation(async (visit) => {
-        if (visit.id === 'combined') return { status: 'needs_review' };
+        if (['combined', 'un-combined'].includes(visit.id)) return { status: 'needs_review' };
         if (visit.id === 'unread-but-paid') return { status: 'covered' };
         throw new Error('combined invoice unreadable');
       });
@@ -569,7 +571,16 @@ describe('admin billing-recovery routes', () => {
         'combined-unread': ['coverage_unchecked', 'per_application'],
         unverified: ['coverage_unchecked'],
         unread: ['coverage_unchecked'],
+        'un-combined': ['coverage_unchecked', 'combined_invoice', 'per_application'],
       });
+
+      // the prepay bills cannot be read either: the combined invoice is still named
+      db.mockImplementation((arg) => {
+        if (typeof arg === 'object' && arg.ss) return makeQB({ rows });
+        throw new Error('annual_prepay_terms is unreadable');
+      });
+      const unread = await (await fetch(`${baseUrl}/admin/billing-recovery/leaks?days=90`, { headers: { Authorization: 'Bearer admin' } })).json();
+      expect(unread.needs_review.find((r) => r.scheduled_service_id === 'combined').review_reasons).toEqual(['combined_invoice', 'coverage_unchecked', 'per_application']);
     });
     covers.mockRestore();
     verdict.mockRestore();

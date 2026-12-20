@@ -166,6 +166,7 @@ describe("BillingRecoveryPage create draft step", () => {
     ["a part-paid status-only visit", { ...statusOnly, prepaid: 50, review_reasons: ["partial_prepay"] }, ["Open completion"]],
     ["a visit whose combined invoice needs review", { review_reasons: ["combined_invoice"] }, ["Open customer", "Billed elsewhere", "Mark free"]],
     ["a part-paid visit whose combined invoice needs review", { prepaid: 50, review_reasons: ["combined_invoice", "partial_prepay"] }, ["Open customer", "Billed elsewhere"]],
+    ["a failed check beside a combined invoice to review", { review_reasons: ["combined_invoice", "coverage_unchecked"] }, ["Check again", "Billed elsewhere", "Mark free"]],
     ["a failed check on a part-paid visit", { prepaid: 50, review_reasons: ["coverage_unchecked", "partial_prepay"] }, ["Check again", "Billed elsewhere"]],
   ])("offers %s only the steps that fit it", async (_state, extra, steps) => {
     mockReads({ review: [reviewVisit({ review_reasons: ["monthly"], ...extra })] });

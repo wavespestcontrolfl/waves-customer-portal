@@ -87,13 +87,13 @@ function reviewReasons(r, prepayBill, coverage) {
   const { ANNUAL_PREPAY_PREPAID_METHOD } = require('../services/annual-prepay-renewals');
   const reasons = [];
   if (prepayBill) reasons.push('prepay_bill');
-  if (coverage !== 'none') reasons.push(coverage);
+  reasons.push(...coverage);
   // Bill ignores an annual stamp that does not cover the visit and refuses every
   // other part payment (billing-recovery-bill.js priceRefusalOrAmount). Beside a
   // prepay bill that does cover the visit, such a stamp says nothing more.
   if (parseFloat(r.prepaid_amount || 0) > 0) {
     if (r.prepaid_method !== ANNUAL_PREPAY_PREPAID_METHOD) reasons.push('partial_prepay');
-    else if (!prepayBill && coverage !== 'coverage_unchecked') reasons.push('prepay_not_covering');
+    else if (!prepayBill && !coverage.has('coverage_unchecked')) reasons.push('prepay_not_covering');
   }
   // Autopay-active by design, and the monthly cron skips it, so its
   // monthly_rate is no second reason.
@@ -233,7 +233,7 @@ function uninvoicedLeakQuery(days, { perAppAware = false, selfPayAware = false }
 // never-activated term counts on the window first activation would give a
 // payment today, capped the day before a later term (`activationWindow`), so
 // a visit past the sold count or past that window names no bill. A lookup that
-// fails (logged) sets those visits to 'coverage_unchecked' in `coverage`: Bill does
+// fails (logged) adds 'coverage_unchecked' to those visits in `coverage`: Bill does
 // not look for this bill either. Read-only. Returns a Map of visit id -> invoice
 // number.
 async function unpaidPrepayBillByVisit(rows, coverage) {
@@ -255,7 +255,7 @@ async function unpaidPrepayBillByVisit(rows, coverage) {
       ));
   } catch (err) {
     logger.warn(`[billing-recovery] unpaid prepay bills could not be read: ${err.message}`);
-    rows.forEach((r) => coverage.set(String(r.scheduled_service_id), 'coverage_unchecked'));
+    rows.forEach((r) => coverage.get(String(r.scheduled_service_id)).add('coverage_unchecked'));
     return byVisit;
   }
   const { termBoughtVisit } = require('../services/annual-prepay-renewals');
@@ -270,7 +270,7 @@ async function unpaidPrepayBillByVisit(rows, coverage) {
         if (await termBoughtVisit(term, visit, db, projection)) byVisit.set(id, term.prepay_invoice_number);
       } catch (err) {
         logger.warn(`[billing-recovery] coverage of visit ${id} by prepay term ${term.id} could not be read: ${err.message}`);
-        coverage.set(id, 'coverage_unchecked');
+        coverage.get(id).add('coverage_unchecked');
       }
     }
   }
@@ -296,9 +296,10 @@ function visitForPrepayCoverage(row) {
   };
 }
 
-// What already pays for a listed visit, checked as strictly as Bill checks it:
-// 'covered' (it leaves the list, even when the other read failed), 'combined_invoice'
-// (that invoice needs a review), 'coverage_unchecked' (a read failed) or 'none'.
+// What already pays for a listed visit, checked as strictly as Bill checks it, as a
+// Set: 'covered' (it leaves the list, even when the other read failed), or either or
+// both of 'coverage_unchecked' (a read failed) and 'combined_invoice' (that invoice
+// needs a review).
 async function coverageState(r) {
   // A discounted annual-prepay slice is intentionally < the undiscounted
   // estimated_price, so a LIVE-covered annual visit passes the "not fully
@@ -310,7 +311,7 @@ async function coverageState(r) {
   const { annualPrepayCoversVisit } = require('../services/annual-prepay-renewals');
   let prepayRead = true;
   try {
-    if (await annualPrepayCoversVisit(visitForPrepayCoverage(r), db, { throwOnError: true })) return 'covered';
+    if (await annualPrepayCoversVisit(visitForPrepayCoverage(r), db, { throwOnError: true })) return new Set(['covered']);
   } catch (err) {
     logger.warn(`[billing-recovery] annual prepay of visit ${r.scheduled_service_id} could not be verified: ${err.message}`);
     prepayRead = false;
@@ -323,9 +324,11 @@ async function coverageState(r) {
   // still be owed, and hiding it could read as handled; Bill refuses those
   // with the reason. Leak rows exclude callbacks by construction.
   const combined = await siblingCoverageStatus(r, db, { trustRowStamp: true });
-  if (combined === 'covered') return combined;
-  if (!prepayRead || combined === 'error') return 'coverage_unchecked';
-  return combined === 'needs_review' ? 'combined_invoice' : 'none';
+  if (combined === 'covered') return new Set(['covered']);
+  const state = new Set();
+  if (!prepayRead || combined === 'error') state.add('coverage_unchecked');
+  if (combined === 'needs_review') state.add('combined_invoice');
+  return state;
 }
 
 async function assertVisitNotPrepaidForDismiss(visit, trx) {
@@ -417,7 +420,7 @@ async function listUninvoicedLeaks(days) {
 
   const states = await Promise.all(rows.map(coverageState));
   const coverage = new Map(rows.map((r, i) => [String(r.scheduled_service_id), states[i]]));
-  const activeRows = rows.filter((_, i) => states[i] !== 'covered');
+  const activeRows = rows.filter((_, i) => !states[i].has('covered'));
   const prepayBillByVisit = await unpaidPrepayBillByVisit(activeRows, coverage);
 
   const shape = (r) => ({

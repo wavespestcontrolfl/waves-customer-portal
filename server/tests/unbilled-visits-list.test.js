@@ -96,6 +96,7 @@ describe('the list', () => {
     ['a failed check for another bill', { review_reasons: ['coverage_unchecked'] }, 'check it again on the page; the check for another bill failed', 'the check for another bill failed'],
     ['a failed check on a visit a prepay bill covers', { review_reasons: ['prepay_bill', 'coverage_unchecked'], ...prepayBill }, 'check it again on the page; prepay bill WPC-TEST-0003 covers it; the check for another bill failed', 'prepay bill WPC-TEST-0003 covers it'],
     ['a combined invoice to review', { review_reasons: ['combined_invoice'] }, 'open the customer first; its combined invoice needs review', 'its combined invoice needs review'],
+    ['a failed check beside a combined invoice to review', { review_reasons: ['combined_invoice', 'coverage_unchecked'] }, 'check it again on the page; the check for another bill failed; its combined invoice needs review', 'the check for another bill failed'],
     ['a part-paid visit a monthly plan may cover', { review_reasons: ['partial_prepay', 'monthly'] }, `check if a plan covers the rest, and if not, bill the rest by hand; ${partPaid}`, partPaid],
     ['a part-paid visit with no service record', { review_reasons: ['partial_prepay'], billable: false }, `finish its completion first; ${partPaid}`, partPaid],
     ['a visit with no service record', { billable: false }, 'finish its completion first', null],
