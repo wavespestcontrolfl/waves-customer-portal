@@ -217,6 +217,8 @@ async function exerciseCustomers(page, server, report) {
   await screenshot(page, report, "customers-pagination");
   await customerSearch.fill("Example 040");
   await page.getByRole("button", { name: "Open Customer Example 040 customer profile", exact: true }).waitFor();
+  // Customer 040 is on page two as well, so the row alone does not prove that the search has answered.
+  await customerPager.getByText("1–1 of 1 exact matches", { exact: true }).waitFor();
   assert.equal(await customerPager.getByRole("button", { name: "Next page" }).count(), 0, "One page has no page buttons");
   assert.ok(report.customerQueries.some((query) => query.page === "2" && query.limit === "25"));
   assert.ok(report.customerQueries.some((query) => query.page === "1" && query.search === "Example 040"));
@@ -560,7 +562,7 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await page.reload();
   await search.waitFor();
   assert.equal(await search.inputValue(), "", "A different verified account starts with its own defaults");
-  assert.equal(await pager.getByRole("combobox").inputValue(), "100");
+  assert.equal(await pager.locator("select").inputValue(), "100");
   await openViews(page, spec.label);
   await dialog.getByText("No saved views yet.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");

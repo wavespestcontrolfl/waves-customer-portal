@@ -157,44 +157,14 @@ describe("invoice list paging", () => {
     expect(screen.getByRole("button", { name: "Load more (1 of 125)" })).toBeInTheDocument();
   });
 
-  it("never sends a ticked invoice that left the list", async () => {
-    listResponse = () => json({ invoices: [invoice(1)], total: 125, page: 1 });
-    await openPage("/admin/invoices?invoice=invoice-deep");
-    const linked = await screen.findByRole("button", { name: /Customer deep.*INV-deep/ });
-    section("Select");
-    fireEvent.click(screen.getByLabelText("Select invoice INV-deep"));
-    expect(screen.getByRole("button", { name: "Send 1" })).toBeEnabled();
-    fireEvent.click(linked);
-    await waitFor(() => expect(screen.queryByText("#INV-deep")).not.toBeInTheDocument());
-    expect(screen.getByRole("button", { name: "Send 0" })).toBeDisabled();
-    // Nor is it ticked again when a later page brings it back.
-    listResponse = () => json({ invoices: [invoice("deep")], total: 125, page: 2 });
-    fireEvent.click(loadMore());
-    expect(await screen.findByLabelText("Select invoice INV-deep")).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "Send 0" })).toBeDisabled();
-  });
-
-  it("keeps an invoice opened from a link out of the receipts, where its customer may want none", async () => {
-    listResponse = () => json({ invoices: [invoice(1, "paid")], total: 1, page: 1 });
-    detailResponse = () => json(invoice("deep", "paid"));
-    await openPage("/admin/invoices?invoice=invoice-deep");
-    section("Needs receipt");
-    await waitFor(() => expect(latest().get("status")).toBe("needs_receipt"));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Select", exact: true })).toBeEnabled());
-    section("Select");
-    fireEvent.click(screen.getByRole("checkbox", { name: "All 1" }));
-    expect(screen.getByLabelText("Select invoice INV-1")).toBeChecked();
-    expect(screen.getByLabelText("Select invoice INV-deep")).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Send 1 receipt" })).toBeEnabled();
-  });
-
-  it("counts an invoice opened from a link among the rows to pick", async () => {
-    listResponse = () => json({ invoices: [invoice(1, "paid")], total: 125, page: 1 });
+  it("cannot tick an invoice opened from a link, which no section listed", async () => {
+    listResponse = () => json({ invoices: [invoice(1)], total: 1, page: 1 });
     await openPage("/admin/invoices?invoice=invoice-deep");
     await screen.findByRole("button", { name: /Customer deep.*INV-deep/ });
     section("Select");
     fireEvent.click(screen.getByRole("checkbox", { name: "All 1" }));
-    expect(screen.getByLabelText("Select invoice INV-deep")).toBeChecked();
+    expect(screen.getByLabelText("Select invoice INV-1")).toBeChecked();
+    expect(screen.getByLabelText("Select invoice INV-deep")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Send 1" })).toBeEnabled();
   });
 

@@ -86,7 +86,7 @@ import ChemicalReviewHoldBanner, {
 //   the next morning.
 // - alert-fg discipline: spec reserves red for overdue / failed /
 //   refund-error. Watch for decorative misuse.
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { cleanSearchInput } from "@search-query";
 import {
   ServicePickerSubtitle,
@@ -2176,27 +2176,10 @@ function InvoiceList({
     "canceled",
     "cancelled",
   ]);
-  // An invoice opened from a link is a row like any other until it is closed.
-  const rows = useMemo(
-    () =>
-      deepLinkedInvoice &&
-      !invoices.some((inv) => String(inv.id) === String(deepLinkedInvoice.id))
-        ? [deepLinkedInvoice, ...invoices]
-        : invoices,
-    [deepLinkedInvoice, invoices],
-  );
-  // Only ticked rows on screen go out, and a row that leaves the list loses its tick.
-  const picked = rows.filter((inv) => selected.has(inv.id));
-  useEffect(() => {
-    setSelected((prev) => {
-      const here = rows.filter((inv) => prev.has(inv.id));
-      return here.length === prev.size ? prev : new Set(here.map((inv) => inv.id));
-    });
-  }, [rows]);
-  // The server's "Needs receipt" list leaves out customers who want no receipts. A linked invoice never passed that check.
+  // Only the section's own rows can be ticked. An invoice opened from a link is not one of them: its open row has a Send button.
   const sendableInvoices = receiptMode
     ? invoices.filter((i) => i.status === "paid" && !i.receipt_sent_at)
-    : rows.filter((i) => isBatchSendSelectableInvoice(i, invoiceSendableStatuses));
+    : invoices.filter((i) => isBatchSendSelectableInvoice(i, invoiceSendableStatuses));
   const sendableIds = new Set(sendableInvoices.map((i) => i.id));
   const firstIds = sendableInvoices.slice(0, BATCH_SEND_MAX).map((i) => i.id);
   const pickCount = firstIds.length;
@@ -2211,7 +2194,7 @@ function InvoiceList({
   };
   const handleBatchSend = async () => {
     if (batchSendingRef.current || replacementLoadingRef.current) return;
-    const ids = picked.map((i) => i.id);
+    const ids = Array.from(selected);
     if (ids.length === 0) return;
     const noun = receiptMode ? "receipt" : "invoice";
     if (ids.length > BATCH_SEND_MAX) {
@@ -2219,8 +2202,8 @@ function InvoiceList({
       return;
     }
     // A paid row is picked for its receipt.
-    const resendIds = picked
-      .filter((i) => i.status !== "paid" && !isFirstDeliveryRow(i))
+    const resendIds = invoices
+      .filter((i) => selected.has(i.id) && i.status !== "paid" && !isFirstDeliveryRow(i))
       .map((i) => i.id);
     if (
       !(await confirm(
@@ -2380,6 +2363,11 @@ function InvoiceList({
       tone: "strong",
     };
   };
+  const rows =
+    deepLinkedInvoice &&
+    !invoices.some((inv) => String(inv.id) === String(deepLinkedInvoice.id))
+      ? [deepLinkedInvoice, ...invoices]
+      : invoices;
 
   // Group by day — date header matches "Saturday, April 18, 2026"
   const groups = [];
@@ -2443,12 +2431,12 @@ function InvoiceList({
             </TapButton>
             <TapButton
               onClick={handleBatchSend}
-              disabled={listControlsDisabled || picked.length === 0}
+              disabled={listControlsDisabled || selected.size === 0}
               loading={batchSending}
             >
               {receiptMode
-                ? `Send ${picked.length} receipt${picked.length === 1 ? "" : "s"}`
-                : `Send ${picked.length}`}
+                ? `Send ${selected.size} receipt${selected.size === 1 ? "" : "s"}`
+                : `Send ${selected.size}`}
             </TapButton>
           </div>
         </div>
@@ -2558,7 +2546,7 @@ function InvoiceList({
                           <Checkbox
                             id={`invoice-row-select-${inv.id}`}
                             disabled={
-                              listControlsDisabled || !canSelect || (!isSelected && picked.length >= BATCH_SEND_MAX)
+                              listControlsDisabled || !canSelect || (!isSelected && selected.size >= BATCH_SEND_MAX)
                             }
                             name="invoice_row_select"
                             checked={isSelected}
