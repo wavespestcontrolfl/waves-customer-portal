@@ -1,10 +1,5 @@
-// Chart primitives for the redesigned admin Dashboard (DashboardPageV2).
-//
-// Palette: semantic colors keyed to what each chart represents (revenue
-// = emerald, primary/info = sky, ops warn = amber, alarms = red). This
-// is a deliberate exception to the broader admin monochrome contract,
-// kept scoped to the Dashboard's data-viz primitives at the owner's
-// request — text + chrome on every other admin surface stays zinc.
+// Dashboard charts. Colours come from the theme variables in chartPrimitives:
+// green = revenue and healthy, blue = main data, amber = soft warning, red = failing only.
 
 import { useState } from 'react';
 import {
@@ -26,7 +21,6 @@ import {
 import { Badge, Button, Card, CardBody, UiSurface, cn } from '../ui';
 import {
   CHART_INK,
-  CHART_INK_DIM,
   CHART_GRID,
   CHART_TICK,
   CHART_PRIOR,
@@ -34,55 +28,33 @@ import {
   CHART_PRIMARY,
   CHART_SUCCESS,
   CHART_WARN,
-  CHART_INFO,
-  CHART_PINK,
-  CHART_TEAL,
   CHART_SERIES,
+  CHART_TICK_STYLE,
+  CHART_TOOLTIP_STYLE,
   fmtMoney,
   fmtMoneyCompact,
   fmtInt,
+  fmtMonth,
+  BarRow,
   ChartCard,
   EmptyState,
   Sparkline,
-  KpiRing,
-  KpiBullet,
-  KpiDivergingBar,
 } from './chartPrimitives';
 
 export {
   CHART_INK,
-  CHART_INK_DIM,
   CHART_GRID,
   CHART_TICK,
-  CHART_PRIOR,
-  CHART_ALERT,
   CHART_PRIMARY,
   CHART_SUCCESS,
-  CHART_WARN,
-  CHART_INFO,
-  CHART_PINK,
-  CHART_TEAL,
-  CHART_SERIES,
   fmtMoney,
   fmtMoneyCompact,
   fmtInt,
+  fmtMonth,
+  BarRow,
   ChartCard,
   EmptyState,
   Sparkline,
-  KpiRing,
-  KpiBullet,
-  KpiDivergingBar,
-};
-
-// ─── Tooltip styling shared by every chart ────────────────────────
-
-const TOOLTIP_STYLE = {
-  background: '#FFFFFF',
-  border: '0.5px solid #E4E4E7',
-  borderRadius: 6,
-  color: '#18181B',
-  fontSize: 14,
-  padding: '6px 10px',
 };
 
 const RESPONSIVE_INITIAL_DIMENSION = { width: 1, height: 1 };
@@ -203,7 +175,7 @@ export function RevenueTrendArea({ current = [], prior = [], height = 240 }) {
             width={56}
           />
           <Tooltip
-            contentStyle={TOOLTIP_STYLE}
+            contentStyle={CHART_TOOLTIP_STYLE}
             formatter={(v, name) => [fmtMoney(v), name === 'current' ? 'Current' : 'Prior']}
             labelFormatter={(d) => `Day ${d}`}
           />
@@ -226,6 +198,34 @@ export function RevenueTrendArea({ current = [], prior = [], height = 240 }) {
             isAnimationActive={false}
           />
         </AreaChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+// ─── One line over time ───────────────────────────────────────────
+
+// `data` rows carry a `label` for the axis. A null point breaks the line instead of drawing a false zero.
+export function TrendLine({ data, dataKey, label, format, color = CHART_PRIMARY, height = 160, domain }) {
+  return (
+    <div role="img" aria-label={label} style={{ height }}>
+      <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={RESPONSIVE_INITIAL_DIMENSION}>
+        <LineChart data={data} margin={{ top: 8, right: 24, bottom: 0, left: 0 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID} vertical={false} />
+          <XAxis dataKey="label" tick={CHART_TICK_STYLE} tickLine={false} tickMargin={8} axisLine={{ stroke: CHART_GRID }} interval="equidistantPreserveStart" />
+          <YAxis tick={CHART_TICK_STYLE} tickFormatter={format} tickLine={false} axisLine={false} width={60} domain={domain} />
+          <Tooltip contentStyle={CHART_TOOLTIP_STYLE} formatter={(v) => [v == null ? 'none' : format(v), label]} />
+          <Line
+            type="monotone"
+            dataKey={dataKey}
+            stroke={color}
+            strokeWidth={1.75}
+            dot={{ r: 2, fill: color, strokeWidth: 0 }}
+            activeDot={{ r: 4 }}
+            connectNulls={false}
+            isAnimationActive={false}
+          />
+        </LineChart>
       </ResponsiveContainer>
     </div>
   );
@@ -274,7 +274,7 @@ export function ReviewTrendChart({ trend = [], height = 240 }) {
             width={32}
           />
           <Tooltip
-            contentStyle={TOOLTIP_STYLE}
+            contentStyle={CHART_TOOLTIP_STYLE}
             formatter={(v, _name, p) => {
               const r = p?.payload?.avgRating;
               return [r != null ? `${v} reviews · ${r}★` : `${v} reviews`, 'Reviews'];
@@ -331,7 +331,7 @@ export function ServiceMixDonut({ mix = [], height = 220 }) {
               {data.map((d, i) => (<Cell key={i} fill={d.fill} />))}
             </Pie>
             <Tooltip
-              contentStyle={TOOLTIP_STYLE}
+              contentStyle={CHART_TOOLTIP_STYLE}
               formatter={(v, name, p) => [`${v} (${p?.payload?.pct}%)`, name]}
             />
           </PieChart>
@@ -741,7 +741,7 @@ export function MrrTrendChart({ trend = [], height = 220 }) {
             width={56}
           />
           <Tooltip
-            contentStyle={TOOLTIP_STYLE}
+            contentStyle={CHART_TOOLTIP_STYLE}
             formatter={(v, name) => name === 'mrr' ? [fmtMoney(v), 'MRR'] : [v, 'Customers']}
           />
           <Line
