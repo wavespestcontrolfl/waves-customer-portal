@@ -18,6 +18,17 @@ describe('report search', () => {
 
   it.each(['draft', 'ample', 'jan', '2/7', 'dana draft', 'overdue'])('does not find it by "%s"', (query) => expect(finds(query)).toBe(false));
 
+  it('matches the calendar day, including leading zeroes and combined searches', () => {
+    expect(finds('Dec 20')).toBe(false); // the year starts with 20
+    expect(finds('December 14')).toBe(false); // the title mentions lot 14
+    expect(finds('Dec 1', { project_date: '2026-12-19' })).toBe(false);
+    expect(finds('12/1', { project_date: '2026-12-19' })).toBe(false);
+    expect(finds('12/07/2026')).toBe(true);
+    expect(finds('WDO Dec. 07, 2026')).toBe(true);
+    expect(finds('09/01/2026', { project_date: '2026-09-01' })).toBe(true);
+    expect(finds('9/1/2026', { project_date: '2026-09-01' })).toBe(true);
+  });
+
   it('finds each report type by its full name', () => {
     for (const [key, { label }] of Object.entries(PROJECT_TYPES)) {
       expect(finds(label, { project_type: key }, { typeLabel: 'Report', fullTypeLabel: label, statusLabel: 'Draft' }), label).toBe(true);
