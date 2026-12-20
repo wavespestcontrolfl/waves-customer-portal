@@ -290,8 +290,9 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     fireEvent.click(within(await openMenu()).getByRole('button', { name: 'Pay balance link' }));
 
     const sheet = await screen.findByRole('dialog', sheetName);
-    expect(within(sheet).getByRole('textbox', { name: 'Message to Avery Sample' }))
-      .toHaveValue("Hi Avery, it's Waves. You can pay your balance here: example.test/pay/t1");
+    // The panel fills the draft in an effect after the sheet opens.
+    await waitFor(() => expect(within(sheet).getByRole('textbox', { name: 'Message to Avery Sample' }))
+      .toHaveValue("Hi Avery, it's Waves. You can pay your balance here: example.test/pay/t1"));
     expect(within(sheet).getByText('Pay link added — $120.00 open across 1 invoice.')).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Actions for Avery Sample' })).not.toBeInTheDocument();
     const [, init] = adminFetch.mock.calls.find(([url]) => url === '/admin/communications/customer-link');

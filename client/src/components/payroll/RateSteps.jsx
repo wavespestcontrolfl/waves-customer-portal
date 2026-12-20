@@ -41,12 +41,12 @@ function StepFacts({ step }) {
 
 function CancelStep({ step, busy, onConfirm }) {
   const [asking, setAsking] = useState(false);
-  if (!asking) return <Button variant="secondary" className="justify-self-start" disabled={busy} onClick={() => setAsking(true)}>Cancel this change</Button>;
+  if (!asking) return <Button variant="ghost" className="justify-self-start" disabled={busy} onClick={() => setAsking(true)}>Cancel this change</Button>;
   return <div role="group" aria-label="Confirm cancel pay rate change" className="grid gap-2 rounded-sm border-hairline border-zinc-300 p-3">
     <p className="m-0">Cancel the change to {dollars(step.hourlyRate)}/hr on {dayLabel(step.effectiveOn)}? The pay rate stays as it is.</p>
     <div className="flex flex-wrap gap-2">
-      <Button variant="danger" disabled={busy} onClick={() => onConfirm(step)}>Yes, cancel this change</Button>
-      <Button variant="secondary" disabled={busy} onClick={() => setAsking(false)}>Keep it</Button>
+      <Button disabled={busy} onClick={() => onConfirm(step)}>Yes, cancel this change</Button>
+      <Button variant="ghost" disabled={busy} onClick={() => setAsking(false)}>Keep it</Button>
     </div>
   </div>;
 }
@@ -143,7 +143,7 @@ export function RateStepsDialog({ call, technician, onClose, onChange, onSaved }
       {data && <StepList steps={steps} busy={busy} onCancel={cancel} />}
       {data && <StepForm form={form} setForm={setForm} helper={helper} busy={busy} onSubmit={add} />}
     </DialogBody>
-    <DialogFooter><Button type="button" variant="secondary" onClick={onClose}>Close</Button></DialogFooter>
+    <DialogFooter><Button type="button" variant="ghost" onClick={onClose}>Close</Button></DialogFooter>
   </Dialog>;
 }
 
@@ -153,7 +153,7 @@ export function RateStepsButton({ call, technician, onSaved }) {
   const [open, setOpen] = useState(false);
   const [scheduled, setScheduled] = useState(null);
   return <div className="grid justify-items-start gap-1">
-    <Button variant="secondary" onClick={() => setOpen(true)}>Pay rate change</Button>
+    <Button onClick={() => setOpen(true)}>Pay rate change</Button>
     <RateStepSummary step={scheduled} />
     {open && <RateStepsDialog call={call} technician={technician} onClose={() => setOpen(false)} onChange={setScheduled} onSaved={onSaved} />}
   </div>;

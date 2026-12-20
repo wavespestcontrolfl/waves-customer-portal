@@ -3,6 +3,10 @@
 .c360-workspace-page { height: 100%; min-height: 0; }
 .c360-workspace { display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; min-height: 0; overflow: hidden; border: 1px solid var(--border-default); border-radius: 14px; background: var(--surface-primary); color: var(--text-primary); box-shadow: var(--waves-shadow-panel); }
 .c360-workspace-detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+/* Opened over another page, the record is a popup at the right edge. On a phone it fills the screen. */
+.c360-workspace.c360-popup { max-width: 900px; height: 100%; border-width: 0 0 0 1px; border-radius: 0; }
+.c360-popup .c360-title-row { min-height: calc(56px + env(safe-area-inset-top, 0px)); padding-top: calc(4px + env(safe-area-inset-top, 0px)); }
+.c360-popup .c360-section-navigation { padding-top: 0; }
 /* Title row (way back and name), badges, one sideways row of actions, contact lines. */
 .c360-title-row { display: flex; align-items: center; flex-shrink: 0; gap: 8px; min-height: 56px; padding: 4px 16px 4px 8px; border-bottom: 1px solid var(--border-default); background: var(--surface-primary); }
 .c360-workspace-header { display: grid; gap: 12px; padding: 16px 28px; color: var(--text-primary); }
@@ -21,8 +25,6 @@
 .c360-embedded { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .c360-embedded > .c360-panel { container: customer360 / inline-size; position: relative; width: 100%; max-width: none; min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; scroll-padding-top: 65px; }
 .c360-embedded > .c360-panel > * { flex-shrink: 0; }
-.c360-embedded .c360-alerts { padding: 16px 28px; }
-.c360-embedded .c360-alerts > div { height: auto; min-height: 36px; padding: 6px 10px; font-size: 14px; white-space: normal; }
 .c360-section-navigation { display: flex; flex-shrink: 0; min-width: 0; border-bottom: 1px solid var(--border-default, #e4e4e7); background: var(--surface-primary, #fff); }
 /* Embedded workspaces own the sticky strip. Overlay tabs stay in normal flow
    beneath their separate persistent header and mobile action bar. */
@@ -61,7 +63,6 @@
 
 @media (max-width: 767px) {
   .c360-workspace { border-radius: 6px; }
-  .c360-embedded .c360-alerts { padding: 12px 17px; }
   .c360-embedded .c360-tab-content { padding: 22px 16px; }
   .c360-embedded .c360-property-grid { grid-template-columns: 1fr; }
   .c360-activity-toolbar { gap: 5px; padding: 9px; }

@@ -4,11 +4,14 @@
 // C360-02 / C360-03 / C360-06).
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Customer360ProfileV2 from './Customer360ProfileV2';
 
-vi.mock('./StickyActionBar', () => ({ CustomerActionBar: () => null }));
+// The record's header links need a router.
+const render = (ui) => renderView(ui, { wrapper: MemoryRouter });
+
 vi.mock('./AuthenticatedCallAudio', () => ({ default: () => null }));
 vi.mock('./CustomerRequestsPanel', () => ({ default: () => null }));
 vi.mock('./CallBridgeLink', () => ({
@@ -75,7 +78,7 @@ describe('Customer360ProfileV2 sub-modals', () => {
 
   it('Escape closes only the open Edit customer modal — the profile stays', async () => {
     const onClose = await openProfile();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit customer' });
     expect(dialog).toHaveAttribute('aria-modal', 'true');
 
@@ -89,38 +92,31 @@ describe('Customer360ProfileV2 sub-modals', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('returns focus to the More button after a modal launched from the mobile menu closes', async () => {
-    // The More (⋯) menu lives in the mobile top bar — render as a phone.
-    window.matchMedia.mockImplementation((q) => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  it('returns focus to the button that opened the modal', async () => {
     await openProfile();
-    // The mobile bar is display:none under the component's own media-query
-    // style block, which jsdom cannot evaluate — query hidden elements.
-    const more = screen.getByRole('button', { name: 'More', hidden: true });
-    fireEvent.click(more);
-    const item = await screen.findByRole('menuitem', { name: 'Edit customer', hidden: true });
-    item.focus();
-    fireEvent.click(item);
+    const edit = screen.getByRole('button', { name: 'Edit customer' });
+    edit.focus();
+    fireEvent.click(edit);
     await screen.findByRole('dialog', { name: 'Edit customer' });
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit customer' })).not.toBeInTheDocument());
-    // The menu item unmounted with the menu; the stable More button is the opener.
-    expect(more).toHaveFocus();
+    expect(edit).toHaveFocus();
   });
 
   it('a click on a sub-modal backdrop closes that modal only, never the profile behind it', async () => {
     const onClose = await openProfile();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit customer' });
 
-    // The overlay root (backdrop) is the dialog panel's parent.
-    fireEvent.click(dialog.parentElement);
+    // The backdrop is the shared dialog's first layer, behind its panel.
+    fireEvent.click(dialog.firstElementChild);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit customer' })).not.toBeInTheDocument());
     expect(onClose).not.toHaveBeenCalled();
   });
 
   it('renders a DATE column on the calendar day the server stored, not a day early', async () => {
     await openProfile();
-    fireEvent.click(screen.getByRole('tab', { name: 'Services' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Activity' }));
     expect(await screen.findByText(/Sep 7, 2026/)).toBeInTheDocument();
     expect(screen.queryByText(/Sep 6, 2026/)).not.toBeInTheDocument();
   });

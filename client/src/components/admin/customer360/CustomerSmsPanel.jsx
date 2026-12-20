@@ -587,6 +587,7 @@ function CustomerSmsComposer({
   onComposerFocus,
   onComposerBlur,
   onSend,
+  sendOnEnter,
 }) {
   return (
     <div className="customer-sms-composer shrink-0 border-0 border-t border-solid border-zinc-200 px-4 pt-3">
@@ -602,12 +603,13 @@ function CustomerSmsComposer({
             onFocus={onComposerFocus}
             onBlur={onComposerBlur}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              // A phone keyboard has no Shift+Enter: Return adds a line there, and only the button sends.
+              if (sendOnEnter && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 onSend();
               }
             }}
-            placeholder="Type a message… (Enter to send, Shift+Enter for a new line)"
+            placeholder={sendOnEnter ? "Type a message… (Enter to send, Shift+Enter for a new line)" : "Type a message…"}
             className="text-16 customer-sms-textarea"
             disabled={sending}
           />
@@ -980,7 +982,7 @@ export default function CustomerSmsPanel({
         review={liveReviewAsk(reviewAsk, draft)} onDontEmail={dontEmailReview}
         onDraftChange={onDraftChange} onQuickReplySelect={handleQuickReplyTap}
         onComposerFocus={composerFocus.onFocus} onComposerBlur={composerFocus.onBlur}
-        onSend={send}
+        onSend={send} sendOnEnter={!isMobile}
       />
     </div>
   );

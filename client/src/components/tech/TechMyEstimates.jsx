@@ -39,7 +39,7 @@ function Detail({ id, onBack, onGone }) {
       {!quote && !error && <p role="status" style={s.muted}>Loading estimate…</p>}
       {quote && (
         <div>
-          <h3 style={{ margin: 0, fontSize: 18, color: INK }}>{quote.who || 'No name'}</h3>
+          <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: INK, overflowWrap: 'anywhere' }}>{quote.who || 'No name'}</h3>
           <p style={s.muted}>{quote.addressLine} · {statusWords(quote.status)}</p>
           {quote.officeFirst?.required && <p style={{ ...s.notice, marginTop: 10 }}>Office checks first</p>}
           <div style={{ ...s.card, marginTop: 12 }}>
@@ -90,16 +90,16 @@ export default function TechMyEstimates() {
       {rows.map((row) => (
         <button
           key={row.id} type="button" onClick={() => { setListNote(''); setOpenId(row.id); }}
-          style={{ ...s.card, display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer', font: 'inherit', marginBottom: 10 }}
+          style={{ ...s.card, display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer', font: 'inherit', marginBottom: 10, minHeight: 48, boxSizing: 'border-box' }}
         >
-          <strong style={{ fontSize: 16, color: INK }}>{row.who || 'No name'}</strong>
+          <strong style={{ fontSize: 16, fontWeight: 700, color: INK }}>{row.who || 'No name'}</strong>
           <span style={{ ...s.muted, display: 'block' }}>{row.addressLine}</span>
           <span style={{ ...s.muted, display: 'block', color: MUTED }}>
             {statusWords(row.status)} · {totalsWords(row)}
           </span>
-          {row.officeFirst?.required && <span style={{ ...s.muted, color: '#854d0e', display: 'block' }}>Office checks first</span>}
+          {row.officeFirst?.required && <span style={{ ...s.muted, color: 'var(--tfx-amber, #78350f)', fontWeight: 600, display: 'block' }}>Office checks first</span>}
           {row.canSend && !sendLocked(row.id) && (
-            <span style={{ display: 'inline-block', marginTop: 6, padding: '2px 8px', borderRadius: 3, background: '#e7e5e4', color: INK, fontSize: 14 }}>Ready to send</span>
+            <span style={{ display: 'inline-block', marginTop: 6, padding: '2px 8px', borderRadius: 8, background: 'var(--tf-ice, #e3f5fd)', border: '1px solid var(--tf-ice-border, #b8e3fa)', color: 'var(--tf-ocean, #065a8c)', fontSize: 14, fontWeight: 600 }}>Ready to send</span>
           )}
         </button>
       ))}

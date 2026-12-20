@@ -1,7 +1,8 @@
+// admin-ui-standard: v1
 import React, { useState } from 'react';
 import { useDispatchAlerts } from '../../hooks/useDispatchAlerts';
 import AlertCard from './AlertCard';
-import { ActionFeedback, Button, UiSurface, buttonStyles } from '../ui';
+import { ActionFeedback, Button, UiSurface, buttonStyles, useConfirmDialog } from '../ui';
 
 const PROTECTED_DECISION_TYPES = new Set([
   'visit_not_closed_out',
@@ -37,6 +38,7 @@ function ActionQueueBody({
 
 export default function ActionQueuePane({ onOpenJob, onOpenCloseout, feedbackRetryEnabled = false }) {
   const { alerts, total, loading, error, retryAlerts, resolveAlert, clearAlerts, decideNotClosedOut } = useDispatchAlerts();
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [clearing, setClearing] = useState(false);
   const [clearError, setClearError] = useState(null);
   const [clearNotice, setClearNotice] = useState(null);
@@ -50,7 +52,7 @@ export default function ActionQueuePane({ onOpenJob, onOpenCloseout, feedbackRet
     const msg = protectedCount > 0
       ? 'Clear informational and overdue alerts? Decision cards (missed closeouts, follow-ups, and tech-out stops) stay open until decided.'
       : 'Clear all active Action Queue alerts? This marks them resolved and keeps audit history.';
-    if (!window.confirm(msg)) return;
+    if (!(await confirm(msg, { confirmLabel: "Clear alerts" }))) return;
     setClearing(true);
     setClearError(null);
     setClearNotice(null);
@@ -71,6 +73,7 @@ export default function ActionQueuePane({ onOpenJob, onOpenCloseout, feedbackRet
 
   return (
     <UiSurface as="aside" density="comfortable" className="w-full xl:w-80 xl:flex-shrink-0 bg-white xl:border-l border-hairline border-zinc-200 flex flex-col">
+      {confirmDialog}
       <div className="px-4 py-3 border-b border-hairline border-zinc-200 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <h2 className="text-14 font-bold text-ink-primary">Alerts</h2>

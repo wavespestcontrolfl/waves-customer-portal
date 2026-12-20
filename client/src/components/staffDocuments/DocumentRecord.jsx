@@ -117,7 +117,7 @@ function RecordActions({ locked, isSignatureForm, manage, record, canSignNow, ow
             {isSignatureForm ? 'Save draft (not signed yet)' : 'Save open record'}
           </button>
         )}
-        <button type="button" disabled={!canSignNow} style={{ ...primaryStyle, opacity: canSignNow ? 1 : 0.6 }} onClick={() => onSave(true)}>
+        <button type="button" className="staff-record-complete" disabled={!canSignNow} style={{ ...primaryStyle, opacity: canSignNow ? 1 : 0.6 }} onClick={() => onSave(true)}>
           {isSignatureForm ? 'Sign and submit agreement' : 'Complete record'}
         </button>
       </div>
@@ -254,7 +254,7 @@ export default function DocumentRecord({ detail, people, selfId, manage, canWrit
       <RecordMetaControls visible={manage || !state.isSignatureForm} assignable={assignable} record={record} owner={owner} setOwner={setOwner} due={due} setDue={setDue} />
       <ProcedureSteps kind={rendered.kind} sections={rendered.sections} steps={steps} setSteps={setSteps} />
       <RecordFields fields={rendered.metadata.fields} answers={answers} setAnswers={setAnswers} assigningOther={!state.locked && state.isSignatureForm && owner !== selfId} />
-      {state.isSignatureForm && !state.locked && state.signedName.trim() && !state.signatureReady && <p style={{ color: '#991B1B', fontSize: 14, marginTop: -8 }}>Enter both your first and last name to sign.</p>}
+      {state.isSignatureForm && !state.locked && state.signedName.trim() && !state.signatureReady && <p className="staff-name-error" style={{ color: '#991B1B', fontSize: 14, marginTop: -8 }}>Enter both your first and last name to sign.</p>}
       <PrefillNote hidden={state.locked || Boolean(record)} fields={rendered.metadata.fields} prefilled={prefilled} answers={answers} />
       <RecordActions locked={state.locked} isSignatureForm={state.isSignatureForm} manage={manage} record={record} canSignNow={state.canSignNow} owner={owner} selfId={selfId} onSave={save} />
     </fieldset>
