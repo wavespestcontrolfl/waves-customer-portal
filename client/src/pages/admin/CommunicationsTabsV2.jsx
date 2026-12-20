@@ -124,11 +124,13 @@ function issueTime(value) {
 export function SmsTemplatesTabV2() {
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [editing, setEditing] = useState(null);
-  const [editBody, setEditBody] = useState("");
-  const [saving, setSaving] = useState(false);
+  // Open editors by template id, so opening a second one keeps the first one's text.
+  const [drafts, setDrafts] = useState({});
+  const setDraft = (id, body) => setDrafts((prev) => ({ ...prev, [id]: body }));
+  const [saving, setSaving] = useState(null);
   const [deleting, setDeleting] = useState(null);
-  const [saveError, setSaveError] = useState("");
+  const [saveErrors, setSaveErrors] = useState({});
+  const setSaveError = (id, message) => setSaveErrors((prev) => ({ ...prev, [id]: message }));
   const [variantsByKey, setVariantsByKey] = useState({});
   const [loadingVariants, setLoadingVariants] = useState(null);
   const [variantDrafts, setVariantDrafts] = useState({});
@@ -189,21 +191,21 @@ export function SmsTemplatesTabV2() {
   }, [templates]);
 
   const handleSave = async (id) => {
-    setSaving(true);
-    setSaveError("");
+    const body = drafts[id];
+    setSaving(id);
+    setSaveError(id, "");
     try {
       await adminFetch(`/admin/sms-templates/${encodeURIComponent(id)}`, {
         method: "PUT",
-        body: JSON.stringify({ body: editBody }),
+        body: JSON.stringify({ body }),
       });
-      setTemplates((prev) =>
-        prev.map((t) => (t.id === id ? { ...t, body: editBody } : t)),
-      );
-      setEditing(null);
+      setTemplates((prev) => prev.map((t) => (t.id === id ? { ...t, body } : t)));
+      // Text typed while the save ran stays open.
+      setDrafts((prev) => (prev[id] === body ? { ...prev, [id]: undefined } : prev));
     } catch (err) {
-      setSaveError(err.message || "Save failed");
+      setSaveError(id, err.message || "Save failed");
     }
-    setSaving(false);
+    setSaving(null);
   };
 
   const loadVariants = async (templateKey) => {
@@ -322,6 +324,7 @@ export function SmsTemplatesTabV2() {
     if (!window.confirm("Delete this SMS variant? This can't be undone.")) return;
     const draftId = variantDraftId(templateKey, variantKey);
     setVariantSaving(draftId);
+    setVariantErrors((prev) => ({ ...prev, [draftId]: "" }));
     try {
       await adminFetch(
         `/admin/sms-templates/${encodeURIComponent(templateKey)}/variants/${encodeURIComponent(variantKey)}`,
@@ -339,15 +342,15 @@ export function SmsTemplatesTabV2() {
     setVariantSaving(null);
   };
 
-  const handleDelete = async (id) => {
+  const handleDelete = async ({ id, name }) => {
     if (!window.confirm("Delete this SMS template? This can't be undone.")) return;
     setDeleting(id);
+    setToggleError("");
     try {
       await adminFetch(`/admin/sms-templates/${encodeURIComponent(id)}`, { method: "DELETE" });
       setTemplates((prev) => prev.filter((t) => t.id !== id));
-      if (editing === id) setEditing(null);
-    } catch {
-      alert("Delete failed");
+    } catch (err) {
+      setToggleError(`Could not delete ${name}: ${err.message || "Request failed"}`);
     }
     setDeleting(null);
   };
@@ -548,21 +551,21 @@ export function SmsTemplatesTabV2() {
                     disabled={!!togglingIds[t.id]}
                     onChange={() => toggleActive(t)}
                   />
-                  {editing === t.id ? (
+                  {drafts[t.id] !== undefined ? (
                     <>
                       {" "}
                       <Button
                         variant="primary"
                         size="sm"
                         onClick={() => handleSave(t.id)}
-                        disabled={saving}
+                        disabled={Boolean(saving)}
                       >
-                        {saving ? "…" : "Save"}
+                        {saving === t.id ? "…" : "Save"}
                       </Button>{" "}
                       <Button
                         variant="secondary"
                         size="sm"
-                        onClick={() => setEditing(null)}
+                        onClick={() => setDraft(t.id, undefined)}
                       >
                         Cancel
                       </Button>{" "}
@@ -572,9 +575,8 @@ export function SmsTemplatesTabV2() {
                       variant="secondary"
                       size="sm"
                       onClick={() => {
-                        setEditing(t.id);
-                        setSaveError("");
-                        setEditBody(t.body);
+                        setDraft(t.id, t.body);
+                        setSaveError(t.id, "");
                         loadVariants(t.template_key);
                       }}
                     >
@@ -587,7 +589,7 @@ export function SmsTemplatesTabV2() {
                       size="sm"
                       className="px-2"
                       aria-label={`Delete ${t.name}`}
-                      onClick={() => handleDelete(t.id)}
+                      onClick={() => handleDelete(t)}
                       disabled={deleting === t.id}
                     >
                       <Trash2 size={14} />
@@ -595,18 +597,19 @@ export function SmsTemplatesTabV2() {
                   ) : null}
                 </div>{" "}
               </div>
-              {editing === t.id ? (
+              {drafts[t.id] !== undefined ? (
                 <div className="flex flex-col gap-2">
                   <Textarea
-                    value={editBody}
+                    aria-label={`${t.name} text`}
+                    value={drafts[t.id]}
                     onChange={(e) => {
-                      setEditBody(e.target.value);
-                      setSaveError("");
+                      setDraft(t.id, e.target.value);
+                      setSaveError(t.id, "");
                     }}
                     rows={4}
                   />
-                  {saveError ? (
-                    <div className="text-12 text-alert-fg">{saveError}</div>
+                  {saveErrors[t.id] ? (
+                    <div className="text-12 text-alert-fg">{saveErrors[t.id]}</div>
                   ) : null}
                   <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50 p-3">
                     <div className="flex items-center justify-between gap-3 mb-2">
@@ -627,7 +630,7 @@ export function SmsTemplatesTabV2() {
                       </div>
                     </div>
                     {variantEditing[variantDraftId(t.template_key)] ? (
-                      <div className="mb-2 rounded-xs border-hairline border-zinc-200 bg-white p-2">
+                      <fieldset disabled={Boolean(variantSaving)} className="m-0 mb-2 min-w-0 rounded-xs border-hairline border-zinc-200 bg-white p-2">
                         <div className="grid gap-2 md:grid-cols-4">
                           <Input
                             value={variantDrafts[variantDraftId(t.template_key)]?.variantKey || ""}
@@ -684,7 +687,6 @@ export function SmsTemplatesTabV2() {
                               variant="primary"
                               size="sm"
                               onClick={() => saveVariant(t.template_key)}
-                              disabled={variantSaving === variantDraftId(t.template_key)}
                             >
                               Save Variant
                             </Button>
@@ -697,7 +699,7 @@ export function SmsTemplatesTabV2() {
                             </Button>
                           </div>
                         </div>
-                      </div>
+                      </fieldset>
                     ) : null}
                     {variantLoadErrors[t.template_key] ? (
                       <ActionFeedback error onRetry={() => loadVariants(t.template_key)}>
@@ -708,10 +710,10 @@ export function SmsTemplatesTabV2() {
                         {variantsByKey[t.template_key].map((variant) => (
                           <div
                             key={variant.id || variant.variant_key}
-                            className="flex items-start justify-between gap-3 rounded-xs border-hairline border-zinc-200 bg-white p-2"
+                            className="flex flex-wrap items-start justify-between gap-3 rounded-xs border-hairline border-zinc-200 bg-white p-2"
                           >
                             {variantEditing[variantDraftId(t.template_key, variant.variant_key)] ? (
-                              <div className="min-w-0 flex-1">
+                              <fieldset disabled={Boolean(variantSaving)} className="m-0 min-w-0 flex-1 border-0 p-0">
                                 <div className="grid gap-2 md:grid-cols-4">
                                   <Input
                                     value={variant.variant_key}
@@ -757,16 +759,10 @@ export function SmsTemplatesTabV2() {
                                     Control
                                   </label>
                                   <div className="flex items-center gap-2">
-                                    {variantErrors[variantDraftId(t.template_key, variant.variant_key)] ? (
-                                      <div className="text-12 text-alert-fg">
-                                        {variantErrors[variantDraftId(t.template_key, variant.variant_key)]}
-                                      </div>
-                                    ) : null}
                                     <Button
                                       variant="primary"
                                       size="sm"
                                       onClick={() => saveVariant(t.template_key, variant.variant_key)}
-                                      disabled={variantSaving === variantDraftId(t.template_key, variant.variant_key)}
                                     >
                                       Save Variant
                                     </Button>
@@ -779,7 +775,7 @@ export function SmsTemplatesTabV2() {
                                     </Button>
                                   </div>
                                 </div>
-                              </div>
+                              </fieldset>
                             ) : (
                               <>
                                 <div className="min-w-0 flex-1">
@@ -813,13 +809,18 @@ export function SmsTemplatesTabV2() {
                                     className="px-2"
                                     aria-label={`Delete ${variant.name || variant.variant_key}`}
                                     onClick={() => deleteVariant(t.template_key, variant.variant_key)}
-                                    disabled={variantSaving === variantDraftId(t.template_key, variant.variant_key)}
+                                    disabled={Boolean(variantSaving)}
                                   >
                                     <Trash2 size={14} />
                                   </Button>
                                 </div>
                               </>
                             )}
+                            {variantErrors[variantDraftId(t.template_key, variant.variant_key)] ? (
+                              <div role="alert" className="w-full text-12 text-alert-fg">
+                                {variantErrors[variantDraftId(t.template_key, variant.variant_key)]}
+                              </div>
+                            ) : null}
                           </div>
                         ))}
                       </div>

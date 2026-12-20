@@ -444,8 +444,9 @@ describe('quiet_aged (owner 2026-11-09) — 7 quiet days drop a listed card', ()
     expect(rule(quiet({ reason_code: code, severity: 'blocking' }))).toBeNull();
   });
 
-  test('a reschedule proposal or link promise payload is untouchable even on a listed code', () => {
+  test('a reschedule or cancel proposal, or a link promise payload, is untouchable even on a listed code', () => {
     expect(rule(quiet({ reason_code: 'rental_or_tenant_occupied', payload: { reschedule_proposal: { id: 'p1' } } }))).toBeNull();
+    expect(rule(quiet({ reason_code: 'rental_or_tenant_occupied', payload: { cancel_proposal: { quote: 'cancel it' } } }))).toBeNull();
     expect(rule(quiet({ reason_code: 'rental_or_tenant_occupied', payload: { reschedule_link_promise: true } }))).toBeNull();
   });
 

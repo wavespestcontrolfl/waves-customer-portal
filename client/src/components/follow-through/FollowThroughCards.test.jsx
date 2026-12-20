@@ -54,6 +54,14 @@ describe('callback cards', () => {
     expect(adminFetch).toHaveBeenCalledWith(LIST);
     expect(screen.getByText(/^Due /)).toBeInTheDocument();
   });
+  it('reads again as soon as the host says it reopened a callback', async () => {
+    const view = render(<FollowThroughCards ui={ui} refreshKey={0} />);
+    await screen.findByText(row.description);
+    adminFetch.mockResolvedValue({ ...feed, commitments: [row, { ...row, id: 'reopened', description: 'Reopened callback' }] });
+    view.rerender(<FollowThroughCards ui={ui} refreshKey={1} />);
+    expect(await screen.findByText('Reopened callback')).toBeInTheDocument();
+    expect(adminFetch).toHaveBeenCalledTimes(2);
+  });
   it('renders nothing while callback cards are off', async () => {
     adminFetch.mockResolvedValue({ ...feed, callbacks_enabled: false, commitments: [] });
     const onSummary = vi.fn();

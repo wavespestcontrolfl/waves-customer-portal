@@ -640,8 +640,8 @@ export default function TechTreatmentZoneModal({
   );
 
   const card = (
-      <div
-        ref={dialogRef}
+      <div ref={dialogRef}
+        className={`tech-treatment-zone ${fieldPortalClass}`}
         role={inline ? 'region' : 'dialog'}
         aria-modal={inline ? undefined : 'true'}
         aria-label="Treatment Zone"

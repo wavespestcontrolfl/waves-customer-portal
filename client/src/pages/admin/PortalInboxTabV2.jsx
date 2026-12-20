@@ -395,9 +395,8 @@ function OlderLine({ older, cutoff, onClosed, children }) {
 
   return (
     <div className="mt-4 pt-4 border-t border-zinc-200">
-      {done ? (
-        <div className="text-14 text-ink-secondary" role="status">{done}</div>
-      ) : (
+      {done && <div className="text-14 text-ink-secondary mb-2" role="status">{done}</div>}
+      {total > 0 && (
         <>
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-14 text-zinc-900">
@@ -414,7 +413,7 @@ function OlderLine({ older, cutoff, onClosed, children }) {
           {confirming && (
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <span className="text-14 text-zinc-900">
-                Close {plural(total, "item", "items")}? Customers get no message.
+                Close all older items? Complaints and cancellations stay open. Customers get no message.
               </span>
               <Button type="button" density="comfortable" variant="primary" disabled={closing} onClick={closeThem}>
                 {closing ? "Closing…" : "Close them"}
@@ -453,11 +452,14 @@ export default function PortalInboxTabV2({ onCount, onMutate, initialReplyKey, o
   // has more open items (total), the tab loads the next ones once.
   const handledSinceLoad = useRef(0);
 
+  const loadSeq = useRef(0);
   const load = useCallback(() => {
+    const seq = ++loadSeq.current;
     handledSinceLoad.current = 0;
     setLoadError("");
     return fetchPortalInbox()
       .then((d) => {
+        if (seq !== loadSeq.current) return;
         const items = d.items || [];
         setData({
           cutoff: d.cutoff,
@@ -465,13 +467,10 @@ export default function PortalInboxTabV2({ onCount, onMutate, initialReplyKey, o
           olderItems: d.olderItems || [],
           total: Number.isFinite(d.total) ? d.total : items.length,
           older: d.older || { chats: 0, requests: 0 },
-          replies: d.replies === true,
-          answerByText: d.answerByText === true,
+          replies: d.replies === true, answerByText: d.answerByText === true,
         });
       })
-      .catch((err) => {
-        setLoadError(isRateLimitError(err) ? RATE_LIMITED : "Failed to load.");
-      });
+      .catch((err) => { if (seq === loadSeq.current) setLoadError(isRateLimitError(err) ? RATE_LIMITED : "Failed to load."); });
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -614,7 +613,7 @@ export default function PortalInboxTabV2({ onCount, onMutate, initialReplyKey, o
             </div>
           ) : null}
           {data && (
-            <OlderLine older={data.older} cutoff={data.cutoff} onClosed={() => { setData((prev) => ({ ...prev, olderItems: [], older: { chats: 0, requests: 0, bookings: 0, ...(prev.older.messages !== undefined ? { messages: 0 } : {}) } })); onMutate?.(); }}>
+            <OlderLine older={data.older} cutoff={data.cutoff} onClosed={() => { load(); onMutate?.(); }}>
               {data.olderItems.length > 0 && (
                 <div className="mt-4">
                   {olderTotal(data.older) > data.olderItems.length && (

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 /**
@@ -20,7 +21,7 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Card, CardBody, cn } from '../ui';
+import { Button, Card, CardBody, cn } from '../ui';
 import {
   DndContext,
   PointerSensor,
@@ -112,21 +113,17 @@ export function ViewModeSelectorV2({ viewMode, onViewModeChange, allowed }) {
     ? ALL_MODES.filter((m) => allowed.includes(m.id))
     : ALL_MODES;
 
-  // Newsletter-style separate-pill buttons (Dashboard / Compose / History
-  // pattern from NewsletterPage.jsx) — gap between each, hairline border
-  // that flips to a solid black pill when active.
   return (
     <div className="inline-flex flex-wrap gap-1.5">
       {modes.map((m) => (
         <button
           key={m.id}
           type="button"
+          aria-pressed={viewMode === m.id}
           onClick={() => onViewModeChange(m.id)}
           className={cn(
-            'h-8 px-3 text-14 uppercase font-medium tracking-label rounded-sm border-hairline u-focus-ring transition-colors',
-            viewMode === m.id
-              ? 'bg-zinc-900 text-white border-zinc-900'
-              : 'bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-50',
+            'min-h-11 px-3 text-14 font-medium rounded-sm u-focus-ring',
+            viewMode === m.id ? 'waves-pill-selected' : 'waves-seg-btn',
           )}
         >
           {m.label}
@@ -148,13 +145,7 @@ function CalendarLoadError({ label, onRetry }) {
       <div className="text-14 text-ink-secondary mb-3">
         Couldn&rsquo;t load the {label}. Check your connection and try again.
       </div>
-      <button
-        type="button"
-        onClick={onRetry}
-        className="h-8 px-3 text-14 uppercase font-medium tracking-label rounded-sm border-hairline bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-50 u-focus-ring transition-colors"
-      >
-        Retry
-      </button>
+      <Button variant="primary" density="comfortable" className="min-h-11 w-full sm:w-auto" onClick={onRetry}>Retry</Button>
     </div>
   );
 }

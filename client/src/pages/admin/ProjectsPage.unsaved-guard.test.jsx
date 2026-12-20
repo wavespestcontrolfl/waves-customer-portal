@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BrowserRouter, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,9 +18,6 @@ vi.mock("../ProjectReportViewPage", () => ({ parseSections: () => null, TERMITE_
 
 import ProjectsPage from "./ProjectsPage";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
-
-configure({ asyncUtilTimeout: 5000 });
-vi.setConfig({ testTimeout: 15000 });
 
 const PROMPT = "Discard unsaved report edits?";
 

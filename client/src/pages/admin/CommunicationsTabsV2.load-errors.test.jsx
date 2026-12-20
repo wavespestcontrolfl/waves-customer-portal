@@ -368,6 +368,68 @@ describe("CSR Coach task actions", () => {
   });
 });
 
+describe("SMS template edits and failures stay on screen", () => {
+  const two = [{ ...template, id: 1, name: "Template A", body: "Text A" }, { ...template, id: 2, template_key: "second", name: "Template B", body: "Text B" }];
+
+  it("keeps unsaved text when a second template is opened, and saves each one on its own", async () => {
+    const calls = stubFetch(({ path }) => {
+      if (path === "/api/admin/sms-templates") return json({ templates: two });
+      if (path.endsWith("/variants")) return json({ variants: [] });
+      return json({ issues: [] });
+    });
+    render(<SmsTemplatesTabV2 />);
+    await screen.findByText("Template A");
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
+    fireEvent.change(screen.getByLabelText("Template A text"), { target: { value: "Text A, typed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Template A text")).toHaveValue("Text A, typed");
+    expect(screen.getByLabelText("Template B text")).toHaveValue("Text B");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    await waitFor(() => expect(screen.queryByLabelText("Template A text")).not.toBeInTheDocument());
+    expect(screen.getByText("Text A, typed")).toBeInTheDocument();
+    expect(screen.getByLabelText("Template B text")).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === "PUT").map((c) => [c.path, JSON.parse(c.body)])).toEqual([["/api/admin/sms-templates/1", { body: "Text A, typed" }]]);
+  });
+
+  it("saves one variant at a time, and takes no typing that the save would lose", async () => {
+    let finish;
+    stubFetch(({ path, method }) => {
+      if (method === "PUT") return new Promise((resolve) => { finish = () => resolve(json({ variant: { id: 1, variant_key: "b", name: "Variant B", body: "B body", status: "active", weight: 1 } })); });
+      if (path === "/api/admin/sms-templates") return json({ templates: [two[0]] });
+      if (path.endsWith("/variants")) return json({ variants: ["b", "c"].map((key, id) => ({ id, variant_key: key, name: `Variant ${key.toUpperCase()}`, body: `${key} body`, status: "active", weight: 1 })) });
+      return json({ issues: [] });
+    });
+    render(<SmsTemplatesTabV2 />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await screen.findByText("Variant B");
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save Variant" })[0]);
+    await waitFor(() => screen.getAllByRole("button", { name: "Save Variant" }).forEach((save) => expect(save).toBeDisabled()));
+    expect(screen.getByDisplayValue("b body")).toBeDisabled();
+    await act(async () => finish());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save Variant" })).toBeEnabled());
+    expect(screen.getByDisplayValue("c body")).toBeEnabled();
+  });
+
+  it("says on the page when a template or a variant could not be deleted", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    stubFetch(({ path, method }) => {
+      if (method === "DELETE") return json({ error: "Still in use" }, 409);
+      if (path === "/api/admin/sms-templates") return json({ templates: [{ ...two[0], can_delete: true }] });
+      if (path.endsWith("/variants")) return json({ variants: [{ id: 1, variant_key: "b", name: "Variant B", body: "B body", status: "active", weight: 1 }] });
+      return json({ issues: [] });
+    });
+    render(<SmsTemplatesTabV2 />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Variant B" }));
+    expect(await screen.findByText("Still in use")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Delete Template A" }));
+    expect(await screen.findByText("Could not delete Template A: Still in use")).toBeInTheDocument();
+  });
+});
+
 describe("SMS templates residual C06 guards", () => {
   it("survives malformed variables JSON without crashing", async () => {
     stubFetch(({ path }) => {

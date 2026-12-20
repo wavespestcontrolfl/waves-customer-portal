@@ -6,14 +6,8 @@
 // step kind the server can hand back.
 import React, { useState } from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-// This machine regularly runs many concurrent Claude Code lanes (see
-// ~/.claude/CLAUDE.md), so a resolved-mock microtask chain (file read ->
-// resize -> POST) can genuinely take longer than testing-library's 1000ms
-// findBy* default under load. Widen it rather than chase a flaky timeout.
-configure({ asyncUtilTimeout: 5000 });
 
 vi.mock('../../utils/api', () => ({
   default: {

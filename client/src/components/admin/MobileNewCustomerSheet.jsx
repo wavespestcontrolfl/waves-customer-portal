@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import AddressAutocomplete from "../AddressAutocomplete";
+import AddressAutocomplete, { sameAutocompleteAddress } from "../AddressAutocomplete";
 import useModalFocus from "../../hooks/useModalFocus";
 import { PROPERTY_LABEL_OPTIONS } from "../../lib/customerFormOptions";
 import { Field } from "../ui";
@@ -54,6 +54,9 @@ const PHONE_MATCH_SENSITIVE_FIELDS = new Set([
   "zip",
 ]);
 
+// A blank box is left out of the request.
+const typed = (value) => value.trim() || undefined;
+
 export default function MobileNewCustomerSheet({
   open,
   onClose,
@@ -66,13 +69,17 @@ export default function MobileNewCustomerSheet({
   // 409 phone-match conflict from quick-add ({ code, match }) — the admin
   // picks attach / duplicate / separate account and we resave with the flag.
   const [phoneMatch, setPhoneMatch] = useState(null);
-  const sheetRef = useModalFocus(open, onClose);
+  // Closing mid-save would hide a refusal, or a customer who was just created.
+  const close = () => { if (!submitting) onClose?.(); };
+  const sheetRef = useModalFocus(open, close);
 
   const set = (k, v) => {
     // A pending phone-match confirmation is only valid for the phone/address
     // the admin saw it for — editing either invalidates it.
     if (PHONE_MATCH_SENSITIVE_FIELDS.has(k)) setPhoneMatch(null);
-    setForm((p) => ({ ...p, [k]: v }));
+    // A unit typed after the street was edited belongs to the new street, not to the last address looked up.
+    const newStreetUnit = (p) => k === "addressLine2" && p.unitAddress?.line1 !== p.addressLine1;
+    setForm((p) => ({ ...p, [k]: v, ...(newStreetUnit(p) && { unitAddress: null }) }));
   };
 
   // Server quick-add only requires first name and phone; last name can be filled later.
@@ -112,30 +119,26 @@ export default function MobileNewCustomerSheet({
           firstName: form.firstName.trim(),
           lastName: form.lastName.trim(),
           phone: form.phone.trim(),
-          email: form.email.trim() || undefined,
-          address: form.addressLine1.trim() || undefined,
-          addressLine2: form.addressLine2.trim() || undefined,
-          city: form.city.trim() || undefined,
-          state: form.state.trim() || undefined,
-          zip: form.zip.trim() || undefined,
+          email: typed(form.email),
+          address: typed(form.addressLine1),
+          addressLine2: typed(form.addressLine2),
+          city: typed(form.city),
+          state: typed(form.state),
+          zip: typed(form.zip),
           profileLabel:
             form.profileLabel === "__custom__"
-              ? form.customProfileLabel.trim() || undefined
-              : form.profileLabel.trim() || undefined,
+              ? typed(form.customProfileLabel)
+              : typed(form.profileLabel),
           leadSource: form.leadSource,
           pipelineStage: form.pipelineStage,
           tags: form.tags,
-          notes: form.notes.trim() || undefined,
+          notes: typed(form.notes),
           ...extraFlags,
         }),
       });
       if (!r.ok) {
         const body = await r.json().catch(() => ({}));
-        if (
-          r.status === 409 &&
-          (body.code === "DUPLICATE_PROFILE" ||
-            body.code === "PHONE_MATCH_CONFIRM")
-        ) {
+        if (r.status === 409 && ["DUPLICATE_PROFILE", "PHONE_MATCH_CONFIRM"].includes(body.code)) {
           setPhoneMatch(body);
           return;
         }
@@ -176,7 +179,8 @@ export default function MobileNewCustomerSheet({
         {" "}
         <button
           type="button"
-          onClick={onClose}
+          onClick={close}
+          disabled={submitting}
           aria-label="Close"
           className="appearance-none border-0 flex items-center justify-center rounded-full bg-zinc-100 u-focus-ring text-zinc-900"
           style={{ width: 44, height: 44 }}
@@ -286,7 +290,10 @@ export default function MobileNewCustomerSheet({
                 setForm((p) => ({
                   ...p,
                   addressLine1: parts.line1 || parts.formatted || p.addressLine1,
-                  addressLine2: parts.line2 || "",
+                  // Leaving the street box looks the address up again, and the box already shows the new text:
+                  // so compare with the address that the unit belongs to. The same address keeps its unit.
+                  addressLine2: parts.line2 || (!p.unitAddress || sameAutocompleteAddress(p.unitAddress, parts) ? p.addressLine2 : ""),
+                  unitAddress: parts,
                   city: parts.city || p.city,
                   state: parts.state || p.state || "FL",
                   zip: parts.zip || p.zip,

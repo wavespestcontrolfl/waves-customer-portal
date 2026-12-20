@@ -3,65 +3,52 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { EstimateFunnel, RevenueByCity } from "./charts";
+import { CompletionGauge, EstimateFunnel, RevenueByCity } from "./charts";
 
 describe("Period-driven dashboard chart states", () => {
   afterEach(cleanup);
 
-  it("renders EstimateFunnel activity when sent is 0 but an earlier quote was accepted this period", () => {
+  // The text of one funnel row, e.g. "Viewed28" + "86%" + "+4 older".
+  const stage = (label) => screen.getByText(label).parentElement.textContent;
+
+  it("shows older quotes accepted this period when nothing was sent in it", () => {
     render(
       <EstimateFunnel
         funnel={{ sent: 0, viewed: 0, accepted: 1, declined: 0, pending: 0 }}
-        rates={{ view_rate: 0, close_rate: 0, decline_rate: 0 }}
-        totalAcceptedValue={1200}
+        cohort={{ sent: 0, viewed: 0, accepted: 0, declined: 0 }}
       />,
     );
     expect(screen.queryByText(/No estimates sent this period/)).not.toBeInTheDocument();
-    expect(screen.getByText("Accepted")).toBeInTheDocument();
-    expect(screen.getByText("$1,200")).toBeInTheDocument();
-    expect(screen.queryByText(/%/)).not.toBeInTheDocument();
+    expect(stage("Accepted")).toBe("Accepted0+1 older");
   });
 
   it("renders EstimateFunnel empty state only when every stage is zero", () => {
-    render(<EstimateFunnel funnel={{ sent: 0, viewed: 0, accepted: 0, declined: 0, pending: 0 }} rates={{}} />);
+    render(<EstimateFunnel funnel={{ sent: 0, viewed: 0, accepted: 0, declined: 0, pending: 0 }} />);
     expect(screen.getByText("No estimates sent this period")).toBeInTheDocument();
   });
 
-  it("suppresses >100% carry-over rates and explains carry-over activity when acceptances exceed sends", () => {
-    render(
-      <EstimateFunnel
-        funnel={{ sent: 1, viewed: 1, accepted: 2, declined: 0, pending: 0 }}
-        rates={{ view_rate: 100, close_rate: 200, decline_rate: 0 }}
-        totalAcceptedValue={2400}
-      />,
-    );
-    expect(screen.queryByText("200%")).not.toBeInTheDocument();
-    expect(screen.getByText(/Counts include earlier quotes decided this period/)).toBeInTheDocument();
-  });
-
-  it("detects carry-over when acceptances stay below sends but exceed the sent cohort", () => {
+  it("counts and percents describe the same quotes: the ones sent this period", () => {
     const { container } = render(
       <EstimateFunnel
-        funnel={{ sent: 10, viewed: 4, accepted: 3, declined: 0, pending: 10 }}
-        cohort={{ sent: 10, viewed: 4, accepted: 0, declined: 0 }}
-        rates={{ view_rate: 40, close_rate: 0, decline_rate: 0 }}
-        totalAcceptedValue={3600}
+        funnel={{ sent: 10, viewed: 12, accepted: 3, declined: 1, pending: 7 }}
+        cohort={{ sent: 10, viewed: 8, accepted: 2, declined: 1 }}
       />,
     );
-    expect(screen.getByText(/Counts include earlier quotes decided this period/)).toBeInTheDocument();
-    // Accepted bar width scales by count/maxCount (30%) rather than collapsing to 0%.
-    expect(container.innerHTML).toContain("width: 30%");
+    expect(stage("Sent")).toBe("Sent10100%");
+    expect(stage("Viewed")).toBe("Viewed880%+4 older");
+    expect(stage("Accepted")).toBe("Accepted220%+1 older");
+    expect(stage("Declined")).toBe("Declined110%");
+    expect(stage("Pending")).toBe("Pending770%");
+    // Each bar is that share of the quotes sent.
+    expect([...container.querySelectorAll("[style*=width]")].map((bar) => bar.style.width))
+      .toEqual(["100%", "80%", "20%", "10%", "70%"]);
   });
 
-  it("handles null rates without throwing", () => {
-    render(
-      <EstimateFunnel
-        funnel={{ sent: 2, viewed: 1, accepted: 1, declined: 0, pending: 1 }}
-        rates={null}
-      />,
-    );
-    expect(screen.getByText("Sent")).toBeInTheDocument();
-    expect(screen.getByText("Accepted")).toBeInTheDocument();
+  it("the completion rows above the total add up to it; cancelled visits sit below", () => {
+    render(<CompletionGauge total={10} completed={6} remaining={2} skipped={1} noShow={1} cancelled={3} />);
+    expect([...screen.getByRole("list").children].map((row) => row.textContent)).toEqual([
+      "Completed6", "Remaining2", "Skipped1", "No-show1", "Scheduled today10", "Cancelled3",
+    ]);
   });
 
   it("uses period-neutral empty copy for RevenueByCity", () => {

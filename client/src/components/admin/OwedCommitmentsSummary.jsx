@@ -4,7 +4,7 @@
 // (comms-promises plan PR 1, coordinator correction #4, 2026-09-29); it
 // never joins the global call Owed queue.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Badge, Button } from "../ui";
+import { ActionFeedback, Badge, Button } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
 
 function fmtWhen(value) {
@@ -88,8 +88,7 @@ export default function OwedCommitmentsSummary({ customerId, source = "call" }) 
             prop, which only chooses WHICH collection to fetch. */}
         {source === "sms" ? "SMS + email follow-up" : "Owed to this customer"}{rows.length ? ` (${rows.length}${nextOffset !== null ? "+" : ""})` : ""}
       </div>
-      {source === "sms" && enabled && <p className="text-14 text-ink-secondary">Mark done after verifying completion. Dismiss requests that no longer apply.</p>}
-      {error && <div className="text-14 text-alert-fg" role="alert">{error}</div>}
+      {error && <ActionFeedback error onRetry={rows.length ? undefined : () => load()}>{error}</ActionFeedback>}
       {rows.map((row) => (
         <div key={row.id} className="border-t border-zinc-200 pt-2 text-14">
           <div className="flex flex-wrap items-center gap-2">

@@ -137,3 +137,14 @@ describe('Customer360ContactAccessCard', () => {
     await waitFor(() => expect(within(card).getByText('No login')).toBeInTheDocument());
   });
 });
+
+it('offers Try again when app access does not load', async () => {
+  const fetchMock = vi.fn(() => jsonResponse({ enabled: true, contacts: sampleContacts() }));
+  fetchMock.mockImplementationOnce(() => jsonResponse({ error: 'Server busy' }, 503));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<Customer360ContactAccessCard customerId="c1" isAdmin />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Server busy');
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText('Taylor Spouse')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
