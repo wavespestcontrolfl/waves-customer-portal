@@ -13,8 +13,17 @@
  * or descriptions (prevents gate/access codes from ever leaking into email).
  */
 const { RULE_PRICE_FIX, PENNY_ROUNDING_TOLERANCE_CENTS } = require('./data-hygiene/integrity-phase3');
-const { WAVES_KINDS, effectiveDueSql, staleAiRowSql, quietCallSql } = require('./call-commitments');
+const { WAVES_KINDS, effectiveDueSql, staleAiRowSql, quietCallSql, isMissingName } = require('./call-commitments');
+const { realName } = require('./admin-alert-names');
 const { etDateString } = require('../utils/datetime-et');
+
+const SAFE_SPOKEN_NAME_RE = /^[A-Za-z][A-Za-z'.-]*(?:\s+[A-Za-z][A-Za-z'.-]*){0,3}$/;
+
+function safeSpokenCallerName(raw) {
+  const s = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!s || s.length > 50 || !SAFE_SPOKEN_NAME_RE.test(s) || isMissingName(s)) return null;
+  return s;
+}
 
 const URGENT_TRIAGE_REASONS = [
   'commercial_requires_quote',
@@ -110,7 +119,91 @@ function dedupeByCallId(rows = [], keyField = 'call_log_id') {
   return out;
 }
 
-async function loadOwnerExceptionBrief(conn, nowDate = new Date()) {
+function buildTriageQuery(overdueCutoff, nowDate, triageLookbackDays) {
+  const days = Number.isFinite(Number(triageLookbackDays)) && Number(triageLookbackDays) > 0
+    ? Number(triageLookbackDays)
+    : null;
+  const lookback = days ? new Date(nowDate.getTime() - days * 24 * 60 * 60 * 1000) : null;
+  const ageClause = lookback
+    ? `AND (t.reason_code IN ('commercial_requires_quote', 'prior_complaint_unresolved') OR COALESCE(cl.created_at, t.created_at) >= ?)`
+    : '';
+  const bindings = lookback
+    ? [URGENT_TRIAGE_REASONS, overdueCutoff, lookback]
+    : [URGENT_TRIAGE_REASONS, overdueCutoff];
+  const sql = `
+    WITH base AS (
+      SELECT DISTINCT ON ((t.reason_code = 'commercial_requires_quote'), COALESCE(t.call_log_id::text, 'row:' || t.id::text))
+             t.id, t.call_log_id, t.reason_code, t.created_at,
+             COALESCE(cl.created_at, t.created_at) AS call_at,
+             COALESCE(t.related_customer_id, cl.customer_id) AS resolved_customer_id,
+             c.first_name, c.last_name,
+             NULLIF(TRIM(COALESCE(cl.ai_extraction_enriched #>> '{caller,name_full}', '')), '') AS extracted_caller_name,
+             (t.reason_code = 'commercial_requires_quote') AS is_commercial,
+             CASE t.reason_code WHEN 'after_hours_emergency' THEN 0 WHEN 'prior_complaint_unresolved' THEN 1 WHEN 'commercial_requires_quote' THEN 2 ELSE 3 END AS prio
+      FROM triage_items t
+      LEFT JOIN call_log cl ON cl.id = t.call_log_id
+      LEFT JOIN customers c ON c.id = COALESCE(t.related_customer_id, cl.customer_id)
+      WHERE t.status = 'open'
+        AND t.reason_code = ANY(?::text[])
+        AND (
+          (t.reason_code = 'commercial_requires_quote' AND COALESCE(t.severity, 'blocking') <> 'advisory')
+          OR (t.reason_code <> 'commercial_requires_quote' AND t.created_at <= ?)
+        )
+        AND NOT (t.reason_code = 'after_hours_emergency' AND COALESCE(t.severity, 'blocking') = 'advisory')
+        ${ageClause}
+      ORDER BY (t.reason_code = 'commercial_requires_quote'), COALESCE(t.call_log_id::text, 'row:' || t.id::text),
+               CASE t.reason_code WHEN 'after_hours_emergency' THEN 0 WHEN 'prior_complaint_unresolved' THEN 1 WHEN 'commercial_requires_quote' THEN 2 ELSE 3 END,
+               COALESCE(cl.created_at, t.created_at) DESC
+    ),
+    grouped AS (
+      SELECT *,
+             ROW_NUMBER() OVER (PARTITION BY is_commercial, COALESCE('cust:' || resolved_customer_id::text || ':' || reason_code, 'row:' || id::text) ORDER BY prio, call_at DESC) AS grp_rn,
+             (COUNT(*) OVER (PARTITION BY is_commercial, COALESCE('cust:' || resolved_customer_id::text || ':' || reason_code, 'row:' || id::text)) - 1)::int AS extra_count
+      FROM base
+    ),
+    ranked AS (
+      SELECT *, ROW_NUMBER() OVER (PARTITION BY is_commercial ORDER BY prio, call_at DESC) AS section_rn
+      FROM grouped WHERE grp_rn = 1
+    )
+    SELECT id, call_log_id, reason_code, created_at, call_at, resolved_customer_id, first_name, last_name, extracted_caller_name, extra_count
+    FROM ranked
+    WHERE section_rn <= ${MAX_LINES_PER_BUCKET}
+    ORDER BY prio, call_at DESC
+  `;
+  return { sql, bindings };
+}
+
+function selectByCustomerGroup(rows, groupFn, limit) {
+  const keys = new Set();
+  const out = [];
+  for (const row of rows) {
+    const k = groupFn(row);
+    if (!keys.has(k)) {
+      if (keys.size >= limit) continue;
+      keys.add(k);
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+function selectUrgentCallsBySection(rows = [], limitPerSection = MAX_LINES_PER_BUCKET) {
+  const groupFn = (r) => (r.resolved_customer_id ? `cust:${r.resolved_customer_id}:${r.reason_code}` : `row:${r.id}`);
+  const commercial = selectByCustomerGroup(
+    dedupeByCallId(rows.filter((r) => r.reason_code === 'commercial_requires_quote')),
+    groupFn,
+    limitPerSection,
+  );
+  const office = selectByCustomerGroup(
+    dedupeByCallId(rows.filter((r) => r.reason_code !== 'commercial_requires_quote')),
+    groupFn,
+    limitPerSection,
+  );
+  const keep = new Set([...commercial, ...office]);
+  return rows.filter((r) => keep.has(r));
+}
+
+async function loadOwnerExceptionBrief(conn, nowDate = new Date(), opts = {}) {
   const todayEt = etDateString(nowDate);
   const overdueCutoff = new Date(nowDate.getTime() - OVERDUE_HOURS * 60 * 60 * 1000);
   const promiseLookback = new Date(nowDate.getTime() - PROMISE_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
@@ -147,38 +240,35 @@ async function loadOwnerExceptionBrief(conn, nowDate = new Date()) {
     ORDER BY p.resource_id, p.created_at DESC, p.id DESC
   `, [RULE_PRICE_FIX, todayEt]);
 
-  // 2. Blocking commercial quotes (no age ceiling) or >24h overdue urgent triage calls
-  const triageRes = await conn.raw(`
-    SELECT t.id, t.call_log_id, t.reason_code, t.created_at, c.first_name, c.last_name
-    FROM triage_items t
-    LEFT JOIN customers c ON c.id = t.related_customer_id
-    WHERE t.status = 'open'
-      AND t.reason_code = ANY(?::text[])
-      AND (
-        (t.reason_code = 'commercial_requires_quote' AND COALESCE(t.severity, 'blocking') <> 'advisory')
-        OR (t.reason_code <> 'commercial_requires_quote' AND t.created_at <= ?)
-      )
-    ORDER BY CASE WHEN t.reason_code = 'commercial_requires_quote' THEN 0 ELSE 1 END, t.created_at ASC
-    LIMIT 40
-  `, [URGENT_TRIAGE_REASONS, overdueCutoff]);
+  // 2. Blocking commercial quotes & complaints (no age ceiling) + urgent triage calls (optional lookback)
+  const triageQuery = buildTriageQuery(overdueCutoff, nowDate, opts.triageLookbackDays);
+  const triageRes = await conn.raw(triageQuery.sql, triageQuery.bindings);
 
-  // 3. Overdue real Waves promises (shared effectiveDueSql + staleAiRowSql + due/snooze lookback)
+  // 3. Overdue real Waves promises (grouped per customer+kind in SQL before LIMIT so repeat promises never crowd out other customers)
   const promiseRes = await conn.raw(`
-    SELECT cc.id, cc.call_log_id, cc.kind, cc.created_at, c.first_name, c.last_name
-    FROM call_commitments cc
-    LEFT JOIN call_log cl ON cl.id = cc.call_log_id
-    LEFT JOIN customers c ON c.id = cl.customer_id
-    WHERE cc.status = 'open'
-      AND cc.party = 'waves'
-      AND cc.kind = ANY(?::text[])
-      AND NOT ${staleAiRowSql('cc')}
-      AND ${quietCallSql('cl')} IS NOT TRUE
-      AND (${dueExpr}) IS NOT NULL
-      AND (${dueExpr}) <= ?
-      AND (cc.snoozed_until IS NULL OR cc.snoozed_until <= ?)
-      AND GREATEST(cc.created_at, (${dueExpr}), COALESCE(cc.snoozed_until, cc.created_at)) >= ?
-    ORDER BY (${dueExpr}) ASC
-    LIMIT 40
+    WITH base AS (
+      SELECT cc.id, cc.call_log_id, cc.kind, cc.created_at, (${dueExpr}) AS effective_due_at,
+             COALESCE(cl.customer_id, cc.email_customer_id, sl.customer_id) AS resolved_customer_id,
+             c.first_name, c.last_name,
+             NULLIF(TRIM(COALESCE(cl.ai_extraction_enriched #>> '{caller,name_full}', '')), '') AS extracted_caller_name
+      FROM call_commitments cc
+      LEFT JOIN call_log cl ON cl.id = cc.call_log_id
+      LEFT JOIN sms_log sl ON sl.id = cc.sms_log_id
+      LEFT JOIN customers c ON c.id = COALESCE(cl.customer_id, cc.email_customer_id, sl.customer_id)
+      WHERE cc.status = 'open' AND cc.party = 'waves' AND cc.kind = ANY(?::text[])
+        AND NOT ${staleAiRowSql('cc')} AND ${quietCallSql('cl')} IS NOT TRUE
+        AND (${dueExpr}) IS NOT NULL AND (${dueExpr}) <= ?
+        AND (cc.snoozed_until IS NULL OR cc.snoozed_until <= ?)
+        AND GREATEST(cc.created_at, (${dueExpr}), COALESCE(cc.snoozed_until, cc.created_at)) >= ?
+    ),
+    grouped AS (
+      SELECT *,
+             ROW_NUMBER() OVER (PARTITION BY COALESCE('cust:' || resolved_customer_id::text || ':' || kind, 'row:' || id::text) ORDER BY effective_due_at ASC) AS grp_rn,
+             (COUNT(*) OVER (PARTITION BY COALESCE('cust:' || resolved_customer_id::text || ':' || kind, 'row:' || id::text)) - 1)::int AS extra_count
+      FROM base
+    )
+    SELECT id, call_log_id, kind, created_at, effective_due_at, resolved_customer_id, first_name, last_name, extracted_caller_name, extra_count
+    FROM grouped WHERE grp_rn = 1 ORDER BY effective_due_at ASC LIMIT ${MAX_LINES_PER_BUCKET}
   `, [REAL_WAVES_PROMISE_KINDS, nowDate, nowDate, promiseLookback]);
 
   // 4. Pending SMS learning-loop prompt-fix proposals
@@ -186,8 +276,12 @@ async function loadOwnerExceptionBrief(conn, nowDate = new Date()) {
 
   return {
     priceSummary: summarizePriceProposals(priceRes?.rows || []),
-    urgentCalls: dedupeByCallId(triageRes?.rows || []).slice(0, MAX_LINES_PER_BUCKET),
-    overduePromises: (promiseRes?.rows || []).slice(0, MAX_LINES_PER_BUCKET),
+    urgentCalls: selectUrgentCallsBySection(triageRes?.rows || [], MAX_LINES_PER_BUCKET),
+    overduePromises: selectByCustomerGroup(
+      promiseRes?.rows || [],
+      (p) => (p.resolved_customer_id ? `cust:${p.resolved_customer_id}:${p.kind}` : `row:${p.id}`),
+      MAX_LINES_PER_BUCKET,
+    ),
     pendingPromptFixes: Number(patchRes?.rows?.[0]?.cnt || 0),
   };
 }
@@ -204,18 +298,25 @@ function formatPriceEntry(price) {
   };
 }
 
+function formatBriefWho(row) {
+  const full = realName(row);
+  if (full) return full;
+  const spoken = safeSpokenCallerName(row?.extracted_caller_name);
+  return spoken ? `${spoken} (caller said)` : '';
+}
+
 function buildBriefEntries(brief) {
   const entries = [];
   if (brief.priceSummary?.totalCount > 0) entries.push(formatPriceEntry(brief.priceSummary));
   for (const c of brief.urgentCalls || []) {
-    const who = [c.first_name, c.last_name].filter(Boolean).join(' ').trim();
+    const who = formatBriefWho(c);
     entries.push({
       label: who ? `Urgent call (${who})` : 'Urgent call',
       body: `${TRIAGE_REASON_LABELS[c.reason_code] || 'Urgent call follow-up'}. Open Communications for details.`,
     });
   }
   for (const p of brief.overduePromises || []) {
-    const who = [p.first_name, p.last_name].filter(Boolean).join(' ').trim();
+    const who = formatBriefWho(p);
     entries.push({
       label: who ? `Overdue promise (${who})` : 'Overdue promise',
       body: `${PROMISE_KIND_LABELS[p.kind] || 'Follow up on call promise'}. Open Communications for details.`,
@@ -256,6 +357,7 @@ module.exports = {
   PROMISE_KIND_LABELS,
   summarizePriceProposals,
   dedupeByCallId,
+  safeSpokenCallerName,
   loadOwnerExceptionBrief,
   renderOwnerExceptionSection,
 };

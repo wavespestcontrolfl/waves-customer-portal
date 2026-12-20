@@ -6,7 +6,19 @@ const {
 } = require('../services/morning-ops-audit-email');
 const {
   shortName,
-  _private: { checkMattLaunchWatch, checkParkedZelleNotices, checkUnreadCriticalBells, shortPayerName, runCheck },
+  _private: {
+    checkMattLaunchWatch,
+    checkParkedZelleNotices,
+    checkUnreadCriticalBells,
+    checkPaymentsAndQuotes,
+    checkHoldsPromisesComms,
+    mapBriefHoldsAndPromises,
+    dedupeUrgentCalls,
+    dedupeOverduePromises,
+    displayPersonName,
+    shortPayerName,
+    runCheck,
+  },
 } = require('../services/morning-ops-audit-checks');
 const { _private: { composeNightlyAuditEmail } } = require('../services/auto-dispatch/nightly-audit-email');
 
@@ -246,6 +258,184 @@ describe('Morning Ops & Money Audit Email', () => {
     ));
     expect(broken.ok).toBe(false);
     expect(broken.error).toBe('ECONNRESET');
+  });
+
+  test('money-first display sort pins emergencies/complaints first, keeps overdue AR above $0 rows, and returns capped items next day', () => {
+    const items = [
+      ...Array.from({ length: 5 }, (_, i) => ({
+        key: `zero-urgent-${i}`,
+        bucket: 'office',
+        title: `Zero urgent ${i}`,
+        detail: 'Routine follow-up',
+        dollarImpact: 0,
+        urgent48h: true,
+      })),
+      {
+        key: 'overdue-ar',
+        bucket: 'office',
+        title: '13 invoices >7d past due ($3,387)',
+        detail: 'Open Invoices to follow up on collections',
+        dollarImpact: 3386.55,
+        urgent48h: false,
+      },
+      {
+        key: 'emergency-call',
+        bucket: 'office',
+        title: 'Emergency call: Pat S.',
+        detail: 'After-hours emergency call (Dec 19)',
+        dollarImpact: 0,
+        urgent48h: true,
+        priorityPin: true,
+      },
+    ];
+    const day2 = composeMorningOpsAuditEmail({
+      checks: [makeCheck('holds_promises_comms', 'Holds', items)],
+      isFriday: false,
+      priorState: { baselineDate: '2026-12-18', seenKeys: [] },
+      autoDispatchNote: 'Auto-Dispatch email sent 4:41 AM ET',
+      nowDate: SAMPLE_DATE,
+    });
+    const emergencyIdx = day2.text.indexOf('Emergency call: Pat S.');
+    const arIdx = day2.text.indexOf('13 invoices >7d past due ($3,387)');
+    const zeroIdx = day2.text.indexOf('Zero urgent 0');
+    expect(emergencyIdx).toBeGreaterThan(-1);
+    expect(arIdx).toBeGreaterThan(emergencyIdx);
+    expect(zeroIdx).toBeGreaterThan(arIdx);
+    // Items cut off past the 5-line cap stay unseen so they return on the next day
+    expect(day2.allKeys).toContain('emergency-call');
+    expect(day2.allKeys).toContain('overdue-ar');
+    expect(day2.allKeys).not.toContain('zero-urgent-3');
+    expect(day2.allKeys).not.toContain('zero-urgent-4');
+  });
+
+  test('urgent calls and promises resolve names, reject code-shaped spoken values, preserve unknown callers separately, and dedupe duplicate customer rows', () => {
+    expect(displayPersonName({ first_name: 'Sam', last_name: 'Tester' })).toBe('Sam T.');
+    expect(displayPersonName({ extracted_caller_name: 'Robin Sample' })).toBe('Robin S. (caller said)');
+    expect(displayPersonName({ first_name: 'Unknown', last_name: 'Caller', extracted_caller_name: 'Robin Sample' })).toBe('Robin S. (caller said)');
+    expect(displayPersonName({ extracted_caller_name: '#4829' })).toBe('Unknown caller');
+    expect(displayPersonName({ extracted_caller_name: 'Gate 9911' })).toBe('Unknown caller');
+    expect(displayPersonName({})).toBe('Unknown caller');
+
+    const mapped = mapBriefHoldsAndPromises({
+      urgentCalls: [
+        { id: 'c1', reason_code: 'prior_complaint_unresolved', created_at: '2026-12-18T19:50:00Z', resolved_customer_id: 'cust-1', first_name: 'Alex', last_name: 'Example' },
+        { id: 'c2', reason_code: 'prior_complaint_unresolved', created_at: '2026-12-15T15:15:00Z', resolved_customer_id: 'cust-1', first_name: 'Alex', last_name: 'Example' },
+        { id: 'c3', reason_code: 'after_hours_emergency', created_at: '2026-12-19T02:30:00Z', resolved_customer_id: null, extracted_caller_name: 'Jordan Demo' },
+        { id: 'c4', reason_code: 'after_hours_emergency', created_at: '2026-12-19T03:30:00Z', resolved_customer_id: null, extracted_caller_name: null },
+      ],
+      overduePromises: [
+        { id: 'p1', kind: 'send_estimate', created_at: '2026-12-10T18:00:00Z', effective_due_at: '2026-12-15T18:00:00Z', resolved_customer_id: 'cust-2', first_name: 'Taylor', last_name: 'Sample' },
+        { id: 'p2', kind: 'send_estimate', created_at: '2026-12-12T18:00:00Z', effective_due_at: '2026-12-16T18:00:00Z', resolved_customer_id: 'cust-2', first_name: 'Taylor', last_name: 'Sample' },
+        { id: 'p3', kind: 'callback', created_at: '2026-12-14T15:00:00Z', resolved_customer_id: null },
+        { id: 'p4', kind: 'callback', created_at: '2026-12-15T15:00:00Z', resolved_customer_id: null },
+      ],
+    });
+    const callItems = mapped.filter((i) => i.key.startsWith('urgent-call:'));
+    expect(callItems).toHaveLength(3);
+    expect(callItems[0]).toMatchObject({
+      title: 'Complaint call: Alex E.',
+      detail: 'Unresolved customer complaint (Dec 18) (+1 more)',
+      priorityPin: true,
+    });
+    expect(callItems[1].title).toBe('Emergency call: Jordan D. (caller said)');
+    expect(callItems[2].title).toBe('Emergency call: Unknown caller');
+
+    const promItems = mapped.filter((i) => i.key.startsWith('overdue-promise:'));
+    expect(promItems).toHaveLength(3);
+    expect(promItems[0]).toMatchObject({
+      title: 'Overdue Waves promise: Taylor S.',
+      detail: 'Send estimate past due (Dec 15) (+1 more)',
+    });
+    expect(dedupeUrgentCalls([{ id: 'a', reason_code: 'quote_promised' }, { id: 'b', reason_code: 'quote_promised' }])).toHaveLength(2);
+    expect(dedupeOverduePromises([{ id: 'a', kind: 'callback' }, { id: 'b', kind: 'callback' }])).toHaveLength(2);
+
+    // 6+ office emergency/complaint calls NEVER starve a blocking commercial quote in Adam's section
+    const sixOfficePlusCommercial = mapBriefHoldsAndPromises({
+      urgentCalls: [
+        ...Array.from({ length: 6 }, (_, i) => ({
+          id: `em-${i}`,
+          reason_code: 'after_hours_emergency',
+          created_at: '2026-12-19T02:00:00Z',
+          resolved_customer_id: `cust-em-${i}`,
+          first_name: `Caller${i}`,
+          last_name: 'Test',
+        })),
+        {
+          id: 'comm-1',
+          reason_code: 'commercial_requires_quote',
+          created_at: '2026-12-18T14:00:00Z',
+          resolved_customer_id: 'cust-comm-1',
+          first_name: 'Morgan',
+          last_name: 'Biz',
+        },
+      ],
+      overduePromises: [],
+    });
+    expect(sixOfficePlusCommercial.filter((i) => i.bucket === 'office')).toHaveLength(6);
+    expect(sixOfficePlusCommercial.filter((i) => i.bucket === 'adam')).toHaveLength(1);
+    expect(sixOfficePlusCommercial.find((i) => i.bucket === 'adam').title).toBe('Commercial quote: Morgan B.');
+    const composedOverflow = composeMorningOpsAuditEmail({
+      checks: [makeCheck('holds_promises_comms', 'Holds', sixOfficePlusCommercial)],
+      isFriday: false,
+      priorState: { baselineDate: '2026-12-18', seenKeys: [] },
+      autoDispatchNote: 'Auto-Dispatch ok',
+      nowDate: SAMPLE_DATE,
+    });
+    expect(composedOverflow.subject).toMatch(/^FIX 7 /);
+    expect(composedOverflow.text).toContain('OFFICE (VIRGINIA) DOES (6):');
+    expect(composedOverflow.text).toContain('+1 more in portal');
+  });
+
+  test('checkPaymentsAndQuotes reuses canonical unsent-draft loader with pricedOnly pre-dedupe and stored totals', async () => {
+    const { _private: { filterActionableUnsentDrafts } } = require('../services/estimate-stuck-alert');
+    // Newer $0 draft must NOT hide an older $450 priced draft at the same property when pricedOnly: true
+    const filtered = filterActionableUnsentDrafts(
+      [
+        { id: 'd-older-priced', customer_id: 'c1', customer_phone: '9415550001', address: '100 Main St, Bradenton, FL 34205', created_at: '2026-12-16T10:00:00Z', annual_total: 450, onetime_total: 0, monthly_total: 0 },
+        { id: 'd-newer-zero', customer_id: 'c1', customer_phone: '9415550001', address: '100 Main St, Bradenton, FL 34205', created_at: '2026-12-17T10:00:00Z', annual_total: 0, onetime_total: 0, monthly_total: 0 },
+      ],
+      [],
+      SAMPLE_DATE,
+      null,
+      { pricedOnly: true },
+    );
+    expect(filtered.map((d) => d.id)).toEqual(['d-older-priced']);
+
+    const loadDrafts = jest.fn(async () => [
+      { id: 'd-zero', needsPrice: true, oneTimeTotal: 0, annualTotal: 0, monthlyTotal: 0 },
+      { id: 'd-b', needsPrice: false, oneTimeTotal: 250, annualTotal: 0, monthlyTotal: 0 },
+      { id: 'd-a', needsPrice: false, oneTimeTotal: 0, annualTotal: 436, monthlyTotal: 36.33 },
+    ]);
+    const mockConn = { raw: jest.fn(async () => ({ rows: [{ cnt: 0 }] })) };
+    const res = await checkPaymentsAndQuotes(mockConn, SAMPLE_DATE, loadDrafts);
+    expect(loadDrafts).toHaveBeenCalledWith({ now: SAMPLE_DATE, conn: mockConn, lookbackDays: 30, pricedOnly: true });
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0]).toMatchObject({
+      bucket: 'adam',
+      title: '2 unsent quote drafts >24h ($686)',
+      dollarImpact: 686,
+    });
+
+    const emptyRes = await checkPaymentsAndQuotes(mockConn, SAMPLE_DATE, async () => [
+      { id: 'd-only-zero', needsPrice: true, oneTimeTotal: 0, annualTotal: 0, monthlyTotal: 0 },
+    ]);
+    expect(emptyRes.items).toEqual([]);
+  });
+
+  test('checkHoldsPromisesComms excludes activity feed, cancelled-root guards, and hot-quote nudges while labeling WDO holds', async () => {
+    const calls = [];
+    const mockConn = {
+      raw: jest.fn((sql) => {
+        calls.push(sql);
+        if (calls.length === 1) return Promise.resolve({ rows: [{ id: 'h1', category: 'wdo', created_at: '2026-12-02T12:00:00Z' }] });
+        return Promise.resolve({ rows: [{ cnt: 0 }] });
+      }),
+    };
+    const res = await checkHoldsPromisesComms(mockConn, SAMPLE_DATE, { urgentCalls: [], overduePromises: [] });
+    expect(res.meta.oldestHold.category).toBe('wdo');
+    expect(calls[0]).toMatch(/COALESCE\(metadata->>'feed', ''\) <> 'activity'/);
+    expect(calls[0]).toMatch(/COALESCE\(metadata->>'dedupeKey', ''\) NOT LIKE 'series-price-guard:cancelled-root:%'/);
+    expect(calls[0]).toMatch(/COALESCE\(metadata->>'dedupeKey', ''\) NOT LIKE 'termite-quote-hot-unfollowed:%'/);
   });
 
   test('checkUnreadCriticalBells flags both >3d critical bells and 24h unread quiet-72h urgent expirations', async () => {
