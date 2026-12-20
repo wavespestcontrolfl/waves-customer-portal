@@ -132,7 +132,7 @@ import {
 import { isMlUnit, submittedAmount } from '../../lib/measure-units';
 import {
   AmountRow, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, useFastCompleteCloseGuard,
-  RecoveredCompletion, RecoveryOnlyView, SavedView, SheetAccessCodes, TimeOnSite, TipSection, VisitNote, methodChoicesOf, rateUnitForRecord, refusalWithoutContext, startMethodFor, submissionHolds,
+  RecoveredCompletion, RecoveryOnlyView, SavedView, VisitBody, TimeOnSite, TipSection, VisitNote, methodChoicesOf, rateUnitForRecord, refusalWithoutContext, startMethodFor, submissionHolds,
   methodLabel, techTipsOf, unitLabel, useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock,
 } from './FastCompleteParts';
 import { BlogPostSection, CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, useBlogPostOffer } from './FastCompleteReport';
@@ -2245,9 +2245,8 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
 
   return (
     <div className="tech-visit-form-area">
-      <div className="tech-visit-body" {...picker.coverProps}>
-        <CustomerContact service={service} visit={ctx.visit} request={request} onViewDetails={onViewDetails} />
-        <SheetAccessCodes service={service} />
+      <VisitBody service={service} ctx={ctx} {...picker.coverProps} showFieldContact
+        contact={<CustomerContact service={service} visit={ctx.visit} request={request} onViewDetails={onViewDetails} />}>
         <ClockHeader enabled={phase1} since={onSiteAt} service={service} standardMinutes={20}><TimeOnSite since={onSiteAt} /></ClockHeader>
         <DraftStatusNote restored={Boolean(initialDraft)} saved={draft.hasDraft} />
         <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />
@@ -2310,7 +2309,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
         <TechIrrigationCaptureCard service={service} request={request} locked={locked} />
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
-      </div>
+      </VisitBody>
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         {...footerFor({ barAction, missingReason, submission, submit })}

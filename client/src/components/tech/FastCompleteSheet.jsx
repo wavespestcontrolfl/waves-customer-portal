@@ -127,7 +127,7 @@ import {
 } from '../../lib/typed-findings-rules';
 import {
   AmountEntry, AmountRow, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, ProductTileButton,
-  SavedView, AdminVisitContact, SheetHeader, TipSection, VisitNote, customerNameOf, isSendableRateUnit, methodLabel, techTipsOf, toggleInSet, useFastCompleteCloseGuard, usePhotoManager,
+  SavedView, VisitBody, SheetHeader, TipSection, VisitNote, customerNameOf, isSendableRateUnit, methodLabel, techTipsOf, toggleInSet, useFastCompleteCloseGuard, usePhotoManager,
   useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock, detailsHandler,
 } from './FastCompleteParts';
 
@@ -1066,8 +1066,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
 
   return (
     <div className="tech-visit-form-area">
-      <div className="tech-visit-body" {...picker.coverProps}>
-        <AdminVisitContact service={service} ctx={ctx} />
+      <VisitBody service={service} ctx={ctx} {...picker.coverProps}>
         <ClockHeader enabled={ctx.fastCompletePhase1} since={onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt)} standardMinutes={25}>
           <WrapUpClock wrapUp={wrapUp} since={onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt)} />
         </ClockHeader>
@@ -1133,7 +1132,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
-      </div>
+      </VisitBody>
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
@@ -2460,8 +2459,7 @@ function ReportFlowForm({
   if (step === 'report') {
     return (
       <ReportStep
-        ctx={ctx}
-        wrapUp={wrapUp} service={service} onSiteSince={onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt)} phase1={phase1}
+        wrapUp={wrapUp} service={service} ctx={ctx} onSiteSince={onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt)} phase1={phase1}
         report={report} stale={stale} action={action} locked={locked} submission={submission}
         generateMissing={generateMissing}
         completeMissing={completeHeld}
@@ -2603,8 +2601,7 @@ function ReportStep({
   }
   return (
     <div className="tech-visit-form-area">
-      <div className="tech-visit-body">
-        <AdminVisitContact service={service} ctx={ctx} />
+      <VisitBody service={service} ctx={ctx}>
         <ClockHeader enabled={phase1} since={onSiteSince} standardMinutes={25}>
           <WrapUpClock wrapUp={wrapUp} since={onSiteSince} />
         </ClockHeader>
@@ -2642,7 +2639,7 @@ function ReportStep({
         <FeetSprayedField field={feetField} locked={locked} />
         {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} /></fieldset>}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
-      </div>
+      </VisitBody>
       {footer}
     </div>
   );
@@ -2772,8 +2769,7 @@ function VisitStep({
   });
   return (
     <div className="tech-visit-form-area">
-      <div className="tech-visit-body" {...picker.coverProps}>
-        <AdminVisitContact service={service} ctx={ctx} />
+      <VisitBody service={service} ctx={ctx} {...picker.coverProps}>
         <ClockHeader enabled={phase1} since={onSiteSince} standardMinutes={25}>
           <WrapUpClock wrapUp={wrapUp} since={onSiteSince} />
         </ClockHeader>
@@ -2829,7 +2825,7 @@ function VisitStep({
           {/* The Wrap-up: expanded while GATE_FAST_COMPLETE_PHASE1 is off, collapsed to 1 line when on. */}
           <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} />
         </fieldset>
-      </div>
+      </VisitBody>
       <StepFooter reason={footer.reason} error={footer.error} warn={warn} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />} label={footer.label} busy={footer.busy} disabled={footer.busy} secondaryAction={footer.secondaryAction} onAction={footer.onAction} coverProps={picker.coverProps}>
         {stockButton}
       </StepFooter>

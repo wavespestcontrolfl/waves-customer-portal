@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { clearEmailDrafts, loadEmailDrafts, updateEmailDrafts } from '../../lib/emailDrafts';
 import { AdminPortalShellContext } from './fieldPortal';
-import { AdminVisitContact, SheetHeader } from './FastCompleteParts';
+import { VisitBody, SheetHeader } from './FastCompleteParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 
 vi.mock('../../hooks/useIsMobile', () => ({ default: () => false }));
@@ -116,7 +116,7 @@ describe('Admin Complete Service', () => {
     function sheet(shell) {
       return <AdminPortalShellContext.Provider value={shell}>
         <SheetHeader title="Complete service" bodyContact service={service} onViewDetails={() => {}} />
-        <div className="tech-visit-body"><AdminVisitContact service={service} ctx={{}} /></div>
+        <VisitBody service={service} ctx={{}} />
       </AdminPortalShellContext.Provider>;
     }
     const { rerender } = render(sheet(''));

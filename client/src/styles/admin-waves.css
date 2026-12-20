@@ -997,10 +997,10 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
   font-weight: 600;
 }
 /* Visit actions use gold. Choice chips retain their blue pressed states. */
-.admin-shell-v2:is(.tech-visit-surface, .waves-complete-panel) :is(
-  .ui-control.lawn-assessment-outline:not([aria-pressed]), .tech-lawn-details,
-  .tech-visit-header--compact .tech-visit-header-actions .tech-visit-action, .waves-cs-details
-) {
+.admin-shell-v2:is(.tech-visit-surface, .waves-complete-panel) .ui-control.lawn-assessment-outline:not([aria-pressed]),
+.admin-shell-v2.tech-visit-surface .tech-lawn-sheet .tech-lawn-details,
+.admin-shell-v2.tech-visit-surface .tech-visit-header--compact .tech-visit-header-actions .tech-visit-action,
+.admin-shell-v2.waves-complete-panel .waves-cs-details {
   border: 1px solid var(--waves-gold-border);
   border-radius: 10px;
   background: var(--waves-gold);

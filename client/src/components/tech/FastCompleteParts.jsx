@@ -331,13 +331,18 @@ export function SheetAccessCodes({ service }) {
 
 // Keep the title and actions pinned. Long contact details and access codes
 // scroll with the visit in Admin V2, including the report step.
-export function AdminVisitContact({ service, ctx, children }) {
-  if (!useAdminPortalShellClass()) return null;
+export function VisitBody({ service, ctx, children, contact, showFieldContact = false, ...bodyProps }) {
+  const admin = useAdminPortalShellClass();
   return (
-    <>
-      {children || <CompleteServiceContactBlock service={service} visit={ctx.visit} contact={ctx.contact} />}
-      <SheetAccessCodes service={service} />
-    </>
+    <div className="tech-visit-body" {...bodyProps}>
+      {(admin || showFieldContact) && (
+        <>
+          {contact || <CompleteServiceContactBlock service={service} visit={ctx.visit} contact={ctx.contact} />}
+          <SheetAccessCodes service={service} />
+        </>
+      )}
+      {children}
+    </div>
   );
 }
 

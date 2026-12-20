@@ -12344,6 +12344,44 @@ const SUBMIT_PREVIEW_TIMEOUT_MS = 8000;
 
 const maxCompletionPhotosFor = (treeShrubCloseoutOn) => (treeShrubCloseoutOn ? 5 : 10);
 
+function DesktopCompletionHeading({ service, admin, onPrepared, onViewDetails, onClose }) {
+  const D = CP_DESKTOP;
+  const customerId = service.customerId || service.customer_id;
+  const nameStyle = { fontSize: 14, color: D.text, fontWeight: 500 };
+  const secondary = { fontSize: 12, color: D.muted, marginTop: 2 };
+  return (
+    <>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: admin ? 0 : 8 }}>
+        <div id={`completion-panel-title-${service.id}`} style={{ fontSize: 18, fontWeight: 500, color: D.heading }}>
+          {onPrepared ? "Service form" : "Complete Service"}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {admin && onViewDetails && (
+            <button type="button" className="waves-cs-details" onClick={() => onViewDetails(service)}>Details</button>
+          )}
+          <button type="button" aria-label="Close complete service"
+            onClick={(event) => { event.stopPropagation(); onClose(false); }}
+            style={{ background: "none", border: "none", color: D.muted, fontSize: 24, cursor: "pointer", padding: 4 }}>
+            &times;
+          </button>
+        </div>
+      </div>
+      {!admin && (
+        <>
+          {customerId ? (
+            <a href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}
+              style={{ ...nameStyle, display: "block", textDecoration: "underline", cursor: "pointer" }}>
+              {service.customerName}
+            </a>
+          ) : <div style={nameStyle}>{service.customerName}</div>}
+          <div style={secondary}>{service.address}</div>
+          <div style={secondary}>{service.serviceType}</div>
+        </>
+      )}
+    </>
+  );
+}
+
 export function CompletionPanel({
   service,
   products,
@@ -12410,30 +12448,28 @@ export function CompletionPanel({
   // A finding-field mic (DictationButton) recording or transcribing: its words are still on the
   // way, so Generate and Complete wait for them like they do for the notes mic above.
   const anyDictationPending = useDictationPending();
-  // Customer email isn't on the schedule payload (only name/phone are), so fetch
-  // it for the header contact card's tap-to-email link. The same fetch surfaces
-  // the account's default payer for the third-party-billing banner below.
-  const customerIdForContact = service.customerId || service.customer_id;
-  const [profileContact, setProfileContact] = useState(null);
-  const contact = profileContact && profileContact.id === customerIdForContact ? profileContact : null;
-  const customerEmail = contact?.email || "";
+  // Reuse the payer lookup for contact details. A new visit must never
+  // display the previous customer's phone or email, even before effects run.
+  const cid = service.customerId || service.customer_id;
+  const [profile, setProfile] = useState({});
+  const contact = profile.id === cid ? profile.contact : null;
+  const customerEmail = contact?.email;
   const adminContact = isAdminV2 && <CompleteServiceContactBlock service={service} contact={contact} />;
   const [customerDefaultPayerId, setCustomerDefaultPayerId] = useState(null);
   useEffect(() => {
     let live = true;
-    setProfileContact(null);
+    setProfile({});
     setCustomerDefaultPayerId(null);
-    const cid = service.customerId || service.customer_id;
     if (!cid) return undefined;
     adminFetch(`/admin/customers/${cid}`)
       .then((d) => {
         if (!live) return;
-        if (d?.customer) setProfileContact({ id: cid, email: d.customer.email, phone: d.customer.phone });
+        setProfile({ id: cid, contact: d?.customer });
         setCustomerDefaultPayerId(d?.customer?.payerId || null);
       })
-      .catch(() => { if (live) setProfileContact(null); });
+      .catch(() => { if (live) setProfile({}); });
     return () => { live = false; };
-  }, [service.customerId, service.customer_id]);
+  }, [cid]);
   // Third-party Bill-To: when this visit resolves to a payer (per-job override,
   // else the account default unless the visit is pinned to self-pay), the
   // invoice routes to the payer's AP inbox and the tech must NOT collect on
@@ -20352,9 +20388,9 @@ export function CompletionPanel({
             )}
             {adminContact || (
             <div style={{ marginBottom: 20, lineHeight: 1.5, overflowWrap: "anywhere" }}>
-              {(service.customerId || service.customer_id) ? (
+              {cid ? (
                 <a
-                  href={`/admin/customers?customerId=${encodeURIComponent(service.customerId || service.customer_id)}`}
+                  href={`/admin/customers?customerId=${encodeURIComponent(cid)}`}
                   style={{
                     display: "block",
                     fontFamily: font,
@@ -22727,70 +22763,8 @@ export function CompletionPanel({
             flexShrink: 0,
           }}
         >
-          {" "}
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              gap: 8,
-              marginBottom: isAdminV2 ? 0 : 8,
-            }}
-          >
-            {" "}
-            <div
-              id={`completion-panel-title-${service.id}`}
-              style={{ fontSize: 18, fontWeight: 500, color: D.heading }}
-            >
-              {onPrepared ? "Service form" : "Complete Service"}
-            </div>{" "}
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              {isAdminV2 && onViewDetails && (
-                <button
-                  type="button"
-                  onClick={() => onViewDetails(service)}
-                  className="waves-cs-details"
-                >
-                  Details
-                </button>
-              )}
-              <button
-                type="button"
-                aria-label="Close complete service"
-                onClick={(event) => { event.stopPropagation(); onClose(false); }}
-                style={{
-                  background: "none",
-                  border: "none",
-                  color: D.muted,
-                  fontSize: 24,
-                  cursor: "pointer",
-                  padding: 4,
-                }}
-              >
-                &times;
-              </button>
-            </div>{" "}
-          </div>{" "}
-          {!isAdminV2 && <>
-          {(service.customerId || service.customer_id) ? (
-            <a
-              href={`/admin/customers?customerId=${encodeURIComponent(service.customerId || service.customer_id)}`}
-              style={{ display: "block", fontSize: 14, color: D.text, fontWeight: 500, textDecoration: "underline", cursor: "pointer" }}
-            >
-              {service.customerName}
-            </a>
-          ) : (
-            <div style={{ fontSize: 14, color: D.text, fontWeight: 500 }}>
-              {service.customerName}
-            </div>
-          )}{" "}
-          <div style={{ fontSize: 12, color: D.muted, marginTop: 2 }}>
-            {service.address}
-          </div>{" "}
-          <div style={{ fontSize: 12, color: D.muted, marginTop: 2 }}>
-            {service.serviceType}
-          </div>
-          </>}
+          <DesktopCompletionHeading service={service} admin={isAdminV2} onPrepared={onPrepared}
+            onViewDetails={onViewDetails} onClose={onClose} />
           {/* Service duration — prominent display */}
           {onSiteTime && (
             <div
