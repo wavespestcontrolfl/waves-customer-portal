@@ -54,6 +54,7 @@ describe('B-31 & B-56a: admin-billing-health charge-now guards & GET /billing-he
         andWhere(a, b, c) { conds.push([a, b, c]); return q; },
         orWhere() { return q; },
         whereIn(col, vals) { conds.push(['whereIn', col, vals]); return q; },
+        whereNotIn() { return q; },
         whereNull(col) { conds.push(['whereNull', col]); return q; },
         whereNotNull(col) { conds.push(['whereNotNull', col]); return q; },
         whereNot() { return q; },
@@ -245,8 +246,9 @@ describe('B-31 & B-56a: admin-billing-health charge-now guards & GET /billing-he
         expect(chargedMonthQuery).toBeDefined();
         expect(chargedMonthQuery.conds).toContainEqual(['payment_date', '>=', '2026-07-01']);
 
-        // Query #5 is `chargeable`, #6 is `unchargeable`, #12 is `expiringCards` — DB failure must surface 500, never silent 0
-        for (const failIdx of [5, 6, 12]) {
+        // Query #5 is `chargeable`, #6 is `unchargeable`, #12 is `expiringCards`, #13 is the recurring-plan count —
+        // DB failure must surface 500, never silent 0
+        for (const failIdx of [5, 6, 12, 13]) {
           resetCtx({ failQueryIndex: failIdx });
           const failRes = await fetch(`${baseUrl}/api/admin/billing-health`);
           expect(failRes.status).toBe(500);

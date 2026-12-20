@@ -57,6 +57,7 @@ describe('AdminPageFinder customer lookup', () => {
     vi.stubGlobal('fetch', fetchMock);
     const { onClose, onNavigate } = renderFinder();
     const input = screen.getByRole('searchbox', { name: 'Search pages' });
+    expect(input).not.toHaveAttribute('placeholder');
 
     fireEvent.change(input, { target: { value: ' a ' } });
     await act(async () => { vi.advanceTimersByTime(300); });

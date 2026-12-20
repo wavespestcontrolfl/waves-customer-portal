@@ -13,6 +13,12 @@ const { wrapEmail, plainText } = require('./email-template');
 const { buildContractPDFBuffer } = require('./pdf/contract-pdf');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 const {
+  frozenCustomerName,
+  isThirdPartyContract,
+  thirdPartyRoleLabel,
+  firstNameFromFull,
+} = require('../config/contract-third-party');
+const {
   DOCUMENT_SIGNED_COPY_EMAIL,
   documentEmailSuppression,
   alertBlockedDocumentEmail,
@@ -53,27 +59,35 @@ async function buildSignedCopyEmail(contract, customer = {}) {
   const title = contract.title || 'Waves Agreement';
   const signedOn = formatSignedDate(contract.signed_at);
   const signedBy = contract.signed_name || customer.first_name || '—';
+  const thirdParty = isThirdPartyContract(contract);
+  const greetingName = thirdParty ? firstNameFromFull(contract.recipient_name || signedBy) : firstName(customer);
+  const roleLabel = thirdParty ? thirdPartyRoleLabel(contract.recipient_role) : null;
+  const behalfCustomer = thirdParty ? frozenCustomerName(contract, customer, 'Customer') : null;
 
   const pdf = await buildContractPDFBuffer(contract, customer, { signed: true });
+
+  const lines = [
+    ['Document', escapeHtml(title)],
+    ['Signed by', escapeHtml(signedBy)],
+    ...(thirdParty ? [['Signed on behalf of', escapeHtml(`${behalfCustomer} (${roleLabel})`)]] : []),
+    ['Signed on', escapeHtml(signedOn), true],
+  ];
 
   const html = wrapEmail({
     preheader: `Your signed copy of ${escapeHtml(title)}`,
     heading: 'Your signed copy',
-    intro: `Hi ${escapeHtml(firstName(customer))}, thank you for signing <strong>${escapeHtml(title)}</strong>. A signed copy is attached to this email for your records.`,
-    lines: [
-      ['Document', escapeHtml(title)],
-      ['Signed by', escapeHtml(signedBy)],
-      ['Signed on', escapeHtml(signedOn), true],
-    ],
+    intro: `Hi ${escapeHtml(greetingName)}, thank you for signing <strong>${escapeHtml(title)}</strong>. A signed copy is attached to this email for your records.`,
+    lines,
   });
 
   const text = plainText([
-    `Hi ${firstName(customer)},`,
+    `Hi ${greetingName},`,
     '',
     `Thank you for signing ${title}. A signed copy is attached to this email for your records.`,
     '',
     `Document: ${title}`,
     `Signed by: ${signedBy}`,
+    ...(thirdParty ? [`Signed on behalf of: ${behalfCustomer} (${roleLabel})`] : []),
     `Signed on: ${signedOn}`,
     '',
     `Questions? Reply to this email or call ${WAVES_SUPPORT_PHONE_DISPLAY}.`,
@@ -92,6 +106,11 @@ async function buildSignedCopyEmail(contract, customer = {}) {
   };
 }
 
+function resolveSignedCopyRecipient(contract, customer) {
+  if (isThirdPartyContract(contract)) return String(contract.recipient_email || '').trim();
+  return contract.recipient_email || customer?.email || '';
+}
+
 // Fire-and-forget orchestration called from the public sign route after a
 // successful signature commit. Never throws into the request path.
 async function sendSignedContractCopy(contractId) {
@@ -108,7 +127,7 @@ async function sendSignedContractCopy(contractId) {
     .where({ id: contract.customer_id })
     .first('first_name', 'last_name', 'company_name', 'email');
 
-  const to = contract.recipient_email || customer?.email;
+  const to = resolveSignedCopyRecipient(contract, customer);
   if (!to) return { ok: false, skipped: 'no_recipient_email' };
   if (!sendgrid.isConfigured()) return { ok: false, skipped: 'sendgrid_unconfigured' };
 

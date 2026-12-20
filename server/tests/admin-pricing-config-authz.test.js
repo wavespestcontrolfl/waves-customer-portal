@@ -829,21 +829,37 @@ describe('a save names the value it started from', () => {
     const db = require('../models/db');
     const { transaction } = db;
     mockPricingConfigRow = { config_key: 'global_labor_rate', category: 'global', data: { value: 35 } };
-    // Stands in for the row lock: one transaction at a time, each reading the last one's write.
-    let turn = Promise.resolve();
-    db.transaction = (fn) => {
-      const run = turn.then(() => fn(db)).then((result) => {
-        const last = configWrites().at(-1);
-        if (last) mockPricingConfigRow = { ...mockPricingConfigRow, data: JSON.parse(last.payload.data) };
-        return result;
-      });
-      turn = run.catch(() => {});
-      return run;
+    // Two transactions at the same moment. A write shows to others when its transaction ends,
+    // and only `forUpdate()` makes a read wait for the one that holds the row.
+    let begin;
+    const both = new Promise((resolve) => { begin = resolve; });
+    let running = 0;
+    let rowFree = Promise.resolve();
+    db.transaction = async (fn) => {
+      let release = () => {};
+      let written;
+      const trx = (table) => {
+        const builder = db(table);
+        const { first, update } = builder;
+        let wait;
+        return Object.assign(builder, {
+          forUpdate() { wait = rowFree; rowFree = new Promise((resolve) => { release = resolve; }); return builder; },
+          async first() { await wait; return first(); },
+          async update(payload) { if (table === 'pricing_config') written = payload; return update(payload); },
+        });
+      };
+      running += 1;
+      if (running === 2) begin();
+      await both;
+      try { return await fn(trx); } finally {
+        if (written) mockPricingConfigRow = { ...mockPricingConfigRow, data: JSON.parse(written.data) };
+        release();
+      }
     };
     try {
       await withServer(async (baseUrl) => {
-        const both = await Promise.all([save(baseUrl, { value: 38 }, { value: 35 }), save(baseUrl, { value: 40 }, { value: 35 })]);
-        expect(both.map((res) => res.status).sort()).toEqual([200, 409]);
+        const answers = await Promise.all([save(baseUrl, { value: 38 }, { value: 35 }), save(baseUrl, { value: 40 }, { value: 35 })]);
+        expect(answers.map((res) => res.status).sort()).toEqual([200, 409]);
         expect(configWrites()).toHaveLength(1);
       });
     } finally { db.transaction = transaction; }

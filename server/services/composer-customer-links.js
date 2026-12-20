@@ -1836,6 +1836,12 @@ async function checkReceiptLinks(ctx, shortRows, onRecipientAccount) {
 // Delivered-live is judged under the row lock at activation. Either way a
 // marketing customer guide refuses (GH Codex #3844 r4 P1). Every verified
 // link lands in `contracts` as { id, tokenHash, delivered }.
+async function contractLinkEligibilityRefusal(ctx, row) {
+  if (require('../config/contract-third-party').isNonCustomerContract(row)) return refuseSend(THIRD_PARTY_CONTRACT_REFUSAL);
+  if (await isMarketingGuideContract(row)) return refuseSend(MARKETING_GUIDE_REFUSAL);
+  return (await ownedByRecipient(ctx, row.customer_id, 'contract signing link')) || (await unsignableContractRefusal(row));
+}
+
 async function checkContractLinks(ctx, contracts) {
   const NOT_LIVE = 'This contract signing link is expired or no longer live — remove it and insert a fresh one.';
   const terminal = (status) => ['signed', 'cancelled', 'voided', 'expired'].includes(String(status || '').toLowerCase());
@@ -1850,8 +1856,7 @@ async function checkContractLinks(ctx, contracts) {
       const dead = terminal(row.status)
         || (row.share_token_expires_at && new Date(row.share_token_expires_at).getTime() <= Date.now());
       if (dead) return refuseSend(NOT_LIVE);
-      if (await isMarketingGuideContract(row)) return refuseSend(MARKETING_GUIDE_REFUSAL);
-      const bad = (await ownedByRecipient(ctx, row.customer_id, 'contract signing link')) || (await unsignableContractRefusal(row));
+      const bad = await contractLinkEligibilityRefusal(ctx, row);
       if (bad) return bad;
       ctx.bearers += 1;
       if (!contracts.some((c) => c.tokenHash === tokenHash)) contracts.push({ id: row.id, tokenHash, delivered: true });
@@ -1865,8 +1870,7 @@ async function checkContractLinks(ctx, contracts) {
     if (!contract || !shareLinkWritableStatuses(contract).includes(String(contract.status || '').toLowerCase())) {
       return refuseSend(NOT_LIVE);
     }
-    if (await isMarketingGuideContract(contract)) return refuseSend(MARKETING_GUIDE_REFUSAL);
-    const bad = (await ownedByRecipient(ctx, contract.customer_id, 'contract signing link')) || (await unsignableContractRefusal(contract));
+    const bad = await contractLinkEligibilityRefusal(ctx, contract);
     if (bad) return bad;
     ctx.bearers += 1;
     if (!contracts.some((c) => c.tokenHash === tokenHash)) contracts.push({ id: contract.id, tokenHash, delivered: false });
@@ -2832,9 +2836,11 @@ const CONTRACT_LINKABLE_STATUSES = ['draft', 'sent', 'viewed'];
 // The customer_contracts columns the marketing-guide predicate reads (plus
 // the template id its joined columns come from).
 const CONTRACT_GUIDE_COLUMNS = ['contract_type', 'document_template_id', 'document_render_summary', 'requires_signature_snapshot'];
+const THIRD_PARTY_CONTRACT_REFUSAL = 'Third-party contracts are email-only — send them from the Contracts page instead of customer SMS.';
+
 // payment_method_id feeds the public sign handler's eligibility re-read
 // (unsignableContractReason, the share-link writer's — GH Codex #3851 r2 P2).
-const CONTRACT_SIGN_COLUMNS = ['payment_method_id'];
+const CONTRACT_SIGN_COLUMNS = ['payment_method_id', 'recipient_type'];
 
 async function unsignableContractRefusal(contract) {
   const reason = await require('../routes/admin-contracts').unsignableContractReason(contract);
@@ -2903,6 +2909,7 @@ async function buildContractSigningLink(customerIds) {
       .offset(offset)
       .limit(PAGE);
     for (const candidate of rows) {
+      if (require('../config/contract-third-party').isNonCustomerContract(candidate)) continue;
       if (!(await isMarketingGuideContract(candidate))) { row = candidate; break; }
     }
     if (row || rows.length < PAGE) break;

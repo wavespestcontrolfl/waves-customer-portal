@@ -167,6 +167,9 @@ describe('estimate property input ownership', () => {
         change('Customer property', PROPERTY_B.id);
       } else if (replacement === 'incoming prefill') {
         view.rerender(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS_B} /></MemoryRouter>);
+        // A new link is a new quote: the services are chosen again.
+        selectService('Pest Control');
+        selectService('Tree & Shrub');
       } else if (replacement === 'autocomplete') {
         expect(placeChanged).toBeTypeOf('function');
         act(() => placeChanged());
@@ -186,7 +189,7 @@ describe('estimate property input ownership', () => {
       const saved = await generateAndSave();
       expect(saved).toMatchObject({ address: ADDRESS_B, propertyId: replacement === 'saved property' ? PROPERTY_B.id : null });
       expect(saved.estimateData.engineRequest.profile).toMatchObject({ homeSqFt: 4200, stories: 1, estimatedBedAreaSf: 900, palmCount: 12 });
-      expect(saved.estimateData.inputs._manualFields).not.toContain('homeSqFt');
+      expect(saved.estimateData.inputs._manualFields || []).not.toContain('homeSqFt');
       if (replacement === 'customer selection' || replacement === 'saved property') expect(saved.customerId).toBe(OWNER.id);
     },
   );
@@ -283,6 +286,96 @@ it('starts the next customer with no prior-customer notes or discounts while ret
   const saved = await generateAndSave();
   expect(saved.notes).toBe('');
   expect(saved.estimateData.inputs.serviceSpecificDiscountKeys).toEqual([]);
+});
+
+describe('one builder per quote', () => {
+  const tree = (props) => <MemoryRouter><EstimateToolViewV2 {...props} /></MemoryRouter>;
+  const sent = (method) => fetchMock.mock.calls.filter(([, options]) => options?.method === method).map(([, options]) => JSON.parse(options.body));
+  const answer = (match, reply) => {
+    const base = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation((url, options) => (match(String(url), options) ? reply() : base(url, options)));
+  };
+  const priceAndSave = () => {
+    selectService('Pest Control');
+    change('Home Sq Ft', '2400');
+    return generateAndSave();
+  };
+
+  it('a link for another lead starts a new quote and never saves into the open one', async () => {
+    answer((url) => url.endsWith('/edit-source'), () => Promise.resolve(jsonResponse({ ...SOURCE, customerId: null, notes: 'Only for the first lead.' })));
+    const view = render(tree({ editEstimateId: SOURCE.id }));
+    await screen.findByDisplayValue('Only for the first lead.');
+    view.rerender(tree({ initialLeadId: 'qa-lead-b', initialCustomerName: 'QA Second', initialAddress: ADDRESS_B }));
+    expect(screen.getByRole('heading', { name: 'Create estimate' })).toBeInTheDocument();
+    const saved = await priceAndSave();
+    expect(saved).toMatchObject({ leadId: 'qa-lead-b', customerName: 'QA Second', customerPhone: '', address: ADDRESS_B, notes: '' });
+    expect(sent('PUT')).toEqual([]);
+  });
+
+  it('a save that finishes after another quote was opened leaves that quote alone', async () => {
+    const pending = deferred();
+    answer((url, options) => options?.method === 'PUT' && !JSON.parse(options.body).dryRun, () => pending.promise);
+    const onDraftSaved = vi.fn();
+    const view = render(tree({ editEstimateId: SOURCE.id, onDraftSaved }));
+    await screen.findByDisplayValue('QA Contact');
+    change('Customer name', 'QA Contact Two');
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft', exact: true }));
+    await waitFor(() => expect(sent('PUT')).toHaveLength(2));
+    view.rerender(tree({ initialCustomerName: 'QA Second', initialAddress: ADDRESS_B, onDraftSaved }));
+    await act(async () => pending.resolve(jsonResponse({ id: SOURCE.id, status: 'draft', editVersion: 'next' })));
+    expect(onDraftSaved).not.toHaveBeenCalled();
+    expect((await priceAndSave()).customerName).toBe('QA Second');
+    expect(sent('PUT')).toHaveLength(2);
+  });
+
+  it('"Next estimate" keeps the services and the plan, and nothing measured, counted or confirmed for the last home', async () => {
+    const plan = { svcPest: true, pestFreq: '6', lawnFreq: '12', mosquitoProgram: 'seasonal9' };
+    answer((url) => url.endsWith('/edit-source'), () => Promise.resolve(jsonResponse({
+      ...SOURCE, billByInvoice: true, showOneTimeOption: true, inputs: {
+        ...SOURCE.inputs, ...plan, grassType: 'bahia', thatchProbe1Inches: '0.8', meshLinearFeet: '120', birdBoxQuantity: '4',
+        bedbugRooms: '3', foamPoints: '9', trapOnlyExtraCallbackCount: '2', exclWaive: 'YES', exclSealScope: 'whole_home',
+        exclusionChecklist: ['soffit'], exclRoofStyle: 'barrel_tile', exclBarrelEaveFt: '40',
+        rgTrappingCompleted: true, rgExclusionCompleted: true, rgNoActivityAfterFinalCheck: true,
+      },
+    })));
+    render(tree({ editEstimateId: SOURCE.id }));
+    await screen.findByDisplayValue('QA Contact');
+    const shownFromTop = [];
+    Element.prototype.scrollIntoView = function scrollIntoView() { shownFromTop.push(this.querySelector('h1')?.textContent); };
+    fireEvent.click(screen.getByRole('button', { name: 'Next estimate (keep services)' }));
+    delete Element.prototype.scrollIntoView;
+    expect(shownFromTop).toEqual(['Create estimate']);
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    change('Customer name', 'QA Next customer');
+    change('Home Sq Ft', '2400');
+    const saved = await generateAndSave();
+    expect(saved).toMatchObject({ billByInvoice: false, showOneTimeOption: false });
+    expect(saved.estimateData.inputs).toMatchObject({
+      ...plan, grassType: 'st_augustine', thatchProbe1Inches: '', meshLinearFeet: '', birdBoxQuantity: '1',
+      bedbugRooms: '1', foamPoints: '5', trapOnlyExtraCallbackCount: '0', exclWaive: 'NO', exclSealScope: 'spot',
+      exclusionChecklist: [], exclRoofStyle: '', exclBarrelEaveFt: '',
+      rgTrappingCompleted: false, rgExclusionCompleted: false, rgNoActivityAfterFinalCheck: false,
+    });
+  });
+
+  it('"Quote next" keeps the other addresses from the call for the property after it', async () => {
+    answer((url) => url.endsWith('/leads/qa-lead'), () => Promise.resolve(jsonResponse({ lead: { extracted_data: { additional_properties: [
+      { address_line1: '300 Example Court', city: 'Venice', zip: '34285' }, { address_line1: '400 Example Court', city: 'Venice', zip: '34285' },
+    ] } } })));
+    render(tree({ initialLeadId: 'qa-lead', initialCustomerName: 'QA Contact', initialAddress: ADDRESS_A }));
+    await screen.findByText('400 Example Court, Venice, FL 34285');
+    const first = await priceAndSave();
+    await screen.findByText(/Draft saved/);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Quote next' })[0]);
+    expect(screen.getByLabelText('Service address')).toHaveValue('300 Example Court, Venice, FL 34285');
+    expect(screen.getByText('400 Example Court, Venice, FL 34285')).toBeInTheDocument();
+    selectService('Pest Control');
+    change('Home Sq Ft', '1800');
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save draft', exact: true }));
+    await waitFor(() => expect(sent('POST').filter((body) => body.clientDraftId)).toHaveLength(2));
+    expect(sent('POST').filter((body) => body.clientDraftId)[1]).toMatchObject({ groupWithEstimateId: first.clientDraftId, leadId: null, customerName: 'QA Contact' });
+  });
 });
 
 it('resolves the live customer phone before messaging from a reopened estimate', async () => {

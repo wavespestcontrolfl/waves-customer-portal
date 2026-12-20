@@ -28,6 +28,8 @@ const ALWAYS_HELD_REASONS = {
   INVOICE_CHEMICAL_ADDON_HOLD: (err) => err.message || 'Invoice is held for office chemical add-on review',
   deposit_settlement_pending: (err) => err.message,
   INVOICE_VISIT_TERMINAL_UNVOIDED: (err) => err.message,
+  // A leg timed out after the provider had it: the send keeps its claim until an operator has checked.
+  INVOICE_DELIVERY_OUTCOME_UNCERTAIN: () => 'No confirmation came back, so the invoice may have gone out. Check before you send it again',
 };
 
 function firstDeliveryOutcome(err, firstDeliveryOnly) {

@@ -391,7 +391,7 @@ const FIELD_OPS_ITEM_IDS = [
 const NAV_SECTION_DEFINITIONS = [
   { section: "Daily", itemIds: ["alerts", "today", "schedule", "communications", "pipeline", "customers", "dashboard"] },
   { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes", "books"] },
-  { section: "Field Ops", itemIds: FIELD_OPS_ITEM_IDS },
+  { section: "Field", itemIds: FIELD_OPS_ITEM_IDS },
   { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids", "priceMatch"] },
   { section: "Team & System", itemIds: ["staff", "recruiting", "contracts", "gateCodes", "agents", "settings"] },
 ];
@@ -475,7 +475,7 @@ export const ADMIN_WORKSPACE_DESTINATIONS = Object.values(ADMIN_NAV_ITEMS)
   }));
 
 // 5 flat desktop sidebar groups (owner 2026-12-01): Daily stays expanded as
-// one-click rows at top; Money, Field Ops, Growth, and Team & System collapse.
+// one-click rows at top; Money, Field, Growth, and Team & System collapse.
 const WORKSPACE_GROUPS = [
   {
     id: "daily",
@@ -494,7 +494,7 @@ const WORKSPACE_GROUPS = [
   },
   {
     id: "fieldOps",
-    label: "Field Ops",
+    label: "Field",
     icon: Wrench,
     itemIds: FIELD_OPS_ITEM_IDS,
     section: "Manage",
@@ -519,8 +519,8 @@ const WORKSPACE_GROUPS = [
 // collapsible business groups (no Quick access block).
 const MOBILE_BUSINESS_GROUPS = [
   { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes", "books"] },
-  { id: "fieldOps", label: "Field Ops", icon: Wrench, itemIds: ["today", ...FIELD_OPS_ITEM_IDS] },
-  { id: "salesExtras", label: "Sales Extras", icon: ClipboardList, itemIds: ["pipeline", "bids", "priceMatch", "contracts", "gateCodes"] },
+  { id: "fieldOps", label: "Field", icon: Wrench, itemIds: ["today", ...FIELD_OPS_ITEM_IDS] },
+  { id: "salesExtras", label: "Sales", icon: ClipboardList, itemIds: ["pipeline", "bids", "priceMatch", "contracts", "gateCodes"] },
   { id: "growth", label: "Growth", icon: Megaphone, itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals"] },
   { id: "team", label: "Team", icon: Users, itemIds: ["staff", "recruiting"] },
 ];

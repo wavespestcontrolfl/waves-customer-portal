@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
-import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import FillOpenHoursPanel from "./FillOpenHoursPanel";
 import { adminFetch } from "../../utils/admin-fetch";
@@ -91,6 +91,27 @@ describe("FillOpenHoursPanel", () => {
     expect(screen.getByTestId("location-spy")).toHaveTextContent("/admin/schedule?date=2026-12-03&appointment=vis-1");
 
     fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
+    await waitFor(() => {
+      expect(adminFetch).toHaveBeenCalledWith("/admin/schedule/open-hours-fill/refresh", { method: "POST" });
+    });
+  });
+
+  test("says when expired quotes and lapsed customers could not be checked, with a retry", async () => {
+    adminFetch.mockResolvedValue({ totalOpenHours: 3, slots: 1, fillError: null, winbackFailed: true, blocks: [
+      { day: "2026-11-30", dayLabel: "Mon Nov 30", techId: "t1", techName: "Adam", startMin: 600, startLabel: "10:00 AM", endLabel: "1:00 PM", openSpan: "3 h", candidates: [], winbackCandidates: [] },
+    ] });
+    render(
+      <MemoryRouter>
+        <FillOpenHoursPanel />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Fill Open Hours/i }));
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("Expired quotes and lapsed customers could not be checked.");
+    expect(screen.getByRole("button", { name: "Viewed expired" })).toBeInTheDocument(); // not "(0)"
+    expect(screen.getByRole("button", { name: "Lapsed / one-time" })).toBeInTheDocument();
+    expect(screen.queryByText(/No close fit matched this block yet/i)).not.toBeInTheDocument();
+    fireEvent.click(within(notice).getByRole("button"));
     await waitFor(() => {
       expect(adminFetch).toHaveBeenCalledWith("/admin/schedule/open-hours-fill/refresh", { method: "POST" });
     });
