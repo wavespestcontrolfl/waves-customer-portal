@@ -151,7 +151,8 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     expect(card).toHaveTextContent('Window ending soon');
 
     // Message client reuses CustomerSmsPanel with the live "Running behind" quick reply.
-    fireEvent.click(screen.getByRole('button', { name: 'Message' }));
+    // The notice can arrive before the schedule enables the visit actions.
+    fireEvent.click(await screen.findByRole('button', { name: 'Message' }));
     expect(mocks.openMessages).toHaveBeenCalledTimes(1);
     const [customerArg, optsArg] = mocks.openMessages.mock.calls[0];
     expect(customerArg).toMatchObject({ id: 'cust-1', phone: '+19415550199' });

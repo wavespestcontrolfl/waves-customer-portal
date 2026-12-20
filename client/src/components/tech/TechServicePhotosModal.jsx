@@ -286,7 +286,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   return createPortal(
     <UiSurface
       density="touch" data-inspection-mode={inspectionAttr}
-      className={cn('tech-visit-surface tech-visit-overlay', isMobile && 'tech-visit-overlay--fullscreen', ...portalClasses)}
+      className={cn('tech-visit-surface tech-visit-overlay tech-service-photos', isMobile && 'tech-visit-overlay--fullscreen', ...portalClasses)}
       style={{ '--tech-vh': `1${DVH}` }}
       onClick={(event) => {
         event.stopPropagation();
