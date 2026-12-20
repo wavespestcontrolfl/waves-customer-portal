@@ -37,6 +37,14 @@ function parseBlockTarget(override, blockInput) {
   };
 }
 
+// The phone shows one share sheet at a time, and two files of one name would take one place there.
+let lastSave = Promise.resolve();
+function saveInTurn(blob, filename) {
+  const saved = lastSave.then(() => downloadBlob(blob, filename));
+  lastSave = saved.catch(() => {});
+  return saved;
+}
+
 export default function useEmailInbox(active, clearDraftResult) {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
@@ -495,7 +503,7 @@ export default function useEmailInbox(active, clearDraftResult) {
         },
       );
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      await downloadBlob(await r.blob(), att.filename || "attachment");
+      await saveInTurn(await r.blob(), att.filename || "attachment");
     } catch {
       if (request !== attachmentSequenceRef.current) return;
       setActionFeedback({ error: true, message: "Could not download the attachment. Try again.", source: "attachment" });

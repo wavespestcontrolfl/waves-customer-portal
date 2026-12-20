@@ -53,10 +53,11 @@ const PUT_AWAY_SQL = `NOT ${hasLabelSql('SENT', 'SPAM', 'TRASH')}`;
 // A whole word of the mail's label ("invoice", "leads", "complaints") finds that mail.
 const LABEL_SEARCH_SQL = "regexp_replace(lower(btrim(?::text, '%')), 's$', '') = ANY (string_to_array(COALESCE(emails.classification, ''), '_'))";
 // HTML-only mail has no text part: a search word is found between the tags, not inside a tag or a style rule.
+// Our own replies start with plain words, so the start and the end of the mail count as edges too.
 // Inbox mail and our own replies only, since the whole archive takes far too long. The cheap checks stand first.
 const SEARCH_WORD_REGEX_SQL = "regexp_replace(regexp_replace(?::text, '^%|%$', '', 'g'), '([.+*\\?()[\\]{}|^$])', '\\\\\\1', 'g')";
 const HTML_WORDS_SQL = `(COALESCE(emails.body_text, '') = '' AND (NOT emails.is_archived OR ${hasLabelSql('SENT')})
-  AND emails.body_html ~* ('>[^<]*' || ${SEARCH_WORD_REGEX_SQL} || '[^<]*<(\\?!/style)'))`;
+  AND emails.body_html ~* ('(^|>)[^<]*' || ${SEARCH_WORD_REGEX_SQL} || '[^<]*($|<(\\?!/style))'))`;
 const LIST_COLUMNS = ['id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address',
   'reply_to', 'subject', 'snippet', 'has_attachments', 'received_at', 'is_read', 'is_starred',
   'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id'];

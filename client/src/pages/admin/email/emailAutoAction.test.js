@@ -5,6 +5,10 @@ describe("autoActionNote", () => {
   it("keeps the labels for other categories", () => {
     expect(autoActionNote({ classification: "lead_inquiry" }).text).toBe("Lead created");
     expect(autoActionNote({ classification: "other" })).toBeNull();
+    // Released from Spam Hold, but the step after it failed: no "Lead created" or "Flagged urgent" yet.
+    for (const classification of ["lead_inquiry", "complaint", "spam", "other"]) {
+      expect(autoActionNote({ classification, auto_action: "spam_reclass_retry" })).toEqual({ text: "Release did not finish", needsReview: true });
+    }
   });
   it("says Expense logged only for an invoice linked to an expense", () => {
     expect(autoActionNote({ classification: "vendor_invoice", expense_id: "e1", auto_action: "expense_created:42" })).toEqual({ text: "Expense logged", needsReview: false });

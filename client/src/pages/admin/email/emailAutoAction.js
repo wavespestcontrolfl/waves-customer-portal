@@ -55,7 +55,9 @@ const REGULATORY_ACTION_NOTES = {
   regulatory_digest_only: { text: "Weekly gov summary", needsReview: false },
 };
 
-const APPROVED_CLEANUP_NOTES = {
+// These outcomes are named whatever the mail's label is.
+const OUTCOME_NOTES = {
+  spam_reclass_retry: { text: "Release did not finish", needsReview: true },
   owner_approved_unsub_confirmed_trashed: { text: "Unsubscribed & trashed (approved)", needsReview: false },
   owner_approved_unsub_trashed: { text: "Trashed (approved sender)", needsReview: false },
 };
@@ -64,7 +66,7 @@ const APPROVED_CLEANUP_NOTES = {
 export function autoActionNote(email) {
   const classification = email?.classification;
   const action = String(email?.auto_action || "");
-  if (APPROVED_CLEANUP_NOTES[action]) return APPROVED_CLEANUP_NOTES[action];
+  if (OUTCOME_NOTES[action]) return OUTCOME_NOTES[action];
   if (classification === "marketing_newsletter") return newsletterActionNote(action);
   if (classification === "spam") return spamActionNote(action);
   if (classification === "regulatory") return REGULATORY_ACTION_NOTES[action] || null;

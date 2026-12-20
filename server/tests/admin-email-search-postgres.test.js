@@ -70,8 +70,8 @@ jest.setTimeout(30000);
       mail('sent', { is_archived: true, label_ids: JSON.stringify(['SENT']), gmail_thread_id: 'thread-1', body_text: 'Sent words about palmetto' }),
       mail('draft', { is_archived: true, label_ids: JSON.stringify(['DRAFT']), gmail_thread_id: 'thread-1', body_text: 'Draft words about palmetto' }),
       mail('html', { body_html: '<html><head><STYLE type="text/css"><!-- p > b { margin: 0 } --></style></head><body><a href="https://shop.example.invalid/track">Your <b>bromeliad</b> order</a><style>.x{}</style> shipped, kit 4.50 (new)</body></html>' }),
-      mail('html-other', { body_html: '<p>Batch 4x50</p>' }),
-      mail('html-sent', { is_archived: true, label_ids: JSON.stringify(['SENT']), body_html: '<div>We moved the bromeliad bed</div>' }),
+      mail('html-other', { body_html: '<p>Batch 4x50</p>Regards from the hibiscus club' }),
+      mail('html-sent', { is_archived: true, label_ids: JSON.stringify(['SENT']), body_html: 'We moved the bromeliad bed.<br>See you Friday<div><br></div><div dir="ltr" class="gmail_signature">Example sender</div>' }),
       mail('html-put-away', { is_archived: true, body_html: '<div>Old bromeliad offer</div>' }),
       mail('spam', { is_archived: true, label_ids: JSON.stringify(['SPAM']) }),
       mail('trashed', { is_archived: true, label_ids: JSON.stringify(['TRASH', 'IMPORTANT']) }),
@@ -96,6 +96,7 @@ jest.setTimeout(30000);
     ['a percent sign, as plain text', '100%', []],
     ['words of mail that has only HTML', 'bromeliad shipped', ['html']],
     ['a dot in such mail as a plain dot', '4.50', ['html']],
+    ['the last words of such mail, with no tag behind them', 'hibiscus', ['html-other']],
     ['no style rule of such mail', 'margin', []],
     ['no link address of such mail', 'shop.example.invalid', []],
   ])('search finds %s', async (_label, search, found) => {

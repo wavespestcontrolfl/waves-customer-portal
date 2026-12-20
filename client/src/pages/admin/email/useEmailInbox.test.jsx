@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const adminFetch = vi.fn();
 vi.mock("./emailApi", () => ({ adminFetch: (...args) => adminFetch(...args) }));
+const saveBlobNative = vi.fn(async () => false);
+vi.mock("../../../native/nativeFile", () => ({ saveBlobNative: (...args) => saveBlobNative(...args) }));
 
 import useEmailInbox from "./useEmailInbox";
 
@@ -154,6 +156,22 @@ describe("useEmailInbox reclassify and attachment feedback", () => {
     await act(async () => { await result.current.handleDownloadAttachment(row, att); });
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     await act(async () => { rejectFirst(new Error("network")); await pending; });
+    expect(result.current.actionFeedback).toBeNull();
+  });
+
+  it("hands the phone one attachment at a time, so a file of the same name cannot replace the one being shared", async () => {
+    let closeSheet;
+    saveBlobNative.mockClear();
+    saveBlobNative.mockImplementationOnce(() => new Promise((resolve) => { closeSheet = resolve; })).mockResolvedValueOnce(true);
+    handlers["/api/admin/email/message/m1/attachment/"] = () => Promise.resolve({ ok: true, status: 200, blob: () => Promise.resolve(new Blob(["x"])) });
+    const { result } = renderHook(() => useEmailInbox(true, () => {}), { wrapper });
+    await flush();
+    let both;
+    act(() => { both = ["a1", "a2"].map((id) => result.current.handleDownloadAttachment(row, { gmail_attachment_id: id, filename: "invoice.pdf" })); });
+    await flush();
+    expect(saveBlobNative).toHaveBeenCalledTimes(1);
+    await act(async () => { closeSheet(true); await Promise.all(both); });
+    expect(saveBlobNative).toHaveBeenCalledTimes(2);
     expect(result.current.actionFeedback).toBeNull();
   });
 
