@@ -33,7 +33,15 @@ const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // True once every save now on its way has landed, false if one failed. The tabs wait
 // for it: a failed save is never hidden, and Margins never reads a price mid-save.
 let onTheWay = Promise.resolve(true);
-export const pricesSaved = () => onTheWay;
+export async function pricesSaved() {
+  let waitedFor;
+  let saved = true;
+  while (waitedFor !== onTheWay) { // another save can start while this waits
+    waitedFor = onTheWay;
+    saved = (await waitedFor) && saved;
+  }
+  return saved;
+}
 function track(request) {
   const all = Promise.all([onTheWay, request.then(() => true, () => false)]).then((landed) => landed.every(Boolean));
   onTheWay = all;

@@ -99,22 +99,43 @@ describe("Pricing admin new UI foundation", () => {
     expect(await screen.findByRole("table", { name: "Service margins" })).toBeInTheDocument();
   });
 
-  it("a save that fails first does not hide that an earlier one is still on its way", async () => {
+  const marginRequests = () => fetch.mock.calls.filter(([url]) => String(url).endsWith("/margin-check"));
+  function editPrice(value) {
+    fireEvent.click(screen.getAllByTitle("Click to edit")[0]);
+    fireEvent.change(screen.getByRole("spinbutton", { name: "" }), { target: { value } });
+    fireEvent.blur(screen.getByRole("spinbutton", { name: "" }));
+  }
+  // Opens Prices with every save held; the test lands them in the order it wants.
+  async function openPricesWithHeldSaves() {
     const landings = [];
     const answer = fetch.getMockImplementation();
     fetch.mockImplementation(async (url, options = {}) => (options.method === "PUT" ? new Promise((resolve) => { landings.push(resolve); }) : answer(url, options)));
     renderPricing("");
     fireEvent.click(await screen.findByText("Loaded labor rate"));
-    for (const [index, value] of [[0, "42"], [0, "43"]]) {
-      fireEvent.click(screen.getAllByTitle("Click to edit")[index]);
-      fireEvent.change(screen.getByRole("spinbutton", { name: "" }), { target: { value } });
-      fireEvent.blur(screen.getByRole("spinbutton", { name: "" }));
-    }
+    return landings;
+  }
+
+  it("Margins also waits for a price saved while the tab was already waiting", async () => {
+    const landings = await openPricesWithHeldSaves();
+    editPrice("42");
+    fireEvent.click(screen.getByRole("button", { name: "Margins" }));
+    editPrice("43");
+    await waitFor(() => expect(landings).toHaveLength(2));
+    await act(async () => landings[0](response({ success: true })));
+    expect(marginRequests()).toEqual([]);
+    await act(async () => landings[1](response({ success: true })));
+    expect(await screen.findByRole("table", { name: "Service margins" })).toBeVisible();
+  });
+
+  it("a save that fails first does not hide that an earlier one is still on its way", async () => {
+    const landings = await openPricesWithHeldSaves();
+    editPrice("42");
+    editPrice("43");
     await waitFor(() => expect(landings).toHaveLength(2));
     await act(async () => landings[1](response({ error: "Synthetic refusal" }, 500)));
     fireEvent.click(screen.getByRole("button", { name: "Margins" }));
     await act(async () => {});
-    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/margin-check"))).toEqual([]);
+    expect(marginRequests()).toEqual([]);
     await act(async () => landings[0](response({ success: true })));
     expect(screen.getByRole("button", { name: "Prices" })).toHaveAttribute("aria-current", "page");
   });
