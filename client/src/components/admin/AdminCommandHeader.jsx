@@ -128,7 +128,6 @@ function withHeaderDefaults(rawProps) {
 const PHONE_TITLE_ALIASES = {
   Recovery: "Billing recovery",
   Social: "Social media",
-  "Gate codes": "Neighborhood gate codes",
   Matching: "Price match",
 };
 

@@ -65,13 +65,10 @@ describe("grouped workspaces (5 flat groups)", () => {
     expect(getAdminWorkspaceSelection({ pathname: '/admin/bids' })).toEqual({ groupId: 'growth', itemId: 'bids' });
     expect(getAdminWorkspaceSelection({ pathname: '/admin/bids', search: '?tab=kit' })).toEqual({ groupId: 'growth', itemId: 'bids' });
     expect(techIds).not.toEqual(expect.arrayContaining(['contracts', 'toolHealth', 'pipeline']));
-    expect(techIds).not.toContain('gateCodes');
-    expect(adminIds).toContain('gateCodes');
-    const gatePath = '/admin/customers/gate-codes';
-    expect(isAdminNavItemActive(ADMIN_NAV_ITEMS.gateCodes, gatePath)).toBe(true);
-    expect(isAdminNavItemActive(ADMIN_NAV_ITEMS.customers, gatePath)).toBe(false);
+    // Gate codes is a Schedule tab, never a Menu destination of its own.
+    expect(adminIds).not.toContain('gateCodes');
     expect(isAdminNavItemActive(ADMIN_NAV_ITEMS.customers, '/admin/customers/abc')).toBe(true);
-    expect(getAdminWorkspaceSelection({ pathname: gatePath }).itemId).toBe('gateCodes');
+    expect(getAdminWorkspaceSelection({ pathname: '/admin/dispatch', search: '?tab=gate-codes' }).itemId).toBe('schedule');
   });
 
   it("resolves pipeline, estimate proposals, and redirected Schedule", () => {
@@ -190,7 +187,7 @@ describe("admin navigation registry", () => {
       { id: "money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes", "books"] },
       { id: "fieldOps", itemIds: ["jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"] },
       { id: "growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids", "priceMatch"] },
-      { id: "teamSystem", itemIds: ["staff", "recruiting", "contracts", "gateCodes", "agents", "settings"] },
+      { id: "teamSystem", itemIds: ["staff", "recruiting", "contracts", "agents", "settings"] },
     ]);
   });
 
@@ -313,7 +310,6 @@ describe("role scoping (adminOnly)", () => {
     expect(isPathAdminOnly("/admin/revenue")).toBe(true);
     expect(isPathAdminOnly("/admin/not-a-page")).toBe(true);
     expect(isPathAdminOnly("/admin/customers/duplicates")).toBe(true);
-    expect(isPathAdminOnly("/admin/customers/gate-codes")).toBe(true);
     expect(isPathAdminOnly("/admin/settings/pest-pressure")).toBe(true);
     expect(isPathAdminOnly("/admin/turf-height")).toBe(true);
     expect(isPathAdminOnly("/admin")).toBe(false);

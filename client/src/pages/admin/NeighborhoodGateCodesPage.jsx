@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { KeyRound } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
   ActionFeedback, Badge, Button, Card, CardBody, Checkbox,
   Field, Input, SearchInput, Select, Textarea, UiSurface,
@@ -551,19 +549,9 @@ function deriveGateCodesView({ onlyNeighborhood, tab, unplaced, unplacedFailed, 
   };
 }
 
-function GateCodesHeader({ sections, activeTab, onTabChange, busy, onNew, showSearch, search, onSearchChange, toast }) {
+function GateCodesSearch({ showSearch, search, onSearchChange, toast }) {
   return (
     <>
-      <AdminCommandHeader hideSectionPicker
-        variant="workspace"
-        title="Neighborhood gate codes"
-        icon={KeyRound}
-        sections={sections}
-        activeKey={activeTab}
-        onSectionChange={onTabChange}
-        ariaLabel="Gate codes view"
-        actions={[{ label: "+ New gate code", onClick: onNew, disabled: busy }]}
-      />
       {showSearch && (
         <div className="ui-field mb-3">
           <SearchInput aria-label="Search people, addresses or neighborhoods"
@@ -592,7 +580,7 @@ function GateCodesTabBody({ tab, found, unplacedProps, onRetry, onMore, onSave, 
   return children;
 }
 
-export default function NeighborhoodGateCodesPage() {
+export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
   // A link (a conflict bell, a customer's neighborhood) can open one neighborhood.
   const [searchParams, setSearchParams] = useSearchParams();
   const { onlyNeighborhood, requestedView } = readGateCodeParams(searchParams);
@@ -863,18 +851,17 @@ export default function NeighborhoodGateCodesPage() {
   const showEmpty = !loading && !readError && neighborhoods.length === 0;
 
   return (
-    <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
-      <GateCodesHeader
-        sections={sections}
-        activeTab={activeTab}
-        onTabChange={setTab}
-        busy={busyKey !== ""}
-        onNew={() => { closeForms(); setCreatingNew(true); }}
-        showSearch={showSearch}
-        search={search}
-        onSearchChange={setSearch}
-        toast={toast}
-      />
+    <>
+      {/* A Schedule tab: its views are the second row of the Schedule header. */}
+      {renderHubHeader({
+        secondarySections: sections,
+        secondaryActiveKey: activeTab,
+        onSecondaryChange: setTab,
+        secondaryAriaLabel: "Gate codes view",
+        actions: [{ label: "+ New gate code", onClick: () => { closeForms(); setCreatingNew(true); }, disabled: busyKey !== "" }],
+      })}
+    <UiSurface density="comfortable" className="p-3 sm:p-4">
+      <GateCodesSearch showSearch={showSearch} search={search} onSearchChange={setSearch} toast={toast} />
 
       <NewGateCodeDialog
         open={creatingNew}
@@ -1057,5 +1044,6 @@ export default function NeighborhoodGateCodesPage() {
       </>
       </GateCodesTabBody>
     </UiSurface>
+    </>
   );
 }
