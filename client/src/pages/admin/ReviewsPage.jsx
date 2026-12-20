@@ -2509,7 +2509,7 @@ export default function ReviewsPage() {
   return (
     <UiSurface density="comfortable">
       {" "}
-      <AdminCommandHeader
+      <AdminCommandHeader hideSectionPicker
         variant="workspace"
         title="Reviews"
         icon={Star}

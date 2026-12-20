@@ -3,7 +3,7 @@
 /**
  * Daily Forgotten-Money Net ($0/mo, read-only SQL truth + one daily admin bell).
  *
- * Surfaces three revenue/service leaks directly on the admin Schedule page
+ * Surfaces three revenue/service leaks in the admin Schedule follow-ups list
  * (`GET /api/admin/schedule/forgotten-money`) and in one daily morning bell:
  *   1. Unclosed `on_site` past visits (started by a tech, never completed/billed).
  *   2. Dropped confirmed phone bookings (reuses call-booking-miss-watchdog.js).
@@ -460,7 +460,7 @@ function buildDailyBellSpec(snapshot) {
   if (droppedBookingsCount) parts.push(`${droppedBookingsCount} dropped phone ${droppedBookingsCount === 1 ? 'booking' : 'bookings'}`);
   if (forgottenQuotesCount) parts.push(`${forgottenQuotesCount} unsent ${forgottenQuotesCount === 1 ? 'quote' : 'quotes'} >24h`);
 
-  const action = `review ${snapshot.totalCount} open ${snapshot.totalCount === 1 ? 'item' : 'items'} on Schedule`;
+  const action = `review ${snapshot.totalCount} open ${snapshot.totalCount === 1 ? 'follow-up' : 'follow-ups'}`;
   if (`${ALERT_AREA} — ${action}`.length > MAX_HEADLINE_CHARS) {
     throw new Error('forgotten money bell headline too long');
   }
@@ -487,7 +487,7 @@ function buildDailyBellSpec(snapshot) {
       action,
       why,
       severity: 'needs-you',
-      link: `/admin/dispatch?tab=schedule&date=${encodeURIComponent(snapshot.asOfDateEt)}`,
+      link: '/admin/dispatch?tab=schedule&view=follow-ups',
       subject: { type: 'check', id: 'forgotten-money-daily' },
       doneWhen: 'reviewed',
       who: 'person',

@@ -2024,14 +2024,6 @@
       "hash": "d8be6622ba22d377d932198d0159ecdb"
     },
     {
-      "endpoint": "/admin/route-scorecard/status",
-      "reviewed": "Handler + routeScorecardEnabled (day-scorecard.js): returns one boolean from an env gate; read end to end.",
-      "scope": "broad",
-      "signals": [],
-      "unresolved": [],
-      "hash": "e6cf50d9fce6839d958d383ef9aa7ad3"
-    },
-    {
       "endpoint": "/admin/schedule/annual-prepay-availability",
       "reviewed": "Handler + isEnabled: returns two gate booleans; read end to end. Re-reviewed 2026-11-29: pure read-only termite_bait % exclusion constants/helpers (WAVEGUARD.excludedFromPercentDiscount.termite_bait, termiteBaitOnlyExclusionKeys, annotateLegacyTermiteBaitRow, isExcludedOnlyRecurringMix); selects only, no new writes, signals, or outside calls. Re-reviewed 2026-11-29 (#8849 gate removals): admin-schedule.js dropped tsFastCompleteLive and lawnReserviceFastCompleteLive imports from feature-gates; handler reads, response, signals, and unresolved callees are unchanged.",
       "scope": "broad",

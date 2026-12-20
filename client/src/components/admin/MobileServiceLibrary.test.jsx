@@ -230,4 +230,64 @@ describe("MobileServiceLibrary", () => {
       await screen.findByRole("button", { name: "Saving…" }),
     ).toBeDisabled();
   });
+
+  it("hands Add Service to the shared header on catalog subview, closes expanded rows, and clears on subview changes", async () => {
+    const service = {
+      id: "fixture-service",
+      name: "Fixture Pest Service",
+      category: "pest_control",
+      is_active: true,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ services: [service] }),
+      })),
+    );
+    const onSecondaryNav = vi.fn();
+    const view = render(
+      <MobileServiceLibrary initialView="services" onSecondaryNav={onSecondaryNav} />,
+    );
+
+    const rowToggle = await screen.findByRole("button", { name: /Fixture Pest Service/ });
+    expect(screen.queryByRole("button", { name: "Add Service" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Categories" })).toBeInTheDocument();
+
+    const lastRegistration = onSecondaryNav.mock.calls.at(-1)[0];
+    expect(lastRegistration?.actions).toHaveLength(1);
+    expect(lastRegistration.actions[0].label).toBe("Add Service");
+    expect(lastRegistration.actions[0].icon).toBeTruthy();
+
+    fireEvent.click(rowToggle);
+    expect(rowToggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(rowToggle).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(rowToggle);
+    expect(rowToggle).toHaveAttribute("aria-expanded", "true");
+    // Triggering the shared header action opens the create form and closes the expanded row.
+    const { act } = await import("@testing-library/react");
+    act(() => {
+      lastRegistration.actions[0].onClick();
+    });
+    expect(rowToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Create" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
+
+    // Switching to Categories clears the header action; Back restores it.
+    fireEvent.click(screen.getByRole("button", { name: "Categories" }));
+    expect(await screen.findByRole("heading", { name: "Categories" })).toBeInTheDocument();
+    expect(onSecondaryNav.mock.calls.at(-1)[0]).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await screen.findByRole("searchbox", { name: "Search All Services" });
+    expect(onSecondaryNav.mock.calls.at(-1)[0]?.actions?.[0]?.label).toBe("Add Service");
+
+    // Switching to Discounts clears the header action.
+    view.rerender(
+      <MobileServiceLibrary initialView="discounts" onSecondaryNav={onSecondaryNav} />,
+    );
+    await waitFor(() => expect(onSecondaryNav.mock.calls.at(-1)[0]).toBeNull());
+  });
 });

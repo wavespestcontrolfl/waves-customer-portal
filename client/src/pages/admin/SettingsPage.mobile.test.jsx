@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "./SettingsPage";
@@ -67,6 +67,7 @@ describe("SettingsPage on mobile without ?tab=", () => {
     mountMobile("/admin/settings");
 
     expect(await screen.findByText("Company info", { exact: true })).toBeInTheDocument();
+    expect(screen.getByText("WaveGuard tiers")).toBeInTheDocument();
     expect(screen.queryByText("Redirected to More Menu")).not.toBeInTheDocument();
     expect(trackAdminPageView).toHaveBeenCalledWith({
       pathname: "/admin/settings",
@@ -86,6 +87,7 @@ describe("SettingsPage on mobile without ?tab=", () => {
     mountMobile("/admin/settings");
 
     expect(await screen.findByText("Company info", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText("WaveGuard tiers")).not.toBeInTheDocument();
     expect(screen.queryByText("Redirected to More Menu")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Integrations" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Scheduling" })).not.toBeInTheDocument();
@@ -101,11 +103,19 @@ it("shows staff settings even if the separate system status read never returns",
   expect(screen.getByRole("button", { name: "Integrations" })).toBeInTheDocument();
 });
 
-it.each([["admin", 11], ["technician", 2]])("limits the setting picker to the %s's own sections", async (role, count) => {
+it.each([["admin", 6], ["technician", 2]])("shows only the %s's settings tabs and reaches Usage without a picker", async (role, count) => {
   userRole = role;
   mountMobile("/admin/settings");
-  const picker = await screen.findByRole("combobox", { name: "Go to setting" });
-  expect(picker.options).toHaveLength(count);
-  fireEvent.change(picker, { target: { value: "usage" } });
+  await screen.findByText("Company info");
+  expect(screen.queryByRole("combobox", { name: "Go to setting" })).not.toBeInTheDocument();
+  const groups = within(screen.getByRole("navigation", { name: "Settings section" }));
+  expect(groups.getAllByRole("button")).toHaveLength(count);
+  fireEvent.click(groups.getByRole("button", { name: "Advanced" }));
+  if (role === "admin") {
+    const pages = within(screen.getByRole("navigation", { name: "Settings page" }));
+    fireEvent.click(pages.getByRole("button", { name: "Usage" }));
+  } else {
+    expect(screen.queryByRole("navigation", { name: "Settings page" })).not.toBeInTheDocument();
+  }
   expect(await screen.findByRole("heading", { name: "Portal usage" })).toBeInTheDocument();
 });

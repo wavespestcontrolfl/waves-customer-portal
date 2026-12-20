@@ -49,7 +49,6 @@
     "server/tests/admin-held-visit-dismiss-route.test.js": 1,
     "server/tests/admin-notif-dropped-alerts-policy.test.js": 1,
     "server/tests/admin-photo-assessments.test.js": 1,
-    "server/tests/admin-route-scorecard-route.test.js": 1,
     "server/tests/admin-schedule-create-stacking-gate.test.js": 1,
     "server/tests/admin-schedule-new-caller-link-route.test.js": 1,
     "server/tests/admin-schedule-preview-route.test.js": 1,

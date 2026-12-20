@@ -6,6 +6,7 @@ import {
   Image as ImageIcon,
 } from "lucide-react";
 import useIsMobile from "../../../hooks/useIsMobile";
+import { AdminMobileAction } from "../../../components/admin/AdminMobileActionSlot";
 import { etDateString } from "../../../lib/timezone";
 import {
   API_BASE, D, MONO, tint,
@@ -56,7 +57,56 @@ function renderFileTypeIcon(fileType) {
   return <IconComp size={22} strokeWidth={1.75} color={D.docIconFg} aria-hidden="true" />;
 }
 
-export function DocumentsTab({ showToast }) {
+function useScrollToUpload(ready, revealCount, ref) {
+  useEffect(() => {
+    if (ready && revealCount > 0) {
+      ref.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }
+  }, [ready, revealCount, ref]);
+}
+
+function DocumentsHeader({ docsArchived, showArchived, onToggleArchived, onUpload, mobileActionTarget }) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "center",
+        marginBottom: 16,
+        flexWrap: "wrap",
+        gap: 10,
+      }}
+    >
+      {" "}
+      <div style={{ fontSize: 16, fontWeight: 700, color: D.heading }}>
+        {docsArchived ? "Archived documents" : "Documents"}
+      </div>{" "}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button
+          onClick={onToggleArchived}
+          aria-pressed={showArchived}
+          style={sBtn(D.card, D.text)}
+        >
+          {showArchived ? "Show active" : "Show archived"}
+        </button>
+        {!showArchived && (
+          <AdminMobileAction target={mobileActionTarget} label="Upload Document" onClick={() => onUpload(true)}>
+            <button onClick={() => onUpload(false)} style={sBtn(D.teal, D.white)}>
+              + Upload Document
+            </button>
+          </AdminMobileAction>
+        )}
+      </div>{" "}
+    </div>
+  );
+}
+
+export function DocumentsTab({
+  showToast,
+  mobileActionTarget,
+  initialShowUpload = false,
+  onRevealUpload,
+}) {
   const isMobile = useIsMobile(640);
   const [docs, setDocs] = useState([]);
   const [techs, setTechs] = useState([]);
@@ -72,7 +122,10 @@ export function DocumentsTab({ showToast }) {
   // shows the other view's action while the next read is on its way.
   const [showArchived, setShowArchived] = useState(false);
   const [docsArchived, setDocsArchived] = useState(false);
-  const [showUpload, setShowUpload] = useState(false);
+  const [showUpload, setShowUpload] = useState(initialShowUpload);
+  const [revealCount, setRevealCount] = useState(initialShowUpload ? 1 : 0);
+  const uploadFormRef = useRef(null);
+  useScrollToUpload(!loading && showUpload, revealCount, uploadFormRef);
   const [uploadForm, setUploadForm] = useState({
     title: "",
     category: "general",
@@ -281,38 +334,17 @@ export function DocumentsTab({ showToast }) {
   return (
     <div>
       {" "}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 16,
-          flexWrap: "wrap",
-          gap: 10,
+      <DocumentsHeader
+        docsArchived={docsArchived}
+        showArchived={showArchived}
+        onToggleArchived={() => setShowArchived((value) => !value)}
+        onUpload={(reveal) => {
+          setShowUpload(true);
+          if (reveal) setRevealCount((count) => count + 1);
+          onRevealUpload?.();
         }}
-      >
-        {" "}
-        <div style={{ fontSize: 16, fontWeight: 700, color: D.heading }}>
-          {docsArchived ? "Archived documents" : "Documents"}
-        </div>{" "}
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button
-            onClick={() => setShowArchived((value) => !value)}
-            aria-pressed={showArchived}
-            style={sBtn(D.card, D.text)}
-          >
-            {showArchived ? "Show active" : "Show archived"}
-          </button>
-          {!showArchived && (
-            <button
-              onClick={() => setShowUpload(true)}
-              style={sBtn(D.teal, D.white)}
-            >
-              + Upload Document
-            </button>
-          )}
-        </div>{" "}
-      </div>
+        mobileActionTarget={mobileActionTarget}
+      />
       {/* Tech filter pills — All / Company / one-per-tech. Hidden when
           there are no techs to assign to. */}
       {techs.length > 0 && (
@@ -404,7 +436,7 @@ export function DocumentsTab({ showToast }) {
       </div>
       {/* Upload form */}
       {showUpload && (
-        <div style={{ ...sCard, borderColor: tint(D.teal, 28) }}>
+        <div ref={uploadFormRef} style={{ ...sCard, borderColor: tint(D.teal, 28) }}>
           {" "}
           <div
             style={{

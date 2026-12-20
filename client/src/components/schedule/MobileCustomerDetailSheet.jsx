@@ -1,28 +1,21 @@
 // client/src/components/schedule/MobileCustomerDetailSheet.jsx
 //
-// Full-screen mobile customer detail sheet. Opens from
-// MobileAppointmentDetailSheet when the operator taps the Customer
-// row, instead of navigating to /admin/customers (which dropped them
-// out of the schedule context entirely).
+// Full-screen mobile customer detail sheet for technicians. Opens from
+// MobileAppointmentDetailSheet when a technician taps the Customer row
+// (office users navigate straight to Customer 360).
 //
-// Layout mirrors Square's customer detail screen:
-//   Top bar   — X close + Edit pill
-//   Hero      — name + 3-stat row (Visits / Last visit / First visit)
-//   Contact   — Phone / Email / Address, each as its own block
-//   Payment   — saved cards on file (tap to remove in a follow-up PR)
-//   Transactions — recent payments
-//   Appointments — Upcoming / Previous tabs, repeating badge
+// Read-only layout:
+//   Top bar      — X close
+//   Hero         — name + 3-stat row (Visits / Last visit / First visit)
+//   Contact      — Phone / Email / Address
+//   Appointments — Upcoming / Previous tabs, repeating badge (read-only)
 //
-// Data: one fetch to GET /admin/customers/:id (existing 16-table
-// detail endpoint). We already hit this elsewhere, so the backend
-// shape is stable.
+// Data: one fetch to GET /admin/customers/:id.
 
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { adminFetch } from '../../lib/adminFetch';
-import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import CallBridgeLink from '../admin/CallBridgeLink';
-import { apptDateKey, upcomingAppointments, previousAppointments } from './customerAppointments';
+import { upcomingAppointments, previousAppointments } from './customerAppointments';
 
 function fmtMonthDay(d) {
   if (!d) return '';
@@ -46,18 +39,11 @@ function fmtApptDate(d, time) {
   const timePart = `${h12}:${String(mm || 0).padStart(2, '0')} ${ampm}`;
   return `${datePart} at ${timePart}`;
 }
-function money(n) {
-  const v = Number(n || 0);
-  return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
 function customerDisplayName(c) {
   return [c?.firstName || c?.first_name, c?.lastName || c?.last_name].filter(Boolean).join(' ').trim();
 }
 
-export default function MobileCustomerDetailSheet({ customerId, focusServiceId = null, adminActions = true, onClose, onOpenVisit, withSavedNote }) {
-  const navigate = useNavigate();
-  const canAdmin = useIsStaffAdmin() && adminActions;
+export default function MobileCustomerDetailSheet({ customerId, focusServiceId = null, onClose }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -86,10 +72,9 @@ export default function MobileCustomerDetailSheet({ customerId, focusServiceId =
   if (!customerId) return null;
 
   // Endpoint returns { customer: { firstName, lastName, email, phone,
-  // address: {line1, city, state, zip}, ... }, services, scheduled,
-  // payments, cards, ... } — note camelCase on customer + nested address.
+  // address: {line1, city, state, zip}, ... }, services, scheduled, ... }
+  // — note camelCase on customer + nested address.
   const c = data?.customer || null;
-  const payments = data?.payments || [];
 
   // Visit stats come from the server (data.visitStats): distinct days with a
   // completed service record, over the whole history. Counting the capped
@@ -104,12 +89,6 @@ export default function MobileCustomerDetailSheet({ customerId, focusServiceId =
   const upcomingAppts = upcomingAppointments(data);
   const previousAppts = previousAppointments(data);
   const apptList = apptTab === 'upcoming' ? upcomingAppts : previousAppts;
-
-  // Transactions: sum payments with status paid/refunded, most recent first.
-  const txns = [...payments]
-    .filter((p) => ['paid', 'refunded'].includes(p.status))
-    .sort((a, b) => String(b.payment_date || b.created_at).localeCompare(String(a.payment_date || a.created_at)))
-    .slice(0, 10);
 
   return (
     <div
@@ -132,17 +111,6 @@ export default function MobileCustomerDetailSheet({ customerId, focusServiceId =
         >
           ✕
         </button>
-        {canAdmin && (
-          <button
-            type="button"
-            onClick={() => { if (c?.id) navigate(`/admin/customers?customerId=${encodeURIComponent(c.id)}`); }}
-            aria-label="Edit customer"
-            className="appearance-none border-0 rounded-full bg-[#ffd700] text-[#04395e] font-medium u-focus-ring"
-            style={{ height: 44, padding: '0 26px', fontSize: 15 }}
-          >
-            Edit
-          </button>
-        )}
       </div>
 
       <div className="px-5 py-6 mx-auto" style={{ maxWidth: 560 }}>
@@ -171,34 +139,12 @@ export default function MobileCustomerDetailSheet({ customerId, focusServiceId =
               <StatCell label="First visit" value={firstVisitAt ? fmtMonthYear(firstVisitAt) : '—'} />
             </section>
 
-            {/* View full profile — office-only (/admin/customers is admin-only
-                and redirects technicians). */}
-            {adminActions && (
-              <button
-                type="button"
-                onClick={() => navigate(`/admin/customers?customerId=${encodeURIComponent(c.id)}`)}
-                className="w-full rounded-full bg-white border border-hairline border-zinc-200 text-ink-primary font-medium u-focus-ring"
-                style={{ padding: '13px 20px', fontSize: 15, marginBottom: 24 }}
-              >
-                View full profile
-              </button>
-            )}
-
             <CustomerContactFields c={c} customerId={customerId} />
-
-            {/* Payment on file — office-only and only rendered when cards were
-                actually returned (never falsely prints "None saved" when omitted). */}
-            <PaymentOnFileSection adminActions={canAdmin} rawCards={data?.cards} />
-
-            {/* Transactions — office-only money history */}
-            <CustomerTransactionsSection adminActions={canAdmin} txns={txns} />
 
             <CustomerAppointmentsSection
               apptTab={apptTab}
               setApptTab={setApptTab}
-              apptList={apptList} onOpenVisit={onOpenVisit} withSavedNote={withSavedNote}
-              adminActions={canAdmin}
-              onViewAll={() => navigate(`/admin/customers?customerId=${encodeURIComponent(c.id)}`)}
+              apptList={apptList}
             />
           </>
         )}
@@ -233,79 +179,7 @@ function CustomerContactFields({ c, customerId }) {
   );
 }
 
-function CustomerTransactionsSection({ adminActions, txns }) {
-  if (!adminActions || txns.length === 0) return null;
-  return (
-    <Section title="Transactions" bottomBorder>
-      {txns.map((p) => (
-        <div key={p.id} className="flex items-start gap-3 py-3 border-b border-hairline border-zinc-100 last:border-b-0">
-          <div
-            className="inline-flex items-center justify-center rounded-sm bg-white border border-hairline border-zinc-200 text-ink-tertiary flex-shrink-0"
-            style={{ width: 40, height: 40 }}
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
-              <rect x="2" y="5" width="20" height="14" rx="2" />
-              <line x1="2" y1="10" x2="22" y2="10" />
-            </svg>
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="text-ink-primary" style={{ fontSize: 16, fontWeight: 500 }}>
-              {money(p.amount)} {p.status === 'refunded' ? 'Refund at' : 'Purchase at'} Waves Pest Control
-            </div>
-            <div className="text-ink-secondary" style={{ fontSize: 13, marginTop: 2 }}>
-              {fmtMonthDay(p.payment_date || p.created_at)}
-            </div>
-          </div>
-        </div>
-      ))}
-    </Section>
-  );
-}
-
-function PaymentOnFileSection({ adminActions, rawCards }) {
-  if (!adminActions || !Array.isArray(rawCards)) return null;
-  return (
-    <Section title="Payment on file" bottomBorder>
-      {rawCards.length === 0 ? (
-        <div className="text-ink-tertiary" style={{ fontSize: 15 }}>None saved</div>
-      ) : (
-        rawCards.map((pm) => (
-          <div
-            key={pm.id}
-            className="flex items-center gap-3 py-2"
-            style={{ fontSize: 17 }}
-          >
-            <div
-              className="inline-flex items-center justify-center rounded-sm bg-white border-hairline border-zinc-200 text-ink-primary font-medium"
-              style={{ width: 40, height: 28, fontSize: 11, letterSpacing: '0.04em' }}
-            >
-              {(pm.card_brand || '').toUpperCase().slice(0, 5)}
-            </div>
-            <div className="flex-1">
-              {(pm.card_brand || 'Card')[0].toUpperCase() + (pm.card_brand || 'card').slice(1)} {pm.last_four}
-              {pm.is_default && <span className="text-ink-tertiary" style={{ fontSize: 13 }}> · default</span>}
-            </div>
-          </div>
-        ))
-      )}
-    </Section>
-  );
-}
-
-function AppointmentRow({ service, onOpen, children }) {
-  const date = apptDateKey(service.scheduled_date);
-  const className = "flex w-full items-center gap-3 py-3 border-b border-hairline border-zinc-100 last:border-b-0";
-  if (!onOpen || !service.id || !date) return <div className={className}>{children}</div>;
-  return (
-    <button type="button" className={className + " appearance-none cursor-pointer border-x-0 border-t-0 bg-transparent px-0 text-left u-focus-ring"}
-      onClick={() => onOpen({ id: service.id, scheduledDate: date })}>
-      {children}
-      <span className="rounded-full bg-[#ffd700] px-3 py-2 text-14 font-medium text-[#04395e]">View</span>
-    </button>
-  );
-}
-
-function CustomerAppointmentsSection({ apptTab, setApptTab, apptList, adminActions, onViewAll, onOpenVisit, withSavedNote }) {
+function CustomerAppointmentsSection({ apptTab, setApptTab, apptList }) {
   return (
     <section style={{ paddingTop: 24 }}>
       <h2 className="text-ink-primary" style={{ fontSize: 20, fontWeight: 500, margin: '0 0 14px' }}>
@@ -335,7 +209,7 @@ function CustomerAppointmentsSection({ apptTab, setApptTab, apptList, adminActio
         </div>
       ) : (
         apptList.slice(0, 8).map((s) => (
-          <AppointmentRow key={s.id} service={s} onOpen={adminActions && apptTab === 'upcoming' && onOpenVisit ? (visit) => withSavedNote(() => onOpenVisit(visit)) : null}>
+          <div key={s.id} className="flex w-full items-center gap-3 py-3 border-b border-hairline border-zinc-100 last:border-b-0">
             <div
               className="inline-flex items-center justify-center rounded-sm bg-white border border-hairline border-zinc-200 text-ink-tertiary flex-shrink-0"
               style={{ width: 40, height: 40 }}
@@ -365,18 +239,8 @@ function CustomerAppointmentsSection({ apptTab, setApptTab, apptList, adminActio
                 {fmtApptDate(s.scheduled_date, s.window_start)}
               </div>
             </div>
-          </AppointmentRow>
+          </div>
         ))
-      )}
-      {adminActions && apptList.length > 8 && (
-        <button
-          type="button"
-          onClick={onViewAll}
-          className="text-ink-primary"
-          style={{ fontSize: 16, fontWeight: 500, marginTop: 16, padding: '8px 0', background: 'none' }}
-        >
-          View all
-        </button>
       )}
     </section>
   );
@@ -396,23 +260,5 @@ function ContactRow({ label, children }) {
       <div className="text-ink-primary" style={{ fontSize: 17, fontWeight: 500, marginBottom: 4 }}>{label}</div>
       {children}
     </div>
-  );
-}
-
-function Section({ title, children, bottomBorder = false }) {
-  return (
-    <section
-      style={{
-        paddingTop: 8,
-        paddingBottom: 16,
-        borderBottom: bottomBorder ? '6px solid #F4F4F5' : 'none',
-        marginBottom: bottomBorder ? 16 : 0,
-      }}
-    >
-      <h2 className="text-ink-primary" style={{ fontSize: 20, fontWeight: 500, margin: '0 0 10px' }}>
-        {title}
-      </h2>
-      {children}
-    </section>
   );
 }

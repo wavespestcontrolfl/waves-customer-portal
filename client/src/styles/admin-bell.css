@@ -393,25 +393,25 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
 }
 
 .admin-bell-btn--primary {
-  background: #065a8c;
-  color: #ffffff;
-  border: 1px solid #065a8c;
+  background: #ffd700;
+  color: #04395e;
+  border: 1px solid #e0bd00;
 }
 
 .admin-bell-btn--primary:hover:not(:disabled) {
-  background: #054973;
-  border-color: #054973;
+  background: #f2cb00;
+  border-color: #e0bd00;
 }
 
 html.admin-app[data-admin-theme="dark"] .admin-bell-btn--primary {
-  background: #0369a1;
-  border-color: #0369a1;
-  color: #ffffff;
+  background: #ffd700;
+  border-color: #e0bd00;
+  color: #04395e;
 }
 
 html.admin-app[data-admin-theme="dark"] .admin-bell-btn--primary:hover:not(:disabled) {
-  background: #075985;
-  border-color: #075985;
+  background: #f2cb00;
+  border-color: #e0bd00;
 }
 
 .admin-bell-btn--secondary {

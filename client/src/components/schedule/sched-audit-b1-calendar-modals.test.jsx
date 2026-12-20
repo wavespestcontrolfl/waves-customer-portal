@@ -113,7 +113,7 @@ describe('Schedule & Dispatch audit Batch 1 — Calendar, Detail & Modal UI', ()
     expect(screen.queryByText(/\$135/)).not.toBeInTheDocument();
   });
 
-  it('P1-9: MobileCustomerDetailSheet hides admin-only links and payment details when adminActions is false', async () => {
+  it('P1-9: The technician customer sheet hides admin-only links and payment details', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -135,8 +135,6 @@ describe('Schedule & Dispatch audit Batch 1 — Calendar, Detail & Modal UI', ()
     render(
       <MemoryRouter>
         <MobileCustomerDetailSheet
-          desktopVisible
-          adminActions={false}
           customerId="cust-300"
           onClose={() => {}}
         />

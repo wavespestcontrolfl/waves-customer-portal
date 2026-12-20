@@ -24,6 +24,7 @@
 //   ESC behavior should restore the parent's scroll position and not
 //   leak focus.
 
+import { buttonStyles } from '../ui/Button';
 import { createPortal } from 'react-dom';
 import { stackDiscounts, percentageDiscountDollars, stackGroupConflict } from '../../lib/discountStack';
 import { useDiscountStackingState, ensureStackingFresh } from '../../hooks/useDiscountStacking';
@@ -86,11 +87,11 @@ function CheckoutPrimaryServiceRow({ isAdmin, onEditServiceLine, service, baseSe
           </span>
           {isAdmin && onEditServiceLine && <Tag size={14} className="text-zinc-400 shrink-0" strokeWidth={1.5} />}
         </div>
-        <div className="text-ink-tertiary truncate" style={{ fontSize: 12, marginTop: 2 }}>
+        <div className="text-ink-tertiary truncate" style={{ fontSize: 14, marginTop: 2 }}>
           {billingSubtitle}
         </div>
         {timeSubtitle && (
-          <div className="text-ink-tertiary u-nums" style={{ fontSize: 12, marginTop: 1 }}>
+          <div className="text-ink-tertiary u-nums" style={{ fontSize: 14, marginTop: 1 }}>
             {timeSubtitle}
           </div>
         )}
@@ -129,7 +130,7 @@ function CheckoutFooterActions({
 }) {
   if (invoicePreview) {
     return (
-      <div className="mt-4 text-ink-secondary" style={{ fontSize: 13 }}>
+      <div className="mt-4 text-ink-secondary" style={{ fontSize: 14 }}>
         {processingVisitInvoice
           ? 'A payment for this invoice is already processing — do not collect again.'
           : attachedInvoiceRefusedForFeeAtCompletion
@@ -144,27 +145,27 @@ function CheckoutFooterActions({
   }
   if (feeOnlyPerApplicationPreview) {
     return (
-      <div className="mt-4 text-ink-secondary" style={{ fontSize: 13 }}>
+      <div className="mt-4 text-ink-secondary" style={{ fontSize: 14 }}>
         This visit bills its application fee at completion — add extras there, or set a price on this visit first.
       </div>
     );
   }
   if (!isAdmin) return null;
   return (
-    <div className="mt-4 space-y-3">
+    <div className="mt-4 grid grid-cols-2 gap-2">
       <button
         type="button"
         onClick={onAddService}
-        className="w-full bg-white text-zinc-900 font-medium rounded-xs u-focus-ring border border-hairline border-zinc-200"
-        style={{ padding: '14px 20px', fontSize: 15 }}
+        className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
+        style={{ padding: '12px', fontSize: 16 }}
       >
         Add Service
       </button>
       <button
         type="button"
         onClick={onAddItem}
-        className="w-full bg-white text-zinc-900 font-medium rounded-xs u-focus-ring border border-hairline border-zinc-200"
-        style={{ padding: '14px 20px', fontSize: 15 }}
+        className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
+        style={{ padding: '12px', fontSize: 16 }}
       >
         Add Item or Discount
       </button>
@@ -808,7 +809,7 @@ export default function MobileCheckoutSheet({
   }
 
   return createPortal(
-    <div className={`fixed inset-0 z-[105] bg-white flex flex-col overflow-hidden ${desktopVisible ? '' : 'md:hidden'}`}>
+    <div className={`ui-dialog visit-sheet fixed inset-0 z-[105] bg-white flex flex-col overflow-hidden ${desktopVisible ? '' : 'md:hidden'}`}>
       <div
         className="box-border sticky top-0 z-[1] shrink-0 bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
         style={{ minHeight: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
@@ -830,7 +831,7 @@ export default function MobileCheckoutSheet({
           type="button"
           onClick={handleCharge}
           disabled={minting || nothingToCharge || stackingUnconfirmedBlocksCharge || !!discountGroupConflict}
-          className="w-full border-0 bg-[#FFD700] text-[color:#04395E] font-medium rounded-sm u-focus-ring"
+          className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
           style={{ padding: '16px 20px', fontSize: 16, opacity: (minting || nothingToCharge || stackingUnconfirmedBlocksCharge || !!discountGroupConflict) ? 0.6 : 1 }}
         >
           {minting
@@ -892,14 +893,14 @@ export default function MobileCheckoutSheet({
           </div>
         )}
         {mintError && (
-          <div role="alert" className="text-center text-alert-fg" style={{ fontSize: 12, marginTop: 6 }}>
+          <div role="alert" className="text-center text-alert-fg" style={{ fontSize: 14, marginTop: 6 }}>
             {mintError}
           </div>
         )}
       </div>
-      <div className="box-border min-h-0 flex-1 overflow-y-auto overscroll-contain w-full px-4 pb-10 mx-auto" style={{ maxWidth: 560, paddingBottom: "calc(40px + env(safe-area-inset-bottom, 0px))" }}>
+      <div className="box-border min-h-0 flex-1 overflow-y-auto overscroll-contain w-full px-4 mx-auto" style={{ maxWidth: 560, paddingBottom: "calc(140px + env(safe-area-inset-bottom, 0px))" }}>
         {cardOnFileNote && (
-          <div className="text-center text-ink-tertiary" style={{ fontSize: 13, marginTop: 8 }}>
+          <div className="text-center text-ink-tertiary" style={{ fontSize: 14, marginTop: 8 }}>
             {cardOnFileNote}
           </div>
         )}
@@ -916,11 +917,11 @@ export default function MobileCheckoutSheet({
                   <div className="font-medium text-zinc-900 truncate" style={{ fontSize: 15 }}>
                     {baseServiceLabel}
                   </div>
-                  <div className="text-ink-tertiary truncate" style={{ fontSize: 12, marginTop: 2 }}>
+                  <div className="text-ink-tertiary truncate" style={{ fontSize: 14, marginTop: 2 }}>
                     Invoice on file{invoicePreview.number ? ` · ${invoicePreview.number}` : ''}
                   </div>
                   {timeSubtitle && (
-                    <div className="text-ink-tertiary u-nums" style={{ fontSize: 12, marginTop: 1 }}>
+                    <div className="text-ink-tertiary u-nums" style={{ fontSize: 14, marginTop: 1 }}>
                       {timeSubtitle}
                     </div>
                   )}
@@ -948,7 +949,7 @@ export default function MobileCheckoutSheet({
                 </div>
               )}
               {invoicePreview.prepaidApplied && (
-                <div className="py-3 text-ink-secondary border-b border-hairline border-zinc-200" style={{ fontSize: 13 }}>
+                <div className="py-3 text-ink-secondary border-b border-hairline border-zinc-200" style={{ fontSize: 14 }}>
                   Recorded prepayment already applied to this invoice.
                 </div>
               )}
@@ -978,7 +979,7 @@ export default function MobileCheckoutSheet({
                   </span>
                   <Tag size={14} className="text-zinc-400 shrink-0" strokeWidth={1.5} />
                 </div>
-                <div className="text-ink-tertiary truncate" style={{ fontSize: 12, marginTop: 2 }}>
+                <div className="text-ink-tertiary truncate" style={{ fontSize: 14, marginTop: 2 }}>
                   Included with appointment
                 </div>
               </div>
@@ -1014,7 +1015,7 @@ export default function MobileCheckoutSheet({
                   type="button"
                   onClick={() => removeExtra(e.id)}
                   aria-label={`Remove ${e.description}`}
-                  className="flex items-center justify-center h-8 w-8 rounded-full bg-white border border-hairline border-zinc-200 text-zinc-700 u-focus-ring"
+                  className="flex items-center justify-center h-11 w-11 rounded-sm bg-white border border-hairline border-zinc-200 text-zinc-700 u-focus-ring"
                 >
                   <X size={14} strokeWidth={2} />
                 </button>
@@ -1041,7 +1042,7 @@ export default function MobileCheckoutSheet({
             </span>
           </div>
           {!invoicePreview && !nothingToCharge && (
-            <div className="text-ink-tertiary" style={{ fontSize: 12, marginTop: -8, paddingBottom: 8 }}>
+            <div className="text-ink-tertiary" style={{ fontSize: 14, marginTop: -8, paddingBottom: 8 }}>
               Applicable sales tax or estimate deposits are finalized on the invoice.
             </div>
           )}

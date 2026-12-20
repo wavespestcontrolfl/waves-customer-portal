@@ -91,7 +91,6 @@ describe('gate-index lifecycle classification (owner ruling 2026-12-06 relabel g
       ['GATE_FAST_COMPLETE_PHASE1', 'UI speedups on Fast Complete sheet'],
       ['GATE_NOTE_BOX_PHOTOS', 'Photos in the notes box'],
       ['GATE_ROUTE_REORDER_COMPLETE_ORDER', ''],
-      ['GATE_ROUTE_SCORECARD', ''],
       ['GATE_VAN_SCENE', ''],
       ['GATE_YARD_WRAPPED', 'year-in-review card'],
     ];

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { bagWeightForProductName, calcBagBreakdown } from '../../lib/product-use-rates';
 import TechProductMixTab from './TechProductMixTab';
@@ -453,6 +453,56 @@ function FlagTipTab({ serviceId }) {
   );
 }
 
+const MIX_TABS = [
+  ['route', 'Morning Mix'],
+  ['product', 'Product Mix'],
+  ['topoff', 'Top-Off'],
+  ['spreader', 'Spreader & T&S'],
+  ['flag', 'Flag Rate / Tip'],
+];
+
+function MixToolTabs({ tab, setTab }) {
+  const tabRefs = useRef({});
+  useEffect(() => {
+    tabRefs.current[tab]?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+  }, [tab]);
+
+  function handleTabKeyDown(event, idx) {
+    let nextIdx = null;
+    if (event.key === 'ArrowRight') nextIdx = (idx + 1) % MIX_TABS.length;
+    else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + MIX_TABS.length) % MIX_TABS.length;
+    else if (event.key === 'Home') nextIdx = 0;
+    else if (event.key === 'End') nextIdx = MIX_TABS.length - 1;
+    if (nextIdx === null) return;
+    event.preventDefault();
+    const [nextId] = MIX_TABS[nextIdx];
+    setTab(nextId);
+    tabRefs.current[nextId]?.focus();
+  }
+
+  return (
+    <div className="tf-mix-tabs-wrap">
+      <div className="tf-mix-tabs" role="tablist" aria-label="Mix tools">
+        {MIX_TABS.map(([id, label], idx) => (
+          <button
+            key={id}
+            ref={(el) => { tabRefs.current[id] = el; }}
+            type="button"
+            role="tab"
+            tabIndex={tab === id ? 0 : -1}
+            aria-selected={tab === id}
+            className={`tf-chip tf-mix-tab ${tab === id ? 'tf-chip-active' : ''}`}
+            onClick={() => setTab(id)}
+            onKeyDown={(e) => handleTabKeyDown(e, idx)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function TechMixCalcDrawer({ open, onClose, serviceId = null, reporterId = null, serviceLine = null }) {
   const [tab, setTab] = useState('route');
   const [plan, setPlan] = useState(() => readCachedPlan(reporterId));
@@ -488,32 +538,13 @@ export default function TechMixCalcDrawer({ open, onClose, serviceId = null, rep
 
   return (
     <div className="tf-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Mix and Calculators">
-      <div className="tf-drawer">
+      <div className="tf-drawer tf-mix-drawer">
         <div className="tf-drawer-head">
           <strong>Mix, Top-Off &amp; Spreader</strong>
           <button type="button" className="tf-button" onClick={onClose}>Close</button>
         </div>
         <div className="tf-drawer-body">
-          <div className="tf-pill-grid" role="tablist" aria-label="Mix tools">
-            {[
-              ['route', 'Morning Mix'],
-              ['product', 'Product Mix'],
-              ['topoff', 'Top-Off'],
-              ['spreader', 'Spreader & T&S'],
-              ['flag', 'Flag Rate / Tip'],
-            ].map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={tab === id}
-                className={`tf-chip ${tab === id ? 'tf-chip-active' : ''}`}
-                onClick={() => setTab(id)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <MixToolTabs tab={tab} setTab={setTab} />
           {tab === 'route' && <RouteTab plan={plan} loading={loading} />}
           {tab === 'product' && <TechProductMixTab serviceLine={activeServiceLine} />}
           {tab === 'topoff' && <TopOffTab />}

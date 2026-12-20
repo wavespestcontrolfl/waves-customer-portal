@@ -12,33 +12,57 @@ vi.mock("../../hooks/useIsMobile", () => ({
 }));
 
 vi.mock("../../components/admin/AdminCommandHeader", () => ({
-  default: ({ sections, activeKey, onSectionChange, ariaLabel }) => (
-    <nav aria-label={ariaLabel}>
-      {sections.map(({ key, label }) => (
-        <button
-          key={key}
-          type="button"
-          aria-current={activeKey === key ? "page" : undefined}
-          onClick={() => onSectionChange(key)}
-        >
-          {label}
-        </button>
-      ))}
-    </nav>
-  ),
+  default: ({ sections, activeKey, onSectionChange, ariaLabel, action, actions }) => {
+    const resolvedActions = actions?.length ? actions : [action].filter(Boolean);
+    return (
+      <div>
+        {resolvedActions.map((item) => (
+          <button
+            key={item.key || item.label}
+            type="button"
+            data-header-action="true"
+            onClick={item.onClick}
+          >
+            {item.label}
+          </button>
+        ))}
+        <nav aria-label={ariaLabel}>
+          {sections.map(({ key, label }) => (
+            <button
+              key={key}
+              type="button"
+              aria-current={activeKey === key ? "page" : undefined}
+              onClick={() => onSectionChange(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+      </div>
+    );
+  },
 }));
 
 vi.mock("../../components/admin/MobileServiceLibrary", () => ({
-  default: ({ initialView, onBackToCatalog }) => (
-    <div data-testid="mobile-service-library" data-initial-view={initialView}>
-      Mobile services workspace ({initialView})
-      {onBackToCatalog && (
-        <button type="button" onClick={onBackToCatalog}>
-          Back to catalog
-        </button>
-      )}
-    </div>
-  ),
+  default: ({ initialView, onBackToCatalog, onSecondaryNav }) => {
+    React.useEffect(() => {
+      if (!onSecondaryNav || initialView !== "services") return undefined;
+      onSecondaryNav({
+        actions: [{ key: "add-service", label: "Add Service", onClick: () => {} }],
+      });
+      return () => onSecondaryNav(null);
+    }, [initialView, onSecondaryNav]);
+    return (
+      <div data-testid="mobile-service-library" data-initial-view={initialView}>
+        Mobile services workspace ({initialView})
+        {onBackToCatalog && (
+          <button type="button" onClick={onBackToCatalog}>
+            Back to catalog
+          </button>
+        )}
+      </div>
+    );
+  },
 }));
 
 vi.mock("./LawnProtocolCommandCenterPage", () => ({
@@ -251,25 +275,30 @@ describe("ServiceLibraryPage hub", () => {
     expect(screen.getByRole("button", { name: "Catalog" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Treatments" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Discounts" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add Service" })).toHaveAttribute("data-header-action", "true");
     expect(screen.getByTestId("mobile-service-library")).toHaveAttribute("data-initial-view", "services");
     expect(fetch).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Discounts" }));
     expect(screen.getByTestId("mobile-service-library")).toHaveAttribute("data-initial-view", "discounts");
+    expect(screen.queryByRole("button", { name: "Add Service" })).not.toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId("location-search")).toHaveTextContent("?source=settings&tab=discounts");
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Back to catalog" }));
     expect(screen.getByTestId("mobile-service-library")).toHaveAttribute("data-initial-view", "services");
+    expect(screen.getByRole("button", { name: "Add Service" })).toHaveAttribute("data-header-action", "true");
     await waitFor(() => {
       expect(screen.getByTestId("location-search")).toHaveTextContent("?source=settings");
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Treatments" }));
     expect(await screen.findByText("Embedded protocol workspace")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add Service" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Catalog" }));
     expect(screen.getByTestId("mobile-service-library")).toHaveAttribute("data-initial-view", "services");
+    expect(screen.getByRole("button", { name: "Add Service" })).toHaveAttribute("data-header-action", "true");
     expect(fetch).not.toHaveBeenCalled();
   });
 });
