@@ -47,7 +47,111 @@ const canonicalGrade = (v) => {
 // labelled "High" or unlabelled silently disappeared (Codex r20 on #4884):
 // any case is accepted here and lower-cased after acceptance.
 const SEO_PRIORITIES = new Set(['high', 'medium', 'low']);
+const ORGANIC_LEAD_SOURCES = ['waves_website', 'domain_website', 'google_business', 'organic'];
 const canonicalPriority = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+
+function normalizeRecKey(rec) {
+  const target = String(rec?.page_or_query || '').toLowerCase().replace(/^https?:\/\/[^/]+/, '').replace(/[^a-z0-9/]+/g, ' ').trim();
+  const action = String(rec?.action || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 80);
+  const category = String(rec?.category || '').toLowerCase().trim();
+  return { targetKey: target ? `${category}|${target}` : null, actionKey: action || null };
+}
+
+function dedupeSeoRecommendations(recommendations, priorRecs = []) {
+  if (!Array.isArray(recommendations)) return [];
+  const seen = new Set();
+  for (const prev of priorRecs || []) {
+    const { targetKey, actionKey } = normalizeRecKey(prev);
+    if (targetKey) seen.add(`t:${targetKey}`);
+    if (actionKey) seen.add(`a:${actionKey}`);
+  }
+  return recommendations.filter((rec) => {
+    const { targetKey, actionKey } = normalizeRecKey(rec);
+    if ((targetKey && seen.has(`t:${targetKey}`)) || (actionKey && seen.has(`a:${actionKey}`))) return false;
+    if (targetKey) seen.add(`t:${targetKey}`);
+    if (actionKey) seen.add(`a:${actionKey}`);
+    return true;
+  });
+}
+
+async function loadOrganicOutcomes(since, until, conn = db) {
+  try {
+    const q = conn('ad_service_attribution as asa')
+      .leftJoin('leads as l', 'l.id', 'asa.lead_id')
+      .where('asa.lead_date', '>=', since)
+      .whereNull('asa.campaign_id')
+      .whereIn('asa.lead_source', ORGANIC_LEAD_SOURCES)
+      .whereRaw('(asa.lead_id IS NULL OR l.deleted_at IS NULL)')
+      .whereRaw('(asa.is_paid IS NULL OR asa.is_paid = false)')
+      .whereNull('asa.gclid').whereNull('asa.wbraid').whereNull('asa.gbraid')
+      .whereNull('asa.fbclid').whereNull('asa.fbc');
+    if (until) q.where('asa.lead_date', '<=', until);
+    // These are channel records, not conversions attributed to a search or page.
+    const rows = await q.select('asa.lead_source', 'asa.funnel_stage', 'asa.estimate_amount');
+    const bySource = {};
+    for (const row of rows) {
+      const bucket = bySource[row.lead_source] ||= { leads: 0, estimatesWithAmount: 0, booked: 0 };
+      bucket.leads++;
+      if (Number(row.estimate_amount) > 0) bucket.estimatesWithAmount++;
+      if (['booked', 'completed'].includes(row.funnel_stage)) bucket.booked++;
+    }
+    return rows.length ? bySource : null;
+  } catch (err) {
+    logger.warn(`Organic outcomes for SEO advisor: ${err.message}`);
+    return null;
+  }
+}
+
+async function loadRecentSeoRecommendations(conn = db, limit = 4) {
+  try {
+    const rows = await conn('seo_advisor_reports').orderBy('date', 'desc').limit(limit).select('report_data');
+    return (rows || []).flatMap((row) => {
+      const d = typeof row.report_data === 'string' ? (() => { try { return JSON.parse(row.report_data); } catch { return null; } })() : row.report_data;
+      return Array.isArray(d?.recommendations) ? d.recommendations : [];
+    });
+  } catch (err) {
+    logger.warn(`Recent SEO recommendations lookup: ${err.message}`);
+    return [];
+  }
+}
+
+async function loadSeoWindowContext({ period = {} }) {
+  const dataWindow = {
+    days: period.days || 28,
+    since: period.since || etDateString(addETDays(new Date(), -28)),
+    until: period.until || etDateString(addETDays(new Date(), -1)),
+    prevSince: period.prevSince || null,
+    prevUntil: period.prevUntil || null,
+    syncedDays: period.syncedDays ?? null,
+    previousSyncedDays: period.previousSyncedDays ?? null,
+  };
+  const gbpQuery = db('gbp_performance_daily').where('date', '>=', dataWindow.since).where('date', '<=', dataWindow.until);
+  const [gbp, organicOutcomes, recentRecs] = await Promise.all([
+    gbpQuery.orderBy('date', 'desc'),
+    loadOrganicOutcomes(dataWindow.since, dataWindow.until),
+    loadRecentSeoRecommendations(),
+  ]);
+  return { dataWindow, gbp, organicOutcomes, recentRecs };
+}
+
+function seoFacts(data) {
+  return {
+    data_window: data.dataWindow || null,
+    sitewide: data.sitewide || null,
+    swflBuyer: data.segments?.current?.swflBuyer || null,
+    organicOutcomes: data.organicOutcomes || null,
+  };
+}
+
+function observedMetrics(sitewide = {}) {
+  return {
+    totalClicks: sitewide.clicks ?? null,
+    nonbrandClicks: sitewide.nonbrandClicks ?? null,
+    clicksChange: sitewide.changes?.clicks != null ? `${sitewide.changes.clicks}%` : null,
+    impressionsChange: sitewide.changes?.impressions != null ? `${sitewide.changes.impressions}%` : null,
+  };
+}
+
 function isUsableRecommendation(rec) {
   return typeof rec.action === 'string' && rec.action.trim() !== ''
     && SEO_PRIORITIES.has(canonicalPriority(rec.priority))
@@ -65,16 +169,7 @@ function isUsableSeoReport(report) {
 }
 
 class SEOAdvisor {
-  async generateWeeklyReport() {
-    logger.info('Running weekly SEO Advisor...');
-
-    // Pull all the data
-    const gsc = await SearchConsole.getPerformanceSummary(28);
-
-    const gbp = await db('gbp_performance_daily')
-      .where('date', '>=', etDateString(addETDays(new Date(), -28)))
-      .orderBy('date', 'desc');
-
+  summarizeLocations(gbp) {
     // GBP by location
     const gbpByLocation = {};
     for (const row of gbp) {
@@ -86,31 +181,19 @@ class SEOAdvisor {
       gbpByLocation[loc].searchViews += row.search_views || 0;
       gbpByLocation[loc].mapsViews += row.maps_views || 0;
     }
+    return gbpByLocation;
+  }
 
-    const hasData = gsc.current.clicks > 0 || gsc.topQueries.length > 0 || gbp.length > 0;
-
-    if (!hasData) {
-      const emptyReport = {
-        date: etDateString(),
-        grade: 'N/A',
-        overall_assessment: 'No GSC or GBP data available yet. Connect Google Search Console and sync data to enable SEO analysis.',
-        recommendations: [],
-        opportunities: [],
-        alerts: [],
-      };
-      await this.storeReport(emptyReport);
-      return emptyReport;
-    }
-
+  analysisForWindow(gsc, { dataWindow, gbp, organicOutcomes }, comparable) {
     // Build the analysis prompt data
-    const analysisData = {
+    return {
       sitewide: {
         clicks: gsc.current.clicks,
         impressions: gsc.current.impressions,
         ctr: (gsc.current.ctr * 100).toFixed(2) + '%',
         brandedClicks: gsc.current.brandedClicks,
         nonbrandClicks: gsc.current.nonbrandClicks,
-        changes: gsc.change,
+        changes: comparable ? gsc.change : null,
       },
       segments: gsc.segments || null,
       topNonBrandQueries: gsc.topQueries
@@ -132,7 +215,7 @@ class SEOAdvisor {
         query: q.query, impressions: parseInt(q.impressions), position: parseFloat(q.avg_position).toFixed(1),
         service: q.service_category, city: q.city_target,
       })),
-      decliningQueries: gsc.declining,
+      decliningQueries: comparable ? gsc.declining : [],
       devices: gsc.devices.map(d => ({
         device: d.device, clicks: parseInt(d.clicks), impressions: parseInt(d.impressions),
       })),
@@ -142,12 +225,45 @@ class SEOAdvisor {
       indexingIssues: gsc.indexIssues.slice(0, 10).map(i => ({
         url: i.page_url, issue: i.issue_type, status: i.status,
       })),
-      gbpByLocation,
+      dataWindow,
+      organicOutcomes,
+      gbpByLocation: this.summarizeLocations(gbp),
     };
+  }
 
-    // With no provider key at all, return data-only
-    if (!process.env.ANTHROPIC_API_KEY && !process.env.OPENAI_API_KEY) {
+  async generateWeeklyReport() {
+    logger.info('Running weekly SEO Advisor...');
+
+    // Pull complete dated 28d vs 28d window ending on the last complete synced day
+    const gsc = await SearchConsole.getPerformanceSummary(28, null, { completeWindow: true });
+    const context = await loadSeoWindowContext(gsc);
+    const { dataWindow, gbp, recentRecs } = context;
+
+    const comparable = dataWindow.syncedDays === 28 && dataWindow.previousSyncedDays === 28;
+    const hasData = gsc.current.clicks > 0 || gsc.topQueries.length > 0 || gbp.length > 0;
+
+    if (!hasData) {
+      const emptyReport = {
+        date: etDateString(),
+        grade: 'N/A',
+        overall_assessment: 'No GSC or GBP data available yet. Connect Google Search Console and sync data to enable SEO analysis.',
+        recommendations: [],
+        opportunities: [],
+        alerts: [],
+      };
+      await this.storeReport(emptyReport);
+      return emptyReport;
+    }
+
+    const analysisData = this.analysisForWindow(gsc, context, comparable);
+    // A missing day in either window can look like a sharp traffic drop.
+    if (!comparable || (!process.env.ANTHROPIC_API_KEY && !process.env.OPENAI_API_KEY)) {
       const fallback = this.generateFallbackReport(analysisData);
+      if (!comparable) {
+        fallback.grade = 'N/A';
+        fallback.overall_assessment = 'Incomplete Search Console coverage. Weekly comparisons are unavailable.';
+        fallback.partial = true;
+      }
       await this.storeReport(fallback);
       return fallback;
     }
@@ -175,7 +291,7 @@ BUSINESS CONTEXT:
 - Key revenue services: quarterly pest (volume), rodent exclusion ($750 ticket), mosquito program (recurring)
 
 ANALYSIS PRIORITIES:
-1. Non-branded organic growth — this is real market capture, not people already searching your name
+1. Local SWFL buyer/service pages and local quote/booked outcomes — prioritize commercial city/service pages over general or national blog traffic
 2. City + service queries ("pest control bradenton", "termite treatment sarasota") — these are money queries
 3. Page 2 opportunities (positions 4–15) — easiest wins to push onto page 1
 4. Declining queries — catch drops before they become costly
@@ -185,9 +301,10 @@ ANALYSIS PRIORITIES:
 8. Indexing issues — important pages must be indexed
 
 RULES:
-- Be specific. Don't say "improve content" — say "add 300 words of unique FAQ content to the Bradenton pest control page targeting 'pest control bradenton fl' (position 6.2, 180 impressions/week)"
-- Prioritize by revenue impact: high-ticket service pages and high-volume city pages first
-- Distinguish between branded demand growth (good, but not SEO improvement) and non-branded capture (real SEO wins)
+- Be specific. Don't say "improve content" — say "add 300 words of unique FAQ content to the Bradenton pest control page targeting 'pest control bradenton fl' (position 6.2, 180 impressions)"
+- Prioritize local SWFL buyer pages and quote conversion over national informational blog traffic
+- Never invent SEO booking attribution or unverifiable lift percentages; report website and local channel counts separately from search traffic
+- Distinguish between branded demand growth (good, but not SEO improvement) and non-branded local capture (real SEO wins)
 - For mobile issues, specify exactly which pages and what the problem likely is
 - For GBP, recommend specific actions per location
 
@@ -208,35 +325,44 @@ Return JSON: {
 
         text: `Weekly SEO review for ${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' })}:
 
-SITEWIDE PERFORMANCE (last 28 days):
-${JSON.stringify(analysisData.sitewide, null, 2)}
+COMPLETE DATA WINDOW (28d vs prior 28d):
+${JSON.stringify(analysisData.dataWindow)}
+
+SITEWIDE PERFORMANCE (${analysisData.dataWindow.since} to ${analysisData.dataWindow.until}):
+${JSON.stringify(analysisData.sitewide)}
+
+WEBSITE AND LOCAL CHANNELS (no known paid signal, source only, not proof of search attribution):
+${JSON.stringify(analysisData.organicOutcomes)}
+
+LOCAL BUYER PAGES (SWFL):
+${JSON.stringify(analysisData.segments?.current?.swflBuyer)}
 
 TOP NON-BRAND QUERIES:
-${JSON.stringify(analysisData.topNonBrandQueries, null, 2)}
+${JSON.stringify(analysisData.topNonBrandQueries)}
 
 TOP BRANDED QUERIES:
-${JSON.stringify(analysisData.topBrandedQueries, null, 2)}
+${JSON.stringify(analysisData.topBrandedQueries)}
 
 TOP PAGES:
-${JSON.stringify(analysisData.topPages, null, 2)}
+${JSON.stringify(analysisData.topPages)}
 
 PAGE 2 OPPORTUNITIES (positions 4-15, non-branded):
-${JSON.stringify(analysisData.page2Opportunities, null, 2)}
+${JSON.stringify(analysisData.page2Opportunities)}
 
 DECLINING QUERIES (vs previous 28 days):
-${JSON.stringify(analysisData.decliningQueries, null, 2)}
+${JSON.stringify(analysisData.decliningQueries)}
 
 DEVICE BREAKDOWN:
-${JSON.stringify(analysisData.devices, null, 2)}
+${JSON.stringify(analysisData.devices)}
 
 CORE WEB VITALS:
-${JSON.stringify(analysisData.cwv, null, 2)}
+${JSON.stringify(analysisData.cwv)}
 
 INDEXING ISSUES:
-${JSON.stringify(analysisData.indexingIssues, null, 2)}
+${JSON.stringify(analysisData.indexingIssues)}
 
 GBP PERFORMANCE BY LOCATION (last 28 days):
-${JSON.stringify(analysisData.gbpByLocation, null, 2)}
+${JSON.stringify(analysisData.gbpByLocation)}
 
 Analyze and provide specific, prioritized recommendations.`,
       }, {
@@ -260,9 +386,14 @@ Analyze and provide specific, prioritized recommendations.`,
       report.grade = canonicalGrade(report.grade) || report.grade;
       if (Array.isArray(report.recommendations)) {
         for (const rec of report.recommendations) rec.priority = canonicalPriority(rec.priority);
+        report.recommendations = dedupeSeoRecommendations(report.recommendations, recentRecs);
       }
 
       report.date = etDateString();
+      report.period = `${dataWindow.since} to ${dataWindow.until}`;
+      report.data_window = dataWindow;
+      report.facts = seoFacts(analysisData);
+      report.key_metrics = { ...report.key_metrics, ...observedMetrics(analysisData.sitewide) };
       await this.storeReport(report);
       await this.sendSummary(report);
 
@@ -307,7 +438,10 @@ Analyze and provide specific, prioritized recommendations.`,
 
     return {
       date: etDateString(),
-      period: 'Last 28 days',
+      period: data.dataWindow ? `${data.dataWindow.since} to ${data.dataWindow.until}` : 'Last 28 days',
+      data_window: data.dataWindow || null,
+      facts: seoFacts(data),
+      fallback: true,
       grade: recommendations.length === 0 ? 'B' : 'C',
       overall_assessment: `Auto-generated SEO report. ${data.sitewide?.clicks || 0} total clicks, ${(data.page2Opportunities || []).length} page-2 opportunities found, ${(data.decliningQueries || []).length} declining queries detected.`,
       recommendations,
@@ -317,12 +451,7 @@ Analyze and provide specific, prioritized recommendations.`,
       gbp_insights: [],
       technical_issues: [],
       mobile_insights: [],
-      key_metrics: {
-        totalClicks: data.sitewide?.clicks || 0,
-        nonbrandClicks: data.sitewide?.nonbrandClicks || 0,
-        clicksChange: `${data.sitewide?.changes?.clicks || 0}%`,
-        impressionsChange: `${data.sitewide?.changes?.impressions || 0}%`,
-      },
+      key_metrics: observedMetrics(data.sitewide),
     };
   }
 
@@ -353,8 +482,8 @@ Analyze and provide specific, prioritized recommendations.`,
         action: `read the weekly SEO report, grade ${String(report.grade || 'none').slice(0, 3)}`,
         why: whyFromFreeText(report.overall_assessment),
         subject: { type: 'check', id: 'seo-weekly-report' },
-        text: `Weekly SEO Report — Grade: ${report.grade || '?'}\n${report.overall_assessment || ''}\n\n${opps} page-2 opportunities\n\nTop actions:\n${topRecs}\n\nFull report: ${publicPortalUrl()}/admin/ads`,
-        link: '/admin/ads',
+        text: `Weekly SEO Report — Grade: ${report.grade || '?'}\n${report.overall_assessment || ''}\n\n${opps} page-2 opportunities\n\nTop actions:\n${topRecs}\n\nFull report: ${publicPortalUrl()}/admin/seo?workspace=command&view=advisor`,
+        link: '/admin/seo?workspace=command&view=advisor',
         dedupeKey: `owner-alert:seo-weekly-report:${report.date || etDateString()}`,
       });
     } catch (err) {
@@ -365,3 +494,5 @@ Analyze and provide specific, prioritized recommendations.`,
 
 module.exports = new SEOAdvisor();
 module.exports.isUsableSeoReport = isUsableSeoReport;
+module.exports.dedupeSeoRecommendations = dedupeSeoRecommendations;
+module.exports.loadOrganicOutcomes = loadOrganicOutcomes;
