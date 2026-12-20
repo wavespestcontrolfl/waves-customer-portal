@@ -150,20 +150,40 @@ function parseClipAnswer(data) {
   return out;
 }
 
-/**
- * Sends one clip and returns { text, money, rawText?, cleaned?, commands? }. Only ids/phone/channel go with it, in the query string
- * (the server checks them before it reads the clip, and builds the transcriber's
- * word list from its own records). Throws an Error carrying `status` when the
- * server refuses.
- */
-export function transcribeOnServer(blob, durationSeconds, { customerId, serviceId, phone, channel } = {}, token, options) {
+/** Privacy-safe numeric/boolean capture diagnostics sent as optional HTTP headers (never FormData fields or device labels). */
+export function captureTelemetryHeaders(meta) {
+  if (!meta || typeof meta !== "object") return {};
+  const headers = {};
+  if (Number.isFinite(meta.tapToStartMs) && meta.tapToStartMs >= 0) {
+    headers["X-Dictation-Tap-Start-Ms"] = String(Math.min(600000, Math.round(meta.tapToStartMs)));
+  }
+  if (Number.isFinite(meta.sampleRate) && meta.sampleRate > 0) {
+    headers["X-Dictation-Sample-Rate"] = String(Math.round(meta.sampleRate));
+  }
+  if (typeof meta.echoCancellation === "boolean") {
+    headers["X-Dictation-Audio-Ec"] = meta.echoCancellation ? "1" : "0";
+  }
+  return headers;
+}
+
+/** Builds fetch options for clip FormData POSTs, attaching capture telemetry headers only when present. */
+export function clipPostOptions(form, captureMeta) {
+  const headers = captureTelemetryHeaders(captureMeta);
+  return Object.keys(headers).length ? { method: "POST", body: form, headers } : { method: "POST", body: form };
+}
+export function transcribeOnServer(blob, durationSeconds, { customerId, serviceId, phone, channel, captureMeta } = {}, token, options) {
   const ids = new URLSearchParams();
   if (customerId) ids.set("customer_id", String(customerId));
   if (serviceId) ids.set("service_id", String(serviceId));
   if (channel) ids.set("channel", String(channel));
   const query = ids.toString();
-  // Phone travels in a header (never the URL query) so Morgan request logs never record customer phone numbers.
-  const headers = phone ? { "X-Dictation-Phone": String(phone) } : undefined;
+  // Phone and numeric capture telemetry travel in headers (never the URL query or FormData).
+  const mergedHeaders = {
+    ...(phone ? { "X-Dictation-Phone": String(phone) } : {}),
+    ...captureTelemetryHeaders(captureMeta),
+    ...(options?.headers || {}),
+  };
+  const headers = Object.keys(mergedHeaders).length ? mergedHeaders : undefined;
   return postClip(`${API_BASE}/tech/dictation${query ? `?${query}` : ""}`, blob, durationSeconds, token, { ...options, headers });
 }
 

@@ -4,12 +4,50 @@
  */
 const CAPABILITIES_EVENT = 'wavesadmin:capabilities';
 const GLASSES_EVENT = 'wavesadmin:glasses';
+const MIC_READY_TTL_MS = 5 * 60 * 1000;
 let nextReqSeq = 1;
+
+let passiveState = {
+  handler: null,
+  glassesCap: null,
+  capPromise: null,
+  statusPromise: null,
+  micReady: false,
+  micReadyAt: 0,
+  unsubEvents: null,
+};
 
 function nativeHandler() {
   if (typeof window === 'undefined') return null;
   const h = window.webkit?.messageHandlers?.wavesAdmin;
   return h && typeof h.postMessage === 'function' ? h : null;
+}
+
+function syncPassiveHandler() {
+  const handler = nativeHandler();
+  if (passiveState.handler === handler) return handler;
+  passiveState.unsubEvents?.();
+  passiveState = {
+    handler,
+    glassesCap: null,
+    capPromise: null,
+    statusPromise: null,
+    micReady: false,
+    micReadyAt: 0,
+    unsubEvents: null,
+  };
+  return handler;
+}
+
+function updateMicReady(status, handler) {
+  if (!status || passiveState.handler !== handler) return;
+  if (status.connected !== undefined) {
+    passiveState.micReady = Boolean(status.connected && status.glassesMicReady !== false);
+    passiveState.micReadyAt = Date.now();
+  } else if (status.glassesMicReady !== undefined) {
+    passiveState.micReady = Boolean(status.glassesMicReady);
+    passiveState.micReadyAt = Date.now();
+  }
 }
 
 export const isGlassesBridgeAvailable = () => Boolean(nativeHandler());
@@ -42,12 +80,69 @@ function requestNative(eventName, payload, timeoutMs = 20000) {
 }
 
 export async function checkGlassesCapability() {
-  if (!nativeHandler()) return false;
-  const res = await requestNative(CAPABILITIES_EVENT, { type: 'capabilities' }, 5000);
-  return Array.isArray(res?.capabilities) && res.capabilities.includes('glasses');
+  const handler = syncPassiveHandler();
+  if (!handler) return false;
+  if (passiveState.glassesCap !== null) return passiveState.glassesCap;
+  if (passiveState.capPromise) return passiveState.capPromise;
+  const promise = requestNative(CAPABILITIES_EVENT, { type: 'capabilities' }, 2000).then((res) => {
+    const supported = Array.isArray(res?.capabilities) && res.capabilities.includes('glasses');
+    if (passiveState.handler === handler) {
+      passiveState.glassesCap = supported;
+      passiveState.capPromise = null;
+      if (supported && !passiveState.unsubEvents) {
+        passiveState.unsubEvents = subscribeGlassesEvents((ev) => {
+          if (ev?.event === 'deviceState') updateMicReady(ev, handler);
+        });
+      }
+    }
+    return supported;
+  });
+  passiveState.capPromise = promise;
+  return promise;
 }
 
-export const getGlassesStatus = () => requestNative(GLASSES_EVENT, { type: 'glassesStatus' }, 6000);
+export const getGlassesStatus = () => {
+  const handler = syncPassiveHandler();
+  return requestNative(GLASSES_EVENT, { type: 'glassesStatus' }, 6000).then((res) => {
+    if (passiveState.handler === handler) {
+      if (res?.status === 'ok') updateMicReady(res, handler);
+      else if (res?.status === 'failed' || res?.status === 'unavailable') {
+        passiveState.micReady = false;
+        passiveState.micReadyAt = Date.now();
+      }
+    }
+    return res;
+  });
+};
+
+/**
+ * Background warm-up called outside mic taps so old Waves Admin apps (without the
+ * 'glasses' capability) never block a phone dictation tap waiting on a bridge timeout.
+ */
+export function warmGlassesCapability() {
+  const handler = syncPassiveHandler();
+  if (!handler) return;
+  const refreshStatus = () => {
+    if (passiveState.handler !== handler || passiveState.statusPromise) return;
+    if (passiveState.micReadyAt && Date.now() - passiveState.micReadyAt < MIC_READY_TTL_MS) return;
+    passiveState.statusPromise = getGlassesStatus()
+      .catch(() => {})
+      .finally(() => { if (passiveState.handler === handler) passiveState.statusPromise = null; });
+  };
+  if (passiveState.glassesCap === true) { refreshStatus(); return; }
+  if (passiveState.glassesCap === false) return;
+  checkGlassesCapability().then((ok) => { if (ok) refreshStatus(); }).catch(() => {});
+}
+
+/**
+ * Synchronous 0ms check for the mic tap hot path: true ONLY when native 'glasses'
+ * capability was confirmed AND glasses were passively reported connected and ready.
+ */
+export function isGlassesMicReadySync() {
+  if (!syncPassiveHandler()) return false;
+  if (passiveState.glassesCap !== true || !passiveState.micReady) return false;
+  return Date.now() - passiveState.micReadyAt < MIC_READY_TTL_MS;
+}
 export const pairGlasses = () => requestNative(GLASSES_EVENT, { type: 'glassesPair' }, 30000);
 export const speakOnGlasses = (text, { privateOnly = true } = {}) => requestNative(GLASSES_EVENT, {
   type: 'glassesSpeak',
@@ -72,7 +167,7 @@ export function base64ToBlob(base64, contentType = 'audio/mp4') {
 }
 
 export async function isGlassesMicAvailable() {
-  if (!isGlassesBridgeAvailable()) return false;
+  if (!(await checkGlassesCapability())) return false;
   const st = await getGlassesStatus();
   if (st?.status !== 'ok' || !st.connected) return false;
   return st.glassesMicReady !== false;
@@ -98,6 +193,11 @@ export async function startNativeGlassesRecorder({ onComplete, onError }) {
   const started = await startGlassesVoice();
   if (started?.status !== 'ok') {
     timedOutOrFailed = true;
+    const handler = syncPassiveHandler();
+    if (passiveState.handler === handler) {
+      passiveState.micReady = false;
+      passiveState.micReadyAt = Date.now();
+    }
     stopGlassesVoice().catch(() => {});
     setTimeout(() => lateCancelUnsub(), 15000);
     return null;

@@ -88,5 +88,26 @@ function takeLiveSessionBudget(key) {
   return admitted;
 }
 
+function boundedIntHeader(raw, min, max) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const n = Number(String(raw).trim());
+  if (!Number.isFinite(n)) return null;
+  const i = Math.round(n);
+  return i >= min && i <= max ? i : null;
+}
+
+/** Formats optional privacy-safe numeric capture headers for audit log lines (zero PII, zero device names). */
+function formatCaptureTelemetry(req) {
+  const h = req?.headers || {};
+  const parts = [];
+  const tapStartMs = boundedIntHeader(h['x-dictation-tap-start-ms'], 0, 600000);
+  if (tapStartMs !== null) parts.push(`tapStartMs=${tapStartMs}`);
+  const sampleRate = boundedIntHeader(h['x-dictation-sample-rate'], 8000, 192000);
+  if (sampleRate !== null) parts.push(`sampleRate=${sampleRate}`);
+  const ecRaw = String(h['x-dictation-audio-ec'] ?? '').trim();
+  if (ecRaw === '0' || ecRaw === '1') parts.push(`ec=${ecRaw}`);
+  return parts.length ? ` ${parts.join(' ')}` : '';
+}
+
 module.exports = {
-  takeLiveSessionBudget, DICTATION_AUDIO_TYPES, DICTATION_MAX_BYTES, DICTATION_TOO_LARGE, dictationBaseType, dictationAudioUpload, dictationClipType, dictationLimiter };
+  takeLiveSessionBudget, formatCaptureTelemetry, DICTATION_AUDIO_TYPES, DICTATION_MAX_BYTES, DICTATION_TOO_LARGE, dictationBaseType, dictationAudioUpload, dictationClipType, dictationLimiter };

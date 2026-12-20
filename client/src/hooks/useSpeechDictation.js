@@ -5,7 +5,7 @@ import {
 } from "./serverDictation";
 import useServerDictationMode, { readToken } from "./useServerDictationMode";
 import useMicMeter from "./useMicMeter";
-import { isGlassesBridgeAvailable, startGlassesDictationSession } from "../native/wavesAdminGlasses";
+import { isGlassesBridgeAvailable, isGlassesMicReadySync, startGlassesDictationSession, warmGlassesCapability } from "../native/wavesAdminGlasses";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -101,6 +101,42 @@ function buildTranscriptMeta({ money, rawText, cleaned, commands, suggestions })
   if (commands) meta.commands = commands;
   if (Array.isArray(suggestions) && suggestions.length) meta.suggestions = suggestions;
   return Object.keys(meta).length ? meta : null;
+}
+
+function readTrackCaptureMeta(stream, tapStartedAt) {
+  const settings = stream?.getAudioTracks?.()[0]?.getSettings?.() || {};
+  return {
+    tapToStartMs: Math.max(0, Date.now() - tapStartedAt),
+    sampleRate: Number.isFinite(settings.sampleRate) ? Math.round(settings.sampleRate) : null,
+    echoCancellation: typeof settings.echoCancellation === "boolean" ? settings.echoCancellation : null,
+  };
+}
+
+function useWarmGlassesBridge() {
+  useEffect(() => {
+    if (isGlassesBridgeAvailable()) warmGlassesCapability();
+  }, []);
+}
+
+async function acquireValidatedMicStream({ mountedRef, slot, clip, release, doneStarting }) {
+  const isStale = () => !mountedRef.current || slot.cancelled() || readToken() !== clip.token;
+  if (isStale()) { release(); doneStarting(); return null; }
+  let stream;
+  try {
+    stream = await requestMicStream();
+  } catch (e) {
+    release();
+    doneStarting();
+    alert(`Microphone unavailable: ${e?.message || e}`);
+    return null;
+  }
+  if (isStale()) {
+    stream.getTracks().forEach((t) => t.stop());
+    release();
+    doneStarting();
+    return null;
+  }
+  return stream;
 }
 
 export default function useSpeechDictation(onTranscript, options = {}) {
@@ -298,12 +334,14 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     if (mountedRef.current) setUploading(false);
   }, []);
 
+  useWarmGlassesBridge();
+
   // Clip mode: the caller transcribes (Fast Complete voice fill).
   const runClipHandler = useCallback(
-    async (blob, durationSeconds) => {
+    async (blob, durationSeconds, captureMeta) => {
       setUploading(true);
       try {
-        await clipHandlerRef.current(blob, durationSeconds);
+        await (captureMeta ? clipHandlerRef.current(blob, durationSeconds, captureMeta) : clipHandlerRef.current(blob, durationSeconds));
       } finally {
         settleUpload();
       }
@@ -355,11 +393,20 @@ export default function useSpeechDictation(onTranscript, options = {}) {
         return undefined;
       }
       return clipHandlerRef.current
-        ? runClipHandler(blob, durationSeconds)
+        ? runClipHandler(blob, durationSeconds, clip.captureMeta)
         : runTranscription(blob, durationSeconds, clip);
     },
     [clearLive, runClipHandler, runTranscription],
   );
+
+  const cancelOpening = useCallback(() => {
+    if (!startingRef.current) return;
+    const slot = openingSlotRef.current;
+    openingSlotRef.current = null;
+    startingRef.current = false;
+    slot?.cancel();
+    if (mountedRef.current) setStarting(false);
+  }, []);
 
   const toggleUpload = useCallback(async () => {
     // Second tap stops the recording; the clip uploads on stop.
@@ -368,6 +415,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
       return;
     }
     if (uploading || startingRef.current) return;
+    const tapStartedAt = Date.now();
     startingRef.current = true;
     setStarting(true);
     // The words are for the field this tap was made on, even if the panel moves on, and for the
@@ -380,28 +428,15 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     openingSlotRef.current = slot;
     const { release } = slot;
     const doneStarting = () => {
+      if (openingSlotRef.current !== slot) return;
+      openingSlotRef.current = null;
       startingRef.current = false;
       if (mountedRef.current) setStarting(false);
     };
-    if (isGlassesBridgeAvailable() && await startGlassesDictationSession({ clip, slot, clipMaxMs, mountedRef, recorderRef, unguardRef, setNativeRecording, setListening, uploadClip, doneStarting, readToken, guardRecording, stopOnLoginChange, stopQuietly })) return;
-    let stream;
-    try {
-      stream = await requestMicStream();
-    } catch (e) {
-      release();
-      doneStarting();
-      alert(`Microphone unavailable: ${e?.message || e}`);
-      return;
-    }
-    if (!mountedRef.current || slot.cancelled() || readToken() !== clip.token) {
-      // Unmounted, cancelled (`cancel()`), another mic took the microphone, or
-      // another tab switched the login while the permission prompt was open —
-      // release the mic: nothing records or streams under another login.
-      stream.getTracks().forEach((t) => t.stop());
-      release();
-      doneStarting();
-      return;
-    }
+    if (isGlassesMicReadySync() && await startGlassesDictationSession({ clip, slot, clipMaxMs, mountedRef, recorderRef, unguardRef, setNativeRecording, setListening, uploadClip, doneStarting, readToken, guardRecording, stopOnLoginChange, stopQuietly })) return;
+    const stream = await acquireValidatedMicStream({ mountedRef, slot, clip, release, doneStarting });
+    if (!stream) return;
+    clip.captureMeta = readTrackCaptureMeta(stream, tapStartedAt);
     const mimeType = pickRecorderMime();
     let rec;
     try {
@@ -498,7 +533,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     doneStarting();
     setActiveStream(stream);
     setListening(true);
-  }, [uploadClip, uploading, maybeBeginLive, stopLive, clearLive, clipMaxMs]);
+  }, [cancelOpening, uploadClip, uploading, maybeBeginLive, stopLive, clearLive, clipMaxMs]);
 
   const toggle = useCallback((event) => {
     const SR =
@@ -742,7 +777,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
   // the permission prompt from ever starting (a hidden tab must not record);
   // a recording already running stops on its own tap as before.
   const cancel = useCallback(() => {
-    if (startingRef.current) openingSlotRef.current?.cancel();
+    cancelOpening();
     clearLive();
     const rec = recognitionRef.current;
     if (!rec) return;
@@ -753,12 +788,12 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     } catch {
       /* already ending */
     }
-  }, [clearLive]);
+  }, [cancelOpening, clearLive]);
 
   // The field this mic serves is gone while it records (or still opening): stop, send nothing, no
   // transcription. Unlike cancel(), this also ends a running clip recording (the unmount path, kept mounted).
   const abandon = useCallback(() => {
-    if (startingRef.current) openingSlotRef.current?.cancel();
+    cancelOpening();
     clearLive();
     if (!recorderRef.current) return;
     dropRecorder();
@@ -766,7 +801,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
       setActiveStream(null);
       setListening(false);
     }
-  }, [clearLive, dropRecorder]);
+  }, [cancelOpening, clearLive, dropRecorder]);
 
   return { listening, recording: Boolean((activeStream || nativeRecording) && listening), supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds };
 }

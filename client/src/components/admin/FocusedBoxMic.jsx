@@ -5,7 +5,7 @@ import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { checkServerDictation, refreshServerDictation } from "../../hooks/serverDictation";
 import { readToken } from "../../hooks/useServerDictationMode";
 import { setDictationPending } from "../../hooks/dictationPending";
-import { LiveWordsBubble, RecordingStatusPill } from "../tech/DictationButton";
+import { DictationStatusPill, dictationButtonLabel, LiveWordsBubble } from "../tech/DictationButton";
 import { useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
 import { boxFits, canAcceptDictatedText, detectDictationChannel, insertDictatedText, isBoxOpen, isEligibleBox, isSingleLineInput, readSelection, restoreBoxValue } from "../../lib/dictationInsert";
 
@@ -279,8 +279,9 @@ function useDictationShortcuts({ canStart, canStop, onTap, onCancel }) {
   }, [canStart, canStop, onTap, onCancel]);
 }
 
-function MicButton({ micRef, host, place, listening, uploading, liveText, audioLevel, elapsedSeconds, onTap, onCancel }) {
-  const label = uploading ? "Transcribing" : listening ? "Stop dictation" : "Dictate into this box";
+function MicButton({ micRef, host, place, starting, listening, uploading, liveText, audioLevel, elapsedSeconds, onTap, onCancel }) {
+  const isStarting = Boolean(starting && !listening);
+  const label = dictationButtonLabel({ starting, uploading, listening, title: "Dictate into this box" });
   const size = place?.size || 40;
   // Pinned to a box that left the screen: the mic stays reachable so a recording can be stopped.
   // A dialog with a transform makes `fixed` relative to itself: measure once per place and shift back.
@@ -309,6 +310,17 @@ function MicButton({ micRef, host, place, listening, uploading, liveText, audioL
   const bubbleStyle = place
     ? { top: Math.max(8, place.top + shift.y - 54), left: place.left + shift.x + size, maxWidth: Math.max(120, Math.min(260, place.room + size)), transform: "translateX(-100%)" }
     : { bottom: "calc(var(--admin-float-bottom, 16px) + 48px)", right: 16, maxWidth: 224 };
+  const statusPill = (
+    <DictationStatusPill
+      starting={isStarting}
+      recording={listening}
+      elapsedSeconds={elapsedSeconds}
+      audioLevel={audioLevel}
+      onCancel={onCancel}
+      migrated
+    />
+  );
+  const iconSize = size <= 28 ? 14 : 16;
   return createPortal(
     <>
     {liveText && listening ? (
@@ -316,10 +328,8 @@ function MicButton({ micRef, host, place, listening, uploading, liveText, audioL
         <LiveWordsBubble text={liveText} migrated />
       </div>
     ) : null}
-    {listening ? (
-      <div className="fixed" style={{ ...pillStyle, zIndex: Z_INDEX }}>
-        <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={onCancel} migrated />
-      </div>
+    {listening || isStarting ? (
+      <div className="fixed" style={{ ...pillStyle, zIndex: Z_INDEX }}>{statusPill}</div>
     ) : null}
     <button
       ref={micRef}
@@ -330,18 +340,18 @@ function MicButton({ micRef, host, place, listening, uploading, liveText, audioL
       onMouseDown={(event) => event.preventDefault()}
       onClick={onTap}
       disabled={uploading}
-      aria-busy={uploading || undefined}
+      aria-busy={isStarting || uploading || undefined}
       aria-pressed={listening}
       aria-label={label}
-      title={listening ? `${label} (Option+Shift+D)` : `${label} (Option+Shift+D)`}
+      title={`${label} (Option+Shift+D)`}
       className={
         "fixed inline-flex items-center justify-center rounded-full border border-zinc-300 p-0 shadow-sm " +
         (listening ? "bg-zinc-900 text-white" : "bg-white text-zinc-900 hover:bg-zinc-50") +
-        (uploading ? " animate-pulse" : "")
+        (isStarting || uploading ? " animate-pulse" : "")
       }
       style={{ ...style, zIndex: Z_INDEX }}
     >
-      {listening ? <MicOff size={size <= 28 ? 14 : 16} strokeWidth={2.2} aria-hidden="true" /> : <Mic size={size <= 28 ? 14 : 16} strokeWidth={2.2} aria-hidden="true" />}
+      {listening ? <MicOff size={iconSize} strokeWidth={2.2} aria-hidden="true" /> : <Mic size={iconSize} strokeWidth={2.2} aria-hidden="true" />}
     </button>
     </>,
     host,
@@ -483,9 +493,10 @@ function FocusedBoxMicInner() {
   const holdNotice = useCallback(() => setNotice(NOTICES.wait), []);
   useHoldActions(pinned, busy, holdNotice);
 
+  const activeCapture = starting || listening;
   // The box left the page. Still recording: abandon the clip (nothing is sent or transcribed) and say so.
   // Already transcribing: the upload finishes and insertDictatedText drops the words with the same notice.
-  const onGone = useAbandonOnGone(starting || listening, uploading, abandon, setNotice);
+  const onGone = useAbandonOnGone(activeCapture, uploading, abandon, setNotice);
 
   const target = busy ? pinned : focused;
   const place = useBoxPlace(target, busy ? onGone : undefined);
@@ -506,7 +517,7 @@ function FocusedBoxMicInner() {
 
   useDictationShortcuts({
     canStart: Boolean(uploadMode && !busy && focused && place),
-    canStop: Boolean(uploadMode && recording),
+    canStop: Boolean(uploadMode && activeCapture),
     onTap,
     onCancel: abandon,
   });
@@ -519,6 +530,7 @@ function FocusedBoxMicInner() {
           micRef={micRef}
           host={micHost}
           place={place}
+          starting={starting}
           listening={recording}
           uploading={uploading}
           liveText={liveText}
