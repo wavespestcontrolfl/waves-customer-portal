@@ -155,6 +155,8 @@ function parseClipAnswer(data) {
   return out;
 }
 
+export const TIDY_TIMEOUT_MS = 15000;
+
 /** Optional 1-tap Tidy cleanup via POST /api/tech/dictation/tidy (behind GATE_DICTATION_CLEANUP). */
 export async function tidyDictationText(text, { customerId, serviceId, phone, channel } = {}, token, signal) {
   if (!token || !String(text || "").trim()) return null;
@@ -164,12 +166,13 @@ export async function tidyDictationText(text, { customerId, serviceId, phone, ch
   if (channel) ids.set("channel", String(channel));
   const query = ids.toString();
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(phone ? { "X-Dictation-Phone": String(phone) } : {}) };
+  const abort = createClipAbort(signal, TIDY_TIMEOUT_MS);
   try {
-    const r = await fetch(`${API_BASE}/tech/dictation/tidy${query ? `?${query}` : ""}`, { method: "POST", headers, body: JSON.stringify({ text: String(text) }), ...(signal ? { signal } : {}) });
+    const r = await fetch(`${API_BASE}/tech/dictation/tidy${query ? `?${query}` : ""}`, { method: "POST", headers, body: JSON.stringify({ text: String(text) }), signal: abort.signal });
     if (!r.ok) return null;
     const data = await r.json().catch(() => null);
     return data && typeof data.text === "string" ? data : null;
-  } catch { return null; }
+  } catch { return null; } finally { abort.cleanup(); }
 }
 
 /**

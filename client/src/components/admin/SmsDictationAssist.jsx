@@ -74,9 +74,12 @@ function replaceMoneyPhrase(text, from, to) {
   return re.test(text) ? text.replace(re, to) : text;
 }
 
+const SUGGESTION_TRAIL_GUARD = "(?!\\w|:|\\.\\d|\\s*(?:a\\.?m\\.?|p\\.?m\\.?|o'?clock|-\\d|\\/|%|\\$|dollars?|bucks?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|gallons?|gals?|oz|ounces?|lbs?|pounds?|ft|feet|inches?|visits?|stops?|coats?|bags?|traps?|stations?))";
+
 export function replaceSuggestionWord(text, found, replacement) {
   const escaped = String(found).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`(?<!\\w)${escaped}(?!\\w|:|\\.\\d|\\s*(?:[aApP]\\.?[mM]\\.?|o'?clock))`);
+  const isTime = /^(?:at|around|by|before|after)\s+\d/i.test(found);
+  const re = new RegExp(`(?<!\\w)${escaped}${isTime ? SUGGESTION_TRAIL_GUARD : "(?!\\w)"}`, isTime ? "i" : "");
   return re.test(text) ? text.replace(re, replacement) : text;
 }
 

@@ -49,6 +49,7 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(formatDictationNumbers('At this point five ounces is enough')).toBe('At this point 5 ounces is enough');
     expect(formatDictationNumbers('The entry point five feet above the ground')).toBe('The entry point 5 feet above the ground');
     expect(formatDictationNumbers('At one point five gallons were left')).toBe('At one point 5 gallons were left');
+    expect(formatDictationNumbers('There were at one point five gallons left')).toBe('There were at one point 5 gallons left');
     expect(formatDictationNumbers('See you tomorrow morning at seven thirty AM.')).toBe('See you tomorrow morning at seven thirty AM.');
     expect(formatDictationNumbers('See you tomorrow morning at seven thirty-five.')).toBe('See you tomorrow morning at seven thirty-five.');
     expect(formatDictationNumbers('Used one and a half gallons in fifteen minutes')).toBe('Used 1.5 gallons in 15 minutes');
@@ -89,6 +90,7 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('See you at 7 AM tomorrow.', 'See you at 7 Sam tomorrow.', { verifiedNames: ['Sam'] })).toBe(false);
     expect(validateProtectedFacts('All set. Call me first.', 'All set. Carl me first.', { verifiedNames: ['Carl'] })).toBe(false);
     expect(validateProtectedFacts('We can return in 2 days, no wait 3 days.', 'We can return in 3 days.')).toBe(true);
+    expect(validateProtectedFacts('We applied 1.5 oz, no wait 10 minutes before watering.', 'We applied 10 minutes before watering.')).toBe(false);
     // Leading decimal points must never turn into whole numbers (".5 ounces" -> "5 ounces").
     expect(validateProtectedFacts('Apply .5 ounces per gallon.', 'Apply 5 ounces per gallon.')).toBe(false);
     expect(validateProtectedFacts('Apply .5 ounces per gallon.', 'Apply .5 ounces per gallon.')).toBe(true);

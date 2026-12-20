@@ -7,6 +7,8 @@
  * times out or is unavailable.
  */
 
+const { editDistance } = require('./dictation-suggestions');
+
 const DIGIT_WORDS = {
   zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4',
   five: '5', six: '6', seven: '7', eight: '8', nine: '9',
@@ -104,10 +106,12 @@ const DECIMAL_UNIT_RE = new RegExp(`(?:\\b(${PREV_WORD_PAT})\\s+)?\\bpoint\\s+($
 const LARGE_PREFIX_RE = /\b(?:hundred|thousand|million|billion)(?:\s+and)?(?:\s+(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))?[-\s]*$/i;
 const BARE_DECIMAL_LEAD_IN_RE = /^(?:apply|applied|use|used|using|mix|mixed|add|added|put|spray|sprayed|treat|treated|measure|measured|at|of|to|with|about|around|roughly|approximately|just|only|under|over|is|was|are|were|be|per|and|or|plus|minus|down|rate|solution|concentrate)$/;
 
+const RATE_VERB_AT_RE = /\b(?:spray(?:ed|ing)?|mix(?:ed|ing)?|appl(?:y|ied|ying)|treat(?:ed|ing)?|dilut(?:e|ed|ing)|us(?:e|ed|ing))\s+at\s+$/i;
+
 function replaceSpokenDecimals(text) {
   return text.replace(DECIMAL_UNIT_RE, (match, prevWord, seq, unit, offset, full) => {
     const before = full.slice(0, offset);
-    if (LARGE_PREFIX_RE.test(before) || (/(?:^|[.!?;,]\s*)at\s+$/i.test(before) && /^one$/i.test(prevWord || ''))) return match;
+    if (LARGE_PREFIX_RE.test(before) || (/\bat\s+$/i.test(before) && /^one$/i.test(prevWord || '') && !RATE_VERB_AT_RE.test(before))) return match;
     const digits = seq.toLowerCase().split(/\s+/).map((w) => DIGIT_WORDS[w] ?? '').join('');
     if (!digits) return match;
     const suffix = unit.toLowerCase() === 'percent' ? '%' : ` ${unit}`;
@@ -229,7 +233,6 @@ const NAME_LEAD_IN_RE = /^(?:hi|hey|hello|dear|thanks|thank|mr|mrs|ms|miss|dr|na
 const PROTECTED_NON_NAME_RE = /^(?:january|february|march|april|may|june|july|august|september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|yesterday|morning|afternoon|evening|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion)$/i;
 const DAY_VALUE_RE = /^(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow)$/;
 const FILLER_WORDS = new Set(['um', 'uh', 'er', 'erm', 'ah', 'uhh', 'umm', 'hmm']);
-const CORRECTION_PAIR_UNITS = new Set(['am', 'pm', 'percent', 'gallon', 'gallons', 'gal', 'gals', 'ounce', 'ounces', 'oz', 'pound', 'pounds', 'lb', 'lbs', 'minute', 'minutes', 'min', 'mins', 'hour', 'hours', 'hr', 'hrs', 'day', 'days', 'week', 'weeks', 'month', 'months', 'dollar', 'dollars']);
 const NUMERIC_TOKEN_RE = /^(?:-?\$?-?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[.:/]\d+)*%?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)$/;
 const SELF_CORRECTION_MARKERS = [['no', 'wait'], ['no', 'actually'], ['no', 'sorry'], ['no', 'make', 'that'], ['no', 'scratch', 'that'], ['scratch', 'that']];
 
@@ -258,10 +261,16 @@ function tokenizeWithBreaks(text, keepCase = false) {
 
 const tokenizeWords = (text) => tokenizeWithBreaks(text, false).tokens;
 
-function correctionValueKind(tok) {
+const UNIT_KIND = { am: 'time', pm: 'time', percent: 'pct', gallon: 'vol', gallons: 'vol', gal: 'vol', gals: 'vol', ounce: 'vol', ounces: 'vol', oz: 'vol', pound: 'mass', pounds: 'mass', lb: 'mass', lbs: 'mass', minute: 'dur', minutes: 'dur', min: 'dur', mins: 'dur', hour: 'dur', hours: 'dur', hr: 'dur', hrs: 'dur', day: 'dur', days: 'dur', week: 'dur', weeks: 'dur', month: 'dur', months: 'dur', dollar: 'money', dollars: 'money' };
+
+function correctionValueKind(tokens, idx, dir) {
+  const tok = tokens[idx];
+  if (!tok) return null;
   if (DAY_VALUE_RE.test(tok)) return 'day';
-  if (NUMERIC_TOKEN_RE.test(tok) || CORRECTION_PAIR_UNITS.has(tok)) return 'num';
-  return null;
+  if (UNIT_KIND[tok]) return UNIT_KIND[tok];
+  if (!NUMERIC_TOKEN_RE.test(tok)) return null;
+  const unitTok = dir > 0 ? tokens[idx + 1] : null;
+  return unitTok && UNIT_KIND[unitTok] ? UNIT_KIND[unitTok] : 'num';
 }
 
 function findSelfCorrectionSpans(tokens, sentenceBreakBefore) {
@@ -275,9 +284,9 @@ function findSelfCorrectionSpans(tokens, sentenceBreakBefore) {
     if (!marker) continue;
     const markerEnd = i + marker.length;
     if (markerEnd >= tokens.length || crossesSentence(i, markerEnd)) continue;
-    const prevKind = correctionValueKind(tokens[i - 1]);
-    if (!prevKind || correctionValueKind(tokens[markerEnd]) !== prevKind) continue;
-    const hasPairUnit = i >= 2 && CORRECTION_PAIR_UNITS.has(tokens[i - 1]) && NUMERIC_TOKEN_RE.test(tokens[i - 2]);
+    const prevKind = correctionValueKind(tokens, i - 1, -1);
+    if (!prevKind || correctionValueKind(tokens, markerEnd, 1) !== prevKind) continue;
+    const hasPairUnit = i >= 2 && Boolean(UNIT_KIND[tokens[i - 1]]) && NUMERIC_TOKEN_RE.test(tokens[i - 2]);
     spans.push({ start: hasPairUnit ? i - 2 : i - 1, end: markerEnd, markerStart: i });
   }
   return spans;
@@ -290,30 +299,7 @@ function countFactualNegations(tokens, correctionSpans = []) {
 }
 
 function buildNameSet(verifiedNames) {
-  const names = new Set();
-  for (const raw of Array.isArray(verifiedNames) ? verifiedNames : []) {
-    for (const tok of tokenizeWords(raw)) {
-      if (/^[a-z']{2,}$/.test(tok)) names.add(tok);
-    }
-  }
-  return names;
-}
-
-function editDistanceAtMost(a, b, maxDist) {
-  if (Math.abs(a.length - b.length) > maxDist) return false;
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i += 1) {
-    const curr = [i];
-    let rowMin = i;
-    for (let j = 1; j <= b.length; j += 1) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
-      if (curr[j] < rowMin) rowMin = curr[j];
-    }
-    if (rowMin > maxDist) return false;
-    prev = curr;
-  }
-  return prev[b.length] <= maxDist;
+  return new Set((Array.isArray(verifiedNames) ? verifiedNames : []).flatMap((raw) => tokenizeWords(raw)).filter((tok) => /^[a-z']{2,}$/.test(tok)));
 }
 
 function isVerifiedNameReplacement(lowerTokens, idx, afterTok, nameSet) {
@@ -322,7 +308,7 @@ function isVerifiedNameReplacement(lowerTokens, idx, afterTok, nameSet) {
   if (!nameSet.has(afterTok) || nameSet.has(beforeTok) || !/^[a-z']{2,}$/.test(beforeTok)) return false;
   if (SINGLE_NEGATION_RE.test(beforeTok) || COMMITMENT_WORD_RE.test(beforeTok) || PROTECTED_NON_NAME_RE.test(beforeTok) || FILLER_WORDS.has(beforeTok)) return false;
   const maxDist = Math.min(2, Math.max(1, Math.floor(Math.max(beforeTok.length, afterTok.length) / 3)));
-  return editDistanceAtMost(beforeTok, afterTok, maxDist);
+  return editDistance(beforeTok, afterTok) <= maxDist;
 }
 
 /**
