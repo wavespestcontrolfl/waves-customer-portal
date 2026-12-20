@@ -2,6 +2,8 @@
  * A service form sends the updated_at it opened with, and an older one is refused.
  * PostgreSQL keeps microseconds and the browser only gets milliseconds, so this needs the real column.
  */
+const { randomUUID } = require('node:crypto');
+
 jest.mock('../services/audit-log', () => ({
   auditServiceCatalogChange: jest.fn(async () => {}),
   auditServicePackageChange: jest.fn(async () => {}),
@@ -13,17 +15,16 @@ const describeDb = SKIP ? describe.skip : describe;
 describeDb('saving a service opened on an older copy (PostgreSQL)', () => {
   const db = require('../models/db');
   const serviceLibrary = require('../services/service-library');
-  const key = `qa_stale_save_${process.pid}`;
   let id;
 
   beforeAll(async () => {
     [{ id }] = await db('services').insert({
-      service_key: key, name: 'QA Stale Save', category: 'other', billing_type: 'one_time',
+      service_key: `qa_stale_save_${randomUUID()}`, name: 'QA Stale Save', category: 'other', billing_type: 'one_time',
       pricing_type: 'variable', updated_at: db.raw("'2026-12-19 15:00:00.123456+00'::timestamptz"),
     }).returning('id');
   });
   afterAll(async () => {
-    await db('services').where({ service_key: key }).del();
+    if (id) await db('services').where({ id }).del();
     await db.destroy();
   });
 
@@ -55,22 +56,25 @@ describeDb('saving a service opened on an older copy (PostgreSQL)', () => {
   });
 
   test('a save that names no copy cannot write over one that landed while it was prepared', async () => {
+    const landed = { name: 'QA Landed First', updated_at: new Date(Date.now() + 60_000) };
     const other = await db.transaction();
-    const [{ updated_at: landedAt }] = await other('services').where({ id })
-      .update({ name: 'QA Landed First', updated_at: new Date(Date.now() + 60_000) }).returning('updated_at');
-    const { rows: [{ pid }] } = await other.raw('SELECT pg_backend_pid() AS pid');
-
-    const late = serviceLibrary.updateService(id, { name: 'QA Late' }).then(() => 'saved', (err) => err.code);
-    for (let tries = 0; ; tries += 1) {
-      const { rows } = await db.raw('SELECT 1 FROM pg_stat_activity WHERE ?::int = ANY(pg_blocking_pids(pid))', [pid]);
-      if (rows.length) break;
-      if (tries === 200) throw new Error('the late save never reached its UPDATE');
-      await new Promise((done) => setTimeout(done, 20));
+    let late;
+    try {
+      await other('services').where({ id }).update(landed);
+      late = serviceLibrary.updateService(id, { name: 'QA Late' }).then(() => 'saved', (err) => err.code);
+      // Asked on the connection that holds the lock, so the test needs no more than two.
+      const blocked = () => other.raw('SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))');
+      for (let tries = 0; !(await blocked()).rows.length; tries += 1) {
+        if (tries === 200) throw new Error('the late save never reached its UPDATE');
+        await new Promise((done) => setTimeout(done, 20));
+      }
+      await other.commit();
+    } finally {
+      if (!other.isCompleted()) await other.rollback();
     }
-    await other.commit();
 
     expect(await late).toBe('record_changed');
-    expect(await db('services').where({ id }).first('name', 'updated_at')).toEqual({ name: 'QA Landed First', updated_at: landedAt });
+    expect(await db('services').where({ id }).first('name', 'updated_at')).toEqual(landed);
   });
 
   test('an archive from an older copy is refused; from the latest one it lands', async () => {

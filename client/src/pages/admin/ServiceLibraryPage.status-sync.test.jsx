@@ -262,6 +262,44 @@ describe("ServiceLibraryPage status sync", () => {
     expect(rows[0]).toMatchObject({ name: "Renamed Service", is_active: false });
   });
 
+  it("keeps a price put back during its own save, whatever an older reload shows first", async () => {
+    stubCatalog({ ...base, base_price: "45.00" });
+    await openService();
+    const price = () => screen.getByRole("spinbutton", { name: "Price" });
+    const requests = holdRequests();
+    await tap(/Active/);
+    await requests[0].release();
+    fireEvent.change(price(), { target: { value: "50" } });
+    await tap("Save Changes");
+    await requests[2].handle();
+    fireEvent.change(price(), { target: { value: "45" } });
+    // The reload after the switch now shows the 50, before the save has answered.
+    for (const next of [1, 2, 3]) await requests[next].release();
+
+    expect(price()).toHaveValue(45);
+    await tap("Save Changes");
+    await requests[4].release();
+    expect(puts).toEqual([{ is_active: false }, { base_price: 50 }, { base_price: 45 }]);
+  });
+
+  it("does not call a status switch that has no answer yet someone else's change", async () => {
+    stubCatalog(base);
+    await openService();
+    const requests = holdRequests();
+    await typeNameAndSave("First");
+    await requests[0].release();
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Second" } });
+    await tap(/Active/);
+    await requests[2].handle();
+    await requests[1].release();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
+
+    for (const next of [2, 3]) await requests[next].release();
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Second");
+    expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
+  });
+
   it("saves both when the header is switched while the form is still saving", async () => {
     vi.spyOn(window, "alert").mockImplementation(() => {});
     stubCatalog(base);

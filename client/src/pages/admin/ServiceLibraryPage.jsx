@@ -264,7 +264,7 @@ function serviceFormValues(svc) {
   };
 }
 
-function ServiceForm({ svc, version, onSave, onRefresh, onLoadLatest, onCancel, isNew }) {
+function ServiceForm({ svc, version, waiting, onSave, onRefresh, onLoadLatest, onCancel, isNew }) {
   const rawFormId = useId().replace(/:/g, "");
   const fieldId = (key) => rawFormId + "-" + key;
   const [form, setForm] = useState(() => serviceFormValues(svc));
@@ -279,9 +279,10 @@ function ServiceForm({ svc, version, onSave, onRefresh, onLoadLatest, onCancel, 
   const set = (key, value) =>
     setForm((current) => ({ ...current, [key]: value }));
   // The catalog was read again. Edits move onto the new copy only when this pane's own save
-  // made it; someone else's copy has to be loaded, and the edit typed again.
+  // made it; someone else's copy has to be loaded, and the edit typed again. While a write has no
+  // answer yet, the copy may or may not hold it, so the read after the answer settles it.
   useEffect(() => {
-    if (isNew) return;
+    if (isNew || waiting.current) return;
     if (unsaved && svc.updated_at !== version.current) {
       setError(CHANGED_ELSEWHERE);
       setOutdated(true);
@@ -730,9 +731,14 @@ function ServiceRows({
 function useServiceWrites(id) {
   // updated_at of the copy the form stands on. The server refuses a write made on an older one.
   const version = useRef(null);
+  // How many of them have no answer yet.
+  const waiting = useRef(0);
   const lastWrite = useRef(Promise.resolve());
   const inTurn = (send) => {
-    lastWrite.current = lastWrite.current.then(send, send);
+    waiting.current += 1;
+    lastWrite.current = lastWrite.current.then(send, send).finally(() => {
+      waiting.current -= 1;
+    });
     return lastWrite.current;
   };
   const write = (data) =>
@@ -750,7 +756,7 @@ function useServiceWrites(id) {
         body: JSON.stringify({ expected_updated_at: version.current }),
       }),
     );
-  return { version, write, archive };
+  return { version, waiting, write, archive };
 }
 
 function DetailPane({
@@ -762,7 +768,7 @@ function DetailPane({
   onLoadLatest,
   onDeleted,
 }) {
-  const { version, write, archive } = useServiceWrites(svc?.id);
+  const { version, waiting, write, archive } = useServiceWrites(svc?.id);
   const [formKey, setFormKey] = useState(0);
   if (creating) {
     return (
@@ -995,6 +1001,7 @@ function DetailPane({
           key={formKey}
           svc={svc}
           version={version}
+          waiting={waiting}
           onRefresh={onUpdated}
           onLoadLatest={loadLatest}
           onSave={write}
