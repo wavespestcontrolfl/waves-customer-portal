@@ -93,22 +93,30 @@ describe('admin-alert audit 2026-12-20 guards', () => {
       expect(updated).toBe(false);
     });
 
-    test('fences strictly earlier (created_at, id), preserves ledger-identified combined allocations, and writes doneColumns supersede', async () => {
-      const keptAt = new Date('2026-12-20T05:00:00Z');
+    test('orders by immutable attempt timestamp, preserves ledger-identified combined allocations, and writes doneColumns supersede', async () => {
+      const keptAt = new Date('2026-12-20T05:10:00Z');
       const raws = [];
       let updatePatch = null;
       let updatedIds = null;
       const singleCand = {
         id: '00000000-0000-4000-8000-000000000001',
-        metadata: { triggerKey: 'payment_failed', payload: { invoiceId: CUST_A, paymentIntentId: 'pi_old_single' } },
+        created_at: new Date('2026-12-20T05:00:00Z'),
+        metadata: { triggerKey: 'payment_failed', payload: { invoiceId: CUST_A, paymentIntentId: 'pi_old_single', attemptCreatedAt: '2026-12-20T04:55:00Z' } },
+      };
+      const newerAttemptCand = {
+        id: '00000000-0000-4000-8000-000000000003',
+        created_at: new Date('2026-12-20T05:05:00Z'),
+        metadata: { triggerKey: 'payment_failed', payload: { invoiceId: CUST_A, paymentIntentId: 'pi_newer_attempt', attemptCreatedAt: '2026-12-20T05:04:00Z' } },
       };
       const ledgerCombinedCand = {
         id: '00000000-0000-4000-8000-000000000002',
-        metadata: { triggerKey: 'payment_failed', payload: { invoiceId: CUST_A, paymentIntentId: 'pi_old_combined' } },
+        created_at: new Date('2026-12-20T05:00:00Z'),
+        metadata: { triggerKey: 'payment_failed', payload: { invoiceId: CUST_A, paymentIntentId: 'pi_old_combined', attemptCreatedAt: '2026-12-20T04:50:00Z' } },
       };
       const ledgerByPi = {
-        pi_new: [{ metadata: { invoice_id: CUST_A } }],
-        pi_old_single: [{ metadata: { invoice_id: CUST_A } }],
+        pi_new: [{ metadata: { invoice_id: CUST_A }, created_at: '2026-12-20T05:00:00Z' }],
+        pi_old_single: [{ metadata: { invoice_id: CUST_A }, created_at: '2026-12-20T04:55:00Z' }],
+        pi_newer_attempt: [{ metadata: { invoice_id: CUST_A }, created_at: '2026-12-20T05:04:00Z' }],
         pi_old_combined: [{ metadata: { invoice_id: CUST_A } }, { metadata: { invoice_id: CUST_B } }],
       };
       let notifCalls = 0;
@@ -133,9 +141,9 @@ describe('admin-alert audit 2026-12-20 guards', () => {
           first: async () => ({
             id: '00000000-0000-4000-8000-000000000009',
             created_at: keptAt,
-            metadata: { triggerKey: 'payment_failed', payload: { invoiceId: CUST_A, paymentIntentId: 'pi_new' } },
+            metadata: { triggerKey: 'payment_failed', payload: { invoiceId: CUST_A, paymentIntentId: 'pi_new', attemptCreatedAt: '2026-12-20T05:00:00Z' } },
           }),
-          select: async () => [singleCand, ledgerCombinedCand],
+          select: async () => [singleCand, newerAttemptCand, ledgerCombinedCand],
           update: async (patch) => { updatePatch = patch; return updatedIds ? updatedIds.length : 0; },
         };
         return q;
@@ -153,7 +161,6 @@ describe('admin-alert audit 2026-12-20 guards', () => {
       expect(JSON.stringify(updatePatch.resolution)).toContain(SUPERSEDE_RESOLUTION);
       const selectRaws = raws.filter((r) => r.idx === 2).map((r) => r.sql);
       expect(selectRaws.some((s) => s.includes("allocationInvoiceIds') IS DISTINCT FROM 'array'"))).toBe(true);
-      expect(selectRaws.some((s) => s.includes('(created_at < ? OR (created_at = ? AND id < ?))'))).toBe(true);
     });
   });
 });

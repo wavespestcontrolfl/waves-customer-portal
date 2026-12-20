@@ -26,7 +26,7 @@
 //     attempt's own ledger row; covers alerts raised before the stamp fix).
 const db = require('../models/db');
 const logger = require('./logger');
-const { isUuid, parseJson, validBilledMonth, failedAllocationInvoiceIds, classifySettledFailedAttempt } = require('./payment-failed-allocation');
+const { isUuid, parseJson, validBilledMonth, loadAttemptLedgerRows, extractAllocationInvoiceIds, classifySettledFailedAttempt } = require('./payment-failed-allocation');
 
 const RESOLUTION = 'The invoice was paid';
 const MONTHLY_RESOLUTION = 'Monthly dues were paid';
@@ -204,18 +204,40 @@ function hasCombinedAllocationMeta(allocation) {
   return Boolean(allocation && (allocation.allocationUnreadable || (allocation.allocationInvoiceIds || []).length > 0));
 }
 
-async function isSingleInvoiceAlert(conn, row, invoiceId) {
-  const attempt = attemptFromBell(row);
-  if (attempt.allocationUnreadable) return false;
-  if (Array.isArray(attempt.allocationInvoiceIds) && !attempt.allocationInvoiceIds.every((id) => isUuid(String(id)))) return false;
-  const ids = await failedAllocationInvoiceIds(conn, attempt);
-  return ids.length === 1 && ids[0] === String(invoiceId);
+function parseStampMs(value) {
+  if (!value) return null;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : null;
 }
 
-async function singleInvoiceBellIds(conn, rows, invoiceId) {
+async function singleInvoiceAttemptMeta(conn, row, invoiceId) {
+  const attempt = attemptFromBell(row);
+  if (attempt.allocationUnreadable) return null;
+  if (Array.isArray(attempt.allocationInvoiceIds) && !attempt.allocationInvoiceIds.every((id) => isUuid(String(id)))) return null;
+  const ledgerRows = await loadAttemptLedgerRows(conn, attempt.paymentIntentId || null);
+  const ids = extractAllocationInvoiceIds(attempt, ledgerRows);
+  if (ids.length !== 1 || ids[0] !== String(invoiceId)) return null;
+  const payload = parseJson(row?.metadata).payload || {};
+  const ledgerMs = ledgerRows.map((r) => parseStampMs(r?.created_at)).filter((ms) => ms != null);
+  const attemptMs = parseStampMs(payload.attemptCreatedAt)
+    ?? (ledgerMs.length ? Math.min(...ledgerMs) : null)
+    ?? parseStampMs(row?.created_at);
+  return { attemptMs, createdMs: parseStampMs(row?.created_at) ?? 0, id: String(row.id) };
+}
+
+function isStrictlyEarlierAttempt(cand, kept) {
+  if (cand.attemptMs != null && kept.attemptMs != null && cand.attemptMs !== kept.attemptMs) {
+    return cand.attemptMs < kept.attemptMs;
+  }
+  if (cand.createdMs !== kept.createdMs) return cand.createdMs < kept.createdMs;
+  return cand.id < kept.id;
+}
+
+async function earlierSingleInvoiceBellIds(conn, rows, invoiceId, keptMeta) {
   const closable = [];
   for (const row of rows || []) {
-    if (await isSingleInvoiceAlert(conn, row, invoiceId)) closable.push(row.id);
+    const candMeta = await singleInvoiceAttemptMeta(conn, row, invoiceId);
+    if (candMeta && isStrictlyEarlierAttempt(candMeta, keptMeta)) closable.push(row.id);
   }
   return closable;
 }
@@ -224,7 +246,8 @@ async function singleInvoiceBellIds(conn, rows, invoiceId) {
 // a newer failed attempt rings on the same invoice (prevents duplicate open rows
 // on back-to-back card retries while never touching combined multi-invoice bells,
 // whether marked in payload.allocationInvoiceIds or identified via payments ledger).
-// Strict (created_at, id) ordering guarantees concurrent retries never leave zero open bells.
+// Compares immutable attempt timestamps (payload.attemptCreatedAt / payments.created_at)
+// so a delayed older job retry can never supersede a newer payment failure attempt.
 async function supersedeOlderPaymentFailedAlertsForInvoice(opts) {
   const { bellWritten = true, invoiceId, keepDedupeKey, allocation, conn } = opts || {};
   if (!bellWritten || !invoiceId || !keepDedupeKey || hasCombinedAllocationMeta(allocation)) return 0;
@@ -239,17 +262,17 @@ async function supersedeOlderPaymentFailedAlertsForInvoice(opts) {
       .orderBy('created_at', 'desc')
       .orderBy('id', 'desc')
       .first('id', 'created_at', 'metadata');
-    if (!kept || !(await isSingleInvoiceAlert(dbConn, kept, invoiceId))) return 0;
+    const keptMeta = kept ? await singleInvoiceAttemptMeta(dbConn, kept, invoiceId) : null;
+    if (!keptMeta) return 0;
     const candidates = await openToCloser(dbConn('notifications')
       .where({ recipient_type: 'admin', category: 'payment' })
       .whereRaw("metadata->>'triggerKey' = ?", ['payment_failed'])
       .whereRaw("metadata->'payload'->>'invoiceId' = ?", [String(invoiceId)])
       .whereRaw("COALESCE(metadata->>'dedupeKey', '') <> ?", [String(keepDedupeKey)])
       .whereRaw("jsonb_typeof(metadata->'payload'->'allocationInvoiceIds') IS DISTINCT FROM 'array'")
-      .whereRaw("COALESCE(metadata->'payload'->>'allocationUnreadable', '') <> 'true'")
-      .whereRaw('(created_at < ? OR (created_at = ? AND id < ?))', [kept.created_at, kept.created_at, kept.id]), 'supersede')
-      .select('id', 'metadata');
-    const closable = await singleInvoiceBellIds(dbConn, candidates, invoiceId);
+      .whereRaw("COALESCE(metadata->'payload'->>'allocationUnreadable', '') <> 'true'"), 'supersede')
+      .select('id', 'created_at', 'metadata');
+    const closable = await earlierSingleInvoiceBellIds(dbConn, candidates, invoiceId, keptMeta);
     if (!closable.length) return 0;
     return await openToCloser(dbConn('notifications').whereIn('id', closable), 'supersede')
       .update(doneColumns({ by: 'supersede', resolution: SUPERSEDE_RESOLUTION, keepExisting: true, conn: dbConn }));

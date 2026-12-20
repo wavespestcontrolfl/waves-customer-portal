@@ -642,7 +642,7 @@ async function checkQuietUnreadCriticalExpiry(conn, nowDate) {
     detail: cats ? `Closed unread by quiet-72h: ${cats}` : 'Closed unread by quiet-72h',
     dollarImpact: 0,
     urgent48h: true,
-    link: '/admin/dashboard?bell=done',
+    link: '/admin/dashboard?bell=open',
   };
 }
 

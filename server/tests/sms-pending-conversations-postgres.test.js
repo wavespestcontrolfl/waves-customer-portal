@@ -773,8 +773,9 @@ postgres('pending SMS conversation query (PostgreSQL)', () => {
     const otherCust = randomUUID();
     await mockTrx('customers').insert({ id: otherCust, first_name: 'Other', last_name: 'Customer', phone: '+19415550160' });
 
-    // Automated, undelivered ('sent'), and different-customer cross-line replies must NOT clear custA
+    // Automated, ai_assistant, undelivered ('sent'), and different-customer cross-line replies must NOT clear custA
     await seed({ customerId: custA.customerId, phone: '+19415550160', ours: '+19415550190', direction: 'outbound', messageType: 'appointment_reminder', status: 'delivered', body: 'Reminder' });
+    await seed({ customerId: custA.customerId, phone: '+19415550160', ours: '+19415550190', direction: 'outbound', messageType: 'ai_assistant_reply', status: 'delivered', body: 'Auto assistant reply' });
     await seed({ customerId: custA.customerId, phone: '+19415550160', ours: '+19415550190', direction: 'outbound', messageType: 'manual', status: 'sent', body: 'Still sending' });
     await seed({ customerId: otherCust, phone: '+19415550160', ours: '+19415550190', direction: 'outbound', messageType: 'manual', status: 'delivered', body: 'Reply to other customer' });
     await expect(countPendingSmsConversations({ customerId: custA.customerId })).resolves.toEqual({ conversations: 1, messages: 1 });
@@ -783,11 +784,16 @@ postgres('pending SMS conversation query (PostgreSQL)', () => {
     await seed({ customerId: custA.customerId, phone: '+19415550160', ours: '+19415550190', direction: 'outbound', messageType: 'manual', status: 'delivered', body: 'Yes, we will cover the garage.' });
     await expect(countPendingSmsConversations({ customerId: custA.customerId })).resolves.toEqual({ conversations: 0, messages: 0 });
 
-    // Unlinked tracking-line inbound (customerId null) cleared by a delivered manual reply from another Waves line
+    // Unlinked tracking-line inbound on a SHARED phone (2 live customers) stays open even after a cross-line manual reply
+    await seed({ customerId: null, phone: '+19415550160', ours: '+19415550192', body: 'Shared phone question?' });
+    await seed({ customerId: null, phone: '+19415550160', ours: '+19415550190', direction: 'outbound', messageType: 'manual', status: 'delivered', body: 'Reply on main line' });
+    await expect(countPendingSmsConversations()).resolves.toEqual({ conversations: 1, messages: 1 });
+
+    // Unlinked tracking-line inbound (single/unambiguous phone) cleared by a delivered manual reply from another Waves line
     await seed({ customerId: null, phone: '+19415550161', ours: '+19415550191', body: 'Do you treat ghost ants?' });
     await seed({ customerId: null, phone: '+19415550161', ours: '+19415550190', direction: 'outbound', messageType: 'estimate_sent', status: 'delivered', body: 'Auto estimate' });
-    await expect(countPendingSmsConversations()).resolves.toEqual({ conversations: 1, messages: 1 });
+    await expect(countPendingSmsConversations()).resolves.toEqual({ conversations: 2, messages: 2 });
     await seed({ customerId: null, phone: '+19415550161', ours: '+19415550190', direction: 'outbound', messageType: 'manual', status: 'delivered', body: 'Yes we do — sending a quote now.' });
-    await expect(countPendingSmsConversations()).resolves.toEqual({ conversations: 0, messages: 0 });
+    await expect(countPendingSmsConversations()).resolves.toEqual({ conversations: 1, messages: 1 });
   });
 });

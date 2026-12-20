@@ -11,6 +11,11 @@ const {
   draftIdSql,
   draftReplyToMessageIdSql,
 } = require('./sms-response-policy');
+
+// Cross-line replies only clear an inbound text on another Waves line when a human
+// sent a manual text or explicitly approved a draft tied to that inbound message
+// (never autonomous ai_assistant / ai_assistant_reply messages).
+const CROSS_LINE_HUMAN_REPLY_TYPES = Object.freeze(['manual', ...DRAFT_REPLY_TYPES]);
 const { personCallBackSql } = require('./staff-contact');
 const { VOICE_RELAY_SANDBOX_SOURCE } = require('./voice-agent/relay-protocol');
 const { POST_CALL_ROW_SOURCES, TERMINAL_CALL_STATUSES } = require('../utils/call-timeline');
@@ -322,7 +327,33 @@ function buildOutboundRawCtesSql({ bounds, canonicalFallback, outboundContactPho
 }
 
 function buildAnsweredInboundCteSql(draftId, draftReplyToMessageId) {
-  return `answered_inbound AS MATERIALIZED (
+  const crossCustomerPeer = phoneIdentitySql('c.phone');
+  const convPeer = phoneIdentitySql('cv.contact_phone');
+  return `cross_line_unlinked_peers AS MATERIALIZED (
+      SELECT DISTINCT os.peer
+      FROM outbound_events os
+      WHERE NOT os.same_endpoint
+        AND os.inbound_customer_id IS NULL
+        AND os.outbound_endpoint <> ''
+        AND os.message_type = ANY(CAST(:crossLineHumanReplyTypes AS text[]))
+        AND os.delivery_status = 'delivered'
+        AND os.response_created_at > os.inbound_created_at
+    ), cross_line_shared_peers AS MATERIALIZED (
+      SELECT peer
+      FROM (
+        SELECT ${crossCustomerPeer} AS peer, c.id AS customer_id
+        FROM customers c
+        WHERE c.deleted_at IS NULL
+          AND ${crossCustomerPeer} IN (SELECT peer FROM cross_line_unlinked_peers)
+        UNION
+        SELECT ${convPeer} AS peer, cv.customer_id
+        FROM conversations cv
+        WHERE cv.customer_id IS NOT NULL
+          AND ${convPeer} IN (SELECT peer FROM cross_line_unlinked_peers)
+      ) owners
+      GROUP BY peer
+      HAVING count(DISTINCT customer_id) > 1
+    ), answered_inbound AS MATERIALIZED (
       SELECT DISTINCT os.inbound_id
       FROM outbound_events os
       LEFT JOIN LATERAL (
@@ -347,9 +378,12 @@ function buildAnsweredInboundCteSql(draftId, draftReplyToMessageId) {
           OR (
             NOT os.same_endpoint
             AND os.outbound_endpoint <> ''
-            AND os.message_type = ANY(CAST(:humanReplyTypes AS text[]))
+            AND os.message_type = ANY(CAST(:crossLineHumanReplyTypes AS text[]))
             AND os.delivery_status = 'delivered'
-            AND (os.inbound_customer_id IS NULL OR os.outbound_customer_id = os.inbound_customer_id)
+            AND (
+              os.outbound_customer_id = os.inbound_customer_id
+              OR (os.inbound_customer_id IS NULL AND NOT EXISTS (SELECT 1 FROM cross_line_shared_peers sp WHERE sp.peer = os.peer))
+            )
           )
         )
         AND os.response_created_at > os.inbound_created_at
@@ -378,6 +412,7 @@ function buildResolutionCtesSql({ draftId, draftReplyToMessageId, callPeer, call
     ), outbound_events AS MATERIALIZED (
       SELECT s.is_canonical AS outbound_is_canonical, s.id, s.customer_id AS outbound_customer_id,
              s.endpoint AS outbound_endpoint, (s.endpoint = li.endpoint) AS same_endpoint,
+             li.peer,
              s.message_type, s.delivery_status,
              s.response_created_at, s.twilio_sid, s.metadata_draft_id, s.is_staff_confirmation,
              li.id AS inbound_id, li.is_canonical AS inbound_is_canonical,
@@ -601,6 +636,7 @@ async function loadPendingSmsConversations(options = {}) {
     includeExpired: Boolean(opts.includeExpired),
     ignoredInboundTypes: NON_ACTIONABLE_INBOUND_TYPES,
     humanReplyTypes: HUMAN_REPLY_TYPES,
+    crossLineHumanReplyTypes: CROSS_LINE_HUMAN_REPLY_TYPES,
     draftReplyTypes: DRAFT_REPLY_TYPES,
     staffActionConfirmationTypes: STAFF_ACTION_CONFIRMATION_SMS_TYPES,
   });

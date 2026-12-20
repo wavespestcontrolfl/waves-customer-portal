@@ -1060,7 +1060,7 @@ const AUDIT_ISSUES_DEDUPE_PREFIX = 'auto-dispatch-audit-issues:';
 
 function isPersistedBell(created) {
   const row = created && created.notification ? created.notification : created;
-  return Boolean(row && !row.suppressed && row.id);
+  return Boolean(row && !row.suppressed && row.id && !row.done_at);
 }
 
 async function notifyOnHighIssues(composed, todayEt, raiseAlertFn, opts) {
@@ -1084,6 +1084,7 @@ async function notifyOnHighIssues(composed, todayEt, raiseAlertFn, opts) {
           bell: true,
           detail: composed.text,
           dedupeKey: `${AUDIT_ISSUES_DEDUPE_PREFIX}${todayEt}`,
+          refreshOnDedupe: true,
         },
       );
       if (!isPersistedBell(created)) return false;
