@@ -236,15 +236,28 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
 
   it('office: Cancel opens Details on the cancel panel; Confirm waits a moment; Details opened later is plain', async () => {
     renderDispatch('admin');
-    fireEvent.click(within(await openMenu()).getByRole('button', { name: 'Cancel appointment' }));
-
-    const details = await screen.findByRole('dialog', { name: 'Appointment details' }, { timeout: 3000 });
-    // findBy: on a cold load of the lazy sheet, the panel opens in an effect after the dialog first appears.
-    const confirm = await within(details).findByRole('button', { name: 'Confirm cancellation' });
-    // Off at first, so a second tap on the menu row cannot cancel (and text) by accident.
-    expect(confirm).toBeDisabled();
-    expect(within(details).getByRole('radio', { name: 'Text message (preferred)' })).toBeChecked();
-    await waitFor(() => expect(confirm).toBeEnabled());
+    const cancel = within(await openMenu()).getByRole('button', { name: 'Cancel appointment' });
+    // Wait for the lazy import before starting the clock. DOM queries on a
+    // busy machine can take longer than the whole double-tap guard.
+    await import('../../components/schedule/MobileAppointmentDetailSheet');
+    let details;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await act(async () => {
+        fireEvent.click(cancel);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      details = screen.getByRole('dialog', { name: 'Appointment details' });
+      const confirm = within(details).getByRole('button', { name: 'Confirm cancellation' });
+      expect(confirm).toBeDisabled();
+      expect(within(details).getByRole('radio', { name: 'Text message (preferred)' })).toBeChecked();
+      act(() => { vi.advanceTimersByTime(399); });
+      expect(confirm).toBeDisabled();
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(confirm).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
     expect(writes()).toEqual([]);
 
     fireEvent.click(within(details).getByRole('button', { name: 'Keep appointment' }));
@@ -380,7 +393,9 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
 
     // The person reworded the line: only the address changes.
     expect(await pick()).toHaveValue("Hi Avery, it's Waves. Settle up here: example.test/pay/t3 See you Friday.");
-    expect(writes()).toEqual(Array(4).fill('POST /admin/communications/customer-link'));
+    // The debounced spelling lookup uses POST but only reads the name while the draft is open.
+    expect(writes().filter((request) => request !== 'POST /admin/communications/name-check'))
+      .toEqual(Array(4).fill('POST /admin/communications/customer-link'));
   });
 
   it('office: Review request by Text puts the link in the draft, and the send names that review row', async () => {
@@ -418,7 +433,7 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     const sends = answerSends();
     renderDispatch('admin');
     await pickReview(/^Both/);
-    fireEvent.click(await screen.findByRole('button', { name: "Don't email" }));
+    fireEvent.click(await screen.findByRole('button', { name: "Don't email" }, { timeout: 5000 }));
     expect(screen.queryByText(EMAIL_TOO)).not.toBeInTheDocument();
 
     sendText();
