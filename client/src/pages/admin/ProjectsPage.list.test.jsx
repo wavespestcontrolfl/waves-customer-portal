@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
@@ -123,16 +123,24 @@ describe("Reports list", () => {
     expect(rows()).toEqual(["old"]);
   });
 
-  it("never warns about a draft that Show would not find, however long the page stays open", async () => {
-    const DAY = 24 * 60 * 60 * 1000;
-    const opened = Date.now();
-    reports = [report("a"), report("late", { project_type: "wdo_inspection", status: "draft", created_at: new Date(opened - DAY + 60_000).toISOString() })];
-    mount();
-    await screen.findByText("Customer late");
-    vi.spyOn(Date, "now").mockReturnValue(opened + 120_000); // two minutes later it is over a day old
-    search("overdue");
-    expect(Boolean(screen.queryByText("1 WDO draft is over 24 hours old"))).toBe(rows().includes("late"));
-    vi.restoreAllMocks();
+  it("updates the warning, badge and search together when an open draft passes 24 hours", async () => {
+    vi.useFakeTimers();
+    try {
+      const created = Date.now() - 24 * 60 * 60 * 1000 + 60_000;
+      reports = [report("late", { project_type: "wdo_inspection", status: "draft", created_at: new Date(created).toISOString() })];
+      await act(async () => { mount(); });
+      expect(rows()).toEqual(["late"]);
+      search("overdue");
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(rows()).toEqual([]);
+      expect(screen.queryByText(/over 24 hours old/)).not.toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(rows()).toEqual(["late"]);
+      expect(screen.getByText("Overdue draft")).toBeInTheDocument();
+      expect(screen.getByText("1 WDO draft is over 24 hours old")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows and finds a report without its own date by its Eastern day", async () => {

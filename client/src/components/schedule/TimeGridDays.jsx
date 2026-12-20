@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // Multi-day time grid (5-day or 7-day Week views).
@@ -1023,7 +1024,7 @@ export default function TimeGridDays({
       // re-renders it and stays open; nothing moved, nothing to revert.
       setStatus(null);
       if (parseSeriesAckError(err)?.code === SERIES_ACK_REQUIRED) throw err;
-      alert('Reschedule failed: ' + apiErrorMessage(err));
+      showScheduleSaveNotice('Reschedule failed: ' + apiErrorMessage(err));
       setOptimistic(null);
       setPending(null);
       return;

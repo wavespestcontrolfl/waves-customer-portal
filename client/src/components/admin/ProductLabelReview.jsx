@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from "react";
 import { ExternalLink, FileText } from "lucide-react";
 import {
@@ -9,6 +10,7 @@ import {
   Checkbox,
   UiSurface,
   buttonStyles,
+  useConfirmDialog,
 } from "../ui";
 
 const FIELD_LABELS = {
@@ -30,6 +32,7 @@ const KINDS = {
     current: "Current weather review",
     approve: "Approve weather facts",
     revoke: "Revoke weather review",
+    revokeAsk: "The Job Card stops using these weather facts until a new review is approved.",
     confirm:
       "I matched the exact product and formulation and checked each fact against the source pages. Conditional and missing limits remain unresolved.",
     saved: "Review saved. Reopen the Job Card to use the current evidence.",
@@ -45,6 +48,7 @@ const KINDS = {
     current: "Current rate review",
     approve: "Approve rate lines",
     revoke: "Revoke rate review",
+    revokeAsk: "These rate lines are no longer approved label evidence until a new review is approved.",
     confirm:
       "I matched the exact product and formulation and checked every quoted passage, its site and its pests against the source pages.",
     saved: "Review saved.",
@@ -108,7 +112,7 @@ function Evidence({ entry, kind }) {
         <div className="text-ui-body text-zinc-900">
           {entry.source.productName} · EPA {entry.source.registration}
         </div>
-        <div className="mt-1 text-ui-caption text-ink-secondary">
+        <div className="mt-1 text-ui-body text-ink-secondary">
           Label accepted {entry.source.acceptedDate || "date unavailable"}
         </div>
         <a
@@ -129,12 +133,12 @@ function Evidence({ entry, kind }) {
             <EvidenceCard
               key={index}
               label={direction.useSite}
-              value="LABEL PASSAGE"
+              value="Label passage"
               quote={direction.quote}
               page={direction.page}
               sourceUrl={entry.source.url}
             >
-              <p className="my-2 text-ui-caption text-ink-secondary">
+              <p className="my-2 text-ui-body text-ink-secondary">
                 {[
                   direction.targets,
                   direction.method,
@@ -150,8 +154,8 @@ function Evidence({ entry, kind }) {
               fact.status === "limit"
                 ? `${fact.value} ${unit}`
                 : fact.status === "conditional"
-                  ? "CONDITIONAL"
-                  : "NOT STATED";
+                  ? "Conditional"
+                  : "Not stated";
             return (
               <EvidenceCard
                 key={key}
@@ -179,6 +183,7 @@ export default function ProductLabelReview({ product, kind = "weather" }) {
   const [error, setError] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [notice, setNotice] = useState("");
+  const [confirm, confirmDialog] = useConfirmDialog();
 
   useEffect(() => {
     let cancelled = false;
@@ -231,6 +236,7 @@ export default function ProductLabelReview({ product, kind = "weather" }) {
   const draft = review?.draft;
   const active = review?.active;
   const disabled = busy || loading;
+  const decide = (decision, extra) => act("/decision", { candidateId: draft.id, decision, ...extra });
 
   return (
     <UiSurface
@@ -269,7 +275,7 @@ export default function ProductLabelReview({ product, kind = "weather" }) {
                 </ActionFeedback>
               )}
               <Evidence entry={active} kind={kind} />
-              <p className="my-3 text-ui-caption text-ink-secondary">
+              <p className="my-3 text-ui-body text-ink-secondary">
                 Reviewed{" "}
                 {new Date(active.reviewedAt).toLocaleString("en-US", {
                   timeZone: "America/New_York",
@@ -278,9 +284,12 @@ export default function ProductLabelReview({ product, kind = "weather" }) {
               </p>
               {active.status === "approved" && (
                 <Button
-                  variant="secondary"
+                  variant="ghost"
+                  className="w-full md:w-auto"
                   disabled={disabled}
-                  onClick={() => act("/revoke", { reviewId: active.id })}
+                  onClick={async () => {
+                    if (await confirm(copy.revokeAsk, { confirmLabel: copy.revoke })) await act("/revoke", { reviewId: active.id });
+                  }}
                 >
                   {copy.revoke}
                 </Button>
@@ -306,35 +315,29 @@ export default function ProductLabelReview({ product, kind = "weather" }) {
                 disabled={disabled}
                 onChange={(event) => setConfirmed(event.target.checked)}
               />
-              <div className="ui-record-actions">
+              <div className="grid grid-cols-2 gap-2">
                 <Button
-                  disabled={disabled || !confirmed}
-                  onClick={() =>
-                    act("/decision", {
-                      candidateId: draft.id,
-                      decision: "approve",
-                      identityConfirmed: true,
-                    })
-                  }
-                >
-                  {copy.approve}
-                </Button>
-                <Button
-                  variant="secondary"
+                  variant="primary"
+                  className="w-full"
                   disabled={disabled}
-                  onClick={() =>
-                    act("/decision", {
-                      candidateId: draft.id,
-                      decision: "reject",
-                    })
-                  }
+                  onClick={() => decide("reject")}
                 >
                   Reject candidate
+                </Button>
+                <Button
+                  variant="primary"
+                  className="w-full"
+                  disabled={disabled || !confirmed}
+                  onClick={() => decide("approve", { identityConfirmed: true })}
+                >
+                  {copy.approve}
                 </Button>
               </div>
             </div>
           ) : (
             <Button
+              variant="primary"
+              className="w-full md:w-auto"
               disabled={disabled}
               loading={busy}
               onClick={() => act("/extract", {})}
@@ -347,6 +350,7 @@ export default function ProductLabelReview({ product, kind = "weather" }) {
           </p>
         </CardBody>
       </Card>
+      {confirmDialog}
     </UiSurface>
   );
 }

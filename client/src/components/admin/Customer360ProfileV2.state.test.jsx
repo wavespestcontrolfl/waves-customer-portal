@@ -43,6 +43,11 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
+// Answers the shared confirm step: the yellow button names the action, Cancel sends nothing.
+const answer = async (title, button) => fireEvent.click(
+  within(await screen.findByRole('dialog', { name: title })).getByRole('button', { name: button }),
+);
+
 function response(body, status = 200) {
   if (Array.isArray(body?.comms) && !Object.hasOwn(body, 'composerComms')) {
     body = { ...body, composerComms: body.comms.filter(message => message.channel === 'sms').slice(0, 1) };
@@ -178,7 +183,6 @@ describe('Customer360ProfileV2 profile state', () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     const detail = customerDetail('customer-a', 'Avery');
     Object.assign(detail.customer, { billingMode: 'monthly_membership', monthlyRate: 100 });
-    vi.stubGlobal('confirm', vi.fn(() => true));
     vi.stubGlobal('fetch', vi.fn((url) => {
       const path = String(url);
       if (path.endsWith('/customer-a')) return response(detail);
@@ -191,6 +195,7 @@ describe('Customer360ProfileV2 profile state', () => {
     container.querySelector('.c360-panel').scrollTo = vi.fn();
     fireEvent.click(screen.getByRole('tab', { name: 'Billing', exact: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Charge now ($100.00)' }));
+    await answer('Charge now?', 'Charge $100.00');
     expect(await screen.findByText(expected)).toHaveAttribute('role', 'status');
     expect(screen.queryByText('Charged $100.00 successfully')).not.toBeInTheDocument();
     const charges = fetch.mock.calls.filter(([url]) => String(url).endsWith('/charge-now'));
@@ -205,8 +210,6 @@ describe('Customer360ProfileV2 profile state', () => {
       localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
       const details = { 'customer-a': customerDetail('customer-a', 'Avery'), 'customer-b': customerDetail('customer-b', 'Blair') };
       Object.values(details).forEach((d) => Object.assign(d.customer, { billingMode: 'monthly_membership', monthlyRate: 100 }));
-      const confirmSpy = vi.fn(() => true);
-      vi.stubGlobal('confirm', confirmSpy);
       vi.stubGlobal('fetch', vi.fn((url) => {
         const path = String(url);
         const id = Object.keys(details).find((key) => path.endsWith(`/${key}`));
@@ -223,7 +226,8 @@ describe('Customer360ProfileV2 profile state', () => {
       expect(month).toHaveValue('2026-10');
       fireEvent.change(month, { target: { value: '2026-09' } });
       fireEvent.click(screen.getByRole('button', { name: 'Charge now ($100.00)' }));
-      expect(confirmSpy).toHaveBeenCalledWith('Charge Avery Customer $100.00 for September 2026 dues now?');
+      expect(await screen.findByText('Charge Avery Customer $100.00 for September 2026 dues now?')).toBeInTheDocument();
+      await answer('Charge now?', 'Charge $100.00');
       expect(await screen.findByText('Payment $100.00 is processing. Settlement is pending.')).toHaveAttribute('role', 'status');
       const charges = fetch.mock.calls.filter(([url]) => String(url).endsWith('/charge-now'));
       expect(charges).toHaveLength(1);
@@ -243,7 +247,6 @@ describe('Customer360ProfileV2 profile state', () => {
     const detail = customerDetail('customer-a', 'Avery');
     Object.assign(detail.customer, { billingMode: 'monthly_membership', monthlyRate: 100 });
     let failed = true;
-    vi.stubGlobal('confirm', vi.fn(() => true));
     vi.stubGlobal('fetch', vi.fn((url) => {
       const path = String(url);
       if (path.endsWith('/customer-a')) return response(detail);
@@ -258,9 +261,11 @@ describe('Customer360ProfileV2 profile state', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Billing', exact: true }));
     const charge = screen.getByRole('button', { name: 'Charge now ($100.00)' });
     fireEvent.click(charge);
+    await answer('Charge now?', 'Charge $100.00');
     expect(await screen.findByText('Synthetic decline')).toHaveAttribute('role', 'alert');
     failed = false;
     fireEvent.click(charge);
+    await answer('Charge now?', 'Charge $100.00');
     expect(await screen.findByText('Payment $100.00 is processing. Settlement is pending.')).toHaveAttribute('role', 'status');
     expect(screen.queryByText('Synthetic decline')).not.toBeInTheDocument();
     expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/charge-now'))).toHaveLength(2);
@@ -270,7 +275,6 @@ describe('Customer360ProfileV2 profile state', () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     const detail = customerDetail('customer-a', 'Avery');
     Object.assign(detail.customer, { billingMode: 'monthly_membership', monthlyRate: 100 });
-    vi.stubGlobal('confirm', vi.fn(() => true));
     const refusal = 'The monthly rate changed to $120.00 after you confirmed $100.00. Nothing was charged. Check the rate and confirm again.';
     vi.stubGlobal('fetch', vi.fn((url) => {
       const path = String(url);
@@ -289,6 +293,7 @@ describe('Customer360ProfileV2 profile state', () => {
     const profileReads = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/customer-a')).length;
     const before = profileReads();
     fireEvent.click(screen.getByRole('button', { name: 'Charge now ($100.00)' }));
+    await answer('Charge now?', 'Charge $100.00');
     expect(await screen.findByText(refusal)).toHaveAttribute('role', 'alert');
     const charges = fetch.mock.calls.filter(([url]) => String(url).endsWith('/charge-now'));
     expect(charges).toHaveLength(1);
@@ -303,7 +308,6 @@ describe('Customer360ProfileV2 profile state', () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     const detail = customerDetail('customer-a', 'Avery');
     Object.assign(detail.customer, { billingMode: 'monthly_membership', monthlyRate: 100 });
-    vi.stubGlobal('confirm', vi.fn(() => true));
     vi.stubGlobal('fetch', vi.fn((url) => {
       const path = String(url);
       if (path.endsWith('/customer-a')) return response(detail);
@@ -317,6 +321,7 @@ describe('Customer360ProfileV2 profile state', () => {
     const profileReads = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/customer-a')).length;
     const before = profileReads();
     fireEvent.click(screen.getByRole('button', { name: 'Charge now ($100.00)' }));
+    await answer('Charge now?', 'Charge $100.00');
     expect(await screen.findByText('Synthetic decline')).toHaveAttribute('role', 'alert');
     expect(profileReads()).toBe(before);
   });

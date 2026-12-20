@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Customer 360 — "Remove" on a saved card or bank (Billing → Cards on File).
 //
 // Commits once to DELETE /admin/customers/:id/payment-methods/:methodId —
@@ -22,6 +23,7 @@ import {
 } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
 import { formatETDateTime } from "../../lib/timezone";
+import { cardBrandLabel } from "../../lib/cardBrand";
 
 // Mirrors the server's isBankMethodType aliases (autopay-eligibility.js).
 const BANK_METHOD_TYPES = new Set(["ach", "us_bank_account", "bank", "bank_account"]);
@@ -30,14 +32,14 @@ function paymentMethodLabel(method) {
   if (method.bank_name || method.bank_last_four) {
     return `${method.bank_name || "Bank account"} ending ${method.bank_last_four || method.last_four || "—"}`;
   }
-  return `${method.card_brand || "Card"} ending ${method.last_four || "—"}`;
+  return `${cardBrandLabel(method.card_brand)} ending ${method.last_four || "—"}`;
 }
 
 function HoldNotice({ hold }) {
   const when = formatETDateTime(hold.start, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const fee = hold.feeAmount != null ? `$${Number(hold.feeAmount).toFixed(2)} ` : "";
   return (
-    <p className="mt-2 text-ui-body text-zinc-900">
+    <p className="mt-2 text-14 text-zinc-900">
       This card holds the customer&rsquo;s {hold.serviceType || "service"} visit on {when}. Removing it does
       not cancel the visit or the {fee}late-cancel fee they agreed to, but that fee can no longer be
       charged to this card.
@@ -94,12 +96,12 @@ function RemoveConfirm({ customer, method, onClose, onDone }) {
         <DialogTitle>{hold ? "This card holds an appointment" : `Remove ${label}?`}</DialogTitle>
       </DialogHeader>
       <DialogBody>
-        <p className="text-ui-body text-zinc-900">
+        <p className="text-14 text-zinc-900">
           This detaches {label} from Stripe and deletes it from {customer.firstName || "the customer"}&rsquo;s
           account, so no new charges can be started on it.
         </p>
         {verifiedBank && (
-          <p className="mt-2 text-ui-body text-zinc-900">
+          <p className="mt-2 text-14 text-zinc-900">
             Bank authorizations can take up to 3 business days to stop, so a debit already in progress
             may still go through.
           </p>
@@ -116,15 +118,15 @@ function RemoveConfirm({ customer, method, onClose, onDone }) {
           turn off Auto Pay first.
         </p>
         {error && (
-          <div className="mt-3 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-14">{error}</div>
+          <div className="mt-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-xs text-14">{error}</div>
         )}
       </DialogBody>
       <DialogFooter>
-        <Button variant="secondary" onClick={onClose} disabled={running}>
+        <Button variant="ghost" onClick={onClose} disabled={running}>
           Keep it
         </Button>
-        <Button variant="danger" onClick={commit} disabled={running || !preview}>
-          {running ? "Removing…" : hold ? "Remove anyway" : "Remove"}
+        <Button variant="primary" onClick={commit} disabled={running || !preview}>
+          {running ? "Removing…" : hold ? "Remove card anyway" : "Remove payment method"}
         </Button>
       </DialogFooter>
     </Dialog>

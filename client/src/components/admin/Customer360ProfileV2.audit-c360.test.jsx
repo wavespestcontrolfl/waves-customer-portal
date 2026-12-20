@@ -176,12 +176,12 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
 
   it('flags a failed auto-pay re-read after Charge now instead of showing the old status as current (C07)', async () => {
     const { state } = installFetch({ customer: { monthlyRate: 55 } });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     await openOverlay();
     expect(await screen.findByText('active')).toBeInTheDocument();
 
     state.autopayFails = true;
     fireEvent.click(screen.getByRole('button', { name: /Charge now/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Charge \$55\.00/ }));
 
     expect(await screen.findByText("Couldn't refresh the auto-pay status. It may be out of date.")).toBeInTheDocument();
     state.autopayFails = false;
@@ -272,7 +272,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
     expect(dialog.closest('[data-ui-density]')).toHaveAttribute('data-ui-density', 'comfortable');
     fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
     const edit = await screen.findByRole('dialog', { name: 'Edit customer' });
-    expect(edit.parentElement).toHaveAttribute('data-ui-density', 'comfortable');
+    expect(edit).toHaveAttribute('data-ui-density', 'comfortable');
   });
 
   it('gives the Google review switch the visible label and description as its name (C09)', async () => {
