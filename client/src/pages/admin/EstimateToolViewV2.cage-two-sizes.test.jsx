@@ -188,23 +188,27 @@ describe('Pool Cage Size box after a reuse path', () => {
   const setCageYes = () => fireEvent.change(screen.getByLabelText('Pool Cage'), { target: { value: 'YES' } });
 
   it('"Next estimate (keep services)" offers only Medium and Large (the saved Oversized is not carried over)', async () => {
+    startupRow = { poolCageTwoSizes: true };
     reopen('OVERSIZED', { poolCageTwoSizes: true });
     expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE', 'OVERSIZED']);
     fireEvent.click(screen.getByRole('button', { name: /Next estimate \(keep services\)/ }));
     await waitFor(() => expect(screen.getByLabelText('Pool Cage')).toHaveValue('NO'));
     setCageYes();
-    expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE']);
+    // The fresh builder reads the gate again.
+    await waitFor(async () => expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE']));
     // The previous Oversized is gone from the box and the new estimate starts at the default Medium.
     expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('MEDIUM');
   }, 120000);
 
   it('"Add another property" offers only Medium and Large (the saved Oversized is not carried over)', async () => {
+    startupRow = { poolCageTwoSizes: true };
     reopen('OVERSIZED', { poolCageTwoSizes: true });
     expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE', 'OVERSIZED']);
     fireEvent.click(screen.getByRole('button', { name: /Add another property/ }));
     await waitFor(() => expect(screen.getByLabelText('Pool Cage')).toHaveValue('NO'));
     setCageYes();
-    expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE']);
+    // The fresh builder reads the gate again.
+    await waitFor(async () => expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE']));
     // The previous Oversized is gone from the box and the new estimate starts at the default Medium.
     expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('MEDIUM');
   }, 120000);

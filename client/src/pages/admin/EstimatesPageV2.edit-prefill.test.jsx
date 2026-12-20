@@ -6,8 +6,8 @@
 // effects pass, so the builder opened blank instead of loading the estimate.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EstimatesPageV2 from "./EstimatesPageV2";
 
@@ -137,8 +137,23 @@ describe("edit-estimate prefill survives the legacy redirect's injected tab para
     expect(screen.queryByText(/Editing existing estimate/i)).toBeNull();
   });
 
+  it("a link to a blank new quote (Create Quote on a call) closes the quote that was open", async () => {
+    render(
+      <MemoryRouter initialEntries={["/admin/pipeline?editEstimateId=est-1&tab=estimates"]}>
+        <Link to="/admin/pipeline?tab=new">Create Quote</Link>
+        <Routes>
+          <Route path="/admin/pipeline" element={<EstimatesPageV2 />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByText(/Editing existing estimate/i, {}, { timeout: 10000 });
+    fireEvent.click(screen.getByRole("link", { name: "Create Quote" }));
+    expect(await screen.findByRole("heading", { name: "Create estimate" })).toBeInTheDocument();
+    expect(screen.queryByText(/Editing existing estimate/i)).toBeNull();
+    expect(screen.queryByDisplayValue("Jane Veteran")).toBeNull();
+  });
+
   it("returns to Quotes (estimates tab) when ← Back to Pipeline is clicked from editEstimateId, and fetches viewed/expired copied-link quotes", async () => {
-    const { fireEvent } = await import("@testing-library/react");
     render(
       <MemoryRouter initialEntries={["/admin/pipeline?editEstimateId=est-1&tab=estimates"]}>
         <Routes>
