@@ -877,8 +877,9 @@ describe('admin billing-recovery routes', () => {
   });
 
   // Owner 2026-11-06 "fix": an unpaid annual prepay bill covers visits its term
-  // has not stamped yet (a term links its visits only once it is paid).
-  describe('GET /leaks and an unpaid prepay bill', () => {
+  // has not stamped yet (a term links its visits only once it is paid), and a paid
+  // year never stamps a visit that was already done.
+  describe('GET /leaks and an annual prepay bill', () => {
     const leakRow = (id, customerId) => ({
       scheduled_service_id: id, service_record_id: `sr-${id}`, service_type: 'Quarterly Pest Control Service',
       estimated_price: '117.00', prepaid_amount: '0', completed_at: '2026-11-05', customer_id: customerId,
@@ -894,13 +895,49 @@ describe('admin billing-recovery routes', () => {
     });
     const pairs = (list) => list.map((r) => [r.scheduled_service_id, r.prepay_invoice_number]);
     let bought;
-    afterEach(() => bought?.mockRestore());
+    let paidYears;
+    beforeEach(() => {
+      paidYears = jest.spyOn(require('../services/annual-prepay-renewals'), 'coveredTermsAsOf').mockImplementation(() => makeQB({ rows: [] }));
+    });
+    afterEach(() => { bought?.mockRestore(); paidYears.mockRestore(); });
+
+    // The terms read nests its conditions in callbacks: record them on the same builder.
+    const termsQB = (terms) => {
+      const qb = makeQB({ rows: terms });
+      for (const m of ['where', 'orWhere']) qb[m] = jest.fn((arg) => { if (typeof arg === 'function') arg(qb); return qb; });
+      return qb;
+    };
+
+    test('names a paid year\'s bill on the year\'s own window, from one read of paid and unpaid years', async () => {
+      const paidYear = { id: 'term-3', customer_id: 'cust-1', status: 'active', prepay_invoice_number: 'WPC-TEST-0648', has_linked_visit: true };
+      const covered = makeQB();
+      covered.then = jest.fn(); // a subquery, never a read of its own
+      paidYears.mockImplementation(() => covered);
+      const reads = [];
+      db.mockImplementation((arg) => {
+        if (typeof arg === 'object' && arg.ss) return makeQB({ rows });
+        if (arg === 'annual_prepay_terms as t') { reads.push(termsQB([paidYear])); return reads[0]; }
+        throw new Error(`unexpected table ${JSON.stringify(arg)}`);
+      });
+      bought = jest.spyOn(require('../services/annual-prepay-renewals'), 'termBoughtVisit')
+        .mockImplementation(async (_term, visit) => visit.id === 'ss-2');
+
+      const body = await fetchLeaks();
+
+      expect(body.needs_review.map((r) => [r.scheduled_service_id, r.prepay_invoice_number, r.review_reasons])).toEqual([['ss-2', 'WPC-TEST-0648', ['prepay_bill']]]);
+      expect(pairs(body.leaks)).toEqual([['ss-1', null], ['ss-3', null]]);
+      expect(reads).toHaveLength(1);
+      expect(paidYears).toHaveBeenCalledWith(db, null); // every paid year, past ones too
+      expect(reads[0].whereIn).toHaveBeenCalledWith('t.id', covered);
+      expect(covered.then).not.toHaveBeenCalled();
+      expect(bought).toHaveBeenCalledWith(paidYear, { id: 'ss-2', customer_id: 'cust-1' }, db, {});
+    });
 
     test('names the bill that bought a visit and lists that visit for review, never as a one-click leak', async () => {
       let termQuery;
       db.mockImplementation((arg) => {
         if (typeof arg === 'object' && arg.ss) return makeQB({ rows });
-        if (arg === 'annual_prepay_terms as t') { termQuery = makeQB({ rows: [neverPaid, relinked] }); return termQuery; }
+        if (arg === 'annual_prepay_terms as t') { termQuery = termsQB([neverPaid, relinked]); return termQuery; }
         throw new Error(`unexpected table ${JSON.stringify(arg)}`);
       });
       // ss-2 is past the term's sold count (or its window), so the term did not buy it.
@@ -956,7 +993,7 @@ describe('admin billing-recovery routes', () => {
       expect(failed.leaks).toEqual([]);
       expect(pairs(failed.needs_review)).toEqual([['ss-1', null], ['ss-2', null], ['ss-3', null]]);
       expect(failed.needs_review.every((r) => r.review_reasons.includes('coverage_unchecked'))).toBe(true);
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('unpaid prepay bills could not be read'));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('annual prepay bills could not be read'));
     });
 
     test('an old prepay stamp adds no second reason when a prepay bill covers the visit', async () => {
