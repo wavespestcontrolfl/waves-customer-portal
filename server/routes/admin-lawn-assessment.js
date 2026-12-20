@@ -46,7 +46,11 @@ const photoLightMatch = require('../services/lawn-photo-light-match');
 const { NO_OBSERVATIONS } = require('../services/lawn-visit-customer-copy');
 const lightingTagger = require('../services/lawn-visit-lighting-tagger');
 const { buildPreSprayPhotoBrief } = require('../services/lawn-prespray-brief');
-const { createRecentAssessDedupeMiddleware } = require('../services/lawn-assess-dedupe');
+const {
+  createRecentAssessDedupeMiddleware,
+  visitPhotoFingerprint,
+  notesFingerprint,
+} = require('../services/lawn-assess-dedupe');
 
 function buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled, scale2 }) {
   const promptVersion = shotListEnabled ? 'lawn-visit-v1-shot-list-lighting-scale2' : 'lawn-visit-v1-lighting-scale2';
@@ -147,8 +151,8 @@ async function analyzeOrBuildTechVisit({ db, scale2Live, customerId, serviceId, 
   const checked = visitInput.validateVisitPhotos(photos, { shotList: shotListEnabled });
   const enrichedAnalysis = {
     ...visitAnalysis,
-    photoFingerprint: visitAssessment.visitPhotoFingerprint(photos, checked.zones || []),
-    notesHash: visitAssessment.notesFingerprint(visionContext?.technicianNotes),
+    photoFingerprint: visitPhotoFingerprint(photos, checked.zones || []),
+    notesHash: notesFingerprint(visionContext?.technicianNotes),
   };
   return { visitAnalysis: enrichedAnalysis, ...visitResult.photoRowInputs(visitAnalysis) };
 }
@@ -712,15 +716,14 @@ router.get('/customers', async (req, res, next) => {
 // photo that misses it falls to the existing "enter scores manually" path.
 const LAWN_ASSESS_AI_BUDGET_MS = 85 * 1000;
 
-router.use('/assess', createRecentAssessDedupeMiddleware({
+const recentAssessDedupe = createRecentAssessDedupeMiddleware({
   db,
   logger,
   visitInput,
-  visitAssessment,
   visitRuns,
   shotList,
   visitAssessmentLive: () => require('../config/feature-gates').gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT'),
-  refereeLive: () => require('../config/feature-gates').lawnAssessmentRefereeLive(),
+  refereeLive: () => Boolean(require('../config/feature-gates').lawnAssessmentRefereeLive?.()),
   shotListLive,
   labelPickLive,
   scoreScaleV2Live,
@@ -729,7 +732,13 @@ router.use('/assess', createRecentAssessDedupeMiddleware({
   technicianCurrentVisitFilter,
   parseJsonObject,
   preSprayPhotoBriefField,
-}));
+});
+
+function maybeReuseRecentAssess(req, res, next) {
+  return recentAssessDedupe(req, res, next);
+}
+
+router.use('/assess', maybeReuseRecentAssess);
 
 router.post('/assess', async (req, res, next) => {
   try {

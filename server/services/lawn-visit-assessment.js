@@ -1,6 +1,6 @@
 /** One provider chain over every numbered photo in a technician's lawn visit. */
-const crypto = require('crypto');
 const sharp = require('sharp');
+const { visitPhotoFingerprint, notesFingerprint } = require('./lawn-assess-dedupe');
 const MODELS = require('../config/models');
 const logger = require('./logger');
 const { dispatchWithFallback } = require('./llm/call');
@@ -87,22 +87,6 @@ function labeledPriorImages(validPrior) {
     mimeType: String(p.mimeType || 'image/jpeg').toLowerCase(),
     label: `Previous visit reference (${p.date || 'prior'}, ${p.label || 'Lawn photo'}${p.lightMatched ? ', light-matched' : ''}) — comparison only`,
   }));
-}
-
-function visitPhotoFingerprint(photos = [], zones = []) {
-  const hash = crypto.createHash('sha256');
-  photos.forEach((photo, index) => {
-    const raw = String(photo?.data || '').replace(/^data:[^;]+;base64,/i, '').trim();
-    const mime = String(photo?.mimeType || 'image/jpeg').toLowerCase();
-    hash.update(`${index}:${zones[index] || ''}:${mime}:`);
-    hash.update(crypto.createHash('sha256').update(Buffer.from(raw, 'base64')).digest('hex')).update('\n');
-  });
-  return hash.digest('hex');
-}
-
-function notesFingerprint(text) {
-  if (!text) return null;
-  return crypto.createHash('sha256').update(String(text)).digest('hex');
 }
 
 async function downscaleImageForLlm(img) {

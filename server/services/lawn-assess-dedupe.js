@@ -7,9 +7,26 @@
  * followed by a manual tap), reuse the recent completed run instead of paying
  * for a second full multimodal LLM chain.
  */
+const crypto = require('crypto');
 const { promptFor } = require('./lawn-visit-input');
 
 const RECENT_ASSESS_DEDUPE_MS = 10 * 60 * 1000;
+
+function visitPhotoFingerprint(photos = [], zones = []) {
+  const hash = crypto.createHash('sha256');
+  photos.forEach((photo, index) => {
+    const raw = String(photo?.data || '').replace(/^data:[^;]+;base64,/i, '').trim();
+    const mime = String(photo?.mimeType || 'image/jpeg').toLowerCase();
+    hash.update(`${index}:${zones[index] || ''}:${mime}:`);
+    hash.update(crypto.createHash('sha256').update(Buffer.from(raw, 'base64')).digest('hex')).update('\n');
+  });
+  return hash.digest('hex');
+}
+
+function notesFingerprint(text) {
+  if (!text) return null;
+  return crypto.createHash('sha256').update(String(text)).digest('hex');
+}
 
 function parseJsonObj(raw) {
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
@@ -75,7 +92,7 @@ function extractRecentAssessParams(req, { parseAssessModes, visitAssessmentLive,
 
 async function findRecentMatchingPendingAssess(deps, req, params) {
   const {
-    db, visitInput, visitAssessment, shotList, shotListLive, labelPickLive, scoreScaleV2Live,
+    db, visitInput, shotList, shotListLive, labelPickLive, scoreScaleV2Live,
     technicianServicesCustomer, technicianCurrentVisitFilter,
   } = deps;
   const {
@@ -90,8 +107,8 @@ async function findRecentMatchingPendingAssess(deps, req, params) {
   const shotListEnabled = shotListLive();
   const checked = visitInput.validateVisitPhotos(photos, { shotList: shotListEnabled });
   if (checked.error) return null;
-  const fingerprint = visitAssessment.visitPhotoFingerprint(photos, checked.zones);
-  const notesHash = visitAssessment.notesFingerprint(technicianNotes);
+  const fingerprint = visitPhotoFingerprint(photos, checked.zones);
+  const notesHash = notesFingerprint(technicianNotes);
   const promptVersion = promptFor({ shotList: shotListEnabled, lighting: true, scale2: scoreScaleV2Live() }).version;
   const cutoff = new Date(Date.now() - RECENT_ASSESS_DEDUPE_MS);
   const latest = await db('lawn_assessments').where({ customer_id: customerId, service_id: serviceId })
@@ -157,9 +174,9 @@ async function buildReusedAssessPayload(deps, {
 
 function createRecentAssessDedupeMiddleware(deps) {
   return async function maybeReuseRecentAssess(req, res, next) {
-    const params = extractRecentAssessParams(req, deps);
-    if (!params) return next();
     try {
+      const params = extractRecentAssessParams(req, deps);
+      if (!params) return next();
       const found = await findRecentMatchingPendingAssess(deps, req, params);
       if (!found) return next();
       const payload = await buildReusedAssessPayload(deps, { ...found, photoCount: params.photos.length });
@@ -173,6 +190,8 @@ function createRecentAssessDedupeMiddleware(deps) {
 
 module.exports = {
   RECENT_ASSESS_DEDUPE_MS,
+  visitPhotoFingerprint,
+  notesFingerprint,
   parseClampedTurfHeight,
   persistedPhotoIdsComplete,
   matchesPendingRun,
