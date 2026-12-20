@@ -256,8 +256,23 @@ describe('Lawn AI reliability & customer report leak guards', () => {
   });
 
   describe('recent pending /assess dedupe matching', () => {
-    const { matchesPendingRun, parseClampedTurfHeight } = require('../services/lawn-assess-dedupe');
+    const { matchesPendingRun, parseClampedTurfHeight, photoLabelsMatch } = require('../services/lawn-assess-dedupe');
     const { notesFingerprint } = require('../services/lawn-visit-assessment');
+    const shotList = require('../services/lawn-photo-shots');
+
+    test('photoLabelsMatch rejects reuse when a customer photo label pick changed under GATE_LAWN_PHOTO_LABEL_PICK', () => {
+      const stored = JSON.stringify([{ filename: 'a', labelKey: 'side' }, { filename: 'b' }]);
+      const sameReq = [{ zone: 'front', labelKey: 'side' }, { zone: 'close_up' }];
+      const sameDefaultReq = [{ zone: 'front', labelKey: 'side' }, { zone: 'close_up', labelKey: 'close_up' }];
+      const changedReq = [{ zone: 'front', labelKey: 'back' }, { zone: 'close_up' }];
+      const clearedReq = [{ zone: 'front' }, { zone: 'close_up' }];
+
+      expect(photoLabelsMatch(sameReq, stored, { labelPick: true, shotList })).toBe(true);
+      expect(photoLabelsMatch(sameDefaultReq, stored, { labelPick: true, shotList })).toBe(true);
+      expect(photoLabelsMatch(changedReq, stored, { labelPick: true, shotList })).toBe(false);
+      expect(photoLabelsMatch(clearedReq, stored, { labelPick: true, shotList })).toBe(false);
+      expect(photoLabelsMatch(changedReq, stored, { labelPick: false, shotList })).toBe(true);
+    });
 
     test('clamps turfHeightIn identically to the route (0.5–8 in)', () => {
       expect(parseClampedTurfHeight('3.5')).toBe(3.5);

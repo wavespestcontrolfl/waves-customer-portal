@@ -41,6 +41,15 @@ function matchesPendingRun(row, {
   return parseClampedTurfHeight(vc?.turfHeightIn) === parseClampedTurfHeight(turfHeightIn);
 }
 
+function photoLabelsMatch(photos, storedPhotos, { labelPick, shotList }) {
+  if (!labelPick) return true;
+  const stored = shotList.labelPicksFromStored(storedPhotos);
+  if (stored.length !== photos.length) return false;
+  return photos.every((photo, index) => (
+    (shotList.normalizeLabelPick(photo?.zone, photo?.labelKey) || null) === (stored[index] || null)
+  ));
+}
+
 function extractRecentAssessParams(req, parseAssessModes) {
   if (req.method !== 'POST') return null;
   const body = req.body || {};
@@ -62,7 +71,7 @@ function extractRecentAssessParams(req, parseAssessModes) {
 
 async function findRecentMatchingPendingAssess(deps, req, params) {
   const {
-    db, visitInput, visitAssessment, shotListLive, scoreScaleV2Live,
+    db, visitInput, visitAssessment, shotList, shotListLive, labelPickLive, scoreScaleV2Live,
     technicianServicesCustomer, technicianCurrentVisitFilter,
   } = deps;
   const {
@@ -74,12 +83,12 @@ async function findRecentMatchingPendingAssess(deps, req, params) {
     db('scheduled_services').where('scheduled_services.id', serviceId),
   ).first();
   if (!svc || svc.customer_id !== customerId) return null;
-  const shotList = shotListLive();
-  const checked = visitInput.validateVisitPhotos(photos, { shotList });
+  const shotListEnabled = shotListLive();
+  const checked = visitInput.validateVisitPhotos(photos, { shotList: shotListEnabled });
   if (checked.error) return null;
   const fingerprint = visitAssessment.visitPhotoFingerprint(photos, checked.zones);
   const notesHash = visitAssessment.notesFingerprint(technicianNotes);
-  const promptVersion = promptFor({ shotList, lighting: true, scale2: scoreScaleV2Live() }).version;
+  const promptVersion = promptFor({ shotList: shotListEnabled, lighting: true, scale2: scoreScaleV2Live() }).version;
   const cutoff = new Date(Date.now() - RECENT_ASSESS_DEDUPE_MS);
   const candidates = await db('lawn_assessment_runs as r')
     .join('lawn_assessments as la', 'la.id', 'r.assessment_id')
@@ -100,6 +109,7 @@ async function findRecentMatchingPendingAssess(deps, req, params) {
   if (!match) return null;
   const assessment = await db('lawn_assessments').where({ id: match.la_id }).first();
   if (!assessment || assessment.confirmed_by_tech) return null;
+  if (!photoLabelsMatch(photos, assessment.photos, { labelPick: labelPickLive(), shotList })) return null;
   const photoRows = await db('lawn_assessment_photos')
     .where({ assessment_id: assessment.id })
     .orderBy('photo_order', 'asc');
@@ -163,5 +173,6 @@ module.exports = {
   RECENT_ASSESS_DEDUPE_MS,
   parseClampedTurfHeight,
   matchesPendingRun,
+  photoLabelsMatch,
   createRecentAssessDedupeMiddleware,
 };

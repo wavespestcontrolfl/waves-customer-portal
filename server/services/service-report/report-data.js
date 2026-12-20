@@ -2885,7 +2885,10 @@ class PinnedAssessmentUnavailable extends Error {
 // renders no watering steps (lawn-watering-late-close.js); an unfrozen one used
 // to print steps anchored to the close day. Cached lawn PDFs and renders must
 // re-key.
-const LAWN_RENDER_STRATEGY = 'p12-lawn-late-close-20261027';
+// p13 (2026-12-20): withCleanPhotoSummary strips unavailable/internal/missing-shot
+// text from photoSummary on web and PDF renders. Cached lawn PDFs that carry
+// the old text must re-key (lawn only: no fleet-wide PDF bust).
+const LAWN_RENDER_STRATEGY = 'p13-lawn-photo-summary-guard-20261220';
 
 // ':wr=1' for a frozen visit; otherwise ':wr=1:<hash>' of the (product, rule)
 // pairs the render would use. Reads the record itself, so a partial row from a
