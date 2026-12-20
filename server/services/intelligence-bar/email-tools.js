@@ -448,21 +448,20 @@ async function getEmailThread({ thread_id, from_name, from_email, subject_search
 
 async function draftEmailReply(emailId, threadId, fromName, instructions, customerIds = []) {
   try {
-    const received = db('emails').whereRaw(NOT_A_DRAFT_SQL);
+    const received = () => db('emails').whereRaw(NOT_A_DRAFT_SQL);
     let email;
     if (emailId) {
-      email = await received.where('id', emailId).first();
+      email = await received().where('id', emailId).first();
     } else if (threadId) {
-      email = await received.where('gmail_thread_id', threadId).orderBy('received_at', 'desc').first();
+      email = await received().where('gmail_thread_id', threadId).orderBy('received_at', 'desc').first();
     } else if (fromName) {
-      email = await scopeEmailCandidates(received, customerIds).whereILike('from_name', `%${fromName}%`).orderBy('received_at', 'desc').first();
+      email = await scopeEmailCandidates(received(), customerIds).whereILike('from_name', `%${fromName}%`).orderBy('received_at', 'desc').first();
     }
     if (!email) return { error: 'Email not found' };
 
     // Load thread context
-    const thread = await db('emails')
-      .where('gmail_thread_id', email.gmail_thread_id).whereRaw(NOT_A_DRAFT_SQL)
-      .orderBy('received_at', 'asc')
+    const thread = await received()
+      .where('gmail_thread_id', email.gmail_thread_id).orderBy('received_at', 'asc')
       .select('id', 'from_name', 'from_address', 'subject', 'body_text', 'received_at', 'customer_id');
     const targetFailure = await emailReadTargetFailure([email, ...thread], customerIds);
     if (targetFailure) return targetFailure;
