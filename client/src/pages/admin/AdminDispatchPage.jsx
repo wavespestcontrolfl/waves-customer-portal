@@ -167,16 +167,10 @@ export default function AdminDispatchPage() {
           <div ref={setProtocolBarSlot} className="ui-command-top-slot pb-2.5 md:px-4 md:pb-3" />
         )}
         {...gateCodes}
-        actions={gateCodes.actions || [
-          // Creating an appointment is office-only on the server; a
-          // technician login never sees the button.
-          ...(tab === TABS.SCHEDULE && isAdmin ? [{
-                label: "Add Appointment",
-                icon: CalendarPlus,
-                onClick: openCreate,
-                disabled: !openCreate,
-              }] : []),
-        ]}
+        // Creating an appointment is office-only on the server; a technician login never sees the button.
+        actions={gateCodes.actions || (tab === TABS.SCHEDULE && isAdmin
+          ? [{ label: "Add Appointment", icon: CalendarPlus, onClick: openCreate, disabled: !openCreate }]
+          : [])}
       />{" "}
     </div>
   );
@@ -192,14 +186,12 @@ export default function AdminDispatchPage() {
         className="flex-1 min-h-0 flex flex-col"
       >
         <Suspense
-          fallback={
+          fallback={(
             <>
               {!ownsHeader && renderHeader()}
-              <div className="text-14 text-ink-tertiary p-10 text-center">
-                Loading schedule…
-              </div>
+              <div className="text-14 text-ink-tertiary p-10 text-center">Loading schedule…</div>
             </>
-          }
+          )}
         >
           <DispatchTabContent
             calendarRef={calendarRef}

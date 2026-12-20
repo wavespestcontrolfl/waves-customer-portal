@@ -834,8 +834,7 @@ export default function App() {
             <Route path="customers" element={<Suspense fallback={<RouteFallback label="Loading customers..." />}><AdminCustomersPage /></Suspense>} />
             <Route path="customers/new" element={<Suspense fallback={<RouteFallback label="Loading customer form..." />}><AdminCustomersPage /></Suspense>} />
             <Route path="customers/duplicates" element={<Suspense fallback={<RouteFallback label="Loading duplicates..." />}><AdminDuplicateCustomersPage /></Suspense>} />
-            {/* Gate codes became a Schedule tab; old bell links and bookmarks keep ?view= / ?neighborhood=. */}
-            <Route path="customers/gate-codes" element={<AdminTabRedirect to="/admin/dispatch" tab="gate-codes" />} />
+            <Route path="customers/gate-codes" element={<AdminTabRedirect to="/admin/dispatch" tab="gate-codes" /* a Schedule tab now; keeps ?view= / ?neighborhood= */ />} />
             <Route path="customers/:id" element={<AdminDetailRedirect to="/admin/customers" queryKey="customerId" />} />
             <Route path="pipeline" element={<Suspense fallback={<RouteFallback label="Loading pipeline..." />}><AdminPipelinePage /></Suspense>} />
             {/* Legacy Pipeline entry routes preserve notifications/bookmarks but
