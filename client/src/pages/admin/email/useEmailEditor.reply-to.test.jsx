@@ -60,6 +60,9 @@ it("a reply to our own sent email goes on to the person we wrote to, at once or 
 
 it.each([
   ["office@mailbox.example", "customer@example.com"],
+  // A website form can put the person's address in the display name.
+  ['"customer@example.com" <office@mailbox.example>', "customer@example.com"],
+  ["customer@example.com <Office@mailbox.example>", "customer@example.com"],
   ["Waves <Office@mailbox.example>, Pat Sample <customer@example.com>", "Waves <Office@mailbox.example>, Pat Sample <customer@example.com>"],
 ])("a mail we sent to %s is answered to the person, never to ourselves alone", async (to_address, expected) => {
   const email = {

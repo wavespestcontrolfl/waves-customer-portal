@@ -73,6 +73,8 @@ jest.setTimeout(30000);
       mail('html', { body_html: '<html><head><STYLE type="text/css"><!-- p > b { margin: 0 } --></style></head><body><a href="https://shop.example.invalid/track">Your <b>bromeliad</b> order</a><style>.x{}</style> shipped, kit 4.50 (new)</body></html>' }),
       mail('html-other', { body_html: '<p>Batch 4x50</p>Regards from the hibiscus club' }),
       mail('html-sent', { is_archived: true, label_ids: JSON.stringify(['SENT']), body_html: 'We moved the bromeliad bed.<br>See you Friday<div><br></div><div dir="ltr" class="gmail_signature">Example sender</div>' }),
+      mail('own-form', { is_archived: true, label_ids: JSON.stringify(['SENT']), from_address: 'desk@example.invalid', to_address: 'Example Desk <Desk@example.invalid>' }),
+      mail('sent-to-other', { is_archived: true, label_ids: JSON.stringify(['SENT']), from_address: 'desk@example.invalid', to_address: 'lee@example.invalid' }),
       mail('html-put-away', { is_archived: true, body_html: '<div>Old bromeliad offer</div>' }),
       mail('spam', { is_archived: true, label_ids: JSON.stringify(['SPAM']) }),
       mail('trashed', { is_archived: true, label_ids: JSON.stringify(['TRASH', 'IMPORTANT']) }),
@@ -105,7 +107,7 @@ jest.setTimeout(30000);
   });
 
   test('Archived lists mail that was put away, and a search there finds sent mail too', async () => {
-    expect(await list({ is_archived: 'true' })).toEqual(['hold', 'hold-unfinished', 'html-put-away', 'put-away', 'put-away-auto']);
+    expect(await list({ is_archived: 'true' })).toEqual(['hold', 'hold-unfinished', 'html-put-away', 'own-form', 'put-away', 'put-away-auto']);
     expect(await list({ is_archived: 'true', search: 'palmetto' })).toEqual(['sent']);
     // Spaces alone are no search, so sent, spam and trashed mail stays out.
     expect(await list({ is_archived: 'true', search: ' \u200b ' })).toEqual(await list({ is_archived: 'true' }));

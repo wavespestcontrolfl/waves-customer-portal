@@ -371,7 +371,7 @@ async function blockSpamSender(email) {
   logger.info(`[spam-blocker] Blocked sender: ${redactedFrom}`);
 }
 
-const MANUAL_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MANUAL_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[\p{L}\p{N}-]+$/u;
 const MANUAL_DOMAIN_RE = /^(?!-)(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}$/i;
 
 // Operator-confirmed manual block — the ONE manual sender/domain blocker
@@ -397,7 +397,7 @@ function validateManualBlockScope({ email_address, domain, reason } = {}) {
   if (blockEmail && !MANUAL_EMAIL_RE.test(blockEmail)) return { error: 'Invalid email address' };
   if (blockDomain && !MANUAL_DOMAIN_RE.test(blockDomain)) return { error: 'Invalid domain' };
   // A rule on our own address would trash the notices we send ourselves.
-  if (WAVES_OWNED_EMAIL_DOMAINS.includes(domainFromAddress(blockEmail))) return { error: 'This is our own address. It cannot be blocked.' };
+  if (domainMatches(domainFromAddress(blockEmail), WAVES_OWNED_EMAIL_DOMAINS)) return { error: 'This is our own address. It cannot be blocked.' };
   if (blockDomain && isProtectedDomain(blockDomain)) {
     return { error: 'Protected domains cannot be blocked domain-wide. Block a specific sender address instead.' };
   }

@@ -354,7 +354,8 @@ describe('manualBlockSender — the ONE operator-confirmed manual blocker (GH r9
 
   test('our own address or domain is refused: the block would trash our own notices', async () => {
     expect(await manualBlockSender({ email_address: 'Office@WavesPestControl.com' })).toEqual({ error: 'This is our own address. It cannot be blocked.' });
-    expect((await manualBlockSender({ email_address: 'office@wavesflorida.com' })).error).toMatch(/our own address/);
+    for (const email_address of ['office@wavesflorida.com', 'office@mail.wavespestcontrol.com']) expect((await manualBlockSender({ email_address })).error).toMatch(/our own address/);
+    for (const email_address of ['<office@wavespestcontrol.com>', '"office@wavespestcontrol.com"', 'office@wavespestcontrol.com.']) expect((await manualBlockSender({ email_address })).error).toMatch(/Invalid email/);
     for (const domain of ['wavespestcontrol.com', 'wavesflorida.com']) expect((await manualBlockSender({ domain })).error).toMatch(/Protected domains/);
     expect(inserted).toBeNull();
   });
