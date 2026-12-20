@@ -122,9 +122,31 @@ async function captureFailure(page, report, error) {
   });
 }
 
-async function columns(page, report, label, optional, selector) {
-  const toolbar = page.getByRole("region", { name: `${label} controls`, exact: true });
-  const trigger = toolbar.getByRole("button", { name: "Columns", exact: true });
+async function openCustomerViewSection(page) {
+  let filtersDialog = page.getByRole("dialog", { name: "Filter customers", exact: true });
+  if (!(await filtersDialog.isVisible())) {
+    await page.getByRole("button", { name: "Filter customers" }).click();
+    await filtersDialog.waitFor();
+  }
+  const viewToggle = filtersDialog.getByRole("button", { name: "View", exact: true });
+  if (await viewToggle.getAttribute("aria-expanded") !== "true") {
+    await viewToggle.click();
+    assert.equal(await viewToggle.getAttribute("aria-expanded"), "true");
+  }
+  return filtersDialog;
+}
+
+async function closeCustomerFiltersIfOpen(page) {
+  const filtersDialog = page.getByRole("dialog", { name: "Filter customers", exact: true });
+  if (await filtersDialog.isVisible()) {
+    await filtersDialog.getByRole("button", { name: "Done", exact: true }).click();
+    await filtersDialog.waitFor({ state: "hidden" });
+  }
+}
+
+async function columns(page, report, label, optional, selector, container = null) {
+  const scope = container || page.getByRole("region", { name: `${label} controls`, exact: true });
+  const trigger = scope.getByRole("button", { name: "Columns", exact: true });
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: `${label} columns`, exact: true });
   await dialog.waitFor();
@@ -136,8 +158,8 @@ async function columns(page, report, label, optional, selector) {
   assert.equal(await trigger.evaluate((node) => document.activeElement === node), true, "Column picker restores focus");
   assert.equal(await page.locator(selector).count(), 0, `${optional} column is hidden`);
   await trigger.click();
-  await page.getByRole("button", { name: "Show all", exact: true }).click();
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await dialog.getByRole("button", { name: "Show all", exact: true }).click();
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
   assert.ok(await page.locator(selector).count() > 0, "Show all restores the column");
 }
 
@@ -169,16 +191,12 @@ async function exerciseCustomers(page, server, report) {
   await checkControl(never, true);
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await checkControl(filter, true);
-  await page.getByRole("button", { name: "Reset filters" }).click();
+  await page.getByRole("button", { name: report.width < 768 ? "Clear filters" : "Reset filters" }).click();
   await checkControl(filter, false);
-  if (report.width < 768) {
-    const options = page.getByRole("button", { name: "List options", exact: true });
-    await options.click();
-    assert.equal(await options.getAttribute("aria-expanded"), "true");
-    await checkControl(options, true);
-  }
+  const compactViewDialog = report.width < 768 ? await openCustomerViewSection(page) : null;
   report.geometry.push(await geometry(page, "Customers"));
-  await columns(page, report, "Customers", "Property", '.customer-directory-table th[data-column="property"]');
+  await columns(page, report, "Customers", "Property", '.customer-directory-table th[data-column="property"]', compactViewDialog);
+  if (compactViewDialog) await closeCustomerFiltersIfOpen(page);
   const customerPager = page.getByRole("navigation", { name: "Customers pagination", exact: true });
   await customerPager.getByRole("combobox").selectOption("25");
   await customerPager.getByText("Page 1 of 3", { exact: true }).waitFor();
@@ -194,10 +212,15 @@ async function exerciseCustomers(page, server, report) {
   assert.ok(report.customerQueries.some((query) => query.page === "1" && query.search === "Example 040"));
   await customerSearch.fill("Nothing matches this fixture");
   await customerPager.getByText("0–0 of 0 exact matches", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Reset filters", exact: true }).click();
+  if (report.width < 768) await customerSearch.fill("");
+  else await page.getByRole("button", { name: "Reset filters", exact: true }).click();
   await page.getByRole("button", { name: "Open Customer Example 001 customer profile", exact: true }).waitFor();
-  const customerSort = page.getByRole("region", { name: "Customers controls", exact: true }).getByRole("combobox", { name: "Customers sort", exact: true });
+  const sortContainer = report.width < 768
+    ? await openCustomerViewSection(page)
+    : page.getByRole("region", { name: "Customers controls", exact: true });
+  const customerSort = sortContainer.getByRole("combobox", { name: "Customers sort", exact: true });
   await customerSort.selectOption({ label: "Name Z–A" });
+  if (report.width < 768) await closeCustomerFiltersIfOpen(page);
   await page.getByRole("button", { name: "Open Customer Example 055 customer profile", exact: true }).waitFor();
   assert.equal(report.customerQueries.at(-1).order, "desc");
   await page.goto(`${server.baseUrl}/admin/customers?tableControls=0`);
@@ -274,9 +297,11 @@ async function recordScroll(page, report, storageKey, stage) {
 }
 
 async function openViews(page, label) {
-  const options = page.getByRole("button", { name: "List options", expanded: false });
-  if (label === "Customers" && await options.isVisible()) await options.click();
-  await page.getByRole("button", { name: `${label} saved views`, exact: true }).click();
+  const trigger = page.getByRole("button", { name: `${label} saved views`, exact: true });
+  if (label === "Customers" && !(await trigger.isVisible())) {
+    await openCustomerViewSection(page);
+  }
+  await trigger.click();
   const dialog = page.getByRole("dialog", { name: `${label} saved views`, exact: true });
   await dialog.waitFor();
   return dialog;
@@ -298,12 +323,15 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await search.fill("Example");
   await pager.getByRole("combobox").selectOption("25");
   await pager.getByText(`Page 1 of ${spec.total}`, { exact: true }).waitFor();
-  if (kind === "customers" && report.width < 768) await toolbar.getByRole("button", { name: "List options" }).click();
-  await toolbar.getByRole("button", { name: "Columns", exact: true }).click();
+  const columnScope = kind === "customers" && report.width < 768
+    ? await openCustomerViewSection(page)
+    : toolbar;
+  await columnScope.getByRole("button", { name: "Columns", exact: true }).click();
   const columnDialog = page.getByRole("dialog", { name: `${spec.label} columns`, exact: true });
   await columnDialog.getByRole("checkbox", { name: spec.optional, exact: true }).uncheck();
   await page.keyboard.press("Escape");
   await columnDialog.waitFor({ state: "hidden" });
+  if (kind === "customers" && report.width < 768) await closeCustomerFiltersIfOpen(page);
   await pager.getByRole("button", { name: "Next page", exact: true }).click();
   await page.getByRole("button", { name: spec.row, exact: true }).waitFor();
   await pager.getByText(`Page 2 of ${spec.total}`, { exact: true }).waitFor();
@@ -400,6 +428,7 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await screenshot(page, report, `${kind}-save-view`);
   await dialog.getByRole("button", { name: "Save current view", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
+  if (kind === "customers" && report.width < 768) await closeCustomerFiltersIfOpen(page);
   await pager.getByText(`Page 2 of ${spec.total}`, { exact: true }).waitFor();
   await otherSearch.fill("No matching sample");
   assert.equal(await otherSearch.inputValue(), "No matching sample");
@@ -409,6 +438,7 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await dialog.getByRole("combobox", { name: `${spec.label} saved view`, exact: true }).selectOption({ label: "Working list" });
   await dialog.getByRole("button", { name: "Use view", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
+  if (kind === "customers" && report.width < 768) await closeCustomerFiltersIfOpen(page);
   await pager.getByText(`Page 1 of ${spec.total}`, { exact: true }).waitFor();
   await page.getByRole("button", {
     name: kind === "customers" ? "Open Customer Example 001 customer profile" : "Open Example project 001", exact: true,

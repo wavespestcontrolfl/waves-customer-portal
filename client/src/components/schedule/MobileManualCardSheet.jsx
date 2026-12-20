@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // In-app manual credit card entry sheet. Opened from MobilePaymentSheet's
 // "Manual Credit Card Entry" row so the tech doesn't have to kick the
 // customer to an external browser tab. Mirrors the Square-style layout
@@ -18,7 +19,8 @@
 // /finalize (codex #5434 r1 P1) — the same contract as the customer pay
 // page. A one-off invoice saves nothing, shows nothing, attests nothing.
 
-import { buttonStyles } from '../ui/Button';
+import { useAdminPortalShellClass } from '../tech/fieldPortal';
+import { Button } from '../ui/Button';
 import useModalFocus from '../../hooks/useModalFocus';
 import { ArrowLeft } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -28,6 +30,14 @@ import { consentAttestation } from '../../lib/paymentMethodConsentText';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
+
+function cardAppearance() {
+  return {
+    theme: document.documentElement.dataset.adminTheme === 'dark' ? 'night' : 'stripe',
+    variables: { fontFamily: 'Roboto, system-ui, sans-serif', fontSizeBase: '16px' },
+    rules: { '.Input': { padding: '14px 16px' } },
+  };
+}
 
 export default function MobileManualCardSheet({
   desktopVisible = false,
@@ -102,30 +112,7 @@ export default function MobileManualCardSheet({
         const elements = stripe.elements({
           clientSecret: setup.clientSecret,
           paymentMethodCreation: 'manual',
-          appearance: {
-            theme: 'stripe',
-            variables: {
-              colorPrimary: '#111111',
-              colorBackground: '#FFFFFF',
-              colorText: '#111111',
-              colorDanger: '#C2410C',
-              fontFamily: "'DM Sans', system-ui, sans-serif",
-              borderRadius: '10px',
-            },
-            rules: {
-              '.Input': {
-                border: '1px solid #E5E5E5',
-                boxShadow: 'none',
-                padding: '14px 16px',
-                fontSize: '16px',
-              },
-              '.Input:focus': {
-                border: '1px solid #111111',
-                boxShadow: '0 0 0 3px rgba(17,17,17,0.12)',
-              },
-              '.Label': { display: 'none' },
-            },
-          },
+          appearance: cardAppearance(),
         });
         elementsRef.current = elements;
 
@@ -243,38 +230,37 @@ export default function MobileManualCardSheet({
   const chargeWhileHeld = () => holdReloadWhileSending('card-payment', handleCharge);
 
   const back = () => { if (!processing) onClose?.(); };
+  const shellClass = useAdminPortalShellClass();
   const dialogRef = useModalFocus(true, back);
   const canCharge = ready && complete && !processing && !initError;
   const displayedTotal = quoteData?.total ?? amount;
 
   return (
     <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Manual card payment"
-      className={`ui-dialog visit-sheet fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
+      className={`${shellClass} fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
       <div
         className="sticky top-0 bg-white flex items-center px-3"
         style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
-        <button
-          type="button"
+        <Button density="touch" variant="ghost" className="w-12 !px-0"
           onClick={back} disabled={processing}
           aria-label="Back"
-          className="flex items-center justify-center h-11 w-11 rounded-sm u-focus-ring text-zinc-900 disabled:opacity-50"
         >
           <ArrowLeft size={20} strokeWidth={2} />
-        </button>
+        </Button>
         <div className="flex-1" />
       </div>
 
-      <div className="px-5 pt-2 pb-[calc(140px+env(safe-area-inset-bottom,0px))] mx-auto" style={{ maxWidth: 560 }}>
+      <div className="px-4 pt-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))] mx-auto" style={{ maxWidth: 560 }}>
         <div
           className="text-zinc-900"
-          style={{ fontSize: 56, fontWeight: 500, letterSpacing: '-0.02em', lineHeight: 1.05 }}
+          style={{ fontSize: 'clamp(24px, 9vw, 40px)', overflowWrap: 'anywhere', fontWeight: 500, letterSpacing: '-0.02em', lineHeight: 1.05 }}
         >
           ${displayedTotal.toFixed(2)}
         </div>
         <div
           className="text-ink-secondary"
-          style={{ fontSize: 15, marginTop: 8 }}
+          style={{ fontSize: 16, marginTop: 8 }}
         >
           {quoteData
             ? `$${quoteData.base.toFixed(2)} invoice + $${quoteData.surcharge.toFixed(2)} card fee`
@@ -310,20 +296,12 @@ export default function MobileManualCardSheet({
         )}
 
         {/* Charge */}
-        <button
-          type="button"
+        <Button density="touch" className="mt-4 w-full !min-h-12"
           onClick={chargeWhileHeld}
           disabled={!canCharge}
-          className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
-          style={{
-            marginTop: 20,
-            padding: '18px 24px',
-            fontSize: 17,
-            fontWeight: 500,
-          }}
         >
           {processing ? 'Charging…' : awaitingConfirm ? `Confirm & charge $${displayedTotal.toFixed(2)}` : 'Continue'}
-        </button>
+        </Button>
       </div>
     </div>
   );

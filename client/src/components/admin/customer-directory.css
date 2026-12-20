@@ -74,7 +74,8 @@
 
 /* The office phone list shares the directory controls and table data. */
 .directory-phone-controls {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   padding-bottom: 10px;
   color: var(--text-secondary);
@@ -85,16 +86,11 @@
 .directory-phone-controls .c360-search-field > svg { color: var(--waves-ocean); }
 .directory-phone-controls .c360-search-field input { padding-left: 38px; border-radius: 11px; }
 .directory-phone-controls input::placeholder { color: var(--text-secondary); }
-.directory-phone-controls button[aria-controls] { padding-inline: 10px; gap: 4px; }
-.directory-phone-controls button[aria-expanded="true"] > svg { transform: rotate(180deg); }
-.directory-phone-controls .ui-btn-primary { padding-inline: 10px; gap: 5px; }
 .directory-phone-options > .ui-field { flex: 1 0 132px; min-width: 0; }
 .directory-phone-options > button { padding-inline: 10px; flex: auto; }
 .directory-phone-options { background: var(--surface-primary); border: 1px solid var(--border-default); border-radius: 14px; padding: 12px; }
 
 @media (max-width: 359px) {
-  .directory-phone-controls button[aria-controls] > svg { display: none; }
-  .directory-phone-controls .ui-btn-primary { padding-inline: 6px; }
   .directory-phone-controls button[aria-label="Filter customers"] { padding-inline: 10px; }
 }
 
@@ -108,9 +104,9 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 2px 8px;
+    gap: 4px 12px;
     margin: 0;
-    padding: 7px 14px 12px;
+    padding: 8px 14px 12px;
     background: transparent;
     border: none;
     border-radius: 0;
