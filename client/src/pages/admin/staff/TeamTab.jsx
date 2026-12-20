@@ -896,8 +896,7 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
                           }))
                         }
                         style={{
-                          ...sBtn("transparent", on ? D.teal : D.muted),
-                          background: on ? "var(--waves-ice)" : "transparent",
+                          ...sBtn(on ? "var(--waves-ice)" : "transparent", on ? D.teal : D.muted),
                           border: `1px solid ${on ? "var(--waves-ice-border)" : D.border}`,
                           minWidth: 44,
                         }}

@@ -165,6 +165,20 @@ function Bubble({ label, text, tone }) {
   );
 }
 
+function draftFilterStyle(selected) {
+  return {
+    minHeight: 44,
+    background: selected ? D.ice : D.card,
+    color: D.ocean,
+    border: `1px solid ${selected ? D.iceBorder : D.borderStrong}`,
+    borderRadius: 10,
+    padding: "6px 12px",
+    fontSize: 14,
+    fontWeight: selected ? 600 : 500,
+    cursor: "pointer",
+  };
+}
+
 function ActionButton({ children, onClick, disabled, tone }) {
   const palette = {
     primary: { bg: D.gold, fg: D.goldInk, border: D.goldBorder, weight: 600 },
@@ -477,11 +491,11 @@ export default function PendingDraftsTab({ embedded = false }) {
         </span>
         {lanes.length > 1 && (
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginLeft: 8 }}>
-            <button type="button" onClick={() => setLaneFilter("all")} style={{ background: effectiveFilter === "all" ? D.ice : D.card, color: D.ocean, border: `1px solid ${effectiveFilter === "all" ? D.iceBorder : D.borderStrong}`, borderRadius: 10, padding: "6px 12px", fontSize: 14, fontWeight: effectiveFilter === "all" ? 600 : 500, cursor: "pointer" }}>
+            <button type="button" onClick={() => setLaneFilter("all")} aria-pressed={effectiveFilter === "all"} style={draftFilterStyle(effectiveFilter === "all")}>
               All
             </button>
             {lanes.map(([lane, count]) => (
-              <button key={lane} type="button" onClick={() => setLaneFilter(lane)} style={{ background: effectiveFilter === lane ? D.ice : D.card, color: D.ocean, border: `1px solid ${effectiveFilter === lane ? D.iceBorder : D.borderStrong}`, borderRadius: 10, padding: "6px 12px", fontSize: 14, fontWeight: effectiveFilter === lane ? 600 : 500, cursor: "pointer" }}>
+              <button key={lane} type="button" onClick={() => setLaneFilter(lane)} aria-pressed={effectiveFilter === lane} style={draftFilterStyle(effectiveFilter === lane)}>
                 {laneLabel(lane)} {count}
               </button>
             ))}
