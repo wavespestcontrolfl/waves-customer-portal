@@ -678,7 +678,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
                   onClick={() => removePhoto(i)}
                   variant="ghost"
                   aria-label={`Remove photo ${i + 1}`}
-                  className="absolute right-1 top-1 !h-11 !min-h-11 !w-11 !min-w-11 !rounded-full !p-0"
+                  className="absolute right-1 top-1 !h-11 !min-h-11 !w-11 !min-w-11 !rounded-full !p-0 !bg-[var(--surface-primary)] !text-[color:var(--text-primary)] !text-20 shadow-sm"
                 >
                   ×
                 </Button>{" "}
