@@ -8,7 +8,7 @@
 // "+ Other product" picker wiring, stale-visit check and footer are shared
 // by every sheet that takes products.
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useTechSurfacePortal } from './fieldPortal';
+import { useAdminPortalShellClass, useTechSurfacePortal } from './fieldPortal';
 import { createPortal } from 'react-dom';
 import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-tips';
 import { UNIT_CHOICES, isOutOfStock } from '../../lib/fast-complete-products';
@@ -24,6 +24,7 @@ import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
 import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
 import { HeaderMetaLines, resolveHeaderContact } from './FastCompleteHeaderParts';
+import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import '../../styles/tech-workflow.css';
 
 // Tips shown before the tech searches or opens the whole list.
@@ -328,20 +329,38 @@ export function SheetAccessCodes({ service }) {
   );
 }
 
-export function SheetHeader({ titleId, title, service, visit, contact, done, locked, dictationPending, submitting, onFullForm, onViewDetails, onClose, fullFormOffered = true }) {
+// Keep the title and actions pinned. Long contact details and access codes
+// scroll with the visit in Admin V2, including the report step.
+export function AdminVisitContact({ service, ctx, children }) {
+  if (!useAdminPortalShellClass()) return null;
+  return (
+    <>
+      {children || <CompleteServiceContactBlock service={service} visit={ctx.visit} contact={ctx.contact} />}
+      <SheetAccessCodes service={service} />
+    </>
+  );
+}
+
+export function SheetHeader({ titleId, title, service, visit, contact, done, locked, dictationPending, submitting, onFullForm, onViewDetails, onClose, fullFormOffered = true, bodyContact = false }) {
+  const compact = useAdminPortalShellClass() && bodyContact;
   const detailsDisabled = locked || dictationPending;
   const address = liveAddressLine(visit?.address) || liveAddressLine(service?.address);
   const contactLinks = contactLinksOf(resolveHeaderContact(contact, service));
   return (
-    <header className="tech-visit-header">
+    <header className={cn('tech-visit-header', compact && 'tech-visit-header--compact')}>
       <div className="tech-visit-header-text">
         <h2 id={titleId} className="tech-visit-title">{title}</h2>
-        {/* Name, service, address, phone and email under the title (owner 2026-10-22; clickable 2026-12-18). */}
-        <HeaderMetaLines
-          service={service} visit={visit} contact={contact} customerName={customerNameOf(visit, service)}
-          address={address} contactLinks={contactLinks} done={done} onViewDetails={onViewDetails} detailsDisabled={detailsDisabled}
-        />
-        {!done && <SheetAccessCodes service={service} />}
+        {compact ? (
+          done && <CompleteServiceContactBlock service={service} visit={visit} contact={contact} />
+        ) : (
+          <>
+            <HeaderMetaLines
+              service={service} visit={visit} contact={contact} customerName={customerNameOf(visit, service)}
+              address={address} contactLinks={contactLinks} done={done} onViewDetails={onViewDetails} detailsDisabled={detailsDisabled}
+            />
+            {!done && <SheetAccessCodes service={service} />}
+          </>
+        )}
       </div>
       {/* Details and Full form share one group that wraps (stacks) on a narrow
           phone, so neither is clipped beside the title and the close button. */}

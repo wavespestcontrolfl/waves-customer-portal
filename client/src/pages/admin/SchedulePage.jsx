@@ -265,6 +265,7 @@ import { completionInvoiceFields } from "../../lib/completion-invoice-fields";
 import { NEXT_VISIT_NOTE_MAX, nextVisitNoteFields } from "../../lib/completion-next-visit-note";
 import { derivePanelSkipCardState, normalizeSkipCardCharge } from "../../lib/fast-complete-wrap-up";
 import { SkipCardChargeSlot } from "../../components/tech/FastCompleteWrapUp";
+import CompleteServiceContactBlock from "../../components/tech/CompleteServiceContactBlock";
 import { rankTechTips, techTipSubtext, techTipSentLabel, pickableTipIds, rotatedTipGroups, techTipYardLine, techTipSourceLabels } from "../../lib/tech-tips";
 import { LAWN_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS, productControlsTargets, productTargetsNutrition } from "../../lib/lawn-targets";
 import { directionsHref } from "../../lib/directionsHref";
@@ -12373,7 +12374,9 @@ export function CompletionPanel({
   // flag cache a member lawn visit would otherwise fetch the plan without
   // completion defaults, seed ungoverned rows when the flag flips, and keep
   // them as "manual" once the governed defaults arrive (Codex r13 P1).
-  const panelPortalClass = [useAdminPortalShellClass(), useFieldPortalClass(), "waves-complete-panel"].filter(Boolean).join(" ");
+  const adminShellClass = useAdminPortalShellClass();
+  const isAdminV2 = Boolean(adminShellClass);
+  const panelPortalClass = [adminShellClass, useFieldPortalClass(), "waves-complete-panel"].filter(Boolean).join(" ");
   const { enabled: completionImprovements, ready: completionFlagReady } = useFeatureFlagReady("lawn-completion-improvements");
   const [notes, setNotes] = useState("");
   const [completionPricing, setCompletionPricing] = useState(null);
@@ -12410,21 +12413,25 @@ export function CompletionPanel({
   // Customer email isn't on the schedule payload (only name/phone are), so fetch
   // it for the header contact card's tap-to-email link. The same fetch surfaces
   // the account's default payer for the third-party-billing banner below.
-  const [customerEmail, setCustomerEmail] = useState("");
+  const customerIdForContact = service.customerId || service.customer_id;
+  const [profileContact, setProfileContact] = useState(null);
+  const contact = profileContact && profileContact.id === customerIdForContact ? profileContact : null;
+  const customerEmail = contact?.email || "";
+  const adminContact = isAdminV2 && <CompleteServiceContactBlock service={service} contact={contact} />;
   const [customerDefaultPayerId, setCustomerDefaultPayerId] = useState(null);
   useEffect(() => {
     let live = true;
-    setCustomerEmail(""); // clear stale email before (re)fetching for a new service
+    setProfileContact(null);
     setCustomerDefaultPayerId(null);
     const cid = service.customerId || service.customer_id;
     if (!cid) return undefined;
     adminFetch(`/admin/customers/${cid}`)
       .then((d) => {
         if (!live) return;
-        setCustomerEmail(d?.customer?.email || "");
+        if (d?.customer) setProfileContact({ id: cid, email: d.customer.email, phone: d.customer.phone });
         setCustomerDefaultPayerId(d?.customer?.payerId || null);
       })
-      .catch(() => { if (live) setCustomerEmail(""); });
+      .catch(() => { if (live) setProfileContact(null); });
     return () => { live = false; };
   }, [service.customerId, service.customer_id]);
   // Third-party Bill-To: when this visit resolves to a payer (per-job override,
@@ -20343,7 +20350,7 @@ export function CompletionPanel({
                 </div>{" "}
               </div>
             )}
-            {/* Customer contact card — name + tap-to-navigate / call / email */}
+            {adminContact || (
             <div style={{ marginBottom: 20, lineHeight: 1.5, overflowWrap: "anywhere" }}>
               {(service.customerId || service.customer_id) ? (
                 <a
@@ -20401,6 +20408,7 @@ export function CompletionPanel({
                 </a>
               ) : null}
             </div>
+            )}
             <CompletionPricingCard service={service} adminFetch={adminFetch}
               onReviewChange={setCompletionPricing} reloadKey={pricingReloadKey}
               allowDiscounts={visitOutcome === "completed" && !backfillCloseout}
@@ -22714,7 +22722,7 @@ export function CompletionPanel({
         {/* Header */}
         <div
           style={{
-            padding: "20px 24px",
+            padding: isAdminV2 ? "14px 24px" : "20px 24px",
             borderBottom: `1px solid ${D.border}`,
             flexShrink: 0,
           }}
@@ -22725,7 +22733,8 @@ export function CompletionPanel({
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
-              marginBottom: 8,
+              gap: 8,
+              marginBottom: isAdminV2 ? 0 : 8,
             }}
           >
             {" "}
@@ -22735,22 +22744,34 @@ export function CompletionPanel({
             >
               {onPrepared ? "Service form" : "Complete Service"}
             </div>{" "}
-            <button
-              type="button"
-              aria-label="Close complete service"
-              onClick={(event) => { event.stopPropagation(); onClose(false); }}
-              style={{
-                background: "none",
-                border: "none",
-                color: D.muted,
-                fontSize: 24,
-                cursor: "pointer",
-                padding: 4,
-              }}
-            >
-              &times;
-            </button>{" "}
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {isAdminV2 && onViewDetails && (
+                <button
+                  type="button"
+                  onClick={() => onViewDetails(service)}
+                  className="waves-cs-details"
+                >
+                  Details
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Close complete service"
+                onClick={(event) => { event.stopPropagation(); onClose(false); }}
+                style={{
+                  background: "none",
+                  border: "none",
+                  color: D.muted,
+                  fontSize: 24,
+                  cursor: "pointer",
+                  padding: 4,
+                }}
+              >
+                &times;
+              </button>
+            </div>{" "}
           </div>{" "}
+          {!isAdminV2 && <>
           {(service.customerId || service.customer_id) ? (
             <a
               href={`/admin/customers?customerId=${encodeURIComponent(service.customerId || service.customer_id)}`}
@@ -22769,6 +22790,7 @@ export function CompletionPanel({
           <div style={{ fontSize: 12, color: D.muted, marginTop: 2 }}>
             {service.serviceType}
           </div>
+          </>}
           {/* Service duration — prominent display */}
           {onSiteTime && (
             <div
@@ -22831,7 +22853,8 @@ export function CompletionPanel({
           </div>
         )}
         {/* Body */}
-        <div style={{ flex: 1, padding: 24, overflowY: "auto" }}>
+        <div style={{ flex: 1, minHeight: 0, padding: 24, overflowY: "auto" }}>
+          {adminContact}
           <CompletionPricingCard service={service} adminFetch={adminFetch}
               onReviewChange={setCompletionPricing} reloadKey={pricingReloadKey}
               allowDiscounts={visitOutcome === "completed" && !backfillCloseout}

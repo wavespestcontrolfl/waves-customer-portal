@@ -150,6 +150,8 @@ import PropertyServiceAreas from './PropertyServiceAreas';
 import CallBridgeLink from '../admin/CallBridgeLink';
 import { useCanAccessCalls } from '../../hooks/useStaffCallAccess';
 import { directionsHref } from '../../lib/directionsHref';
+import { useAdminPortalShellClass } from './fieldPortal';
+import CompleteServiceContactBlock, { visitCustomerId } from './CompleteServiceContactBlock';
 import { Button, ActionFeedback, Input } from '../ui';
 import '../../styles/tech-workflow.css';
 
@@ -1521,31 +1523,34 @@ function LawnSheetHeader({ titleId, title, showDetails, detailsDisabled, onDetai
   );
 }
 
-// The customer block under the full form's title: the name as a link to the
-// customer, then address (directions), phone (call) and email (mail), each an
-// underlined link as there. The schedule row carries name, address and phone; the
-// email is read from the customer, as the full form does.
-// The phone goes through the Waves call bridge for a login that may place
-// customer calls (owner 2026-10-06): the server rings the caller's phone, then
-// the customer sees the Waves number, never the caller's own cell. Any other
-// login keeps the plain tel: link it had.
-function CustomerContact({ service, visit, request, onViewDetails }) {
-  const canCall = useCanAccessCalls();
+// The lawn contexts omit email. Both admin lawn forms use this existing
+// customer read. Ignore a previous customer's result during a visit change.
+export function CustomerContact({ service, visit, request, onViewDetails }) {
+  const isAdminV2 = useAdminPortalShellClass();
   const svc = service || {};
-  const customerId = svc.customerId || svc.routedCustomerId || null;
-  const [email, setEmail] = useState('');
+  const customerId = visitCustomerId(visit, svc);
+  const [profile, setProfile] = useState(null);
   useEffect(() => {
     let live = true;
-    setEmail('');
+    setProfile(null);
     if (!customerId) return undefined;
     request(`/admin/customers/${customerId}`)
-      .then((data) => { if (live) setEmail(data?.customer?.email || ''); })
-      .catch(() => { if (live) setEmail(''); });
+      .then((data) => { if (live) setProfile({ customerId, contact: data?.customer }); })
+      .catch(() => { if (live) setProfile(null); });
     return () => { live = false; };
   }, [request, customerId]);
+  const contact = profile?.customerId === customerId ? profile?.contact : null;
+  if (isAdminV2) {
+    return <CompleteServiceContactBlock service={service} visit={visit} contact={contact} />;
+  }
+  return <FieldCustomerContact svc={svc} visit={visit} customerId={customerId} email={contact?.email} onViewDetails={onViewDetails} />;
+}
+
+function FieldCustomerContact({ svc, visit, customerId, email, onViewDetails }) {
+  const canCall = useCanAccessCalls();
   const name = visit?.customerName || svc.customerName || 'Customer';
-  const serviceType = visit?.serviceType || svc.serviceType || '';
-  const address = svc.fullAddress || svc.address || '';
+  const serviceType = visit?.serviceType || svc.serviceType;
+  const address = svc.fullAddress || svc.address;
   return (
     <div className="tech-lawn-contact">
       {customerId
@@ -1748,7 +1753,6 @@ function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx
     <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
       <DrivewayProgressStrip driveway={service?.driveway} />
       <LawnFastForm service={service} request={request} troubleAnchor={troubleAnchor} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} savedRef={savedRef} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} onViewDetails={onViewDetails} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
-      <TechIrrigationCaptureCard service={service} request={request} locked={locked} />
     </StagedSheetBody>
   );
 }
@@ -2303,6 +2307,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           {(blog.available || form.blogPost) && <BlogPostSection quiet placeholder="e.g. dollarweed" search={blog.search} value={form.blogPost} pairedFromTip={tipBlog.isPaired(form.blogPost)} locked={locked} onChange={tipBlog.changeBlog} />}
           <LawnWrapUpFooter phase1={phase1} wrapUp={wrapUp} />
         </fieldset>
+        <TechIrrigationCaptureCard service={service} request={request} locked={locked} />
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
       </div>
