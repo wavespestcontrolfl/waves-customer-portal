@@ -78,7 +78,7 @@ describe("Admin billing failure and draft boundaries", () => {
     vi.stubGlobal("fetch", fetch);
     renderRecovery();
     fireEvent.click(await screen.findByRole("button", { name: "Create draft", exact: true }));
-    await screen.findByText("Invoice failed");
+    await screen.findByText("Avery Example: Invoice failed");
     if (nextAction === "change window") {
       fireEvent.change(screen.getByLabelText("Visit window"), { target: { value: "60" } });
       await screen.findByRole("button", { name: "Create draft", exact: true });
@@ -87,7 +87,7 @@ describe("Admin billing failure and draft boundaries", () => {
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Mark free", exact: true }));
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     }
-    expect(screen.queryByText("Invoice failed")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Invoice failed/)).not.toBeInTheDocument();
   });
 
   it("starts a new free-visit draft when opening another visit after cancelling", async () => {

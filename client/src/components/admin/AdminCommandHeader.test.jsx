@@ -9,19 +9,40 @@ import AdminCommandHeader from "./AdminCommandHeader";
 afterEach(cleanup);
 
 describe("AdminCommandHeader heading hierarchy", () => {
-  it("only compacts matching phone headings and keeps headings and subtitles accessible", () => {
-    const header = (title, subtitle, headingLevel = 1) => (
+  it("only compacts matching phone headings", () => {
+    const header = (title, headingLevel = 1) => (
       <AdminMobileTitleContext.Provider value="Inventory">
-        <AdminCommandHeader title={title} subtitle={subtitle} headingLevel={headingLevel}
+        <AdminCommandHeader title={title} headingLevel={headingLevel}
           sections={[{ key: "items", label: "Items" }]} />
       </AdminMobileTitleContext.Provider>
     );
     const { container, rerender } = render(header("Inventory"));
     expect(screen.getByRole("heading", { name: "Inventory" }).closest(".waves-repeat-heading")).toBeTruthy();
-    for (const props of [["Inventory", "Two open orders"], ["New product"], ["Inventory", undefined, 2]]) {
+    for (const props of [["New product"], ["Inventory", 2]]) {
       rerender(header(...props));
       expect(container.querySelector(".waves-repeat-heading")).toBeNull();
     }
+  });
+
+  it("never shows description text under the title", () => {
+    render(<AdminCommandHeader title="Reports" subtitle="Every report in one place." />);
+    expect(screen.getByRole("heading", { name: "Reports" })).toBeInTheDocument();
+    expect(screen.queryByText("Every report in one place.")).toBeNull();
+  });
+
+  it("shows every action as a yellow button except a quiet way out", () => {
+    render(<AdminCommandHeader title="Invoices" actions={[
+      { label: "Invoice list", variant: "ghost" },
+      { label: "Record check", variant: "secondary" },
+      { label: "Remove", variant: "danger" },
+      { label: "Create invoice" },
+    ]} />);
+    for (const name of ["Record check", "Remove", "Create invoice"]) {
+      expect(screen.getByRole("button", { name })).toHaveClass("ui-btn-primary");
+    }
+    const wayOut = screen.getByRole("button", { name: "Invoice list" });
+    expect(wayOut).not.toHaveClass("ui-btn-primary");
+    expect(wayOut).toHaveClass("bg-transparent");
   });
 
   it.each([

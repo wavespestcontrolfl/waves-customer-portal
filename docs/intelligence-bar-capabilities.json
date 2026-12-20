@@ -2344,9 +2344,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "KAe88K-FTlVxt94ZFHzQH6Og8lbEvYGyfxlx0pL04zs",
+      "reviewedFingerprint": "hW8q8TmrJlqEjmGIKY2qA0LKZVbYZhb2Mk9CBPZZriM",
       "exception": {
-        "review": "#5477: Add Appt now also sends seen_status + seen_updated_at, so schedule-appointment refuses (409, before any visit insert) a lead the customer's /book booking closed as handled after the form opened. Covered by server/tests/lead-statuses-handled.test.js.",
+        "review": "#5477: Add Appt now also sends seen_status + seen_updated_at, so schedule-appointment refuses (409, before any visit insert) a lead the customer's /book booking closed as handled after the form opened. Covered by server/tests/lead-statuses-handled.test.js. 2026-12-19, Quotes lane: the request is built from the lead as it was when the popup opened, so a booking someone else made meanwhile is refused and never sent as a repeat visit. Covered by client/src/pages/admin/LeadsTabs.saves.test.jsx.",
         "reason": "Booking an appointment from a lead is a staff form with slot, tech and service inputs; the only change here is the stale-view guard fields, no new capability."
       }
     },
@@ -11245,20 +11245,27 @@
       "status": "unmapped"
     },
     {
-      "id": "43027450802124d039cdce33",
+      "id": "128970f44b94e0b3d6b18614",
       "module": "LeadsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/LeadsTabs.jsx",
-        "line": 2889,
-        "handler": "renderPipeline"
+        "line": 2042,
+        "handler": "saveCallback"
       },
       "operation": {
         "method": "POST",
         "endpoint": "/admin/leads/:param/schedule-callback",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "5GDS_J2JgsL2OYnjrqIBNtSGGeHw-9qWlE5u-QsgunY",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Ft6WBoHx6EZqbHNS4chz5fHP0k8RoCpL3k5D1u9meYc",
+      "exception": {
+        "review": "Admin audit program, Quotes lane (owner 2026-12-19): source review and focused Vitest.",
+        "reason": "Saves a callback time on one lead from the Leads page. Same request as before, moved into its own handler so the popup stays single-tap and shows the error. No customer message."
+      },
+      "evidence": [
+        "client/src/pages/admin/LeadsTabs.saves.test.jsx"
+      ]
     },
     {
       "id": "431086a1f5a8d102ecd703c8",
@@ -12376,27 +12383,6 @@
       },
       "baselineFingerprint": "afqiCIpU__xDp3dLgDjhaWNDsQA27On5JgcqNmc87-k",
       "status": "unmapped"
-    },
-    {
-      "id": "49c898c1a08982b1011355b9",
-      "module": "CommunicationsPageV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 978,
-        "handler": "SmsTab"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/communications/stats",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "-T3QcwMMrVMLltH16aXeGSZjvKVj06fmLGuWyFi0gNk",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Qzk7JxKMyg53YaQlIfCdwbRQG0H_R_yBHtTPm-EN7O0",
-      "exception": {
-        "review": "Communications SMS reliability, 2026-09-21: request/route tracing, focused inbox tests, and synthetic desktop/mobile retry verification.",
-        "reason": "Existing authenticated read-only SMS inbox request now carries an AbortSignal for search cancellation and inactive-channel cleanup. Polling and retry reuse the same log, stats, and blocked-number APIs; methods, authorization and server contracts are unchanged. The dynamic log URL remains /admin/communications/log with existing page/limit/search parameters. No new Intelligence Bar capability or parity is claimed."
-      }
     },
     {
       "id": "49eca77374346ec7d1508ea8",
@@ -24940,7 +24926,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 2303,
+        "line": 2800,
         "handler": "handleSend"
       },
       "operation": {
@@ -24949,7 +24935,7 @@
         "resolution": "literal_or_template"
       },
       "status": "partially_verified",
-      "reviewedFingerprint": "wDQkgpBnNRAt2gxknWURJGbL6I2OxwzupFfqe-Kqh0g",
+      "reviewedFingerprint": "mafKpG3pki8CablKRQWK9MXGO0DWrFHGdAPYuoUJ-7U",
       "tools": [
         "approve_agent_review_draft",
         "revise_agent_review_draft"
@@ -27525,20 +27511,27 @@
       "status": "unmapped"
     },
     {
-      "id": "a30fe0a0d836ff9b0fc48923",
+      "id": "3a67c9b932aeff29ccb939e3",
       "module": "LeadsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/LeadsTabs.jsx",
-        "line": 1018,
-        "handler": "LeadsSection"
+        "line": 1027,
+        "handler": "LeadCustomerPicker"
       },
       "operation": {
         "method": "GET",
         "endpoint": "/admin/customers",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "NHEOoVjUXenswkpSTi4jX_zceFthL28q0pP5OAWwVTI",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "jk5Nqs1OA0AMV6ZttJtx8ssccum9egX-Eo8220g-aiI",
+      "exception": {
+        "review": "Admin audit program, Quotes lane (owner 2026-12-19): source review and focused Vitest.",
+        "reason": "Read-only customer lookup inside the Convert popup, so staff pick a customer by name or phone in place of typing an internal ID. No write."
+      },
+      "evidence": [
+        "client/src/pages/admin/LeadsTabs.saves.test.jsx"
+      ]
     },
     {
       "id": "a324183b1a33465b90b90678",
@@ -27690,7 +27683,7 @@
       "module": "CallLogTabV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CallLogTabV2.jsx",
-        "line": 806,
+        "line": 868,
         "handler": "handleCall"
       },
       "operation": {
@@ -27700,10 +27693,10 @@
       },
       "baselineFingerprint": "RGwACq6cnY0zO_LEXLw9VXkXNiaeVPGHBZoHtz7-gTA",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "KTSFiF_WvtV073W8U_0h1q4MnPHDRBYmKE1j9jugsgE",
+      "reviewedFingerprint": "TmT9aSodtPT1mE5t1-7Soi-QhAwHN_2XLt2SQ2an734",
       "exception": {
-        "review": "Search Pack PR 2b (2026-12-02): passes optional customerIdHint on existing manual call POST when dialing a secondary/service-contact number",
-        "reason": "Manual bridge-call POST already accepts soft customerIdHint on the server (customerKnownByNumber) when dialing an alternate phone on file; passing it avoids a 400 mismatch when an alternate contact is picked. No new endpoint or Intelligence Bar capability is added."
+        "review": "Admin audit, Calls behaviour fixes (2026-12-19): the dial request no longer names a From number",
+        "reason": "Same manual bridge call POST, behind the same click. The server already ignored the client's From number and picks the caller ID itself. No new endpoint or Intelligence Bar write."
       }
     },
     {
@@ -34996,7 +34989,7 @@
       "module": "CallLogTabV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CallLogTabV2.jsx",
-        "line": 624,
+        "line": 901,
         "handler": "handleCallBack"
       },
       "operation": {
@@ -35005,7 +34998,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "XM9tZkkcZEITv9Y2NK72o9eHsQhIFpgjgQkjrWm2E0o",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "YIgS3SiLnHo4aOeMes9H-GneUQxmLwvFX7HljMHKSOc",
+      "exception": {
+        "review": "Admin audit, Calls behaviour fixes (2026-12-19): the dial request no longer names a From number",
+        "reason": "Same manual bridge call POST, behind the same click. The server already ignored the client's From number and picks the caller ID itself. No new endpoint or Intelligence Bar write."
+      }
     },
     {
       "id": "ce89c5daef8de5c920fdd680",
@@ -44279,7 +44277,8 @@
     {"id":"3e8e80b0c508327c87497599","module":"EstimateWalkthroughPhotosPanel.jsx","ui":{"file":"client/src/components/admin/EstimateWalkthroughPhotosPanel.jsx","line":26,"handler":"apiJson"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"1d_wW2iLYm413a-7S88LWhuNFPHxjyphg17WF5pN4vw","evidence":["client/src/components/admin/EstimateWalkthroughPhotosPanel.test.jsx","client/src/components/estimate/WalkthroughPhotosStrip.test.jsx"],"exception":{"review":"Site walkthrough photo admin uploader & caption editor (owner 2026-12-18 \"build now\"): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Interactive multipart photo upload, caption editing, ordering, and explicit publish controls on Admin Estimates over dark-gated /admin/estimates/:id/walkthrough-photos; no Intelligence Bar chat parity claim."}},
     {"id":"eb6b394facae3d4f6741951b","module":"EstimateWalkthroughPhotosPanel.jsx","ui":{"file":"client/src/components/admin/EstimateWalkthroughPhotosPanel.jsx","line":300,"handler":"EstimateWalkthroughPhotosPanel"},"operation":{"method":"GET","endpoint":"/admin/estimates/:param/walkthrough-photos","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"S97zyRZQ1ItJWxvTmaORQkNnRkNR3-WDMyfjYLvOAg4","evidence":["client/src/components/admin/EstimateWalkthroughPhotosPanel.test.jsx","client/src/components/estimate/WalkthroughPhotosStrip.test.jsx"],"exception":{"review":"Site walkthrough photo admin uploader & caption editor (owner 2026-12-18 \"build now\"): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Interactive multipart photo upload, caption editing, ordering, and explicit publish controls on Admin Estimates over dark-gated /admin/estimates/:id/walkthrough-photos; no Intelligence Bar chat parity claim."}},
     {"id":"bfee0bc66f842dfc08c973de","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolIntelligenceBar.jsx","line":41,"handler":"downloadServicePdf"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"gwd_XWEf0Ro71MakbUVU7DU4PayYWOJNn_Y9t91JPxc","evidence":["server/tests/admin-protocols-service-library.test.js","client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Technician service SOP library, read-only GET /admin/protocols/programs, December 19, 2026.","reason":"A signed-in staff member explicitly selects a service and saves the matching PDF in the browser. The conversational assistant cannot initiate browser downloads."}},
-    {"id":"fac70b3db68771f9f6e90720","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolIntelligenceBar.jsx","line":30,"handler":"useLibraryData"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"OUGX_aj0IgDuzl3xwdfk6O4VdIug1dkOceFoJ8CBF9Y","evidence":["server/tests/admin-protocols-service-library.test.js","client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Technician service SOP library, read-only GET /admin/protocols/programs, December 19, 2026.","reason":"The Protocols bar reads a service list, a visit, and reviewed label sources directly. No free-form assistant tool calls or automatic prompts are added."}}
+    {"id":"fac70b3db68771f9f6e90720","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolIntelligenceBar.jsx","line":30,"handler":"useLibraryData"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"OUGX_aj0IgDuzl3xwdfk6O4VdIug1dkOceFoJ8CBF9Y","evidence":["server/tests/admin-protocols-service-library.test.js","client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Technician service SOP library, read-only GET /admin/protocols/programs, December 19, 2026.","reason":"The Protocols bar reads a service list, a visit, and reviewed label sources directly. No free-form assistant tool calls or automatic prompts are added."}},
+    {"id":"903d9a162d45af466ff73565","module":"CommunicationsPageV2.jsx","ui":{"file":"client/src/pages/admin/CommunicationsPageV2.jsx","line":3904,"handler":"readChatPage"},"operation":{"method":"GET","endpoint":"/admin/communications/log","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"8dijs1NJInn2HlwEtr0n3ahiVwExRzho_hdKvLV6a_E","exception":{"review":"Admin audit program, 2026-12-19, Communications: traced from the search result and from Load older to GET /admin/communications/log?phone=.","reason":"Read-only request. Opening a search result reads the whole chat of that phone number, and Load older reads its next page. A later read cancels it. No text is sent and nothing is stored."}}
   ],
   "backend": {
     "server/routes/admin-ads.js": {

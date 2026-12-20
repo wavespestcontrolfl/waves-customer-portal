@@ -35,6 +35,7 @@ import EstimateProvenanceCard from './EstimateProvenanceCard';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
 import OnSiteContactFields, { onSiteContactPayload, optionalOnSiteField, savedServiceContactsOf } from './OnSiteContactFields';
 import useModalFocus from '../../hooks/useModalFocus';
+import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { useCanAccessCalls } from '../../hooks/useStaffCallAccess';
 import SlotConflictNotice from './SlotConflictNotice';
 import CallBookingConflictNotice from './CallBookingConflictNotice';
@@ -2011,6 +2012,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     onClose?.();
   }, [onClose]);
   const dialogRef = useModalFocus(true, requestClose);
+  useLockBodyScroll();
   const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
   const searchRef = useRef(null);
 
@@ -2197,23 +2199,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [scheduleEstimateError, setScheduleEstimateError] = useState('');
   const [linkedEstimate, setLinkedEstimate] = useState(null);
   const autoAppliedScheduleEstimateRef = useRef(null);
-
-  // Lock body scroll while the modal is open. The modal is portaled to
-  // document.body (so it isn't trapped inside the admin shell's
-  // -webkit-overflow-scrolling: touch scroll container — iOS Safari would
-  // otherwise pin position: fixed descendants to that container and hide
-  // the modal header (×, Save) and footer (Schedule appointment) behind
-  // the app's top/bottom tab bars).
-  useEffect(() => {
-    const prevBody = document.body.style.overflow;
-    const prevHtml = document.documentElement.style.overflow;
-    document.body.style.overflow = 'hidden';
-    document.documentElement.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevBody;
-      document.documentElement.style.overflow = prevHtml;
-    };
-  }, []);
 
   // Debounced Service Library search (picker mode drops hidden-description noise and ranks title matches first).
   useEffect(() => {

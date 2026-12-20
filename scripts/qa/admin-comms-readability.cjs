@@ -32,7 +32,6 @@ function fixture(url) {
   if (p === "/api/admin/usage/track") return {};
   if (p === "/api/admin/communications/unread-count") return { conversations: 0, messages: 0 };
   if (p === "/api/admin/communications/log") return { messages: [{ id: "sms-readable", from: "+19415550100", to: "+19413187612", direction: "inbound", body: smsBody, customerName: "Avery Sample", customerId: "customer-a", status: "received", messageType: "manual", createdAt: "2026-10-25T14:00:00Z", isRead: true }], page: 1, hasMore: false };
-  if (p === "/api/admin/communications/stats") return { totalSent: 1, totalReceived: 1, channelStats: [] };
   if (p === "/api/admin/communications/blocked-numbers") return { blocked: [], numbers: [] };
   if (p === "/api/admin/communications/ai-auto-reply-status") return { enabled: false };
   if (p === "/api/admin/communications/agent-draft") return { draft: null };

@@ -43,7 +43,9 @@ describe('Shared table controls', () => {
     expect(screen.getByRole('combobox')).toBeDisabled();
     rerender(<TablePagination {...props} total={0} totalPages={0} />);
     expect(screen.getByRole('status')).toHaveTextContent('0–0 of 0 results');
-    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+    // One page of results has nowhere to go, so the paging buttons are gone.
+    expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Previous page' })).toBeNull();
   });
 
   it('keeps identity columns visible, restores all choices, and returns focus on Escape', async () => {

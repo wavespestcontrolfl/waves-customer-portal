@@ -42,7 +42,6 @@ const formatStatCount = (value) => (value == null ? "—" : String(value));
 export const unitText = (unit) => String(unit || "").replace(/_/g, " ");
 const formatStockText = (p) =>
   p.inventoryOnHand == null ? "—" : `${p.inventoryOnHand} ${unitText(p.inventoryUnit)}`.trim();
-const isOpenOrUnknown = (value) => value == null || value > 0;
 
 export function ProductNameButton({ product, expanded, canAuthor }) {
   return (
@@ -82,24 +81,16 @@ function productFilters(products, canAuthor) {
   ];
 }
 
-function statRows(stats, isAdminRole, showEmptyQueues = false) {
-  if (!stats) return { inline: [], extra: [], product: [] };
-  const approvals = stats.approvals?.pending;
-  const restock = stats.restockRequests?.open;
-  const product = productFilters(stats.products ?? {}, isAdminRole);
-  const queue = [
-    ...(isAdminRole ? [{ key: "approvals", label: "Pending Approvals", value: approvals, targetTab: "approvals", open: isOpenOrUnknown(approvals) }] : []),
-    { key: "restock", label: "Restock", value: restock, targetTab: "restock", open: isOpenOrUnknown(restock) },
+
+// The two work queues stay beside the list tabs, zero or not (owner 2026-12-01).
+function queueShortcuts(stats, isAdminRole) {
+  return [
+    ...(isAdminRole ? [{ tab: "approvals", label: "Pending Approvals", value: stats.approvals?.pending }] : []),
+    { tab: "restock", label: "Restock", value: stats.restockRequests?.open },
   ];
-  const adminExtra = isAdminRole ? [
-    { key: "vendors", label: "Vendors", value: stats.vendors?.total, targetTab: "vendors" },
-    { key: "scrape", label: "Scrape Jobs", value: stats.scrapeJobs?.completed, targetTab: "scrape" },
-  ] : [];
-  if (showEmptyQueues) return { inline: queue, extra: adminExtra, product };
-  return { inline: queue.filter((i) => i.open), extra: [...queue.filter((i) => !i.open), ...adminExtra], product };
 }
 
-function CountTab({ label, value, showCount, active, alert, onClick }) {
+export function CountTab({ label, value, showCount, active, alert, onClick }) {
   return (
     <button type="button" aria-pressed={active} onClick={onClick} className={cn("inv-tab-btn u-focus-ring", active && "inv-tab-active")}>
       {label}
@@ -172,81 +163,17 @@ export function InventorySectionHeader({ visibleTabs, tab, leafLabel, onSelectTa
   );
 }
 
-export function InventoryStatsBar({ stats, tab, isAdminRole, onSelectProductFilter, onSelectTab }) {
-  const [countsOpen, setCountsOpen] = useState(false);
-  const { inline, extra, product } = statRows(stats, isAdminRole);
-  const disclosureItems = tab === "products" ? extra : [...product, ...extra];
-  if (inline.length === 0 && disclosureItems.length === 0) return null;
-  const openShortcut = (item) => {
-    setCountsOpen(false);
-    if (item.targetTab) onSelectTab(item.targetTab);
-    else onSelectProductFilter(item.key);
-  };
-
-  return (
-    <div className="inv-stats-wrap">
-      <div className="inv-stats-bar">
-        {inline.length > 0 && (
-          <div className="inv-alert-strip">
-            {inline.map((item, idx) => (
-              <span key={item.key} className="inv-alert-strip-item">
-                {idx > 0 && <span className="inv-alert-sep" aria-hidden="true">·</span>}
-                <button type="button" onClick={() => openShortcut(item)} className="inv-inline-link u-focus-ring">
-                  <span className="u-nums font-semibold">{formatStatCount(item.value)}</span> {item.label}
-                </button>
-              </span>
-            ))}
-          </div>
-        )}
-        {disclosureItems.length > 0 && (
-          <button type="button" aria-expanded={countsOpen} onClick={() => setCountsOpen((o) => !o)} className={cn("inv-flat-toggle u-focus-ring", countsOpen && "inv-flat-toggle-open")}>
-            {tab === "products" ? "More counts" : "Counts"}
-          </button>
-        )}
-      </div>
-      {countsOpen && disclosureItems.length > 0 && (
-        <div className="inv-counts-strip" role="region" aria-label="Inventory counts">
-          {disclosureItems.map((item) => (
-            <button key={item.key} type="button" onClick={() => openShortcut(item)} className="inv-flat-link u-focus-ring">
-              <span className={cn("u-nums font-semibold", item.alert && "text-alert-fg")}>{formatStatCount(item.value)}</span> {item.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ExtraCountsStrip({ open, items, onSelect }) {
-  if (!open || items.length === 0) return null;
-  return (
-    <div className="inv-counts-strip" role="region" aria-label="Inventory counts">
-      {items.map((item) => (
-        <button key={item.key} type="button" onClick={() => onSelect(item.targetTab)} className="inv-flat-link u-focus-ring">
-          <span className="u-nums font-semibold">{formatStatCount(item.value)}</span> {item.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilterChange, stats, canAuthor, onSelectTab }) {
-  const [countsOpen, setCountsOpen] = useState(false);
   const start = useRef(null);
   useLayoutEffect(() => {
     start.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
-  }, [search, filter, countsOpen]);
+  }, [search, filter]);
   const [all, low, ...pricing] = productFilters(stats?.products || {}, canAuthor);
-  const { inline, extra } = statRows(stats, canAuthor, true);
   const hasActiveFilter = filter !== "all" || Boolean(search);
   const renderTab = ({ key, label, value, alert }) => (
     <CountTab key={key} label={label} value={value} showCount={Boolean(stats)} active={filter === key}
       alert={alert} onClick={() => onFilterChange?.(filter === key ? "all" : key)} />
   );
-  const openTabShortcut = (targetTab) => {
-    setCountsOpen(false);
-    onSelectTab?.(targetTab);
-  };
   const resetAll = () => {
     onFilterChange?.("all");
     onSearchChange("");
@@ -268,21 +195,15 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
         <div className="inv-tabs-row u-scroll-strip">
           {renderTab({ ...all, label: "All" })}
           {renderTab(low)}
-          {inline.map((item) => (
-            <button key={item.key} type="button" onClick={() => openTabShortcut(item.targetTab)} className="inv-tab-btn inv-tab-shortcut u-focus-ring">
-              <span className="u-nums font-semibold">{formatStatCount(item.value)}</span> {item.label}
+          {stats && queueShortcuts(stats, canAuthor).map(({ tab, label, value }) => (
+            <button key={tab} type="button" onClick={() => onSelectTab?.(tab)} className="inv-tab-btn inv-tab-shortcut u-focus-ring">
+              <span className="u-nums font-semibold">{formatStatCount(value)}</span> {label}
             </button>
           ))}
           {hasActiveFilter && <button type="button" onClick={resetAll} className="inv-tab-btn u-focus-ring">Reset</button>}
           {canAuthor && pricing.map(renderTab)}
-          {extra.length > 0 && (
-            <button type="button" aria-expanded={countsOpen} onClick={() => setCountsOpen((o) => !o)} className={cn("inv-tab-btn u-focus-ring", countsOpen && "inv-tab-active")}>
-              More counts
-            </button>
-          )}
         </div>
       </div>
-      <ExtraCountsStrip open={countsOpen} items={extra} onSelect={openTabShortcut} />
     </>
   );
 }

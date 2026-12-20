@@ -185,7 +185,7 @@ it("pages, sorts, searches, and resets the desktop loaded batch", async () => {
     screen.getByRole("searchbox", { name: "Estimates search" }),
     { target: { value: "Estimate 001" } },
   );
-  expect(screen.getByText("Page 1 of 1")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
   expect(container.querySelectorAll("[data-estimate-id]")).toHaveLength(1);
 
   fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
@@ -201,7 +201,7 @@ it("pages, sorts, searches, and resets the desktop loaded batch", async () => {
   fireEvent.change(screen.getByLabelText("Estimates rows per page"), {
     target: { value: "500" },
   });
-  expect(screen.getByText("Page 1 of 1")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
   expect(container.querySelectorAll("[data-estimate-id]")).toHaveLength(26);
 
   fireEvent.click(screen.getByRole("link", { name: "Exit preview" }));
@@ -261,7 +261,7 @@ it("globally sorts named mobile cards before paging and searching", async () => 
       name: "Open Estimate 026 customer estimate history",
     }),
   ).toBeInTheDocument();
-  expect(screen.getByText("Page 1 of 1")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
 });
 
 it("opens ?filter=drafts directly on Drafts with a summary banner and 1-tap Send and Delete buttons on desktop", async () => {

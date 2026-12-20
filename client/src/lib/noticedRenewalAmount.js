@@ -26,14 +26,15 @@ export function noticedRenewalAmountPrompt({ noticedAmount, chargedAmount }) {
   return `The customer was told ${money(noticedAmount)}. Charge ${money(chargedAmount)} instead?`;
 }
 
-// `send(extra)` posts the request with `extra` merged into its body.
+// `send(extra)` posts the request with `extra` merged into its body. `confirmFn`
+// may answer now or later (`useConfirmDialog`); nothing is resent until it says yes.
 export async function sendWithNoticedAmountConfirm(send, confirmFn = (msg) => window.confirm(msg)) {
   try {
     return await send({});
   } catch (err) {
     const refusal = noticedRenewalAmountRefusal(err);
     if (!refusal) throw err;
-    if (!confirmFn(noticedRenewalAmountPrompt(refusal))) {
+    if (!(await confirmFn(noticedRenewalAmountPrompt(refusal)))) {
       const declined = new Error(`Not saved. The customer was told ${money(refusal.noticedAmount)} for this renewal.`);
       declined.code = NOTICED_AMOUNT_DECLINED;
       throw declined;

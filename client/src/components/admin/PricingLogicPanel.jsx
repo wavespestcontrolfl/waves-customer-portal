@@ -11,6 +11,7 @@ import {
   CardHeader,
   CardTitle,
   Input,
+  SearchInput,
   Switch,
   Table,
   TBody,
@@ -307,7 +308,6 @@ function AuditLog({ query }) {
   return <Card><CardHeader><CardTitle className="text-16">Recent changes</CardTitle></CardHeader><CardBody className="divide-y divide-zinc-200">{found.map((log, index) => <div key={`${log.config_key}-${log.changed_at}-${index}`} className="py-2 text-ui-body text-ink-secondary"><span className="font-medium text-zinc-900 u-nums">{log.config_key}</span> changed by <span className="text-zinc-900">{log.changed_by || "admin"}</span> — <span className="u-nums">{formatDate(log.changed_at, true)}</span>{log.reason && <span> ({log.reason})</span>}</div>)}</CardBody></Card>;
 }
 
-const SearchBox = ({ value, onChange }) => <Input type="search" aria-label="Search" value={value} onChange={(event) => onChange(event.target.value)} />;
 
 function ServiceHeading({ label, onBack }) {
   return <div className="flex items-center gap-2"><Button variant="ghost" onClick={onBack}><ChevronLeft size={17} aria-hidden /> All prices</Button><h2 className="text-18 font-medium text-zinc-900">{label}</h2></div>;
@@ -318,7 +318,7 @@ function PricingHistory({ onBack }) {
   const [query, setQuery] = useState("");
   return <div className="space-y-5 text-ui-body text-ink-primary">
     <ServiceHeading label="Price history" onBack={onBack} />
-    <SearchBox value={query} onChange={setQuery} />
+    <SearchInput value={query} onChange={(event) => setQuery(event.target.value)} />
     <AuditLog query={query} />
     <ChangelogTab query={query} />
   </div>;
@@ -433,7 +433,7 @@ export default function PricingLogicPanel({ open = true, lastRequest }) {
   const showDiscountRules = inView("waveguard", DISCOUNT_RULES_TEXT);
 
   return <><SaveFailures failures={failures} />{linkedService === "history" ? open && <PricingHistory onBack={() => openService(null)} /> : <div hidden={!open} className="space-y-5 text-ui-body text-ink-primary">
-    <SearchBox value={query} onChange={setQuery} />
+    <SearchInput value={query} onChange={(event) => setQuery(event.target.value)} />
     {!searching && !service && <ServiceList onOpen={openService} />}
     {!searching && service && <ServiceHeading label={SERVICE_LABELS[service]} onBack={() => openService(null)} />}
     {showLawnPrices && <LawnBracketsTab {...saves} locked={locked} open={open} />}
