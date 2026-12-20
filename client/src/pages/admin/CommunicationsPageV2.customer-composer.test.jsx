@@ -127,7 +127,6 @@ it("keeps the profile recipient and thread line, sends once, and clears only on 
   expect(field).toHaveValue("");
   expect(onSent).toHaveBeenCalledOnce();
   expect(requests("/admin/drafts/unrelated")).toHaveLength(0);
-  expect(requests("/admin/communications/stats")).toHaveLength(0);
   expect(screen.getByRole("combobox", { name: "Send from" })).toHaveValue(line);
   expect(screen.getByRole("combobox", { name: "Send from" })).toBeDisabled();
 });

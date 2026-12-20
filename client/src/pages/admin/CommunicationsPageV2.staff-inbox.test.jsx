@@ -16,7 +16,7 @@ const jsonResponse = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 const tick = async (ms = 350) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
-let messages, blockedNumbers, statsHandler, sendHandler;
+let messages, blockedNumbers, sendHandler;
 
 const setup = (route = "/", props = {}, ownerId = "admin-1") =>
   render(
@@ -40,13 +40,11 @@ beforeEach(() => {
     inbound("m2", "Thanks for treating the yard", "+19415550101", { customerName: "Bob Marsh", customerId: "cust-2", isRead: true }),
   ];
   blockedNumbers = [];
-  statsHandler = () => jsonResponse({ totalSent: 12, totalReceived: 8, channelStats: [{ type: "auto_reply", sent: 3 }] });
   sendHandler = () => jsonResponse({ sent: true, providerMessageId: "SMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" });
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     const parsed = new URL(String(url), "http://localhost");
     if (parsed.pathname.endsWith("/log")) return jsonResponse({ messages, hasMore: false, page: 1 });
     if (parsed.pathname.endsWith("/blocked-numbers")) return jsonResponse({ numbers: blockedNumbers });
-    if (parsed.pathname.endsWith("/stats")) return statsHandler(init?.signal);
     if (parsed.pathname.endsWith("/sms")) return sendHandler(init);
     if (parsed.pathname.endsWith("/drafts/approval-1")) {
       return jsonResponse({ id: "approval-1", draftResponse: "Pending draft reply", recipientPhone: "+19415550100", customerPhone: "+19415550100", resolvedFromNumber: line });
@@ -163,49 +161,12 @@ it("treats errors, pending sends, and any non-empty compose state as active", ()
   expect(isStaffComposerActive({ search: "?needsResponse=true" })).toBe(false);
 });
 
-it("decouples optional stats so pending or failed stats never block threads or render bogus 0s, and keeps blocked filtering", async () => {
-  let resolveStats;
-  let statsSignal;
+it("keeps a blocked sender out of the list", async () => {
   blockedNumbers = [{ number: "+19415550101", blockType: "full" }];
-  statsHandler = (signal) => {
-    statsSignal = signal;
-    return new Promise((resolve) => { resolveStats = resolve; });
-  };
-
-  const view = setup();
-  await tick();
-
-  // Thread list renders immediately while stats is still pending; blocked sender is filtered out
-  expect(screen.getByText("Alice Lane")).toBeInTheDocument();
-  expect(screen.queryByText("Bob Marsh")).not.toBeInTheDocument();
-  // No bogus 0 stat cards while stats is pending
-  expect(screen.queryByRole("button", { name: /Sent This Month/ })).not.toBeInTheDocument();
-
-  // Once stats resolves, cards appear with real counts
-  await act(async () => {
-    resolveStats(jsonResponse({ totalSent: 12, totalReceived: 8, channelStats: [{ type: "auto_reply", sent: 3 }] }));
-  });
-  expect(screen.getByRole("button", { name: /Sent This Month/ })).toHaveTextContent("12");
-
-  // Unmount aborts an in-flight refresh stats request cleanly
-  statsHandler = (signal) => {
-    statsSignal = signal;
-    return new Promise(() => {});
-  };
-  fireEvent.click(screen.getByRole("button", { name: "Refresh messages" }));
-  await tick(50);
-  expect(statsSignal.aborted).toBe(false);
-  view.unmount();
-  expect(statsSignal.aborted).toBe(true);
-});
-
-it("shows unavailable feedback without bogus 0s when initial stats fails", async () => {
-  statsHandler = () => Promise.reject(new Error("Stats timeout"));
   setup();
   await tick();
   expect(screen.getByText("Alice Lane")).toBeInTheDocument();
-  expect(screen.getByRole("alert")).toHaveTextContent("Activity counts are unavailable");
-  expect(screen.queryByRole("button", { name: /Sent This Month/ })).not.toBeInTheDocument();
+  expect(screen.queryByText("Bob Marsh")).not.toBeInTheDocument();
 });
 
 it("loads messages immediately but waits for typing to stop before searching", async () => {
