@@ -11,7 +11,6 @@
 // The saved snapshot replaces the generic schematic on the customer's service
 // report (treatmentMap.traced). Gated server-side by GATE_TREATMENT_ZONE_MAP.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { getAdminAuthToken } from '../../lib/adminAuth';
@@ -935,7 +934,7 @@ export default function TechTreatmentZoneModal({
       </div>
   );
   if (inline) return card;
-  return createPortal(
+  return (
     <div
       className={[adminPortalClass, fieldPortalClass, 'tech-tz-modal-root'].filter(Boolean).join(' ')}
       onClick={(event) => { event.stopPropagation(); guardedClose(); }}
@@ -950,5 +949,6 @@ export default function TechTreatmentZoneModal({
       }}
     >
       {card}
-    </div>, document.body);
+    </div>
+  );
 }
