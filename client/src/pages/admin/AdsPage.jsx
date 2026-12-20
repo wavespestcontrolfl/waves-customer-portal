@@ -25,7 +25,7 @@ import {
   TR,
   UiSurface,
 } from "../../components/ui";
-import { etDateString, formatETDateTime } from "../../lib/timezone";
+import { etDateString, formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 const PPCDashboardPage = lazyPanel(() => import("./PPCDashboardPage"));
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -1168,22 +1168,24 @@ function useAdvisorActions(setReport, setLoadError) {
   return { generating, generateError, applied, handleGenerate, handleApply };
 }
 
+// Report dates are calendar days, even when the API serializes them at UTC midnight.
+function formatAdvisorDate(value, style) {
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return "Date unavailable";
+  const day = value.slice(0, 10);
+  const noon = new Date(`${day}T12:00:00Z`);
+  if (!Number.isFinite(noon.getTime()) || etDateString(noon) !== day) return "Date unavailable";
+  return formatETDateOnly(day, style === "long"
+    ? { month: "long", day: "numeric", year: "numeric" }
+    : { month: "short", day: "numeric" });
+}
+
 function AdvisorHeader({ report, generating, onGenerate }) {
   return (
     <div className="flex justify-between items-center">
       {" "}
       <div className="text-ui-body text-ink-secondary">
         AI Campaign Advisor{" "}
-        {report?.date
-          ? `— ${new Date(report.date + "T12:00:00").toLocaleDateString(
-              "en-US",
-              {
-                month: "long",
-                day: "numeric",
-                year: "numeric",
-              },
-            )}`
-          : ""}
+        {report?.date ? `— ${formatAdvisorDate(report.date, "long")}` : ""}
       </div>{" "}
       <Button onClick={onGenerate} disabled={generating}>
         {generating ? "Regenerating..." : "Regenerate"}
@@ -1244,10 +1246,9 @@ function AdvisorGradeCard({ data }) {
         <div
           style={{
             background: advisorGradeColor(data.grade) + "22",
-            color: advisorGradeColor(data.grade),
             border: `2px solid ${advisorGradeColor(data.grade)}44`,
           }}
-          className="[width:72px] [height:72px] rounded-md flex items-center justify-center text-ui-body font-medium"
+          className="[width:72px] [height:72px] rounded-md flex items-center justify-center text-ink-primary text-ui-body font-bold"
         >
           {data.grade || "?"}
         </div>{" "}
@@ -1386,13 +1387,7 @@ function RecommendationGroup({ priority, recs, applied, generating, onApply }) {
   return (
     <div>
       {" "}
-      <div
-        style={{
-          color: ADVISOR_PRIORITY_COLOR[priority],
-        }}
-        className="text-ui-body font-medium [margin-bottom:8px]"
-      >
-        {" "}
+      <div className="text-ui-body text-ink-primary font-medium capitalize [margin-bottom:8px]">
         {priority} Priority
       </div>
       {recs.map((rec, idx) => {
@@ -1598,21 +1593,13 @@ function AdvisorHistory({ history }) {
           >
             {" "}
             <span className="text-zinc-900">
-              {new Date(h.date + "T12:00:00").toLocaleDateString("en-US", {
-                month: "short",
-                day: "numeric",
-              })}
+              {formatAdvisorDate(h.date, "short")}
             </span>{" "}
-            <span
-              style={{
-                color: advisorGradeColor(h.grade),
-              }}
-              className="font-medium [margin-left:8px]"
-            >
+            <span className="font-medium text-ink-primary [margin-left:8px]">
               {h.grade}
             </span>{" "}
             <span className="[margin-left:8px]">
-              {h.recommendation_count} recs
+              {h.recommendation_count} {h.recommendation_count === 1 ? "rec" : "recs"}
             </span>
             {h.applied_count > 0 && (
               <span className="text-zinc-900 [margin-left:4px]">
@@ -1657,8 +1644,6 @@ export function AdvisorTab() {
         generating={generating}
         errors={[generateError || loadError, historyError]}
       />
-      <AdsNegativeKeywordsCard />
-      <KeywordPlannerCard />
       {!report ? (
         <AdvisorNoReports />
       ) : (
@@ -1676,6 +1661,8 @@ export function AdvisorTab() {
           <AdvisorHistory history={history} />
         </>
       )}
+      <AdsNegativeKeywordsCard />
+      <KeywordPlannerCard />
     </div>
   );
 }
