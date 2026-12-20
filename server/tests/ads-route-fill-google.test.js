@@ -400,5 +400,16 @@ describe('updateBudget expectedBudgetDollars live-drift check', () => {
     const out = await GoogleAds.updateBudget('9000000001', 10, { expectedBudgetDollars: 0.3, verifyReadback: true });
     expect(out).toMatchObject({ success: false, noop: true, mismatch: true, dailyBudget: 5, previousDailyBudget: 5 });
     expect(mockCustomer.mutateResources).not.toHaveBeenCalled();
+
+    // Adjacent 1-cent edits ($0.29 and $0.31 vs expected $0.30) MUST also refuse mutation (exact integer-cent equality)!
+    for (const [micros, dollars] of [[290000, 0.29], [310000, 0.31]]) {
+      mockCustomer.query.mockResolvedValueOnce([{
+        campaign: { id: 9000000001, campaign_budget: 'customers/1234567890/campaignBudgets/1' },
+        campaign_budget: { explicitly_shared: false, amount_micros: micros },
+      }]);
+      const adj = await GoogleAds.updateBudget('9000000001', 10, { expectedBudgetDollars: 0.3, verifyReadback: true });
+      expect(adj).toMatchObject({ success: false, noop: true, mismatch: true, dailyBudget: dollars });
+      expect(mockCustomer.mutateResources).not.toHaveBeenCalled();
+    }
   });
 });

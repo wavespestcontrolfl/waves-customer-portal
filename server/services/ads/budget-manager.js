@@ -33,9 +33,67 @@ function buildSetModeUpdateOpts(preventRaise, verifyReadback, expectedLiveBudget
   return Object.keys(opts).length ? opts : null;
 }
 
-function cappedModeBudget(calculated, mode, restoreCeilingDollars) {
-  const cap = Number(restoreCeilingDollars);
-  return mode === 'base' && Number.isFinite(cap) && cap > 0 ? Math.round(Math.min(calculated, cap) * 100) / 100 : calculated;
+function cappedModeBudget(calculated, mode, restoreCeilingDollars, campaignMetadata) {
+  if (mode !== 'base') return calculated;
+  const reqCap = Number(restoreCeilingDollars);
+  const lockedCents = Number(parseJsonObject(parseJsonObject(campaignMetadata)?.route_fill_stop)?.restoreCeilingCents);
+  const lockedCap = Number.isFinite(lockedCents) && lockedCents > 0 ? lockedCents / 100 : Infinity;
+  const effectiveCap = Math.min(Number.isFinite(reqCap) && reqCap > 0 ? reqCap : Infinity, lockedCap);
+  return Number.isFinite(effectiveCap) ? Math.round(Math.min(calculated, effectiveCap) * 100) / 100 : calculated;
+}
+
+function buildRouteFillStopAnchor(campaign, prior, appliedBudget, previousDailyBudget, anchor, googleAdsUpdated) {
+  const baseDollars = Number(campaign.daily_budget_base);
+  const baseCents = Math.round(baseDollars * 100);
+  const floorCents = Math.round(Math.max(0.01, Math.round(baseDollars) / 100) * 100);
+  const pre = Number(previousDailyBudget ?? campaign.daily_budget_current);
+  const preCents = Number.isFinite(pre) && pre > 0 ? Math.round(pre * 100) : baseCents;
+  const intendedStopCents = Math.max(Math.round(appliedBudget * 100), floorCents);
+  const priorCeil = prior.restoreCeilingCents || anchor.restoreCeilingCents || null;
+  const nextCeil = googleAdsUpdated && priorCeil ? Math.min(priorCeil, preCents, baseCents) : (priorCeil || Math.min(preCents, baseCents));
+  const nowIso = anchor.nowIso || new Date().toISOString();
+  return {
+    stoppedAt: googleAdsUpdated ? nowIso : (prior.stoppedAt || anchor.stoppedAt || nowIso),
+    restoreCeilingCents: nextCeil,
+    appliedStopCents: prior.appliedStopCents || anchor.appliedStopCents || intendedStopCents,
+  };
+}
+function mergeModeMetadata(campaign, holdPatch, mode, appliedBudget, previousDailyBudget, routeFillStopAnchor, hold, googleAdsUpdated) {
+  const anchor = routeFillStopAnchor || (mode === 'stop' && hold?.mode === 'stop' && isRouteFillOwned(campaign) ? {} : null);
+  if (!anchor && mode !== 'base') return holdPatch;
+  const baseMeta = (holdPatch.metadata ? parseJsonObject(holdPatch.metadata) : parseJsonObject(campaign.metadata)) || {};
+  if (mode === 'base') {
+    if (!baseMeta.route_fill_stop) return holdPatch;
+    const { route_fill_stop: _drop, ...rest } = baseMeta;
+    return { metadata: JSON.stringify(rest) };
+  }
+  if (mode !== 'stop' || !anchor) return holdPatch;
+  const prior = parseJsonObject(baseMeta.route_fill_stop) || {};
+  return { metadata: JSON.stringify({ ...baseMeta, route_fill_stop: buildRouteFillStopAnchor(campaign, prior, appliedBudget, previousDailyBudget, anchor, googleAdsUpdated) }) };
+}
+function routeFillLockViolation(campaign, requireRouteLine, expectedStopAt) {
+  if (!requireRouteLine) return null;
+  if (parseJsonObject(campaign.metadata)?.route_line !== requireRouteLine) {
+    return [`"${campaign.campaign_name}" is no longer assigned to route line "${requireRouteLine}".`, { code: 'route_line_changed' }];
+  }
+  if (campaign.budget_mode === 'spent') {
+    return [`"${campaign.campaign_name}" is frozen in spent mode — refusing automatic change.`, { code: 'campaign_spent_mode' }];
+  }
+  const lockedAnchor = parseJsonObject(parseJsonObject(campaign.metadata)?.route_fill_stop);
+  if (expectedStopAt && lockedAnchor?.stoppedAt && lockedAnchor.stoppedAt !== expectedStopAt) {
+    return [`"${campaign.campaign_name}" stop anchor changed under lock — refusing stale recovery.`, { code: 'stop_anchor_changed' }];
+  }
+  return null;
+}
+function assertLockedModeEligible(campaign, { requireActive, hold, eligible, requireRouteLine, expectedStopAt }) {
+  const lockViolation = routeFillLockViolation(campaign, requireRouteLine, expectedStopAt);
+  const guardFailure = [
+    [campaign.platform !== 'google_ads', `Budget control is not supported for ${campaign.platform} campaigns (managed in Ads Manager)`],
+    [requireActive && campaign.status !== 'active', `"${campaign.campaign_name}" is ${campaign.status || 'not active'} — advisor changes only apply to active campaigns.`, { code: 'campaign_inactive' }],
+    [hold && !eligible, `Timed holds only apply to active non-branded Google Search campaigns managed by the automatic budget rule ("${campaign.campaign_name}" is not eligible).`, { code: 'hold_not_eligible' }],
+    [Boolean(lockViolation), ...(lockViolation || [''])],
+  ].find(([failed]) => failed);
+  if (guardFailure) throw Object.assign(new Error(guardFailure[1]), guardFailure[2]);
 }
 
 function assertLiveBudgetResponse(pushed, campaign) {
@@ -131,8 +189,9 @@ function lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSa
   return sameModeNoopResult(campaign, mode, newBudget, preventRaise);
 }
 
-function liveVerifyNoopResult(campaign, mode, appliedBudget, { forceLiveVerify, googleAdsUpdated, holdOrClear, linked }) {
+function liveVerifyNoopResult(campaign, mode, appliedBudget, { forceLiveVerify, googleAdsUpdated, holdOrClear, linked, routeFillStopAnchor }) {
   if (!forceLiveVerify || googleAdsUpdated || holdOrClear || campaign.budget_mode !== mode) return null;
+  if (mode === 'stop' && routeFillStopAnchor && !parseJsonObject(campaign.metadata)?.route_fill_stop) return null;
   const currentCents = Math.round(parseFloat(campaign.daily_budget_current) * 100);
   const appliedCents = Math.round(appliedBudget * 100);
   if (!Number.isFinite(currentCents) || currentCents !== appliedCents) return null;
@@ -152,7 +211,7 @@ async function recoverPreventRaiseStop(bm, target, err) {
   logger.error(`[budget-manager] downward safety stop for ${target.campaign.id} failed after Google push (${err.message}); skipping upward rollback`);
   const code = err?.code === 'live_push_readback_failed' ? 'live_push_readback_failed' : 'live_stop_unverified';
   const msg = code === 'live_push_readback_failed' ? err.message : `Google Ads budget stop succeeded but local recording failed for "${target.campaign.campaign_name}" — leaving lower live budget untouched.`;
-  throw Object.assign(new Error(msg), { code, stopPending: true });
+  throw Object.assign(new Error(msg), { code, stopPending: true, previousDailyBudget: target.preLive ?? null, attemptedBudget: target.attempted ?? null });
 }
 
 async function recoverSetModeFailure(bm, err, pushed, pending, opId) {
@@ -1290,7 +1349,7 @@ class BudgetManager {
     const {
       requireLivePush, requireActive, requireNoChangeSince = null, trigger = 'manual',
       hold, clearHold, allowSameModeReconcile = false, respectActiveHold = false, holdCheckDate = null,
-      preventRaise, verifyReadback, forceLiveVerify, restoreCeilingDollars, expectedLiveBudgetDollars,
+      preventRaise, verifyReadback, forceLiveVerify, restoreCeilingDollars, expectedLiveBudgetDollars, routeFillStopAnchor, requireRouteLine, expectedStopAt,
     } = opts;
     reason = boundReason(reason);
     const holdOrClear = Boolean(hold || clearHold);
@@ -1345,12 +1404,7 @@ class BudgetManager {
           const lockAcquiredAt = new Date();
           if (!campaign) throw new Error('Campaign not found');
           const eligible = isCapacityEligibleCampaign(campaign);
-          const guardFailure = [
-            [campaign.platform !== 'google_ads', `Budget control is not supported for ${campaign.platform} campaigns (managed in Ads Manager)`],
-            [requireActive && campaign.status !== 'active', `"${campaign.campaign_name}" is ${campaign.status || 'not active'} — advisor changes only apply to active campaigns.`, { code: 'campaign_inactive' }],
-            [hold && !eligible, `Timed holds only apply to active non-branded Google Search campaigns managed by the automatic budget rule ("${campaign.campaign_name}" is not eligible).`, { code: 'hold_not_eligible' }],
-          ].find(([failed]) => failed);
-          if (guardFailure) throw Object.assign(new Error(guardFailure[1]), guardFailure[2]);
+          assertLockedModeEligible(campaign, { requireActive, hold, eligible, requireRouteLine, expectedStopAt });
           if (expectedHoldChecks) {
             // Re-verify the hold, eligibility, and audit-log throttle ownership on the LOCKED row:
             // restore 'base' ONLY when this exact hold still stands and caused the current 'stop'
@@ -1383,14 +1437,14 @@ class BudgetManager {
           // A hold always takes the guarded path below, even when the campaign is
           // already in the held mode: a recorded mode or amount never proves what
           // Google runs, so a linked campaign is always pushed the held amount.
-          const newBudget = cappedModeBudget(this.calculateBudget(campaign, mode), mode, restoreCeilingDollars);
+          const newBudget = cappedModeBudget(this.calculateBudget(campaign, mode), mode, restoreCeilingDollars, campaign.metadata);
           const guardSkip = lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile, respectActiveHold, holdCheckDate, preventRaise, forceLiveVerify });
           if (guardSkip) return guardSkip;
           assertBudgetWithinCap(newBudget, campaign.campaign_name);
           const livePush = await runLinkedModePush(campaign, mode, newBudget, { lockAcquiredAt, opId, preventRaise, verifyReadback, expectedLiveBudgetDollars });
           const { linked, googleAdsUpdated, appliedBudget, previousDailyBudget } = livePush;
           pushedCampaign = livePush.pushedCampaign;
-          const verifyNoop = liveVerifyNoopResult(campaign, mode, appliedBudget, { forceLiveVerify, googleAdsUpdated, holdOrClear, linked });
+          const verifyNoop = liveVerifyNoopResult(campaign, mode, appliedBudget, { forceLiveVerify, googleAdsUpdated, holdOrClear, linked, routeFillStopAnchor });
           if (verifyNoop) return { ...verifyNoop, previousDailyBudget };
 
           // Wall-clock stamps (not trx.fn.now(), which is transaction-START
@@ -1400,7 +1454,7 @@ class BudgetManager {
           await trx('ad_campaigns').where({ id: campaignId }).update({
             budget_mode: mode,
             daily_budget_current: appliedBudget,
-            ...withHold(campaign),
+            ...mergeModeMetadata(campaign, withHold(campaign), mode, appliedBudget, previousDailyBudget, routeFillStopAnchor, hold, googleAdsUpdated),
             updated_at: new Date(),
           });
           await trx('ad_budget_log').insert({
@@ -1460,6 +1514,7 @@ class BudgetManager {
       await trx('ad_campaigns').where({ id: campaignId }).update({
         budget_mode: mode,
         daily_budget_current: newBudget,
+        ...mergeModeMetadata(campaign, {}, mode, newBudget, null, null, null),
         updated_at: new Date(),
       });
 

@@ -86,6 +86,7 @@ const HOLD_SWITCH = 'use the hold switch (POST/DELETE /campaigns/:id/hold)';
 const RESERVED_METADATA_KEYS = new Map([
   ['budget_hold', HOLD_SWITCH],
   ['budget_hold_cleared', HOLD_SWITCH],
+  ['route_fill_stop', 'Route Fill writes it atomically with budget changes'],
   ['lsa_customer_id', 'the daily Local Services sync writes it'],
   ['performance_max_present', 'the daily Local Services sync writes it'],
 ]);

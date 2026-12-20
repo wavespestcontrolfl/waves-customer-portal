@@ -586,7 +586,7 @@ function checkExpectedLiveBudget(platformCampaignId, expectedBudgetDollars, prev
   if (expectedBudgetDollars == null) return null;
   const expCents = Math.round(Number(expectedBudgetDollars) * 100);
   const obsCents = Number.isFinite(previousDailyBudget) ? Math.round(previousDailyBudget * 100) : null;
-  if (obsCents != null && Number.isFinite(expCents) && Math.abs(obsCents - expCents) <= 1) return null;
+  if (obsCents != null && Number.isFinite(expCents) && obsCents === expCents) return null;
   logger.warn(`[google-ads] Budget drift on campaign ${platformCampaignId}: expected $${expectedBudgetDollars}/day, live is $${previousDailyBudget ?? 'unknown'}/day — refusing update`);
   return { success: false, noop: true, mismatch: true, platformCampaignId, dailyBudget: previousDailyBudget, previousDailyBudget };
 }
