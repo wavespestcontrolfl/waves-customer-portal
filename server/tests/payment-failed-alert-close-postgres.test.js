@@ -300,4 +300,37 @@ postgres('payment_failed bells close when their invoice is paid', () => {
     await db.transaction((trx) => reopenPaymentFailedBells(trx, invoiceA, new Date(Date.now() - 60000)));
     expect((await state(forA)).done_at).toBeNull();
   });
+
+  test('supersedeOlderPaymentFailedAlertsForInvoice closes older single-invoice duplicates while protecting newer retries, combined allocations, and other invoices', async () => {
+    const { supersedeOlderPaymentFailedAlertsForInvoice, SUPERSEDE_RESOLUTION } = require('../services/payment-failed-alert-close');
+    const piOld = `pi_${randomUUID()}`;
+    const piNew = `pi_${randomUUID()}`;
+    const piCombined = `pi_${randomUUID()}`;
+    const piOther = `pi_${randomUUID()}`;
+    const oldAlert = await insertAlert({ paymentIntentId: piOld, invoiceId: invoiceA });
+    const combinedAlert = await insertAlert({ paymentIntentId: piCombined, invoiceId: invoiceA, allocationInvoiceIds: [invoiceA, invoiceB] });
+    const otherInvoiceAlert = await insertAlert({ paymentIntentId: piOther, invoiceId: invoiceB });
+    await db('notifications').where({ id: oldAlert }).update({ created_at: new Date('2026-12-20T05:00:00Z') });
+    const newAlert = await insertAlert({ paymentIntentId: piNew, invoiceId: invoiceA });
+    await db('notifications').where({ id: newAlert }).update({ created_at: new Date('2026-12-20T05:00:05Z') });
+
+    // An older retry arriving late must NOT close the newer open bell
+    expect(await supersedeOlderPaymentFailedAlertsForInvoice({
+      invoiceId: invoiceA,
+      keepDedupeKey: `payment-failed:${piOld}:ch_x`,
+      conn: db,
+    })).toBe(0);
+    expect((await state(newAlert)).done_at).toBeNull();
+
+    // Newer retry closes strictly older single-invoice duplicate, leaving itself, combined, and other-invoice open
+    expect(await supersedeOlderPaymentFailedAlertsForInvoice({
+      invoiceId: invoiceA,
+      keepDedupeKey: `payment-failed:${piNew}:ch_x`,
+      conn: db,
+    })).toBe(1);
+    expect(await state(oldAlert)).toMatchObject({ done_by: 'supersede', resolution: SUPERSEDE_RESOLUTION });
+    expect((await state(newAlert)).done_at).toBeNull();
+    expect((await state(combinedAlert)).done_at).toBeNull();
+    expect((await state(otherInvoiceAlert)).done_at).toBeNull();
+  });
 });

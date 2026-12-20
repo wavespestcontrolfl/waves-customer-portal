@@ -609,6 +609,43 @@ async function checkSpendAndCrons(conn, nowDate) {
   return { items };
 }
 
+// Read-only watchdog (owner 2026-12-20): flag any unread urgent/high-stakes bell closed by quiet-72h in 24h.
+async function checkQuietUnreadCriticalExpiry(conn, nowDate) {
+  const cutoff24h = new Date(nowDate.getTime() - 24 * 3600 * 1000);
+  const quietRes = await conn.raw(`
+    SELECT COUNT(*)::int AS cnt,
+           ARRAY_AGG(DISTINCT category ORDER BY category) AS categories
+    FROM notifications
+    WHERE recipient_type = 'admin'
+      AND done_by = 'quiet-72h'
+      AND read_at IS NULL
+      AND done_at >= ?
+      AND COALESCE(metadata->>'feed', '') <> 'activity'
+      AND (
+        COALESCE(metadata->>'priority', '') = 'urgent'
+        OR COALESCE(metadata->>'severity', metadata->'card'->>'severity', '') = 'broken'
+        OR category IN ('review_low_rating', 'estimate_stuck', 'missed_call', 'payment', 'billing', 'email_alert')
+        OR COALESCE(metadata->>'dedupeKey', '') LIKE 'reservice-booked:%'
+        OR COALESCE(metadata->>'dedupeKey', '') LIKE 'bid-desk:new:%'
+        OR COALESCE(metadata->>'dedupeKey', '') LIKE 'email-regulatory:%'
+        OR COALESCE(metadata->>'dedupeKey', '') LIKE 'api-alert-email-%'
+        OR COALESCE(metadata->>'dedupeKey', '') LIKE 'accepted-schedule:%'
+      )
+  `, [cutoff24h]);
+  const quietCnt = num(quietRes?.rows?.[0]?.cnt);
+  if (quietCnt <= 0) return null;
+  const cats = (quietRes?.rows?.[0]?.categories || []).filter(Boolean).slice(0, 4).join(', ');
+  return {
+    key: `quiet-unread-critical:${etDateString(nowDate)}:${quietCnt}`,
+    bucket: 'adam',
+    title: `${quietCnt} unread urgent bell${quietCnt === 1 ? '' : 's'} auto-expired (24h)`,
+    detail: cats ? `Closed unread by quiet-72h: ${cats}` : 'Closed unread by quiet-72h',
+    dollarImpact: 0,
+    urgent48h: true,
+    link: '/admin/dashboard?bell=done',
+  };
+}
+
 async function checkUnreadCriticalBells(conn, nowDate) {
   const cutoff3d = new Date(nowDate.getTime() - 72 * 3600 * 1000);
   const res = await conn.raw(`
@@ -619,12 +656,14 @@ async function checkUnreadCriticalBells(conn, nowDate) {
       AND COALESCE(metadata->>'feed', '') <> 'activity'
       AND created_at <= ?
       AND (
-        category IN ('missed_call', 'regulatory_email_alert')
+        category IN ('missed_call', 'regulatory_email_alert', 'review_low_rating', 'estimate_stuck')
         OR (category = 'payment' AND COALESCE(metadata->'card'->>'severity', '') = 'needs-you')
         OR COALESCE(metadata->>'dedupeKey', '') LIKE 'email-regulatory:%'
         OR COALESCE(metadata->>'dedupeKey', '') LIKE 'api-alert-email-%'
         OR COALESCE(metadata->>'dedupeKey', '') LIKE 'content-approval-unauth%'
         OR COALESCE(metadata->>'dedupeKey', '') LIKE 'accepted-schedule:%'
+        OR COALESCE(metadata->>'dedupeKey', '') LIKE 'reservice-booked:%'
+        OR COALESCE(metadata->>'dedupeKey', '') LIKE 'bid-desk:new:%'
       )
   `, [cutoff3d]);
   const cnt = num(res?.rows?.[0]?.cnt);
@@ -632,11 +671,13 @@ async function checkUnreadCriticalBells(conn, nowDate) {
     key: `unread-critical-bells:${cnt}`,
     bucket: 'adam',
     title: `${cnt} critical bell alert${cnt === 1 ? '' : 's'} open >3 days`,
-    detail: 'Regulatory, security, payment, missed call, or accepted plan review',
+    detail: 'Regulatory, security, payment, missed call, low review, re-service, bid, or plan review',
     dollarImpact: 0,
     urgent48h: true,
     link: '/admin/dashboard?bell=open',
   }] : [];
+  const quietItem = await checkQuietUnreadCriticalExpiry(conn, nowDate);
+  if (quietItem) items.push(quietItem);
   return { items };
 }
 
@@ -794,5 +835,5 @@ module.exports = {
   MATT_WATCH_END,
   shortName,
   runMorningOpsChecks,
-  _private: { runCheck, checkMattLaunchWatch, checkFridaySupplies, checkParkedZelleNotices, shortPayerName },
+  _private: { runCheck, checkMattLaunchWatch, checkFridaySupplies, checkParkedZelleNotices, checkUnreadCriticalBells, shortPayerName },
 };

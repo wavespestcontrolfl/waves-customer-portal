@@ -2681,6 +2681,23 @@ describe('customer-contact classes', () => {
         // Single customer holding phone who booked after bell creation -> closes!
         mockTables.customers = [{ id: CUST, phone: '+19415550199', secondary_phone: null }];
         expect(await reasonFor(smsQuoteRow)).toEqual({ cls: 'sms_quote_sent', reason: 'A visit was booked' });
+
+        // Service-contact phone on a single customer (no primary phone match) -> closes!
+        const unlinkedSmsQuoteRow = note({
+          category: 'lead',
+          link: '/admin/communications?message=SM00000000000000000000000000000099',
+          metadata: { estimator_engine: true, smsThreadKey: 'sms:9415550199', estimateId: null },
+        });
+        mockTables.estimates = [];
+        mockTables.customers = [{ id: CUST, phone: '+19415550111', secondary_phone: null, service_contact_phone: '+19415550199' }];
+        expect(await reasonFor(unlinkedSmsQuoteRow)).toEqual({ cls: 'sms_quote_sent', reason: 'A visit was booked' });
+
+        // Shared across primary phone on one customer and service_contact_phone on another -> stays open (fail-closed)
+        mockTables.customers = [
+          { id: CUST, phone: '+19415550111', secondary_phone: null, service_contact_phone: '+19415550199' },
+          { id: uid(99), phone: '+19415550199', secondary_phone: null, service_contact_phone: null },
+        ];
+        expect(await reasonFor(unlinkedSmsQuoteRow)).toEqual({ cls: 'sms_quote_sent', reason: null });
       });
 
       test('email_operational_exception classifies email-operations-failed rows and closes when email is answered', async () => {

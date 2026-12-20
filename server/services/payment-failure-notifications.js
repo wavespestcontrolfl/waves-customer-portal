@@ -128,6 +128,7 @@ async function dispatchPendingNotification(trx, key) {
         return false;
       }
     };
+    const dedupeKey = `payment-failed:${piId}:${job.attempt_id}`;
     const result = await triggerNotification('payment_failed', {
       amount: payload.amount,
       customerName,
@@ -139,7 +140,7 @@ async function dispatchPendingNotification(trx, key) {
       paymentIntentId: piId,
       attemptId: job.attempt_id,
     }, {
-      dedupeKey: `payment-failed:${piId}:${job.attempt_id}`,
+      dedupeKey,
       shouldContinue,
       beforePush: shouldContinue,
       deliveredSubscriptionIds,
@@ -147,6 +148,12 @@ async function dispatchPendingNotification(trx, key) {
     });
     if (recheckError) throw recheckError;
     const { bellWritten, push, suppressed, policySilenced, retryable, error, prefsUnavailable } = result || {};
+    await require('./payment-failed-alert-close').supersedeOlderPaymentFailedAlertsForInvoice({
+      bellWritten: Boolean(bellWritten),
+      invoiceId: ctx.invoiceId,
+      keepDedupeKey: dedupeKey,
+      allocation: ctx.allocation,
+    });
     const { sent, deliveredSubscriptionIds: acceptedIds = [] } = push || {};
     const terminalSuppression = [settled, suppressed, policySilenced].some(Boolean);
     if ([retryable, error, prefsUnavailable].some(Boolean) && !terminalSuppression) {

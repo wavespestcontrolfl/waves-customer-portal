@@ -30,6 +30,7 @@ const { parseJson, validBilledMonth, classifySettledFailedAttempt } = require('.
 
 const RESOLUTION = 'The invoice was paid';
 const MONTHLY_RESOLUTION = 'Monthly dues were paid';
+const SUPERSEDE_RESOLUTION = 'Superseded by a newer failed payment alert on the same invoice';
 const TRIGGER_KEYS = ['payment_failed', 'bill_payment_error'];
 const TRIGGER_KEYS_SQL = "metadata->>'triggerKey' IN (?, ?)";
 
@@ -199,11 +200,48 @@ async function sweepSettledPaymentFailedAlerts({ conn = db, page = SWEEP_PAGE } 
   }
 }
 
+// Best-effort supersede for older open single-invoice payment_failed bells when
+// a newer failed attempt rings on the same invoice (prevents duplicate open rows
+// on back-to-back card retries while never touching combined multi-invoice bells).
+// Strict (created_at, id) ordering guarantees concurrent retries never leave zero open bells.
+async function supersedeOlderPaymentFailedAlertsForInvoice(opts) {
+  const { bellWritten = true, invoiceId, keepDedupeKey, allocation, conn } = opts || {};
+  if (!bellWritten || !invoiceId || !keepDedupeKey) return 0;
+  if (allocation && (allocation.allocationUnreadable || (allocation.allocationInvoiceIds || []).length > 0)) return 0;
+  const dbConn = conn || db;
+  try {
+    const { doneColumns, openToCloser } = require('./notification-service')._private;
+    const kept = await dbConn('notifications')
+      .where({ recipient_type: 'admin', category: 'payment' })
+      .whereRaw("metadata->>'triggerKey' = ?", ['payment_failed'])
+      .whereRaw("metadata->>'dedupeKey' = ?", [String(keepDedupeKey)])
+      .whereNull('done_at')
+      .orderBy('created_at', 'desc')
+      .orderBy('id', 'desc')
+      .first('id', 'created_at');
+    if (!kept) return 0;
+    return await openToCloser(dbConn('notifications')
+      .where({ recipient_type: 'admin', category: 'payment' })
+      .whereRaw("metadata->>'triggerKey' = ?", ['payment_failed'])
+      .whereRaw("metadata->'payload'->>'invoiceId' = ?", [String(invoiceId)])
+      .whereRaw("COALESCE(metadata->>'dedupeKey', '') <> ?", [String(keepDedupeKey)])
+      .whereRaw("jsonb_typeof(metadata->'payload'->'allocationInvoiceIds') IS DISTINCT FROM 'array'")
+      .whereRaw("COALESCE(metadata->'payload'->>'allocationUnreadable', '') <> 'true'")
+      .whereRaw('(created_at < ? OR (created_at = ? AND id < ?))', [kept.created_at, kept.created_at, kept.id]), 'supersede')
+      .update(doneColumns({ by: 'supersede', resolution: SUPERSEDE_RESOLUTION, keepExisting: true, conn: dbConn }));
+  } catch (err) {
+    logger.warn(`[payment-failed-alert-close] supersede invoice ${invoiceId}: ${err.message}`);
+    return 0;
+  }
+}
+
 module.exports = {
   closePaymentFailedAlertsForPaidInvoice,
   closePaymentFailedAlertsForMonthlyDues,
+  supersedeOlderPaymentFailedAlertsForInvoice,
   sweepSettledPaymentFailedAlerts,
   RESOLUTION,
   MONTHLY_RESOLUTION,
+  SUPERSEDE_RESOLUTION,
   TRIGGER_KEYS,
 };
