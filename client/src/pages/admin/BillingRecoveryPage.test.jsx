@@ -143,6 +143,15 @@ describe("BillingRecoveryPage create draft step", () => {
     expect(await screen.findByText("Draft invoice created. Review and send it from Invoices.")).toBeInTheDocument();
   });
 
+  it.each([["no reasons", undefined], ["a reason this page does not know", ["new_reason"]]])("still asks staff to check first when a review row has %s", async (_case, review_reasons) => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const fetchMock = mockReads({ review: [reviewVisit({ review_reasons })] });
+    renderPage();
+    await tapReview();
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Confirm that no other bill, plan or payment already covers it."));
+    expect(posts(fetchMock)).toHaveLength(0);
+  });
+
   const statusOnly = { leak_kind: "completed_no_service_record", billable: false };
   const prepayBill = { prepay_invoice_number: "WPC-TEST-0700" };
   it.each([

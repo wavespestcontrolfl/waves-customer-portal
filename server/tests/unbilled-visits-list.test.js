@@ -89,6 +89,28 @@ describe('the list', () => {
     expect(nextStepWords(prepayNoRecord)).toBe('finish its completion first');
   });
 
+  // The page offers no one-tap draft on these visits, and no Mark free on a part-paid one.
+  test('a visit the page holds back: the bell gives the page\'s own next step, never "bill or mark free"', () => {
+    const row = (reasons, over = {}) => visit({ review_reasons: reasons, ...over });
+    const words = (...args) => nextStepWords(listItems(pageList({ needsReview: [row(...args)] }))[0]);
+    expect(words(['coverage_unchecked'])).toBe('the check for another bill failed, so check it again on the page');
+    expect(words(['coverage_unchecked'], { billable: false })).toBe('the check for another bill failed, so check it again on the page');
+    expect(words(['partial_prepay'], { billable: false })).toBe('finish its completion first');
+    expect(words(['combined_invoice', 'partial_prepay'])).toBe('its combined invoice needs review, so open the customer first');
+    expect(words(['prepay_bill', 'partial_prepay'], { prepay_invoice_number: 'WPC-TEST-0003' })).toBe('prepay bill WPC-TEST-0003 covers it, so mark it billed elsewhere on that bill');
+    expect(words(['partial_prepay', 'monthly'])).toBe('part of it is already paid, so make its invoice by hand and take that payment off');
+    expect(words(['monthly'])).toBe('check, then bill or mark free');
+
+    const one = composeList(listItems(pageList({ needsReview: [row(['partial_prepay'])] })));
+    expect(composeAdminAlert(one.spec).headline).toBe("Billing — check Pat Synthetic's unbilled visit");
+    expect(one.detail.split('\n').pop()).toBe('Open Billing recovery. Each visit there shows its next step.');
+    const needsReview = [row(['partial_prepay'], { scheduled_service_id: 'a' }), row(['coverage_unchecked'], { scheduled_service_id: 'b' })];
+    expect(composeAdminAlert(composeList(listItems(pageList({ needsReview }))).spec).headline).toBe('Billing — check 2 unbilled visits');
+    // a list with any visit to bill keeps the plain ask
+    const mixed = composeList(listItems(pageList({ leaks: [visit({ scheduled_service_id: 'c' })], needsReview })));
+    expect(composeAdminAlert(mixed.spec).headline).toBe('Billing — bill or mark free 3 unbilled visits');
+  });
+
   test('several visits: one rule-clean Billing bell that opens Billing recovery, the list in the detail', () => {
     const composed = composeList(listItems(pageList({
       leaks: [visit({ scheduled_service_id: 'b', price: 196, completed_at: '2026-10-21T15:00:00Z', customer: 'Lee Example', service_type: 'Lawn Care Service' })],

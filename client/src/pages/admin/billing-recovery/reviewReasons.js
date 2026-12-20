@@ -37,7 +37,13 @@ const wordsFor = (visit, kind) => (visit.review_reasons || []).map((reason) => R
 
 export const reviewTags = (visit) => wordsFor(visit, "label");
 
-export const draftQuestion = (visit) => [
-  `${visit.customer} · ${visit.service_type} · ${fmtMoney(visit.price)}`,
-  ...wordsFor(visit, "check"),
-].join("\n\n");
+// A review row always asks for a look, also when its reasons are missing or new to this page.
+const NO_KNOWN_REASON = ["This visit needs review. Confirm that no other bill, plan or payment already covers it."];
+
+export const draftQuestion = (visit) => {
+  const checks = wordsFor(visit, "check");
+  return [
+    `${visit.customer} · ${visit.service_type} · ${fmtMoney(visit.price)}`,
+    ...(checks.length ? checks : NO_KNOWN_REASON),
+  ].join("\n\n");
+};
