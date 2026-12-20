@@ -60,6 +60,18 @@ describe('get_outstanding_balances aging', () => {
     expect(result).toEqual(expect.objectContaining({ overdue_count: 3, over_60_count: 1, over_60_amount: 996 }));
   });
 
+  test('lists the 15 largest, or every bill for the page that shows the whole list', async () => {
+    jest.useFakeTimers({ now: new Date('2026-10-24T13:00:00Z') });
+    const bills = Array.from({ length: 17 }, (_, i) => invoice(`bill-${i + 1}`, 100 - i, pgDate(2026, 10, 23 - i)));
+    db.mockImplementation(() => rowsQB(bills));
+    const top = await executeDashboardTool('get_outstanding_balances', {});
+    const every = await executeDashboardTool('get_outstanding_balances', { list_all: true });
+    expect(top.top_balances.map((row) => row.invoice_id)).toEqual(bills.slice(0, 15).map((bill) => bill.id));
+    expect(every.top_balances.map((row) => [row.invoice_id, row.days_past_due])).toEqual(bills.map((bill, i) => [bill.id, i + 1]));
+    expect(every.top_balances).toHaveLength(every.invoice_count);
+    expect({ ...every, top_balances: null }).toEqual({ ...top, top_balances: null });
+  });
+
   test.each([
     ['clocks go back', '2026-11-02T13:00:00Z', [2026, 9, 3]],
     ['clocks go forward', '2026-03-09T13:00:00Z', [2026, 1, 8]],

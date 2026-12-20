@@ -22,19 +22,23 @@ it("keeps pending and failed recovery totals unknown while preserving successful
   });
   vi.stubGlobal("fetch", fetch);
   render(<MemoryRouter initialEntries={["/admin/billing-recovery"]}><BillingRecoveryPage /></MemoryRouter>);
-  const tile = (label) => within(screen.getByText(label).parentElement);
-  expect(tile("Uninvoiced").queryByText("$0.00")).not.toBeInTheDocument();
-  expect(tile("Outstanding").queryByText("$0.00")).not.toBeInTheDocument();
+  const tabs = within(screen.getByRole("navigation", { name: "Recovery section" }));
+  const tab = (name) => tabs.getByRole("button", { name: new RegExp(`^${name}`) });
+  expect(tab("Visits")).toHaveTextContent(/^Visits$/);
   await act(async () => release(response({ error: "Recovery unavailable" }, 503)));
   await screen.findByText("Visits couldn't be loaded.");
-  expect(tile("Uninvoiced").queryByText("$0.00")).not.toBeInTheDocument();
+  expect(tab("Visits")).toHaveTextContent(/^Visits$/);
   // The other reads stand on their own: a true zero still shows.
-  expect(tile("Outstanding").getByText("$0.00")).toBeInTheDocument();
+  expect(tab("Unpaid")).toHaveTextContent("Unpaid 0");
+  fireEvent.click(tab("Unpaid"));
+  expect(screen.getByText("0 invoices · $0.00")).toBeInTheDocument();
   expect(screen.getByText("No outstanding balances.")).toBeInTheDocument();
   fail = false;
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "60" } });
-  await screen.findByText("No uninvoiced visits in this window.");
-  expect(tile("Uninvoiced").getByText("$0.00")).toBeInTheDocument();
+  fireEvent.click(tab("Visits"));
+  fireEvent.click(screen.getByRole("button", { name: "Show older visits" }));
+  await screen.findByText("No uninvoiced visits in the last 365 days.");
+  expect(tab("Visits")).toHaveTextContent("Visits 0");
+  expect(screen.getByText("0 visits · 0 customers · $0.00")).toBeInTheDocument();
   expect(fetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
 });
 

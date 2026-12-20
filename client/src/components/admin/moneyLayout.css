@@ -65,7 +65,7 @@
 .money-card-head { min-height: 50px; padding: 4px var(--money-inset); }
 .money-card-meta, .money-payer-terms, .money-subline, .money-help { color: var(--text-secondary); }
 .money-card-meta { text-align: right; }
-.money-card-section-pad, .money-row, .money-payer-row, .money-visit-row, .money-warn {
+.money-card-section-pad, .money-row, .money-payer-row, .money-visit-row {
   padding: 12px var(--money-inset); border-top: 1px solid var(--border-subtle);
 }
 .money-row-main, .money-identity, .money-visit-identity { flex: 1 1 auto; }
@@ -79,7 +79,7 @@
   display: inline-flex; padding: 2px 8px; border-radius: 6px; font-weight: 500; white-space: nowrap;
 }
 .money-status-active { color: var(--waves-tint-success-ink); background: var(--waves-tint-success-bg); }
-.money-warn, .money-pill-soon { color: var(--waves-tint-warn-ink); background: var(--waves-tint-warn-bg); }
+.money-pill-soon { color: var(--waves-tint-warn-ink); background: var(--waves-tint-warn-bg); }
 .money-pill-overdue, .money-inline-error { background: var(--waves-tint-alert-bg); }
 
 /* Payers */
@@ -102,9 +102,12 @@
   border: 1px solid var(--border-default); border-radius: 14px; background: var(--surface-primary);
   box-shadow: var(--waves-shadow-panel);
 }
-.money-page .money-window-select { width: auto; color: var(--waves-ocean); font-weight: 500; }
+.money-search { margin-bottom: var(--money-gap); }
+.money-row-link { color: inherit; text-decoration: none; cursor: pointer; }
+.money-row-link:hover { background: var(--surface-hover); }
+.money-row-link > svg { flex: none; color: var(--text-tertiary); }
 .money-visit-table, .money-visit-table > tbody { display: block; width: 100%; }
-.money-visit-actions-cell { flex: none; }
+.money-visit-actions { flex: none; gap: 8px; }
 .money-visit-actions, .money-payout-actions, .money-inline-error { flex-wrap: wrap; }
 .money-visit-price { margin-right: 4%; }
 
@@ -116,6 +119,8 @@
 }
 .money-advisor-card { display: block; width: 100%; text-align: left; padding: 14px var(--money-inset); }
 @media (min-width: 841px) {
+  /* Wide enough for the longest set of steps, so prices line up. */
+  .money-visit-actions { min-width: 376px; justify-content: flex-end; }
   .money-tax-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--money-gap); align-items: start; }
   .money-tax-overview > .money-stats { grid-row: 1; grid-column: 1 / -1; }
   .money-tax-overview > .money-advisor-card { grid-column: 1 / -1; }
@@ -135,7 +140,7 @@
   }
   .money-repeat-title:not(:has(.money-header-right)) { min-height: 0; margin-bottom: 0; }
   .money-repeat-title .money-header-right { flex: 1; }
-  .money-repeat-title .money-header-right > *, .money-repeat-title .money-window-select { display: flex; width: 100%; }
+  .money-repeat-title .money-header-right > * { display: flex; width: 100%; }
   .money-title { gap: 8px; }
   .money-title-icon { width: 28px; height: 28px; border-radius: 8px; }
   .money-payers-tools { flex-wrap: wrap; gap: 4px 8px; }
@@ -144,23 +149,20 @@
     margin-left: auto; padding-inline: 4px; border-color: transparent; background: transparent; color: var(--waves-ocean);
   }
   .money-card-head { min-height: 46px; }
+  .money-card-head:has(> .money-card-meta) { flex-wrap: wrap; gap: 0 12px; padding-block: 10px; }
   .money-payer-row { display: block; }
   .money-payer-terms { margin: 2px 0 4px; }
   .money-payer-row .money-row-actions { justify-content: space-between; }
   .money-visit-row { flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
   .money-visit-price { margin-right: 0; }
-  .money-visit-actions-cell { flex-basis: 100%; }
-  .money-visit-actions { justify-content: space-between; gap: 4px; }
-  .money-visit-actions .money-link-btn { padding-inline: 0; }
-  .money-visit-actions .ui-action { padding-inline: 9px; gap: 4px; }
+  .money-visit-actions { display: grid; grid-template-columns: 1fr 1fr; flex-basis: 100%; }
+  .money-visit-actions > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
   .money-stat { padding: 12px 13px; }
   .money-stat-value { margin: 2px 0; }
   .money-payout-actions > .ui-control { flex: 1 1 0; }
 }
 @media (max-width: 374px) {
   .money-page { --money-inset: 10px; }
-  .money-visit-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-  .money-visit-actions > .money-visit-primary-action { grid-column: 1 / -1; }
   .money-stat { padding: 10px 8px; }
   .money-header { gap: 6px; }
   .money-title-icon { display: none; }
