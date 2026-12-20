@@ -69,7 +69,13 @@ jest.mock('../middleware/admin-auth', () => ({
   requireTechOrAdmin: (_req, _res, next) => next(),
 }));
 const mockGateEnv = jest.fn(() => false);
-jest.mock('../config/feature-gates', () => ({ isEnabled: () => false, gateEnvValue: (...args) => mockGateEnv(...args) }));
+// GATE_ASSESSMENT_ESTIMATE_PAGE, off unless a test turns it on.
+const mockTextGate = jest.fn(() => false);
+jest.mock('../config/feature-gates', () => ({
+  isEnabled: () => false,
+  gateEnvValue: (...args) => mockGateEnv(...args),
+  assessmentEstimatePageLive: () => mockTextGate(),
+}));
 const mockIdentifyPestV2 = jest.fn();
 jest.mock('../services/photo-id-v2/pest-engine', () => ({ identifyPestV2: (...args) => mockIdentifyPestV2(...args) }));
 jest.mock('../utils/funnel-photos', () => ({ storeFunnelPhotos: jest.fn(async () => {}) }));
@@ -77,6 +83,10 @@ const mockSendEmail = jest.fn(async () => ({ ok: true, messageId: 'msg-1' }));
 jest.mock('../services/assessment-report-email', () => ({
   sendAssessmentReportEmail: (...args) => mockSendEmail(...args),
   TYPE_LABELS: { lawn: 'Lawn Assessment', pest: 'Pest Identification Report' },
+}));
+const mockSendText = jest.fn(async () => ({ ok: true }));
+jest.mock('../services/assessment-report-text', () => ({
+  sendAssessmentReportText: (...args) => mockSendText(...args),
 }));
 const mockLadder = jest.fn();
 jest.mock('../services/lawn-diagnostic-analyze', () => {
@@ -201,6 +211,8 @@ beforeEach(() => {
   Object.keys(updates).forEach((k) => delete updates[k]);
   whereCalls = [];
   mockSendEmail.mockResolvedValue({ ok: true, messageId: 'msg-1' });
+  mockSendText.mockResolvedValue({ ok: true });
+  mockTextGate.mockReturnValue(false);
   mockGetPhotoBuffer.mockResolvedValue({ buffer: Buffer.from('raw-mms-bytes'), contentType: 'image/jpeg' });
 });
 
@@ -557,6 +569,221 @@ describe('POST /:type/:id/send-report', () => {
       const res = await fetch(`${base}/api/admin/photo-assessments/pest/${ROW_ID}`);
       const body = await res.json();
       expect(body.assessment.report_url).toBeNull();
+    });
+  });
+});
+
+describe('POST /:type/:id/send-report — text (GATE_ASSESSMENT_ESTIMATE_PAGE)', () => {
+  const CUSTOMER = 'cccccccc-dddd-4eee-8fff-000000000000';
+  const send = (base, body, type = 'lawn') => fetch(`${base}/api/admin/photo-assessments/${type}/${ROW_ID}/send-report`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const withPhone = (overrides = {}) => lawnRow({
+    contact_snapshot: JSON.stringify({ first_name: 'Dana', email: 'dana@example.com', phone: '(941) 555-0142' }),
+    ...overrides,
+  });
+
+  test.each(['sms', 'both'])('switch off: method %s is refused 403 GATE_DARK — nothing minted, emailed or texted', async (method) => {
+    mockRows.lawn_diagnostics = [withPhone()];
+    await withServer(async (base) => {
+      const res = await send(base, { method });
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe('GATE_DARK');
+      expect(mockSendText).not.toHaveBeenCalled();
+      expect(mockSendEmail).not.toHaveBeenCalled();
+      expect(updates.lawn_diagnostics).toBeUndefined();
+    });
+  });
+
+  test('switch off: the default send is still the email alone', async () => {
+    mockRows.lawn_diagnostics = [withPhone()];
+    await withServer(async (base) => {
+      const res = await send(base, {});
+      expect(res.status).toBe(200);
+      expect((await res.json()).channels).toEqual({ email: { sent: true, blocked: false, uncertain: false, error: null } });
+      expect(mockSendEmail).toHaveBeenCalledTimes(1);
+      expect(mockSendText).not.toHaveBeenCalled();
+    });
+  });
+
+  test('method sms texts the snapshot phone as +1 E.164, sends no email, and stamps the delivery', async () => {
+    mockTextGate.mockReturnValue(true);
+    mockRows.lawn_diagnostics = [withPhone({ customer_id: CUSTOMER })];
+    mockUpdateReturning.lawn_diagnostics = [{ report_token: 'a'.repeat(32) }];
+    await withServer(async (base) => {
+      const res = await send(base, { method: 'sms' });
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.sent).toBe(true);
+      expect(body.channels).toEqual({ sms: { sent: true, blocked: false, uncertain: false, error: null } });
+      expect(mockSendEmail).not.toHaveBeenCalled();
+      expect(mockSendText).toHaveBeenCalledTimes(1);
+      expect(mockSendText).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'lawn',
+        assessmentId: ROW_ID,
+        to: '+19415550142',
+        firstName: 'Dana',
+        reportUrl: `https://portal.wavespestcontrol.com/lawn-report/${'a'.repeat(32)}`,
+        // A snapshot number on a customer-linked row is the customer's.
+        recipientType: 'customer',
+        recipientId: CUSTOMER,
+        capturedAt: '2026-07-07T12:00:00.000Z',
+      }));
+      expect(updates.lawn_diagnostics[1].last_sent_at).toBe('NOW');
+    });
+  });
+
+  test('method both sends one email and one text', async () => {
+    mockTextGate.mockReturnValue(true);
+    mockRows.lawn_diagnostics = [withPhone()];
+    await withServer(async (base) => {
+      const res = await send(base, { method: 'both' });
+      expect(res.status).toBe(200);
+      expect((await res.json()).channels).toEqual({
+        email: { sent: true, blocked: false, uncertain: false, error: null },
+        sms: { sent: true, blocked: false, uncertain: false, error: null },
+      });
+      expect(mockSendEmail).toHaveBeenCalledTimes(1);
+      expect(mockSendText).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  test('a typed phone is texted without entity linkage; the linked customer supplies only a missing number', async () => {
+    mockTextGate.mockReturnValue(true);
+    mockRows.lawn_diagnostics = [lawnRow({ customer_id: CUSTOMER })];
+    mockCustomerRow = { id: CUSTOMER, phone: '+19415550188', first_name: 'Casey' };
+    await withServer(async (base) => {
+      await send(base, { method: 'sms', phone: '941-555-0199' });
+      expect(mockSendText).toHaveBeenLastCalledWith(expect.objectContaining({ to: '+19415550199', recipientType: null, recipientId: null }));
+      await send(base, { method: 'sms' });
+      expect(mockSendText).toHaveBeenLastCalledWith(expect.objectContaining({ to: '+19415550188', recipientType: 'customer', recipientId: CUSTOMER }));
+    });
+  });
+
+  // The dialog posts the number it shows. Confirming the contact's own number
+  // must keep the text on that contact: whose conversation it lands in and
+  // whose sms_enabled answers for it both follow the linkage.
+  test.each([
+    ['the snapshot number', { phone: '(941) 555-0142' }, null, '941.555.0142', '+19415550142'],
+    ['the linked customer\'s number', {}, { phone: '+19415550188', first_name: 'Casey' }, '(941) 555-0188', '+19415550188'],
+  ])('a posted phone that is %s keeps the customer linkage', async (_label, contact, customer, posted, to) => {
+    mockTextGate.mockReturnValue(true);
+    mockRows.lawn_diagnostics = [lawnRow({ customer_id: CUSTOMER, contact_snapshot: JSON.stringify({ first_name: 'Dana', ...contact }) })];
+    mockCustomerRow = customer;
+    await withServer(async (base) => {
+      const res = await send(base, { method: 'sms', phone: posted });
+      expect(res.status).toBe(200);
+      expect(mockSendText).toHaveBeenCalledWith(expect.objectContaining({ to, firstName: 'Dana', recipientType: 'customer', recipientId: CUSTOMER }));
+    });
+  });
+
+  test('a posted email is still sent without linkage, even when it is the contact\'s own address', async () => {
+    mockRows.lawn_diagnostics = [withPhone({ customer_id: CUSTOMER })];
+    await withServer(async (base) => {
+      const res = await send(base, { email: 'dana@example.com' });
+      expect(res.status).toBe(200);
+      expect(mockSendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'dana@example.com', recipientType: null, recipientId: null }));
+    });
+  });
+
+  test.each([
+    ['no phone anywhere', undefined],
+    ['an impossible area code', '(141) 555-0142'],
+    ['too few digits', '555-0142'],
+  ])('%s is a 400 for both channels — nothing minted, emailed or texted', async (_label, phone) => {
+    mockTextGate.mockReturnValue(true);
+    mockRows.lawn_diagnostics = [lawnRow()];
+    await withServer(async (base) => {
+      const res = await send(base, { method: 'both', phone });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toMatch(/No valid phone number to text/);
+      expect(mockSendEmail).not.toHaveBeenCalled();
+      expect(mockSendText).not.toHaveBeenCalled();
+      expect(updates.lawn_diagnostics).toBeUndefined();
+    });
+  });
+
+  test('a refused text is a 200 with the link, reads as not sent, and never stamps last_sent_at', async () => {
+    mockTextGate.mockReturnValue(true);
+    mockSendText.mockResolvedValue({ ok: false, blocked: true, code: 'SMS_OPTED_OUT', error: 'This number has opted out of texts.' });
+    mockRows.lawn_diagnostics = [withPhone()];
+    await withServer(async (base) => {
+      const res = await send(base, { method: 'sms' });
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body).toMatchObject({ sent: false, blocked: true, error: 'This number has opted out of texts.' });
+      expect(body.channels.sms).toEqual({ sent: false, blocked: true, uncertain: false, error: 'This number has opted out of texts.' });
+      expect(body.reportUrl).toBeTruthy();
+      expect(updates.lawn_diagnostics).toHaveLength(1);
+      expect(updates.lawn_diagnostics[0].last_sent_at).toBeUndefined();
+    });
+  });
+
+  test('a text the provider may have taken reads as uncertain — not sent, not stamped, and not a plain failure', async () => {
+    mockTextGate.mockReturnValue(true);
+    mockSendText.mockResolvedValue({ ok: false, uncertain: true, code: 'UNCERTAIN', error: 'The text may have gone out. Check the conversation before sending it again.' });
+    mockRows.lawn_diagnostics = [withPhone()];
+    await withServer(async (base) => {
+      const res = await send(base, { method: 'sms' });
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.sent).toBe(false);
+      expect(body.channels.sms).toEqual({
+        sent: false, blocked: false, uncertain: true, error: 'The text may have gone out. Check the conversation before sending it again.',
+      });
+      expect(updates.lawn_diagnostics).toHaveLength(1);
+      expect(updates.lawn_diagnostics[0].last_sent_at).toBeUndefined();
+    });
+  });
+
+  test('both: the email going out stamps the delivery even when the text is refused, and each channel reports its own result', async () => {
+    mockTextGate.mockReturnValue(true);
+    mockSendText.mockRejectedValue(Object.assign(new Error('boom +19415550142'), { code: 'ECONNRESET' }));
+    mockRows.lawn_diagnostics = [withPhone()];
+    await withServer(async (base) => {
+      const res = await send(base, { method: 'both' });
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.sent).toBe(true);
+      expect(body.channels.email.sent).toBe(true);
+      expect(body.channels.sms).toEqual({ sent: false, blocked: false, uncertain: false, error: 'Text send failed — copy the link instead.' });
+      expect(updates.lawn_diagnostics[1].last_sent_at).toBe('NOW');
+      // The thrown message can carry the recipient's number: logged by code only.
+      const logger = require('../services/logger');
+      const logged = [...logger.info.mock.calls, ...logger.error.mock.calls].map((call) => call[0]).join('\n');
+      expect(logged).toContain('report sms → FAILED (ECONNRESET)');
+      expect(logged).toContain(`unexpected sms send error for ${ROW_ID}: ECONNRESET`);
+      expect(logged).not.toContain('9415550142');
+    });
+  });
+
+  test('an unknown method is a 400', async () => {
+    mockTextGate.mockReturnValue(true);
+    mockRows.lawn_diagnostics = [withPhone()];
+    await withServer(async (base) => {
+      const res = await send(base, { method: 'constructor' });
+      expect(res.status).toBe(400);
+      expect(mockSendEmail).not.toHaveBeenCalled();
+      expect(mockSendText).not.toHaveBeenCalled();
+    });
+  });
+
+  test('tree & shrub has no report: a text request is refused 409 like the email', async () => {
+    mockTextGate.mockReturnValue(true);
+    mockRows.tree_shrub_identifications = [{ id: ROW_ID, status: 'analyzed', source: 'admin', contact_snapshot: JSON.stringify({ phone: '9415550142' }) }];
+    await withServer(async (base) => {
+      const res = await send(base, { method: 'sms' }, 'tree_shrub');
+      expect(res.status).toBe(409);
+      expect(mockSendText).not.toHaveBeenCalled();
+    });
+  });
+
+  test.each([[true], [false]])('the detail payload tells the sheet whether Text can be offered (switch %s)', async (on) => {
+    mockTextGate.mockReturnValue(on);
+    mockRows.lawn_diagnostics = [lawnRow()];
+    await withServer(async (base) => {
+      const res = await fetch(`${base}/api/admin/photo-assessments/lawn/${ROW_ID}`);
+      expect((await res.json()).assessment.can_text_report).toBe(on);
     });
   });
 });

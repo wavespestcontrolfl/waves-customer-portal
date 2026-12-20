@@ -186,6 +186,9 @@ const REQUIRED_TEMPLATE_PLACEHOLDERS = Object.freeze({
   // passes this same list at render time and falls back to the base copy.
   service_cancellation_confirmation_balance: Object.freeze(['balance', 'pay_url']),
   service_cancellation_end_of_term_confirmation_balance: Object.freeze(['balance', 'pay_url']),
+  // Assessment report text: the link IS the text. assessment-report-text.js
+  // passes this same list to getTemplate at send time.
+  assessment_report_link: Object.freeze(['report_url']),
 });
 
 function validateTemplateBody(body, variables, templateKey = null) {

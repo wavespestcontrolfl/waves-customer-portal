@@ -2,10 +2,11 @@
  * Photo assessment detail — customer report preview, tech treatment view,
  * photos, funnel timeline, linking, and the MANUAL send-report action.
  *
- * The "Send report" button here is the only thing that ever emails an
- * assessment report (owner-sends-all-comms rule): it requires an explicit
+ * The "Send report" button here is the only thing that ever emails or texts
+ * an assessment report (owner-sends-all-comms rule): it requires an explicit
  * click plus a confirm dialog, and the server mints/refreshes the tokenized
- * link either way so copy-link always works when email can't.
+ * link either way so copy-link always works when a send can't. Text is
+ * offered only while GATE_ASSESSMENT_ESTIMATE_PAGE is on.
  *
  * Tree & shrub assessments have no customer report page yet: the sheet
  * shows the admin-side view (five health scores, signal copy, findings,
@@ -16,7 +17,7 @@
  */
 
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useId } from "react";
 import {
   Sheet,
   SheetHeader,
@@ -28,6 +29,7 @@ import {
   Tab,
   TabPanel,
   Input,
+  Radio,
   SearchInput,
   Dialog,
   DialogHeader,
@@ -61,28 +63,79 @@ function Row({ label, children }) {
   );
 }
 
-function SendReportDialog({ open, onClose, type, id, defaultEmail, onSent }) {
-  const [email, setEmail] = useState(defaultEmail || "");
+// Send report: each channel's contact field and wording. Text is offered only
+// while the server reports can_text_report (GATE_ASSESSMENT_ESTIMATE_PAGE);
+// until then this is the email-only dialog it has always been.
+const SEND_CHANNELS = {
+  email: { field: "email", label: "Recipient email", inputType: "email", placeholder: "prospect@example.com", verb: "emailed", noun: "Email" },
+  sms: { field: "phone", label: "Mobile number", inputType: "tel", placeholder: "(941) 555-0100", verb: "texted", noun: "Text" },
+};
+const SEND_METHODS = {
+  email: { label: "Email", channels: ["email"] },
+  sms: { label: "Text message", channels: ["sms"] },
+  both: { label: "Text message and email", channels: ["email", "sms"] },
+};
+
+// Snapshot first, then the linked lead/customer — matches the server's
+// recipient fallback, so "link a contact first" prefills.
+const ownContact = (data, field) => data?.assessment?.contact?.[field] || data?.lead?.[field] || data?.customer?.[field] || "";
+
+// One line per channel the send tried, then the link. A text the provider
+// may have taken is never worded as a failure: the server's own sentence
+// says to check the conversation first.
+function SendReportResult({ result, to }) {
+  return (
+    <div className="space-y-2">
+      {Object.entries(result.channels).map(([channel, outcome]) => {
+        const { field, verb, noun } = SEND_CHANNELS[channel];
+        const line = outcome.sent
+          ? `Report ${verb} to ${to[field].trim()}.`
+          : outcome.uncertain
+            ? outcome.error
+            : `${noun} did not go out (${outcome.error || "send failed"}) — the link below still works, copy and share it manually.`;
+        return <div key={channel} className="text-[14px] text-zinc-900">{line}</div>;
+      })}
+      <div className="flex gap-2 items-center">
+        <Input readOnly value={result.reportUrl || ""} onFocus={(e) => e.target.select()} />
+        <Button onClick={() => navigator.clipboard?.writeText(result.reportUrl || "")}>Copy</Button>
+      </div>
+    </div>
+  );
+}
+
+function SendReportDialog({ open, onClose, type, id, data, onSent }) {
+  const canText = data?.assessment?.can_text_report === true;
+  const email = ownContact(data, "email");
+  const phone = ownContact(data, "phone");
+  const [method, setMethod] = useState("email");
+  const [to, setTo] = useState({ email, phone });
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
+  const fieldId = useId();
 
   useEffect(() => {
-    if (open) { setEmail(defaultEmail || ""); setBusy(false); setResult(null); setError(""); }
-  }, [open, defaultEmail]);
+    if (!open) return;
+    // Email stays the default; Text is preselected only when a number is
+    // the one contact on file.
+    setMethod(canText && phone && !email ? "sms" : "email");
+    setTo({ email, phone }); setBusy(false); setResult(null); setError("");
+  }, [open, canText, email, phone]);
 
+  const channels = SEND_METHODS[method].channels;
   const send = async () => {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
-      const r = await adminFetch(`/admin/photo-assessments/${type}/${id}/send-report`, {
-        method: "POST",
-        body: { email: email.trim() },
-      });
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(data.error || `Send failed (${r.status})`);
-      setResult(data);
+      const body = Object.fromEntries(channels.map((channel) => [SEND_CHANNELS[channel].field, to[SEND_CHANNELS[channel].field].trim()]));
+      // Email alone posts the request it always has; method rides along
+      // only where Text is offered.
+      if (canText) body.method = method;
+      const r = await adminFetch(`/admin/photo-assessments/${type}/${id}/send-report`, { method: "POST", body });
+      const sent = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(sent.error || `Send failed (${r.status})`);
+      setResult(sent);
       onSent();
     } catch (err) {
       setError(err.message);
@@ -97,27 +150,28 @@ function SendReportDialog({ open, onClose, type, id, defaultEmail, onSent }) {
         <DialogTitle>Send report to customer</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-3">
-        {result ? (
-          <div className="space-y-2">
-            <div className="text-[14px] text-zinc-900">
-              {result.sent
-                ? `Report emailed to ${email.trim()}.`
-                : `Email did not go out (${result.error || "send failed"}) — the link below still works, copy and share it manually.`}
-            </div>
-            <div className="flex gap-2 items-center">
-              <Input readOnly value={result.reportUrl || ""} onFocus={(e) => e.target.select()} />
-              <Button onClick={() => navigator.clipboard?.writeText(result.reportUrl || "")}>Copy</Button>
-            </div>
-          </div>
-        ) : (
+        {result ? <SendReportResult result={result} to={to} /> : (
           <>
-            <p className="text-[14px] text-zinc-600">
-              This emails the tokenized report link. It only ever sends on this click — nothing automated uses it.
-            </p>
-            <div>
-              <label className="block text-[14px] font-medium text-zinc-500 mb-1">Recipient email</label>
-              <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="prospect@example.com" />
-            </div>
+            {canText ? (
+              <div role="radiogroup" aria-label="Send by" className="flex flex-col">
+                {Object.entries(SEND_METHODS).map(([key, { label }]) => (
+                  <Radio key={key} id={`${fieldId}-by-${key}`} name={`${fieldId}-by`} label={label} disabled={busy} checked={method === key} onChange={() => setMethod(key)} />
+                ))}
+              </div>
+            ) : (
+              <p className="text-[14px] text-zinc-600">
+                This emails the tokenized report link. It only ever sends on this click — nothing automated uses it.
+              </p>
+            )}
+            {channels.map((channel) => {
+              const { field, label, inputType, placeholder } = SEND_CHANNELS[channel];
+              return (
+                <div key={channel}>
+                  <label htmlFor={`${fieldId}-${field}`} className="block text-[14px] font-medium text-zinc-500 mb-1">{label}</label>
+                  <Input id={`${fieldId}-${field}`} type={inputType} value={to[field]} onChange={(e) => setTo({ ...to, [field]: e.target.value })} placeholder={placeholder} />
+                </div>
+              );
+            })}
             {error ? <div className="text-[14px] text-alert-fg">{error}</div> : null}
           </>
         )}
@@ -128,7 +182,7 @@ function SendReportDialog({ open, onClose, type, id, defaultEmail, onSent }) {
         ) : (
           <>
             <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-            <Button onClick={send} disabled={busy || !email.trim()}>{busy ? "Sending…" : "Send report"}</Button>
+            <Button onClick={send} disabled={busy || !channels.every((channel) => to[SEND_CHANNELS[channel].field].trim())}>{busy ? "Sending…" : "Send report"}</Button>
           </>
         )}
       </DialogFooter>
@@ -622,9 +676,7 @@ export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, on
         onClose={() => setShowSend(false)}
         type={type}
         id={id}
-        // Snapshot email first, then the linked lead/customer — matches the
-        // server's recipient fallback, so "link a contact first" prefills.
-        defaultEmail={assessment?.contact?.email || data?.lead?.email || data?.customer?.email || ""}
+        data={data}
         onSent={() => { load(); onChanged(); }}
       />
       <LinkDialog

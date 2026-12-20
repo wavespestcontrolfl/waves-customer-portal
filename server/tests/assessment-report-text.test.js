@@ -1,0 +1,230 @@
+/**
+ * The assessment report text (services/assessment-report-text.js): Send report
+ * in /admin/lawn-assessments texting the report link.
+ *
+ * The send goes through the REAL sendCustomerMessage policy chain. Only the
+ * data layer (models/db) and the provider boundary (services/twilio.sendSMS)
+ * are faked: the template render, the suppression / consent loaders and
+ * validators, the send window and the provider adapter all run for real, so
+ * this pins that an opted-out or unverifiable recipient never reaches the
+ * provider, that a refusal is recorded, and that a clean one is texted once.
+ */
+
+// The 8 AM to 8 PM send window is ON for this whole file (read when
+// feature-gates first loads), so the night test below means something.
+process.env.GATE_SMS_SEND_WINDOW = 'true';
+
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/twilio', () => ({ sendSMS: jest.fn() }));
+// The audit row is a DB write of its own; record the attempt instead.
+jest.mock('../services/messaging/audit', () => ({
+  persistAudit: jest.fn(async () => ({ id: 'audit-1' })),
+  markAuditDelivery: jest.fn(async () => {}),
+}));
+// Twilio Lookup is dark and network-bound; not what this suite exercises.
+jest.mock('../services/messaging/validators/line-type', () => ({
+  ...jest.requireActual('../services/messaging/validators/line-type'),
+  checkLineType: jest.fn(async () => ({ ok: true })),
+}));
+
+const PHONE = '+19415550142';
+const CUSTOMER_ID = 'cccccccc-dddd-4eee-8fff-000000000000';
+const ASSESSMENT_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+const REPORT_URL = `https://portal.wavespestcontrol.com/lawn-report/${'a'.repeat(32)}`;
+const SID = `SM${'a1'.repeat(16)}`;
+const { _copy: { SMS_TEMPLATE } } = require('../models/migrations/20261220100000_assessment_report_link_sms_template');
+
+// Fixtures the fake db serves to the REAL loaders.
+const mockFixtures = {};
+function resetFixtures() {
+  mockFixtures.template = { template_key: SMS_TEMPLATE.template_key, body: SMS_TEMPLATE.body, is_active: true };
+  mockFixtures.prefs = { customer_id: CUSTOMER_ID, sms_enabled: true };
+  mockFixtures.customer = { id: CUSTOMER_ID, first_name: 'Dana', phone: PHONE, email: 'dana@example.test' };
+  mockFixtures.suppression = null;
+}
+
+function mockChain(resolveFirst) {
+  const b = {};
+  for (const m of ['where', 'whereIn', 'whereNot', 'whereNull', 'whereNotNull', 'whereRaw', 'orWhere', 'orWhereRaw',
+    'andWhere', 'select', 'orderBy', 'limit', 'join', 'leftJoin', 'forUpdate']) b[m] = jest.fn(() => b);
+  b.first = jest.fn(async () => resolveFirst());
+  b.then = (resolve, reject) => Promise.resolve([]).then(resolve, reject);
+  return b;
+}
+const mockRead = (value) => (typeof value === 'function' ? value() : value);
+
+jest.mock('../models/db', () => {
+  const db = jest.fn((table) => {
+    if (table === 'sms_templates') return mockChain(() => mockRead(mockFixtures.template));
+    if (table === 'notification_prefs') return mockChain(() => mockRead(mockFixtures.prefs));
+    if (table === 'customers') return mockChain(() => mockRead(mockFixtures.customer));
+    if (table === 'messaging_suppression') return mockChain(() => mockRead(mockFixtures.suppression));
+    return mockChain(() => undefined);
+  });
+  db.schema = { hasTable: jest.fn(async () => true), hasColumn: jest.fn(async () => true) };
+  db.raw = jest.fn(async () => ({ rows: [] }));
+  db.fn = { now: () => new Date('2026-12-20T17:00:00.000Z') };
+  db.transaction = jest.fn(async (fn) => fn(db));
+  return db;
+});
+
+const TwilioService = require('../services/twilio');
+const { persistAudit } = require('../services/messaging/audit');
+const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
+const { sendAssessmentReportText, ENTRY_POINT } = require('../services/assessment-report-text');
+
+const ACCEPTED = { success: true, sid: SID, deliveryOutcome: 'accepted' };
+const toCustomer = (overrides = {}) => sendAssessmentReportText({
+  type: 'lawn', assessmentId: ASSESSMENT_ID, to: PHONE, firstName: 'Dana', reportUrl: REPORT_URL,
+  recipientType: 'customer', recipientId: CUSTOMER_ID, capturedAt: '2026-12-01T15:00:00.000Z', ...overrides,
+});
+// A prospect: no customer row, no notification_prefs row.
+const toProspect = (overrides = {}) => {
+  mockFixtures.prefs = null;
+  mockFixtures.customer = null;
+  return toCustomer({ recipientType: 'lead', recipientId: 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff', ...overrides });
+};
+const blockedCode = () => persistAudit.mock.calls.map(([row]) => row.blockedBy?.code).filter(Boolean);
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  TwilioService.sendSMS.mockReset();
+  TwilioService.sendSMS.mockResolvedValue(ACCEPTED);
+  resetFixtures();
+});
+afterEach(() => { jest.useRealTimers(); });
+
+describe('a clean recipient is texted once, through the shared sender', () => {
+  test('a customer gets the seeded wording with the link, under the template\'s own message type', async () => {
+    expect(await toCustomer()).toEqual({ ok: true });
+    expect(TwilioService.sendSMS).toHaveBeenCalledTimes(1);
+    const [to, body, options] = TwilioService.sendSMS.mock.calls[0];
+    expect(to).toBe(PHONE);
+    // https:// is stripped from SMS links by the shared sender; the link is intact.
+    expect(body).toBe(`Hi Dana, it's Waves. Your lawn assessment is ready: portal.wavespestcontrol.com/lawn-report/${'a'.repeat(32)}\n\nReply STOP to opt out.`);
+    // The provider's per-template kill switch reads the message type.
+    expect(options.messageType).toBe('assessment_report_link');
+    expect(options.customerId).toBe(CUSTOMER_ID);
+  });
+
+  test('a pest report names itself, and a missing first name reads "there"', async () => {
+    await toCustomer({ type: 'pest', firstName: null, reportUrl: `https://portal.wavespestcontrol.com/pest-report/${'b'.repeat(32)}` });
+    expect(TwilioService.sendSMS.mock.calls[0][1]).toBe(
+      `Hi there, it's Waves. Your pest identification report is ready: portal.wavespestcontrol.com/pest-report/${'b'.repeat(32)}\n\nReply STOP to opt out.`,
+    );
+  });
+
+  test('a prospect with no preferences row is texted on the transactional basis, as an estimate is', async () => {
+    expect(await toProspect()).toEqual({ ok: true });
+    expect(TwilioService.sendSMS).toHaveBeenCalledTimes(1);
+    expect(persistAudit).toHaveBeenCalledWith(expect.objectContaining({
+      input: expect.objectContaining({
+        audience: 'lead',
+        purpose: 'estimate_followup',
+        entryPoint: ENTRY_POINT,
+        consentBasis: { status: 'transactional_allowed', source: ENTRY_POINT, capturedAt: '2026-12-01T15:00:00.000Z' },
+      }),
+    }));
+  });
+});
+
+describe('a recipient who must not be texted never reaches the provider, and the refusal is recorded', () => {
+  test.each([
+    ['texted STOP', 'opt_out_keyword', 'This number has opted out of texts.'],
+    ['wrong number', 'wrong_number', expect.any(String)],
+    ['manual do-not-contact', 'manual_dnc', expect.any(String)],
+  ])('a number on the stop list (%s)', async (_label, reason, error) => {
+    mockFixtures.suppression = { phone: PHONE, reason, active: true, created_at: '2026-01-01T00:00:00Z' };
+    const result = await toCustomer();
+    expect(result).toMatchObject({ ok: false, blocked: true, error });
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+    expect(blockedCode()).toEqual([expect.stringMatching(/^SUPPRESSED_/)]);
+  });
+
+  test('a customer who turned texts off (sms_enabled=false)', async () => {
+    mockFixtures.prefs = { customer_id: CUSTOMER_ID, sms_enabled: false };
+    expect(await toCustomer()).toEqual({ ok: false, blocked: true, code: 'SMS_OPTED_OUT', error: 'This number has opted out of texts.' });
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+    expect(blockedCode()).toEqual(['SMS_OPTED_OUT']);
+  });
+
+  test('a typed number that belongs to an opted-out customer is still caught by the phone match', async () => {
+    mockFixtures.prefs = { customer_id: CUSTOMER_ID, sms_enabled: false };
+    const result = await toCustomer({ recipientType: null, recipientId: null });
+    expect(result).toMatchObject({ ok: false, code: 'SMS_OPTED_OUT' });
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+  });
+
+  test('a prospect on the stop list', async () => {
+    mockFixtures.suppression = { phone: PHONE, reason: 'opt_out_keyword', active: true, created_at: '2026-01-01T00:00:00Z' };
+    expect(await toProspect()).toMatchObject({ ok: false, blocked: true });
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+  });
+
+  test('consent that cannot be read: an unreadable preferences row refuses rather than sends', async () => {
+    mockFixtures.prefs = () => { throw new Error('connection terminated'); };
+    expect(await toCustomer()).toMatchObject({ ok: false, blocked: true, code: 'CONSENT_LOOKUP_FAILED' });
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+    expect(blockedCode()).toEqual(['CONSENT_LOOKUP_FAILED']);
+  });
+
+  test('a prospect whose stop-list state cannot be read is refused: with no preferences row it is the only opt-out check', async () => {
+    mockFixtures.suppression = () => { throw new Error('connection terminated'); };
+    expect(await toProspect()).toMatchObject({ ok: false, blocked: true });
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+    expect(blockedCode()).toHaveLength(1);
+  });
+});
+
+describe('the template row is the kill switch', () => {
+  test.each([
+    ['paused', () => ({ ...mockFixtures.template, is_active: false })],
+    ['missing', () => undefined],
+    ['edited to drop the link', () => ({ ...mockFixtures.template, body: 'Hi {first_name}, your {assessment_label} is ready.' })],
+  ])('a %s template sends nothing', async (_label, template) => {
+    mockFixtures.template = template();
+    expect(await toCustomer()).toEqual({
+      ok: false, blocked: true, code: 'TEMPLATE_OFF', error: 'The assessment report text is turned off or its template is missing.',
+    });
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+  });
+
+  test('a send the provider layer suppressed (sentinel id, nothing left) is not reported as sent', async () => {
+    TwilioService.sendSMS.mockResolvedValue({ success: true, sid: 'template-disabled', templateDisabled: true });
+    expect((await toCustomer()).ok).toBe(false);
+  });
+});
+
+describe('provider outcomes', () => {
+  test('a provider rejection reads as not sent', async () => {
+    TwilioService.sendSMS.mockResolvedValue({ success: false, sid: null, error: 'twilio rejected', deliveryOutcome: 'not_sent' });
+    expect(await toCustomer()).toMatchObject({ ok: false, error: 'twilio rejected' });
+  });
+
+  test('an unknown outcome is never reported as a clean failure: staff are told to check before resending', async () => {
+    TwilioService.sendSMS.mockRejectedValue(new Error('socket hang up'));
+    expect(await toCustomer()).toEqual({
+      ok: false, uncertain: true, code: 'UNCERTAIN', error: 'The text may have gone out. Check the conversation before sending it again.',
+    });
+  });
+});
+
+describe('sending hours follow the estimate rule: an office click sends at any hour', () => {
+  const at1amET = () => jest.useFakeTimers({ doNotFake: ['setImmediate', 'setTimeout', 'nextTick', 'queueMicrotask'], now: new Date('2026-12-20T06:00:00Z') });
+
+  test('control: the window is on, and an automated text to the same customer is held at 1 AM', async () => {
+    at1amET();
+    const held = await sendCustomerMessage({
+      to: PHONE, body: 'x', channel: 'sms', audience: 'customer', purpose: 'estimate_followup',
+      customerId: CUSTOMER_ID, identityTrustLevel: 'phone_matches_customer', entryPoint: 'some_scheduled_job',
+    });
+    expect(held).toMatchObject({ sent: false, blocked: true, code: 'QUIET_HOURS_HOLD' });
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+  });
+
+  test('the Send report click is an operator send and goes out at 1 AM', async () => {
+    at1amET();
+    expect(await toCustomer()).toEqual({ ok: true });
+    expect(TwilioService.sendSMS).toHaveBeenCalledTimes(1);
+  });
+});
