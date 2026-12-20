@@ -892,3 +892,62 @@ it("a refused Not the same shows the server's message in that pair's row", async
   expect(await within(rowOf(notSame)).findByRole("alert")).toHaveTextContent("Neighborhood not found");
   expect(screen.getAllByText("Neighborhood not found")).toHaveLength(1);
 });
+
+it("Missing codes filter resets pagination, combines with search, and lets staff add the first code from a zero-home result", async () => {
+  const PAGE_ONE = { total: 3, neighborhoods: ALL.neighborhoods };
+  const PAGE_TWO = {
+    total: 3,
+    neighborhoods: [{ id: "n3", name: "Third Grove", county: "Manatee", propertyCount: 1, hasConflict: false, entries: [entry({ id: "e4" })] }],
+  };
+  const MISSING_HOME = { id: "n-miss", name: "Missing Palms", county: "Manatee", propertyCount: 2, hasConflict: false, entries: [] };
+  const EMPTY_RESULT = { id: "n-empty", name: "Empty Palms", county: "Sarasota", propertyCount: 0, hasConflict: false, entries: [] };
+  let addedFirst = false;
+
+  rawAdminFetch.mockImplementation((path, options) => {
+    if (options?.method === "POST" && path === "/admin/neighborhood-access/n-empty/entries") {
+      addedFirst = true;
+      return response({ id: "e-first", status: "active" }, { status: 201 });
+    }
+    if (path.startsWith("/admin/neighborhood-access?")) {
+      const params = new URLSearchParams(path.split("?")[1]);
+      if (params.get("filter") === "missing_codes" && params.get("q") === "empty") {
+        return response(addedFirst ? { total: 0, neighborhoods: [] } : { total: 1, neighborhoods: [EMPTY_RESULT] });
+      }
+      if (params.get("filter") === "missing_codes") return response({ total: 1, neighborhoods: [MISSING_HOME] });
+      if (params.get("offset") === "2") return response(PAGE_TWO);
+      return response(PAGE_ONE);
+    }
+    return response({ homes: [], suggestions: [] });
+  });
+
+  renderPage();
+  await screen.findByText("Synthetic Oaks");
+  fireEvent.click(screen.getByRole("button", { name: "Show more (1 left)" }));
+  await screen.findByText("Third Grove");
+
+  fireEvent.click(screen.getByRole("button", { name: "Missing codes" }));
+  expect(await screen.findByText("Missing Palms")).toBeInTheDocument();
+  expect(screen.getByText("No gate entry on file yet.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Missing codes" })).toHaveAttribute("aria-current", "page");
+  const missingCall = rawAdminFetch.mock.calls.filter(([p]) => p.startsWith("/admin/neighborhood-access?")).at(-1)[0];
+  expect(missingCall).toContain("filter=missing_codes");
+  expect(missingCall).toContain("offset=0");
+
+  const box = screen.getByRole("searchbox", { name: "Search people, addresses or neighborhoods" });
+  fireEvent.change(box, { target: { value: "empty" } });
+  expect(await screen.findByText("Empty Palms")).toBeInTheDocument();
+  expect(screen.getByText("Sarasota · 0 properties")).toBeInTheDocument();
+  const searchCall = rawAdminFetch.mock.calls.filter(([p]) => p.startsWith("/admin/neighborhood-access?")).at(-1)[0];
+  expect(searchCall).toContain("filter=missing_codes");
+  expect(searchCall).toContain("q=empty");
+  expect(searchCall).toContain("offset=0");
+
+  fireEvent.click(screen.getByRole("button", { name: "Add entry" }));
+  fireEvent.change(screen.getByLabelText("Code"), { target: { value: "#2468" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save entry" }));
+  expect(await screen.findByText("Entry added")).toBeInTheDocument();
+  expect(await screen.findByText("No matching neighborhoods are missing codes.")).toBeInTheDocument();
+  const post = rawAdminFetch.mock.calls.find(([, o]) => o?.method === "POST");
+  expect(post[0]).toBe("/admin/neighborhood-access/n-empty/entries");
+  expect(JSON.parse(post[1].body)).toEqual({ gate_label: "Main gate", access_type: "keypad", code: "#2468", gate_location: null });
+});
