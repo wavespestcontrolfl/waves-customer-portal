@@ -121,10 +121,12 @@ function pickSeoPriority(seoEval) {
 function normalizeDeadlines(rows, todayEt) {
   return (rows || []).reduce((acc, row) => {
     if (CLOSED.includes(String(row?.status || '').toLowerCase())) return acc;
-    const dueDate = dateOnlyString(row?.extended_due_date) || dateOnlyString(row?.due_date);
+    const original = dateOnlyString(row?.due_date);
+    const possibleExtension = dateOnlyString(row?.extended_due_date);
+    const dueDate = original || possibleExtension;
     const daysUntil = diffDateOnlyDays(todayEt, dueDate);
     if (!dueDate || daysUntil == null || daysUntil > 30) return acc;
-    acc.push({ id: String(row.id), title: cleanText(row.title || row.filing_type || 'Tax filing', 120), periodLabel: cleanText(row.period_label, 40) || null, dueDate, status: String(row.status || 'upcoming'), overdue: dueDate < todayEt, daysUntil, amountDue: num(row.amount_due), link: LINKS.tax });
+    acc.push({ id: String(row.id), title: cleanText(row.title || row.filing_type || 'Tax filing', 120), periodLabel: cleanText(row.period_label, 40) || null, dueDate, possibleExtension: original ? possibleExtension : null, status: String(row.status || 'upcoming'), overdue: dueDate < todayEt, daysUntil, amountDue: num(row.amount_due), link: LINKS.tax });
     return acc;
   }, []).sort((a, b) => a.dueDate.localeCompare(b.dueDate)).slice(0, 6);
 }
@@ -132,6 +134,14 @@ function normalizeDeadlines(rows, todayEt) {
 function pickTaxPriority(deadlines) {
   const d = deadlines.find((x) => x.overdue || x.daysUntil <= 7);
   if (!d) return { priority: null, remaining: deadlines };
+  if (d.possibleExtension) {
+    const priority = {
+      id: `tax:deadline:${d.id}`, source: 'tax', date: d.dueDate, title: `Review ${d.title}`,
+      why: `Original deadline ${d.dueDate}. Possible extension to ${d.possibleExtension}.`,
+      outcome: 'Confirm the extension and check filing and payment status.', link: LINKS.tax,
+    };
+    return { priority, remaining: deadlines.filter((x) => x.id !== d.id) };
+  }
   const timing = d.overdue ? `Overdue since ${d.dueDate}` : d.daysUntil === 0 ? `Due today (${d.dueDate})` : `Due ${d.dueDate} (${d.daysUntil}d)`;
   return { priority: { id: `tax:deadline:${d.id}`, source: 'tax', date: d.dueDate, title: `Review ${d.title}`, why: `${timing}${d.amountDue != null ? ` · ${fmtUsd(d.amountDue)} due` : ''}.`, outcome: 'Confirm filing and payment status.', link: LINKS.tax }, remaining: deadlines.filter((x) => x.id !== d.id) };
 }
@@ -146,7 +156,7 @@ async function buildAdvisorPriorities({ conn = db, now = new Date(), loadAdResul
     safeRead(() => conn('seo_advisor_reports').orderBy('date', 'desc').orderBy('created_at', 'desc').first('date', 'grade', 'report_data')),
     safeRead(() => conn('tax_advisor_reports').orderBy('report_date', 'desc').orderBy('created_at', 'desc').first('report_date', 'grade', 'executive_summary', 'financial_snapshot')),
     safeRead(() => loadAdResults({ since, until, conn })),
-    safeRead(() => conn('tax_filing_calendar').whereRaw("COALESCE(status, '') NOT IN (?, ?, ?)", CLOSED).whereRaw('COALESCE(extended_due_date, due_date) <= ?', [horizon]).orderByRaw('COALESCE(extended_due_date, due_date) ASC').limit(12).select('id', 'filing_type', 'title', 'period_label', 'due_date', 'extended_due_date', 'status', 'amount_due')),
+    safeRead(() => conn('tax_filing_calendar').whereRaw("COALESCE(status, '') NOT IN (?, ?, ?)", CLOSED).whereRaw('COALESCE(due_date, extended_due_date) <= ?', [horizon]).orderByRaw('COALESCE(due_date, extended_due_date) ASC').limit(12).select('id', 'filing_type', 'title', 'period_label', 'due_date', 'extended_due_date', 'status', 'amount_due')),
   ]);
   const ppcEval = evalOr(ppcRes, (v) => evaluatePpcReport(v, todayEt), { trusted: false, report: null, health: health('ppc', 'PPC advisor', 'unavailable', null, 'Could not read PPC reports.', LINKS.ppc) });
   const seoEval = evalOr(seoRes, (v) => evaluateSeoReport(v, todayEt), { trusted: false, report: null, health: health('seo', 'SEO advisor', 'unavailable', null, 'Could not read SEO reports.', LINKS.seo) });

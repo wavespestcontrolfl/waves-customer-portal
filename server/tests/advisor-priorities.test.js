@@ -89,7 +89,7 @@ describe('advisor-priorities service', () => {
       },
       tax_filing_calendar: [
         { id: 'f-1', title: 'FL DR-15 Sales Tax — Nov 2026', period_label: 'Nov 2026', due_date: '2026-12-20', status: 'upcoming', amount_due: '312.40' },
-        { id: 'f-2', title: '1040-ES Q4 2026', period_label: 'Q4 2026', due_date: '2026-12-10', extended_due_date: '2027-01-15', status: 'upcoming', amount_due: null },
+        { id: 'f-2', title: '1040-ES Q4 2026', period_label: 'Q4 2026', due_date: '2026-12-25', extended_due_date: '2027-01-15', status: 'upcoming', amount_due: null },
         { id: 'f-closed', title: 'Filed Return', due_date: '2026-12-21', status: 'filed', amount_due: '50' },
       ],
     });
@@ -100,7 +100,7 @@ describe('advisor-priorities service', () => {
     expect(loadAdResults).toHaveBeenCalledWith({ since: '2026-11-20', until: '2026-12-19', conn });
     expect(conn.calls.ad_advisor_reports).toEqual([['orderBy', 'date', 'desc'], ['orderBy', 'created_at', 'desc']]);
     expect(conn.calls.tax_advisor_reports).toEqual([['orderBy', 'report_date', 'desc'], ['orderBy', 'created_at', 'desc']]);
-    expect(conn.calls.tax_filing_calendar.some((c) => c[0] === 'orderByRaw' && c[1].includes('COALESCE(extended_due_date, due_date) ASC'))).toBe(true);
+    expect(conn.calls.tax_filing_calendar.some((c) => c[0] === 'orderByRaw' && c[1].includes('COALESCE(due_date, extended_due_date) ASC'))).toBe(true);
 
     expect(out.priorities).toHaveLength(3);
     expect(out.priorities.map((p) => p.source)).toEqual(['tax', 'ppc', 'seo']);
@@ -109,7 +109,7 @@ describe('advisor-priorities service', () => {
     // Tax urgent deadline promoted once (exact cents), not duplicated in deadlines
     expect(out.priorities[0].why).toContain('$312.40 due');
     expect(out.deadlines).toHaveLength(1);
-    expect(out.deadlines[0]).toMatchObject({ id: 'f-2', dueDate: '2027-01-15', overdue: false, link: LINKS.tax });
+    expect(out.deadlines[0]).toMatchObject({ id: 'f-2', dueDate: '2026-12-25', possibleExtension: '2027-01-15', overdue: false, link: LINKS.tax });
 
     // PPC deterministic campaign evidence with exact cents, no AI prose
     expect(out.priorities[1].title).toContain('Brand Search');
@@ -186,6 +186,19 @@ describe('advisor-priorities service', () => {
     expect(missingOut.priorities).toEqual([]);
   });
 
+  test('a possible extension never hides the original deadline or claims payment is late', async () => {
+    const conn = makeConn({ tax_filing_calendar: [
+      { id: 'extension', title: 'Annual filing', due_date: '2026-12-15', extended_due_date: '2027-06-15', amount_due: '90' },
+    ] });
+    const out = await buildAdvisorPriorities({ conn, now: NOW, loadAdResults: jest.fn().mockResolvedValue(null) });
+    expect(out.priorities[0]).toMatchObject({
+      source: 'tax', date: '2026-12-15', why: 'Original deadline 2026-12-15. Possible extension to 2027-06-15.',
+      outcome: expect.stringContaining('Confirm the extension'),
+    });
+    expect(out.deadlines).toEqual([]);
+    expect(conn.calls.tax_filing_calendar).toContainEqual(['whereRaw', 'COALESCE(due_date, extended_due_date) <= ?', ['2027-01-19']]);
+  });
+
   test('handles independent source failures and normalizeDeadlines extended_due_date ordering', async () => {
     const list = normalizeDeadlines([
       { id: 'b', title: 'Later', due_date: '2026-12-15', extended_due_date: '2027-01-05', status: 'upcoming' },
@@ -193,7 +206,8 @@ describe('advisor-priorities service', () => {
       { id: 'c', title: 'Too far', due_date: '2027-02-15', status: 'upcoming' },
       { id: 'd', title: 'Paid', due_date: '2026-12-22', status: 'paid' },
     ], '2026-12-20');
-    expect(list.map((x) => x.id)).toEqual(['a', 'b']);
+    expect(list.map((x) => x.id)).toEqual(['b', 'a']);
+    expect(list[0]).toMatchObject({ dueDate: '2026-12-15', possibleExtension: '2027-01-05' });
 
     const conn = makeConn({
       seo_advisor_reports: { date: '2026-12-19', grade: 'A', report_data: { overall_assessment: 'All good.', recommendations: [] } },

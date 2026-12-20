@@ -34,8 +34,8 @@ function DeadlinesList({ deadlines }) {
       <ul className="list-none m-0 p-0 divide-y divide-[var(--border-subtle)]">
         {deadlines.map((d) => (
           <li key={d.id} className="py-1.5 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-2 text-14">
-            <div className="min-w-0"><span className="font-medium text-ink-primary">{d.title}</span><span className="u-nums text-ink-secondary"> · Due {d.dueDate}{fmtUsd(d.amountDue) ? ` · ${fmtUsd(d.amountDue)}` : ""}</span></div>
-            <Badge tone={d.overdue ? "alert" : "neutral"}>{d.overdue ? "overdue" : d.status}</Badge>
+            <div className="min-w-0"><span className="font-medium text-ink-primary">{d.title}</span><span className="u-nums text-ink-secondary"> · {d.possibleExtension ? "Original deadline" : "Due"} {d.dueDate}{d.possibleExtension && ` · Possible extension to ${d.possibleExtension}`}{fmtUsd(d.amountDue) ? ` · ${fmtUsd(d.amountDue)}` : ""}</span></div>
+            <Badge tone={d.overdue ? "alert" : "neutral"}>{d.possibleExtension ? "Confirm extension" : d.overdue ? "overdue" : d.status}</Badge>
           </li>
         ))}
       </ul>

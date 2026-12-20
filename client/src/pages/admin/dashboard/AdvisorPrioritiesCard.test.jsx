@@ -35,6 +35,7 @@ const SAMPLE_DATA = {
       id: "d-2",
       title: "1040-ES Q4 2026",
       dueDate: "2027-01-15",
+      possibleExtension: "2027-04-15",
       status: "upcoming",
       overdue: false,
       amountDue: 450.5,
@@ -58,6 +59,8 @@ describe("AdvisorPrioritiesCard", () => {
     expect(screen.getByRole("link", { name: "Open Tax" })).toHaveAttribute("href", "/admin/tax?tab=filings");
     expect(screen.getByRole("link", { name: "Open PPC" })).toHaveAttribute("href", "/admin/ppc?tab=advisor");
     expect(screen.getByText("Upcoming tax filings")).toBeInTheDocument();
+    expect(screen.getByText(/Original deadline 2027-01-15.*Possible extension to 2027-04-15/)).toBeInTheDocument();
+    expect(screen.getByText("Confirm extension")).toBeInTheDocument();
     expect(screen.getByText("1040-ES Q4 2026")).toBeInTheDocument();
     expect(screen.getByText(/\$450\.50/)).toBeInTheDocument();
     expect(screen.getByText("Weekly reports & sources")).toBeInTheDocument();

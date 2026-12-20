@@ -6854,8 +6854,9 @@ export default function TaxPage() {
       ? "bankimport"
       : // a tax deadline bell opens the Filing calendar (?tab=filings); the
         // emailed-invoices-not-on-Spark bell opens Expenses (?tab=expenses);
-        // business card spend alerts open Bank Import (?tab=bankimport)
-        ["filings", "expenses", "bankimport"].includes(new URLSearchParams(window.location.search).get("tab"))
+        // business card spend alerts open Bank Import (?tab=bankimport);
+        // weekly tax reports open Advisor (?tab=advisor)
+        ["filings", "expenses", "bankimport", "advisor"].includes(new URLSearchParams(window.location.search).get("tab"))
         ? new URLSearchParams(window.location.search).get("tab")
         : "overview",
   );
