@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render as renderPlain, waitFor } from "@testing-library/react";
+import { BrowserRouter, MemoryRouter, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useUnsavedLeaveGuard } from "./useUnsavedLeaveGuard";
 import { confirmLeaveIfGuarded } from "../lib/navigation-guard";
+
+const render = (ui) => renderPlain(ui, { wrapper: MemoryRouter });
 
 function Harness({ dirty, message }) {
   useUnsavedLeaveGuard(dirty, message);
@@ -98,6 +101,23 @@ describe("useUnsavedLeaveGuard", () => {
     expect(confirmSpy).toHaveBeenCalledTimes(1);
     rerender(<SamePageHarness samePageKeepsWork />);
     click();
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks before Back leaves, and returns to the open URL, after the page added URLs of its own", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    let navigate;
+    function PushHarness() {
+      navigate = useNavigate();
+      useUnsavedLeaveGuard(true, "Leave?");
+      return null;
+    }
+    renderPlain(<BrowserRouter><PushHarness /></BrowserRouter>);
+    act(() => navigate("/admin/bids"));
+    act(() => navigate("/admin/bids?tab=files"));
+    window.history.go(-2);
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(window.location.search).toBe("?tab=files"));
     expect(confirmSpy).toHaveBeenCalledTimes(1);
   });
 });

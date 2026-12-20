@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import { registerLeaveGuard } from "../lib/navigation-guard";
 
 // Guards an editor with unsaved state across all four departure channels:
@@ -8,6 +9,11 @@ import { registerLeaveGuard } from "../lib/navigation-guard";
 // `samePageKeepsWork`: for a page whose other URLs leave the editor open, so
 // only leaving the page asks.
 export function useUnsavedLeaveGuard(dirty, message = "Leave with unsaved changes?", { samePageKeepsWork = false } = {}) {
+  // This page's place in the history. A push inside the page fires no popstate,
+  // so the place is read again after every settled route change.
+  const { key } = useLocation();
+  const entryIndex = useRef();
+  useEffect(() => { entryIndex.current = window.history.state?.idx; }, [key]);
   useEffect(() => {
     if (!dirty) return undefined;
     const confirmLeave = () => window.confirm(message);
@@ -28,7 +34,6 @@ export function useUnsavedLeaveGuard(dirty, message = "Leave with unsaved change
         event.stopPropagation();
       }
     };
-    let entryIndex = window.history.state?.idx;
     let restoring = false;
     const guardHistory = (event) => {
       if (restoring) {
@@ -37,15 +42,15 @@ export function useUnsavedLeaveGuard(dirty, message = "Leave with unsaved change
         return;
       }
       const nextIndex = event.state?.idx;
-      if (!Number.isInteger(entryIndex) || !Number.isInteger(nextIndex) || entryIndex === nextIndex) return;
+      if (!Number.isInteger(entryIndex.current) || !Number.isInteger(nextIndex) || entryIndex.current === nextIndex) return;
       // The browser has already moved to the other URL here.
       if ((samePageKeepsWork && window.location.pathname === pagePath) || confirmLeave()) {
-        entryIndex = nextIndex;
+        entryIndex.current = nextIndex;
         return;
       }
       event.stopImmediatePropagation();
       restoring = true;
-      window.history.go(entryIndex - nextIndex);
+      window.history.go(entryIndex.current - nextIndex);
     };
     window.addEventListener("popstate", guardHistory, true);
     window.addEventListener("beforeunload", beforeUnload);
