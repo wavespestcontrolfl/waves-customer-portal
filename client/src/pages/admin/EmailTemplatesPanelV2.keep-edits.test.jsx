@@ -94,6 +94,28 @@ it("opens the template of a second link while the panel stays on screen", async 
   expect(await screen.findByDisplayValue("Subject A")).toBeInTheDocument();
 });
 
+it("scrolls only to the last of two quick links, and leaves no timer behind when it closes", async () => {
+  const view = render(<EmailTemplatesPanelV2 />);
+  const follow = (key) => {
+    window.location.hash = `#tab=email_templates&key=${key}`;
+    view.rerender(<EmailTemplatesPanelV2 routeHash={window.location.hash} />);
+  };
+  await screen.findByDisplayValue("Subject A");
+  vi.useFakeTimers();
+  try {
+    follow("tpl_b");
+    follow("tpl_a");
+    vi.advanceTimersByTime(80);
+    expect(Element.prototype.scrollIntoView.mock.contexts.map((row) => row.id)).toEqual(["email-template-row-tpl_a"]);
+    follow("tpl_b");
+    const waiting = vi.getTimerCount();
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(waiting - 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("shows the list items of a version that cannot be edited", async () => {
   versionStatus = "active";
   render(<EmailTemplatesPanelV2 />);

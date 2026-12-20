@@ -4,7 +4,7 @@
 // owner-only, and there is no call bridge ("Call back") for a technician.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -45,18 +45,14 @@ function mount(role, entry = "/admin/communications") {
   );
 }
 
+const sections = () => within(screen.getByRole("navigation", { name: "Communications section" }))
+  .getAllByRole("button").map((button) => button.textContent.trim());
+
 describe("Communications tabs by role", () => {
-  it("hides Automations and Triage from a technician, who keeps SMS and Emergency primary and Promises inside More", async () => {
+  it("gives a technician four direct tabs: SMS, Emergency, Messenger and Promises", async () => {
     mount("technician");
     await screen.findByText("Synthetic customer text");
-    expect(screen.getByRole("button", { name: /^SMS/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Emergency/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Calls/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Email/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^More/ }));
-    expect(screen.queryByRole("menuitem", { name: /Automations/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /Triage/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: /Promises/ })).toBeInTheDocument();
+    expect(sections()).toEqual(["SMS", "Emergency", "Messenger", "Promises"]);
   });
 
   it("opens #tab=emergency directly without loading or marking SMS read, and keeps an SMS draft across tab switches", async () => {
@@ -89,19 +85,11 @@ describe("Communications tabs by role", () => {
     expect(urls.some((url) => url.includes("/admin/notification-events"))).toBe(false);
   });
 
-  it("shows SMS, Calls, Email + More for an admin, hiding Triage and removing Coach and Notifications", async () => {
+  it("gives the office every section as one direct tab, with no More menu and no Triage", async () => {
     mount("admin");
     await screen.findByText("Synthetic customer text");
-    expect(screen.getByRole("button", { name: /^SMS/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Calls/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Email/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^More/ }));
-    expect(screen.getByRole("menuitem", { name: /Emergency/ })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: /Automations/ })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: /Promises/ })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /Triage/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /Coach/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /Notifications/ })).not.toBeInTheDocument();
+    expect(sections()).toEqual(["SMS", "Calls", "Email", "Portal", "Messenger", "Queue", "Promises", "Text templates", "Email templates", "Automations", "Routing", "Emergency"]);
+    expect(screen.queryByRole("button", { name: /^More/ })).not.toBeInTheDocument();
   });
 });
 
