@@ -2459,50 +2459,6 @@ router.put('/:productId/pricing', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST /:productId/pricing/refresh — queue an on-demand price refresh request
-router.post('/:productId/pricing/refresh', async (req, res, next) => {
-  try {
-    const { vendorId, notes } = req.body;
-    if (!vendorId) return res.status(400).json({ error: 'vendorId required' });
-
-    const [product, vendor] = await Promise.all([
-      db('products_catalog').where({ id: req.params.productId }).first(),
-      db('vendors').where({ id: vendorId }).first(),
-    ]);
-    if (!product) return res.status(404).json({ error: 'Product not found' });
-    if (!vendor) return res.status(404).json({ error: 'Vendor not found' });
-
-    const sourceType = vendor.sync_method || (vendor.price_scraping_enabled ? 'public_scraper' : 'manual');
-    let request = null;
-    try {
-      [request] = await db('price_refresh_requests').insert({
-        product_id: product.id,
-        vendor_id: vendor.id,
-        source_type: sourceType,
-        notes: notes || null,
-        requested_by: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null,
-        metadata: {
-          productName: product.name,
-          vendorName: vendor.name,
-          syncMethod: vendor.sync_method || null,
-          credentialStatus: vendor.credential_status || null,
-        },
-      }).returning('*');
-    } catch {
-      // Older installs may not have the queue table yet.
-    }
-
-    res.status(202).json({
-      success: true,
-      request,
-      message: `${vendor.name} refresh queued for ${product.name}`,
-      actionRequired: ['portal_connector', 'approved_feed', 'approved_integration', 'api'].includes(sourceType)
-        ? 'Connector credentials/feed setup may be required before this can run automatically.'
-        : null,
-    });
-  } catch (err) { next(err); }
-});
-
 // =========================================================================
 // GET /approvals — pending price approvals queue
 // =========================================================================
@@ -2928,34 +2884,6 @@ router.delete('/service-usage/:id', async (req, res, next) => {
 });
 
 // =========================================================================
-// GET /scrape-jobs — scrape job history
-// =========================================================================
-router.get('/scrape-jobs', async (req, res, next) => {
-  try {
-    const jobs = await db('price_scrape_jobs')
-      .join('vendors', 'price_scrape_jobs.vendor_id', 'vendors.id')
-      .select('price_scrape_jobs.*', 'vendors.name as vendor_name')
-      .orderBy('created_at', 'desc').limit(50);
-    res.json({ jobs });
-  } catch (err) { next(err); }
-});
-
-// =========================================================================
-// POST /scrape-jobs/:vendorId/trigger — manual scrape (no scraper connected)
-// =========================================================================
-// No price scraper is connected. This used to record a job "completed" with
-// zero results and mark the vendor scraped, which counted on the Scrape Jobs
-// card although nothing ran (metrics audit 2026-11-01). It now records nothing
-// and its message (the Scrape tab's toast) says so.
-router.post('/scrape-jobs/:vendorId/trigger', async (req, res, next) => {
-  try {
-    const vendor = await db('vendors').where({ id: req.params.vendorId }).first();
-    if (!vendor) return res.status(404).json({ error: 'Vendor not found' });
-    res.json({ scraped: false, message: `Price scraping is not connected yet. Nothing was scraped for ${vendor.name}, and no job was recorded.` });
-  } catch (err) { next(err); }
-});
-
-// =========================================================================
 // GET /aliases — product name aliases
 // =========================================================================
 router.get('/aliases', async (req, res, next) => {
@@ -3003,10 +2931,6 @@ router.get('/stats', async (req, res, next) => {
       db.raw('COUNT(*) FILTER (WHERE inventory_on_hand IS NOT NULL AND low_stock_threshold IS NOT NULL AND inventory_on_hand <= low_stock_threshold) as low_stock'),
       db.raw("AVG(best_price) FILTER (WHERE best_price > 0) as avg_price"),
     );
-    const [vendorStats] = await db('vendors').select(
-      db.raw('COUNT(*) as total_vendors'),
-      db.raw("COUNT(*) FILTER (WHERE price_scraping_enabled = true) as scraping_enabled"),
-    );
 
     // A count that cannot be read is null, and the page shows it as unknown:
     // a zero would read as "nothing waiting" (metrics audit 2026-11-01).
@@ -3023,18 +2947,12 @@ router.get('/stats', async (req, res, next) => {
       db.raw("COUNT(*) FILTER (WHERE status = 'approved') as approved"),
       db.raw("COUNT(*) FILTER (WHERE status = 'rejected') as rejected"),
     ))[0]);
-    const scrapeStats = await countOrNull('scrape jobs', async () => (await db('price_scrape_jobs').select(
-      db.raw('COUNT(*) as total_jobs'),
-      db.raw("COUNT(*) FILTER (WHERE status = 'completed') as completed"),
-      db.raw("COUNT(*) FILTER (WHERE status = 'failed') as failed"),
-    ))[0]);
     // The badge counts what the Restock tab's active queue lists.
     const restockOpen = await countOrNull('restock', countActiveRestockRequests);
 
     // Technician projection (codex P2): only what their UI renders —
     // product totals, low stock, and open restock counts. Pricing averages
-    // and the vendor/approval/scrape aggregates belong to hidden owner-only
-    // workspaces.
+    // and the approval counts belong to hidden owner-only workspaces.
     if (req.techRole !== 'admin') {
       return res.json({
         products: {
@@ -3045,9 +2963,7 @@ router.get('/stats', async (req, res, next) => {
           lowStock: parseInt(productStats.low_stock || 0),
           avgPrice: null,
         },
-        vendors: null,
         approvals: null,
-        scrapeJobs: null,
         restockRequests: { open: restockOpen },
       });
     }
@@ -3059,9 +2975,7 @@ router.get('/stats', async (req, res, next) => {
         lowStock: parseInt(productStats.low_stock || 0),
         avgPrice: productStats.avg_price,
       },
-      vendors: { total: parseInt(vendorStats.total_vendors), scrapingEnabled: parseInt(vendorStats.scraping_enabled) },
       approvals: approvalStats ? { pending: parseInt(approvalStats.pending || 0), approved: parseInt(approvalStats.approved || 0), rejected: parseInt(approvalStats.rejected || 0) } : null,
-      scrapeJobs: scrapeStats ? { total: parseInt(scrapeStats.total_jobs || 0), completed: parseInt(scrapeStats.completed || 0), failed: parseInt(scrapeStats.failed || 0) } : null,
       restockRequests: { open: restockOpen },
     });
   } catch (err) { next(err); }
