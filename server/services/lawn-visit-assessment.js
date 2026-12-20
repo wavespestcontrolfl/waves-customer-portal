@@ -1,4 +1,6 @@
 /** One provider chain over every numbered photo in a technician's lawn visit. */
+const crypto = require('crypto');
+const sharp = require('sharp');
 const MODELS = require('../config/models');
 const logger = require('./logger');
 const { dispatchWithFallback } = require('./llm/call');
@@ -11,11 +13,18 @@ const { lawnAssessmentRefereeLive, gateEnvValue, lawnScoreScaleV2Live } = requir
 const { refereeVisit, skippedReferee } = require('./lawn-visit-referee');
 
 // Owner ruling 2026-12-15 ("neon"): when the primary Gemini model is a heavier
-// Gemini 4 model (e.g. gemini-4-neon), cap its leg at 30 s and fall back to
-// gemini-3.8-flash (10.6 s avg, 30/30 in the 30-visit check) through the shared
-// guarded dispatch chain (preserving circuit-breaker admission) before OpenAI.
+// Gemini 4 model (e.g. gemini-4-neon), cap its leg at 35 s (covers the Dec 15
+// 30-visit Neon p95 of 33.2 s) and fall back to gemini-3.8-flash (10.6 s avg,
+// 30/30 in the 30-visit check) through the shared guarded dispatch chain
+// (preserving circuit-breaker admission) before OpenAI.
 const FAST_GEMINI_FALLBACK_MODEL = 'gemini-3.8-flash';
-const PRIMARY_GEMINI_MAX_MS = 30 * 1000;
+const PRIMARY_GEMINI_MAX_MS = 35 * 1000;
+// Downscale only the LLM wire copies (never the stored S3 display/4K originals)
+// so multi-photo visits + 2 prior light-matched references do not blow Neon's
+// leg timeout on multi-megabyte base64 payloads.
+const LLM_IMAGE_MAX_EDGE = 1024;
+const LLM_IMAGE_JPEG_QUALITY = 80;
+const LLM_IMAGE_MIN_RESIZE_BYTES = 180 * 1024;
 
 function fastFlashRetryOptions(policy) {
   const primary = policy?.primary;
@@ -80,15 +89,56 @@ function labeledPriorImages(validPrior) {
   }));
 }
 
+function visitPhotoFingerprint(photos = [], zones = []) {
+  const hash = crypto.createHash('sha256');
+  photos.forEach((photo, index) => {
+    const raw = String(photo?.data || '').replace(/^data:[^;]+;base64,/i, '').trim();
+    const mime = String(photo?.mimeType || 'image/jpeg').toLowerCase();
+    hash.update(`${index}:${zones[index] || ''}:${mime}:`);
+    hash.update(crypto.createHash('sha256').update(Buffer.from(raw, 'base64')).digest('hex')).update('\n');
+  });
+  return hash.digest('hex');
+}
+
+function notesFingerprint(text) {
+  if (!text) return null;
+  return crypto.createHash('sha256').update(String(text)).digest('hex');
+}
+
+async function downscaleImageForLlm(img) {
+  const raw = String(img?.data || '').replace(/^data:[^;]+;base64,/i, '').trim();
+  if (!raw) return img;
+  const buf = Buffer.from(raw, 'base64');
+  if (buf.length < LLM_IMAGE_MIN_RESIZE_BYTES) return img;
+  try {
+    const resized = await sharp(buf)
+      .rotate()
+      .resize({ width: LLM_IMAGE_MAX_EDGE, height: LLM_IMAGE_MAX_EDGE, fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: LLM_IMAGE_JPEG_QUALITY, mozjpeg: true })
+      .toBuffer();
+    if (resized.length > 0 && resized.length < buf.length) {
+      return { ...img, data: resized.toString('base64'), mimeType: 'image/jpeg' };
+    }
+  } catch (err) {
+    logger.warn?.(`[lawn-visit-assessment] LLM image resize skipped: ${err.message}`);
+  }
+  return img;
+}
+
+async function prepareVisitImagesForLlm(photos, zones, validPrior) {
+  const rawImages = [
+    ...photos.map((photo, index) => ({ data: photo.data, mimeType: (photo.mimeType || 'image/jpeg').toLowerCase(), label: photoLabel(index, zones[index]) })),
+    ...labeledPriorImages(validPrior),
+  ];
+  return Promise.all(rawImages.map(downscaleImageForLlm));
+}
+
 async function analyzeVisit({ photos = [], priorPhotos = [], visionContext = {}, thinkingLevel, shotList = false, lighting = gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT'), scale2 = lawnScoreScaleV2Live(), timeoutMs, skipReferee = false } = {}) {
   const { error, zones } = validateVisitPhotos(photos, { shotList });
   if (error) throw Object.assign(new Error(error), { code: 'INVALID_VISIT_PHOTOS', statusCode: 400 });
   const validPrior = priorComparisonImages(priorPhotos);
   const context = withPriorContext(visionContext, validPrior);
-  const images = [
-    ...photos.map((photo, index) => ({ data: photo.data, mimeType: (photo.mimeType || 'image/jpeg').toLowerCase(), label: photoLabel(index, zones[index]) })),
-    ...labeledPriorImages(validPrior),
-  ];
+  const images = await prepareVisitImagesForLlm(photos, zones, validPrior);
   const prompt = promptFor({ shotList, lighting, scale2 });
   const started = Date.now();
   const policy = MODELS.TEXT_POLICIES.lawnVisitAssessment;
@@ -108,6 +158,9 @@ async function analyzeVisit({ photos = [], priorPhotos = [], visionContext = {},
   const base = {
     promptVersion: prompt.version,
     contextHash: contextHash({ photos, photoZones: zones, priorPhotos: validPrior, visionContext: context, shotList, lighting, scale2 }),
+    photoFingerprint: visitPhotoFingerprint(photos, zones),
+    notesHash: notesFingerprint(context.technicianNotes),
+    refereeApplied: refereeOn,
     visionContext: contextSnapshot(context),
     technicianNotesPresent: !!context.technicianNotes,
     latencyMs: Date.now() - started,
@@ -132,4 +185,7 @@ function contextSnapshot(context) {
   return snapshot;
 }
 
-module.exports = { analyzeVisit, fastFlashRetryOptions, FAST_GEMINI_FALLBACK_MODEL, PRIMARY_GEMINI_MAX_MS };
+module.exports = {
+  analyzeVisit, fastFlashRetryOptions, downscaleImageForLlm, visitPhotoFingerprint, notesFingerprint,
+  FAST_GEMINI_FALLBACK_MODEL, PRIMARY_GEMINI_MAX_MS, LLM_IMAGE_MAX_EDGE, LLM_IMAGE_MIN_RESIZE_BYTES,
+};

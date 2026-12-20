@@ -46,6 +46,7 @@ const photoLightMatch = require('../services/lawn-photo-light-match');
 const { NO_OBSERVATIONS } = require('../services/lawn-visit-customer-copy');
 const lightingTagger = require('../services/lawn-visit-lighting-tagger');
 const { buildPreSprayPhotoBrief } = require('../services/lawn-prespray-brief');
+const { createRecentAssessDedupeMiddleware } = require('../services/lawn-assess-dedupe');
 
 function buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled, scale2 }) {
   const promptVersion = shotListEnabled ? 'lawn-visit-v1-shot-list-lighting-scale2' : 'lawn-visit-v1-lighting-scale2';
@@ -700,9 +701,25 @@ router.get('/customers', async (req, res, next) => {
 // origin response passes 100 s, while the AI calls below kept running against
 // the dispatcher's 4-minute default budget (and the legacy Gemini scorer had no
 // deadline at all). The whole AI phase of one /assess request now shares this
-// wall-clock budget, leaving room for the photo upload and the DB work around
-// it; a photo that misses it falls to the existing "enter scores manually" path.
-const LAWN_ASSESS_AI_BUDGET_MS = 70 * 1000;
+// wall-clock budget (85 s = 35 s Neon + 25 s Flash + 25 s OpenAI), leaving
+// room for the photo upload and DB work before Cloudflare's 100 s limit; a
+// photo that misses it falls to the existing "enter scores manually" path.
+const LAWN_ASSESS_AI_BUDGET_MS = 85 * 1000;
+
+router.use('/assess', createRecentAssessDedupeMiddleware({
+  db,
+  logger,
+  visitInput,
+  visitAssessment,
+  visitRuns,
+  shotListLive,
+  scoreScaleV2Live,
+  parseAssessModes,
+  technicianServicesCustomer,
+  technicianCurrentVisitFilter,
+  parseJsonObject,
+  preSprayPhotoBriefField,
+}));
 
 router.post('/assess', async (req, res, next) => {
   try {
