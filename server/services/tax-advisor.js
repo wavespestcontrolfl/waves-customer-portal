@@ -19,7 +19,7 @@ const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
 const { etParts, etDateString } = require('../utils/datetime-et');
 const { paidRevenueForWindow, salesTaxCollectedForWindow } = require('./pnl-report');
-const { normalizeAlertTitle, CLOSED_FILING_STATUSES, WAGE_CATEGORY, DEDUCTIBLE_SQL } = require('./tax-advisor-records');
+const { alertRecords, linkedFilings, normalizeAlertTitle, CLOSED_FILING_STATUSES, WAGE_CATEGORY, DEDUCTIBLE_SQL } = require('./tax-advisor-records');
 const { pnlPayRunWagesLive } = require('../config/feature-gates');
 const { payRunTotals, leaveOutPayRunCategory } = require('./pay-run-books');
 const { ledgerCall, ledgerCallRejected } = require('./llm-dispatch-metrics');
@@ -231,11 +231,8 @@ async function applyReportAlertSync(trx, allAlerts, now) {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', ['tax_advisor_alerts:sync']);
   }
   const incomingByKey = deduplicateIncomingAlerts(allAlerts);
-  const existingOpen = await trx('tax_advisor_alerts')
-    .whereIn('status', OPEN_TAX_ALERT_STATUSES)
-    .orderBy('created_at', 'asc')
-    .orderBy('id', 'asc')
-    .select('id', 'alert_type', 'title', 'action_by_date', 'status');
+  const existingOpen = await alertRecords(trx).whereIn('tax_advisor_alerts.status', OPEN_TAX_ALERT_STATUSES)
+    .orderBy('tax_advisor_alerts.created_at', 'asc').orderBy('tax_advisor_alerts.id', 'asc');
   const { keeperByKey, duplicateIds } = partitionOpenAlerts(existingOpen);
 
   const dismissedDuplicates = duplicateIds.length > 0
@@ -249,7 +246,7 @@ async function applyReportAlertSync(trx, allAlerts, now) {
   const toInsert = [];
   for (const [key, { preserveExisting, ...alert }] of incomingByKey.entries()) {
     const keeper = keeperByKey.get(key);
-    if (keeper && preserveExisting) continue;
+    if (keeper && preserveExisting && linkedFilings(keeper).length) continue;
     if (keeper) {
       const touched = await trx('tax_advisor_alerts')
         .where({ id: keeper.id })
@@ -738,8 +735,9 @@ Please search for current FL and federal tax changes, then provide your analysis
         return { stored: true, reportId: saved.id, alertsStored: true, syncResult };
       } catch (alertErr) {
         logger.error(`[TaxAdvisor] Report saved but alert sync failed: ${alertErr.message}`);
-        report.executive_summary += ' Partial data: some action items could not be saved. Check the filing calendar.';
-        await db('tax_advisor_reports').where({ id: saved.id }).update({ executive_summary: report.executive_summary })
+        report.executive_summary = 'Partial data: some action items could not be saved. Check the filing calendar. ' + report.executive_summary;
+        report.financial_snapshot = { ...report.financial_snapshot, partial: true };
+        await db('tax_advisor_reports').where({ id: saved.id }).update({ executive_summary: report.executive_summary, financial_snapshot: jsonCol(report.financial_snapshot, {}) })
           .catch((err) => logger.error(`[TaxAdvisor] Could not save alert warning: ${err.message}`));
         return { stored: true, reportId: saved.id, alertsStored: false, error: alertErr.message };
       }

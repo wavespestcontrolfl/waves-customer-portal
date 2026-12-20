@@ -37,6 +37,7 @@ const mockDb = jest.fn((table) => {
     orderBy: jest.fn(() => b),
     limit: jest.fn(async () => {
       if (state.offline.has(table)) throw new Error('unavailable');
+      if (table === 'tax_filing_calendar' && state.filings) return state.filings;
       return table === 'tax_advisor_reports' ? state.reports : [];
     }),
     first: jest.fn(async () => {
@@ -390,4 +391,14 @@ test('the Intelligence Bar marks missing calendar and equipment reads without in
   const dashboard = await executeTaxTool('get_tax_dashboard', {});
   expect(dashboard).toMatchObject({ equipment: null, upcoming_deadlines: null, ytd_revenue: 405 });
   expect(dashboard.unavailable_sections.sort()).toEqual(['equipment', 'filing deadlines']);
+});
+
+test('the tax tool counts a calendar date at UTC midnight as the same calendar day', async () => {
+  jest.useFakeTimers().setSystemTime(new Date('2026-12-20T15:00:00Z'));
+  try {
+    state.filings = [{ due_date: new Date('2026-12-20T00:00:00Z') }];
+    const { executeTaxTool } = require('../services/intelligence-bar/tax-tools');
+    const dashboard = await executeTaxTool('get_tax_dashboard', {});
+    expect(dashboard.upcoming_deadlines[0].days_until).toBe(0);
+  } finally { jest.useRealTimers(); }
 });

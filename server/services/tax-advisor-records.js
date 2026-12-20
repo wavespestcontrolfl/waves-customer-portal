@@ -27,11 +27,11 @@ function linkedFilings(row) {
       && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(a.filingId))
     .map((a) => a.filingId);
 }
-const loadAdvisorAlerts = async (status) => {
-  let q = db('tax_advisor_alerts').leftJoin('tax_advisor_reports', 'tax_advisor_alerts.report_id', 'tax_advisor_reports.id')
+const alertRecords = (conn) => conn('tax_advisor_alerts').leftJoin('tax_advisor_reports', 'tax_advisor_alerts.report_id', 'tax_advisor_reports.id')
     .select('tax_advisor_alerts.*', 'tax_advisor_reports.compliance_alerts as report_compliance',
-      'tax_advisor_reports.model_used as report_model', 'tax_advisor_reports.executive_summary as report_summary', 'tax_advisor_reports.financial_snapshot as report_snapshot')
-    .orderBy([{ column: 'tax_advisor_alerts.priority', order: 'asc' }, { column: 'tax_advisor_alerts.created_at', order: 'desc' }]);
+      'tax_advisor_reports.model_used as report_model', 'tax_advisor_reports.executive_summary as report_summary', 'tax_advisor_reports.financial_snapshot as report_snapshot');
+const loadAdvisorAlerts = async (status) => {
+  let q = alertRecords(db).orderBy([{ column: 'tax_advisor_alerts.priority', order: 'asc' }, { column: 'tax_advisor_alerts.created_at', order: 'desc' }]);
   if (status) q = q.where('tax_advisor_alerts.status', status);
   const alerts = (await q).filter((a) => !(a?.alert_type === 'compliance' && isLegacyReport({ executive_summary: a.report_summary, financial_snapshot: a.report_snapshot })));
   const links = new Map(alerts.map((a) => [a, linkedFilings(a)]));
@@ -58,4 +58,4 @@ function formatAdvisorReport(r, brief) {
   };
 }
 
-module.exports = { normalizeAlertTitle, CLOSED_FILING_STATUSES, WAGE_CATEGORY, DEDUCTIBLE_SQL, loadAdvisorAlerts, formatAdvisorReport };
+module.exports = { alertRecords, linkedFilings, normalizeAlertTitle, CLOSED_FILING_STATUSES, WAGE_CATEGORY, DEDUCTIBLE_SQL, loadAdvisorAlerts, formatAdvisorReport };

@@ -12,7 +12,7 @@ const logger = require('../logger');
 const { WAGE_CATEGORY, DEDUCTIBLE_SQL, loadAdvisorAlerts, formatAdvisorReport } = require('../tax-advisor-records');
 const { pnlPayRunWagesLive } = require('../../config/feature-gates');
 const { PAY_RUN_CATEGORY_NAME, payRunTotals, leaveOutPayRunCategory } = require('../pay-run-books');
-const { addDateOnlyDays } = require('../../utils/date-only');
+const { dateOnlyString, addDateOnlyDays, diffDateOnlyDays } = require('../../utils/date-only');
 const { computeQuarterlyEstimate } = require('../pnl-report');
 const { etDateString, etParts, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 
@@ -24,9 +24,7 @@ function todayET() {
 // Calendar-day diff (dueDate - today) using ET calendar dates; same-day = 0.
 function daysUntil(due) {
   if (!due) return 0;
-  const dueStr = (due instanceof Date ? etDateString(due) : String(due)).slice(0, 10);
-  const todayStr = etDateString();
-  return Math.floor((new Date(dueStr + 'T00:00:00Z') - new Date(todayStr + 'T00:00:00Z')) / 86400000);
+  return diffDateOnlyDays(etDateString(), dateOnlyString(due));
 }
 
 const TAX_TOOLS = [
@@ -231,28 +229,30 @@ async function matchingPayroll({ vendor, category }, from, through) {
   return { category: field === 'total' ? WAGE_CATEGORY : key, total, deductible: total, count: payroll.checks };
 }
 
-function filteredExpenses({ category, vendor, deductible_only }, year, from, through, wages) {
-  const rows = db('expenses').where('expenses.tax_year', year)
-    .whereBetween('expenses.expense_date', [from, through])
-    .leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id');
-  if (wages) leaveOutPayRunCategory(rows);
-  if (category) rows.whereILike('expense_categories.name', `%${category}%`);
-  if (vendor) rows.whereILike('expenses.vendor_name', `%${vendor}%`);
-  if (deductible_only) rows.whereRaw(`${DEDUCTIBLE_SQL} > 0`);
-  return rows;
-}
-
 async function getExpenses(input) {
-  const { date_from, date_to, sort = 'date', limit: rawLimit } = input;
-  const today = etDateString(), year = today.slice(0, 4);
-  const from = date_from && date_from > `${year}-01-01` ? date_from : `${year}-01-01`;
+  const { category, date_from, date_to, deductible_only, vendor, sort = 'date', limit: rawLimit } = input;
+  const limit = Math.min(rawLimit || 30, 200);
+  const today = etDateString();
+  const year = today.slice(0, 4);
+  const from = date_from > `${year}-01-01` ? date_from : `${year}-01-01`;
   const through = date_to ? (date_to < today ? date_to : today) : addDateOnlyDays(today, -1);
   const wages = pnlPayRunWagesLive?.();
-  const query = filteredExpenses(input, year, from, through, wages);
+
+  let query = db('expenses').leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id')
+    .whereBetween('expenses.expense_date', [from, through])
+    .where('expenses.tax_year', year);
+
+  if (wages) leaveOutPayRunCategory(query);
+  if (category) query = query.whereILike('expense_categories.name', `%${category}%`);
+  if (deductible_only) query = query.whereRaw(`${DEDUCTIBLE_SQL} > 0`);
+  if (vendor) query = query.whereILike('expenses.vendor_name', `%${vendor}%`);
+
   const sortCol = { date: 'expense_date', amount: 'amount', category: 'category_name' }[sort] || 'expense_date';
   const expenses = await query.clone()
     .select('expenses.*', 'expense_categories.name as category_name', db.raw(`${DEDUCTIBLE_SQL} AS bounded_deductible`))
-    .orderBy(sortCol, 'desc').limit(Math.min(rawLimit || 30, 200));
+    .orderBy(sortCol, 'desc').limit(limit);
+
+  // Category summary
   const byCat = await query.select('expense_categories.name', db.raw('SUM(expenses.amount) as total'),
     db.raw(`SUM(${DEDUCTIBLE_SQL}) as deductible`), db.raw('COUNT(*) as count'))
     .groupBy('expense_categories.name').orderByRaw('SUM(expenses.amount) DESC');

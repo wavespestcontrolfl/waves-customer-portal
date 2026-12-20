@@ -226,6 +226,10 @@ describe('TaxAdvisor deterministic Sunday run', () => {
 
   test('a duplicate manual alert cannot replace a calendar reminder or detach its filing', async () => {
     dbState.openAlerts = [{ id: 'existing', alert_type: 'compliance', title: 'Tax filing', action_by_date: '2026-05-01', status: 'new' }];
+    Object.assign(dbState.openAlerts[0], {
+      report_snapshot: { reportSource: 'verified_records' },
+      report_compliance: [{ alert: 'Tax filing', deadline: '2026-05-01', filingId: '80965745-e341-4c8f-8ced-90aef007df80' }],
+    });
     const result = await TaxAdvisor.storeReport({ compliance_alerts: [
       { alert: 'Tax  Filing', deadline: '2026-05-01', action: 'Review the calendar.' },
       { alert: 'New item', deadline: '2026-05-03', action: 'Verify the record.' },
@@ -235,6 +239,15 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     expect(created.row[0].title).toBe('New item');
     expect(created.row[0]).not.toHaveProperty('preserveExisting');
     expect(dbState.updates).toHaveLength(0);
+  });
+
+  test('a repeated manual item gets its current instructions when it has no calendar link', async () => {
+    dbState.openAlerts = [{ id: 'manual', alert_type: 'compliance', title: 'Check notices', action_by_date: null, status: 'new', report_model: 'test-model' }];
+    const result = await TaxAdvisor.storeReport({ compliance_alerts: [
+      { alert: 'Check notices', severity: 'high', action: 'Check a new notice.' },
+    ] }, {}, null, { modelUsed: 'test-model' });
+    expect(result.syncResult.updated).toBe(1);
+    expect(dbState.updates[0].row).toMatchObject({ priority: 'high', description: 'Check a new notice.' });
   });
 
   test('keeps legitimate $0 intact while keeping failed reads as null/unavailable', async () => {
@@ -278,7 +291,9 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     expect(alertPartial.stored).toBe(true);
     expect(alertPartial.alerts_stored).toBe(false);
     expect(alertPartial.status).toBe('partial');
-    expect(dbState.updates).toContainEqual({ table: 'tax_advisor_reports', row: { executive_summary: expect.stringContaining('some action items could not be saved') } });
+    const saved = dbState.updates.find((r) => r.table === 'tax_advisor_reports');
+    expect(saved.row.executive_summary.slice(0, 200)).toContain('some action items could not be saved');
+    expect(JSON.parse(saved.row.financial_snapshot).partial).toBe(true);
   });
 
   test('matches the quarterly deduction expression and replaces bank wages with finalized totals once', async () => {
