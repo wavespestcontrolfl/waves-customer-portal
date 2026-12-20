@@ -912,6 +912,24 @@ describe('admin billing-recovery routes', () => {
       expect(failed.needs_review.every((r) => r.review_reasons.includes('prepay_unchecked'))).toBe(true);
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('unpaid prepay bills could not be read'));
     });
+
+    test('a visit whose coverage cannot be verified keeps that reason even when a prepay bill matches it', async () => {
+      db.mockImplementation((arg) => {
+        if (typeof arg === 'object' && arg.ss) return makeQB({ rows });
+        if (arg === 'annual_prepay_terms as t') return makeQB({ rows: [neverPaid, relinked] });
+        throw new Error(`unexpected table ${JSON.stringify(arg)}`);
+      });
+      const Renewals = require('../services/annual-prepay-renewals');
+      bought = jest.spyOn(Renewals, 'termBoughtVisit').mockResolvedValue(true);
+      const covers = jest.spyOn(Renewals, 'annualPrepayCoversVisit').mockRejectedValue(new Error('coverage unverifiable'));
+      try {
+        const body = await fetchLeaks();
+        expect(body.leaks).toEqual([]);
+        expect(body.needs_review.map((r) => r.review_reasons)).toEqual(rows.map(() => ['prepay_bill', 'prepay_unchecked']));
+      } finally {
+        covers.mockRestore();
+      }
+    });
   });
 
   test('GET /aging proxies the dashboard outstanding-balances tool', async () => {

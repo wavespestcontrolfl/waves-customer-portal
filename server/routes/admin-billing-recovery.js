@@ -90,7 +90,7 @@ function reviewReasons(r, prepayBillByVisit, prepayUnchecked) {
   const reasons = [];
   const unchecked = prepayUnchecked.has(id);
   if (prepayBillByVisit.has(id)) reasons.push('prepay_bill');
-  else if (unchecked) reasons.push('prepay_unchecked');
+  if (unchecked) reasons.push('prepay_unchecked');
   // Bill ignores a stale annual stamp and refuses every other part payment
   // (billing-recovery-bill.js priceRefusalOrAmount).
   if (parseFloat(r.prepaid_amount || 0) > 0) {

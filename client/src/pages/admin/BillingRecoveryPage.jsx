@@ -126,13 +126,13 @@ function ActionLink({ busy, children, ...link }) {
 }
 
 const isStatusOnly = (visit) => visit.leak_kind === "completed_no_service_record";
-// The server refuses Create draft and Mark free on a part-paid visit: only an
-// invoice made by hand applies the payment, unless a prepay bill covers the visit.
-const isPartPaid = (visit) => !!visit.review_reasons?.includes("partial_prepay");
-const needsHandInvoice = (visit) => isPartPaid(visit) && !visit.prepay_invoice_number;
 // Nothing that makes an invoice until the prepay check works: a prepay bill may
 // already cover the visit.
 const isPrepayUnchecked = (visit) => !!visit.review_reasons?.includes("prepay_unchecked");
+// The server refuses Create draft and Mark free on a part-paid visit. Completing it
+// takes the payment off by itself; a finished one needs an invoice made by hand.
+const isPartPaid = (visit) => !!visit.review_reasons?.includes("partial_prepay");
+const needsHandInvoice = (visit) => isPartPaid(visit) && !isPrepayUnchecked(visit) && !isStatusOnly(visit) && !visit.prepay_invoice_number;
 
 function ReviewTags({ visit }) {
   const tags = reviewTags(visit);
@@ -168,7 +168,7 @@ function BillAction({ visit, busy, billing, onBill, onCheckAgain }) {
   );
 }
 
-function VisitRow({ visit, busy, billing, error, onBill, onCheckAgain, onFree, onElsewhere }) {
+function VisitRow({ visit, busy, billing, onBill, onCheckAgain, onFree, onElsewhere }) {
   const statusOnly = isStatusOnly(visit);
   const ago = daysSince(visit.completed_at);
   return (
@@ -201,11 +201,10 @@ function VisitRow({ visit, busy, billing, error, onBill, onCheckAgain, onFree, o
         )}
         {needsHandInvoice(visit) && (
           <div className="text-ui-caption text-alert-fg mt-1">
-            {formatMoney(visit.prepaid)} is already paid — bill this visit in Invoices so the payment is applied
+            {formatMoney(visit.prepaid)} of this visit is already paid — take it off the invoice you make in Invoices
           </div>
         )}
         <ReviewTags visit={visit} />
-        {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
       </td>
       <td className="money-visit-price">{visit.price == null ? "—" : formatMoney(visit.price)}</td>
       <td className="money-visit-actions-cell">
@@ -240,14 +239,13 @@ function VisitRow({ visit, busy, billing, error, onBill, onCheckAgain, onFree, o
 }
 
 // `stale`: the rows may already be handled. Billing waits for a finished, good read.
-function VisitTable({ label, visits, stale, busyId, freeFor, elsewhereFor, rowError, onBill, onCheckAgain, onFree, onElsewhere }) {
+function VisitTable({ label, visits, stale, busyId, freeFor, elsewhereFor, onBill, onCheckAgain, onFree, onElsewhere }) {
   return (
     <table className="money-visit-table" aria-label={label}>
       <thead className="sr-only"><tr><th>Customer &amp; visit</th><th>Price</th><th>Action</th></tr></thead>
       <tbody>{visits.map((visit) => (
         <VisitRow key={visit.scheduled_service_id} visit={visit} busy={!!busyId || stale}
           billing={busyId === visit.scheduled_service_id && !freeFor && !elsewhereFor}
-          error={rowError?.id === visit.scheduled_service_id ? rowError.message : null}
           onBill={onBill} onCheckAgain={onCheckAgain} onFree={onFree} onElsewhere={onElsewhere} />
       ))}</tbody>
     </table>
@@ -482,7 +480,7 @@ function RecoverySummary({ summary, aging }) {
 function ActionNotice({ notice, onClose }) {
   return (
     <div className="money-notice">
-      <ActionFeedback>{notice.text}</ActionFeedback>
+      <ActionFeedback error={notice.error}>{notice.text}</ActionFeedback>
       <div className={cn("mt-2", notice.invoiceId && "grid grid-cols-2 gap-2")}>
         <Button variant="ghost" className="w-full" onClick={onClose}>Close</Button>
         {notice.invoiceId && (
@@ -506,8 +504,7 @@ export default function BillingRecoveryPage() {
   const atRisk = useRecoveryRead(() => adminFetch(`/admin/billing-recovery/at-risk-mrr`));
   const [busyId, setBusyId] = useState(null);
   const busyRef = useRef(false);
-  const [rowError, setRowError] = useState(null); // { id, message } of the visit whose draft failed
-  const [actionNotice, setActionNotice] = useState(null); // { text, invoiceId? }
+  const [actionNotice, setActionNotice] = useState(null); // { text, invoiceId?, error? }
   const [freeError, setFreeError] = useState(null);
   const [freeFor, setFreeFor] = useState(null); // visit pending "mark free"
   const [freeReason, setFreeReason] = useState(FREE_REASONS[0]);
@@ -528,14 +525,13 @@ export default function BillingRecoveryPage() {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusyId(visit.scheduled_service_id);
-    setRowError(null);
     setActionNotice(null);
     try {
       const result = await adminFetch(`/admin/billing-recovery/${visit.scheduled_service_id}/bill`, { method: "POST", body: "{}" });
       setActionNotice({ text: "Draft invoice created. Review and send it from Invoices.", invoiceId: result?.invoice?.id });
       await refreshAll();
     } catch (e) {
-      setRowError({ id: visit.scheduled_service_id, message: e.message || "Could not create invoice" });
+      setActionNotice({ text: `${visit.customer}: ${e.message || "Could not create invoice"}`, error: true });
     } finally {
       busyRef.current = false;
       setBusyId(null);
@@ -592,7 +588,6 @@ export default function BillingRecoveryPage() {
   }, [elsewhereFor, elsewhereInvoice, elsewhereNote, refreshAll]);
 
   const showFree = (visit) => {
-    setRowError(null);
     setActionNotice(null);
     setFreeFor(visit);
     setFreeReason(FREE_REASONS[0]);
@@ -601,7 +596,6 @@ export default function BillingRecoveryPage() {
   };
   const closeFree = () => { if (!busyRef.current) setFreeFor(null); };
   const showElsewhere = (visit) => {
-    setRowError(null);
     setActionNotice(null);
     setElsewhereFor(visit);
     // A visit an unpaid prepay bill covers opens with that bill's number filled in.
@@ -622,7 +616,7 @@ export default function BillingRecoveryPage() {
         right={
           <label>
             <span className="sr-only">Visit window</span>
-            <Select className="money-window-select" value={scope.days} onChange={(e) => { setRowError(null); setScope({ days: Number(e.target.value) }); }}>
+            <Select className="money-window-select" value={scope.days} onChange={(e) => setScope({ days: Number(e.target.value) })}>
               <option value={30}>Visits · 30 days</option>
               <option value={60}>Visits · 60 days</option>
               <option value={90}>Visits · 90 days</option>
@@ -641,7 +635,7 @@ export default function BillingRecoveryPage() {
       </MoneyHelpNote>
 
       <VisitQueues read={leaks} busyId={busyId} freeFor={freeFor} elsewhereFor={elsewhereFor}
-        rowError={rowError} onBill={bill} onReview={reviewThenBill} onFree={showFree} onElsewhere={showElsewhere} />
+        onBill={bill} onReview={reviewThenBill} onFree={showFree} onElsewhere={showElsewhere} />
       <UnsentDraftsSection read={drafts} />
       <AgingSection read={aging} />
       <AtRiskSection read={atRisk} />

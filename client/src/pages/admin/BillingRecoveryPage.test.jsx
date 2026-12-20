@@ -154,55 +154,62 @@ describe("BillingRecoveryPage create draft step", () => {
     expect(await screen.findByText("Draft invoice created. Review and send it from Invoices.")).toBeInTheDocument();
   });
 
-  it("offers nothing that makes an invoice while the prepay check has failed, and checks again from the row", async () => {
-    const unchecked = { review_reasons: ["prepay_unchecked"] };
-    const fetchMock = mockReads({ review: [
-      reviewVisit(unchecked),
-      reviewVisit({ ...unchecked, scheduled_service_id: "visit-3", customer: "Status Customer", leak_kind: "completed_no_service_record", billable: false }),
-    ] });
+  const statusOnly = { leak_kind: "completed_no_service_record", billable: false };
+  const prepayBill = { prepay_invoice_number: "WPC-TEST-0700" };
+  it.each([
+    ["a finished visit", {}, ["Create draft", "Billed elsewhere", "Mark free"]],
+    ["a status-only visit", statusOnly, ["Open completion", "Mark free"]],
+    ["a visit on a prepay bill", { ...prepayBill, review_reasons: ["prepay_bill"] }, ["Create draft", "Billed elsewhere", "Mark free"]],
+    ["a failed prepay check", { review_reasons: ["prepay_unchecked"] }, ["Check again", "Billed elsewhere", "Mark free"]],
+    ["a failed check on a prepay bill", { ...prepayBill, review_reasons: ["prepay_bill", "prepay_unchecked"] }, ["Check again", "Billed elsewhere", "Mark free"]],
+    ["a failed check on a status-only visit", { ...statusOnly, review_reasons: ["prepay_unchecked"] }, ["Check again", "Mark free"]],
+    ["a part-paid visit", { prepaid: 50, review_reasons: ["partial_prepay"] }, ["Open invoices", "Billed elsewhere"]],
+    ["a part-paid visit on a prepay bill", { ...prepayBill, prepaid: 50, review_reasons: ["prepay_bill", "partial_prepay"] }, ["Billed elsewhere"]],
+    ["a part-paid status-only visit", { ...statusOnly, prepaid: 50, review_reasons: ["partial_prepay"] }, ["Open completion"]],
+    ["a failed check on a part-paid visit", { prepaid: 50, review_reasons: ["prepay_unchecked", "partial_prepay"] }, ["Check again", "Billed elsewhere"]],
+  ])("offers %s only the steps that fit it", async (_state, extra, steps) => {
+    mockReads({ review: [reviewVisit({ review_reasons: ["monthly"], ...extra })] });
+    renderPage();
+    const row = within(await screen.findByRole("table", { name: "Needs review visits" }));
+    expect([...row.queryAllByRole("link"), ...row.queryAllByRole("button")].map((step) => step.textContent)).toEqual(steps);
+    // A hand-made invoice does not take the payment off by itself, so the row says to.
+    const byHand = steps.includes("Open invoices");
+    expect(row.queryAllByText(/is already paid/).map((hint) => hint.textContent))
+      .toEqual(byHand ? ["$50.00 of this visit is already paid — take it off the invoice you make in Invoices"] : []);
+    if (byHand) expect(row.getByRole("link")).toHaveAttribute("href", "/admin/invoices?customerId=customer-2");
+  });
+
+  it("checks the prepay again from the row, and offers the draft once the check works", async () => {
+    const fetchMock = mockReads({ review: [reviewVisit({ review_reasons: ["prepay_unchecked"] })] });
     renderPage();
     const table = () => within(screen.getByRole("table", { name: "Needs review visits" }));
-    expect(await screen.findAllByText("Prepay check failed")).toHaveLength(2);
-    expect(table().queryByRole("button", { name: "Create draft" })).not.toBeInTheDocument();
-    expect(table().queryByRole("link", { name: "Open completion" })).not.toBeInTheDocument();
+    expect(await screen.findByText("Prepay check failed")).toBeInTheDocument();
     const answer = fetchMock.getMockImplementation();
     fetchMock.mockImplementation(async (url, options) => (String(url).includes("/leaks?")
       ? response({ ...payloads.leaks, leaks: [], needs_review: [reviewVisit({ review_reasons: ["monthly"], monthly_rate: 55 })] })
       : answer(url, options)));
-    fireEvent.click(table().getAllByRole("button", { name: "Check again" })[0]);
+    fireEvent.click(table().getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(table().getByRole("button", { name: "Create draft" })).toBeEnabled());
     expect(screen.queryByText("Prepay check failed")).not.toBeInTheDocument();
     expect(posts(fetchMock)).toHaveLength(0);
   });
 
-  it("offers a part-paid visit only what the server accepts: an invoice by hand, or the bill that covers it", async () => {
-    mockReads({ review: [reviewVisit({ review_reasons: ["partial_prepay"], prepaid: 50 })] });
+  it("keeps a refused draft's reason on screen, with the customer's name, even when its row is gone", async () => {
+    const refused = deferred();
+    const fetchMock = mockReads();
+    const answer = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url, options) => {
+      if (String(url).endsWith("/bill")) return refused.promise;
+      return String(url).includes("/leaks?days=30") ? response({ ...payloads.leaks, leaks: [], needs_review: [] }) : answer(url, options);
+    });
     renderPage();
-    const row = within(await screen.findByRole("table", { name: "Needs review visits" }));
-    expect(row.queryByRole("button", { name: "Create draft" })).not.toBeInTheDocument();
-    expect(row.queryByRole("button", { name: "Mark free" })).not.toBeInTheDocument();
-    expect(row.getByRole("link", { name: "Open invoices" })).toHaveAttribute("href", "/admin/invoices?customerId=customer-2");
-    expect(row.getByText(/\$50\.00 is already paid/)).toBeInTheDocument();
-    expect(row.getByRole("button", { name: "Billed elsewhere" })).toBeEnabled();
-  });
-
-  it("sends a part-paid visit on a prepay bill to Billed elsewhere only", async () => {
-    mockReads({ review: [reviewVisit({ review_reasons: ["prepay_bill", "partial_prepay"], prepay_invoice_number: "WPC-TEST-0701", prepaid: 50 })] });
-    renderPage();
-    const row = within(await screen.findByRole("table", { name: "Needs review visits" }));
-    expect(row.getByText(/Prepay bill WPC-TEST-0701 covers this visit/)).toBeInTheDocument();
-    expect(row.queryByText(/is already paid/)).not.toBeInTheDocument();
-    expect(row.queryByRole("link", { name: "Open invoices" })).not.toBeInTheDocument();
-    expect(row.getAllByRole("button").map((button) => button.textContent)).toEqual(["Billed elsewhere"]);
-  });
-
-  it("shows a refused draft in the row that was tapped", async () => {
-    mockReads({ bill: { error: "Visit is already invoiced." } });
-    renderPage();
-    const table = within(await screen.findByRole("table", { name: "Uninvoiced visits" }));
-    fireEvent.click(table.getByRole("button", { name: "Create draft" }));
-    expect(await table.findByRole("alert")).toHaveTextContent("Visit is already invoiced.");
-    expect(within(screen.getByRole("table", { name: "Needs review visits" })).queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
+    fireEvent.change(screen.getByRole("combobox", { name: "Visit window" }), { target: { value: "30" } });
+    expect(await screen.findByText("No uninvoiced visits in this window.")).toBeInTheDocument();
+    await act(async () => { refused.resolve(response({ error: "Visit is already invoiced." }, false)); await refused.promise; });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Queue Customer: Visit is already invoiced.");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("opens the draft it just made from the success message", async () => {
