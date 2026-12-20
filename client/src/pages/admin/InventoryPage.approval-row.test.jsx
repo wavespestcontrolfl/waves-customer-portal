@@ -17,6 +17,9 @@ const APPROVAL = {
 let posts;
 let finishDecision;
 let readList;
+const show = () => render(<MemoryRouter initialEntries={['/admin/inventory?tab=approvals']}><Routes>
+  <Route element={<Outlet context={{ user: { role: 'admin' } }} />}><Route path="/admin/inventory" element={<InventoryPage />} /></Route>
+</Routes></MemoryRouter>);
 
 beforeEach(() => {
   posts = [];
@@ -30,9 +33,7 @@ beforeEach(() => {
     if (String(url).includes('/inventory/approvals?')) return readList();
     return Promise.resolve(reply({}));
   }));
-  render(<MemoryRouter initialEntries={['/admin/inventory?tab=approvals']}><Routes>
-    <Route element={<Outlet context={{ user: { role: 'admin' } }} />}><Route path="/admin/inventory" element={<InventoryPage />} /></Route>
-  </Routes></MemoryRouter>);
+  show();
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -41,6 +42,14 @@ test('an approval shows the pack the price is for and the page it came from', as
   expect(screen.getByText('$10.00')).toBeInTheDocument();
   expect(screen.getByText('+25.0%')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: /Price page/ })).toHaveAttribute('href', 'https://vendor.example/item');
+});
+
+test('a price that was zero before shows no percent change', async () => {
+  cleanup();
+  readList = async () => reply({ approvals: [{ ...APPROVAL, old_price: '0.00' }], total: 1 });
+  show();
+  expect(await screen.findByText('$10.00')).toBeInTheDocument();
+  expect(screen.queryByText(/%/)).not.toBeInTheDocument();
 });
 
 test('a double tap on Approve decides once, and the next product cannot be tapped until the new list is on screen', async () => {

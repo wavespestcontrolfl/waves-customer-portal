@@ -8,14 +8,6 @@
 .inv-compact .inv-section-btn:hover { color: var(--waves-navy); }
 .inv-compact .inv-section-btn-active { color: var(--waves-ocean); border-bottom-color: var(--waves-ocean); font-weight: 600; }
 
-.inv-compact .inv-stats-wrap { margin-bottom: 6px; }
-.inv-compact .inv-stats-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-.inv-compact .inv-alert-strip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 44px; padding: 0 12px; border: 1px solid var(--waves-ice-border); border-radius: 10px; background: var(--waves-ice); color: var(--waves-ocean); font-size: 14px; }
-.inv-compact .inv-alert-strip-item { display: inline-flex; align-items: center; gap: 10px; }
-.inv-compact .inv-alert-sep { color: var(--text-tertiary); }
-.inv-compact :is(.inv-inline-link, .inv-flat-toggle, .inv-flat-link) { appearance: none; display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 0 2px; border: 0; background: transparent; color: var(--text-secondary); font-size: 14px; font-weight: 500; cursor: pointer; }
-.inv-compact :is(.inv-inline-link, .inv-flat-toggle:hover, .inv-flat-link:hover, .inv-flat-toggle-open) { color: var(--waves-ocean); }
-.inv-compact .inv-counts-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 2px 0; border-bottom: 1px solid var(--border-subtle); }
 
 .inv-compact .inv-search-sticky { position: sticky; top: 0; z-index: 15; padding-top: 4px; margin-bottom: 8px; background: var(--surface-page); }
 .inv-compact .inv-search-field { position: relative; display: flex; align-items: center; width: 100%; }
@@ -46,7 +38,6 @@
   .inv-compact .inv-header-top { margin-bottom: 0; }
   .inv-compact .inv-header-top:has(.inv-add-btn) { margin-bottom: 10px; }
   .inv-compact .inv-add-btn { flex: 1 0 auto; width: 100%; padding: 8px; }
-  .inv-compact .inv-alert-strip { width: 100%; }
   .inv-compact .inv-search-sticky { top: -16px; } /* Remove only the gutter. Shell padding includes the 52px header and safe area. */
 }
 
