@@ -5,6 +5,7 @@ import { cleanSearchInput } from '@search-query';
 import { ServicePickerSubtitle, TermiteInspectionHint } from '../schedule/ServiceSearchResults';
 import { useFieldPortalClass } from './fieldPortal';
 import { createPortal } from 'react-dom';
+import { InlineSearchIcon } from '../InlineSearchIcon';
 import useIsMobile from '../../hooks/useIsMobile';
 import { adminFetch } from '../../lib/adminFetch';
 import { readCollectionHold } from '../../hooks/useCollectionHold';
@@ -2645,13 +2646,16 @@ export default function CreateProjectModal({
               </div>
             ) : (
               <>
-                <input
-                  type="text"
-                  value={customerQuery}
-                  onChange={(e) => setCustomerQuery(e.target.value)}
-                  placeholder="Search by name, phone, or email"
-                  style={inputStyle}
-                />
+                <span style={{ position: 'relative', display: 'block', color: P.text }}>
+                  <InlineSearchIcon />
+                  <input
+                    type="text"
+                    value={customerQuery}
+                    onChange={(e) => setCustomerQuery(e.target.value)}
+                    aria-label="Search customers by name, phone, or email"
+                    style={{ ...inputStyle, paddingLeft: 40 }}
+                  />
+                </span>
                 {customerSearchFailed && (
                   <div role="status" style={{ marginTop: 6, fontSize: 14, color: P.muted }}>Couldn't search customers. Try again.</div>
                 )}

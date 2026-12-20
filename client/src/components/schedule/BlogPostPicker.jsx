@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import { InlineSearchIcon } from "../InlineSearchIcon";
 
 // A Waves blog post for the customer (GATE_REPORT_BLOG_POST, owner "ok go"
 // 2026-10-01): search the live Waves blog the way Quick Links searches links,
@@ -237,15 +238,18 @@ export default function BlogPostPicker({ search, suggest = null, value = null, o
       )}
       {(!value || changing) && (
         <>
-          <input
-            id={inputId}
-            type="search"
-            aria-label="Search the Waves blog"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            disabled={disabled}
-            style={{ ...(tokens.inputStyle || {}), width: "100%", boxSizing: "border-box", ...(value ? { marginTop: 8 } : {}) }}
-          />
+          <span style={{ position: "relative", display: "block", color: ink, ...(value ? { marginTop: 8 } : {}) }}>
+            <InlineSearchIcon />
+            <input
+              id={inputId}
+              type="search"
+              aria-label="Search the Waves blog"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              disabled={disabled}
+              style={{ ...(tokens.inputStyle || {}), width: "100%", boxSizing: "border-box", paddingLeft: 40 }}
+            />
+          </span>
           <SearchStatusLines status={status} results={results} uncovered={uncovered} phrase={phrase} ink={ink} muted={muted} />
           {(status === "done" ? shown : results).map((post) => (
             <button key={post.id} type="button" disabled={disabled} onClick={() => { setChanging(false); onChange(post); }} style={rowStyle(false)}>
