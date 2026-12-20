@@ -1046,7 +1046,8 @@ function LeadCustomerPicker({ lead, selectedId, onPick }) {
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            // The picked row may leave the results: never convert to a customer that is not on screen.
+            // Never convert to a customer that is not on screen: the pick goes, and so do the rows of the old search.
+            setCustomers([]);
             onPick(null);
           }}
         />

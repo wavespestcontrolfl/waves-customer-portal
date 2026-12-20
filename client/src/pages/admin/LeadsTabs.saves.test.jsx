@@ -236,6 +236,8 @@ describe('Convert to customer', () => {
     expect(within(popup).getByRole('button', { name: 'Convert' })).toBeEnabled();
     fireEvent.change(within(popup).getByRole('searchbox'), { target: { value: 'Riley' } });
     expect(within(popup).getByRole('button', { name: 'Convert' })).toBeDisabled();
+    // The old row goes at once: a click on it before the new results arrive would pick a customer who is then off screen.
+    expect(within(popup).queryByRole('button', { name: /Quinn Sample/ })).toBeNull();
   });
 
   it('says what to do when no customer matches', async () => {
