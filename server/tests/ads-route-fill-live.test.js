@@ -681,7 +681,7 @@ describe('route-fill live push guards and flows', () => {
     const { conn } = fakeConn({
       campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })],
       spendRows: [{ cost: '850.00' }],
-      attrRows: [{ customer_id: 'cust-1', lead_id: null, lead_date: '2026-11-10' }],
+      attrRows: [{ campaign_id: 'c-pest', customer_id: 'cust-1', lead_id: null, lead_date: '2026-11-10' }],
       customerRows: [{ id: 'cust-1', first_name: 'Jane', last_name: 'Buyer', phone: '+19415550199', email: 'jane@example.com' }],
       invoiceRows: [{ customer_id: 'cust-1', paid_at: '2026-11-12T15:00:00Z', created_at: '2026-11-12T15:00:00Z' }],
     });

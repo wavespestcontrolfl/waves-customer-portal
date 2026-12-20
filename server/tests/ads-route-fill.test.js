@@ -799,9 +799,9 @@ describe('two-phase Route Fill 38/44 ruling and guards', () => {
     const { conn } = fakeConn({
       spendRows: [{ cost: '850.00' }],
       attrRows: [
-        { customer_id: 'cust-1', lead_id: null, lead_date: '2026-11-10', self_booked_appointment_id: null },
-        { customer_id: 'cust-2', lead_id: null, lead_date: '2026-11-11', self_booked_appointment_id: null },
-        { customer_id: 'cust-3', lead_id: null, lead_date: '2026-11-12', self_booked_appointment_id: null },
+        { campaign_id: 'c-pest', customer_id: 'cust-1', lead_id: null, lead_date: '2026-11-10', self_booked_appointment_id: null },
+        { campaign_id: 'c-pest', customer_id: 'cust-2', lead_id: null, lead_date: '2026-11-11', self_booked_appointment_id: null },
+        { campaign_id: 'c-pest', customer_id: 'cust-3', lead_id: null, lead_date: '2026-11-12', self_booked_appointment_id: null },
       ],
       customerRows: [
         { id: 'cust-1', first_name: 'Ana', last_name: 'Buyer', phone: '+19415550101', email: 'a@example.com', created_at: '2026-11-10T10:00:00Z' },
@@ -820,9 +820,9 @@ describe('two-phase Route Fill 38/44 ruling and guards', () => {
     const { conn: threeWonConn, state: threeWonState } = fakeConn({
       spendRows: [{ cost: '850.00' }],
       attrRows: [
-        { customer_id: 'cust-1', lead_id: null, lead_date: '2026-11-10', self_booked_appointment_id: null },
-        { customer_id: 'cust-2', lead_id: null, lead_date: '2026-11-11', self_booked_appointment_id: null },
-        { customer_id: 'cust-3', lead_id: null, lead_date: '2026-11-12', self_booked_appointment_id: null },
+        { campaign_id: 'c-pest', customer_id: 'cust-1', lead_id: null, lead_date: '2026-11-10', self_booked_appointment_id: null },
+        { campaign_id: 'c-pest', customer_id: 'cust-2', lead_id: null, lead_date: '2026-11-11', self_booked_appointment_id: null },
+        { campaign_id: 'c-pest', customer_id: 'cust-3', lead_id: null, lead_date: '2026-11-12', self_booked_appointment_id: null },
       ],
       customerRows: [
         { id: 'cust-1', first_name: 'Ana', last_name: 'Buyer', phone: '+19415550101', email: 'a@example.com', created_at: '2026-11-10T10:00:00Z' },

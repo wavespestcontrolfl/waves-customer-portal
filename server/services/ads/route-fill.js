@@ -26,15 +26,12 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const featureGates = require('../../config/feature-gates');
-const { etDateString, addETDays, parseETDateTime, etParts } = require('../../utils/datetime-et');
-const { dateOnlyString, diffDateOnlyDays } = require('../../utils/date-only');
-const { isInternalTestContact } = require('../internal-test-customers');
-const { NON_ENGAGED_LEAD_STATUSES } = require('../lead-statuses');
+const { etDateString, etParts } = require('../../utils/datetime-et');
+const { diffDateOnlyDays } = require('../../utils/date-only');
 const { raiseAdminAlert } = require('../admin-alert-compose');
-const { customerVisibleBookingWhere } = require('../call-booking-source-actions');
-const { excludeHeld, heldColumn, rowIsHeld } = require('../visit-hold');
 const routeAreas = require('./route-areas');
 const portfolioSpendWatch = require('./portfolio-spend-watch');
+const routeFillCpa = require('./route-fill-cpa');
 
 // Lazy, like budget-manager: requiring this module must not load the google-ads-api client.
 let _googleAds;
@@ -55,12 +52,10 @@ const FLOOR_WEEKLY_STOPS = 44;
 const ROUTINE_PUSH_COOLDOWN_DAYS = 7;
 const ROUTINE_PUSH_MIN_HOUR_ET = 6;
 const MAX_CLICK_CPC_CAP_DOLLARS = 15;
-const CPA_GUARD_ZERO_LEAD_SPEND_DOLLARS = 300;
-const CPA_GUARD_MIN_SPEND_DOLLARS = 800;
-const CPA_GUARD_MAX_COST_PER_WON_DOLLAR = 400;
-const CPA_GUARD_WINDOW_DAYS = 90;
+const CPA_GUARD_ZERO_LEAD_SPEND_DOLLARS = routeFillCpa.CPA_GUARD_ZERO_LEAD_SPEND_DOLLARS;
+const CPA_GUARD_MIN_SPEND_DOLLARS = routeFillCpa.CPA_GUARD_MIN_SPEND_DOLLARS;
+const CPA_GUARD_MAX_COST_PER_WON_DOLLAR = routeFillCpa.CPA_GUARD_MAX_COST_PER_WON_DOLLAR;
 const MONTHLY_COMBINED_CAP_DOLLARS = portfolioSpendWatch.MONTHLY_PORTFOLIO_CAP_DOLLARS;
-const WON_VISIT_STATUSES = ['confirmed', 'en_route', 'on_site', 'completed'];
 
 function isLivePushEnabled() {
   return typeof featureGates.adsRouteFillLive === 'function'
@@ -314,265 +309,6 @@ const compactCampaign = (c) => {
   if (c.push_skipped) out.push_skipped = c.push_skipped;
   return out;
 };
-
-const CLICK_ID_FIELDS = ['gclid', 'wbraid', 'gbraid', 'fbclid', 'fbc'];
-
-function isRepeatAttribution(row, customer) {
-  if (!row.self_booked_appointment_id || row.lead_id) return false;
-  if (CLICK_ID_FIELDS.some((k) => row[k])) return true;
-  return Boolean(customer?.created_at) && etDateString(new Date(customer.created_at)) < dateOnlyString(row.lead_date);
-}
-
-function resolveAttributionCustomerId(row, leadById) {
-  if (row.lead_id) {
-    const leadInfo = leadById.get(String(row.lead_id));
-    if (leadInfo?.deleted) return null;
-    // Prefer the linked lead's current customer (matches COALESCE(l.customer_id, asa.customer_id) in ad-results.js).
-    return leadInfo?.customerId || row.customer_id || null;
-  }
-  return row.customer_id || null;
-}
-
-async function loadAttributionLeads(conn, attrRows) {
-  const leadIds = [...new Set(attrRows.filter((r) => r.lead_id).map((r) => r.lead_id))];
-  if (!leadIds.length) return new Map();
-  const leads = await conn('leads')
-    .whereIn('id', leadIds)
-    .select('id', 'customer_id', 'deleted_at', 'first_name', 'last_name', 'phone', 'email', 'status', 'is_qualified', 'twilio_call_sid');
-  return new Map(leads.map((l) => [String(l.id), {
-    customerId: l.customer_id ? String(l.customer_id) : null,
-    deleted: Boolean(l.deleted_at),
-    firstName: l.first_name || null,
-    lastName: l.last_name || null,
-    phone: l.phone || null,
-    email: l.email || null,
-    status: l.status ?? null,
-    isQualified: l.is_qualified === true,
-    twilioCallSid: l.twilio_call_sid || null,
-  }]));
-}
-
-const JUNK_LEAD_STATUSES = new Set([...NON_ENGAGED_LEAD_STATUSES, 'disqualified']);
-const QUALIFIED_LEAD_STATUSES = new Set(['qualified', 'booked', 'converted', 'won']);
-
-function isLeadTestContact(leadInfo) {
-  return Boolean(leadInfo && isInternalTestContact({
-    firstName: leadInfo.firstName,
-    lastName: leadInfo.lastName,
-    phone: leadInfo.phone,
-    email: leadInfo.email,
-  }));
-}
-
-function isQualifiedNonJunkLead(leadInfo) {
-  if (!leadInfo || leadInfo.deleted) return false;
-  const status = String(leadInfo.status || '').trim().toLowerCase();
-  if (JUNK_LEAD_STATUSES.has(status)) return false;
-  return leadInfo.isQualified === true || QUALIFIED_LEAD_STATUSES.has(status);
-}
-
-function firstAcquisitionDayByCustomer(attrRows, leadById, customerMap) {
-  const earliestByCustomer = new Map();
-  for (const row of attrRows) {
-    const custId = resolveAttributionCustomerId(row, leadById);
-    if (!custId) continue;
-    const key = String(custId);
-    const customer = customerMap.get(key);
-    if (!customer || isInternalTestContact({
-      customerId: customer.id,
-      firstName: customer.first_name,
-      lastName: customer.last_name,
-      phone: customer.phone,
-      email: customer.email,
-    })) continue;
-    if (isRepeatAttribution(row, customer)) continue;
-    const day = dateOnlyString(row.lead_date);
-    if (!earliestByCustomer.has(key) || day < earliestByCustomer.get(key)) {
-      earliestByCustomer.set(key, day);
-    }
-  }
-  return earliestByCustomer;
-}
-
-async function hasUniqueGoogleCampaignName(conn, campaign) {
-  if (!campaign?.campaign_name) return false;
-  const rows = await conn('ad_campaigns')
-    .where('platform', 'google_ads')
-    .whereRaw('LOWER(campaign_name) = LOWER(?)', [campaign.campaign_name])
-    .select('id');
-  return (rows || []).length === 1;
-}
-
-async function loadGuardAttributionRows(conn, campaign, sinceDay) {
-  const uniqueName = await hasUniqueGoogleCampaignName(conn, campaign);
-  return conn('ad_service_attribution')
-    .where((qb) => {
-      qb.where('campaign_id', campaign.id);
-      if (uniqueName && campaign.campaign_name) {
-        qb.orWhere((q2) => q2
-          .whereNull('campaign_id')
-          .where('lead_source', 'google_ads')
-          .whereRaw('LOWER(lead_source_detail) = LOWER(?)', [campaign.campaign_name]));
-      }
-    })
-    .where('lead_date', '>=', sinceDay)
-    .select('customer_id', 'lead_id', 'lead_date', 'self_booked_appointment_id', ...CLICK_ID_FIELDS);
-}
-
-function extractBridgedLeadCandidate(row) {
-  if (row.processing_token != null) return null;
-  const status = row.processing_status == null ? null : String(row.processing_status).toLowerCase();
-  if (status !== null && status !== 'processed') return null;
-  const md = parseJsonObject(row.metadata);
-  const bridge = md?.google_ads_call_bridge;
-  if (md?.no_attribution === true || bridge?.noAttribution === true) return null;
-  const leadMatch = bridge?.leadMatch;
-  if (!leadMatch?.leadId) return null;
-  return {
-    leadId: String(leadMatch.leadId),
-    strategy: leadMatch.strategy || null,
-    callSid: row.twilio_call_sid || null,
-    processingStatus: status,
-    stampedLeadId: md?.lead_id ? String(md.lead_id) : null,
-  };
-}
-
-function extractBridgedLeadCandidates(bridgedCalls, seenLeadIds) {
-  const list = [];
-  for (const row of bridgedCalls || []) {
-    const cand = extractBridgedLeadCandidate(row);
-    if (!cand || seenLeadIds.has(cand.leadId)) continue;
-    list.push(cand);
-  }
-  return list;
-}
-
-function bridgedCandidateStillLinked(candidate, lead) {
-  const settled = candidate.processingStatus === 'processed';
-  if (settled && candidate.stampedLeadId && candidate.stampedLeadId !== candidate.leadId) return false;
-  if (candidate.strategy !== 'joined_lead') return settled;
-  const sidMatches = Boolean(candidate.callSid && lead.twilioCallSid === candidate.callSid);
-  return sidMatches || (settled && candidate.stampedLeadId === candidate.leadId);
-}
-
-async function countUnclaimedBridgedQualifiedLeads(conn, campaign, sinceDay, seenLeadIds) {
-  if (!campaign?.platform_campaign_id) return 0;
-  const sinceAt = parseETDateTime(`${sinceDay}T00:00:00`);
-  const bridgedCalls = await conn('call_log')
-    .modify((qb) => require('../voice-agent/relay-protocol').whereNotSandboxCall(qb))
-    .where('source', 'google_ads')
-    .whereNotNull('google_ads_bridged_at')
-    .where('created_at', '>=', sinceAt)
-    .whereRaw("metadata->'google_ads_call_bridge'->>'campaignId' = ?", [String(campaign.platform_campaign_id)])
-    .select('id', 'twilio_call_sid', 'processing_token', 'processing_status', 'metadata');
-  const candidates = extractBridgedLeadCandidates(bridgedCalls, seenLeadIds);
-  if (!candidates.length) return 0;
-  const candidateIds = [...new Set(candidates.map((c) => c.leadId))];
-  const claimedRows = await conn('ad_service_attribution').whereIn('lead_id', candidateIds).select('lead_id');
-  const claimedElsewhere = new Set((claimedRows || []).map((r) => String(r.lead_id)));
-  const eligibleCandidates = candidates.filter((c) => !claimedElsewhere.has(c.leadId));
-  const unclaimedIds = [...new Set(eligibleCandidates.map((c) => c.leadId))];
-  if (!unclaimedIds.length) return 0;
-  const extraById = await loadAttributionLeads(conn, unclaimedIds.map((lead_id) => ({ lead_id })));
-  const validLeadIds = new Set();
-  for (const cand of eligibleCandidates) {
-    const lead = extraById.get(cand.leadId);
-    if (isQualifiedNonJunkLead(lead) && !isLeadTestContact(lead) && bridgedCandidateStillLinked(cand, lead)) {
-      validLeadIds.add(cand.leadId);
-    }
-  }
-  return validLeadIds.size;
-}
-
-function qualifiedAttrKeys(attrRows, leadById, earliestByCustomer) {
-  const keys = new Set();
-  for (const row of attrRows) {
-    const custId = resolveAttributionCustomerId(row, leadById);
-    if (custId && !earliestByCustomer.has(String(custId))) continue;
-    if (row.lead_id) {
-      const leadInfo = leadById.get(String(row.lead_id));
-      if (!isQualifiedNonJunkLead(leadInfo) || isLeadTestContact(leadInfo)) continue;
-      keys.add(custId ? `cust:${custId}` : `lead:${row.lead_id}`);
-    } else if (custId) {
-      keys.add(`cust:${custId}`);
-    }
-  }
-  return keys.size;
-}
-
-async function countLeadAndWonMetrics(conn, campaign, sinceDay) {
-  const attrRows = await loadGuardAttributionRows(conn, campaign, sinceDay);
-  const leadById = attrRows.length ? await loadAttributionLeads(conn, attrRows) : new Map();
-  const rawCustomerIds = [...new Set(attrRows
-    .map((row) => resolveAttributionCustomerId(row, leadById))
-    .filter(Boolean)
-    .map(String))];
-  const customers = rawCustomerIds.length
-    ? await conn('customers')
-      .whereIn('id', rawCustomerIds)
-      .select('id', 'first_name', 'last_name', 'phone', 'email', 'created_at')
-    : [];
-  const customerMap = new Map(customers.map((c) => [String(c.id), c]));
-  const earliestByCustomer = firstAcquisitionDayByCustomer(attrRows, leadById, customerMap);
-  const seenLeadIds = new Set(attrRows.filter((r) => r.lead_id).map((r) => String(r.lead_id)));
-  const extraBridgedLeads = await countUnclaimedBridgedQualifiedLeads(conn, campaign, sinceDay, seenLeadIds);
-  const qualifiedLeads = qualifiedAttrKeys(attrRows, leadById, earliestByCustomer) + extraBridgedLeads;
-  const realIds = [...earliestByCustomer.keys()];
-  if (!realIds.length) return { qualifiedLeads, wonCustomers: 0 };
-  const [paidInvoices, bookedVisits] = await Promise.all([
-    conn('invoices')
-      .whereIn('customer_id', realIds)
-      .where('status', 'paid')
-      .whereNull('archived_at')
-      .select('customer_id', 'paid_at', 'created_at'),
-    excludeHeld(
-      conn('scheduled_services')
-        .whereIn('customer_id', realIds)
-        .whereIn('status', WON_VISIT_STATUSES)
-        .whereNull('cancelled_at')
-        .where(customerVisibleBookingWhere),
-      'scheduled_services',
-    ).select('customer_id', 'created_at', ...heldColumn()),
-  ]);
-  const won = new Set();
-  for (const inv of paidInvoices) {
-    const cid = String(inv.customer_id);
-    const stamp = inv.paid_at || inv.created_at;
-    if (stamp && etDateString(new Date(stamp)) >= earliestByCustomer.get(cid)) won.add(cid);
-  }
-  for (const visit of bookedVisits) {
-    if (rowIsHeld(visit)) continue;
-    const cid = String(visit.customer_id);
-    if (visit.created_at && etDateString(new Date(visit.created_at)) >= earliestByCustomer.get(cid)) won.add(cid);
-  }
-  return { qualifiedLeads, wonCustomers: won.size };
-}
-
-/**
- * Evaluates spend guards ($300+ with 0 qualified leads, OR $800+ in 90d with >$400/won customer).
- * Purely read-only; trips decision to 'stop' and raises one monthly-deduped owner alert.
- */
-async function evaluateCpaGuard(conn, campaign, { now = new Date() } = {}) {
-  const sinceDay = etDateString(addETDays(now, -CPA_GUARD_WINDOW_DAYS));
-  const spendRows = await conn('ad_performance_daily')
-    .where('campaign_id', campaign.id)
-    .where('date', '>=', sinceDay)
-    .select('cost');
-  const spend = Math.round(spendRows.reduce((acc, r) => acc + (Number(r.cost) || 0), 0) * 100) / 100;
-  if (spend < CPA_GUARD_ZERO_LEAD_SPEND_DOLLARS) {
-    return { tripped: false, spend, qualifiedLeads: null, wonCustomers: null, costPerWon: null, trigger: null };
-  }
-  const { qualifiedLeads, wonCustomers } = await countLeadAndWonMetrics(conn, campaign, sinceDay);
-  const costPerWon = wonCustomers > 0 ? Math.round((spend / wonCustomers) * 100) / 100 : null;
-  if (qualifiedLeads === 0) {
-    return { tripped: true, spend, qualifiedLeads: 0, wonCustomers, costPerWon, trigger: 'zero_qualified_leads' };
-  }
-  if (spend < CPA_GUARD_MIN_SPEND_DOLLARS) {
-    return { tripped: false, spend, qualifiedLeads, wonCustomers, costPerWon, trigger: null };
-  }
-  const tripped = wonCustomers === 0 || costPerWon > CPA_GUARD_MAX_COST_PER_WON_DOLLAR;
-  return { tripped, spend, qualifiedLeads, wonCustomers, costPerWon, trigger: tripped ? 'cpa_ceiling' : null };
-}
 
 function cpaAlertWhy(pushResult, liveGateOn) {
   if (liveGateOn && pushResult?.ok === false) {
@@ -882,12 +618,14 @@ async function applyCpaGuards(conn, picked, portfolio, problems, now) {
   for (const item of picked) {
     const { campaign, decision } = item;
     try {
-      const cpaGuard = await evaluateCpaGuard(conn, campaign, { now });
+      const cpaGuard = await routeFillCpa.evaluateCpaGuard(conn, campaign, { now });
+      if (cpaGuard.earlyZeroWinWarning) decision.cpa_guard = cpaGuard;
       if (!cpaGuard.tripped) continue;
       const reason = cpaGuard.trigger === 'zero_qualified_leads'
         ? `CPA guard: $${cpaGuard.spend} spent with 0 qualified leads`
         : `CPA guard: $${cpaGuard.spend} spent with ${cpaGuard.wonCustomers} won customer(s) (> $${CPA_GUARD_MAX_COST_PER_WON_DOLLAR}/won)`;
       applyStopDecision(decision, 'cpa_guard', cpaGuard, reason);
+      if (cpaGuard.latchError) problems.push(`${campaign.campaign_name}: CPA latch failed to persist (${cpaGuard.latchError})`);
     } catch (err) {
       markGuardFailure(item, problems, `${campaign.campaign_name}: CPA guard check failed (${err.message})`);
     }
@@ -979,6 +717,8 @@ async function applyLivePushes(conn, evaluated, portfolio, problems, now) {
   for (const item of evaluated) {
     if (item.decision.cpa_guard?.tripped) {
       await notifyCpaGuardTripped(item.campaign, item.entry.push, liveGateOn, now);
+    } else if (item.decision.cpa_guard?.earlyZeroWinWarning) {
+      await routeFillCpa.notifyEarlyZeroWinWarning(item.campaign, item.decision.cpa_guard, now);
     }
   }
   await portfolioSpendWatch.notifyPortfolioSpend(portfolio, { liveGateOn, pauseSummary, now });
@@ -1092,7 +832,7 @@ module.exports = {
   decideLine,
   diffLocations,
   evaluateMonthlyCapGuard: portfolioSpendWatch.evaluatePortfolioSpend,
-  evaluateCpaGuard,
+  evaluateCpaGuard: routeFillCpa.evaluateCpaGuard,
   recordRun,
   recordRouteFill,
 };
