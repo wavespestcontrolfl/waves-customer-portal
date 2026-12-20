@@ -1,5 +1,5 @@
 import { renderWithDidYouMean } from '../admin/DidYouMean';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { wdoFeeIsExplicitZero } from '@waves/report-redaction';
 import { cleanSearchInput } from '@search-query';
 import { ServicePickerSubtitle, TermiteInspectionHint } from '../schedule/ServiceSearchResults';
@@ -12,7 +12,7 @@ import { HOLD_UNKNOWN_MESSAGE } from '../admin/CollectionHoldNotice';
 import WdoIntelligenceBar from './WdoIntelligenceBar';
 import WdoSignaturePad from './WdoSignaturePad';
 import { applyProfileToWdoFindings, applyHistoryToWdoFindings } from '../../lib/wdoProfileToFindings';
-import { isDeliveryEmailUncertain } from '../../lib/projectAutoClose';
+import { invoiceDeliveryNote, isDeliveryEmailUncertain, sendMayHaveGoneOut } from '../../lib/projectAutoClose';
 import {
   isWdoFieldVisible,
   wdoSectionTwoContradictionClient,
@@ -270,6 +270,11 @@ async function deliverHeldInvoice(call, onConfirmAccepted) {
   return sent;
 }
 
+const SEND_OUTCOME_UNKNOWN = 'Connection dropped while sending. Open the report on the Reports page to verify status before retrying. Tap Save for later.';
+
+// This popup only ever makes the first send: the server refuses if the report already went out.
+const FIRST_SEND = { expected_sent: false };
+
 function heldSendConfirmText(preview) {
   const amount = Number(preview?.invoice?.total || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
   const release = preview?.report_hold_release || {};
@@ -296,18 +301,41 @@ function heldSendStopReason(sent) {
   return null;
 }
 
-function assertDeliveryReadyForClose(sent, documentLabel, { withInvoice = false, onUncertain } = {}) {
-  // Check uncertainty BEFORE !sent.sent: a normal WDO email timeout returns
-  // sent=false with email.uncertain=true and must disable retries instead of
-  // prompting a potentially duplicate invoice email.
-  if (isDeliveryEmailUncertain(sent)) {
-    onUncertain?.();
-    throw new Error('The email outcome is unknown. Check that the customer got it on the Reports page before finishing. Tap Save for later.');
-  }
-  if (!sent.sent) {
-    const noun = withInvoice ? `The invoice and ${documentLabel} were` : `The ${documentLabel} was`;
-    throw new Error(`${noun} not delivered. Please retry.`);
-  }
+// Why a send must not be repeated from here, or null when its answer is clear. The unknown email
+// outcome comes before `sent`: a WDO email timeout answers sent=false and may still arrive.
+function sendStopReason(answer) {
+  if (answer.code === 'report_already_sent') return 'This report was already sent, so nothing new went out. Open it on the Reports page to check it or send it again. Tap Save for later.';
+  if (isDeliveryEmailUncertain(answer)) return 'The email outcome is unknown. Check that the customer got it on the Reports page before finishing. Tap Save for later.';
+  return typeof answer.sent === 'boolean' ? null : SEND_OUTCOME_UNKNOWN;
+}
+
+function assertDelivered(sent, documentLabel, withInvoice = false) {
+  if (sent.sent) return;
+  const noun = withInvoice ? `The invoice and ${documentLabel} were` : `The ${documentLabel} was`;
+  throw new Error(`${noun} not delivered. Please retry.`);
+}
+
+// What already happened on the sign step and what is left: the first line that applies.
+function signStepSummary(signStep, { reportOnlyCompletion, allowInvoiceCompletion, savedCardLabel }) {
+  const certificate = signStep.requiresSignature === false;
+  const noun = certificate ? 'certificate' : 'report';
+  const saved = certificate ? 'Applicator attestation saved' : 'Signed';
+  const { invoiceDelivery, cardCompletion } = signStep;
+  const number = invoiceDelivery?.invoice?.invoice_number || '';
+  return [
+    [signStep.heldSendStopped && cardCompletion?.charged, `Card payment received. Check on the Reports page whether the customer got the ${noun} before it is sent again.`],
+    [signStep.heldSendStopped, `Check on the Reports page whether the customer got the ${noun} before it is sent again.`],
+    [invoiceDelivery?.report_held === true, `Invoice ${number} was sent. The report is held until the invoice is paid. Finish the service without sending anything again.`],
+    [invoiceDelivery, `Invoice ${number} and the customer’s ${noun} were delivered; finish the service without sending anything again.`],
+    [signStep.reportOnlyDelivery, `The customer’s ${noun} was delivered; finish the service without sending anything again.`],
+    [cardCompletion?.reportSent, `Card payment received and the customer’s ${noun} delivered. Finish the service without charging or sending again.`],
+    [cardCompletion?.charged, `Card payment received. Deliver the customer’s ${noun} and finish—this retry will not charge the card again.`],
+    [reportOnlyCompletion, `This visit is already paid or has no invoice balance. Send the ${noun} and finish the service.`],
+    [!certificate && !signStep.signature?.signed, 'Sign now to finish in one step — the FDACS-13645 report can’t be sent until the licensee signs. You can also sign later from the saved report.'],
+    [!allowInvoiceCompletion, certificate ? `${saved} — ready for office invoice delivery.` : `${saved} — saved for office review and invoice delivery.`],
+    [savedCardLabel, `${saved} — charge ${savedCardLabel} now, or send the invoice and ${noun} together.`],
+    [true, `${saved} — send the invoice and ${noun} now.`],
+  ].find(([applies]) => applies)[1];
 }
 
 // The sign step offers the hold only when the server does (report_payment_hold_available), the report is
@@ -505,12 +533,14 @@ export default function CreateProjectModal({
   };
 
   const [typesRegistry, setTypesRegistry] = useState(null);
+  const [typesFailed, setTypesFailed] = useState(false);
   const [productCatalog, setProductCatalog] = useState([]);
   const [scheduledApplicationPrefill, setScheduledApplicationPrefill] = useState(null);
   const [projectType, setProjectType] = useState(defaultProjectType || '');
   const isOfficialDocument = OFFICIAL_DOCUMENT_TYPES.has(projectType);
   const [customerId, setCustomerId] = useState(defaultCustomerId || '');
-  const { cards: customerCards } = useCustomerCards(customerId);
+  // Only the office can charge a saved card from here, so only the office asks for them.
+  const { cards: customerCards } = useCustomerCards(allowInvoiceCompletion ? customerId : '');
   const savedCardCandidate = chargeableCardOnFile(
     Array.isArray(customerCards)
       ? customerCards.filter((method) => !BANK_PAYMENT_METHOD_TYPES.has(
@@ -576,6 +606,9 @@ export default function CreateProjectModal({
   const [aiUseComms, setAiUseComms] = useState(true);
   const [error, setError] = useState(null);
   const [createdProject, setCreatedProject] = useState(null);
+  // The fields as the server last stored them; null until the first save.
+  const [savedFields, setSavedFields] = useState(null);
+  const fieldsSnapshot = () => JSON.stringify({ projectDate, title, findings, recommendations });
   // One-page official-document completion: after a successful save, the sheet
   // stays open for the remaining delivery action instead of detouring to the
   // legacy project editor. WDO adds its canvas signature here; pre-treatment
@@ -605,7 +638,7 @@ export default function CreateProjectModal({
   const [completionAction, setCompletionAction] = useState(null);
 
   function requestClose() {
-    if (photoQueue.length && !confirm('Discard unsaved report edits?')) return;
+    if (hasUnsavedEdits && !confirm('Discard unsaved report edits?')) return;
     if (createdProject && onCreated) onCreated(createdProject);
     onClose?.();
   }
@@ -682,19 +715,20 @@ export default function CreateProjectModal({
   photoQueueRef.current = photoQueue;
   const [uploadProgress, setUploadProgress] = useState({ done: 0, total: 0 });
 
-  // Files cannot join the localStorage draft, so protect them through both
-  // browser departure and the Tech portal's existing history lock. The host
-  // callback is optional because admin surfaces also mount this component.
+  // Files cannot join the localStorage draft, and once the report is saved neither do later
+  // edits, so protect both through browser departure and the Tech portal's existing history
+  // lock. The host callback is optional because admin surfaces also mount this component.
+  const hasUnsavedEdits = photoQueue.length > 0 || (savedFields !== null && savedFields !== fieldsSnapshot());
   useEffect(() => {
-    onPendingPhotosChange?.(photoQueue.length > 0);
-  }, [onPendingPhotosChange, photoQueue.length]);
+    onPendingPhotosChange?.(hasUnsavedEdits);
+  }, [onPendingPhotosChange, hasUnsavedEdits]);
   useEffect(() => () => onPendingPhotosChange?.(false), [onPendingPhotosChange]);
   useEffect(() => {
-    if (!photoQueue.length) return undefined;
+    if (!hasUnsavedEdits) return undefined;
     const warn = (event) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [photoQueue.length]);
+  }, [hasUnsavedEdits]);
 
   // --- Draft auto-save (localStorage) ---
   // Mirrors the completion-form draft pattern: debounced save of the typed
@@ -826,12 +860,18 @@ export default function CreateProjectModal({
     setShowDraftPrompt(false);
   }
 
-  useEffect(() => {
-    adminFetch('/admin/projects/types')
-      .then(r => r.json())
-      .then(d => setTypesRegistry(d.types))
-      .catch(() => setError('Could not load project types'));
+  const loadTypes = useCallback(async () => {
+    setTypesFailed(false);
+    try {
+      const r = await adminFetch('/admin/projects/types');
+      const d = await r.json();
+      if (!r.ok || !d.types) throw new Error('no types');
+      setTypesRegistry(d.types);
+    } catch {
+      setTypesFailed(true);
+    }
   }, []);
+  useEffect(() => { loadTypes(); }, [loadTypes]);
 
   useEffect(() => {
     if (!customerId) {
@@ -1588,6 +1628,7 @@ export default function CreateProjectModal({
     }
     setSaving(true);
     setError(null);
+    const fieldsSent = fieldsSnapshot();
     try {
       const usingDefaultCustomerLink = defaultCustomerId && customerId === defaultCustomerId;
       const scheduledServiceId = usingDefaultCustomerLink ? defaultScheduledServiceId || null : null;
@@ -1637,6 +1678,7 @@ export default function CreateProjectModal({
         }
       }
       const projectId = data.project.id;
+      setSavedFields(fieldsSent);
 
       // Upload queued photos one by one. Kept serial so a mid-upload failure
       // reports accurate progress; volume is typically small (5–30 photos).
@@ -1655,12 +1697,8 @@ export default function CreateProjectModal({
           try {
             const uploadRes = await adminFetch(`/admin/projects/${projectId}/photos`, { method: 'POST', body: fd, headers: {} });
             if (!uploadRes.ok) {
-              let message = 'upload failed';
-              try {
-                const body = await uploadRes.json();
-                message = body?.error || message;
-              } catch { /* keep fallback */ }
-              throw new Error(message);
+              const body = await uploadRes.json().catch(() => null);
+              throw new Error(body?.error || 'upload failed');
             }
           } catch (err) {
             failedUploads.push(`${ph.file.name}: ${err.message || 'upload failed'}`);
@@ -1677,7 +1715,6 @@ export default function CreateProjectModal({
           setError(`Project draft was saved, but some photos did not upload. Retry Save Draft to upload the remaining photo${failedUploads.length === 1 ? '' : 's'}. ${failedUploads.join('; ')}`);
           return;
         }
-        if (holdSaveForQueuedPhotos()) return;
       }
 
       // A picker may have opened before Save and resolve during the project
@@ -1694,13 +1731,18 @@ export default function CreateProjectModal({
         if (projectType === WDO_PROJECT_TYPE || allowInvoiceCompletion) {
           try {
             const dr = await adminFetch(`/admin/projects/${data.project.id}`);
-            const dd = await dr.json().catch(() => null);
-            if (dr.ok) detailPayload = dd || null;
+            if (dr.ok) detailPayload = await dr.json();
           } catch { /* prefill only */ }
         }
         // The signer-prefill request is another await boundary where a native
         // picker can finish. Keep that File on the editable step for retry.
         if (holdSaveForQueuedPhotos()) return;
+        // The next step's buttons follow this visit's billing. Without it, a visit that is
+        // already paid would be offered a second invoice.
+        if (allowInvoiceCompletion && (!detailPayload || detailPayload.closeoutPreview === null)) {
+          setError('Saved, but the billing for this visit did not load. Save again to continue.');
+          return;
+        }
         const detail = detailPayload?.project || null;
         setSignStep({
           project: data.project,
@@ -1778,6 +1820,27 @@ export default function CreateProjectModal({
     return payload;
   }
 
+  // Takes every send button off the sign step: the office checks the report first.
+  function stopSending() {
+    setSignStep(prev => (prev ? { ...prev, heldSendStopped: true } : prev));
+  }
+
+  // One POST that emails and texts the customer. An unknown outcome, or a report that already
+  // went out, leaves no button on screen that would send again.
+  async function sendToCustomer(post, fallbackMessage) {
+    let answer;
+    try {
+      answer = await readProjectAction(await post(), fallbackMessage);
+    } catch (e) {
+      if (e.payload?.code !== 'report_already_sent' && !sendMayHaveGoneOut(e)) throw e;
+      answer = e.payload || {};
+    }
+    const stopReason = sendStopReason(answer);
+    if (!stopReason) return answer;
+    stopSending();
+    throw new Error(stopReason);
+  }
+
   // heldDelivery: a held send the hold button already delivered — this only closes the service.
   async function sendInvoiceAndFinish(heldDelivery) {
     const requiresSignature = signStep?.requiresSignature !== false;
@@ -1804,20 +1867,14 @@ export default function CreateProjectModal({
           style: 'currency',
           currency: 'USD',
         });
-        const deliveryExplanation = `The customer receives the invoice, payment link, and ${documentLabel} now.`;
+        const deliveryExplanation = invoiceDeliveryNote(preview, documentLabel);
         if (!confirm(`Send the ${amount} invoice now and finish this service?\n\n${deliveryExplanation}`)) return;
 
-        const sendResponse = await adminFetch(
-          `/admin/projects/${signStep.project.id}/send-with-invoice`,
-          {
-            method: 'POST',
-            body: {
-              ...(preview?.invoice?.id ? { invoice_id: preview.invoice.id } : {}),
-            },
-          },
-        );
-        const sent = await readProjectAction(sendResponse, `Could not send the ${documentLabel} invoice`);
-        assertDeliveryReadyForClose(sent, documentLabel, { withInvoice: true, onUncertain: () => setSignStep(prev => (prev ? { ...prev, heldSendStopped: true } : prev)) });
+        const sent = await sendToCustomer(() => adminFetch(`/admin/projects/${signStep.project.id}/send-with-invoice`, {
+          method: 'POST',
+          body: preview?.invoice?.id ? { invoice_id: preview.invoice.id } : {},
+        }), `Could not send the ${documentLabel} invoice`);
+        assertDelivered(sent, documentLabel, true);
         invoiceDelivery = sent;
         // Persist this boundary in local UI state before attempting close. If
         // closeout fails, Retry finishes the service without emailing a second
@@ -1865,11 +1922,9 @@ export default function CreateProjectModal({
       );
       sent = await deliverHeldInvoice(call, () => { sendAttempted = true; });
     } catch (e) {
-      const definiteNonDelivery = e?.definiteNotSent === true
-        || (Number.isInteger(e?.status) && e.status >= 400 && e.status < 500);
-      if (sendAttempted && !definiteNonDelivery) {
-        setSignStep(prev => (prev ? { ...prev, heldSendStopped: true } : prev));
-        setError('Connection dropped while sending. Open the report on the Reports page to verify status before retrying. Tap Save for later.');
+      if (sendAttempted && sendMayHaveGoneOut(e)) {
+        stopSending();
+        setError(SEND_OUTCOME_UNKNOWN);
       } else {
         setError(e.message || 'Could not send the WDO invoice');
       }
@@ -1880,7 +1935,7 @@ export default function CreateProjectModal({
     if (!sent) return;
     const stopReason = heldSendStopReason(sent);
     if (stopReason) {
-      setSignStep(prev => (prev ? { ...prev, heldSendStopped: true } : prev));
+      stopSending();
       setError(stopReason);
       return;
     }
@@ -1901,12 +1956,11 @@ export default function CreateProjectModal({
     let reportOnlyDelivery = signStep.reportOnlyDelivery || null;
     try {
       if (!reportOnlyDelivery) {
-        const sendResponse = await adminFetch(`/admin/projects/${signStep.project.id}/send`, {
+        const sent = await sendToCustomer(() => adminFetch(`/admin/projects/${signStep.project.id}/send`, {
           method: 'POST',
-          body: {},
-        });
-        const sent = await readProjectAction(sendResponse, `Could not send the ${documentLabel}`);
-        assertDeliveryReadyForClose(sent, documentLabel, { onUncertain: () => setSignStep(prev => (prev ? { ...prev, heldSendStopped: true } : prev)) });
+          body: FIRST_SEND,
+        }), `Could not send the ${documentLabel}`);
+        assertDelivered(sent, documentLabel);
         reportOnlyDelivery = sent;
         setSignStep(prev => (prev ? { ...prev, reportOnlyDelivery: sent } : prev));
       }
@@ -2008,12 +2062,8 @@ export default function CreateProjectModal({
       }
 
       if (!cardCompletion.reportSent) {
-        const sendResponse = await adminFetch(`/admin/projects/${signStep.project.id}/send`, {
-          method: 'POST',
-          body: {},
-        });
-        const delivered = await readProjectAction(
-          sendResponse,
+        const delivered = await sendToCustomer(
+          () => adminFetch(`/admin/projects/${signStep.project.id}/send`, { method: 'POST', body: FIRST_SEND }),
           `Payment succeeded, but the ${documentLabel} could not be delivered. Tap Deliver & finish to retry; the card will not be charged again.`,
         );
         if (!delivered.sent) {
@@ -2063,6 +2113,13 @@ export default function CreateProjectModal({
     }
     onClose?.();
   }
+
+  // In both footers, beside the button that caused it.
+  const errorBox = error && (
+    <div role="alert" style={{ width: '100%', boxSizing: 'border-box', padding: '8px 12px', background: `${P.red}22`, border: `1px solid ${P.red}`, borderRadius: 8, color: P.red, fontSize: 13, lineHeight: 1.4 }}>
+      {error}
+    </div>
+  );
 
   // Portaled to <body>: rendered inline the overlay is trapped in the page's
   // stacking context, so the admin header/tab bar (and tech chrome) paint over
@@ -2176,10 +2233,9 @@ export default function CreateProjectModal({
                   // localStorage draft that survives this handoff, so make
                   // the tech choose instead of silently dropping evidence
                   // shots (Codex r3 P2).
-                  if (photoQueue.length
-                    && !confirm(`${photoQueue.length} queued photo${photoQueue.length === 1 ? '' : 's'} will be discarded if you open appointment details before saving. Continue?`)) {
-                    return;
-                  }
+                  if (hasUnsavedEdits && !confirm(photoQueue.length
+                    ? `${photoQueue.length} queued photo${photoQueue.length === 1 ? '' : 's'} will be discarded if you open appointment details before saving. Continue?`
+                    : 'Discard unsaved report edits?')) return;
                   if (createdProject && onCreated) onCreated(createdProject);
                   onViewDetails(createdProject || null);
                 }}
@@ -2217,44 +2273,9 @@ export default function CreateProjectModal({
               {signStep.requiresSignature === false ? '✓ Certificate saved' : '✓ Report draft saved'}
             </div>
             <div style={{ fontSize: 13, color: P.muted, lineHeight: 1.45, fontFamily: P.bodyFont }}>
-              {signStep.invoiceDelivery
-                ? `Invoice ${signStep.invoiceDelivery.invoice?.invoice_number || ''} and the customer’s ${signStep.requiresSignature === false ? 'certificate' : 'report'} were delivered; finish the service without sending anything again.`
-                : signStep.reportOnlyDelivery
-                  ? `The customer’s ${signStep.requiresSignature === false ? 'certificate' : 'report'} was delivered; finish the service without sending anything again.`
-                : signStep.cardCompletion?.charged
-                  ? signStep.cardCompletion.reportSent
-                    ? `Card payment received and the customer’s ${signStep.requiresSignature === false ? 'certificate' : 'report'} delivered. Finish the service without charging or sending again.`
-                    : `Card payment received. Deliver the customer’s ${signStep.requiresSignature === false ? 'certificate' : 'report'} and finish—this retry will not charge the card again.`
-                : reportOnlyCompletion
-                  ? `This visit is already paid or has no invoice balance. Send the ${signStep.requiresSignature === false ? 'certificate' : 'report'} and finish the service.`
-                : signStep.requiresSignature === false
-                  ? allowInvoiceCompletion
-                    ? savedCard
-                      ? `Applicator attestation saved — charge ${savedCardLabel} now, or send the invoice and certificate together.`
-                      : 'Applicator attestation saved — send the invoice and certificate now.'
-                    : 'Applicator attestation saved — ready for office invoice delivery.'
-                  : signStep.signature?.signed
-                    ? allowInvoiceCompletion
-                      ? savedCard
-                        ? `Signed — charge ${savedCardLabel} now, or send the invoice and report together.`
-                        : 'Signed — send the invoice and report now.'
-                      : 'Signed — saved for office review and invoice delivery.'
-                    : 'Sign now to finish in one step — the FDACS-13645 report can’t be sent until the licensee signs. You can also sign later from the saved report.'}
+              {signStepSummary(signStep, { reportOnlyCompletion, allowInvoiceCompletion, savedCardLabel })}
             </div>
-            {error && (
-              <div style={{
-                padding: '9px 12px',
-                background: `${P.red}12`,
-                border: `1px solid ${P.red}`,
-                borderRadius: 8,
-                color: P.red,
-                fontSize: 13,
-                lineHeight: 1.4,
-              }}>
-                {error}
-              </div>
-            )}
-            {signStep.requiresSignature !== false && !signStep.invoiceDelivery && !signStep.reportOnlyDelivery && !signStep.cardCompletion?.charged && (
+            {signStep.requiresSignature !== false && !signStep.heldSendStopped && !signStep.invoiceDelivery && !signStep.reportOnlyDelivery && !signStep.cardCompletion?.charged && (
               <>
                 {(() => {
                   const sectionTwoIssue = !signStep.signature?.signed ? wdoSectionTwoIssueClient(findings) : null;
@@ -2346,6 +2367,7 @@ export default function CreateProjectModal({
             display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'stretch',
             ...(isFullHeight ? { flexShrink: 0, paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' } : {}),
           }}>
+            {errorBox}
             {signStep.requiresSignature !== false && !signStep.signature?.signed && (
               <span style={{ fontSize: 12, color: P.muted, fontFamily: P.bodyFont }}>
                 Unsigned reports can’t be sent yet.
@@ -2353,6 +2375,7 @@ export default function CreateProjectModal({
             )}
             {allowInvoiceCompletion
               && reportOnlyCompletion
+              && !signStep.heldSendStopped
               && (signStep.requiresSignature === false || signStep.signature?.signed || signStep.reportOnlyDelivery) && (
               <button
                 type="button"
@@ -2502,7 +2525,7 @@ export default function CreateProjectModal({
           }}
         >
           {/* Restore saved draft */}
-          {showDraftPrompt && (
+          {showDraftPrompt && !createdProject && (
             <div style={{
               background: theme === 'light' ? P.card : P.bg,
               border: `1px solid ${P.accent}`,
@@ -2542,6 +2565,16 @@ export default function CreateProjectModal({
               the description + FDACS link stay. A legacy visit that offers
               both compliance types keeps the picker. */}
           <div>
+            {typesFailed && (
+              <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 10, color: P.red, fontSize: 14, marginBottom: 8 }}>
+                Could not load the report fields.
+                <button
+                  type="button"
+                  onClick={loadTypes}
+                  style={{ minHeight: 44, padding: '0 14px', borderRadius: 8, background: P.card, color: P.text, border: `1px solid ${P.border}`, fontSize: 14, cursor: 'pointer' }}
+                >Try again</button>
+              </div>
+            )}
             {!(isSheet && visibleTypes.length <= 1 && projectType) && (
             <>
             <label style={labelStyle}>Project type *</label>
@@ -2552,6 +2585,8 @@ export default function CreateProjectModal({
                   <button
                     key={key}
                     type="button"
+                    // The report is saved under this type and customer: a retry updates it.
+                    disabled={saving || Boolean(createdProject)}
                     onClick={() => {
                       // Click-driven content selection — no input event
                       // fires, so mark the draft dirty here (Codex r14 P3).
@@ -2600,7 +2635,7 @@ export default function CreateProjectModal({
                 border: `1px solid ${P.border}`,
               }}>
                 <span style={{ fontSize: 13, color: P.text }}>{customerLabel || customerId}</span>
-                {!(isSheet && defaultCustomerId) && (
+                {!(isSheet && defaultCustomerId) && !saving && !createdProject && (
                   <button
                     type="button"
                     onClick={() => { setCustomerId(''); setCustomerLabel(''); setCustomerQuery(''); setSelectedCustomer(null); prefillCustomerRef.current = null; clearWdoFindingsFromCustomer(); }}
@@ -3010,6 +3045,7 @@ export default function CreateProjectModal({
               <div>
                 <label style={labelStyle}>Photos (optional)</label>
                 <PhotoQueue
+                  key={projectType}
                   queue={photoQueue}
                   setQueue={setPhotoQueue}
                   categories={typeCfg.photoCategories}
@@ -3040,11 +3076,7 @@ export default function CreateProjectModal({
           display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'flex-end',
           ...(isFullHeight ? { flexShrink: 0, paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' } : {}),
         }}>
-          {error && (
-            <div role="alert" style={{ flexBasis: '100%', boxSizing: 'border-box', padding: '8px 12px', background: `${P.red}22`, border: `1px solid ${P.red}`, borderRadius: 8, color: P.red, fontSize: 13 }}>
-              {error}
-            </div>
-          )}
+          {errorBox}
           <button
             type="button"
             onClick={() => !saving && requestClose()}
