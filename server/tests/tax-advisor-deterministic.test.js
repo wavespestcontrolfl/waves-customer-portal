@@ -108,6 +108,7 @@ const TaxAdvisor = require('../services/tax-advisor');
 const { taxDate, formatFilingPeriods } = TaxAdvisor;
 
 beforeEach(() => {
+  jest.useFakeTimers().setSystemTime(new Date('2026-04-20T11:00:00Z'));
   jest.clearAllMocks();
   dbState.tablesQueried = [];
   dbState.whereClauses = [];
@@ -278,6 +279,21 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     ]);
   });
 
+  test('missing revenue tables never become verified zero receipts or zero sales tax', async () => {
+    const raw = mockDb.raw.getMockImplementation();
+    mockDb.raw.mockImplementation((sql) => {
+      if (sql.includes('::regclass')) throw Object.assign(new Error('relation missing'), { code: '42P01' });
+      return raw(sql);
+    });
+    try {
+      const gaps = [];
+      const result = await TaxAdvisor.gatherFinancialSnapshot(gaps);
+      expect(result).toMatchObject({ ytdRevenue: null, ytdTaxCollected: null, ytdExpenses: 0 });
+      expect(gaps).toEqual(expect.arrayContaining(['revenue', 'sales tax collected']));
+      expect(mockPaidRevenueForWindow).not.toHaveBeenCalled();
+    } finally { mockDb.raw.mockImplementation(raw); }
+  });
+
   test('January 1 has no completed day in the new year and reads no unfinished books', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2027-01-01T12:00:00Z'));
     const report = await TaxAdvisor.generateWeeklyReport({ useAi: false });
@@ -301,6 +317,9 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     expect(mockTotals).toHaveBeenCalledWith(mockDb, '2026-04-01', '2026-04-14');
     expect(result.by_category).toContainEqual({ category: 'Finalized wages and employer taxes', total: 250.29, deductible: 250.29, count: 2 });
     expect(result.finalized_payroll).toMatchObject({ total: 250.29, count: 2 });
+    mockTotals.mockResolvedValue({ total: 250.29, wages: 230, employerTaxes: 20.29, checks: 2 });
+    const taxes = await executeTaxTool('get_expenses', { category: 'employer taxes' });
+    expect(taxes.finalized_payroll).toMatchObject({ total: 20.29, deductible: 20.29 });
     mockTotals.mockClear();
     await executeTaxTool('get_expenses', { vendor: 'Auto shop' });
     expect(mockTotals).not.toHaveBeenCalled();

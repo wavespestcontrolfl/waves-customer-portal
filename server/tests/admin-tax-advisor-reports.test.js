@@ -369,4 +369,8 @@ test('a calendar alert leaves pending counts when its filing closes, without los
     const ids = (await loadAdvisorAlerts()).map((a) => a.id);
     expect(ids).toEqual(status === 'upcoming' ? ['calendar', 'other', 'history'] : ['other', 'history']);
   }
+  for (const filings of [[], [{ id: filingId, status: 'upcoming', due_date: '2026-08-20' }]]) {
+    state.filings = filings;
+    expect((await loadAdvisorAlerts()).map((a) => a.id)).toEqual(['other', 'history']);
+  }
 });

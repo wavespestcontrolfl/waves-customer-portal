@@ -36,9 +36,9 @@ const loadAdvisorAlerts = async (status) => {
   const links = new Map(alerts.map((a) => [a, linkedFilings(a)]));
   const ids = [...new Set([...links.values()].flat())];
   if (!ids.length) return alerts;
-  const filings = await db('tax_filing_calendar').whereIn('id', ids).select('id', 'status');
-  const closed = new Set(filings.filter((f) => CLOSED_FILING_STATUSES.includes(f.status)).map((f) => f.id));
-  return alerts.filter((a) => !links.get(a).length || !links.get(a).every((id) => closed.has(id)));
+  const filings = await db('tax_filing_calendar').whereIn('id', ids).select('id', 'status', 'due_date');
+  const open = new Map(filings.filter((f) => !CLOSED_FILING_STATUSES.includes(f.status)).map((f) => [f.id, dateOnlyString(f.due_date)]));
+  return alerts.filter((a) => !links.get(a).length || links.get(a).some((id) => open.get(id) === dateOnlyString(a.action_by_date)));
 };
 function formatAdvisorReport(r, brief) {
   if (!r) return null;

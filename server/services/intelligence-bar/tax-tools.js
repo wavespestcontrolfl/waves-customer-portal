@@ -218,9 +218,17 @@ async function getTaxDashboard(yearInput) {
 
 
 async function matchingPayroll({ vendor, category }, from, through) {
-  if (vendor || from > through || (category && !('payroll ' + WAGE_CATEGORY).toLowerCase().includes(category.toLowerCase()))) return null;
-  const { total, checks } = await payRunTotals(db, from, through);
-  return { category: WAGE_CATEGORY, total, deductible: total, count: checks };
+  if (vendor || from > through) return null;
+  const key = (category || 'payroll').trim().toLowerCase();
+  const components = new Map([
+    ['payroll', 'total'], [WAGE_CATEGORY.toLowerCase(), 'total'], ['wages', 'wages'],
+    ['employer taxes', 'employerTaxes'], ['payroll taxes', 'employerTaxes'],
+    ['employee benefits', 'employeeBenefits'], ['retirement contributions', 'retirementContributions'],
+  ]);
+  const field = components.get(key);
+  if (!field) return null;
+  const payroll = await payRunTotals(db, from, through), total = payroll[field];
+  return { category: field === 'total' ? WAGE_CATEGORY : key, total, deductible: total, count: payroll.checks };
 }
 
 function filteredExpenses({ category, vendor, deductible_only }, year, from, through, wages) {

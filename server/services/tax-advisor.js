@@ -564,9 +564,13 @@ Please search for current FL and federal tax changes, then provide your analysis
     };
     // A sync finishing during the reads cannot certify amounts read before it.
     const provisional = await provisionalRevenue(endDate).catch(() => true);
+    // P&L tolerates missing tables on older installs. The advisor must not turn those gaps into $0.
+    const sources = Promise.resolve().then(() => db.raw(
+      "SELECT 'payments'::regclass, 'invoices'::regclass, 'estimate_deposits'::regclass, 'stripe_payout_transactions'::regclass",
+    ));
     const [paid, tax, expenses] = await Promise.all([
-      paidRevenueForWindow(db, startDate, endDate).then(finiteNum).catch((err) => noteGap(gaps, 'revenue', err, null)),
-      salesTaxCollectedForWindow(db, startDate, endDate).then(finiteNum).catch((err) => noteGap(gaps, 'sales tax collected', err, null)),
+      sources.then(() => paidRevenueForWindow(db, startDate, endDate)).then(finiteNum).catch((err) => noteGap(gaps, 'revenue', err, null)),
+      sources.then(() => salesTaxCollectedForWindow(db, startDate, endDate)).then(finiteNum).catch((err) => noteGap(gaps, 'sales tax collected', err, null)),
       advisorExpenses(year, startDate, endDate).catch((err) => noteGap(gaps, 'year-to-date expenses', err, null)),
     ]);
     return {
