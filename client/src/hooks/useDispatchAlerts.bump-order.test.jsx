@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { bumpOrderTieBreak, mergeAlertBroadcast, mergeHydration } from './useDispatchAlerts';
+import {
+  DECISION_ONLY_ALERT_TYPES,
+  alertPriorityRank,
+  bumpOrderTieBreak,
+  compareAlerts,
+  mergeAlertBroadcast,
+  mergeHydration,
+} from './useDispatchAlerts';
+import serverDispatchAlerts from '../../../server/services/dispatch-alerts';
 
 describe('bumpOrderTieBreak (tech-out batch ordering)', () => {
   const at = (bump) => ({ created_at: '2026-09-24T12:00:00Z', payload: bump == null ? {} : { bump_order: bump } });
@@ -58,5 +66,37 @@ describe('mergeHydration', () => {
 
   it('does not resurrect a card that resolved while the GET was in flight', () => {
     expect(mergeHydration([], [{ id: 'a', created_at: '2026-09-24T12:00:00Z' }], new Set(['a']), () => false)).toEqual([]);
+  });
+
+  it('sorts critical before visit_not_closed_out before warn before info, regardless of recency', () => {
+    const fetched = [
+      { id: 'info-new', type: 'follow_up_needed', severity: 'info', created_at: '2026-12-20T10:00:00Z' },
+      { id: 'warn-new', type: 'schedule_route_quality', severity: 'warn', created_at: '2026-12-20T09:11:00Z' },
+      { id: 'decision-mid', type: 'visit_not_closed_out', severity: 'warn', created_at: '2026-12-19T23:00:00Z' },
+      { id: 'crit-old', type: 'tech_late', severity: 'critical', created_at: '2026-12-19T23:30:00Z' },
+      { id: 'crit-older', type: 'tech_late', severity: 'critical', created_at: '2026-12-18T20:00:00Z' },
+    ];
+    const out = mergeHydration([], fetched, null, () => false);
+    expect(out.map((a) => a.id)).toEqual(['crit-old', 'crit-older', 'decision-mid', 'warn-new', 'info-new']);
+  });
+
+  it('keeps a newer warn broadcast below an older critical card and preserves rank on partial updates', () => {
+    const crit = { id: 'c1', type: 'tech_late', severity: 'critical', created_at: '2026-12-19T23:30:00Z', payload: {} };
+    const warn = { id: 'w1', type: 'schedule_route_quality', severity: 'warn', created_at: '2026-12-20T09:11:00Z', payload: {} };
+    const afterWarn = mergeAlertBroadcast([crit], warn);
+    expect(afterWarn.map((a) => a.id)).toEqual(['c1', 'w1']);
+
+    // Partial update without severity must merge before sorting so c1 stays above w1.
+    const afterPartial = mergeAlertBroadcast(afterWarn, { id: 'c1', payload: { noted: true } });
+    expect(afterPartial.map((a) => a.id)).toEqual(['c1', 'w1']);
+    expect(afterPartial[0].payload.noted).toBe(true);
+  });
+
+  it('handles invalid or missing created_at without breaking sort stability and matches server DECISION_ONLY_ALERT_TYPES', () => {
+    const bad = { id: 'bad', severity: 'warn', created_at: 'not-a-date' };
+    const good = { id: 'good', severity: 'warn', created_at: '2026-12-20T01:00:00Z' };
+    expect([bad, good].sort(compareAlerts).map((a) => a.id)).toEqual(['good', 'bad']);
+    expect(alertPriorityRank({ severity: 'critical' })).toBe(0);
+    expect(DECISION_ONLY_ALERT_TYPES).toEqual(serverDispatchAlerts.DECISION_ONLY_ALERT_TYPES);
   });
 });

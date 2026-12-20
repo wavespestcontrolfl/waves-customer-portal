@@ -1,10 +1,15 @@
 'use strict';
 // Pure timing, arrival-history, and push-freshness helpers for no-show-detector.js (no DB imports at module scope).
 const { etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 
 const ASSIGNED_STAGE1_MINUTES = 105; // 15 min left in 2h window (owner 2026-12-18)
 const UNASSIGNED_STAGE1_MINUTES = 45; // preserved for unassigned office escalation
 const PUSH_FRESHNESS_MS = 60 * 60000;
+// Explicit human admin reschedules (owner ruling 2026-12-20). Excludes automated
+// moves (auto_dispatch, day_replan, system) and tech self-moves ('tech').
+const ADMIN_RESCHEDULE_INITIATORS = Object.freeze(['admin', 'admin_ib', 'admin_bulk']);
+const ACTIVE_TRACKING_STATUSES = new Set(['pending', 'confirmed', 'en_route', 'on_site']);
 const instant = (v) => (v == null ? NaN : new Date(v).getTime());
 const stage1MinutesFor = (hasAssignableTech) => (hasAssignableTech ? ASSIGNED_STAGE1_MINUTES : UNASSIGNED_STAGE1_MINUTES);
 
@@ -58,6 +63,78 @@ async function loadArrivalHistory(conn, visitIds, { now = new Date() } = {}) {
     map.get(key).push(row.transitioned_at);
   }
   return map;
+}
+async function loadAdminReschedules(conn, visitIds, { now = new Date() } = {}) {
+  const ids = [...new Set((visitIds || []).filter(Boolean).map(String))];
+  if (!ids.length) return new Map();
+  const rows = await conn('reschedule_log')
+    .whereIn('scheduled_service_id', ids)
+    .whereIn('initiated_by', ADMIN_RESCHEDULE_INITIATORS)
+    .whereNotNull('new_date')
+    .whereRaw('(new_date IS DISTINCT FROM original_date OR new_window IS DISTINCT FROM original_window)')
+    .where('created_at', '<=', now)
+    .orderBy('created_at', 'desc')
+    .select('id', 'scheduled_service_id', 'created_at', 'original_date', 'new_date', 'original_window', 'new_window');
+  const latest = new Map();
+  for (const row of rows) {
+    const key = String(row.scheduled_service_id);
+    if (!latest.has(key)) latest.set(key, row);
+  }
+  return latest;
+}
+function scheduledSlotStartMs(visit) {
+  const day = dateOnlyString(visit?.scheduled_date);
+  const hm = String(visit?.window_start || '').trim().slice(0, 5);
+  if (!day || !/^\d{2}:\d{2}$/.test(hm)) return null;
+  const parsed = parseETDateTime(`${day}T${hm}`);
+  return parsed instanceof Date && Number.isFinite(parsed.getTime()) ? parsed.getTime() : null;
+}
+function latestAdminMoveAfter(member, adminReschedules, promiseAt, nowMs) {
+  const move = adminReschedules.get(String(member?.id || ''));
+  const moveAt = instant(move?.created_at);
+  if (!Number.isFinite(moveAt) || moveAt > nowMs) return null;
+  if (Number.isFinite(promiseAt) && moveAt <= promiseAt) return null;
+  return move;
+}
+function findSupersedingAdminMove(liveMembers, adminReschedules, promiseAt, promisedStart, nowMs) {
+  let latestMove = null;
+  for (const member of liveMembers) {
+    const move = latestAdminMoveAfter(member, adminReschedules, promiseAt, nowMs);
+    if (move) {
+      if (!latestMove || instant(move.created_at) > instant(latestMove.created_at)) latestMove = move;
+    } else if (Number.isFinite(promisedStart) && scheduledSlotStartMs(member) === promisedStart) {
+      return null;
+    }
+  }
+  return latestMove;
+}
+// Re-anchor arrival tracking to the visit's current slot after an explicit human
+// admin reschedule (owner 2026-12-20). Keeps told-visits / auto-dispatch promise
+// reads untouched, keeps automated-move safeguards intact, preserves unmoved
+// grouped siblings, and restores the original promise if moved back to that slot.
+function earliestScheduledStartMs(liveMembers) {
+  const starts = liveMembers.map(scheduledSlotStartMs).filter(Number.isFinite);
+  return starts.length ? Math.min(...starts) : null;
+}
+function effectiveTrackingPromise(opts) {
+  const { members, visit, promise, adminReschedules, now } = opts || {};
+  if (!promise || !(adminReschedules instanceof Map) || !adminReschedules.size) return promise;
+  const sourceMembers = Array.isArray(members) && members.length ? members : (visit ? [visit] : []);
+  const liveMembers = sourceMembers.filter((m) => ACTIVE_TRACKING_STATUSES.has(m?.status));
+  if (!liveMembers.length) return promise;
+  const promisedStart = instant(promise.start_at);
+  const nowMs = instant(now || new Date());
+  const latestMove = findSupersedingAdminMove(liveMembers, adminReschedules, instant(promise.communicated_at), promisedStart, nowMs);
+  if (!latestMove) return promise;
+  const currentStart = earliestScheduledStartMs(liveMembers);
+  if (currentStart !== null && currentStart === promisedStart) return promise;
+  return {
+    ...promise,
+    start_at: currentStart != null ? new Date(currentStart).toISOString() : null,
+    communicated_at: latestMove.created_at,
+    source: 'admin_reschedule',
+    source_id: latestMove.id || promise.source_id,
+  };
 }
 async function loadAssignableTechIds(conn, techIds) {
   const ids = [...new Set((techIds || []).filter(Boolean).map(String))];
@@ -186,4 +263,4 @@ async function reconcileStretchBells(conn, { allowReopen = true } = {}) {
     .update({ ...DONE_CLEARED, read_at: conn.raw('COALESCE(read_at, NOW())') });
   return { closed: Number(closed) || 0, reopened: Number(reopened) || 0 };
 }
-module.exports = { ASSIGNED_STAGE1_MINUTES, UNASSIGNED_STAGE1_MINUTES, PUSH_FRESHNESS_MS, stage1MinutesFor, formatETClock, standingWindowFloor, hasHistoricalArrival, isFreshTrackingPush, loadArrivalHistory, loadAssignableTechIds, loadRecipientTech, isOwnerTechnician, lateStretchFor, stretchAlertBell, officeTrackingBell, reconcileStretchBells };
+module.exports = { ASSIGNED_STAGE1_MINUTES, UNASSIGNED_STAGE1_MINUTES, PUSH_FRESHNESS_MS, ADMIN_RESCHEDULE_INITIATORS, stage1MinutesFor, formatETClock, standingWindowFloor, hasHistoricalArrival, isFreshTrackingPush, loadArrivalHistory, loadAdminReschedules, scheduledSlotStartMs, effectiveTrackingPromise, loadAssignableTechIds, loadRecipientTech, isOwnerTechnician, lateStretchFor, stretchAlertBell, officeTrackingBell, reconcileStretchBells };
