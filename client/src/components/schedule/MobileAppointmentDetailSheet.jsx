@@ -348,8 +348,7 @@ export default function MobileAppointmentDetailSheet({
 
   // Nested overlays own their Escape key. Otherwise the shared modal hook
   // reaches the same save-aware close path as both visible close controls.
-  const [noTreatmentOpen, setNoTreatmentOpen] = useState(false);
-  const nestedOverlayOpen = [showCustomer, showRainOut, showOutcome, showPrepaySwitch, noTreatmentOpen].some(Boolean);
+  const nestedOverlayOpen = [showCustomer, showRainOut, showOutcome, showPrepaySwitch].some(Boolean);
   const dialogRef = useModalFocus(
     true,
     nestedOverlayOpen ? null : () => { void saveAndClose(); },
@@ -771,8 +770,7 @@ export default function MobileAppointmentDetailSheet({
       style={{ fontFamily: 'Roboto, system-ui, sans-serif' }}
     >
       <VisitSheetHeader
-        adminActions={adminActions} onEdit={onEdit}
-        onClose={saveAndClose} savingNote={savingNote}
+        adminActions={adminActions} onEdit={onEdit} onClose={saveAndClose} savingNote={savingNote}
         openAfterSave={(action) => withSavedNote(() => action?.(serviceWithNote()))}
       />
 
@@ -1315,9 +1313,7 @@ export default function MobileAppointmentDetailSheet({
               onClose?.();
             }}
           />
-          {canCompleteService && !projectBackedCompletion && !isStoredVisitGroup && (
-            <NoTreatmentOption service={service} disabled={!!actionBusy || savingNote} canAddReviewLink={adminActions} beforeOpen={withSavedNote} onOpenChange={setNoTreatmentOpen} onCompleted={onBillingChanged} />
-          )}
+          <NoTreatmentOption service={service} visit={{ canCompleteService, projectBackedCompletion, isStoredVisitGroup, actionBusy, savingNote, adminActions }} beforeOpen={withSavedNote} onActiveChange={setHoldFlowActive} onCompleted={onBillingChanged} />
           {canRainOut && (
             <button
               type="button"

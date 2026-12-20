@@ -3872,7 +3872,6 @@ async function completeScheduledService(completionInput, packetContext = null) {
       customerRecap,
       visitOutcome = 'completed',
       noPesticideApplied = false,
-      noTreatmentNeeded,
       reviewSuppression = null,
       incompleteReason = null,
       products, boraCare,
@@ -4180,10 +4179,6 @@ async function completeScheduledService(completionInput, packetContext = null) {
       ? typedPhotoSummary.trim().slice(0, 600)
       : '';
     const isIncompleteVisit = visitOutcome === 'incomplete';
-    // "No treatment needed" (owner 2026-12-20): the problem was gone and nothing was applied. The visit closes as
-    // inspection_only with no findings form and mints no invoice, whatever its price or invoice-on-completion flag.
-    const noTreatmentCloseout = noTreatmentNeeded === true && visitOutcome === 'inspection_only';
-    const findingsWaived = isIncompleteVisit || noTreatmentCloseout;
     // A closeout that did not reach the property's work (incomplete, declined) never confirms its address.
     const addressConfirmingOutcome = visitOutcome !== 'incomplete' && visitOutcome !== 'customer_declined';
     // A visit the tech never performed at all (incomplete, customer
@@ -4842,10 +4837,10 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // job_complete notification — the same two suppressions the
     // issued-invoice closeout gets. In-process callers only; strictly `true`.
     const systemQuietCloseout = completionInput.systemQuietCloseout === true;
-    // "This mode never mints" for both invoice deciders below: the
-    // issued-invoice closeout (its invoice IS the visit's) and a system quiet
-    // closeout (nobody's bill).
-    const neverMints = !!issuedInvoiceCloseout || systemQuietCloseout || noTreatmentCloseout;
+    // "This mode never mints" for both invoice deciders below: a formless
+    // closeout (the issued-invoice closeout, whose invoice IS the visit's, or a
+    // no-treatment closeout) and a system quiet closeout (nobody's bill).
+    const { findingsWaived, formlessCloseout, neverMints } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout });
     const quietCloseoutActivity = !!issuedInvoiceCloseout || systemQuietCloseout;
     const typedFindingsType = issuedInvoiceCloseout ? null : (completionProfile?.findingsType || null);
     const typedIndicator = typedFindingsType
@@ -6046,7 +6041,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       }
       // The lawn assessment confirmation is a FORM gate; an invoice-issued
       // closeout has no form behind it and renders no report (pre-push P1).
-      if (canLinkLawnAssessmentRecord && !issuedInvoiceCloseout && !noTreatmentCloseout) {
+      if (canLinkLawnAssessmentRecord && !formlessCloseout) {
         const lawnAssessmentCompletionBlock = await preflightLawnAssessmentCompletion({
           knex: db,
           serviceId: svc.id,

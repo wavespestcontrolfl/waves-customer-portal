@@ -37,6 +37,12 @@ function carriesMoney(service) {
   return !!attachedVisitInvoice(service) || Number(service.prepaidAmount ?? service.checkoutPrepaidCredit) > 0;
 }
 
+// An open visit closed one service at a time by this route: not a project-backed completion (its own
+// closeout) and not a grouped visit (closed as a group).
+function offeredFor(service, visit) {
+  return visit.canCompleteService && !visit.projectBackedCompletion && !visit.isStoredVisitGroup && !carriesMoney(service);
+}
+
 function newAttemptKey(serviceId) {
   const random = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return `no-treatment-${serviceId}-${random}`;
@@ -102,13 +108,14 @@ async function runAttempt(service, attempt) {
 /**
  * @param {object} props
  * @param {object} props.service        the visit (`id`, `customerId`, `customerPhone` are read)
- * @param {boolean} [props.disabled]    another action on the sheet is running
- * @param {boolean} props.canAddReviewLink  an admin login: the review link route is admin-only
- * @param {Function} props.onOpenChange  told whether the confirm step is open, so the sheet stays mounted under it
+ * @param {object} props.visit          the sheet's facts about it: `canCompleteService`, `projectBackedCompletion`,
+ *                                      `isStoredVisitGroup`, `actionBusy`, `savingNote`, and `adminActions` (an admin
+ *                                      login; the review link route is admin-only)
  * @param {Function} props.beforeOpen   runs the open step once the sheet's unsaved appointment note is saved
+ * @param {Function} props.onActiveChange told whether the confirm step is open, so the sheet stays mounted under it
  * @param {Function} [props.onCompleted] called with `service` once the visit is closed and the text is sent
  */
-export default function NoTreatmentOption({ service, disabled = false, canAddReviewLink, beforeOpen, onOpenChange, onCompleted }) {
+export default function NoTreatmentOption({ service, visit, beforeOpen, onActiveChange, onCompleted }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [addReviewLink, setAddReviewLink] = useState(false);
@@ -116,10 +123,14 @@ export default function NoTreatmentOption({ service, disabled = false, canAddRev
   const [error, setError] = useState('');
   const attempt = useRef(null);
   const locked = busy || !!attempt.current;
+  // Reported only once the step has been opened, so the sheet's other flows keep their own say until then.
+  const opened = useRef(false);
   useEffect(() => {
-    onOpenChange(open);
-    return () => onOpenChange(false);
-  }, [open, onOpenChange]);
+    if (!open && !opened.current) return undefined;
+    opened.current = true;
+    onActiveChange(open);
+    return () => onActiveChange(false);
+  }, [open, onActiveChange]);
 
   const confirm = async () => {
     setBusy(true);
@@ -145,14 +156,14 @@ export default function NoTreatmentOption({ service, disabled = false, canAddRev
     if (attempt.current?.closed) onCompleted?.(service);
   };
 
-  if (carriesMoney(service)) return null;
+  if (!offeredFor(service, visit)) return null;
   return (
     <>
       <Button
         type="button"
         density="comfortable"
         onClick={() => beforeOpen(() => setOpen(true))}
-        disabled={disabled}
+        disabled={!!visit.actionBusy || visit.savingNote}
         className="w-full"
         style={{ padding: '14px 20px', fontSize: 16 }}
       >
@@ -176,7 +187,7 @@ export default function NoTreatmentOption({ service, disabled = false, canAddRev
             </span>
           </div>
           {error && <div role="alert" className="mt-2 text-ui-caption text-alert-fg">{error}</div>}
-          {canAddReviewLink && (
+          {visit.adminActions && (
             <div className="mt-4">
               <Checkbox id="no-treatment-review" checked={addReviewLink} disabled={locked} onChange={(e) => setAddReviewLink(e.target.checked)} label="Add review link" />
             </div>
