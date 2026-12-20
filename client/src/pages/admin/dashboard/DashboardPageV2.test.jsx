@@ -402,12 +402,15 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
     await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
 
-    // TODAY
+    // TODAY — consolidated Alerts handoff + completion + collapsible extra reports
     expect(document.getElementById("today")).toContainElement(
       screen.getByText("Today's Completion"),
     );
     expect(document.getElementById("today")).toContainElement(
-      screen.getByText("Action inbox"),
+      screen.getByRole("link", { name: "Open Alerts" }),
+    );
+    expect(document.getElementById("today")).toContainElement(
+      screen.getByRole("link", { name: "Board alerts" }),
     );
     expect(document.getElementById("today")).toContainElement(
       screen.getByText("Weekly ops scoreboard"),

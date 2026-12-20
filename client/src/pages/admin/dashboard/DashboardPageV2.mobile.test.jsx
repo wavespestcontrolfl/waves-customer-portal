@@ -231,14 +231,14 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     expect(select.value).toBe("qtd");
   });
 
-  it("renders the section explainer dropdown", async () => {
+  it("omits header description copy on Today and links directly to Alerts", async () => {
     render(
       <MemoryRouter>
         <DashboardPageV2 />
       </MemoryRouter>,
     );
     await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
-    expect(screen.getByText("What is this?")).toBeInTheDocument();
-    expect(screen.getByText(/Action Inbox ranks what to fix first/)).toBeInTheDocument();
+    expect(screen.queryByText("What is this?")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Alerts" })).toHaveAttribute("href", "/admin/alerts");
   });
 });

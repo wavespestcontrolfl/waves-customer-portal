@@ -24,7 +24,7 @@ const ACCEPTED_PAGE_TABS = {
   compliance: new Set(['dashboard', 'log', 'limits', 'licenses', 'credentials', 'field-ai']),
   contracts: new Set(['templates', 'requests']),
   customers: new Set(['directory', 'map', 'intelligence', 'comms']),
-  dispatch: new Set(['board', 'schedule', 'protocols', 'revenue', 'scorecard']),
+  dispatch: new Set(['board', 'schedule', 'protocols']),
   equipment: new Set(['assets', 'maintenance', 'analytics', 'tank-mixes', 'job-costs', 'calibrations', 'equipment', 'fleet', 'vehicles', 'mileage', 'truck-photos']),
   inventory: new Set(['products', 'price-sync', 'approvals', 'vendors', 'scrape', 'forecast', 'limits', 'unit-review', 'restock', 'registry', 'lawnFacts', 'lawnContent', 'protocols', 'margins']),
   knowledge: new Set(['articles', 'company-facts', 'health']),
@@ -49,6 +49,9 @@ const RETIRED_PAGE_TABS = new Set([
   'agents:typed',
   'agents:hygiene',
   'agents:queue',
+  'dispatch:revenue',
+  'dispatch:capacity',
+  'dispatch:scorecard',
 ]);
 
 const TAB_LINK_RE = /[`'"](?:https?:\/\/[^/\s`'"]+)?\/admin\/([a-z0-9-]+)(?:[^`'"\s]*?)(?:[?#&])tab=([a-z0-9_-]+)/gi;

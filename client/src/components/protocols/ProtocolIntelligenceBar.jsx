@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { Button, Input } from "../ui";
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDownToLine } from "lucide-react";
@@ -105,7 +107,7 @@ function QuickAnswer({ topic, detail }) {
 
 function Answers({ catalog, selected, selection, message, detail, topic, retry, choose }) {
   return <>
-    {catalog.error ? <div role="alert">Could not load protocols. <button className="pg-btn px-3" onClick={() => retry()}>Retry</button></div> :
+    {catalog.error ? <div role="alert">Could not load protocols. <Button variant="primary" density="comfortable" className="min-h-12 w-full" onClick={retry}>Retry</Button></div> :
       !catalog.data ? <p>Loading services…</p> : selection && !selected ? <p role="alert">Service unavailable.</p> : null}
     {message && <p role="status" className="pg-muted">{message}</p>}
     {selected && <section className="space-y-2">
@@ -114,7 +116,7 @@ function Answers({ catalog, selected, selection, message, detail, topic, retry, 
         {[detail.data.grass, detail.data.service?.month, detail.data.service?.visitTitle !== selected.name && detail.data.service?.visitTitle].filter(Boolean).join(" · ")}
       </div>}
       {!selected.available ? <p>{selected.isLawn ? "Select a grass type." : "SOP unavailable."}</p> : <>
-        <div className="flex gap-1.5 flex-wrap" role="group" aria-label="Quick answers">
+        <div className="u-scroll-strip flex gap-1.5 overflow-x-auto" role="group" aria-label="Quick answers">
           {topics.map(t => <button key={t} className={active(topic === t)} aria-pressed={topic === t} onClick={() => { choose(t); }}>{t}</button>)}
         </div>
         <QuickAnswer topic={topic} detail={detail} />
@@ -123,14 +125,25 @@ function Answers({ catalog, selected, selection, message, detail, topic, retry, 
   </>;
 }
 
+function ServiceCategories({ services, category, filter }) {
+  const keys = [...new Set(services.map(s => s.category).filter(Boolean))];
+  const selected = React.useRef(null);
+  useEffect(() => {
+    if (category) selected.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [category, services]);
+  return <div role="group" aria-label="Service category" className="u-scroll-strip flex w-full gap-2 overflow-x-auto">
+    {["", ...keys].map(k => (
+      <button type="button" key={k} ref={category === k ? selected : null}
+        aria-pressed={category === k} className={active(category === k) + " whitespace-nowrap"}
+        onClick={() => filter(k)}>{k ? groups[k] || k : "All services"}</button>
+    ))}
+  </div>;
+}
+
 function Filters({ catalog, services, category, month, grass, filter, chooseMonth, chooseGrass }) {
   return (
     <div className="flex flex-wrap gap-2 items-center">
       <h2 className="text-[20px] font-bold pg-heading mr-auto">Service SOPs</h2>
-      <select aria-label="Service category" className="pg-input px-2 max-w-full" style={{ width: "auto" }} value={category} onChange={e => { filter(e.target.value); }}>
-        <option value="">All services</option>
-        {[...new Set(services.map(s => s.category))].map(k => <option key={k} value={k}>{groups[k] || k}</option>)}
-      </select>
       <select aria-label="Protocol month" className="pg-input px-2" style={{ width: "auto" }} value={month} onChange={e => { chooseMonth(e.target.value); }}>
         {months.map(m => <option key={m}>{m}</option>)}
       </select>
@@ -138,6 +151,7 @@ function Filters({ catalog, services, category, month, grass, filter, chooseMont
         <option value="">Grass type</option>
         {catalog.data.grassTracks.map(t => <option key={t.key} value={t.key}>{t.name}</option>)}
       </select>}
+      <ServiceCategories services={services} category={category} filter={filter} />
     </div>
   );
 }
@@ -199,9 +213,9 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
     finally { setBusy(""); }
   }
   const bar = <form onSubmit={ask} className="protocol-glance-root flex items-center gap-2" aria-label="Protocol Intelligence Bar">
-    <input type="search" aria-label="Search protocols" value={query} placeholder={selected ? "Ask about this service" : "Find a service"} className="pg-input flex-1 min-w-0 px-3"
+    <Input type="search" aria-label={barSlot ? "Search" : "Search protocols"} value={query} density="comfortable" className="flex-1 min-h-12"
       onChange={e => { change(e.target.value); setMessage(""); setTopic(""); }} />
-    <button type="submit" className="pg-btn-primary shrink-0 px-4">Ask</button>
+    <Button type="submit" variant="primary" density="comfortable" className="min-h-12 shrink-0 px-4">Ask</Button>
   </form>;
   return <div ref={top} className="protocol-glance-root space-y-3 font-sans text-[14px]">
     {barSlot ? createPortal(bar, barSlot) : bar}
@@ -215,9 +229,9 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
       {visible.map(s => <div key={s.id} className="flex items-stretch gap-2">
         <button className={active(selected === s) + " flex-1 min-w-0 text-left py-2"} aria-pressed={selected === s} onClick={() => pick(s)}>{s.name}</button>
-        {s.available ? <button aria-label={"Download " + s.name + " SOP"} disabled={!!busy} onClick={() => download(s)} className="pg-btn-primary inline-flex gap-1 items-center justify-center w-28">
+        {s.available ? <Button variant="primary" density="comfortable" aria-label={"Download " + s.name + " SOP"} disabled={!!busy} onClick={() => download(s)} className="min-h-12 gap-1 px-2 w-28">
           {busy === s.id ? "Saving…" : "Download"}<ArrowDownToLine size={16} aria-hidden />
-        </button> : <span className="pg-muted inline-flex items-center justify-center w-28">{s.isLawn ? "Select grass" : "Unavailable"}</span>}
+        </Button> : <span className="pg-muted inline-flex items-center justify-center w-28">{s.isLawn ? "Select grass" : "Unavailable"}</span>}
       </div>)}
     </div>
   </div>;

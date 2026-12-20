@@ -1,6 +1,8 @@
 /* The technician workspace inherits the Admin palette. Large controls and
    stronger text keep route and safety details legible in the field. */
-.tech-field {
+.tech-field,
+.tech-field-portal.tech-treatment-zone,
+.tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark) {
   --tf-ink: var(--waves-navy, #1b2c5b);
   --tf-body: #111827;
   --tf-muted: #334155;
@@ -35,6 +37,9 @@
   --tfx-amber-tint: #fef3c7;
   --tfx-red-tint: rgba(163, 45, 45, .1);
   --tfx-font: "Roboto", system-ui, sans-serif;
+}
+
+.tech-field {
   background: var(--surface-page, #f3f7fa);
   color: var(--tf-body);
   font-family: "Roboto", system-ui, sans-serif;
@@ -43,7 +48,11 @@
   font-variant-numeric: tabular-nums;
 }
 @media not print {
-  html.admin-app[data-admin-theme="dark"] .tech-field {
+  /* Portals mounted outside the Admin shell have no --waves-ocean. */
+  html.admin-app[data-admin-theme="dark"] :is(.tf-qm-sheet, .tf-picker-panel, .tech-field-portal.tech-treatment-zone, .tech-field-portal.tech-service-photos) {
+    --tf-ocean: var(--waves-ocean, #7dd3fc);
+  }
+  html.admin-app[data-admin-theme="dark"] :is(.tech-field, .tech-field-portal.tech-treatment-zone, .tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark)) {
     --tf-ink: var(--waves-navy, #e2ecf8);
     --tf-body: #f4f5f6;
     --tf-muted: #cbd5e1;
@@ -276,3 +285,131 @@
 .tf-input { width: 100%; box-sizing: border-box; min-height: 48px; padding: 8px 10px; border: 1px solid var(--tf-line-strong); border-radius: 10px; font: inherit; font-size: 16px; background: var(--tf-surface); color: var(--tf-body); }
 .tf-sds-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 .tf-sds-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--tf-line); }
+
+/* ProjectServicePicker, TimecardSignoffCard, RainOutSheet (Quick Move) */
+.tf-picker-backdrop, .tf-qm-backdrop { position: fixed; inset: 0; z-index: 200; background: rgba(9, 9, 11, 0.64); display: flex; justify-content: center; box-sizing: border-box; }
+.tf-picker-backdrop { align-items: flex-start; overflow-y: auto; padding: calc(16px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
+.tf-qm-backdrop { z-index: 1000; align-items: flex-end; padding: calc(12px + env(safe-area-inset-top, 0px)) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); }
+.tf-picker-panel, .tf-qm-sheet { width: 100%; box-sizing: border-box; background: var(--tf-surface); color: var(--tf-body); }
+.tf-picker-panel { max-width: 460px; padding: 16px; }
+.tf-qm-sheet { max-width: 560px; max-height: min(85vh, 100%); overflow-y: auto; border: 1px solid var(--tf-line); border-bottom: 0; border-radius: 14px 14px 0 0; padding: 16px 16px calc(20px + env(safe-area-inset-bottom, 0px)); }
+.tf-sheet-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.tf-sheet-title { margin: 0; font-size: 16px; line-height: 1.35; font-weight: 700; color: var(--tf-ink); overflow-wrap: anywhere; }
+.tf-close-btn { width: 48px; min-width: 48px; height: 48px; min-height: 48px; padding: 0; border-radius: 999px; font-size: 22px; line-height: 1; flex-shrink: 0; color: var(--tf-ink); }
+.tf-sheet-sub, .tf-picker-meta { margin-top: 2px; overflow-wrap: anywhere; }
+.tf-picker-empty { padding: 16px; border: 1px solid var(--tf-line); border-radius: 12px; color: var(--tf-muted); font-size: 14px; }
+.tf-picker-item, .tf-qm-slot { width: 100%; text-align: left; border-radius: 12px; font: inherit; font-size: 14px; color: var(--tf-body); cursor: pointer; box-sizing: border-box; }
+.tf-picker-item { min-height: 48px; padding: 12px 14px; border: 1px solid var(--tf-line-strong); background: var(--tfx-bg); }
+.tf-picker-item:hover, .tf-qm-slot:hover:not([aria-pressed="true"]) { background: var(--tf-subtle); }
+.tf-picker-name { font-size: 15px; font-weight: 700; color: var(--tf-ink); overflow-wrap: anywhere; }
+.tf-signoff-card { border-left: 4px solid var(--tf-ocean); margin: 16px 0; }
+.tf-signoff-done, .tf-signoff-ok { background: var(--tf-ok-bg, #ecfdf5); color: var(--tf-ok-ink, #065f46); border: 1px solid var(--tf-ok-border, #a7f3d0); }
+.tf-signoff-done { overflow-wrap: anywhere; border-left: 4px solid var(--tf-ok-ink, #065f46); padding: 12px 14px; margin: 16px 0; font-size: 14px; font-weight: 600; }
+.tf-signoff-stats { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 10px 0 14px; padding: 10px 12px; border-radius: 10px; background: var(--tf-subtle); font-size: 14px; }
+@media (max-width: 480px) {
+  .tf-signoff-stats { display: grid; grid-template-columns: auto 1fr; }
+}
+.tf-signoff-stats strong, .tf-signoff-label { color: var(--tf-ink); }
+.tf-signoff-stats span { color: var(--tf-muted); }
+.tf-signoff-label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+.tf-signoff-input { margin: 0 0 12px; }
+.tf-signoff-feedback { margin: 12px 0 0; }
+.tf-qm-meta, .tf-qm-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+.tf-qm-customer, .tf-qm-slot-main { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.tf-qm-loading { padding: 20px; text-align: center; }
+.tf-qm-alert, .tf-qm-warn, .tf-qm-attention { margin: 0 0 12px; border: 1px solid currentColor; }
+.tf-qm-done-btn { margin-top: 10px; border-color: currentColor; background: transparent; color: inherit; }
+.tf-qm-inline-btn { display: inline-flex; justify-content: center; align-items: center; min-width: 48px; min-height: 48px; padding: 0 4px; font: inherit; font-weight: 700; color: inherit; text-decoration: underline; background: none; border: 0; cursor: pointer; }
+.tf-qm-label { font-size: 14px; font-weight: 700; letter-spacing: 0.04em; color: var(--tf-muted); margin-bottom: 6px; }
+.tf-qm-reasons-wrap, .tf-sheet-options, .tf-qm-preview, .tf-qm-check { margin-bottom: 14px; }
+.tf-picker-panel .tf-sheet-options { margin-bottom: 0; }
+.tf-sheet-options { display: flex; flex-direction: column; gap: 8px; }
+.tf-qm-slot { min-height: 52px; padding: 10px 12px; border: 1.5px solid var(--tf-line-strong); background: var(--tf-surface); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 10px; }
+.tf-qm-sheet .tf-chip[aria-pressed="true"], .tf-qm-slot[aria-pressed="true"] { background: var(--tf-ocean); border-color: var(--tf-ocean); color: var(--tf-on-ocean); }
+.tf-qm-slot-main { flex: 1 1 160px; }
+.tf-qm-slot-sub { font-weight: 400; color: var(--tf-muted); overflow-wrap: anywhere; }
+.tf-qm-slot[aria-pressed="true"] .tf-qm-slot-sub { color: var(--tf-on-ocean); opacity: 0.92; }
+.tf-qm-slot-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex-shrink: 0; max-width: 100%; }
+.tf-qm-badge { padding: 2px 8px; border-radius: 999px; font-size: 14px; font-weight: 600; background: var(--tf-subtle); color: var(--tf-body); white-space: nowrap; }
+.tf-qm-badge--warn { background: var(--tfx-amber-tint); color: var(--tfx-amber); }
+.tf-qm-slot[aria-pressed="true"] .tf-qm-badge { background: rgba(255, 255, 255, 0.2); color: var(--tf-on-ocean); }
+.tf-qm-slot[aria-pressed="true"] .tf-qm-badge--warn { background: var(--tf-surface); color: var(--tfx-amber); }
+.tf-qm-pick { flex-direction: column; align-items: flex-start; gap: 2px; }
+.tf-qm-pick .tf-qm-slot-main { flex: 0 1 auto; }
+.tf-qm-scope-btn { flex: 1 1 0; min-width: 0; align-self: stretch; text-align: center; white-space: normal; }
+.tf-qm-swap { align-self: flex-start; min-height: 48px; padding: 8px 2px; margin-bottom: 10px; background: transparent; border: 0; font: inherit; font-size: 14px; font-weight: 600; color: var(--tf-ocean); text-decoration: underline; cursor: pointer; text-align: left; }
+.tf-qm-preview, .tf-qm-check { border: 1px solid var(--tf-line); background: var(--tf-subtle); font-size: 14px; color: var(--tf-body); }
+.tf-qm-preview { border-radius: 12px; padding: 10px 12px; overflow-wrap: anywhere; }
+.tf-qm-check { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 12px; border-radius: 10px; cursor: pointer; }
+.tf-qm-check input { width: 20px; height: 20px; flex-shrink: 0; accent-color: var(--tf-ocean); }
+.tf-sheet-submit { width: 100%; min-height: 52px; font-size: 16px; }
+@media not print { html.admin-app[data-admin-theme="dark"] .tech-field { --tf-ok-bg: rgba(16, 185, 129, 0.2); --tf-ok-border: rgba(52, 211, 153, 0.45); --tf-ok-ink: #a7f3d0; } }
+
+/* Only the field versions of these tools inherit the field palette. The
+   office and inspection-mode dialogs keep their own theme. */
+.tech-field-portal.tech-treatment-zone,
+.tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark) {
+  --tech-page: var(--tfx-bg);
+  --tech-bg: var(--tf-surface);
+  --tech-card: var(--tf-surface);
+  --tech-subtle: var(--tf-subtle);
+  --tech-text: var(--tf-body);
+  --tech-title-color: var(--tf-ink);
+  --tech-muted: var(--tf-muted);
+  --tech-border: var(--tf-line);
+  --tech-border-strong: var(--tf-line-strong);
+  --tech-focus: var(--tf-ocean);
+  --tech-accent: var(--tf-ocean);
+  --tech-error-text: var(--tfx-red);
+  --tech-error-bg: var(--tfx-red-bg);
+  --tech-cta-bg: var(--tf-gold);
+  --tech-cta-bg-hover: var(--waves-gold-hover, var(--tf-gold));
+  --tech-cta-border: var(--tf-gold-border);
+  --tech-cta-fg: var(--tf-gold-ink);
+  --tech-cta-disabled-bg: var(--tf-subtle);
+  --tech-cta-disabled-fg: var(--tf-muted);
+  --tech-cta-disabled-border: var(--tf-line);
+  --tech-cta-disabled-opacity: 1;
+  --tech-selected-bg: var(--tf-ocean);
+  --tech-selected-border: var(--tf-ocean);
+  --tech-selected-fg: var(--tf-on-ocean);
+  --tech-card-radius: 14px;
+  --tech-control-radius: 10px;
+  --tech-btn-radius: 10px;
+  --tech-btn-weight: 600;
+  --tech-tz-btn-radius: 10px;
+  --tech-tz-btn-transform: none;
+  --tech-tz-btn-tracking: 0;
+  --tech-tz-secondary-bg: var(--tf-surface);
+  --tech-tz-secondary-border: var(--tf-line-strong);
+  overflow-wrap: anywhere;
+}
+.tech-field-portal.tech-treatment-zone button,
+.tech-field-portal.tech-treatment-zone label,
+.tech-field-portal.tech-service-photos .tech-visit-action,
+html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-control { min-width: 48px; min-height: 48px; }
+.tech-field-portal.tech-treatment-zone button:focus-visible { outline: 2px solid var(--tf-ocean); outline-offset: 2px; }
+.tech-field-portal.tech-service-photos .tech-visit-header > div { min-width: 0; }
+.tech-field-portal.tech-service-photos .tech-visit-title { font-weight: 700; }
+.tech-field-portal.tech-service-photos .tech-visit-photo { border-radius: var(--tech-card-radius); }
+.tech-field-portal.tech-service-photos .tech-visit-photo-types { display: flex; gap: 4px; overflow-x: auto; padding: 3px; margin-inline: -3px; }
+.tech-field-portal.tech-service-photos .tech-visit-photo-types .tech-visit-action { flex: 1 0 auto; padding-inline: 4px; text-transform: capitalize; }
+.tech-field-portal.tech-service-photos .tech-visit-control { font-size: 16px; }
+@media (max-width: 380px) {
+  .tech-field-portal.tech-service-photos .tech-visit-photo-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Keep selected photo types and the upload action distinct over the
+   legacy dark dialog button rules. */
+@media not print {
+  html.admin-app[data-admin-theme="dark"] .tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark) .tech-visit-photo-types .ui-action.tech-visit-action[aria-pressed="true"] {
+    background: var(--tech-selected-bg);
+    border-color: var(--tech-selected-border);
+    color: var(--tech-selected-fg);
+  }
+  html.admin-app[data-admin-theme="dark"] .tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark) .ui-action.tech-visit-primary:not(:disabled) {
+    background: var(--tech-cta-bg);
+    border-color: var(--tech-cta-border);
+    color: var(--tech-cta-fg);
+  }
+}
