@@ -80,6 +80,12 @@ describe('Quick Move sheet shows the drive a later-today hour adds', () => {
     expect(await screen.findByText(/Today, 2:00 PM-3:00 PM/)).toBeInTheDocument();
     expect(screen.getByText('· +12 min drive')).toBeInTheDocument();
     expect(screen.getByText('· +0 min drive')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: /Quick Move Appointment/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rain' })).toHaveAttribute('aria-pressed', 'true');
+    const later = screen.getByRole('button', { name: /Today, 3:00 PM-4:00 PM/ });
+    fireEvent.click(later);
+    expect(later).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /Today, 2:00 PM-3:00 PM/ })).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('shows no drive text for the plain +2h and +4h guesses', async () => {
