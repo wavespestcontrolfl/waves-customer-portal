@@ -163,7 +163,10 @@ describe("A link to one call", () => {
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
-  it("does not put a late answer for one link on the call opened after it", async () => {
+  it.each([
+    ["on the call opened after it", LINK],
+    ["on the list after the link is gone", "#tab=calls"],
+  ])("does not put a late answer for one link %s", async (_place, next) => {
     let answerGone;
     const answerNow = fetch.getMockImplementation();
     fetch.mockImplementation((url, options) => (String(url).includes("?id=call-gone")
@@ -172,7 +175,7 @@ describe("A link to one call", () => {
     show({}, "#tab=calls&call=call-gone");
     await waitFor(() => expect(answerGone).toBeTypeOf("function"));
     await act(async () => {
-      window.location.hash = LINK;
+      window.location.hash = next;
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
     await act(async () => answerGone());

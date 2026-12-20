@@ -739,8 +739,8 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
   const [pinnedError, setPinnedError] = useState(null);
   const [pinnedRetry, setPinnedRetry] = useState(0);
   useEffect(() => {
-    // No focus (hash cleared): nothing pinned, and no stale failure either.
-    if (!focusCallId) { setPinnedError(null); return; }
+    // No focus (hash cleared): nothing pinned, no stale failure, and a late answer is for nobody.
+    if (!focusCallId) { pinnedFetchRef.current = null; setPinnedError(null); return; }
     if (loading) return;
     if (calls.some((c) => c.id === focusCallId)) {
       // This call is on screen: a late answer for the link before it says nothing about it.
