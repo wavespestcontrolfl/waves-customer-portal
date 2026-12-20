@@ -5,22 +5,36 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createPortal } from "react-dom";
+
 vi.mock("../../components/admin/AdminCommandHeader", () => ({
-  default: ({ sections, activeKey, onSectionChange, ariaLabel, actions = [] }) => (
-    <nav aria-label={ariaLabel}>
-      {actions.map(({ label, onClick }) => <button key={label} onClick={onClick}>{label}</button>)}
-      {sections.map(({ key, label, className }) => (
-        <button
-          key={key}
-          type="button"
-          className={className}
-          aria-current={activeKey === key ? "page" : undefined}
-          onClick={() => onSectionChange(key)}
-        >
-          {label}
-        </button>
-      ))}
-    </nav>
+  default: ({ sections, activeKey, onSectionChange, ariaLabel, actions = [], beforeSections }) => (
+    <div>
+      {beforeSections}
+      <nav aria-label={ariaLabel}>
+        {actions.map(({ label, onClick }) => <button key={label} onClick={onClick}>{label}</button>)}
+        {sections.map(({ key, label, className }) => (
+          <button
+            key={key}
+            type="button"
+            className={className}
+            aria-current={activeKey === key ? "page" : undefined}
+            onClick={() => onSectionChange(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+    </div>
+  ),
+}));
+
+vi.mock("../../components/protocols/ProtocolGlancePanel", () => ({
+  default: ({ barSlot }) => (
+    <div>
+      {barSlot ? createPortal(<div data-testid="protocol-ib-bar">Protocol Intelligence Bar</div>, barSlot) : null}
+      <div>Shared protocol library workspace</div>
+    </div>
   ),
 }));
 
@@ -254,5 +268,16 @@ describe("AdminDispatchPage", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(mockAdminFetch).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Scorecard" })).not.toBeInTheDocument();
+  });
+
+  it("renders Protocols outside DispatchPageV2 with the Protocol Intelligence Bar positioned before Schedule tabs", async () => {
+    renderSchedule("/admin/dispatch?tab=protocols");
+    expect(await screen.findByText("Shared protocol library workspace")).toBeInTheDocument();
+    expect(screen.queryByText(/Dispatch workspace:/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add Appointment" })).not.toBeInTheDocument();
+
+    const bar = await screen.findByTestId("protocol-ib-bar");
+    const scheduleTabs = screen.getByRole("navigation", { name: "Schedule section" });
+    expect(bar.compareDocumentPosition(scheduleTabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

@@ -13,6 +13,14 @@
   "upstreamBaselineCommit": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
   "splitBaselineCommit": "4322d6203563083feac3d4980bddba313f6c38de",
   "actions": [
+    {"id":"172edae55e60253dbf63806d","module":"AdminAlertsPage.jsx","ui":{"file":"client/src/pages/admin/AdminAlertsPage.jsx","line":169,"handler":"useAlertsOverview"},"operation":{"method":"GET","endpoint":"/admin/dashboard/alerts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"dYsDo9pPyRYvtNKG14Stvb31mq4Vgw5D62CbK6OeAr0","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
+    {"id":"291af4647d4bcf1177dc507c","module":"AdminAlertsPage.jsx","ui":{"file":"client/src/pages/admin/AdminAlertsPage.jsx","line":171,"handler":"useAlertsOverview"},"operation":{"method":"GET","endpoint":"/admin/dashboard/today-completion","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"WcX15RRicIRfKD_6YgDhFrIOQ7rTSIyhx5Y_xuD4rLQ","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
+    {"id":"2dae32e41c0b090c622a54d0","module":"AdminAlertsPage.jsx","ui":{"file":"client/src/pages/admin/AdminAlertsPage.jsx","line":251,"handler":"AdminAlertsPage"},"operation":{"method":"GET","endpoint":"/admin/alerts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"RngWN_U8UEMqzBhSSFYOxnM5WdyslzoLN_XxeS6uGjQ","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
+    {"id":"a12330e793184341c89ee576","module":"AdminAlertsPage.jsx","ui":{"file":"client/src/pages/admin/AdminAlertsPage.jsx","line":170,"handler":"useAlertsOverview"},"operation":{"method":"GET","endpoint":"/admin/command-center/stale-visits","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ZrhNVzgInEqNrx-NhXpty2dnmsFgXjRUR5I_vFM7NGI","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
+    {"id":"315a93418c44f20ba574619f","module":"alerts","ui":{"file":"client/src/pages/admin/alerts/AlertsFeedTab.jsx","line":182,"handler":"AlertsFeedTab"},"operation":{"method":"PUT","endpoint":"/admin/notifications/:param/read","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"CQMoZDqPsrqEEwA7rVtRTmdz8K5Vs9uxC3cOktuRKwY","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
+    {"id":"737144422f21b7524d3ebb58","module":"alerts","ui":{"file":"client/src/pages/admin/alerts/AlertsFeedTab.jsx","line":211,"handler":"AlertsFeedTab"},"operation":{"method":"PUT","endpoint":"/admin/notifications/read-all","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"Dbrz2cr_wFPc-OufeD64yBDm5b256B3UXJGIgy6Fc6I","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
+    {"id":"a0befd4c8b7e58e7ea33bf02","module":"alerts","ui":{"file":"client/src/pages/admin/alerts/AlertsFeedTab.jsx","line":193,"handler":"AlertsFeedTab"},"operation":{"method":"PUT","endpoint":"/admin/notifications/:param/done","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"n2hlXxsYk8cAHFA5u5ugJa91IZ2FsoKlLHRO29-NjG4","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
+    {"id":"c83abf2f55655547de047175","module":"alerts","ui":{"file":"client/src/pages/admin/alerts/AlertsFeedTab.jsx","line":87,"handler":"fetchFeedPage"},"operation":{"method":"GET","endpoint":"/admin/notifications","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"UgNQKa8-LQ5Dz9N7L4pw4JkzYDuSNwx5KzMlB_SSnjY","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
     {"id":"ee393b8ccb6821940a7b514d","module":"accounting","ui":{"file":"client/src/pages/admin/accounting/api.js","line":39,"handler":"downloadCsv"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"ZOCZovRtgfoiKrPOCNqYym9N2S_MQMup0R5S3yW5GLQ","evidence":["server/tests/accounting-csv-export.test.js","client/src/pages/admin/accounting/ReportsTab.test.jsx"],"exception":{"review":"General Ledger CSV report exports PR 2A (owner 2026-12-19 accounting audit fixes, $0/mo): source review, server Jest route/CSV-escaping/TIN-masking tests, client Vitest RTL tests, and Playwright desktop/mobile visual verification.","reason":"Authenticated read-only CSV download helper (GET /api/admin/accounting/reports/:reportType/export.csv, requireAdmin) streaming binary text/csv files for CPA/tax exports; binary file download is outside Intelligence Bar text tool scope."}},
     {"id":"60f402970a994e43609ca95f","module":"accounting","ui":{"file":"client/src/pages/admin/accounting/api.js","line":64,"handler":"downloadCsv"},"operation":{"method":"LOCAL_EXPORT","endpoint":null,"resolution":"local_export"},"status":"reviewed_unmapped","reviewedFingerprint":"SBMez_bNgaPgcTlUQWo4ounE4KQHdOHvoPee8nefTL4","evidence":["server/tests/accounting-csv-export.test.js","client/src/pages/admin/accounting/ReportsTab.test.jsx"],"exception":{"review":"General Ledger CSV report exports PR 2A (owner 2026-12-19 accounting audit fixes, $0/mo): source review, server Jest route/CSV-escaping/TIN-masking tests, client Vitest RTL tests, and Playwright desktop/mobile visual verification.","reason":"Browser Blob URL creation (URL.createObjectURL) to save the downloaded read-only General Ledger CSV report locally; client-side file save is outside Intelligence Bar text tool scope."}},
     {"id":"bf905e927ce2ab9822b63b66","module":"ContractSendPanel.jsx","ui":{"file":"client/src/pages/admin/ContractSendPanel.jsx","line":431,"handler":"createContractDraft"},"operation":{"method":"POST","endpoint":"/admin/document-templates/:param/contracts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"fS88eQEUxEJRfHevJWafsPx4onpm-AHMSSv4WUqvbcw","evidence":["client/src/pages/admin/DocumentTemplatesPage.link-freshness.test.jsx","client/src/pages/admin/DocumentTemplatesPage.issue-bulk.test.jsx","server/tests/admin-contracts-direct-send.test.js"],"exception":{"review":"Contracts mobile send-first overhaul PR 1 (owner 2026-12-19, $0/mo): source review, fail-first server guard proof, Vitest RTL tests, and Playwright 390px/1440px visual check.","reason":"Direct admin contract send workflow (customer lookup, draft-only contract create, and single-token Email/SMS/Both send); outbound customer messaging deliberately excluded from Intelligence Bar chat actions."}},
@@ -34,6 +42,9 @@
     {"id":"6336a6c92fdaa511cab7add1","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":115,"handler":"LawnSection"},"operation":{"method":"GET","endpoint":"/admin/equipment-systems/calibrations","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"bjTFsdbCVFW_0kbhpAMqyct6rpSOxfWd0KGk68W8Goo","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/equipment-systems/calibrations, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"8ce1e62e7cb6ba4d0d4a1351","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":127,"handler":"LawnSection"},"operation":{"method":"GET","endpoint":"/admin/protocols/lawn-mix","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"6_cJspO3YCta1cEs40k_y44LHMkLw9BOgaO5jnYQbzE","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/lawn-mix, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"33037ac10cb0494fce0dd9a1","module":"shared admin","ui":{"file":"client/src/components/schedule/TimePromiseChoice.jsx","line":58,"handler":"useSmsPreview"},"operation":{"method":"POST","endpoint":"/admin/schedule/sms-preview","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"Ggt0hjGfaimIPgxhev82T02HaVElu0hLG9eWWS_V0w0","evidence":["server/tests/save-sms-preview.test.js","client/src/components/schedule/TimePromiseChoice.test.jsx"],"exception":{"review":"Save-screen time-promise guard & server SMS preview (owner 2026-12-19 \"build both\", $0/mo): source review plus backend preview/burst-guard unit tests and client RTL tests.","reason":"Dark-gated (GATE_SAVE_TIME_PROMISE_GUARD, default OFF) read-only admin-only outgoing SMS preview (POST /admin/schedule/sms-preview, requireAdmin) rendered inline inside Edit/Reschedule/Create appointment modals; zero mutations and no Intelligence Bar parity claim."}},
+    {"id":"c0a49a664bc44709e5fad62f","module":"shared admin","ui":{"file":"client/src/lib/unified-inbox-channels.js","line":14,"handler":"fetchPortalInbox"},"operation":{"method":"GET","endpoint":"/admin/portal-inbox","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"Vg_jtdPsqXvg3jvjGp1fNMxKhKOZno-6CY9FrMyz5sM","evidence":["client/src/pages/admin/PortalInboxTabV2.test.jsx","client/src/pages/admin/CommunicationsPageV2.portal-tab.test.jsx","client/src/pages/admin/CommunicationsPageV2.unified-channels.test.jsx","server/tests/admin-portal-inbox.test.js"],"exception":{"review":"Unified SMS inbox Portal channel reader (owner 2026-12-19 consolidation): shared helper wrapping existing read-only GET /admin/portal-inbox (requireAdmin) used by PortalInboxTabV2 and SmsUnifiedChannelsBar.","reason":"Read-only admin-only Portal inbox list; sends nothing and writes nothing. Never fetched for technicians. Not an Intelligence Bar capability."}},
+    {"id":"494d7281e789b25bb38e70be","module":"shared admin","ui":{"file":"client/src/lib/unified-inbox-channels.js","line":18,"handler":"fetchMessengerThreads"},"operation":{"method":"GET","endpoint":"/admin/messenger/threads","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"Ayz-VE2v_m6HJ1rwR8TjGDvmk28QV8yVV_HRZSBar-Y","evidence":["client/src/pages/admin/MessengerTabV2.test.jsx","client/src/pages/admin/CommunicationsPageV2.messenger-tab.test.jsx","client/src/pages/admin/CommunicationsPageV2.unified-channels.test.jsx","server/tests/admin-messenger.test.js"],"exception":{"review":"Unified SMS inbox Messenger channel reader (owner 2026-12-19 consolidation): shared helper wrapping existing read-only GET /admin/messenger/threads (requireTechOrAdmin, route-scoped for techs) used by MessengerTabV2 and SmsUnifiedChannelsBar.","reason":"Read-only Facebook Messenger thread list; sends nothing and writes nothing. Not an Intelligence Bar capability."}},
+    {"id":"1313cf533d612a83b55f753f","module":"shared admin","ui":{"file":"client/src/lib/unified-inbox-channels.js","line":19,"handler":"fetchMessengerThreads"},"operation":{"method":"GET","endpoint":"/admin/messenger/threads","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"07aGO3LTK4hYXjakq9NTzwe11FaAHrQISFUUFc-NRvI","evidence":["client/src/pages/admin/CommunicationsPageV2.unified-channels.test.jsx","server/tests/admin-messenger.test.js"],"exception":{"review":"Unified SMS inbox Messenger paginated cursor reader (owner 2026-12-19 consolidation, PR #9828 Codex P2 fix): shared helper following existing GET /admin/messenger/threads?before=&beforeId= pagination (requireTechOrAdmin, route-scoped for techs).","reason":"Read-only Facebook Messenger thread pagination; sends nothing and writes nothing. Not an Intelligence Bar capability."}},
     {"id":"a4ac3c4ec9c70bc536d96281","module":"AreaCapacityLedgerPanel.jsx","ui":{"file":"client/src/components/dispatch/AreaCapacityLedgerPanel.jsx","line":171,"handler":"AreaCapacityLedgerPanel"},"operation":{"method":"GET","endpoint":"/admin/call-capacity-ledger","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"7cuNg7WKsWH7KWDrgOJViyypaflqmY_UnwZpJ5wipPg","evidence":["server/tests/call-capacity-promise-ledger.test.js","client/src/components/dispatch/AreaCapacityLedgerPanel.test.jsx"],"exception":{"review":"Phase 2b Matt Area-Capacity View + Weekly 15-Minute Promise Ledger (owner 2026-12-18 \"go all\", $0/mo): source review plus backend service/requireAdmin tests, client RTL tests, and Playwright 1440px/390px visual check.","reason":"Read-only admin-only Dispatch capacity and weekly 15-minute promise metric panel (GET /admin/call-capacity-ledger, requireAdmin); zero mutations, zero customer PII, and no Intelligence Bar parity claim."}},
     {"id":"9cd4b9ef6cf33da0ce6fd618","module":"Customer360ContactAccessCard.jsx","ui":{"file":"client/src/components/admin/Customer360ContactAccessCard.jsx","line":219,"handler":"useContactAccessList"},"operation":{"method":"GET","endpoint":"/admin/customers/:param/contact-access","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"C4mNFpf55UGOjaudjeqfozoqXNtcjbuB8ldMiKbNOeE","evidence":["server/tests/contact-full-access.test.js","client/src/components/admin/Customer360ContactAccessCard.test.jsx"],"exception":{"review":"Full-access added contacts UI (owner 2026-12-18 \"ok do your picks\", PR #9606 backend + PR 2b UI): source review plus backend route/service guard tests and client RTL tests.","reason":"Dark-gated (GATE_CONTACT_FULL_ACCESS, default OFF) read-only Customer 360 contact app-access summary guarded by requireAdmin; zero mutations and no Intelligence Bar parity claim."}},
     {"id":"b0b8e46c510e12b559ae2182","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":279,"handler":"useSearchPrefetch"},"operation":{"method":"GET","endpoint":"/admin/protocols/programs","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"2z5Hh0787RMN1BtaK-GyfxDZX4xAPLEILgc2U1x-hxE","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/programs, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
@@ -5384,6 +5395,30 @@
       },
       "baselineFingerprint": "xBcBd_05jojWMbODX7x8AIwzDVnBCCz19HPlZWS3sl0",
       "status": "unmapped"
+    },
+    {
+      "id": "1f872fca8e1d7e3d022dd7cd",
+      "module": "DispatchPageV2.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/DispatchPageV2.jsx",
+        "line": 649,
+        "handler": "useScheduleCustomer"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/customers",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "qAlT82P7OavERHESHskeqpCNSAgapdgkiZfQtUbBCes",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/DispatchPageV2.navigation.test.jsx"
+      ],
+      "exception": {
+        "review": "Selecting a customer name on the office schedule opens that customer’s existing Customer 360 profile. Technicians retain their schedule sidebar.",
+        "reason": "React Router changes the page. The link adds no API request, permission or Intelligence Bar action."
+      }
     },
     {
       "id": "1f962a49fe6493f7a3ddcefc",
@@ -12250,7 +12285,7 @@
       "module": "InventoryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 4369,
+        "line": 5334,
         "handler": "load"
       },
       "operation": {
@@ -12258,8 +12293,16 @@
         "endpoint": "/admin/inventory",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "IiQTe8coZUNFvqaZpBBRsNt02grNXMF0TCuxfi8UsSY",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "CtN0MbxLCVN1_fmRdg1Xlau6CGn6usFBvYEtbXrsR2M",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/InventoryPage.delete-confirm.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Inventory lane): the Product usage picker reads the whole catalog (limit 1000) instead of the first 200 products by name. Endpoint and method are unchanged.",
+        "reason": "Read-only catalog list that fills a picker on the Product usage tab. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "49399cb882cfd8765b2c4c5a",
@@ -16445,20 +16488,30 @@
       "status": "unmapped"
     },
     {
-      "id": "600e50e7c262d571ec993bfa",
+      "id": "f989aa92ace4a62d6a272d9a",
       "module": "InventoryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 2621,
-        "handler": "ProductsTab"
+        "line": 2534,
+        "handler": "deleteProduct"
       },
       "operation": {
         "method": "DELETE",
         "endpoint": "/admin/inventory/:param",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "Lr8637_OVuWQJErPLdM7VaBxORzaTB3l_2grChZLNB8",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "mY1hMQemA5qBCQq5P2cjHflNJV6DLH4aW2YfkXPEJ7c",
+      "tools": [],
+      "evidence": [
+        "server/tests/admin-inventory-product-delete.test.js",
+        "server/tests/admin-inventory-products-postgres.test.js",
+        "client/src/pages/admin/InventoryPage.delete-confirm.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Inventory lane): request and route traced in-session against server/routes/admin-inventory.js DELETE /:id (requireAdmin). The request moved from the row's inline button into deleteProduct, behind a dialog that names the product. The route now refuses a product that has stock, service, usage, protocol, restock or purchase records.",
+        "reason": "Operator-only catalog delete, one product at a time, behind an on-screen confirm. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "60338ebe71eba625c33e4e7c",
@@ -24102,7 +24155,7 @@
       "module": "InventoryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 4437,
+        "line": 5407,
         "handler": "deleteRow"
       },
       "operation": {
@@ -24110,8 +24163,16 @@
         "endpoint": "/admin/inventory/service-usage/:param",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "5uihzkxWQPq3KTt2UKnBBMUa-r000PFQKAimW1U4cyg",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "0aXjeiNkMiedWYKLjRGuNDTqqzEqETG7cOqWy9e3f9c",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/InventoryPage.delete-confirm.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Inventory lane): same endpoint and method; the request now runs from a dialog that names the product and the service instead of on one tap.",
+        "reason": "Operator-only removal of one product usage line, behind an on-screen confirm. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "8efc01e0a5c9ca95b63c5050",
@@ -38943,20 +39004,29 @@
       }
     },
     {
-      "id": "e590ab3fa063faa29a6f9281",
-      "module": "InventoryPage.jsx",
+      "id": "d10e8cf8738ac09928db3dd5",
+      "module": "ProductStockPanel.jsx",
       "ui": {
-        "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 3145,
-        "handler": "ExpandedProduct"
+        "file": "client/src/pages/admin/ProductStockPanel.jsx",
+        "line": 61,
+        "handler": "useMovements"
       },
       "operation": {
         "method": "GET",
         "endpoint": "/admin/inventory/:param/movements",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "QuyiWggh5bBtokcpMNHdOEI1OSFvAUFZGA1S4-KproM",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "hokGzgoUuEzfeiS_xBo6tTb-QjS7Pk6HWDBnZMbyq_A",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/InventoryPage.movement-history.test.jsx",
+        "client/src/pages/admin/InventoryPage.technician-readonly.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Inventory lane): the read moved from ExpandedProduct into ProductStockPanel.jsx. Route traced in-session against server/routes/admin-inventory.js GET /:productId/movements (requireAdmin; movement rows carry costs).",
+        "reason": "Read-only history of one product's stock, shown to an admin inside the opened product. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "e59f3f68201ea9a56fb56c16",
@@ -39034,7 +39104,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 3501,
+        "line": 5074,
         "handler": "CommunicationsPageV2"
       },
       "operation": {
@@ -39042,17 +39112,16 @@
         "endpoint": "/admin/communications",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "q9RvrnoskXgjJBatHcC30q7HM4cAQx6_e2qb_rOkZo4",
-      "status": "unmapped",
-      "upstreamBaselineHistory": [
-        {
-          "fingerprint": "e63dBSfNaO3qb0hs6xuKbjPNpeM4qP6iCTecnLeL32E",
-          "source": {
-            "commit": "a2bb0bc49"
-          }
-        }
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "RYgluFrwqXm-Qvnqng_WeFPTFR-86Ssny0FtN45Bf8A",
+      "evidence": [
+        "client/src/pages/admin/CommunicationsPageV2.usage-leaf.test.jsx",
+        "client/src/pages/admin/CommunicationsPageV2.unified-channels.test.jsx"
       ],
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "exception": {
+        "review": "Communications page rendered-tab usage beacon (useRenderedTabBeacon with usageLeafFor including Portal/Messenger channel leaf inside SMS, owner 2026-12-19 consolidation).",
+        "reason": "Client page-view telemetry beacon only; not an operational action or Intelligence Bar capability."
+      }
     },
     {
       "id": "e619e821ea5cea7f7873596e",
@@ -43133,11 +43202,11 @@
       "status": "unmapped"
     },
     {
-      "id": "fcb648dbd683393aded38b8a",
-      "module": "InventoryPage.jsx",
+      "id": "7e29b69a09d60efecfc4a77f",
+      "module": "inventoryCompactHelpers.jsx",
       "ui": {
-        "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 37,
+        "file": "client/src/pages/admin/inventoryCompactHelpers.jsx",
+        "line": 9,
         "handler": "adminFetch"
       },
       "operation": {
@@ -43145,8 +43214,17 @@
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "h9gNTP0v8sAQm57otIeZORgZNnk9HTs_t5crapLLxqI",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "h9gNTP0v8sAQm57otIeZORgZNnk9HTs_t5crapLLxqI",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/InventoryPage.delete-confirm.test.jsx",
+        "client/src/pages/admin/InventoryPage.failed-reads.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Inventory lane): the page's request wrapper moved from InventoryPage.jsx to inventoryCompactHelpers.jsx so the stock panel can use it. Each call site keeps its own row.",
+        "reason": "Shared wrapper that adds the sign-in header and raises the server's message. It names no endpoint of its own."
+      }
     },
     {
       "id": "fcecb5a2acba6de82ae6163b",
@@ -44202,7 +44280,9 @@
     {"id":"9c152daf82ca316b868cbfd9","module":"ReviewPraiseCardInline.jsx","ui":{"file":"client/src/components/admin/ReviewPraiseCardInline.jsx","line":10,"handler":"adminRequest"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"hILBO9-rxGWc9TheAGDxJ-j3PvDKX5Qwz0heibzcpRk","evidence":["server/tests/review-praise-card.test.js","client/src/components/admin/ReviewPraiseCardInline.test.jsx"],"exception":{"review":"Owner 2026-12-18 (do all + flipoped and go): admin-only inline 1-tap praise review approval card behind dark GATE_REVIEW_PRAISE_CARD.","reason":"Interactive customer-comms approval card inside Messages & Customer 360 with unpaid-bill/open-stop warnings and server-locked link; stays interactive in thread rather than an Intelligence Bar command."}},
     {"id":"e1c8a8c0feea17f8e24e8973","module":"ReviewPraiseCardInline.jsx","ui":{"file":"client/src/components/admin/ReviewPraiseCardInline.jsx","line":110,"handler":"PraiseCardItem"},"operation":{"method":"GET","endpoint":"/admin/reviews/praise-cards/:param/approve","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"2N4y2wWJG-jWiL0CiiHxSmOdwPz2qx1rJ5B0wZ9Ef9k","evidence":["server/tests/review-praise-card.test.js","client/src/components/admin/ReviewPraiseCardInline.test.jsx"],"exception":{"review":"Owner 2026-12-18 (do all + flipoped and go): admin-only inline 1-tap praise review approval card behind dark GATE_REVIEW_PRAISE_CARD.","reason":"Interactive customer-comms approval card inside Messages & Customer 360 with unpaid-bill/open-stop warnings and server-locked link; stays interactive in thread rather than an Intelligence Bar command."}},
     {"id":"3e8e80b0c508327c87497599","module":"EstimateWalkthroughPhotosPanel.jsx","ui":{"file":"client/src/components/admin/EstimateWalkthroughPhotosPanel.jsx","line":26,"handler":"apiJson"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"1d_wW2iLYm413a-7S88LWhuNFPHxjyphg17WF5pN4vw","evidence":["client/src/components/admin/EstimateWalkthroughPhotosPanel.test.jsx","client/src/components/estimate/WalkthroughPhotosStrip.test.jsx"],"exception":{"review":"Site walkthrough photo admin uploader & caption editor (owner 2026-12-18 \"build now\"): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Interactive multipart photo upload, caption editing, ordering, and explicit publish controls on Admin Estimates over dark-gated /admin/estimates/:id/walkthrough-photos; no Intelligence Bar chat parity claim."}},
-    {"id":"eb6b394facae3d4f6741951b","module":"EstimateWalkthroughPhotosPanel.jsx","ui":{"file":"client/src/components/admin/EstimateWalkthroughPhotosPanel.jsx","line":300,"handler":"EstimateWalkthroughPhotosPanel"},"operation":{"method":"GET","endpoint":"/admin/estimates/:param/walkthrough-photos","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"S97zyRZQ1ItJWxvTmaORQkNnRkNR3-WDMyfjYLvOAg4","evidence":["client/src/components/admin/EstimateWalkthroughPhotosPanel.test.jsx","client/src/components/estimate/WalkthroughPhotosStrip.test.jsx"],"exception":{"review":"Site walkthrough photo admin uploader & caption editor (owner 2026-12-18 \"build now\"): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Interactive multipart photo upload, caption editing, ordering, and explicit publish controls on Admin Estimates over dark-gated /admin/estimates/:id/walkthrough-photos; no Intelligence Bar chat parity claim."}}
+    {"id":"eb6b394facae3d4f6741951b","module":"EstimateWalkthroughPhotosPanel.jsx","ui":{"file":"client/src/components/admin/EstimateWalkthroughPhotosPanel.jsx","line":300,"handler":"EstimateWalkthroughPhotosPanel"},"operation":{"method":"GET","endpoint":"/admin/estimates/:param/walkthrough-photos","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"S97zyRZQ1ItJWxvTmaORQkNnRkNR3-WDMyfjYLvOAg4","evidence":["client/src/components/admin/EstimateWalkthroughPhotosPanel.test.jsx","client/src/components/estimate/WalkthroughPhotosStrip.test.jsx"],"exception":{"review":"Site walkthrough photo admin uploader & caption editor (owner 2026-12-18 \"build now\"): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Interactive multipart photo upload, caption editing, ordering, and explicit publish controls on Admin Estimates over dark-gated /admin/estimates/:id/walkthrough-photos; no Intelligence Bar chat parity claim."}},
+    {"id":"bfee0bc66f842dfc08c973de","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolIntelligenceBar.jsx","line":41,"handler":"downloadServicePdf"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"gwd_XWEf0Ro71MakbUVU7DU4PayYWOJNn_Y9t91JPxc","evidence":["server/tests/admin-protocols-service-library.test.js","client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Technician service SOP library, read-only GET /admin/protocols/programs, December 19, 2026.","reason":"A signed-in staff member explicitly selects a service and saves the matching PDF in the browser. The conversational assistant cannot initiate browser downloads."}},
+    {"id":"fac70b3db68771f9f6e90720","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolIntelligenceBar.jsx","line":30,"handler":"useLibraryData"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"OUGX_aj0IgDuzl3xwdfk6O4VdIug1dkOceFoJ8CBF9Y","evidence":["server/tests/admin-protocols-service-library.test.js","client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Technician service SOP library, read-only GET /admin/protocols/programs, December 19, 2026.","reason":"The Protocols bar reads a service list, a visit, and reviewed label sources directly. No free-form assistant tool calls or automatic prompts are added."}}
   ],
   "backend": {
     "server/routes/admin-ads.js": {

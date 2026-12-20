@@ -6,6 +6,7 @@ import ProtocolTankSheet from "../../pages/admin/ProtocolTankSheet";
 import { tankCoverageLines } from "../../pages/admin/protocolTankOptions";
 import TreeShrubFieldGuide from "../admin/TreeShrubFieldGuide";
 import ProtocolSopSheet from "./ProtocolSopSheet";
+import ProtocolIntelligenceBar from "./ProtocolIntelligenceBar";
 import "./protocol-glance.css";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -445,7 +446,16 @@ function CatalogBody({ state, trackData }) {
   );
 }
 
-export default function ProtocolGlancePanel({ searchParams = null, initialProgram = null, initialVisit = null, initialMonth = null, query: controlledQuery, onQueryChange = null }) {
+// Saved program/card links keep the full calculator and visit picker.
+export default function ProtocolGlancePanel(props) {
+  const params = props.searchParams;
+  if (!params || (params.has("program") && !params.has("serviceKey") && !params.has("serviceId"))) {
+    return <ProgramReference {...props} />;
+  }
+  return <ProtocolIntelligenceBar key={params.toString()} {...props} />;
+}
+
+function ProgramReference({ searchParams = null, initialProgram = null, initialVisit = null, initialMonth = null, query: controlledQuery, onQueryChange = null }) {
   const [internalQuery, setInternalQuery] = useState("");
   const [searchDismissed, setSearchDismissed] = useState(false);
   const query = controlledQuery !== undefined ? controlledQuery : internalQuery;
