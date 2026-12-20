@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useId, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ChevronDown, LogOut, Moon, Pin, Search, Sparkles, Sun } from 'lucide-react';
@@ -14,7 +15,7 @@ function UnreadPill({ count }) {
   if (!(count > 0)) return null;
   return <>
     <span className="sr-only">, {count} {count === 1 ? 'conversation' : 'conversations'} needing a reply</span>
-    <span aria-hidden className="rounded-full bg-alert-fg px-1.5 text-14 text-white">{count > 99 ? '99+' : count}</span>
+    <span aria-hidden className="rounded-full bg-alert-hover px-1.5 text-14 text-white">{count > 99 ? '99+' : count}</span>
   </>;
 }
 
@@ -125,9 +126,9 @@ export default function AdminWorkspaceNavigation({ user, sessionReady, onClose, 
       <span className="flex-1" />
       <NotificationBell type="admin" sessionReady={sessionReady} />
     </div>
-    <div className="shrink-0 space-y-1 px-3 py-2">
-      <Button variant="secondary" onClick={onSearch} className="w-full !justify-start" aria-label="Search pages"><Search size={18} aria-hidden /><span className="flex-1 text-left">Search</span><kbd className="text-14 font-normal">⌘K</kbd></Button>
-      <Button variant="ghost" onClick={onAsk} className="w-full !justify-start"><Sparkles size={18} aria-hidden />Ask</Button>
+    <div className="shrink-0 space-y-1.5 px-3 py-2">
+      <Button variant="primary" onClick={onSearch} className="min-h-11 w-full !justify-start" aria-label="Search pages"><Search size={18} aria-hidden /><span className="flex-1 text-left">Search</span><kbd className="text-14 font-normal">⌘K</kbd></Button>
+      <Button variant="primary" onClick={onAsk} className="min-h-11 w-full !justify-start"><Sparkles size={18} aria-hidden />Ask</Button>
     </div>
     <nav aria-label="Admin workspaces" className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
       <PinnedWorkspaceLinks onNavigate={onClose} />
@@ -148,7 +149,7 @@ export default function AdminWorkspaceNavigation({ user, sessionReady, onClose, 
       <div className="mt-2 flex items-center gap-2 px-2">
         <div className="min-w-0 flex-1"><div className="truncate text-14 font-medium">{user?.name || 'Staff'}</div>
           <div className="text-14 text-zinc-500">{user?.role === 'admin' ? 'Admin' : 'Technician'}</div></div>
-        <Button variant="ghost" onClick={onLogout} aria-label="Sign out" className="shrink-0 !px-3"><LogOut size={18} aria-hidden /></Button>
+        <Button variant="ghost" onClick={onLogout} aria-label="Sign out" className="min-h-11 min-w-11 shrink-0 !px-3"><LogOut size={18} aria-hidden /></Button>
       </div>
     </div>
   </UiSurface>;
