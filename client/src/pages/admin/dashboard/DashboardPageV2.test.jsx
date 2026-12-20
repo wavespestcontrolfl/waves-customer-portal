@@ -413,6 +413,10 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("today")).toContainElement(
       screen.getByRole("link", { name: "Board alerts" }),
     );
+    // The only screen that shows it.
+    expect(document.getElementById("today")).toContainElement(
+      screen.getByTestId("fill-open-hours-panel"),
+    );
     expect(document.getElementById("today")).toContainElement(
       screen.getByText("Weekly ops scoreboard"),
     );

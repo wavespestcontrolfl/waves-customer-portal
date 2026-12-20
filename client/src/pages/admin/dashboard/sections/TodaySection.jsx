@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { ActionFeedback, Badge, Card, CardBody, CardHeader, CardTitle, buttonStyles } from "../../../../components/ui";
 import { lazyPanel } from "../../../../components/LazyPanel";
+import FillOpenHoursPanel from "../../../../components/admin/FillOpenHoursPanel";
 import { ChartCard, EmptyState } from "../../../../components/dashboard/chartPrimitives";
 import DashboardSection from "../DashboardSection";
 import DashboardFeed from "../DashboardFeed";
@@ -188,6 +189,7 @@ export default function TodaySection({
         onRetry={onRetry}
       />
       <WorkdayOverview today={today} kpis={kpis} errors={errors} />
+      <FillOpenHoursPanel />
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <TodayCompletionCard today={today} errors={errors} pending={pending} onRetry={onRetry} />
         <div className="md:col-span-2">
