@@ -235,7 +235,8 @@ import { usePropertyReminderAnswer } from "../../components/schedule/useHydrated
 import { askedTimeMoveFields } from "../../components/schedule/dayOnlyPromise";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import useDictationPending from "../../hooks/dictationPending";
-import { Check, Mic, MicOff } from "lucide-react";
+import { Check } from "lucide-react";
+import { MicGlyph } from "../../components/tech/DictationButton";
 import { InlineSearchInput } from "../../components/InlineSearchInput";
 import ProjectFindingFieldInput from "../../components/tech/ProjectFindingFieldInput";
 import TechTreatmentZoneModal from "../../components/tech/TechTreatmentZoneModal";
@@ -20681,27 +20682,11 @@ export function CompletionPanel({
                         ? "Transcribing…"
                         : dictation.listening ? "Stop dictation" : "Dictate notes"
                     }
-                    style={{
-                      position: "absolute",
-                      bottom: 10,
-                      right: 10,
-                      width: 44,
-                      height: 44,
-                      borderRadius: "50%",
-                      border: `1px solid ${dictation.listening ? M.err : M.hairline}`,
-                      background: dictation.listening ? M.err : M.card,
-                      color: dictation.listening ? M.card : M.ink2,
-                      fontSize: 17,
-                      lineHeight: 1,
-                      cursor: generating ? "not-allowed" : "pointer",
-                      opacity: generating ? 0.5 : 1,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      boxShadow: "0 1px 3px rgba(0,0,0,0.12)",
-                    }}
+                    aria-pressed={dictation.listening}
+                    className="ui-mic"
+                    style={{ position: "absolute", bottom: 10, right: 10 }}
                   >
-                    {dictation.listening ? <MicOff size={16} strokeWidth={2.2} /> : <Mic size={16} strokeWidth={2.2} />}
+                    <MicGlyph />
                   </button>
                 )}
               </div>
@@ -23168,26 +23153,11 @@ export function CompletionPanel({
                     ? "Transcribing…"
                     : dictation.listening ? "Stop dictation" : "Dictate notes"
                 }
-                style={{
-                  position: "absolute",
-                  bottom: 12,
-                  right: 10,
-                  width: 44,
-                  height: 44,
-                  borderRadius: "50%",
-                  border: `1px solid ${dictation.listening ? D.red : D.border}`,
-                  background: dictation.listening ? D.red : D.card,
-                  color: dictation.listening ? D.white : D.text,
-                  fontSize: 16,
-                  lineHeight: 1,
-                  cursor: generating ? "not-allowed" : "pointer",
-                  opacity: generating ? 0.5 : 1,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
+                aria-pressed={dictation.listening}
+                className="ui-mic"
+                style={{ position: "absolute", bottom: 12, right: 10 }}
               >
-                {dictation.listening ? <MicOff size={16} strokeWidth={2.2} /> : <Mic size={16} strokeWidth={2.2} />}
+                <MicGlyph />
               </button>
             )}
           </div>

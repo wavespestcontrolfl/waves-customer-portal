@@ -4963,7 +4963,7 @@ export default function CommunicationsPageV2() {
   useRenderedTabBeacon("/admin/communications", usageLeafFor(activeTab));
 
   const navigation = {
-    title: "Communications", hideSectionPicker: true,
+    title: "Communications",
     icon: MessageSquare,
     sections: tabs.filter((t) => !t.hiddenFromNav)
       .map((t) => (counts[t.key] > 0 ? { ...t, label: `${t.label} (${counts[t.key]})` } : t)),

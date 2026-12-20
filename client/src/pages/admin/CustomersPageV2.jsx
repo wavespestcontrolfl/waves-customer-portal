@@ -1014,7 +1014,7 @@ function CustomersCommandHeader({ view, onViewChange, onAddCustomer, isAdmin, co
   const activeConfig = VIEWS.find((v) => v.key === view) || views[0];
 
   return (
-    <AdminCommandHeader hideSectionPicker
+    <AdminCommandHeader
       variant={density === 'legacy' ? 'framed' : 'workspace'}
       title="Customers"
       icon={activeConfig.Icon}

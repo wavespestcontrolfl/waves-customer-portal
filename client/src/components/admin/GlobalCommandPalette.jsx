@@ -1348,7 +1348,6 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
                   size={30}
                   dictationContext={dictationContext}
                   resendWanted={PROMPT_TAKES_WORDS}
-                  palette={{ accent: accentColor, muted: D.muted, red: D.red, card: "#fff" }}
                 />
               )}
               {loading ? (
@@ -1882,10 +1881,8 @@ function MobileSheet({
                   key={micEpoch}
                   onAppend={appendTranscript}
                   title="Tap to talk"
-                  size={44}
                   dictationContext={dictationContext}
                   resendWanted={PROMPT_TAKES_WORDS}
-                  palette={{ accent: accentColor, muted: "#A1A1AA", red: "#EF4444", card: "#fff" }}
                 />{" "}
               </div>
             )}{" "}

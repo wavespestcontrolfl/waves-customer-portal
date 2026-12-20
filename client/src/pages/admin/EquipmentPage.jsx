@@ -178,7 +178,7 @@ export default function EquipmentPage() {
   useRenderedTabBeacon("/admin/equipment", tab, [searchParams]);
   return <UiSurface density="comfortable" className="ui-workspace text-ui-body text-zinc-900">
       {" "}
-      <AdminCommandHeader hideSectionPicker title="Equipment" icon={Wrench} sections={VISIBLE_EQUIPMENT_SECTIONS} activeKey={tab} onSectionChange={selectLeaf} ariaLabel="Equipment section" navGridClassName="grid-cols-3" action={tab === "assets" && isAdminRole ? {
+      <AdminCommandHeader title="Equipment" icon={Wrench} sections={VISIBLE_EQUIPMENT_SECTIONS} activeKey={tab} onSectionChange={selectLeaf} ariaLabel="Equipment section" navGridClassName="grid-cols-3" action={tab === "assets" && isAdminRole ? {
       label: "Add Equipment",
       icon: Plus,
       onClick: event => {

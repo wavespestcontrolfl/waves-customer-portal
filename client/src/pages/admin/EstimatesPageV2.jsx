@@ -1361,7 +1361,7 @@ function PipelineCommandHeader({
       : null,
   ].filter(Boolean);
   return (
-    <AdminCommandHeader hideSectionPicker
+    <AdminCommandHeader
       variant="workspace"
       title="Pipeline"
       icon={Users}

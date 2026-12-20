@@ -31,7 +31,7 @@ describe("isEligibleBox", () => {
     expect(isEligibleBox(box(html))).toBe(false);
   });
 
-  it("accepts single-line plain text inputs, rejects search/sensitive/typed/numeric-inputMode inputs and null", () => {
+  it("accepts single-line plain text and search inputs, rejects sensitive/typed/numeric-inputMode inputs and null", () => {
     document.body.innerHTML = `
       <input type="text" id="t" />
       <input id="plain" />
@@ -45,7 +45,7 @@ describe("isEligibleBox", () => {
     `;
     expect(isEligibleBox(document.getElementById("t"))).toBe(true);
     expect(isEligibleBox(document.getElementById("plain"))).toBe(true);
-    expect(isEligibleBox(document.getElementById("s"))).toBe(false);
+    expect(isEligibleBox(document.getElementById("s"))).toBe(true);
     expect(isEligibleBox(document.getElementById("numMode"))).toBe(false);
     expect(isEligibleBox(document.getElementById("decMode"))).toBe(false);
     expect(isEligibleBox(document.getElementById("p"))).toBe(false);

@@ -160,7 +160,7 @@ export default function AdminDispatchPage() {
 
   const renderHeader = (gateCodes = {}) => (
     <div className="shrink-0">
-      <AdminCommandHeader hideSectionPicker
+      <AdminCommandHeader
         title="Schedule" icon={CalendarDays}
         sections={tabList}
         activeKey={tab} onSectionChange={setTab}

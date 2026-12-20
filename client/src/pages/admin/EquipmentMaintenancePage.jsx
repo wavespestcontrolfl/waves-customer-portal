@@ -297,7 +297,7 @@ export default function EquipmentMaintenancePage({
       {actionError && <ActionFeedback error className="mb-4">
           {actionError}
         </ActionFeedback>}{" "}
-      {!embedded && <AdminCommandHeader hideSectionPicker title="Fleet" icon={Truck} sections={FLEET_SECTIONS} activeKey={tab} onSectionChange={setTab} ariaLabel="Fleet section" navGridClassName="grid-cols-2" variant="workspace" />}
+      {!embedded && <AdminCommandHeader title="Fleet" icon={Truck} sections={FLEET_SECTIONS} activeKey={tab} onSectionChange={setTab} ariaLabel="Fleet section" navGridClassName="grid-cols-2" variant="workspace" />}
       {toast && <Card role="status" className="fixed z-[300] right-4 bottom-[calc(80px+env(safe-area-inset-bottom))] sm:bottom-5 max-w-[calc(100vw-32px)] px-4 py-3">
           {toast}
         </Card>}

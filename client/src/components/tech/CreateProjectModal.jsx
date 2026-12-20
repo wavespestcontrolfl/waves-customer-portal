@@ -3028,7 +3028,7 @@ export default function CreateProjectModal({
                         chunk is dropped rather than appended and then
                         overwritten (same rule as the Schedule report draft). */}
                     <DictationButton
-                      palette={P}
+                      size={30}
                       dictationContext={{ customerId }}
                       disabled={aiWriting || saving}
                       onAppend={(text) => {

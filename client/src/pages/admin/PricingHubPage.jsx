@@ -85,7 +85,6 @@ export default function PricingHubPage() {
           activeKey={activeArea}
           onSectionChange={selectArea}
           ariaLabel="Pricing areas"
-          hideSectionPicker
       />
       {flagged}
       {pricesOpened && <PricingLogicPanel open={activeArea === "prices"} lastRequest={lastPriceRequest} />}

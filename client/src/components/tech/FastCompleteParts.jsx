@@ -34,8 +34,6 @@ import '../../styles/tech-workflow.css';
 const CUSTOM_TIP_MAX_CHARS = 240;
 // The mic on the light sheet: ink outline at rest, filled ink while it listens
 // (`red` is DictationButton's listening colour; the admin look keeps red for errors).
-const MIC_PALETTE = { accent: '#1c1917', muted: '#d6d3d1', red: '#1c1917', card: '#ffffff' };
-const MIC_PALETTE_DARK = { accent: '#f4f5f6', muted: '#3d4450', red: '#f4f5f6', card: '#181b1f' };
 
 export const unitLabel = (unit) => String(unit || '').replace(/_/g, ' ');
 export const methodLabel = (value) => {
@@ -1014,13 +1012,12 @@ function noteMaxHeight(el) {
 
 export function VisitNote({
   note, onChange, onDictated, onDictationPending, serviceId, locked, onClip, noteClip, children,
-  micInside = false, placeholder = 'What you treated, where, and what you saw', dark = false,
+  micInside = false, placeholder = 'What you treated, where, and what you saw',
 }) {
   const noteId = useId();
   const noteRef = useRef(null);
   const maxHeight = useCallback(() => noteMaxHeight(noteRef.current), []);
   useAutoGrowTextarea(noteRef, note, maxHeight);
-  const micPalette = dark ? MIC_PALETTE_DARK : MIC_PALETTE;
   const text = (
     <Textarea
       ref={noteRef}
@@ -1047,7 +1044,7 @@ export function VisitNote({
               <div className="tech-visit-note-field">
                 {text}
                 <span className="tech-visit-note-mic">
-                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={micPalette} size={40} title="Talk about the visit" disabled={locked || Boolean(noteClip?.retrying)} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} />
+                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} size={40} title="Talk about the visit" disabled={locked || Boolean(noteClip?.retrying)} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} />
                 </span>
               </div>
             );
@@ -1055,7 +1052,7 @@ export function VisitNote({
           })()
         ) : (
           <>
-            <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={micPalette} size={48} title="Talk about the visit" disabled={locked} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} pillPosition="after" />
+            <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} size={48} title="Talk about the visit" disabled={locked} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} pillPosition="after" />
             {children ? <div className="tech-visit-note-box">{text}{children}</div> : text}
           </>
         )}
@@ -1164,7 +1161,7 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
         <div className="ui-field tech-visit-field">
           <label className="ui-label" htmlFor={ownId}>Your own tip (one sentence)</label>
           <div className="tech-visit-note-row tech-visit-tip-own-row">
-            <DictationButton onAppend={appendOwn} onPendingChange={mic.onPendingChange} palette={MIC_PALETTE} size={48} title="Say your own tip" disabled={locked} uploadServiceId={mic.serviceId} clipHandler={mic.onClip} resendWanted={ALWAYS_RESEND_WANTED} pillPosition="after" />
+            <DictationButton onAppend={appendOwn} onPendingChange={mic.onPendingChange} size={48} title="Say your own tip" disabled={locked} uploadServiceId={mic.serviceId} clipHandler={mic.onClip} resendWanted={ALWAYS_RESEND_WANTED} pillPosition="after" />
             {field}
           </div>
         </div>

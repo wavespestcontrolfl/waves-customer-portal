@@ -178,3 +178,20 @@
   .ui-workspace-nav { display: flex; gap: 2px; }
   .ui-workspace-nav-action { flex: 1 0 auto; justify-content: center; gap: 5px; padding: 0 7px; }
 }
+
+/* The one talk-to-text mic (owner 2026-12-20): yellow with the dark-blue mic on every staff screen, light blue
+   while it records. It outranks each screen's own button colours, so the mic looks the same wherever it is drawn. */
+button.ui-mic {
+  --mic-size: 44px;
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+  width: var(--mic-size) !important; height: var(--mic-size) !important; min-width: 0 !important; min-height: 0 !important;
+  padding: 0 !important; border: 1px solid var(--waves-gold-border, #e0bd00) !important; border-radius: 10px !important;
+  background-color: var(--waves-gold, #ffd700) !important; color: var(--waves-gold-ink, #04395e) !important;
+  cursor: pointer; transition: background-color 0.15s;
+}
+button.ui-mic:hover:not(:disabled, [aria-pressed="true"]) { background-color: var(--waves-gold-hover, #f2cb00) !important; }
+button.ui-mic[aria-pressed="true"] {
+  border-color: var(--waves-ice-border, #b8e3fa) !important;
+  background-color: var(--waves-ice, #e3f5fd) !important; color: var(--waves-ocean, #065a8c) !important;
+}
+button.ui-mic:disabled { opacity: 0.5; cursor: not-allowed; }
