@@ -55,7 +55,7 @@
         }
       },
       "required": [],
-      "reviewed": "Handler read end to end (admin-email-templates.js PUT /:key) with normalizeTemplateInput, cleanString and assertOneOf: locks the template row, merges the body onto the stored row (every other column is re-written with its own stored value) and UPDATEs email_templates. Status, mode, send stream, audience, legal class, sender and reply-to addresses and variable lists are left off the allow-list.",
+      "reviewed": "Handler read end to end (admin-email-templates.js PUT /:key) with normalizeTemplateInput, cleanString and assertOneOf: locks the template row, merges the body onto the stored row (every other column is re-written with its own stored value) and UPDATEs email_templates. Status, mode, send stream, audience, legal class, sender and reply-to addresses and variable lists are left off the allow-list. 2026-12-19: the handler also answers 409 when a template without a published version would be turned on; it checks the stored row inside the same transaction and writes nothing new.",
       "reason": "Renames or re-describes one email template. The other columns are re-saved unchanged by the handler's merge. No send or queue is in the chain; the only write is one UPDATE of email_templates.",
       "noSend": "Changes the template's name or description only. No email is sent or queued; the template's status, sender and wording are not touched.",
       "writes": [
@@ -70,7 +70,7 @@
         "routes/admin-email-templates.js#trx.forUpdate",
         "routes/admin-email-templates.js#trx.update"
       ],
-      "hash": "11ced712d4d5683f9cf9ffd7dbf60a1e"
+      "hash": "30220897c355eba950e8a69e71daf426"
     },
     {
       "method": "PUT",

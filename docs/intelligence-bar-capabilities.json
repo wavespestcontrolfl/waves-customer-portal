@@ -26387,7 +26387,7 @@
       "module": "CommunicationsTabsV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsTabsV2.jsx",
-        "line": 195,
+        "line": 198,
         "handler": "handleSave"
       },
       "operation": {
@@ -26397,10 +26397,10 @@
       },
       "baselineFingerprint": "ya4SKhvZZfHBFej59aeOjAsZJEpOLAqE-vVUwvkXeFs",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "-ZVtITnrOBz-I4NMe_4nzuQlXOTRZo2c8QdIpo65LU8",
+      "reviewedFingerprint": "W6hP1-5bvotFgTwjPrP8gggRN1w_CKUd7t-QOLa9uRU",
       "exception": {
-        "review": "PR fix/comms-secondary-tabs-templates-coach-push (2026-11-28): hardened existing admin UI request site with AbortController / load-error / stale-response guard; endpoint, method, and auth guards unchanged. Covered by client and server tests.",
-        "reason": "Existing admin UI request hardened in place; no new endpoint or Intelligence Bar capability claimed."
+        "review": "Admin audit, templates behaviour fixes (2026-12-19)",
+        "reason": "Same template save behind the same Save button; each open template now keeps its own text."
       }
     },
     {

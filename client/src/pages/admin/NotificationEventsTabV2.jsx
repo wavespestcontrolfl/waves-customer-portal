@@ -2,12 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ExternalLink,
   MessageSquare,
-  Plus,
-  RefreshCw,
   Save,
   Trash2,
 } from "lucide-react";
 import {
+  ActionFeedback,
   Badge,
   Button,
   Card,
@@ -36,17 +35,6 @@ function adminFetch(path, options = {}) {
     }
     return data;
   });
-}
-
-function statusLabel(status) {
-  if (status === "sms_only") return "SMS only";
-  return "Unmapped";
-}
-
-function statusTone(status) {
-  if (status === "paired") return "strong";
-  if (status === "unmapped") return "alert";
-  return "neutral";
 }
 
 function asArray(value) {
@@ -112,27 +100,6 @@ function Variables({ variables }) {
         </span>
       ))}
     </div>
-  );
-}
-
-function MissingChannel({ onClick }) {
-  return (
-    <Card className="border-dashed bg-zinc-50">
-      <CardBody className="min-h-[190px] flex flex-col justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-12 uppercase tracking-label text-ink-tertiary">
-            <MessageSquare size={14} />
-            SMS
-          </div>
-          <div className="mt-3 text-13 text-ink-secondary">
-            No SMS template is mapped to this event.
-          </div>
-        </div>
-        <Button variant="secondary" size="sm" className="gap-2 self-start" onClick={onClick}>
-          <Plus size={14} /> Configure SMS
-        </Button>
-      </CardBody>
-    </Card>
   );
 }
 
@@ -222,7 +189,6 @@ function EventSection({
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <h3 className="text-16 font-medium text-zinc-900">{event.name || event.event_key}</h3>
-            <Badge tone={statusTone(event.status)}>{statusLabel(event.status)}</Badge>
             {event.audience ? <Badge tone="neutral">{event.audience}</Badge> : null}
             {event.fires_when ? <Badge tone="neutral">{event.fires_when}</Badge> : null}
           </div>
@@ -250,7 +216,7 @@ function EventSection({
             />
           ))}
           {!smsTemplates.length && expectedSms ? (
-            <MissingChannel onClick={() => hashTo({ tab: "templates" })} />
+            <div className="text-14 text-ink-secondary">No SMS template is mapped to this event.</div>
           ) : null}
         </div>
       </div>
@@ -292,7 +258,7 @@ function SmsOnlyBucket({ event, smsDrafts, pending, onSmsDraft, onSmsSave, onSms
 
 export default function NotificationEventsTabV2({ isAdminRole }) {
   const [events, setEvents] = useState([]);
-  const [catalog, setCatalog] = useState([]);
+  const [loadError, setLoadError] = useState("");
   const [smsDrafts, setSmsDrafts] = useState({});
   const [pending, setPending] = useState({});
   const [loading, setLoading] = useState(true);
@@ -306,13 +272,12 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
   const loadEvents = useCallback(() => {
     const seq = ++loadSeqRef.current;
     setLoading(true);
-    setToast("");
+    setLoadError("");
     return adminFetch("/admin/notification-events")
       .then((d) => {
         if (seq !== loadSeqRef.current) return;
         const nextEvents = d.events || [];
         setEvents(nextEvents);
-        setCatalog(d.catalog || []);
         setSmsDrafts(Object.fromEntries(
           nextEvents.flatMap((event) =>
             (event.sms_templates || []).map((template) => [template.id, smsDraftFrom(template)]),
@@ -320,7 +285,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
         ));
       })
       .catch((e) => {
-        if (seq === loadSeqRef.current) setToast(`Notification events failed: ${e.message}`);
+        if (seq === loadSeqRef.current) setLoadError(e.message || "Request failed");
       })
       .finally(() => {
         if (seq === loadSeqRef.current) setLoading(false);
@@ -387,24 +352,12 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
   if (loading) {
     return <div className="p-10 text-center text-13 text-ink-secondary">Loading notification events...</div>;
   }
+  if (loadError) {
+    return <ActionFeedback error onRetry={loadEvents}>Automations could not load: {loadError}</ActionFeedback>;
+  }
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div>
-          <div className="text-13 text-ink-secondary">
-            <span className="font-mono u-nums text-ink-primary">{regularEvents.length}</span>{" "}
-            notification events
-          </div>
-          <div className="text-11 text-ink-tertiary">
-            Catalog entries: {catalog.length}
-          </div>
-        </div>
-        <Button variant="secondary" size="sm" className="gap-2" onClick={loadEvents}>
-          <RefreshCw size={14} /> Refresh
-        </Button>
-      </div>
-
       {toast ? <div className="text-12 text-ink-secondary">{toast}</div> : null}
 
       <div className="space-y-5">
