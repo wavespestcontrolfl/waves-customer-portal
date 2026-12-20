@@ -328,7 +328,7 @@ const fetchDiscounts = () =>
   aFetch("/admin/discounts").then((data) => (Array.isArray(data) ? data : []));
 
 function DiscountsView({ onBack, onSecondaryNav }) {
-  const { records: discounts, loading, error: loadError, reload: load } = useRecords(fetchDiscounts);
+  const { records: discounts, loading, error: loadError, reload: load, refresh } = useRecords(fetchDiscounts);
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState(null);
   const [creating, setCreating] = useState(false);
@@ -442,10 +442,11 @@ function DiscountsView({ onBack, onSecondaryNav }) {
                 </button>
                 {isOpen && (
                   <DiscountEditPanel
+                    key={d.updated_at}
                     discount={d}
                     saving={saving}
                     setSaving={setSaving}
-                    onLoadLatest={load}
+                    onLoadLatest={refresh}
                     onCancel={() => setExpandedId(null)}
                     onSaved={() => load().then(() => setExpandedId(null))}
                   />
@@ -514,6 +515,12 @@ function DiscountEditPanel({ discount, saving, setSaving, onLoadLatest, onCancel
       setSaving(false);
     }
   };
+  // The latest copy opens a new editor. Until it is here, this one keeps what was typed.
+  const loadLatest = async () => {
+    setSaving(true);
+    await onLoadLatest().catch(() => setError("The latest values did not load. Try again."));
+    setSaving(false);
+  };
 
   return (
     <form onSubmit={submit} className={editPanelChrome}>
@@ -579,7 +586,7 @@ function DiscountEditPanel({ discount, saving, setSaving, onLoadLatest, onCancel
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       <SaveActions
         outdated={outdated}
-        onLoadLatest={onLoadLatest}
+        onLoadLatest={loadLatest}
         label={saveButtonLabel(saving, isNew)}
         saving={saving}
         onCancel={onCancel}
@@ -640,10 +647,10 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
   const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setExpandedId, "add-service", "Add Service");
-  // The list is hidden while it is read, and only the newest read counts, so the service under an
-  // open editor never changes.
+  // The list is hidden while it is read, and only the newest read counts, so no editor opens on a
+  // copy about to be replaced. The latest copy for an open editor is read behind it (refresh).
   const fetchShown = useCallback(() => fetchAllServices(STATUS_PARAMS[status]), [status]);
-  const { records: services, loading, error: loadError, reload: load } = useRecords(fetchShown);
+  const { records: services, loading, error: loadError, reload: load, refresh } = useRecords(fetchShown);
 
   const formatDuration = (m) => {
     const n = Number(m || 0);
@@ -783,10 +790,11 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
                 </button>
                 {isOpen && (
                   <ServiceEditPanel
+                    key={s.updated_at}
                     service={s}
                     saving={saving}
                     setSaving={setSaving}
-                    onLoadLatest={load}
+                    onLoadLatest={refresh}
                     onCancel={() => setExpandedId(null)}
                     onSaved={() => load().then(() => setExpandedId(null))}
                   />
@@ -863,6 +871,12 @@ function ServiceEditPanel({ service, saving, setSaving, onLoadLatest, onCancel, 
     } finally {
       setSaving(false);
     }
+  };
+  // The latest copy opens a new editor. Until it is here, this one keeps what was typed.
+  const loadLatest = async () => {
+    setSaving(true);
+    await onLoadLatest().catch(() => setError("The latest values did not load. Try again."));
+    setSaving(false);
   };
 
   const submit = (e) => {
@@ -1021,7 +1035,7 @@ function ServiceEditPanel({ service, saving, setSaving, onLoadLatest, onCancel, 
       )}
       <SaveActions
         outdated={outdated}
-        onLoadLatest={onLoadLatest}
+        onLoadLatest={loadLatest}
         label={saveButtonLabel(saving, isNew)}
         saving={saving}
         onCancel={onCancel}

@@ -873,6 +873,8 @@ async function updateService(id, data, { audit } = {}) {
 // The additional trap-check catalog price also feeds customer estimate copy.
 // Wait for that one bridge refresh before acknowledging the admin write so a
 // quote created immediately afterward cannot snapshot the previous price.
+//
+// The screen shows the answer in its list, so it carries the durations the list shows.
 async function refreshAfterCatalogWrite(row) {
   refreshCatalogNames().catch((err) => {
     logger.error(`[service-library] catalog-name cache refresh failed: ${err.message}`);
@@ -885,7 +887,7 @@ async function refreshAfterCatalogWrite(row) {
       logger.error('[service-library] rodent extra-check pricing bridge refresh failed');
     }
   }
-  return row;
+  return withSchedulingDuration(row);
 }
 
 /**

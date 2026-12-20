@@ -9,10 +9,10 @@ function recordChanged(what) {
   );
 }
 
-// A request that names no copy (a page that was open before this check) is not checked.
+// A request that leaves the copy out (a page that was open before this check) is not checked.
 function assertCurrentCopy(what, row, opened) {
-  if (!opened) return;
-  const openedAt = Date.parse(opened);
+  if (opened === undefined) return;
+  const openedAt = typeof opened === 'string' ? Date.parse(opened) : NaN;
   if (Number.isNaN(openedAt)) {
     throw Object.assign(new Error('expected_updated_at must be a date'), { status: 400 });
   }

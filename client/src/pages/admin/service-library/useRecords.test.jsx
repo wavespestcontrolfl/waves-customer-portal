@@ -53,6 +53,25 @@ describe("useRecords", () => {
     expect(result.current).toMatchObject({ records: ["again"], error: "" });
   });
 
+  it("refreshes behind the list, and tells the caller when that fails", async () => {
+    const { fetchAll, reads } = heldReads();
+    const { result } = renderHook(() => useRecords(fetchAll));
+    await act(async () => reads[0].resolve(["first"]));
+
+    let refreshed;
+    act(() => { refreshed = result.current.refresh().catch((error) => error.message); });
+    expect(result.current).toMatchObject({ records: ["first"], loading: false });
+    await act(async () => reads[1].reject(new Error("Down")));
+    expect(await refreshed).toBe("Down");
+    expect(result.current).toMatchObject({ records: ["first"], loading: false, error: "" });
+
+    act(() => { result.current.refresh(); });
+    act(() => { result.current.reload(); });
+    await act(async () => reads[3].resolve(["newest"]));
+    await act(async () => reads[2].resolve(["older"]));
+    expect(result.current.records).toEqual(["newest"]);
+  });
+
   it("reads only while its list is on screen", async () => {
     const fetchAll = vi.fn(async () => ["row"]);
     const { result, rerender } = renderHook(({ active }) => useRecords(fetchAll, active), { initialProps: { active: false } });

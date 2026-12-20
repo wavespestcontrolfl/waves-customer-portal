@@ -78,11 +78,13 @@ describe('service library guardrails', () => {
     const query = servicesQuery(before, before);
     db.mockImplementation(() => query);
     try {
-      await serviceLibrary.updateService(before.id, { name: 'Renamed', default_duration_minutes: duration,
+      const saved = await serviceLibrary.updateService(before.id, { name: 'Renamed', default_duration_minutes: duration,
         ...(fullForm ? { min_duration_minutes: 30, max_duration_minutes: 40 } : {}) });
       const patch = query.update.mock.calls[0][0];
       if (duration === 30) {
         for (const key of ['default_duration_minutes', 'min_duration_minutes', 'max_duration_minutes', 'scheduling_duration_policy']) expect(patch).not.toHaveProperty(key);
+        // The answer shows what the list shows, not the stored 60.
+        expect(saved).toMatchObject({ min_duration_minutes: 30, default_duration_minutes: 30, max_duration_minutes: 40 });
       } else expect(patch).toMatchObject({ min_duration_minutes: 30, default_duration_minutes: 40,
         max_duration_minutes: 40, scheduling_duration_policy: null });
     } finally {
@@ -210,9 +212,11 @@ describe('service library guardrails', () => {
     // 60 minutes was allowed on the copy this form shows; the limit has since moved to 45.
     await expect(serviceLibrary.updateService('service-1', { default_duration_minutes: 60, expected_updated_at: '2026-12-19T14:00:00.000Z' }))
       .rejects.toMatchObject({ status: 409, code: 'record_changed' });
+    for (const malformed of ['yesterday', '', null, 0, false]) {
+      await expect(serviceLibrary.updateService('service-1', { base_price: 50, expected_updated_at: malformed }))
+        .rejects.toMatchObject({ status: 400, message: 'expected_updated_at must be a date' });
+    }
     expect(query.update).not.toHaveBeenCalled();
-    await expect(serviceLibrary.updateService('service-1', { base_price: 50, expected_updated_at: 'yesterday' }))
-      .rejects.toMatchObject({ status: 400 });
   });
 
   test.each([

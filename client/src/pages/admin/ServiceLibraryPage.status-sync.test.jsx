@@ -279,28 +279,20 @@ describe("ServiceLibraryPage status sync", () => {
     expect(puts).toEqual([{ is_active: false }, { is_active: true }]);
   });
 
-  it("follows a status switch when the save that ran beside its reload fails", async () => {
-    stubCatalog(base);
-    const catalogFetch = fetch;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((url, options) =>
-        options?.body?.includes("Refused")
-          ? { ok: false, status: 400, json: async () => ({ error: "That name is taken" }) }
-          : catalogFetch(url, options),
-      ),
-    );
+  it("takes a copy someone else saved that arrived during a refused status switch", async () => {
+    vi.spyOn(window, "alert").mockImplementation(() => {});
+    stubCatalog({ ...base, base_price: "45.00" });
     await openService();
     const requests = holdRequests();
-    await tap(/Active/);
+    await typeNameAndSave("Renamed Service");
     await requests[0].release();
-    await typeNameAndSave("Refused Name");
+    writeRow({ base_price: "55.00" });
+    await tap(/Active/);
     for (const next of [1, 2]) await requests[next].release();
 
-    expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked();
-    expect(screen.getByRole("alert")).toHaveTextContent("That name is taken");
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Refused Name");
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
+    expect(requests).toHaveLength(4); // the read after the refusal has no answer yet
+    expect(screen.getByRole("spinbutton", { name: "Price" })).toHaveValue(55);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("does not call a status switch that has no answer yet someone else's change", async () => {

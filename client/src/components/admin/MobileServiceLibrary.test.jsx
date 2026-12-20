@@ -128,6 +128,29 @@ describe("MobileServiceLibrary", () => {
       await waitFor(() => expect(saves).toEqual([{ name: "Renamed" }]));
     });
 
+    it("keeps what was typed until the latest copy is here", async () => {
+      await open();
+      row = { ...row, ...theirs, updated_at: "2026-12-19T15:05:00.000Z" };
+      rename("Renamed");
+      const name = () => screen.getByRole("textbox", { name: "Name" });
+      const loadLatest = async () => fireEvent.click(await screen.findByRole("button", { name: "Load the latest" }));
+      let fail;
+      fetch.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+
+      await loadLatest();
+      expect(name()).toHaveValue("Renamed");
+      expect(name()).toBeDisabled(); // so nothing is typed that the latest copy would wipe
+      await act(async () => fail(new Error("No connection")));
+      expect(screen.getByRole("alert")).toHaveTextContent("The latest values did not load. Try again.");
+      expect(name()).toHaveValue("Renamed");
+      expect(name()).toBeEnabled();
+
+      await loadLatest();
+      await waitFor(() => expect(screen.getByRole("spinbutton", { name: box })).toHaveValue(95));
+      expect(name()).toHaveValue(opened.name);
+      expect(name()).toBeEnabled();
+    });
+
     it("closes without a request when nothing was changed", async () => {
       await open();
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
