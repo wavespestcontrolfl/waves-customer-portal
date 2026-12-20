@@ -242,4 +242,59 @@ describe("Unified SMS + Portal + Messenger safety guards", () => {
     window.dispatchEvent(new HashChangeEvent("hashchange"));
     expect(await screen.findByTestId("messenger-message-fb-m3", {}, { timeout: 10000 })).toHaveTextContent("Following up on termite quote");
   }, 20000);
+
+  it("follows Messenger cursor pagination when unanswered threads sit past the first page", async () => {
+    const calls = [];
+    const ANSWERED_TAIL_ID = "44444444-4444-4444-8444-444444444444";
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const parsed = new URL(String(url), "http://localhost");
+      calls.push(parsed.pathname + parsed.search);
+      let data = {};
+      if (parsed.pathname.endsWith("/log")) data = { messages: [] };
+      else if (parsed.pathname.endsWith("/blocked-numbers")) data = { numbers: [] };
+      else if (parsed.pathname.endsWith("/admin/portal-inbox/summary")) data = { enabled: true, count: 0 };
+      else if (parsed.pathname.endsWith("/admin/messenger/summary")) data = { enabled: true, unanswered: 1 };
+      else if (parsed.pathname.endsWith("/admin/messenger/threads")) {
+        if (!parsed.searchParams.get("before")) {
+          data = {
+            enabled: true,
+            hasMore: true,
+            unanswered: 1,
+            threads: [{
+              id: ANSWERED_TAIL_ID,
+              name: "Already Answered",
+              lastMessageAt: "2026-12-19T12:00:00.000Z",
+              snippet: "Thanks!",
+              unread: 0,
+              answered: true,
+              canReply: true,
+            }],
+          };
+        } else {
+          data = {
+            enabled: true,
+            hasMore: false,
+            unanswered: 1,
+            threads: [{
+              id: MESSENGER_THREAD_2_ID,
+              name: "Older Unanswered Lead",
+              lastMessageAt: "2026-12-18T09:00:00.000Z",
+              snippet: "Need fire ant quote",
+              unread: 1,
+              answered: false,
+              canReply: true,
+            }],
+          };
+        }
+      }
+      return new Response(JSON.stringify(data), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+
+    mount("admin");
+    const strip = await screen.findByTestId("sms-incoming-channels");
+    expect(strip).toHaveTextContent("Older Unanswered Lead");
+    expect(strip).toHaveTextContent("Need fire ant quote");
+    expect(strip).not.toHaveTextContent("Already Answered");
+    expect(calls.some((u) => u.includes("/admin/messenger/threads?before=2026-12-19T12%3A00%3A00.000Z&beforeId=44444444-4444-4444-8444-444444444444"))).toBe(true);
+  });
 });

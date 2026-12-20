@@ -14,8 +14,37 @@ export function fetchPortalInbox() {
   return adminFetch("/admin/portal-inbox");
 }
 
-export function fetchMessengerThreads() {
-  return adminFetch("/admin/messenger/threads");
+export function fetchMessengerThreads(cursor) {
+  if (!cursor) return adminFetch("/admin/messenger/threads");
+  return adminFetch(`/admin/messenger/threads?before=${encodeURIComponent(cursor.before)}&beforeId=${encodeURIComponent(cursor.beforeId)}`);
+}
+
+function nextMessengerCursor(page, lastKey) {
+  const rows = Array.isArray(page?.threads) ? page.threads : [];
+  const tail = page?.hasMore ? rows[rows.length - 1] : null;
+  const key = tail?.lastMessageAt && tail?.id ? `${tail.lastMessageAt}|${tail.id}` : "";
+  return key && key !== lastKey ? { before: tail.lastMessageAt, beforeId: tail.id, key } : null;
+}
+
+export async function fetchUnansweredMessengerPreview(limit, isCurrent) {
+  const seen = new Set();
+  const matches = [];
+  let cursor = null;
+  let total = 0;
+  while (matches.length < limit) {
+    const page = await fetchMessengerThreads(cursor);
+    if (isCurrent && !isCurrent()) return null;
+    total = Math.max(total, Number(page?.unanswered) || 0);
+    for (const t of (page?.threads || [])) {
+      if (seen.has(t.id) || (t.answered && !t.unread)) continue;
+      seen.add(t.id);
+      matches.push(t);
+      if (matches.length >= limit) break;
+    }
+    cursor = nextMessengerCursor(page, cursor?.key);
+    if (!cursor) break;
+  }
+  return { threads: matches, total: Math.max(matches.length, total) };
 }
 
 export function portalItemCustomerName(customer) {

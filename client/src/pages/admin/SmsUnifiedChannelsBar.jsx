@@ -5,7 +5,7 @@ import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } fr
 import { Badge, Button, Card, UiSurface } from "../../components/ui";
 import { formatETDateTime } from "../../lib/timezone";
 import {
-  CHANNEL_SUMMARIES, fetchMessengerThreads, fetchPortalInbox,
+  CHANNEL_SUMMARIES, fetchPortalInbox, fetchUnansweredMessengerPreview,
   hashForSmsChannel, parseInitialSmsHash, PORTAL_KIND_LABEL,
   portalItemCustomerName, portalItemSnippet,
 } from "../../lib/unified-inbox-channels";
@@ -77,6 +77,7 @@ function buildIncomingRows(portalItems, messengerThreads) {
 function useIncomingChannels({ active, channel, isAdminRole, portalCount, messengerCount, refreshTick }) {
   const [portalItems, setPortalItems] = useState([]);
   const [messengerThreads, setMessengerThreads] = useState([]);
+  const [messengerTotal, setMessengerTotal] = useState(0);
   const seqRef = useRef(0);
 
   useEffect(() => {
@@ -95,18 +96,19 @@ function useIncomingChannels({ active, channel, isAdminRole, portalCount, messen
     }
 
     if (messengerCount > 0) {
-      fetchMessengerThreads()
-        .then((d) => isCurrent() && setMessengerThreads((Array.isArray(d?.threads) ? d.threads : []).filter((t) => !t.answered || t.unread > 0)))
-        .catch(() => isCurrent() && setMessengerThreads([]));
+      fetchUnansweredMessengerPreview(MAX_INCOMING_PREVIEW, isCurrent)
+        .then((r) => { if (r && isCurrent()) { setMessengerThreads(r.threads); setMessengerTotal(r.total); } })
+        .catch(() => { if (isCurrent()) { setMessengerThreads([]); setMessengerTotal(0); } });
     } else {
       setMessengerThreads([]);
+      setMessengerTotal(0);
     }
 
     return () => { alive = false; };
   }, [active, channel, isAdminRole, portalCount, messengerCount, refreshTick]);
 
   const sorted = useMemo(() => buildIncomingRows(portalItems, messengerThreads), [portalItems, messengerThreads]);
-  return { items: sorted.slice(0, MAX_INCOMING_PREVIEW), total: sorted.length };
+  return { items: sorted.slice(0, MAX_INCOMING_PREVIEW), total: portalItems.length + Math.max(messengerThreads.length, messengerTotal) };
 }
 
 function useChannelCounts(isAdminRole, fetchJson) {
