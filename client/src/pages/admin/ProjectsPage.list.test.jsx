@@ -113,6 +113,26 @@ describe("Reports list", () => {
     expect(rows()).toEqual(["a", "old", "new"]);
   });
 
+  it("never warns about a draft that Show would not find, however long the page stays open", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const opened = Date.now();
+    reports = [report("a"), report("late", { project_type: "wdo_inspection", status: "draft", created_at: new Date(opened - DAY + 60_000).toISOString() })];
+    mount();
+    await screen.findByText("Customer late");
+    vi.spyOn(Date, "now").mockReturnValue(opened + 120_000); // two minutes later it is over a day old
+    search("overdue");
+    expect(Boolean(screen.queryByText("1 WDO draft is over 24 hours old"))).toBe(rows().includes("late"));
+    vi.restoreAllMocks();
+  });
+
+  it("shows and finds a report without its own date by its Eastern day", async () => {
+    reports = [report("evening", { project_date: null, created_at: "2026-12-20T02:00:00.000Z" })];
+    mount();
+    expect(await screen.findByText("Dec 19, 2026")).toBeInTheDocument();
+    search("december 19");
+    expect(rows()).toEqual(["evening"]);
+  });
+
   it("shows a held report as held, because the customer does not have it yet", async () => {
     reports = [report("a", { project_type: "wdo_inspection", report_hold_status: "held" }), report("b", { report_hold_status: "released" })];
     mount();

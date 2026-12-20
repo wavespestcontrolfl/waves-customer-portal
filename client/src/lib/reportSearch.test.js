@@ -27,6 +27,10 @@ describe('report search', () => {
   it('reads the date on the row, whatever the time zone of the browser', () => {
     expect(finds('december 9', { project_date: null })).toBe(true);
     expect(finds('december 9')).toBe(false);
+    // 9 PM on December 19 in Florida is already December 20 in UTC.
+    const evening = { project_date: null, created_at: '2026-12-20T02:00:00.000Z' };
+    expect(finds('12/19/2026', evening)).toBe(true);
+    expect(finds('12/20/2026', evening)).toBe(false);
   });
 
   it('calls out only a WDO draft older than a day', () => {
@@ -38,6 +42,6 @@ describe('report search', () => {
     expect(isOverdueWdoDraft({ ...draft, status: 'closed' }, now)).toBe(false);
     expect(isOverdueWdoDraft({ ...draft, project_type: 'bed_bug' }, now)).toBe(false);
     expect(isOverdueWdoDraft({ ...draft, created_at: null }, now)).toBe(false);
-    expect(finds('overdue draft', { status: 'draft', created_at: '2026-01-01T00:00:00Z' }, { ...labels, statusLabel: 'Overdue draft' })).toBe(true);
+    expect(finds('overdue draft', { status: 'draft', created_at: '2026-01-01T00:00:00Z' }, { ...labels, statusLabel: 'Overdue draft', overdue: true })).toBe(true);
   });
 });

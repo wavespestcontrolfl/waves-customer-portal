@@ -8,7 +8,7 @@ import {
   clearCachedProjectsList, getAdminReadCacheContext, readCachedProjectsList,
   readCachedProjectTypes, writeCachedProjectsList, writeCachedProjectTypes,
 } from "../../lib/projectsReadCache";
-import { isOverdueWdoDraft, reportMatches, reportSearchTokens } from "../../lib/reportSearch";
+import { isOverdueWdoDraft, reportDay, reportMatches, reportSearchTokens } from "../../lib/reportSearch";
 import { registerLeaveGuard } from "../../lib/navigation-guard";
 import CreateProjectModal from "../../components/tech/CreateProjectModal";
 import { IssueWarrantyAction } from "../../components/admin/IssueWarrantyDialog";
@@ -1481,7 +1481,7 @@ function ReportList({ reports, query, onQuery, typesRegistry, selectedId, onSele
     [reports, typesRegistry],
   );
   const shown = rows.filter(({ tokens }) => reportMatches(tokens, query));
-  const overdueCount = reports.filter((report) => isOverdueWdoDraft(report)).length;
+  const overdueCount = rows.filter(({ display }) => display.overdue).length;
   const showsOverdue = query === "overdue";
   return (
     <>
@@ -1512,9 +1512,9 @@ function ReportList({ reports, query, onQuery, typesRegistry, selectedId, onSele
 }
 
 // A held report has not reached the customer: only its invoice was sent.
-function reportStatus(report) {
+function reportStatus(report, overdue) {
   if (["held", "releasing"].includes(report.report_hold_status)) return { tone: "warn", label: "Held" };
-  if (isOverdueWdoDraft(report)) return { tone: "alert", label: "Overdue draft" };
+  if (overdue) return { tone: "alert", label: "Overdue draft" };
   return STATUS_STYLES[report.status] || STATUS_STYLES.draft;
 }
 
@@ -1526,13 +1526,14 @@ function getReportDisplay(report, typesRegistry) {
   const photoLabel = report.photo_count > 0
     ? `${report.photo_count} ${report.photo_count === 1 ? "photo" : "photos"}`
     : "";
-  const status = reportStatus(report);
-  return { statusLabel: status.label, statusTone: status.tone, typeLabel, fullTypeLabel, title, photoLabel };
+  const overdue = isOverdueWdoDraft(report);
+  const status = reportStatus(report, overdue);
+  return { statusLabel: status.label, statusTone: status.tone, overdue, typeLabel, fullTypeLabel, title, photoLabel };
 }
 
 function ProjectRow({ project, display, active, onSelect }) {
   const { statusLabel, statusTone, typeLabel, title, photoLabel } = display;
-  const facts = [fmtDate(project.project_date || project.created_at), project.tech_name || "Tech", photoLabel].filter(Boolean);
+  const facts = [fmtDate(reportDay(project)), project.tech_name || "Tech", photoLabel].filter(Boolean);
   return (
     <button
       type="button"
