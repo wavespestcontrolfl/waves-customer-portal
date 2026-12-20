@@ -4,7 +4,7 @@ import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBa
 // client/src/pages/admin/DispatchPageV2.jsx
 //
 // Mobile-first orchestrator for /admin/dispatch under the dispatch-v2
-// feature flag. Renders the day/week board, sidebars (RevenuePanelV2),
+// feature flag. Renders the day/week board, protocols sidebar,
 // and on mobile manages
 // the action-sheet stack (MobileAppointmentDetailSheet,
 // MobileCheckoutSheet, MobilePaymentSheet, MobileServicePickerSheet, and
@@ -30,7 +30,7 @@ import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBa
 //   restoration so the user doesn't lose context on dismiss.
 // - Day-grid drag-drop (TimeGridDay / TimeGridDays) — race conditions
 //   between optimistic local move and the PATCH /admin/services/:id call.
-// - Sidebar lazy loading — Suspense boundaries around RevenuePanelV2 etc.
+// - Sidebar lazy loading — Suspense boundaries around lazy panels
 //   should fail gracefully when the API for a panel times out.
 // - Mobile vs desktop divergence — confirm the same appointment renders
 //   the same details / action set on both, no orphaned mobile-only state
@@ -210,10 +210,6 @@ const FastCompleteSheet = lazyPanel(
   { dialog: "Complete visit" },
 );
 
-const RevenuePanel = lazyPanel(
-  () => import("../../components/dispatch/RevenuePanelV2"),
-);
-
 // GATE_DAY_ONLY_PROMISE part E: these open on a row from ANY feed. The editors wait for the visit's office fields when the
 // row lacks them (a moving save must not overwrite the stored "customer asked for this time"); the sheet shows at once.
 const CompletionPanel = withVisitProducts(BaseCompletionPanel);
@@ -333,8 +329,6 @@ function slotDurationMinutes(start, end) {
 const SCHEDULE_TABS = [
   { id: "board", label: "Schedule" },
   { id: "protocols", label: "Protocols" },
-  // Scores ranks jobs by revenue: owner-only (owner 2026-11-04, D2 A).
-  { id: "revenue", label: "Scores", desktopOnly: true, adminOnly: true },
 ];
 
 // The signed-in user scopes the Fast Complete attempts this device saves, as
@@ -2081,7 +2075,7 @@ export default function DispatchPageV2({
       <ForgottenMoneyStrip enabled={verifiedRole === "admin"} refreshKey={scheduleRefreshKey} /><GateCoverageBanner enabled={verifiedRole === "admin"} refreshKey={scheduleRefreshKey} />
       {viewMode === "day" && verifiedRole === "admin" && <RecurringAlertsBannerV2 />}
 
-      {/* Non-board tabs — V2 monochrome panels (Revenue/Protocols). */}
+      {/* Non-board tabs — V2 monochrome panels (Protocols). */}
       {viewMode === "day" && activeTab === "protocols" && (
         <Suspense
           fallback={
@@ -2091,17 +2085,6 @@ export default function DispatchPageV2({
           }
         >
           <ProtocolGlancePanel searchParams={searchParams} />
-        </Suspense>
-      )}
-      {viewMode === "day" && activeTab === "revenue" && isAdminRole && (
-        <Suspense
-          fallback={
-            <div className="py-10 text-center text-14 text-ink-secondary">
-              Loading…
-            </div>
-          }
-        >
-          <RevenuePanel date={date} />
         </Suspense>
       )}
 

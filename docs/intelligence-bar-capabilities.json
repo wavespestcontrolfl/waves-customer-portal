@@ -34,7 +34,6 @@
     {"id":"6336a6c92fdaa511cab7add1","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":115,"handler":"LawnSection"},"operation":{"method":"GET","endpoint":"/admin/equipment-systems/calibrations","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"bjTFsdbCVFW_0kbhpAMqyct6rpSOxfWd0KGk68W8Goo","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/equipment-systems/calibrations, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"8ce1e62e7cb6ba4d0d4a1351","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":127,"handler":"LawnSection"},"operation":{"method":"GET","endpoint":"/admin/protocols/lawn-mix","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"6_cJspO3YCta1cEs40k_y44LHMkLw9BOgaO5jnYQbzE","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/lawn-mix, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"33037ac10cb0494fce0dd9a1","module":"shared admin","ui":{"file":"client/src/components/schedule/TimePromiseChoice.jsx","line":58,"handler":"useSmsPreview"},"operation":{"method":"POST","endpoint":"/admin/schedule/sms-preview","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"Ggt0hjGfaimIPgxhev82T02HaVElu0hLG9eWWS_V0w0","evidence":["server/tests/save-sms-preview.test.js","client/src/components/schedule/TimePromiseChoice.test.jsx"],"exception":{"review":"Save-screen time-promise guard & server SMS preview (owner 2026-12-19 \"build both\", $0/mo): source review plus backend preview/burst-guard unit tests and client RTL tests.","reason":"Dark-gated (GATE_SAVE_TIME_PROMISE_GUARD, default OFF) read-only admin-only outgoing SMS preview (POST /admin/schedule/sms-preview, requireAdmin) rendered inline inside Edit/Reschedule/Create appointment modals; zero mutations and no Intelligence Bar parity claim."}},
-    {"id":"a4ac3c4ec9c70bc536d96281","module":"AreaCapacityLedgerPanel.jsx","ui":{"file":"client/src/components/dispatch/AreaCapacityLedgerPanel.jsx","line":171,"handler":"AreaCapacityLedgerPanel"},"operation":{"method":"GET","endpoint":"/admin/call-capacity-ledger","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"7cuNg7WKsWH7KWDrgOJViyypaflqmY_UnwZpJ5wipPg","evidence":["server/tests/call-capacity-promise-ledger.test.js","client/src/components/dispatch/AreaCapacityLedgerPanel.test.jsx"],"exception":{"review":"Phase 2b Matt Area-Capacity View + Weekly 15-Minute Promise Ledger (owner 2026-12-18 \"go all\", $0/mo): source review plus backend service/requireAdmin tests, client RTL tests, and Playwright 1440px/390px visual check.","reason":"Read-only admin-only Dispatch capacity and weekly 15-minute promise metric panel (GET /admin/call-capacity-ledger, requireAdmin); zero mutations, zero customer PII, and no Intelligence Bar parity claim."}},
     {"id":"9cd4b9ef6cf33da0ce6fd618","module":"Customer360ContactAccessCard.jsx","ui":{"file":"client/src/components/admin/Customer360ContactAccessCard.jsx","line":219,"handler":"useContactAccessList"},"operation":{"method":"GET","endpoint":"/admin/customers/:param/contact-access","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"C4mNFpf55UGOjaudjeqfozoqXNtcjbuB8ldMiKbNOeE","evidence":["server/tests/contact-full-access.test.js","client/src/components/admin/Customer360ContactAccessCard.test.jsx"],"exception":{"review":"Full-access added contacts UI (owner 2026-12-18 \"ok do your picks\", PR #9606 backend + PR 2b UI): source review plus backend route/service guard tests and client RTL tests.","reason":"Dark-gated (GATE_CONTACT_FULL_ACCESS, default OFF) read-only Customer 360 contact app-access summary guarded by requireAdmin; zero mutations and no Intelligence Bar parity claim."}},
     {"id":"b0b8e46c510e12b559ae2182","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":279,"handler":"useSearchPrefetch"},"operation":{"method":"GET","endpoint":"/admin/protocols/programs","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"2z5Hh0787RMN1BtaK-GyfxDZX4xAPLEILgc2U1x-hxE","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/programs, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"b761b830ed91cfa8056b3a8d","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":339,"handler":"useProtocolCatalog"},"operation":{"method":"GET","endpoint":"/admin/protocols/programs","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"VZWirfCum1jF2MY2fF-1Db0cZozuQEjTMrBwXLso_OU","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/programs, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
@@ -127,31 +126,6 @@
       },
       "baselineFingerprint": "lcKiZe2djj4phiDnuv_I_hpSv7CDZBdspWSyMIpZEQw",
       "status": "unmapped"
-    },
-    {
-      "id": "001cbb63eca4ab3a7b95d8ad",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/dispatch/DayScorecardPanel.jsx",
-        "line": 135,
-        "handler": "DayScorecardPanel"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/route-scorecard",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "d_ol9uHjzXPqb8wgDYtrp5cZWNvlH9kB2S5kDT_iaQI",
-      "evidence": [
-        "client/src/components/dispatch/DayScorecardPanel.test.jsx",
-        "server/tests/admin-route-scorecard-route.test.js",
-        "server/tests/day-scorecard.test.js"
-      ],
-      "exception": {
-        "review": "PR #4935 route scorecard (GATE_ROUTE_SCORECARD, dark): source review plus route tests (gate off 404, invalid range 400, admin-only guard), service tests for the planned/actual composition, and DayScorecardPanel client tests (unknown-never-0 formatting, empty/error states, caveats).",
-        "reason": "Read-only: loads the new GET /admin/route-scorecard (adminAuthenticate + requireAdmin, 404 while GATE_ROUTE_SCORECARD is off) to render per-technician-day planned vs recorded stops, on-site, drive, and span. It composes the existing day-quality and route-performance readers plus a mileage_log rollup; no mutation, no customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
     },
     {
       "id": "00eafc54c24b91a64d080e03",
@@ -4821,30 +4795,6 @@
       "exception": {
         "review": "PR #4091 (Codex review), 2026-09-09; SchedulePage.field-recovery.test.jsx + tech-photo-recovery-reconcile.test.js",
         "reason": "Completion-panel photo recovery: re-sends the technician's own device-retained closeout photos to the existing POST /tech/services/:id/photos attachment route (hash-deduped) after a failed upload. A device-local recovery affordance for a closeout already committed, not an operation for the Intelligence Bar."
-      }
-    },
-    {
-      "id": "1bf9d6d00c2659bb6796d9a4",
-      "module": "AdminDispatchPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AdminDispatchPage.jsx",
-        "line": 112,
-        "handler": "AdminDispatchPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/route-scorecard/status",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "WQNxGg7AP1XS0X3cKAWG1_2gmq2qqL5_uSDks-X8kxQ",
-      "evidence": [
-        "client/src/pages/admin/AdminDispatchPage.test.jsx",
-        "server/tests/admin-route-scorecard-route.test.js"
-      ],
-      "exception": {
-        "review": "PR #4935 route scorecard (GATE_ROUTE_SCORECARD, dark): source review plus route tests for GET /admin/route-scorecard/status and AdminDispatchPage client tests (tab absent while the gate is off, added once status reports enabled, never requested for a technician account).",
-        "reason": "Read-only: admin-only probe of GET /admin/route-scorecard/status (adminAuthenticate + requireAdmin) returning only {enabled} so the Dispatch page shows the Scorecard tab when GATE_ROUTE_SCORECARD is on. No mutation, no customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
     {
