@@ -47,15 +47,20 @@ function decideLowCapacity(base, state, { inDaytime, todayEt, tick, now }) {
   };
 }
 
+function hasValidStopAnchor(state) {
+  return Boolean(state.stoppedAt) && Number.isFinite(Date.parse(state.stoppedAt))
+    && Number(state.restoreCeilingCents) > 0 && Number(state.appliedStopCents) > 0;
+}
+
 function decideStoppedRecovery(base, state, { isHigh, inDaytime, now }) {
   const cleared = isHigh ? resetStreak(state) : state;
   if (!isHigh) return { ...base, action: 'hold', budget_mode: null, reason: `Route rule: staying stopped (${base.open_stops} open stops < ${RUN_OPEN_STOPS_THRESHOLD})`, nextState: cleared };
   if (!inDaytime) return { ...base, action: 'hold', budget_mode: null, reason: `Route rule: ${base.open_stops} open stops outside 6am–7pm ET — holding recovery`, nextState: cleared };
-  if (state.stoppedAt) {
-    const elapsedMs = now.getTime() - Date.parse(state.stoppedAt);
-    if (!Number.isFinite(elapsedMs) || elapsedMs < STOP_HOLD_MIN_MS) {
-      return { ...base, action: 'hold', budget_mode: null, reason: `Route rule: ${base.open_stops} open stops — waiting 24h recovery hold`, nextState: cleared };
-    }
+  if (!hasValidStopAnchor(state)) {
+    return { ...base, action: 'hold', budget_mode: null, reason: `Route rule: ${base.open_stops} open stops — missing stop recovery anchor, holding`, nextState: cleared };
+  }
+  if (now.getTime() - Date.parse(state.stoppedAt) < STOP_HOLD_MIN_MS) {
+    return { ...base, action: 'hold', budget_mode: null, reason: `Route rule: ${base.open_stops} open stops — waiting 24h recovery hold`, nextState: cleared };
   }
   return { ...base, action: 'base', budget_mode: 'base', reason: `Route rule: ${base.open_stops} open stops across next 14d (>= ${RUN_OPEN_STOPS_THRESHOLD}) — restoring base`, nextState: cleared };
 }
@@ -131,15 +136,21 @@ function findConfigDriftError(geoRead, line) {
 function buildStateAfterBudgetPush(mode, campaign, prevState, result, appliedAmount, now) {
   const base = { ...EMPTY_STATE, ...(prevState || {}) };
   if (mode !== 'stop') return { ...EMPTY_STATE };
-  const baseCents = Math.round(Number(campaign.daily_budget_base) * 100);
+  const baseDollars = Number(campaign.daily_budget_base);
+  const baseCents = Math.round(baseDollars * 100);
+  const floorCents = Math.round(Math.max(0.01, Math.round(baseDollars) / 100) * 100);
   const preLive = Number(result?.previousDailyBudget ?? campaign.daily_budget_current);
   const preLiveCents = Number.isFinite(preLive) && preLive > 0 ? Math.round(preLive * 100) : baseCents;
+  const freshCut = result?.googleAdsUpdated === true;
+  const nextCeil = freshCut && base.restoreCeilingCents
+    ? Math.min(base.restoreCeilingCents, preLiveCents, baseCents)
+    : (base.restoreCeilingCents || Math.min(preLiveCents, baseCents));
   return {
     ...base,
-    stoppedAt: base.stoppedAt || now.toISOString(),
+    stoppedAt: freshCut ? now.toISOString() : (base.stoppedAt || now.toISOString()),
     stopReason: base.stopReason || 'capacity',
-    restoreCeilingCents: base.restoreCeilingCents || Math.min(preLiveCents, baseCents),
-    appliedStopCents: Math.round(appliedAmount * 100),
+    restoreCeilingCents: nextCeil,
+    appliedStopCents: base.appliedStopCents || Math.max(Math.round(appliedAmount * 100), floorCents),
     stopPending: false,
   };
 }

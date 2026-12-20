@@ -8810,10 +8810,10 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Ad route-areas record failed: ${err.message}`);
     }
-    // Ads follow the route, step 2 (record only, $0): for each campaign marked with a route line, what the route rule
-    // would do (base or stop, and the change to its location list). Its own try and its own job_health row, after
-    // the budget run, so it can never delay or fail a budget change. It reads Google Ads and changes nothing. With
-    // no marked campaign it is one read of ad_campaigns. See ads/route-fill.js.
+    // Ads Route Fill autonomous controller + independent portfolio spend watch (ads/route-fill.js).
+    // Runs on every 2-hour tick under its own try and job_health row ('ads-route-fill'): always runs read-only
+    // Google+LSA+Meta spend watch, evaluates 14-day capacity + 90-day CPA guards, and mutates Google Ads ONLY when
+    // GATE_ADS_ROUTE_FILL_LIVE=true and GATE_ADS_BUDGET_LIVE_PUSH=true (never mutates geo targets or Meta Ads).
     try {
       await runExclusive('ads-route-fill', () => require('./ads/route-fill').recordRouteFill());
     } catch (err) {

@@ -506,4 +506,115 @@ describe('safety guards: direction-aware rollback, expired-hold isolation, and v
     })).rejects.toMatchObject({ code: 'live_budget_mismatch', observedBudget: 5 });
     expect(mockDbRows.updates).toHaveLength(0);
   });
+
+  test('setMode atomically stamps/clears metadata.route_fill_stop and attaches previousDailyBudget on stopPending readback failure', async () => {
+    // 1) Stop with routeFillStopAnchor atomically writes metadata.route_fill_stop inside the ad_campaigns update!
+    mockDbRows.campaigns = [makeCampaign({ budget_mode: 'base', daily_budget_base: 30, daily_budget_current: 10 })];
+    mockGoogle.updateBudget.mockResolvedValueOnce({ success: true, dailyBudget: 0.3, previousDailyBudget: 10 });
+    await budgetManager.setMode('c-route', 'stop', 'Route stop', {
+      requireLivePush: true, requireActive: true, trigger: 'auto', allowSameModeReconcile: true,
+      preventRaise: true, verifyReadback: true, routeFillStopAnchor: { nowIso: '2026-12-21T17:00:00.000Z', stoppedAt: '2026-12-21T17:00:00.000Z' },
+    });
+    const stampedMeta = JSON.parse(mockDbRows.updates[0].patch.metadata);
+    expect(stampedMeta.route_fill_stop).toEqual({
+      stoppedAt: '2026-12-21T17:00:00.000Z',
+      restoreCeilingCents: 1000,
+      appliedStopCents: 30,
+    });
+
+    // 2) Base recovery atomically clears metadata.route_fill_stop!
+    mockDbRows.updates = [];
+    mockDbRows.campaigns = [makeCampaign({
+      budget_mode: 'stop', daily_budget_base: 30, daily_budget_current: 0.3,
+      metadata: { route_line: 'pest', route_fill_stop: stampedMeta.route_fill_stop },
+    })];
+    mockGoogle.updateBudget.mockResolvedValueOnce({ success: true, dailyBudget: 10, previousDailyBudget: 0.3 });
+    await budgetManager.setMode('c-route', 'base', 'Route recover', {
+      requireLivePush: true, requireActive: true, trigger: 'auto', allowSameModeReconcile: true,
+      verifyReadback: true, restoreCeilingDollars: 10, expectedLiveBudgetDollars: 0.3, routeFillStopAnchor: true,
+    });
+    expect(JSON.parse(mockDbRows.updates[0].patch.metadata).route_fill_stop).toBeUndefined();
+
+    // 3) Readback failure on preventRaise stop attaches previousDailyBudget & attemptedBudget onto stopPending error!
+    mockDbRows.campaigns = [makeCampaign({ budget_mode: 'base', daily_budget_base: 30, daily_budget_current: 10 })];
+    mockGoogle.updateBudget.mockResolvedValueOnce({ success: false, mutated: true, readbackFailed: true, previousDailyBudget: 10 });
+    await expect(budgetManager.setMode('c-route', 'stop', 'Route stop', {
+      requireLivePush: true, requireActive: true, trigger: 'auto', allowSameModeReconcile: true,
+      preventRaise: true, verifyReadback: true,
+    })).rejects.toMatchObject({ code: 'live_push_readback_failed', stopPending: true, previousDailyBudget: 10, attemptedBudget: 0.3 });
+
+    // 4) Timed stop hold on a route-fill campaign stamps route_fill_stop, and requireRouteLine rejects changed route_line or spent mode under lock!
+    mockDbRows.updates = [];
+    mockDbRows.campaigns = [makeCampaign({ budget_mode: 'base', daily_budget_base: 30, daily_budget_current: 12 })];
+    mockGoogle.updateBudget.mockResolvedValueOnce({ success: true, dailyBudget: 0.3, previousDailyBudget: 12 });
+    await budgetManager.setMode('c-route', 'stop', 'Owner timed stop hold', {
+      requireLivePush: true, requireActive: true, trigger: 'manual',
+      hold: { mode: 'stop', until: '2026-12-25', reason: 'vacation' },
+    });
+    expect(JSON.parse(mockDbRows.updates[0].patch.metadata).route_fill_stop).toMatchObject({ restoreCeilingCents: 1200, appliedStopCents: 30 });
+
+    mockDbRows.campaigns = [makeCampaign({ budget_mode: 'spent', daily_budget_base: 30, daily_budget_current: 0.3 })];
+    await expect(budgetManager.setMode('c-route', 'base', 'Auto recover', {
+      requireLivePush: true, requireActive: true, trigger: 'auto', requireRouteLine: 'pest',
+    })).rejects.toMatchObject({ code: 'campaign_spent_mode' });
+
+    mockDbRows.campaigns = [makeCampaign({ budget_mode: 'stop', metadata: { route_line: 'lawn' } })];
+    await expect(budgetManager.setMode('c-route', 'base', 'Auto recover', {
+      requireLivePush: true, requireActive: true, trigger: 'auto', requireRouteLine: 'pest',
+    })).rejects.toMatchObject({ code: 'route_line_changed' });
+
+    mockDbRows.campaigns = [makeCampaign({
+      budget_mode: 'stop',
+      metadata: { route_line: 'pest', route_fill_stop: { stoppedAt: '2026-12-22T10:00:00.000Z', restoreCeilingCents: 500, appliedStopCents: 30 } },
+    })];
+    await expect(budgetManager.setMode('c-route', 'base', 'Auto recover', {
+      requireLivePush: true, requireActive: true, trigger: 'auto', requireRouteLine: 'pest',
+      expectedStopAt: '2026-12-10T10:00:00.000Z', restoreCeilingDollars: 30,
+    })).rejects.toMatchObject({ code: 'stop_anchor_changed' });
+
+    // Missing metadata.route_fill_stop under lock ALSO rejects expectedStopAt recovery!
+    mockDbRows.campaigns = [makeCampaign({ budget_mode: 'stop', metadata: { route_line: 'pest' } })];
+    await expect(budgetManager.setMode('c-route', 'base', 'Auto recover', {
+      requireLivePush: true, requireActive: true, trigger: 'auto', requireRouteLine: 'pest',
+      expectedStopAt: '2026-12-10T10:00:00.000Z', restoreCeilingDollars: 30,
+    })).rejects.toMatchObject({ code: 'stop_anchor_changed' });
+
+    // Renewing an already-stopped $0.30 timed hold preserves original $12 ceiling and original stoppedAt!
+    mockDbRows.updates = [];
+    mockDbRows.campaigns = [makeCampaign({
+      budget_mode: 'stop', daily_budget_base: 30, daily_budget_current: 0.3,
+      metadata: { route_line: 'pest', route_fill_stop: { stoppedAt: '2026-12-20T10:00:00.000Z', restoreCeilingCents: 1200, appliedStopCents: 30 } },
+    })];
+    mockGoogle.updateBudget.mockResolvedValueOnce({ success: true, dailyBudget: 0.3, previousDailyBudget: 0.3 });
+    await budgetManager.setMode('c-route', 'stop', 'Renew stop hold', {
+      requireLivePush: true, requireActive: true, trigger: 'manual',
+      hold: { mode: 'stop', until: '2026-12-30', reason: 'extended' },
+    });
+    expect(JSON.parse(mockDbRows.updates[0].patch.metadata).route_fill_stop).toEqual({
+      stoppedAt: '2026-12-20T10:00:00.000Z', restoreCeilingCents: 1200, appliedStopCents: 30,
+    });
+
+    // Explicit manual stop clears prior route_fill_stop anchor, and owner base hold gets full $30 base (not capped by automatic recovery ceiling)!
+    mockDbRows.updates = [];
+    mockDbRows.campaigns = [makeCampaign({
+      budget_mode: 'stop', daily_budget_base: 30, daily_budget_current: 0.3,
+      metadata: { route_line: 'pest', route_fill_stop: { stoppedAt: '2026-12-20T10:00:00.000Z', restoreCeilingCents: 1000, appliedStopCents: 30 } },
+    })];
+    mockGoogle.updateBudget.mockResolvedValueOnce({ success: true, dailyBudget: 0.3, previousDailyBudget: 0.3 });
+    await budgetManager.setMode('c-route', 'stop', 'Manual stop', { trigger: 'manual' });
+    expect(JSON.parse(mockDbRows.updates[0].patch.metadata).route_fill_stop).toBeUndefined();
+
+    mockDbRows.updates = [];
+    mockDbRows.campaigns = [makeCampaign({
+      budget_mode: 'stop', daily_budget_base: 30, daily_budget_current: 0.3,
+      metadata: { route_line: 'pest', route_fill_stop: { stoppedAt: '2026-12-20T10:00:00.000Z', restoreCeilingCents: 1000, appliedStopCents: 30 } },
+    })];
+    mockGoogle.updateBudget.mockResolvedValueOnce({ success: true, dailyBudget: 30, previousDailyBudget: 0.3 });
+    const ownerBaseHold = await budgetManager.setMode('c-route', 'base', 'Owner base hold', {
+      requireLivePush: true, requireActive: true, trigger: 'manual',
+      hold: { mode: 'base', until: '2026-12-30', reason: 'promo' },
+    });
+    expect(ownerBaseHold.newBudget).toBe(30);
+    expect(JSON.parse(mockDbRows.updates[0].patch.metadata).route_fill_stop).toBeUndefined();
+  });
 });

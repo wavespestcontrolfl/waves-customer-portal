@@ -121,42 +121,46 @@ describe('audit-live-bugs fixes (owner 2026-12-19)', () => {
     });
   });
 
-  describe('Bug #4: route-fill distinguishes capacity_full workdays from unscheduled workdays', () => {
+  describe('Bug #4: route-fill distinguishes staffed full workdays from unscheduled workdays', () => {
+    const routeAreas = require('../services/ads/route-areas');
     const routeFill = require('../services/ads/route-fill');
 
-    test('labels staffed days that are full as capacity_full instead of unscheduled', () => {
-      const dec = routeFill.decideLine({
-        dates: ['2026-12-19', '2026-12-20'],
-        lines: { pest: { zips: [], areas: [] } },
-        core_corridor_zips: ['34211'],
-        pest_route_fill_window: {
-          workdays: ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24'],
-          weekly_stops: 33,
-          staffed_capacity: 44,
-          open_stops: 11,
-          has_open_staffed_day: false,
-        },
+    test('labels staffed days that are full as ok with 0 open stops instead of unscheduled', () => {
+      const cap = routeAreas.evaluateLineCapacity14d({
+        dates: ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24'],
+        techIds: ['tech-1'],
+        workDaysByTech: { 'tech-1': [1, 2, 3, 4] },
+        limits: { weekday_limit: 12, saturday_limit: 8, sunday_limit: 5 },
+        stops: ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24'].flatMap((date) => Array.from({ length: 11 }, () => ({ technicianId: 'tech-1', date, done: false }))),
       }, 'pest');
-      expect(dec.budget_mode).toBe('stop');
-      expect(dec.phase).toBe('capacity_full');
-      expect(dec.reason).toContain('all staffed pest workdays full');
+      expect(cap).toMatchObject({ status: 'ok', staffed_capacity: 44, open_stops: 0 });
+      const dec = routeFill.decideRouteFill({
+        campaign: { id: 'c-pest', budget_mode: 'base', daily_budget_base: 30, daily_budget_current: 30 },
+        line: 'pest',
+        capacity: { ...cap, tick: '2026-12-21T12' },
+        prevState: { lowStreak: 1, firstLowAt: '2026-12-21T15:00:00.000Z', firstLowDateEt: '2026-12-21', lastTick: '2026-12-21T10' },
+        now: new Date('2026-12-21T17:00:00.000Z'),
+      });
+      expect(dec).toMatchObject({ action: 'stop', budget_mode: 'stop', capacity_status: 'ok' });
     });
 
     test('keeps unscheduled when staffed_capacity is 0', () => {
-      const dec = routeFill.decideLine({
-        dates: ['2026-12-19', '2026-12-20'],
-        lines: { pest: { zips: [], areas: [] } },
-        core_corridor_zips: ['34211'],
-        pest_route_fill_window: {
-          workdays: ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24'],
-          weekly_stops: 0,
-          staffed_capacity: 0,
-          open_stops: 0,
-          has_open_staffed_day: false,
-        },
+      const cap = routeAreas.evaluateLineCapacity14d({
+        dates: ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24'],
+        techIds: ['tech-1'],
+        lineOff: ['tech-1:general'],
+        limits: { weekday_limit: 12, saturday_limit: 8, sunday_limit: 5 },
+        stops: [],
       }, 'pest');
-      expect(dec.budget_mode).toBe('stop');
-      expect(dec.phase).toBe('unscheduled');
+      expect(cap).toMatchObject({ status: 'unscheduled', staffed_capacity: 0, open_stops: 0 });
+      const dec = routeFill.decideRouteFill({
+        campaign: { id: 'c-pest', budget_mode: 'base', daily_budget_base: 30, daily_budget_current: 30 },
+        line: 'pest',
+        capacity: { ...cap, tick: '2026-12-21T12' },
+        prevState: { lowStreak: 1, firstLowAt: '2026-12-21T15:00:00.000Z', firstLowDateEt: '2026-12-21', lastTick: '2026-12-21T10' },
+        now: new Date('2026-12-21T17:00:00.000Z'),
+      });
+      expect(dec).toMatchObject({ action: 'stop', budget_mode: 'stop', capacity_status: 'unscheduled' });
     });
   });
 });
