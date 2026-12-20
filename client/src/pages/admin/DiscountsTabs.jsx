@@ -183,7 +183,7 @@ function DiscountsSection() {
   const [saved, setSaved] = useState({});
   const [form, setForm] = useState({ ...EMPTY });
   const [outdated, setOutdated] = useState(false);
-  // "form", or the id of the discount being switched on or off.
+  // "form" while it saves, "latest" while the newer copy loads, or the id of the discount being switched.
   const [pending, setPending] = useState(null);
   const { feedback, show, showError } = useFeedback();
   const [previewCid, setPreviewCid] = useState("");
@@ -228,7 +228,7 @@ function DiscountsSection() {
   const openCopy = useRef(null);
   openCopy.current = tab === "form" ? editing : null;
   const loadLatest = async () => {
-    setPending("form");
+    setPending("latest");
     const rows = await load();
     setPending(null);
     // The form may have been closed while the list was read.
@@ -501,7 +501,7 @@ function DiscountsSection() {
               </CardTitle>
             </CardHeader>
             {/* The form closes once it is saved, so nothing can be typed while that runs. */}
-            <fieldset disabled={pending === "form" && !outdated} className="m-0 min-w-0 space-y-5 border-0 p-4">
+            <fieldset disabled={pending === "form"} className="m-0 min-w-0 space-y-5 border-0 p-4">
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <Field label="Key">
                   <Input
@@ -700,7 +700,7 @@ function DiscountsSection() {
                 onLoadLatest={loadLatest}
                 label={editing ? "Update" : "Create"}
                 onSave={save}
-                saving={pending === "form"}
+                saving={pending !== null}
                 disabled={!Object.keys(changedFields(saved, form)).length}
                 onCancel={() => setTab("catalog")}
               />
