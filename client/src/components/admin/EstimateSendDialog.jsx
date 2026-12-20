@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ActionFeedback, Button, Checkbox, Field, Input, Radio, UiSurface } from "../ui";
+import { ActionFeedback, Button, Checkbox, Field, Input, Radio, Select, UiSurface } from "../ui";
 import useModalFocus from "../../hooks/useModalFocus";
 import { etDatetimeLocalToISO } from "../../lib/timezone";
 import { adminLoginUrl } from "../../utils/admin-fetch";
@@ -268,9 +268,9 @@ function ServiceGuideAttachmentSection({ ccOffered, preview, locked, attachServi
         <span>{guides.length === 1 ? `Attach ${guides[0].label} Guide PDF (no estimate total)` : "Attach Service Guide PDF (no estimate total)"}</span>
       </label>
       {attachServiceGuideKey && guides.length > 1 && (
-        <select aria-label="Select Service Guide PDF" className="w-full rounded-sm border border-zinc-300 px-3 py-2 text-14" disabled={locked} value={attachServiceGuideKey} onChange={(e) => onSelect(e.target.value)}>
+        <Select aria-label="Select Service Guide PDF" disabled={locked} value={attachServiceGuideKey} onChange={(e) => onSelect(e.target.value)}>
           {guides.map((g) => <option key={g.key} value={g.key}>{g.label} Guide</option>)}
-        </select>
+        </Select>
       )}
       <p className="text-12 text-ink-secondary">Choose either the Estimate PDF or one Service Guide PDF (product labels/SDS may be attached separately).</p>
     </div>

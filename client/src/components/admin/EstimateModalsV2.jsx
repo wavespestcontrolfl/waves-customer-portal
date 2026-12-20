@@ -7,6 +7,7 @@
 //   - DECLINE_REASONS list (imported from EstimatePage.jsx)
 import React, { useEffect, useRef, useState } from "react";
 import {
+  ActionFeedback,
   Button,
   Checkbox,
   Dialog,
@@ -29,6 +30,15 @@ import {
 // redirects on 401 and retries 429 once (UI audit F0076).
 import { adminFetch } from "../../utils/admin-fetch";
 
+function EstimateActionError({ message }) {
+  if (!message) return null;
+  return (
+    <ActionFeedback error className="mx-5 mb-2 max-h-[25dvh] shrink-0 overflow-y-auto break-words">
+      {message}
+    </ActionFeedback>
+  );
+}
+
 export function FollowUpModalV2({ estimate, onClose, onSent }) {
   const firstName = estimate.customerName?.split(" ")[0] || "there";
   const addrShort = estimate.address?.split(",")[0] || "your property";
@@ -36,6 +46,7 @@ export function FollowUpModalV2({ estimate, onClose, onSent }) {
     `Hi ${firstName}, just checking in on the estimate I sent for ${addrShort}. Any questions?`,
   );
   const [sending, setSending] = useState(false);
+  const [actionError, setActionError] = useState("");
   const inFlightRef = useRef(false);
   // The server's ready text (service name + estimate link) replaces the default words only while the person has
   // not typed. A failed or null draft changes nothing: the default words stay and no error shows.
@@ -57,6 +68,7 @@ export function FollowUpModalV2({ estimate, onClose, onSent }) {
   const handleSend = async () => {
     if (inFlightRef.current || !message.trim()) return;
     inFlightRef.current = true;
+    setActionError("");
     setSending(true);
     try {
       await adminFetch(`/admin/estimates/${estimate.id}/follow-up`, {
@@ -65,7 +77,7 @@ export function FollowUpModalV2({ estimate, onClose, onSent }) {
       });
       onSent(estimate.id);
     } catch (err) {
-      alert("Follow-up failed: " + err.message);
+      setActionError("Follow-up failed: " + err.message);
     } finally {
       inFlightRef.current = false;
       setSending(false);
@@ -102,6 +114,7 @@ export function FollowUpModalV2({ estimate, onClose, onSent }) {
           />
         </Field>{" "}
       </DialogBody>{" "}
+      <EstimateActionError message={actionError} />
       <DialogFooter className="max-md:portrait:pb-[140px] max-md:!grid max-md:grid-cols-2 max-md:[&>button]:px-2">
         {" "}
         <Button variant="ghost" onClick={onClose} disabled={sending}>
@@ -134,6 +147,7 @@ export function DeclineModalV2({ estimate, onClose, onSaved, reasonOnly = false 
   const [competitorPrice, setCompetitorPrice] = useState("");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const [actionError, setActionError] = useState("");
   const inFlightRef = useRef(false);
   // "Other" needs its note — the server 400s a blank one.
   const incomplete = !reason || (reason === "declined_other" && !note.trim());
@@ -141,6 +155,7 @@ export function DeclineModalV2({ estimate, onClose, onSaved, reasonOnly = false 
   const handleSave = async () => {
     if (inFlightRef.current || incomplete) return;
     inFlightRef.current = true;
+    setActionError("");
     setSaving(true);
     try {
       await adminFetch(`/admin/estimates/${estimate.id}`, {
@@ -151,7 +166,7 @@ export function DeclineModalV2({ estimate, onClose, onSaved, reasonOnly = false 
       });
       onSaved();
     } catch (err) {
-      alert("Failed: " + err.message);
+      setActionError("Could not save the reason: " + err.message);
     } finally {
       inFlightRef.current = false;
       setSaving(false);
@@ -232,6 +247,7 @@ export function DeclineModalV2({ estimate, onClose, onSaved, reasonOnly = false 
           })}
         </div>{" "}
       </DialogBody>{" "}
+      <EstimateActionError message={actionError} />
       <DialogFooter className="max-md:portrait:pb-[140px] max-md:!grid max-md:grid-cols-2 max-md:[&>button]:px-2">
         {" "}
         <Button variant="ghost" onClick={onClose} disabled={saving}>
@@ -273,6 +289,7 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
   const [customDays, setCustomDays] = useState("");
   const [silent, setSilent] = useState(false);
   const [sending, setSending] = useState(false);
+  const [actionError, setActionError] = useState("");
   const inFlightRef = useRef(false);
 
   const effectiveDays =
@@ -283,6 +300,7 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
   const handleExtend = async () => {
     if (inFlightRef.current || !valid) return;
     inFlightRef.current = true;
+    setActionError("");
     setSending(true);
     try {
       const result = await adminFetch(
@@ -294,7 +312,7 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
       );
       onExtended?.(result);
     } catch (err) {
-      alert("Extend failed: " + err.message);
+      setActionError("Could not extend the estimate: " + err.message);
     } finally {
       inFlightRef.current = false;
       setSending(false);
@@ -394,6 +412,7 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
           </span>{" "}
         </label>{" "}
       </DialogBody>{" "}
+      <EstimateActionError message={actionError} />
       <DialogFooter className="max-md:portrait:pb-[140px] max-md:!grid max-md:grid-cols-2 max-md:[&>button]:px-2">
         {" "}
         <Button variant="ghost" onClick={onClose} disabled={sending}>

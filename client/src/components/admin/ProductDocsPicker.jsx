@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import React, { useEffect, useMemo, useState } from "react";
-import { ActionFeedback, Button, Checkbox, Input } from "../ui";
+import { ActionFeedback, Button, Checkbox, SearchInput } from "../ui";
 import { adminLoginUrl } from "../../utils/admin-fetch";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -221,8 +221,7 @@ export default function ProductDocsPicker({ estimateId, selected = [], onChange,
 
       {expanded && (
         <div className="space-y-2">
-          <Input
-            type="search"
+          <SearchInput
             aria-label="Search"
             disabled={disabled}
             value={search}

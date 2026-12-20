@@ -26,7 +26,7 @@
 // open — every other failure stays the grid's to report and revert.
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Button } from '../ui';
+import { Button, Select } from '../ui';
 import { useSlotConflicts } from './useSlotConflicts';
 import SlotConflictNotice from './SlotConflictNotice';
 import { useBestTimes } from './useBestTimes';
@@ -288,16 +288,16 @@ export default function RescheduleConfirmModal({
               <div className="text-14 font-medium text-ink-primary whitespace-nowrap">
                 Notification type
               </div>
-              <select
+              <Select
                 aria-label="Notification type"
                 value={notificationType}
                 onChange={(e) => setNotificationType(e.target.value)}
                 disabled={busy}
-                className="min-h-11 w-full min-w-0 text-16 text-ink-primary bg-transparent"
+                density="comfortable"
               >
                 <option value="none">Don&rsquo;t send a notification</option>
                 <option value="sms">Text message</option>
-              </select>
+              </Select>
             </div>
           </div>
 

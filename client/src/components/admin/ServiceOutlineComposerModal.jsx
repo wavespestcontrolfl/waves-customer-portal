@@ -15,7 +15,9 @@ import {
   Sprout,
   X,
 } from "lucide-react";
-import { Button, Badge } from "../ui";
+import { Button, Badge, Select, useConfirmDialog } from "../ui";
+import useLockBodyScroll from "../../hooks/useLockBodyScroll";
+import useModalFocus from "../../hooks/useModalFocus";
 
 const TURF_OPTIONS = [
   { value: "", label: "Detect from estimate" },
@@ -119,6 +121,9 @@ function timeAgo(value) {
 }
 
 export default function ServiceOutlineComposerModal({ estimate, adminFetch, onClose, onChanged }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const dialogRef = useModalFocus(true, onClose);
+  useLockBodyScroll();
   // The Estimates list opens a program's outline (Tree & Shrub GATE_TS_OUTLINE, Pest Control GATE_PEST_OUTLINE, Mosquito
   // GATE_MOSQUITO_OUTLINE) with its outlineServiceLine; a program outline has no grass and no product cards. Every other
   // open is the lawn outline.
@@ -207,19 +212,6 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
     };
   }, [adminFetch, savedOutline?.id, loadEvents]);
 
-  useEffect(() => {
-    const onKey = (event) => {
-      if (event.key === "Escape") onClose?.();
-    };
-    document.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prev;
-    };
-  }, [onClose]);
-
   async function saveDraft({ approve = false } = {}) {
     setSaving(true);
     setError("");
@@ -297,9 +289,13 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
     window.open(publicUrl, "_blank", "noopener,noreferrer");
   }
 
-  async function regenerate() {
+  async function regenerate(event) {
     if (!packet?.id || (confirmJurisdiction && !selectedJurisdiction)) return;
-    if (!window.confirm("Regenerate this outline from the latest approved content and product facts?")) return;
+    // Safari does not focus tapped buttons. Give the confirmation an opener to return to.
+    event.currentTarget.focus({ preventScroll: true });
+    if (!(await confirm("Regenerate this outline from the latest approved content and product facts?", {
+      confirmLabel: "Regenerate",
+    }))) return;
     setSaving(true);
     setError("");
     setNotice("");
@@ -345,7 +341,8 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
   const staleReasons = activeOutline?.staleReasons || savedOutline?.staleReasons || [];
 
   return createPortal(
-    <div className="ui-dialog fixed inset-0 z-[120] flex items-end justify-center bg-zinc-950/45 md:items-center md:p-4" role="dialog" aria-modal="true" aria-labelledby="outline-heading">
+    <div ref={dialogRef} className="ui-dialog fixed inset-0 z-[120] flex items-end justify-center bg-zinc-950/45 md:items-center md:p-4" role="dialog" aria-modal="true" aria-labelledby="outline-heading">
+      {confirmDialog}
       <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-t-md border border-zinc-200 bg-white shadow-xl md:rounded-md max-md:box-border max-md:h-full max-md:max-h-full max-md:max-w-none max-md:rounded-none max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)] max-md:pl-[env(safe-area-inset-left)] max-md:pr-[env(safe-area-inset-right)]">
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-zinc-200 px-5 py-4">
           <div className="min-w-0 [overflow-wrap:anywhere]">
@@ -391,21 +388,21 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
               {!program && (
                 <label className="block">
                   <span className="text-14 font-medium text-zinc-500">Turf type</span>
-                  <select value={turfType} onChange={(event) => setTurfType(event.target.value)} className="mt-1 h-10 w-full rounded-xs border border-zinc-300 bg-white px-3 text-sm text-zinc-900">
+                  <Select value={turfType} onChange={(event) => setTurfType(event.target.value)} density="comfortable" className="mt-1">
                     {TURF_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>{option.label}</option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
               )}
 
               <label className="block">
                 <span className="text-14 font-medium text-zinc-500">Detail level</span>
-                <select value={detailLevel} onChange={(event) => setDetailLevel(event.target.value)} className="mt-1 h-10 w-full rounded-xs border border-zinc-300 bg-white px-3 text-sm text-zinc-900">
+                <Select value={detailLevel} onChange={(event) => setDetailLevel(event.target.value)} density="comfortable" className="mt-1">
                   <option value="concise">Concise</option>
                   <option value="standard">Standard</option>
                   <option value="technical">Technical</option>
-                </select>
+                </Select>
               </label>
 
               {!program && (
@@ -430,12 +427,12 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
                   {confirmJurisdiction && (
                     <label className="mt-2 block text-sm text-zinc-700">
                       Which fertilizer rule applies to this service address?
-                      <select value={selectedJurisdiction || ""} onChange={event => setJurisdictionChoice({ packetId: packet.id, value: event.target.value })}
-                        className="mt-1 h-10 w-full rounded-xs border border-zinc-300 bg-white px-3 text-sm text-zinc-900">
+                      <Select value={selectedJurisdiction || ""} onChange={event => setJurisdictionChoice({ packetId: packet.id, value: event.target.value })}
+                        density="comfortable" className="mt-1">
                         <option value="">Select the verified jurisdiction</option>
                         <option value="north_port_fl">City of North Port (current estimate)</option>
                         <option value="sarasota_county_fl">Sarasota County (saved outline)</option>
-                      </select>
+                      </Select>
                     </label>
                   )}
                   <label className="mt-2 flex items-start gap-2 text-sm text-zinc-700">
