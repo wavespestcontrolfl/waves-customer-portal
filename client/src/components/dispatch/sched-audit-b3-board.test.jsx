@@ -39,14 +39,15 @@ describe('Schedule & Dispatch audit Batch 3 — Alerts, TechOut, TechCard & Admi
         json: async () => ({ resolved: 1, alert_ids: ['al-2'] }),
       });
 
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<ActionQueuePane />);
 
     expect(await screen.findByText('2 / 85')).toBeInTheDocument();
     expect(screen.getByText(/Showing top 2 of 85 open alerts/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
-    expect(confirmSpy).toHaveBeenCalledWith(expect.stringMatching(/Decision cards.*stay open until decided/i));
+    expect(await screen.findByRole('dialog')).toHaveTextContent(/Decision cards.*stay open until decided/i);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear alerts' }));
     expect(await screen.findByText(/Cleared 1 alert\. Decision cards stay open until acted on\./)).toBeInTheDocument();
   });
 

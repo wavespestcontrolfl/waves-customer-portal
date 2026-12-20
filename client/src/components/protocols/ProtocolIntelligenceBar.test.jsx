@@ -5,12 +5,31 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import ProtocolIntelligenceBar from "./ProtocolIntelligenceBar";
 
-vi.mock("../../lib/adminFetch", () => ({
-  adminFetch: async () => ({ ok: true, json: async () => ({ services: [
-    { id: "one", name: "Monthly service", category: "mosquito", available: true },
-    { id: "two", name: "Lawn visit", category: "lawn_care", available: true },
-  ] }) }),
-}));
+import { adminFetch } from "../../lib/adminFetch";
+
+vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
+const services = [
+  { id: "one", name: "Monthly service", category: "mosquito", available: true },
+  { id: "two", name: "Lawn visit", category: "lawn_care", available: true, checklist: true },
+];
+const products = [
+  { id: "a", product: "Training A", formulation: "Liquid" },
+  { id: "b", product: "Training B", formulation: "Dust" },
+];
+const directions = [
+  { useSite: "Turf", targets: "Ants", method: "Backpack", quote: "Reviewed passage", url: "https://example.test/a.pdf#page=2", page: 2 },
+  { useSite: "Trees", targets: "Fire ants", method: "Sprinkler", quote: "Other use", url: "https://example.test/a.pdf#page=3", page: 3 },
+];
+adminFetch.mockImplementation(async url => {
+  const params = new URL(url, "https://example.test").searchParams;
+  if (params.has("services")) return { ok: true, json: async () => ({ services, products }) };
+  const id = params.get("productId");
+  const data = params.get("serviceId") === "two" ?
+    { service: services[1], safetyRules: ["Check access."], primaryLines: ["Walk the site."], secondaryLines: ["Log findings."] } :
+    { products: products.filter(p => !id || p.id === id).map(p => ({ ...p, directions: p.id === "a" ? directions : [],
+      labelUrl: "https://example.test/" + p.id + ".pdf" })) };
+  return { ok: true, json: async () => ({ available: true, ...data }) };
+});
 
 afterEach(cleanup);
 
@@ -28,4 +47,44 @@ it("keeps Inventory's category link, permits cross-category search and clears th
   expect(search).toHaveValue("");
   expect(screen.getByText("Lawn visit")).toBeVisible();
   expect(screen.getByText("Monthly service")).toBeVisible();
+});
+
+function ask(value) {
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+}
+
+it("looks up a product without a service and matches site, pest and equipment on one quoted page", async () => {
+  render(<ProtocolIntelligenceBar searchParams={new URLSearchParams()} />);
+  await screen.findByText("Monthly service");
+  ask("Training A mix rate for ants on turf with backpack");
+  expect(await screen.findByText("Reviewed passage")).toBeVisible();
+  expect(screen.queryByText("Other use")).toBeNull();
+  expect(screen.getByRole("link", { name: "Label · Page 2" })).toHaveAttribute("href", "https://example.test/a.pdf#page=2");
+  for (const q of ["rate for fire ants on turf", "rate with sprinkler on turf", "rate for ants on trees",
+    "how much for 5 gallons", "rate for mites", "rate not for ants", "rate for reviewed passage"]) {
+    ask(q);
+    expect(await screen.findByText(/No reviewed match/)).toBeVisible();
+    expect(screen.queryByText("Reviewed passage")).toBeNull();
+    expect(screen.queryByText("Other use")).toBeNull();
+    expect(screen.getByRole("link", { name: "Label" })).toHaveAttribute("href", "https://example.test/a.pdf");
+  }
+  ask("Training B mix rate");
+  expect(await screen.findByText(/Rate not verified/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Label" })).toHaveAttribute("href", "https://example.test/b.pdf");
+});
+
+it("requires a product choice for a partial name and opens a checklist without treatment controls", async () => {
+  render(<ProtocolIntelligenceBar searchParams={new URLSearchParams()} />);
+  await screen.findByText("Monthly service");
+  ask("Training rate");
+  expect(screen.getByText("Choose the exact product.")).toBeVisible();
+  expect(screen.queryByText("Reviewed passage")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Training B/ }));
+  expect(await screen.findByRole("link", { name: "Label" })).toHaveAttribute("href", "https://example.test/b.pdf");
+  fireEvent.click(screen.getByText("Lawn visit"));
+  expect(await screen.findByText("Walk the site.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Download Lawn visit checklist" })).toBeEnabled();
+  expect(screen.queryByText("Mix rate")).toBeNull();
+  expect(screen.queryByRole("link", { name: "Label" })).toBeNull();
 });

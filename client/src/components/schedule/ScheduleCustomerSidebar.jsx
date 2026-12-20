@@ -1,7 +1,9 @@
+import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useInRouterContext } from 'react-router-dom';
-import { MoreHorizontal, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { Button } from '../ui';
 import { adminFetch } from '../../lib/adminFetch';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { confirmCardHoldFeeChoice } from '../../lib/cardHoldCancel';
@@ -175,7 +177,7 @@ export default function ScheduleCustomerSidebar({
   onCancel,
   onOpenCustomer360,
   // Optional: opens the smart-slot Reschedule modal (suggested on-route
-  // dates). Menu item renders only when the host page wires it.
+  // dates). Button renders only when the host page wires it.
   onReschedule, onMessageOnSite,
 }) {
   const [data, setData] = useState(null);
@@ -184,7 +186,6 @@ export default function ScheduleCustomerSidebar({
   const { note, updateNote, noteSavedAt, setNoteSavedAt, noteDirty } = useSyncedAppointmentNote(service);
   const [savingNote, setSavingNote] = useState(false);
   const savedNote = Boolean(noteSavedAt);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelScope, setCancelScope] = useState('this_only');
   const [notificationType, setNotificationType] = useState('text');
@@ -301,7 +302,7 @@ export default function ScheduleCustomerSidebar({
   const canCancelSeries = !!(service?.isRecurring || service?.recurringPattern);
   const canCancelAppointment = !['completed', 'skipped', 'cancelled'].includes(String(service?.status || '').toLowerCase());
   // Stricter than the cancel gate: SmartRebooker.reschedule 409s a no_show
-  // (terminal) — the menu must not offer a reschedule that can never work.
+  // (terminal) — the sidebar must not offer a reschedule that can never work.
   const canRescheduleAppointment = canRescheduleVisit(service);
 
   const appointmentHistory = useMemo(() => {
@@ -325,7 +326,7 @@ export default function ScheduleCustomerSidebar({
       setNoteSavedAt(Date.now());
       onSavedNote?.(service, note);
     } catch (err) {
-      window.alert('Failed to save note: ' + err.message);
+      showScheduleSaveNotice('Failed to save note: ' + err.message);
     } finally {
       setSavingNote(false);
     }
@@ -363,7 +364,7 @@ export default function ScheduleCustomerSidebar({
       }
       onCancel?.(service);
     } catch (err) {
-      window.alert('Failed to cancel appointment: ' + err.message);
+      showScheduleSaveNotice('Failed to cancel appointment: ' + err.message);
     } finally {
       setCancelling(false);
     }
@@ -378,74 +379,24 @@ export default function ScheduleCustomerSidebar({
         className="pointer-events-auto fixed right-0 top-0 h-[100dvh] max-h-[100dvh] w-full max-w-[430px] bg-white shadow-2xl border-l border-hairline border-zinc-200 overflow-y-auto box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
         aria-label="Appointment details"
       >
-        <div className="sticky top-0 z-10 bg-white border-b border-hairline border-zinc-200 px-5 py-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+        <div className="sticky top-0 z-10 bg-white border-b border-hairline border-zinc-200 p-3 flex items-center gap-2">
+          <div className="u-scroll-strip flex min-w-0 flex-1 gap-2 [&>button]:shrink-0 [&>button]:min-h-11">
             {officeActions && (
               <>
-                <button
-                  type="button"
-                  onClick={() => onBookNext?.(service)}
-                  className="h-9 px-3 rounded-sm bg-zinc-900 text-white text-12 font-medium uppercase tracking-label u-focus-ring"
-                >
-                  Book next
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onEdit?.(service)}
-                  className="h-9 px-3 rounded-sm bg-white border-hairline border-zinc-300 text-zinc-900 text-12 font-medium uppercase tracking-label u-focus-ring"
-                >
-                  Edit
-                </button>
+                <Button density="comfortable" onClick={() => onBookNext?.(service)}>Book next</Button>
+                <Button density="comfortable" onClick={() => onEdit?.(service)}>Edit</Button>
               </>
             )}
-          </div>
-          <div className="relative flex items-center gap-2">
+            {canCancelAppointment && canRescheduleAppointment && typeof onReschedule === 'function' && (
+              <Button density="comfortable" onClick={() => onReschedule(service)}>Reschedule appointment</Button>
+            )}
             {canCancelAppointment && (
-              <button
-                type="button"
-                onClick={() => setMenuOpen((v) => !v)}
-                aria-label="More appointment actions"
-                aria-expanded={menuOpen}
-                className="h-9 w-9 inline-flex items-center justify-center rounded-sm bg-white border-hairline border-zinc-300 text-zinc-900 u-focus-ring"
-              >
-                <MoreHorizontal size={18} strokeWidth={1.75} />
-              </button>
+              <Button density="comfortable" variant="ghost" onClick={() => setShowCancelModal(true)}>Cancel appointment</Button>
             )}
-            {canCancelAppointment && menuOpen && (
-              <div className="absolute right-11 top-10 z-20 w-56 rounded-sm border-hairline border-zinc-200 bg-white py-1 shadow-xl">
-                {typeof onReschedule === 'function' && canRescheduleAppointment && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onReschedule(service);
-                    }}
-                    className="w-full px-3 py-2 text-left text-13 font-medium text-zinc-900 hover:bg-zinc-50 u-focus-ring"
-                  >
-                    Reschedule appointment
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setShowCancelModal(true);
-                  }}
-                  className="w-full px-3 py-2 text-left text-13 font-medium text-alert-fg hover:bg-zinc-50 u-focus-ring"
-                >
-                  Cancel appointment
-                </button>
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="h-9 w-9 inline-flex items-center justify-center rounded-sm bg-white border-hairline border-zinc-300 text-zinc-900 u-focus-ring"
-            >
-              <X size={17} strokeWidth={1.75} />
-            </button>
           </div>
+          <Button variant="ghost" className="shrink-0 min-h-11 min-w-11" onClick={onClose} aria-label="Close">
+            <X size={17} strokeWidth={1.75} />
+          </Button>
         </div>
 
         <div className="px-6 py-5">

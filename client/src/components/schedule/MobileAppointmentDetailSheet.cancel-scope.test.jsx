@@ -30,6 +30,7 @@ vi.mock('../../lib/cardHoldCancel', () => ({
 
 import { confirmCardHoldFeeChoice } from '../../lib/cardHoldCancel';
 import MobileAppointmentDetailSheet from './MobileAppointmentDetailSheet';
+import ScheduleSaveNotice, { clearScheduleSaveNotices } from './ScheduleSaveNotice';
 
 window.scrollTo = vi.fn();
 
@@ -217,15 +218,15 @@ describe('MobileAppointmentDetailSheet skip this visit', () => {
   it('a refused skip shows the server sentence and keeps the panel open', async () => {
     const refusal = 'This visit has an invoice, a card or a linked visit on it. Cancel it instead.';
     answerPreview(eligible, { ok: false, status: 409, json: async () => ({ error: refusal, code: 'skip_has_money_or_links' }) });
-    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    render(<ScheduleSaveNotice />);
     const onCancelled = vi.fn();
     render(<MobileAppointmentDetailSheet service={{ ...baseService, isRecurring: true }} onClose={() => {}} onCancelled={onCancelled} />);
     fireEvent.click(screen.getByText('Cancel appointment'));
     fireEvent.click(await screen.findByRole('button', { name: 'Skip this visit' }));
-    await waitFor(() => expect(alert).toHaveBeenCalledWith(`Failed to skip visit: ${refusal}`));
+    expect(await screen.findByText(`Failed to skip visit: ${refusal}`)).toBeTruthy();
     expect(onCancelled).not.toHaveBeenCalled();
     expect(screen.getByText('Confirm cancellation')).toBeTruthy();
-    alert.mockRestore();
+    clearScheduleSaveNotices();
   });
 
   it('a paid visit shows the sentence to move it and no skip button; a cancel is sent as before', async () => {
