@@ -9,11 +9,14 @@
  */
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Customer360ProfileV2 from './Customer360ProfileV2';
 
-vi.mock('./StickyActionBar', () => ({ CustomerActionBar: () => null }));
+// The record's header links need a router.
+const render = (ui) => renderView(ui, { wrapper: MemoryRouter });
+
 vi.mock('./AuthenticatedCallAudio', () => ({ default: () => null }));
 vi.mock('./CustomerRequestsPanel', () => ({ default: () => null }));
 vi.mock('./CallBridgeLink', () => ({
@@ -77,7 +80,7 @@ describe('Customer 360 billing-pause banner', () => {
       return response({});
     }));
 
-    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
     expect(await screen.findAllByText('Avery Customer')).not.toHaveLength(0);
 
     expect(screen.queryByText(/Billing paused since/i)).not.toBeInTheDocument();
@@ -98,7 +101,7 @@ describe('Customer 360 billing-pause banner', () => {
       return response({});
     }));
 
-    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
 
     expect(await screen.findByText(/Billing paused since May 2, 2026/i)).toBeInTheDocument();
     // The three facts that make this actionable rather than alarming.
@@ -128,7 +131,7 @@ describe('Customer 360 billing-pause banner', () => {
       return response({});
     }));
 
-    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
     await screen.findByText(/Billing paused since May 2, 2026/i);
 
     expect(screen.queryByText(/clears on its own/i)).not.toBeInTheDocument();
@@ -155,7 +158,7 @@ describe('Customer 360 billing-pause banner', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
     await screen.findByText(/Billing paused since May 2, 2026/i);
 
     fireEvent.click(screen.getByRole('button', { name: /Clear billing pause/i }));
@@ -188,7 +191,7 @@ describe('Customer 360 billing-pause banner', () => {
       return response({});
     }));
 
-    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
     await screen.findByText(/Billing paused since May 2, 2026/i);
 
     fireEvent.click(screen.getByRole('button', { name: /Clear billing pause/i }));
@@ -220,7 +223,7 @@ describe('Customer 360 billing-pause banner', () => {
       return response({});
     }));
 
-    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
     await screen.findByText(/Billing paused since May 2, 2026/i);
 
     fireEvent.click(screen.getByRole('button', { name: /Clear billing pause/i }));
@@ -253,7 +256,7 @@ describe('Customer 360 billing-pause banner', () => {
     }));
 
     const { rerender } = render(
-      <Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />,
+      <Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />,
     );
     await screen.findByText(/Billing paused since May 2, 2026/i);
     fireEvent.click(screen.getByRole('button', { name: /Clear billing pause/i }));
@@ -262,8 +265,8 @@ describe('Customer 360 billing-pause banner', () => {
     // reset), so a second attempt can start while the first is still in
     // flight — this is the only way to get two live attempts for one
     // customer, and it is exactly the reported path.
-    rerender(<Customer360ProfileV2 customerId="customer-b" onClose={vi.fn()} />);
-    rerender(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
+    rerender(<Customer360ProfileV2 customerId="customer-b" onClose={vi.fn()} initialTab="billing" />);
+    rerender(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
     await screen.findByText(/Billing paused since May 2, 2026/i);
     fireEvent.click(await screen.findByRole('button', { name: /Clear billing pause/i }));
 
@@ -311,12 +314,12 @@ describe('Customer 360 billing-pause banner', () => {
     }));
 
     const { rerender } = render(
-      <Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />,
+      <Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />,
     );
     await screen.findByText(/Billing paused since May 2, 2026/i);
     fireEvent.click(screen.getByRole('button', { name: /Clear billing pause/i }));
 
-    rerender(<Customer360ProfileV2 customerId="customer-b" onClose={vi.fn()} />);
+    rerender(<Customer360ProfileV2 customerId="customer-b" onClose={vi.fn()} initialTab="billing" />);
     await screen.findByText(/Billing paused since Jun 1, 2026/i);
 
     releaseResume();
@@ -342,7 +345,7 @@ describe('Customer 360 billing-pause banner', () => {
       return response({});
     }));
 
-    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
     await screen.findByText(/Billing paused since May 2, 2026/i);
 
     fireEvent.click(screen.getByRole('button', { name: /Clear billing pause/i }));

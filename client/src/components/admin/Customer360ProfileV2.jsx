@@ -1,50 +1,8 @@
 import { useIsStaffAdmin } from "../../hooks/useStaffRole";
 /**
- * Customer360ProfileV2.jsx
- * client/src/components/admin/Customer360ProfileV2.jsx
- *
- * Monochrome rewrite of Customer360Profile (PR #4c).
- * Strict 1:1 with V1 on:
- *   - endpoints (GET /admin/customers/:id, /timeline, /autopay-state;
- *     POST /admin/communications/sms, /admin/customers/:id/refund,
- *     /admin/customers/:id/charge-now)
- *   - state (data, loading, activeTab, timelineFilter, smsReply, sendingSms)
- *   - tabs (overview / services / billing / contracts / comms / property / compliance)
- *   - slide-out overlay structure + ESC handler
- *   - mobile sticky-bottom CustomerActionBar (standalone)
- *
- * Visual changes vs V1:
- *   - Tailwind zinc ramp + components/ui primitives (Card, Badge, Button)
- *   - Hairline borders, no colored tinted backgrounds
- *   - alert-fg reserved for: overdue balance, expiring card, refund/failed
- *     payments, at_risk/churned stage, health score < 40
- *   - Tier collapses to neutral Badge (no purple/gold/teal)
- *   - Operational summary uses recorded billing and communication facts
- *
- * Audit focus:
- * - Six tabs each fetch their own data on mount/switch — confirm we
- *   don't re-fetch on every re-render (useEffect deps), and that
- *   switching tabs back doesn't re-flicker if data is already cached
- *   in component state.
- * - Slide-out lifecycle: ESC handler should detach on unmount, clicks
- *   on the overlay should close cleanly, focus should return to the
- *   row that opened the panel.
- * - SMS reply submit (POST /communications/sms): must be
- *   debounced or single-flight so a double-click doesn't double-send.
- *   Also: empty / whitespace-only message should not submit.
- * - Refund / charge-now (POST /:id/refund, /:id/charge-now): these
- *   are real money operations. Confirm they require explicit
- *   confirmation before fire and that error states surface clearly
- *   (e.g. Stripe declined → not silently swallowed).
- * - alert-fg coverage: the spec reserves red for overdue balance,
- *   expiring card, refund/failed payments, at_risk/churned stage,
- *   health < 40. Verify nothing else in the V2 paint accidentally
- *   uses alert-fg as decoration.
- * - Mobile sticky CustomerActionBar: when an action sheet opens
- *   (call, SMS, follow-up), confirm the ActionBar doesn't double-
- *   stack with the underlying sheet's own buttons.
- * - Timeline filter: SMS / calls / notes filter on the timeline tab.
- *   Switching filter should clear stale rows / not mix categories.
+ * The customer record. One layout (`CustomerRecordLayout`) in two frames (`CustomerRecordFrame`):
+ * the page /admin/customers?customerId= (`embedded`), and the popup that Messages, Calls and Schedule open.
+ * Charge, refund, prepay and credit here move real money: each asks first, and a refusal stays on the screen.
  */
 
 import useCustomerHistory from "../../hooks/useCustomerHistory";
@@ -69,21 +27,18 @@ import {
   Link2,
   Mail,
   MessageSquare,
-  MoreHorizontal,
   MapPin,
   Phone,
   PenLine,
   RotateCcw,
   ShieldCheck,
-  Sparkles,
   Trash2,
   XCircle,
 } from "lucide-react";
-import { CustomerActionBar, customerEstimateHref } from "./StickyActionBar";
-import { canMessageCustomer, useCustomerSms } from "./customer360/CustomerSmsPanel";
+import { customerEstimateHref } from "./StickyActionBar";
 import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessCodePanels";
 import HomeNoteSection from "../../pages/tech/HomeNoteSection";
-import Customer360Sections, { CUSTOMER_360_SECTIONS, CUSTOMER_WORKSPACE_SECTIONS } from "./Customer360Sections";
+import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
@@ -91,7 +46,6 @@ import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
 import MistingRecordsPanel from "./MistingRecordsPanel";
 import useUnreadConversations, { notifyUnreadChanged } from "../../hooks/useUnreadConversations";
-import { isAcceptedSms } from "../../utils/sms-delivery";
 import { etParts, formatETDateOnly } from "../../lib/timezone";
 import { useCollectionHold } from "../../hooks/useCollectionHold";
 import { CollectionHoldStatus, HOLD_UNKNOWN_MESSAGE } from "./CollectionHoldNotice";
@@ -142,11 +96,6 @@ export function invoiceStatusTone(inv, now = Date.now()) {
   }
   return "neutral";
 }
-const INVOICE_STATUS_TEXT = {
-  alert: "text-alert-fg",
-  strong: "text-zinc-900",
-  neutral: "text-ink-secondary",
-};
 import CallBridgeLink, { callViaBridge } from "./CallBridgeLink";
 import CustomerRequestsPanel from "./CustomerRequestsPanel";
 import CustomerMovingCardV2 from "./CustomerMovingCardV2";
@@ -662,53 +611,6 @@ const STAGE_LABELS = {
   lost: "Lost",
   dormant: "Dormant",
 };
-
-// ─── Health Score Circle (monochrome) ────────────────────────────
-function HealthCircle({ score }) {
-  if (score == null) return null;
-  const stroke = score >= 70 ? "#10B981" : score >= 40 ? "#F59E0B" : "#C8312F";
-  const r = 18,
-    circ = 2 * Math.PI * r,
-    offset = circ - (score / 100) * circ;
-  return (
-    <svg width={44} height={44} viewBox="0 0 44 44" className="flex-shrink-0">
-      {" "}
-      <circle
-        cx={22}
-        cy={22}
-        r={r}
-        fill="none"
-        stroke="#E4E4E7"
-        strokeWidth={3}
-      />{" "}
-      <circle
-        cx={22}
-        cy={22}
-        r={r}
-        fill="none"
-        stroke={stroke}
-        strokeWidth={3}
-        strokeDasharray={circ}
-        strokeDashoffset={offset}
-        strokeLinecap="round"
-        transform="rotate(-90 22 22)"
-      />{" "}
-      <text
-        x={22}
-        y={26}
-        textAnchor="middle"
-        fill={stroke}
-        fontSize={12}
-        fontWeight={500}
-        className="u-nums"
-        fontFamily="ui-monospace, monospace"
-      >
-        {score}
-      </text>{" "}
-    </svg>
-  );
-}
-
 
 const TIER_STYLES = {
   Platinum: { backgroundColor: "#E5E7EB", color: "#1F2937" },
@@ -5430,7 +5332,7 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
 const customerDisplayName = (c) =>
   [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || "Unnamed customer";
 
-function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink }) {
+function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink, onAsk }) {
   const name = customerDisplayName(c);
   const address = formatAddress(c.address);
   const contacts = ["", "2", "3"]
@@ -5470,16 +5372,17 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
           </Button>
         )}
         {/* The call bridge, booking and billing are office work: a technician reads the number and sends messages. */}
-        {isAdmin && c.phone && <Button className="shrink-0" onClick={() => callViaBridge(c.phone, name, undefined, c.id)}>Call</Button>}
         {isAdmin && (
           <>
+            {c.phone && <Button className="shrink-0" onClick={() => callViaBridge(c.phone, name, undefined, c.id)}>Call</Button>}
             <Link className={linkAction} to={bookingUrl(c.id)}>Book appointment</Link>
             <Link className={linkAction} to={customerEstimateHref({ ...c, address })}>Create estimate</Link>
             <Link className={linkAction} to={`/admin/invoices?customer=${c.id}`}>Invoices</Link>
             <Button className="shrink-0" onClick={onEdit}>Edit customer</Button>
+            {c.phone && <Button className="shrink-0" onClick={onSendLink}>Send link</Button>}
+            {onAsk && <Button className="shrink-0" onClick={onAsk}>Ask</Button>}
           </>
         )}
-        {isAdmin && c.phone && <Button className="shrink-0" onClick={onSendLink}>Send link</Button>}
       </div>
       <div className="c360-workspace-contact" aria-label="Contact details">
         {c.phone && <span><Phone size={16} aria-hidden="true" />{phoneLabel(c.phone)}</span>}
@@ -5552,32 +5455,6 @@ function CustomerContactRoleBadge({ role }) {
     >
       {contactRoleLabel(role)}
     </Badge>
-  );
-}
-function CustomerAddressLink({ address, mobile = false }) {
-  const parts = [
-    address?.line1,
-    address?.line2,
-    address?.city,
-    address?.state,
-    address?.zip,
-  ].filter(Boolean);
-  const visible = mobile ? address?.line1 || address?.city : parts.length > 0;
-  if (!visible) return null;
-  const label = mobile ? parts.join(", ") : formatAddress(address);
-  return (
-    <a
-      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(label)}`}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={
-        mobile
-          ? "block text-ui-body text-ink-secondary no-underline hover:text-zinc-900 mb-2 truncate"
-          : "text-zinc-900 hover:underline"
-      }
-    >
-      {label}
-    </a>
   );
 }
 function CustomerMessageTime({ message, inverted = false }) {
@@ -5660,259 +5537,6 @@ function CustomerCallMessage({ message: m }) {
   );
 }
 
-// Overlay tabs whose every panel reads an office-only route (billing, auto-pay, contract documents): a technician's
-// copy would show blanks and 403s.
-const OFFICE_ONLY_OVERLAY_TABS = new Set(["billing", "contracts"]);
-
-// Names the overlay dialog. Only one customer overlay is open at a time.
-const CUSTOMER_OVERLAY_TITLE_ID = "customer-overlay-title";
-
-function c360SmsTarget(c, customerId) {
-  return { id: c.id || customerId, firstName: c.firstName, lastName: c.lastName, phone: c.phone };
-}
-
-function CustomerOverlayHeader({
-  c,
-  isAdmin,
-  openIntelligenceBar,
-  openEditModal,
-  score,
-  onClose,
-  customerId,
-  setAnnualPrepayInvoiceOpen,
-}) {
-  const openMessages = useCustomerSms();
-  const smsCustomer = c360SmsTarget(c, customerId);
-  const customerName = [c.firstName, c.lastName]
-    .filter(Boolean)
-    .join(" ")
-    .trim();
-  return (
-    <>
-      {/* ZONE 1 — STICKY HEADER */}
-      <div className="sticky top-0 z-10 bg-white border-b border-hairline border-zinc-200">
-        {/* Desktop header (>= 768px) */}
-        <div className="c360-header-desktop px-6 py-4">
-          {" "}
-          <div className="flex justify-between items-start mb-2">
-            {" "}
-            <div className="flex items-center gap-3 flex-wrap">
-              {" "}
-              <div id={CUSTOMER_OVERLAY_TITLE_ID} className="text-22 font-medium tracking-tight text-zinc-900">
-                {c.firstName} {c.lastName}
-              </div>
-              {c.profileLabel && (
-                <Badge className="normal-case tracking-normal">
-                  {c.profileLabel}
-                </Badge>
-              )}
-              <CustomerContactRoleBadge role={c.contactRole} />
-              <HealthCircle score={score} /> <TierBadgeV2 tier={c.tier} />{" "}
-              <StageBadgeV2 stage={c.pipelineStage} />{" "}
-            </div>{" "}
-            <button data-ui-text-action
-              onClick={onClose}
-              aria-label="Close"
-              className="text-ink-secondary text-22 leading-none px-1 hover:text-zinc-900 u-focus-ring"
-            >
-              ×
-            </button>{" "}
-          </div>
-          {(c.phone || c.email) && (
-            <div className="flex gap-4 items-center flex-wrap text-ui-label text-ink-secondary mb-1.5">
-              <CustomerContactLinks
-                phone={c.phone}
-                email={c.email}
-                customerName={customerName}
-                customerIdHint={c.id}
-                phoneClassName="u-nums text-zinc-900 hover:underline"
-                emailClassName="text-zinc-900 hover:underline"
-              />
-            </div>
-          )}
-          {[
-            {
-              key: "1",
-              label: "Service contact:",
-              name: c.serviceContactName,
-              phone: c.serviceContactPhone,
-              email: c.serviceContactEmail,
-            },
-            {
-              key: "2",
-              label: "Service contact 2:",
-              name: c.serviceContact2Name,
-              phone: c.serviceContact2Phone,
-              email: c.serviceContact2Email,
-            },
-            {
-              key: "3",
-              label: "Service contact 3:",
-              name: c.serviceContact3Name,
-              phone: c.serviceContact3Phone,
-              email: c.serviceContact3Email,
-            },
-          ]
-            .filter((slot) => slot.phone || slot.email)
-            .map((slot) => (
-              <div key={slot.key} className="text-ui-label text-ink-secondary mb-1.5">
-                {" "}
-                <span className="text-ink-tertiary mr-1">{slot.label}</span>
-                {slot.name && (
-                  <span className="text-zinc-900 mr-2">{slot.name}</span>
-                )}
-                <CustomerContactLinks
-                  phone={slot.phone}
-                  email={slot.email}
-                  customerName={slot.name || customerName}
-                  customerIdHint={c.id}
-                  phoneClassName="u-nums text-zinc-900 hover:underline mr-3"
-                  emailClassName="text-zinc-900 hover:underline"
-                />
-              </div>
-            ))}
-          <div className="flex gap-4 items-center flex-wrap text-ui-label text-ink-secondary mb-2.5">
-            <CustomerAddressLink address={c.address} />
-            {isAdmin && (
-              <>
-                <span className="u-nums text-zinc-900">
-                  {fmtCurrency(c.monthlyRate)}/mo
-                </span>{" "}
-                <span className="u-nums">{fmtCurrency(c.annualValue)}/yr</span>
-              </>
-            )}
-            {c.memberSince && <span>Since {fmtDate(c.memberSince)}</span>}
-          </div>{" "}
-          <div className="flex gap-2 flex-wrap items-center">
-            {isAdmin && openIntelligenceBar && (
-              <Button variant="secondary" className="text-14" onClick={openIntelligenceBar}>Intelligence Bar</Button>
-            )}
-            {c.phone && (
-              <>
-                <Button data-ui-text-action variant="primary" className="text-14" onClick={() => openMessages?.(smsCustomer, { layout: "sheet" })}>Text</Button>
-                {isAdmin && (
-                  <Button data-ui-text-action variant="secondary" className="text-14" onClick={() => callViaBridge(c.phone, `${c.firstName || ""} ${c.lastName || ""}`.trim(), undefined, c.id)}>Call</Button>
-                )}
-              </>
-            )}
-            {/* Booking and invoices are office pages: a technician would land on Today (or get a 403 on Save). */}
-            {isAdmin && (
-              <>
-                <a href={`/admin/schedule?customer=${customerId}`} className={buttonStyles({ variant: "secondary", density: "comfortable", className: "no-underline text-14" })}>Book Appt</a>
-                <a href={`/admin/invoices?customer=${customerId}`} className={buttonStyles({ variant: "secondary", density: "comfortable", className: "no-underline text-14" })}>Invoice</a>
-              </>
-            )}
-            {isAdmin && (
-              <Button data-ui-text-action variant="secondary" className="text-14" onClick={() => setAnnualPrepayInvoiceOpen(true)}>Prepay Invoice</Button>
-            )}
-            {isAdmin && (
-              <Button data-ui-text-action variant="secondary" className="text-14" onClick={openEditModal}>Edit</Button>
-            )}
-          </div>
-        </div>
-        {/* Mobile header (< 768px) — per mobile-admin-audit PR #3 item 2:
-              back / menu / Text pills on top, large name, three-stat row */}
-        <div className="c360-header-mobile px-4 pb-3">
-          {" "}
-          {/* Spacer reserving the fixed top action bar's height (8px top
-                pad + 44px controls + 8px bottom pad = 60px, plus the iPhone
-                safe-area inset) so the name/stats start below it. */}
-          <div
-            aria-hidden="true"
-            style={{
-              height: "calc(68px + env(safe-area-inset-top, 0px))",
-            }}
-          />
-          <div className="text-26 font-medium tracking-tight text-zinc-900 leading-tight mb-1">
-            {c.firstName} {c.lastName}
-          </div>
-          <CustomerAddressLink address={c.address} mobile />
-          {/* Contact — listed on mobile (desktop shows these in its header) */}
-          {(c.phone || c.email) && (
-            <div className="flex flex-col gap-1 mb-3 text-ui-body">
-              <CustomerContactLinks
-                phone={c.phone}
-                email={c.email}
-                customerName={customerName}
-                customerIdHint={c.id}
-                phoneClassName="u-nums text-ink-secondary hover:text-zinc-900 no-underline self-start"
-                emailClassName="text-ink-secondary hover:text-zinc-900 no-underline truncate"
-              />
-            </div>
-          )}
-          <div className="flex items-center gap-2 flex-wrap mb-3">
-            {" "}
-            <TierBadgeV2 tier={c.tier} />{" "}
-            <StageBadgeV2 stage={c.pipelineStage} />{" "}
-            <CustomerContactRoleBadge role={c.contactRole} />
-          </div>{" "}
-          <div className="flex items-stretch gap-3 pt-3 border-0 border-t border-solid border-zinc-200">
-            {" "}
-            {isAdmin && (
-              <>
-            <div className="flex-1">
-              {" "}
-              <div className="ui-label text-ink-tertiary">Monthly</div>{" "}
-              <div className="u-nums text-15 font-medium text-zinc-900 mt-0.5">
-                {fmtCurrency(c.monthlyRate)}
-              </div>{" "}
-            </div>{" "}
-            <div className="flex-1 border-0 border-l border-solid border-zinc-200 pl-3">
-              {" "}
-              <div className="ui-label text-ink-tertiary">Annual</div>{" "}
-              <div className="u-nums text-15 font-medium text-zinc-900 mt-0.5">
-                {fmtCurrency(c.annualValue)}
-              </div>{" "}
-            </div>{" "}
-              </>
-            )}
-            <div className={cn("flex-1", isAdmin && "border-0 border-l border-solid border-zinc-200 pl-3")}>
-              {" "}
-              <div className="ui-label text-ink-tertiary">Health</div>{" "}
-              <div
-                className={cn(
-                  "u-nums text-15 font-medium mt-0.5",
-                  score != null && score < 40
-                    ? "text-alert-fg"
-                    : "text-zinc-900",
-                )}
-              >
-                {score != null ? score : "—"}
-              </div>{" "}
-            </div>{" "}
-          </div>{" "}
-        </div>{" "}
-      </div>
-    </>
-  );
-}
-
-function CustomerProfileAlerts({ alerts }) {
-  return (
-    alerts.length > 0 && (
-      <div className="c360-alerts flex flex-wrap gap-2 px-6 py-3 bg-zinc-50 border-b border-hairline border-zinc-200">
-        {alerts.map((a, i) => (
-          <div
-            key={i}
-            className={cn(
-              "inline-flex items-center gap-1.5 h-6 px-2 text-ui-caption font-medium rounded-xs border-hairline",
-              a.alert
-                ? "bg-alert-bg border-alert-fg text-alert-fg"
-                : "bg-white border-zinc-200 text-zinc-700",
-            )}
-          >
-            {" "}
-            <span className="ui-label text-ui-caption">
-              {a.label}
-            </span>{" "}
-            <span className="normal-case">{a.text}</span>{" "}
-          </div>
-        ))}
-      </div>
-    )
-  );
-}
-
 function CustomerWorkspaceNavigation({
   tabsAnchorRef,
   activeTab,
@@ -5932,29 +5556,6 @@ function CustomerWorkspaceNavigation({
     </>
   );
 }
-function CustomerOverlayNavigation({
-  isAdmin,
-  activeTab,
-  setActiveTab,
-  profileContentId,
-}) {
-  return (
-    <>
-      {/* ZONE 3 — TAB BAR */}
-      <Customer360Sections
-        active={activeTab}
-        onChange={setActiveTab}
-        contentId={profileContentId}
-        sections={CUSTOMER_360_SECTIONS.filter(
-          (section) =>
-            section.key !== "estimates" &&
-            (isAdmin || !OFFICE_ONLY_OVERLAY_TABS.has(section.key)),
-        )}
-      />
-    </>
-  );
-}
-
 // One save at a time, and a good save clears the last error.
 function CustomerReviewSwitch({ c, customerId, setData, setProfileActionErr }) {
   const [saving, setSaving] = useState(false);
@@ -6003,7 +5604,6 @@ function CustomerReviewSwitch({ c, customerId, setData, setProfileActionErr }) {
 }
 
 function CustomerProfileOverview({
-  embedded,
   isAdmin,
   c,
   upcomingFuture,
@@ -6027,40 +5627,34 @@ function CustomerProfileOverview({
   setData,
   setProfileActionErr,
   reloadCustomer,
-  billingSummary,
   addressReview,
 }) {
   return (
     <div className="c360-overview-content">
-      {embedded && (
-        <Customer360Summary
-          isAdmin={isAdmin}
-          customer={c}
-          upcoming={upcomingFuture}
-          services={services}
-          comms={comms}
-          commsLoading={commsLoading}
-          commsError={commsErr}
-          balance={data.billingSummary}
-          unread={unreadConversations}
-          preferences={prefs}
-          alerts={alerts}
-          onMessage={openMessages}
-          onTab={changeWorkspaceTab}
-          onViewServices={viewServiceRecords}
-          discounts={discounts}
-          referral={referral}
-        />
-      )}
+      <Customer360Summary
+        isAdmin={isAdmin}
+        customer={c}
+        upcoming={upcomingFuture}
+        services={services}
+        comms={comms}
+        commsLoading={commsLoading}
+        commsError={commsErr}
+        balance={data.billingSummary}
+        unread={unreadConversations}
+        preferences={prefs}
+        alerts={alerts}
+        onMessage={openMessages}
+        onTab={changeWorkspaceTab}
+        onViewServices={viewServiceRecords}
+        discounts={discounts}
+        referral={referral}
+      />
       {addressReview}
       {/* GET/PATCH /admin/requests are owner-only: a technician would only
           see a 403 here. */}
       {isAdmin && <CustomerRequestsPanel customerId={customerId} />}
       {/* GET /admin/customers/:id/moves is requireAdmin: the card renders nothing until that read succeeds. */}
       {isAdmin && <CustomerMovingCardV2 customerId={customerId} onChanged={reloadCustomer} />}
-      {/* both customer-scoped zone endpoints are requireAdmin — a
-                  technician session would only 403 on expand */}
-      {!embedded && isAdmin && <AdminPropertyTools customerId={customerId} />}
       {accountProperties.length > 0 && (
         <div className="mb-4 pb-3 border-b border-hairline border-zinc-200">
           {" "}
@@ -6179,108 +5773,6 @@ function CustomerProfileOverview({
       {/* The review flag is stripped from a technician's copy: the switch would read off for every customer. */}
       {isAdmin && (
         <CustomerReviewSwitch c={c} customerId={customerId} setData={setData} setProfileActionErr={setProfileActionErr} />
-      )}{" "}
-      {!embedded && (
-        <>
-          <div className="c360-overview-grid grid grid-cols-3 gap-5">
-            {/* Col 1: Services */}
-            <div className="c360-overview-services">
-              {" "}
-              <SectionTitle>
-                Upcoming Appointments ({upcomingFuture.length})
-              </SectionTitle>
-              {upcomingFuture.length > 0 ? (
-                upcomingFuture.slice(0, 3).map((s, i) => (
-                  <div
-                    key={i}
-                    className="c360-upcoming-appointment bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5 mb-2"
-                  >
-                    {" "}
-                    <div className="text-ui-body font-medium text-zinc-900">
-                      {s.service_type}
-                    </div>{" "}
-                    <div className="text-ui-label text-ink-secondary">
-                      {fmtDateOnly(s.scheduled_date)} · {s.status}
-                    </div>{" "}
-                  </div>
-                ))
-              ) : (
-                <div className="text-ui-label text-ink-secondary mb-3">
-                  No upcoming appointments
-                </div>
-              )}
-              <SectionTitle>Recent Services ({services.length})</SectionTitle>
-              {services.slice(0, 5).map((s, i) => {
-                const recentNotes = parseStructuredNotes(s.structured_notes);
-                return (
-                  <div
-                    key={i}
-                    className="c360-recent-service py-1.5 text-ui-label border-b border-hairline border-zinc-200/60 flex justify-between gap-3"
-                  >
-                    {" "}
-                    <span className="text-zinc-900 flex items-center gap-1.5">
-                      {s.service_type}
-                      {recentNotes.projectCompletion === true && (
-                        <Badge tone="neutral">Project</Badge>
-                      )}
-                    </span>{" "}
-                    <span className="text-ink-secondary">
-                      {fmtDateOnly(s.service_date)}
-                    </span>{" "}
-                  </div>
-                );
-              })}
-              {services.length === 0 && (
-                <div className="text-ui-label text-ink-secondary">
-                  No services recorded
-                </div>
-              )}
-            </div>
-            {/* Col 2: Billing snapshot */}
-            {!embedded && billingSummary}
-            {/* Col 3: Health + Referral + Discounts */}
-            <div className="c360-overview-health">
-              {referral && (
-                <div className="mt-4">
-                  {" "}
-                  <SectionTitle>Referral Stats</SectionTitle>{" "}
-                  <div className="text-ui-label text-zinc-900">
-                    Code: <span className="u-nums">{c.referralCode}</span>{" "}
-                  </div>
-                  {referral.total_referrals != null && (
-                    <div className="text-ui-label text-ink-secondary">
-                      Referrals: {referral.total_referrals}
-                    </div>
-                  )}
-                  {referral.total_earned != null && (
-                    <div className="text-ui-label text-zinc-900">
-                      Earned:{" "}
-                      <span className="u-nums">
-                        {fmtCurrency(referral.total_earned)}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
-              {discounts.length > 0 && (
-                <div className="mt-4">
-                  {" "}
-                  <SectionTitle>Active Discounts</SectionTitle>
-                  {discounts.map((d, i) => (
-                    <div key={i} className="text-ui-label text-zinc-900 py-0.5">
-                      {d.discount_name || "Discount"}:{" "}
-                      <span className="u-nums">
-                        {d.discount_type === "percentage"
-                          ? `${d.discount_value}%`
-                          : fmtCurrency(d.discount_value)}
-                      </span>{" "}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>{" "}
-          </div>{" "}
-        </>
       )}
     </div>
   );
@@ -6290,7 +5782,6 @@ function CustomerProfileBilling({
   balanceOwed,
   overdueBalance,
   c,
-  embedded,
   displayedAnnualPrepayTerm,
   data,
   billingSummary,
@@ -6345,25 +5836,21 @@ function CustomerProfileBilling({
           value={fmtCurrency(c.lifetimeRevenue)}
         />{" "}
       </div>{" "}
-      {embedded && (
-        <>
-          <div className="c360-billing-actions">
-            <a
-              className={buttonStyles({ variant: "secondary", density: "comfortable", className: "" })}
-              href={`/admin/invoices?customer=${c.id}`}
-            >
-              Manage invoices
-              <ArrowUpRight size={15} />
-            </a>
-          </div>
-          {(c.servicePausedAt ||
-            displayedAnnualPrepayTerm ||
-            data.prepaidPlans?.length > 0 ||
-            collectionHold.dispute) &&
-            billingSummary}
-          <Customer360Estimates estimates={data.estimates || []} />
-        </>
-      )}
+      <div className="c360-billing-actions">
+        <a
+          className={buttonStyles({ variant: "secondary", density: "comfortable", className: "" })}
+          href={`/admin/invoices?customer=${c.id}`}
+        >
+          Manage invoices
+          <ArrowUpRight size={15} />
+        </a>
+      </div>
+      {(c.servicePausedAt ||
+        displayedAnnualPrepayTerm ||
+        data.prepaidPlans?.length > 0 ||
+        collectionHold.showsNotice) &&
+        billingSummary}
+      <Customer360Estimates estimates={data.estimates || []} />
       <BillingLanePanelV2
         customerId={c.id}
         billingMode={c.billingMode}
@@ -6394,19 +5881,15 @@ function CustomerProfileBilling({
           onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)}
         />
       )}
-      {embedded ? (
-        <div className="c360-invoices-heading">
-          <SectionTitle>Recent invoices ({invoices.length})</SectionTitle>
-          <a
-            className={buttonStyles({ variant: "secondary", density: "comfortable", className: "" })}
-            href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}`}
-          >
-            All invoices
-          </a>
-        </div>
-      ) : (
-        <SectionTitle>Invoices ({invoices.length})</SectionTitle>
-      )}
+      <div className="c360-invoices-heading">
+        <SectionTitle>Recent invoices ({invoices.length})</SectionTitle>
+        <a
+          className={buttonStyles({ variant: "secondary", density: "comfortable", className: "" })}
+          href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}`}
+        >
+          All invoices
+        </a>
+      </div>
       {invoices.length > 0 ? (
         <Table className="mb-5" layout="records">
 
@@ -6414,7 +5897,7 @@ function CustomerProfileBilling({
 
             <TR>
 
-              {embedded && <TH>Invoice</TH>}
+              <TH>Invoice</TH>
               <TH>Date</TH>
               <TH align="right">Amount</TH>
               <TH align="right">Paid</TH>
@@ -6424,16 +5907,14 @@ function CustomerProfileBilling({
           <TBody>
             {invoices.map((inv, i) => (
               <TR key={i}>
-                {embedded && (
-                  <TD>
-                    <a
-                      className="c360-invoice-reference u-focus-ring"
-                      href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}&invoice=${encodeURIComponent(inv.id)}`}
-                    >
-                      #{inv.invoice_number || inv.id.slice(0, 8)}
-                    </a>
-                  </TD>
-                )}
+                <TD>
+                  <a
+                    className="c360-invoice-reference u-focus-ring"
+                    href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}&invoice=${encodeURIComponent(inv.id)}`}
+                  >
+                    #{inv.invoice_number || inv.id.slice(0, 8)}
+                  </a>
+                </TD>
                 <TD data-label="Date">{fmtDate(inv.created_at || inv.invoice_date)}</TD>
                 <TD align="right" className="u-nums" data-label="Amount">
                   {fmtCurrency(inv.amount_due)}
@@ -6488,7 +5969,7 @@ function CustomerProfileBilling({
               {refundState.full
                 ? "Refunded"
                 : refundState.partial
-                  ? "Partial refund"
+                  ? (refundState.refundedCents > 0 ? `${fmtCurrency(refundState.refundedCents / 100)} refunded` : "Partial refund")
                   : (p.status || "").toUpperCase()}
             </Badge>
             {isAdmin &&
@@ -6527,7 +6008,7 @@ function CustomerProfileBilling({
               )}
               {cd.is_default && (
                 <Badge
-                  tone={embedded ? "neutral" : "strong"}
+                  tone="neutral"
                   className="c360-payment-method-default"
                 >
                   Default
@@ -8183,7 +7664,6 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
 }
 
 function CustomerProfileProperty({
-  embedded,
   isAdmin,
   customerId,
   c,
@@ -8203,7 +7683,7 @@ function CustomerProfileProperty({
   };
   return (
     <div className="c360-details-content">
-      {embedded && isAdmin && (
+      {isAdmin && (
         <details className="c360-service-records">
           <summary>Property service tools & historical maps</summary>
           <AdminPropertyTools customerId={customerId} />
@@ -8488,304 +7968,6 @@ function CustomerProfileCompliance({
         </Card>
       )}
     </div>
-  );
-}
-
-function CustomerProfileTimeline({
-  isAdmin,
-  timelineError,
-  filteredTimeline,
-  setTimelineFilter,
-  timelineFilter,
-  retryTimeline,
-  timelineRetrying,
-  timelineHasMore,
-  loadOlderTimeline,
-}) {
-  return (
-    isAdmin && (
-      <div className="border-t border-hairline border-zinc-200 px-6 py-4 bg-zinc-50">
-        {" "}
-        <div className="flex justify-between items-center mb-2.5 flex-wrap gap-2">
-          {" "}
-          <SectionTitle className="mb-0">
-            Timeline{!timelineError && ` (${filteredTimeline.length})`}
-          </SectionTitle>{" "}
-          <div className="flex gap-1 flex-wrap">
-            {[
-              {
-                key: "all",
-                label: "All",
-              },
-              {
-                key: "sms",
-                label: "SMS",
-              },
-              {
-                key: "call",
-                label: "Calls",
-              },
-              {
-                key: "service",
-                label: "Services",
-              },
-              {
-                key: "payment",
-                label: "Payments",
-              },
-              {
-                key: "notes",
-                label: "Notes",
-              },
-            ].map((f) => (
-              <button data-ui-text-action
-                key={f.key}
-                onClick={() => setTimelineFilter(f.key)}
-                disabled={timelineError}
-                aria-pressed={timelineFilter === f.key}
-                className="ui-btn-secondary h-6 px-2.5 text-ui-caption ui-label font-medium rounded-xs border-hairline u-focus-ring transition-colors"
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>{" "}
-        </div>{" "}
-        {/* On mobile the timeline grows inline (panel handles the scroll) so
-              a nested 250px scroll region doesn't trap touch; capped on desktop. */}
-        <div className="md:max-h-[250px] md:overflow-y-auto flex flex-col">
-          {filteredTimeline.map((item, i) => {
-            const TYPE_LABEL = {
-              sms: "SMS",
-              call: "CALL",
-              service: "SVC",
-              payment: "PAY",
-              review: "REV",
-              scheduled_service: "SCHED",
-              interaction: "NOTE",
-              activity: "ACT",
-            };
-            return (
-              <div
-                key={i}
-                className="flex gap-2.5 py-1.5 border-b border-hairline border-zinc-200/60 text-ui-label items-center"
-              >
-                {" "}
-                <Badge tone="neutral">
-                  {TYPE_LABEL[item.type] || "EVT"}
-                </Badge>{" "}
-                <div className="flex-1 min-w-0">
-                  {" "}
-                  <span className="font-medium text-zinc-900">
-                    {item.title}
-                  </span>
-                  {item.description && (
-                    <span className="text-ink-secondary ml-1.5">
-                      {item.description.substring(0, 80)}
-                    </span>
-                  )}
-                </div>{" "}
-                <span className="text-ink-secondary text-ui-caption u-nums flex-shrink-0">
-                  {timeAgo(item.date)}
-                </span>{" "}
-              </div>
-            );
-          })}
-          {timelineError && (
-            <div className="flex flex-col items-center gap-3 py-4">
-              <p role="alert" className="text-14 text-alert-fg">
-                Could not load customer history.
-              </p>
-              <Button
-                variant="secondary"
-                aria-label="Retry customer history"
-                onClick={retryTimeline}
-                disabled={timelineRetrying}
-              >
-                {timelineRetrying ? "Retrying…" : "Retry"}
-              </Button>
-            </div>
-          )}
-          {!timelineError && !timelineRetrying && filteredTimeline.length === 0 && (
-            <div className="text-ink-secondary text-ui-label text-center py-4">
-              No timeline events
-            </div>
-          )}
-        </div>{" "}
-        {timelineRetrying && <p role="status" className="py-3 text-14 text-ink-secondary">Loading history…</p>}
-        {timelineHasMore && !timelineError && <Button variant="secondary" onClick={loadOlderTimeline} disabled={timelineRetrying}>Load older activity</Button>}
-      </div>
-    )
-  );
-}
-
-function CustomerProfileMobileActions({
-  onClose,
-  c,
-  isAdmin,
-  openIntelligenceBar,
-  openEditModal,
-  menuRef,
-  menuButtonRef,
-  setMenuOpen,
-  menuOpen,
-  setAnnualPrepayInvoiceOpen,
-  setAnnualPrepayOpen,
-  customerId,
-}) {
-  const openMessages = useCustomerSms();
-  const smsCustomer = c360SmsTarget(c, customerId);
-  const canTextCustomer = canMessageCustomer(smsCustomer, isAdmin);
-  return (
-    <>
-      {/* Mobile sticky action bar (mirrors desktop pills) */}
-      {/* Mobile top action bar — rendered here as a sibling of the scrolling
-          .c360-panel (NOT inside it), exactly like the fixed bottom
-          CustomerActionBar below. iOS WebKit only honors position:fixed when
-          the element is NOT nested inside an overflow-scroll ancestor; #2125
-          set position:fixed but left this row inside .c360-panel, so on iOS
-          the Back / Text / Call / ⋯ row still scrolled out of reach and
-          wasn't tappable (it worked in desktop Chrome, which is why it
-          slipped through). Shown/hidden at the <=768px boundary via the
-          .c360-mobile-actionbar rule in the panel's <style> block (no
-          Tailwind md:hidden, which would blank it at exactly 768px / iPad
-          portrait). stopPropagation so taps on the bar (esp. the ⋯ menu)
-          don't bubble to the overlay's close handler. */}
-      <div
-        className="c360-mobile-actionbar fixed left-0 right-0 z-[1001] items-center justify-between gap-2 px-4 pb-2 bg-white border-0 border-b border-solid border-zinc-200"
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          // Track the Safari-bookmark visual viewport (keyboard / URL bar)
-          // like the AdminLayoutV2 header; 0px until the shell sets the var.
-          top: "var(--vv-offset-top, 0px)",
-          paddingTop: "calc(0.5rem + env(safe-area-inset-top, 0px))",
-        }}
-      >
-        {" "}
-        <button data-ui-text-action
-          onClick={onClose}
-          aria-label="Back"
-          className="inline-flex items-center justify-center h-11 w-11 rounded-sm border-hairline border-zinc-300 bg-white text-zinc-900 u-focus-ring"
-        >
-          {" "}
-          <ChevronLeft size={18} strokeWidth={1.75} />{" "}
-        </button>{" "}
-        <div className="flex items-center gap-2">
-          {isAdmin && openIntelligenceBar && (
-            <button type="button" aria-label="Open Intelligence Bar for this customer" onClick={openIntelligenceBar}
-              className="inline-flex items-center justify-center h-11 w-11 rounded-sm border-hairline border-zinc-300 bg-white text-zinc-900 u-focus-ring">
-              <Sparkles size={18} strokeWidth={1.75} />
-            </button>
-          )}
-          {canTextCustomer && (
-            <button
-              data-ui-text-action
-              type="button"
-              onClick={() => openMessages?.(smsCustomer, { layout: "sheet" })}
-              className="inline-flex items-center h-11 px-3.5 text-ui-caption ui-label font-medium rounded-sm border-hairline border-zinc-300 bg-white text-zinc-900 no-underline u-focus-ring"
-            >
-              Text
-            </button>
-          )}
-          {c.phone && (
-            <CallBridgeLink
-              phone={c.phone}
-              customerName={`${c.firstName || ""} ${c.lastName || ""}`.trim()}
-              customerIdHint={c.id}
-              styledButton
-              className="inline-flex items-center h-11 px-3.5 text-ui-caption ui-label font-medium rounded-sm border-hairline border-zinc-300 bg-white text-zinc-900 no-underline u-focus-ring"
-            >
-              Call
-            </CallBridgeLink>
-          )}
-          {isAdmin && (
-            <button data-ui-text-action
-              onClick={openEditModal}
-              className="inline-flex items-center h-11 px-3.5 text-ui-caption ui-label font-medium rounded-sm border-hairline border-zinc-300 bg-white text-zinc-900 u-focus-ring"
-            >
-              Edit
-            </button>
-          )}
-          {/* Every ⋯ item is admin-only, so a non-admin gets no ⋯ button
-              rather than an empty menu. */}
-          {isAdmin && (
-            <div ref={menuRef} className="relative">
-              {" "}
-              <button data-ui-text-action
-                ref={menuButtonRef}
-                onClick={() => setMenuOpen((v) => !v)}
-                aria-label="More"
-                aria-expanded={menuOpen}
-                className="inline-flex items-center justify-center h-11 w-11 rounded-sm border-hairline border-zinc-300 bg-white text-zinc-900 u-focus-ring"
-              >
-                {" "}
-                <MoreHorizontal size={18} strokeWidth={1.75} />{" "}
-              </button>
-              {menuOpen && (
-                <div
-                  role="menu"
-                  className="absolute right-0 top-[calc(100%+4px)] z-20 min-w-[180px] rounded-sm border-hairline border-zinc-300 bg-white shadow-md py-1"
-                >
-                  <button data-ui-text-action
-                    role="menuitem"
-                    onClick={() => {
-                      menuButtonRef.current?.focus();
-                      openEditModal();
-                      setMenuOpen(false);
-                    }}
-                    className="w-full text-left px-3 py-2 text-ui-body text-zinc-900 hover:bg-zinc-50 u-focus-ring"
-                  >
-                    Edit customer
-                  </button>
-                  <button data-ui-text-action
-                    role="menuitem"
-                    onClick={() => {
-                      menuButtonRef.current?.focus();
-                      setAnnualPrepayInvoiceOpen(true);
-                      setMenuOpen(false);
-                    }}
-                    className="w-full text-left px-3 py-2 text-ui-body text-zinc-900 hover:bg-zinc-50 u-focus-ring"
-                  >
-                    Send prepay invoice
-                  </button>
-                  <button data-ui-text-action
-                    role="menuitem"
-                    onClick={() => {
-                      menuButtonRef.current?.focus();
-                      setAnnualPrepayOpen(true);
-                      setMenuOpen(false);
-                    }}
-                    className="w-full text-left px-3 py-2 text-ui-body text-zinc-900 hover:bg-zinc-50 u-focus-ring"
-                  >
-                    Record collected prepay
-                  </button>
-                </div>
-              )}
-            </div>
-          )}{" "}
-        </div>{" "}
-      </div>{" "}
-      <CustomerActionBar
-        customer={{
-          id: customerId,
-          phone: c.phone,
-          email: c.email,
-          firstName: c.firstName,
-          lastName: c.lastName,
-          address: c.address
-            ? [
-                c.address.line1,
-                c.address.line2,
-                c.address.city,
-                c.address.state,
-                c.address.zip,
-              ]
-                .filter(Boolean)
-                .join(", ")
-            : "",
-        }}
-        standalone
-      />
-    </>
   );
 }
 
@@ -9195,7 +8377,6 @@ function CustomerBillingPause({
 }
 
 function CustomerBillingSummary({
-  embedded,
   c,
   isAdmin,
   collectionHold,
@@ -9226,7 +8407,7 @@ function CustomerBillingSummary({
     <div className="c360-overview-billing">
       {" "}
       <SectionTitle>
-        {embedded ? "Billing status & prepay" : "Billing Summary"}
+        Billing status &amp; prepay
       </SectionTitle>{" "}
       <CollectionHoldStatus hold={collectionHold} variant="banner" />
       <CustomerBillingPause
@@ -9237,81 +8418,6 @@ function CustomerBillingSummary({
         resumeBillingErr={resumeBillingErr}
         resumeBillingNote={resumeBillingNote}
       />
-      {!embedded && (
-        <>
-          <div className="grid grid-cols-2 gap-2 mb-3">
-            {" "}
-            <StatCardV2
-              label="Open balance"
-              value={fmtCurrency(balanceOwed)}
-              alert={balanceOwed > 0}
-            />{" "}
-            <StatCardV2
-              label="Lifetime Rev"
-              value={fmtCurrency(c.lifetimeRevenue)}
-            />{" "}
-          </div>
-          <div className="text-ui-label text-ink-secondary mb-1.5">
-            {cards.length > 0
-              ? `Card on file: ${cards[0].card_brand} ending ${cards[0].last_four}${cards.length > 1 ? ` · +${cards.length - 1} more` : ""}`
-              : "No card on file"}
-          </div>
-          <div className="mb-3">
-            <SectionTitle>Recent Transactions ({payments.length})</SectionTitle>
-            {payments.length > 0 ? (
-              payments.slice(0, 3).map((p, i) => {
-                // Grey only FULLY refunded rows — a partial refund
-                // still holds collected money (status stays 'paid') —
-                // but flag partials with a chip so the gross amount
-                // doesn't read as fully collected.
-                const rowRefund = paymentRefundState(p);
-                const isRefund = rowRefund.full;
-                // Non-collected rows (upcoming/processing/failed) were
-                // indistinguishable from paid ones, so the list read as
-                // more collected revenue than Lifetime Rev counts.
-                const isCollected = !p.status || p.status === "paid";
-                return (
-                  <div
-                    key={i}
-                    className="py-1 text-ui-label border-b border-hairline border-zinc-200/60 flex justify-between items-center gap-2"
-                  >
-                    {" "}
-                    <span
-                      className={cn(
-                        "u-nums flex-shrink-0",
-                        isRefund || !isCollected
-                          ? "text-ink-secondary"
-                          : "text-zinc-900",
-                      )}
-                    >
-                      {fmtCurrency(p.amount)}
-                    </span>{" "}
-                    {(rowRefund.partial || (!isCollected && !isRefund)) && (
-                      <span className="flex-shrink-0 rounded-sm border border-hairline border-zinc-300 bg-surface-sunken px-1 text-ui-caption text-ink-secondary uppercase">
-                        {rowRefund.partial
-                          ? `${fmtCurrency(rowRefund.refundedCents / 100)} refunded`
-                          : p.status}
-                      </span>
-                    )}{" "}
-                    <span className="text-ink-secondary truncate">
-                      {p.card_brand
-                        ? `${p.card_brand} …${p.last_four}`
-                        : p.method || p.processor || ""}
-                    </span>{" "}
-                    <span className="text-ink-secondary flex-shrink-0">
-                      {fmtDateOnly(p.payment_date)}
-                    </span>{" "}
-                  </div>
-                );
-              })
-            ) : (
-              <div className="text-ui-label text-ink-secondary">
-                No transactions yet
-              </div>
-            )}
-          </div>
-        </>
-      )}
       {displayedAnnualPrepayTerm && (
         <div className="bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5 mb-3">
           <div className="text-ui-label font-medium text-zinc-900">
@@ -9332,15 +8438,6 @@ function CustomerBillingSummary({
             </div>
           )}
         </div>
-      )}
-      {isAdmin && !embedded && (
-        <Button
-          size="sm"
-          onClick={() => setAnnualPrepayOpen(true)}
-          className="mb-3"
-        >
-          Record prepay already collected
-        </Button>
       )}
       {Array.isArray(data.prepaidPlans) && data.prepaidPlans.length > 0 && (
         <div className="mb-3">
@@ -9379,33 +8476,6 @@ function CustomerBillingSummary({
             );
           })}
         </div>
-      )}
-      {!embedded && (
-        <>
-          <SectionTitle>Recent Invoices</SectionTitle>
-          {invoices.slice(0, 3).map((inv, i) => (
-            <div
-              key={i}
-              className="py-1 text-ui-label border-b border-hairline border-zinc-200/60 flex justify-between"
-            >
-              {" "}
-              <span className="u-nums text-zinc-900">
-                {fmtCurrency(inv.amount_due)}
-              </span>{" "}
-              <span
-                className={cn(
-                  "font-medium ui-label text-ui-caption",
-                  INVOICE_STATUS_TEXT[invoiceStatusTone(inv)],
-                )}
-              >
-                {inv.status}
-              </span>{" "}
-              <span className="text-ink-secondary">
-                {fmtDate(inv.created_at)}
-              </span>{" "}
-            </div>
-          ))}
-        </>
       )}
     </div>
   );
@@ -9783,7 +8853,6 @@ function CustomerRecipientDetails({
   recipientPrefsSaving,
   recipientPrefsDirty,
   recipientPrefsErr,
-  embedded,
   notificationPrefs,
   updateNotificationPrefs,
 }) {
@@ -9926,8 +8995,7 @@ function CustomerRecipientDetails({
         {recipientPrefsErr && (
           <div className="mb-3 text-ui-label text-alert-fg">{recipientPrefsErr}</div>
         )}
-        {!embedded &&
-          [
+        {[
             {
               id: "c360-appointment-notify-primary",
               name: "appointmentNotifyPrimary",
@@ -10023,25 +9091,14 @@ function CustomerRecipientDetails({
   );
 }
 
-function CustomerConversationLoadError({ error, feedbackEnabled, embedded, commsComposerReady, loading, onRetry }) {
-  // Once the gated embedded composer is mounted, its ActionFeedback owns
-  // history recovery. Initial-load and legacy/overlay paths keep this block.
-  if (!error || (feedbackEnabled && embedded && commsComposerReady)) return null;
+function CustomerConversationLoadError({ error, feedbackEnabled, commsComposerReady, loading, onRetry }) {
+  // Once the gated composer is mounted, its ActionFeedback owns history recovery.
+  if (!error || (feedbackEnabled && commsComposerReady)) return null;
   return (
     <div className="flex flex-col items-center gap-3 py-5">
       <p role="alert" className="text-alert-fg text-14">{error}</p>
       <Button variant="secondary" onClick={onRetry} disabled={loading}>Retry messages</Button>
     </div>
-  );
-}
-
-function AdminOwedCommitmentsSummaries({ isAdmin, customerId, embedded }) {
-  if (!isAdmin) return null;
-  return (
-    <>
-      <OwedCommitmentsSummary customerId={customerId} />
-      {!embedded && <OwedCommitmentsSummary customerId={customerId} source="sms" />}
-    </>
   );
 }
 
@@ -10057,7 +9114,6 @@ function CustomerConversation({
   comms,
   commsLoading,
   commsErr,
-  embedded,
   commsLoaded,
   c,
   commsComposerReady,
@@ -10066,23 +9122,14 @@ function CustomerConversation({
   linkRequest,
   setCommsLoaded,
   reloadCustomer,
-  smsReply,
-  setSmsReply,
-  smsErr,
-  setSmsErr,
-  sendSms,
-  sendingSms,
-  recipientDetails,
-  data,
 }) {
-  const interactions = data.interactions || [];
   // Customer likes become badges on our quoted text, and the
   // customer's newest text gets the like button.
   const likeView = smsLikeThread([...comms].reverse());
   return (
     <div className="c360-conversation flex flex-col">
       {" "}
-      <AdminOwedCommitmentsSummaries isAdmin={isAdmin} customerId={customerId} embedded={embedded} />
+      {isAdmin && <OwedCommitmentsSummary customerId={customerId} />}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <SectionTitle>Thread ({comms.length} loaded)</SectionTitle>
         {/* Calls are office only: a technician's thread is texts, so it gets no channel filter. */}
@@ -10104,7 +9151,6 @@ function CustomerConversation({
         <CustomerConversationLoadError
           error={commsErr}
           feedbackEnabled={feedbackEnabled}
-          embedded={embedded}
           commsComposerReady={commsComposerReady}
           loading={commsLoading}
           onRetry={retryComms}
@@ -10132,7 +9178,7 @@ function CustomerConversation({
           </div>
         )}
       </div>
-      {embedded && c.phone && (commsComposerReady || !isAdmin) && (
+      {c.phone && (commsComposerReady || !isAdmin) && (
         <Suspense
           fallback={
             <p className="py-3 text-14 text-ink-secondary">
@@ -10158,91 +9204,10 @@ function CustomerConversation({
           />
         </Suspense>
       )}
-      {!embedded && c.phone && (
-        <div className="py-3 border-t border-hairline border-zinc-200">
-          {" "}
-          <div className="flex gap-2">
-            {" "}
-            <Input
-              id="c360-sms-reply"
-              name="smsReply"
-              value={smsReply}
-              onChange={(e) => {
-                setSmsReply(e.target.value);
-                if (smsErr) setSmsErr("");
-              }}
-              placeholder="Type a message…"
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  sendSms();
-                }
-              }}
-              className="flex-1 h-10 px-3.5 bg-white border-hairline border-zinc-300 rounded-sm text-ui-body text-zinc-900 u-focus-ring"
-            />{" "}
-            <Button onClick={sendSms} disabled={sendingSms || !smsReply.trim()}>
-              {sendingSms ? "…" : "Send"}
-            </Button>{" "}
-          </div>
-          {smsErr && (
-            <div className="mt-1.5 text-ui-label text-alert-fg">{smsErr}</div>
-          )}
-        </div>
-      )}
-      {!embedded && recipientDetails}
-      {!embedded && (
-        <div className="mt-4">
-          {" "}
-          <SectionTitle>
-            Notes &amp; Interactions ({interactions.length})
-          </SectionTitle>
-          {interactions.slice(0, 10).map((n, i) => (
-            <div
-              key={i}
-              className="px-3 py-2 bg-zinc-50 border-hairline border-zinc-200 rounded-sm mb-1.5 text-ui-label"
-            >
-              {" "}
-              <div className="flex justify-between mb-1">
-                {" "}
-                <span className="font-medium text-zinc-900">
-                  {n.interaction_type}: {n.subject}
-                </span>{" "}
-                <span className="text-ink-secondary text-ui-caption">
-                  {timeAgo(n.created_at)}
-                </span>{" "}
-              </div>
-              {n.body && (
-                <div className="text-ink-secondary">
-                  {n.body.substring(0, 200)}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
 
-function CustomerProfileStyles() {
-  return (
-    <style>{`
-          @media (max-width: 768px) {
-            .c360-overview-grid { grid-template-columns: 1fr !important; }
-            .c360-billing-grid { grid-template-columns: 1fr 1fr !important; }
-            .c360-property-grid { grid-template-columns: 1fr !important; }
-            .c360-panel { width: 100% !important; max-width: 100% !important; }
-            .c360-header-desktop { display: none !important; }
-            .c360-header-mobile { display: block !important; }
-            .c360-mobile-actionbar { display: flex !important; }
-            .c360-mobile-footer-spacer { display: block !important; }
-          }
-          .c360-header-mobile { display: none; }
-          .c360-mobile-actionbar { display: none; }
-          .c360-mobile-footer-spacer { display: none; }
-        `}</style>
-  );
-}
 function CustomerProfileActionError({ error }) {
   // The button that was tapped can be far down the record.
   const ref = useRef(null);
@@ -10263,66 +9228,72 @@ function CustomerProfileActionError({ error }) {
   );
 }
 
+// On Customers the record is the page. Opened over Schedule, Messages or Calls it is a popup with its own focus trap,
+// on the shared windows' own layer (120), so any window opened from it lands on top.
+function CustomerRecordFrame({ embedded, dialogRef, name = "Customer", onClose, children }) {
+  if (embedded)
+    return <UiSurface density="comfortable" className="c360-embedded">{children}</UiSurface>;
+  return createPortal(
+    <UiSurface density="comfortable" className="admin-shell-v2 fixed inset-0 z-[120] flex justify-end bg-black/70" onClick={onClose}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={name}
+        onClick={(event) => {
+          event.stopPropagation();
+          // The router handled a link: another page is open now, and the popup must not cover it.
+          if (event.defaultPrevented && event.target.closest("a")) onClose();
+        }}
+        className="c360-workspace c360-popup w-full outline-none"
+      >
+        <div className="c360-embedded">{children}</div>
+      </div>
+    </UiSurface>,
+    document.body,
+  );
+}
+
 // The way back and the customer's name stay in view above the scrolling record.
-function CustomerTitleRow({ onBack, name }) {
+function CustomerTitleRow({ onBack, name, embedded }) {
   return (
     <div className="c360-title-row">
-      <Button variant="ghost" className="ui-icon-action shrink-0" aria-label="All customers" onClick={onBack}><ChevronLeft size={20} /></Button>
+      <Button variant="ghost" className="ui-icon-action shrink-0" aria-label={embedded ? "All customers" : "Back"} onClick={onBack}><ChevronLeft size={20} /></Button>
       <h1 className="ui-record-title truncate">{name}</h1>
     </div>
   );
 }
 
-// The record state remains in Customer360ProfileV2. These presentations own
-// section membership and DOM placement, so opening a drawer never remounts it.
-function CustomerWorkspacePresentation({
+// The record state remains in Customer360ProfileV2. This owns section membership
+// and DOM placement, so opening a drawer never remounts it.
+function CustomerRecordLayout({
+  embedded,
+  dialogRef,
   panelRef,
-  headerProps,
+  name,
+  onClose,
+  isAdmin,
+  customerId,
+  header,
   activeTab,
+  changeWorkspaceTab,
   tabsAnchorRef,
   profileContentId,
   workspaceSections,
   sections,
-  messageOpened,
-  messageOpen,
-  setMessageOpen,
   hasLawnHistory,
   hasCompliance,
   profileActionErr,
   dialogs,
 }) {
-  const {
-    c,
-    isAdmin,
-    unreadConversations,
-    openEditModal,
-    changeWorkspaceTab,
-    openMessages,
-    setLinkRequest,
-    customerId,
-  } = headerProps;
   return (
-    <UiSurface density="comfortable" className="c360-embedded">
-      <CustomerTitleRow onBack={headerProps.onClose} name={customerDisplayName(c)} />
+    <CustomerRecordFrame embedded={embedded} dialogRef={dialogRef} name={name} onClose={onClose}>
+      <CustomerTitleRow embedded={embedded} onBack={onClose} name={name} />
       <div
         ref={panelRef}
-        onClick={(e) => e.stopPropagation()}
-        className={cn(
-          "c360-panel bg-white w-full max-w-[900px] h-full flex flex-col overflow-y-auto text-zinc-900",
-        )}
+        className="c360-panel bg-white w-full h-full flex flex-col overflow-y-auto text-zinc-900"
       >
-        <CustomerProfileStyles />
-        <CustomerWorkspaceHeader
-          c={c}
-          isAdmin={isAdmin}
-          unreadConversations={unreadConversations}
-          onEdit={openEditModal}
-          onMessage={openMessages}
-          onSendLink={() => {
-            setLinkRequest((value) => value + 1);
-            openMessages();
-          }}
-        />
+        {header}
         <CustomerWorkspaceNavigation
           tabsAnchorRef={tabsAnchorRef}
           activeTab={activeTab}
@@ -10343,39 +9314,14 @@ function CustomerWorkspacePresentation({
           <CustomerProfileActionError error={profileActionErr} />
           {activeTab === "overview" && sections.overview}
           {activeTab === "billing" && sections.billing}
-          {messageOpened && (
-            <Sheet
-              open={messageOpen}
-              keepMounted
-              onClose={() => setMessageOpen(false)}
-              width="lg"
-              className="admin-shell-v2 c360-message-sheet"
-              ariaLabel={`Conversation with ${c.firstName} ${c.lastName}`}
-            >
-              <SheetHeader>
-                <div>
-                  <strong>
-                    {c.firstName} {c.lastName}
-                  </strong>
-                  <p className="text-14 text-ink-secondary">{phoneLabel(c.phone)}</p>
-                </div>
-                <Button
-                  variant="secondary"
-                  onClick={() => setMessageOpen(false)}
-                >
-                  Back to customer
-                </Button>
-              </SheetHeader>
-              <SheetBody>{sections.conversation}</SheetBody>
-            </Sheet>
-          )}
+          {sections.conversation}
           {activeTab === "comms" && (
             <>
+              {sections.services}
               {/* Staff-wide, like the commitments API and its bells; only the history timeline stays admin-only. */}
               <OwedCommitmentsSummary customerId={customerId} source="sms" />
               {sections.engagement}
               {isAdmin && sections.activity}
-              {sections.services}
             </>
           )}
           {activeTab === "property" && (
@@ -10389,91 +9335,7 @@ function CustomerWorkspacePresentation({
         </div>
       </div>
       {dialogs}
-    </UiSurface>
-  );
-}
-
-function CustomerOverlayPresentation({
-  panelRef,
-  dialogRef,
-  headerProps,
-  activeTab,
-  profileContentId,
-  sections,
-  alerts,
-  profileActionErr,
-  actions,
-  dialogs,
-}) {
-  const { onClose, setActiveTab } = headerProps;
-  // The overlay opts into the documented comfortable density (14px text) once;
-  // UiSurface also provides it to every control rendered inside the panel.
-  return createPortal(
-    <UiSurface
-      density="comfortable"
-      className="admin-shell-v2 fixed inset-0 bg-black/70 z-[1000] flex justify-end font-sans"
-      onClick={onClose}
-    >
-      {/* The dialog (focus boundary) holds the scrolling panel AND the
-          mobile action bars, which must stay siblings of the overflow-scroll
-          .c360-panel for iOS position:fixed (see CustomerProfileMobileActions).
-          It neither scrolls nor transforms, so the fixed bars are unaffected. */}
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={CUSTOMER_OVERLAY_TITLE_ID}
-        onClick={(e) => e.stopPropagation()}
-        className="flex w-full max-w-[900px] h-full outline-none"
-      >
-      <div
-        ref={panelRef}
-        className="c360-panel bg-white w-full max-w-[900px] h-full flex flex-col overflow-y-auto text-zinc-900"
-      >
-        <CustomerProfileStyles />
-        <CustomerOverlayHeader {...headerProps} />
-        <CustomerProfileAlerts alerts={alerts} />
-        <CustomerOverlayNavigation
-          isAdmin={headerProps.isAdmin}
-          activeTab={activeTab}
-          setActiveTab={setActiveTab}
-          profileContentId={profileContentId}
-        />
-        <div
-          className="c360-tab-content p-6 flex-1"
-          id={profileContentId}
-          role="tabpanel"
-          aria-label={
-            CUSTOMER_360_SECTIONS.find(
-              (section) => section.key === activeTab,
-            )?.label
-          }
-        >
-          <CustomerProfileActionError error={profileActionErr} />
-          {activeTab === "overview" && sections.overview}
-          {activeTab === "billing" && sections.billing}
-          {activeTab === "comms" && sections.conversation}
-          {activeTab === "comms" && sections.engagement}
-          {activeTab === "services" && sections.services}
-          {activeTab === "property" && sections.property}
-          {activeTab === "compliance" && sections.compliance}
-          {activeTab === "contracts" && sections.contracts}
-        </div>
-        {sections.timeline}
-        <div
-          className="c360-mobile-footer-spacer shrink-0"
-          style={{
-            height:
-              "calc(56px + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px))",
-          }}
-          aria-hidden="true"
-        />
-      </div>
-      {actions}
-      </div>
-      {dialogs}
-    </UiSurface>,
-    document.body,
+    </CustomerRecordFrame>
   );
 }
 
@@ -11093,20 +9955,16 @@ function useTechnicianCustomerThread({ customerId, enabled, revision }) {
   };
 }
 
-function smsRefusalText(result) {
-  return result?.error || result?.reason || "SMS was not sent";
-}
-
 function useCustomerMessages({
-  profileReloadKey, loading, isAdmin, embedded, activeTab, customerId, customerIdRef, data, setData,
+  profileReloadKey, loading, isAdmin, customerId,
 }) {
   const [commsChannel, setCommsChannel] = useState("all");
   const [commsRevision, setCommsRevision] = useState(0);
   const [composerContext, setComposerContext] = useState(null);
   const [messageOpen, setMessageOpen] = useState(false);
   const [messageOpened, setMessageOpened] = useState(false);
-  const previewOnly = embedded && isAdmin && !messageOpened;
-  const threadWanted = !loading && (embedded || activeTab === "comms");
+  const previewOnly = isAdmin && !messageOpened;
+  const threadWanted = !loading;
   const adminHistory = useCustomerHistory({
     customerId, kind: "comms", enabled: isAdmin && threadWanted, pageSize: previewOnly ? 1 : 50,
     query: new URLSearchParams({ channel: commsChannel }).toString(),
@@ -11121,9 +9979,6 @@ function useCustomerMessages({
   const commsLoaded = history.loaded && !commsLoading && !commsErr;
   const [commsComposerReady, setCommsComposerReady] = useState(false);
   const setCommsLoaded = (loaded) => { if (!loaded) setCommsRevision((value) => value + 1); };
-  const [smsReply, setSmsReply] = useState("");
-  const [sendingSms, setSendingSms] = useState(false);
-  const [smsErr, setSmsErr] = useState("");
   // Mount the composer with a loaded thread so its initial sending number is
   // derived from this customer's messages. Keep it mounted on later refreshes
   // so filters and reopening the sheet cannot discard the operator's draft.
@@ -11133,77 +9988,42 @@ function useCustomerMessages({
       const messages = [...history.meta.composerComms, ...history.items.filter(message => !senderIds.has(message.id))];
       // The server selects the sender independently of page size. A preview
       // may restore that line, but cannot acknowledge any messages as read.
+      // A technician's login never does: the office badge and bell stay.
       setComposerContext({ customerId, props: {
-        customerMessages: messages, customerReadScope: history.meta.readScope, customerHistoryPreview: previewOnly,
+        customerMessages: messages, customerReadScope: history.meta.readScope, customerHistoryPreview: previewOnly || !isAdmin,
       } });
-      if (messageOpened || !embedded) setCommsComposerReady(true);
+      if (messageOpened) setCommsComposerReady(true);
     }
-  }, [history.loaded, history.error, history.items, history.meta.composerComms, history.meta.readScope, commsChannel, customerId, messageOpened, embedded, previewOnly]);
+  }, [history.loaded, history.error, history.items, history.meta.composerComms, history.meta.readScope, commsChannel, customerId, messageOpened, previewOnly, isAdmin]);
   const [linkRequest, setLinkRequest] = useState(0);
   const openMessages = () => {
     if (composerContext?.customerId === customerId) setCommsComposerReady(true);
-    setCommsChannel("all");
     setCommsLoaded(false);
     setMessageOpened(true);
     setMessageOpen(true);
   };
-  const smsSeqRef = useRef(0);
-  useEffect(() => () => { smsSeqRef.current += 1; }, []);
-  const sendSms = async () => {
-    const c = data.customer;
-    if (sendingSms || !smsReply.trim() || !c.phone) return;
-    const seq = ++smsSeqRef.current;
-    const stillViewing = () =>
-      smsSeqRef.current === seq &&
-      String(customerIdRef.current) === String(customerId);
-    setSendingSms(true);
-    setSmsErr("");
-    try {
-      const result = await adminFetch("/admin/communications/sms", {
-        method: "POST",
-        body: JSON.stringify({
-          to: c.phone,
-          body: smsReply,
-          customerId: c.id,
-          messageType: "manual",
-        }),
-      });
-      if (!isAcceptedSms(result)) {
-        if (stillViewing()) setSmsErr(smsRefusalText(result));
-        return;
-      }
-      notifyUnreadChanged();
-      if (!stillViewing()) return;
-      setSmsReply("");
-      const [fresh] = await Promise.all([adminFetch(`/admin/customers/${customerId}`), history.reload()]);
-      if (!stillViewing()) return;
-      setData(fresh);
-    } catch (err) {
-      if (stillViewing()) setSmsErr(err.message || "SMS failed to send");
-    } finally {
-      if (stillViewing()) setSendingSms(false);
-    }
+  const sendLink = () => {
+    setLinkRequest((value) => value + 1);
+    openMessages();
+  };
+  // The filter ends with the window: the Summary reads the same list for "Latest communication".
+  const closeMessages = () => {
+    setCommsChannel("all");
+    setMessageOpen(false);
   };
   useEffect(() => {
     setMessageOpen(false);
     setMessageOpened(false);
     setLinkRequest(0);
-    smsSeqRef.current += 1;
     setCommsChannel("all");
     setComposerContext(null);
     setCommsComposerReady(false);
-    setSendingSms(false);
-    setSmsErr("");
   }, [customerId, profileReloadKey, isAdmin]);
-  useEffect(() => {
-    setSmsReply("");
-  }, [customerId]);
   return {
     composerProps: composerContext?.customerId === customerId ? composerContext.props : undefined,
     commsChannel, setCommsChannel, commsHasMore: history.hasMore, loadOlderComms: history.loadOlder,
     retryComms: history.retry, comms, commsLoading, commsErr, commsLoaded, commsComposerReady,
-    messageOpen, linkRequest, setCommsLoaded, smsReply, setSmsReply, smsErr, setSmsErr,
-    sendSms, sendingSms, openMessages, setLinkRequest, messageOpened, setMessageOpen,
+    messageOpen, linkRequest, setCommsLoaded, openMessages, sendLink, messageOpened, closeMessages,
   };
 }
 
@@ -11224,6 +10044,7 @@ function scrollWorkspaceTabTarget(panel, tabsAnchor, selector) {
 function useCustomerProfileNavigation({
   profileReloadKey,
   initialTab,
+  sections,
   embedded,
   isAdmin,
   editOpen,
@@ -11235,10 +10056,10 @@ function useCustomerProfileNavigation({
   customerId,
   onDraftActiveChange,
 }) {
-  const [requestedTab, setActiveTab] = useState(initialTab);
+  // Schedule asks for "services": the service records are part of Activity.
+  const [requestedTab, setActiveTab] = useState(initialTab === "services" ? "comms" : initialTab);
   const [timelineFilter, setTimelineFilter] = useState("all");
   const [timelineSearch, setTimelineSearch] = useState("");
-  const [menuOpen, setMenuOpen] = useState(false);
   const [annualPrepayOpen, setAnnualPrepayOpen] = useState(false);
   const [annualPrepayInvoiceOpen, setAnnualPrepayInvoiceOpen] = useState(false);
   const [cancelSignupOpen, setCancelSignupOpen] = useState(false);
@@ -11247,15 +10068,7 @@ function useCustomerProfileNavigation({
   const [removePaymentMethod, setRemovePaymentMethod] = useState(null);
   const tabsAnchorRef = useRef(null);
   const profileContentId = useId();
-  const menuRef = useRef(null);
-  // The More (⋯) button outlives its menu items; modals launched from the
-  // menu focus it first so useModalFocus can return focus somewhere that
-  // still exists when the modal closes (the menu item unmounts on click).
-  const menuButtonRef = useRef(null);
-  const activeTab =
-    !isAdmin && OFFICE_ONLY_OVERLAY_TABS.has(requestedTab)
-      ? "overview"
-      : requestedTab;
+  const activeTab = sections.some((section) => section.key === requestedTab) ? requestedTab : "overview";
   // Single "draft active" choke point for every control that can unmount
   // the address-review panel (it lives only in the overview tab): tab
   // switches, the header/menu quick actions that jump tabs, Escape, and
@@ -11312,19 +10125,6 @@ function useCustomerProfileNavigation({
       if (!subModalOpen) guardedClose();
     },
   );
-  useEffect(() => {
-    if (!menuOpen) return;
-    const handler = (e) => {
-      if (menuRef.current && !menuRef.current.contains(e.target))
-        setMenuOpen(false);
-    };
-    document.addEventListener("mousedown", handler);
-    document.addEventListener("touchstart", handler);
-    return () => {
-      document.removeEventListener("mousedown", handler);
-      document.removeEventListener("touchstart", handler);
-    };
-  }, [menuOpen]);
   const changeWorkspaceTab = (next, targetSelector) => {
     if (!requestTabChange(next)) return;
     requestAnimationFrame(() =>
@@ -11352,7 +10152,6 @@ function useCustomerProfileNavigation({
     await refreshAfterSave(delivery?.ok === false ? `Invoice created, but delivery failed: ${reason}. Open Invoices to resend.` : "");
   };
   useEffect(() => {
-    setMenuOpen(false);
     setAnnualPrepayOpen(false);
     setAnnualPrepayInvoiceOpen(false);
     setCancelSignupOpen(false);
@@ -11376,16 +10175,8 @@ function useCustomerProfileNavigation({
     setTimelineSearch,
     panelRef,
     dialogRef,
-    menuOpen,
-    setMenuOpen,
-    menuRef,
-    // Every external consumer of this (the overlay tab bar) gets the same
-    // draft guard as changeWorkspaceTab for free — this is no longer the raw
-    // useState setter.
-    setActiveTab: requestTabChange,
     tabsAnchorRef,
     profileContentId,
-    menuButtonRef,
     annualPrepayOpen,
     handleAnnualPrepaySaved,
     annualPrepayInvoiceOpen,
@@ -11403,7 +10194,6 @@ function customerProfileValues(data) {
   const defaults = {
     notificationPrefs: {},
     preferences: {},
-    healthScore: {},
     invoices: [],
     cards: [],
     paymentMethodConsents: [],
@@ -11430,11 +10220,6 @@ function customerProfileValues(data) {
   return {
     ...values,
     prefs: values.preferences,
-    score:
-      values.healthScore.overall_score ??
-      values.healthScore.health_score ??
-      values.healthScore.score ??
-      null,
     referral: data.referralInfo,
     discounts: values.customerDiscounts,
     compliance: values.complianceRecords,
@@ -11599,19 +10384,11 @@ function CustomerProfilePending({
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [embedded, onClose]);
-  const content = (
-    <div
-      className={
-        embedded
-          ? "c360-embedded"
-          : "admin-shell-v2 fixed inset-0 bg-black/70 z-[1000] flex justify-end font-sans"
-      }
-      onClick={embedded ? undefined : onClose}
-    >
-      {embedded && <CustomerTitleRow onBack={onClose} />}
+  return (
+    <CustomerRecordFrame embedded={embedded} onClose={onClose}>
+      <CustomerTitleRow embedded={embedded} onBack={onClose} />
       <div
-        className="c360-panel bg-white w-full max-w-[900px] h-full flex flex-col"
-        onClick={(e) => e.stopPropagation()}
+        className="c360-panel bg-white w-full h-full flex flex-col"
       >
         {loading ? (
           <div className="text-ink-secondary text-center py-16 text-ui-body">
@@ -11627,19 +10404,13 @@ function CustomerProfilePending({
                 {profileLoadError ||
                   "The customer profile could not be loaded."}
               </div>
-              <div className="flex items-center justify-center gap-2">
-                <Button variant="secondary" onClick={onClose}>
-                  Close
-                </Button>
-                <Button onClick={onRetry}>Retry</Button>
-              </div>
+              <Button className="w-full" onClick={onRetry}>Try again</Button>
             </div>
           </div>
         )}
       </div>
-    </div>
+    </CustomerRecordFrame>
   );
-  return embedded ? content : createPortal(content, document.body);
 }
 
 export default function Customer360ProfileV2({
@@ -11659,6 +10430,7 @@ export default function Customer360ProfileV2({
   const customerIdRef = useRef(customerId);
   customerIdRef.current = customerId;
   const isAdmin = useIsStaffAdmin();
+  const workspaceSections = CUSTOMER_WORKSPACE_SECTIONS.filter((section) => isAdmin || !section.officeOnly);
   // B10: read the dispute hold ONCE per customer; the billing summary shows
   // it (with Release) and every manual charge control shows it beside itself.
   const collectionHold = useCollectionHold(customerId, isAdmin);
@@ -11746,13 +10518,8 @@ export default function Customer360ProfileV2({
     setTimelineSearch,
     panelRef,
     dialogRef,
-    menuOpen,
-    setMenuOpen,
-    menuRef,
-    setActiveTab,
     tabsAnchorRef,
     profileContentId,
-    menuButtonRef,
     annualPrepayOpen,
     handleAnnualPrepaySaved,
     annualPrepayInvoiceOpen,
@@ -11766,6 +10533,7 @@ export default function Customer360ProfileV2({
   } = useCustomerProfileNavigation({
     profileReloadKey,
     initialTab,
+    sections: workspaceSections,
     embedded,
     isAdmin,
     editOpen,
@@ -11810,33 +10578,13 @@ export default function Customer360ProfileV2({
     messageOpen,
     linkRequest,
     setCommsLoaded,
-    smsReply,
-    setSmsReply,
-    smsErr,
-    setSmsErr,
-    sendSms,
-    sendingSms,
     openMessages,
-    setLinkRequest,
+    sendLink,
     messageOpened,
-    setMessageOpen,
-  } = useCustomerMessages({
-    profileReloadKey,
-    loading,
-    isAdmin,
-    embedded,
-    activeTab,
-    customerId,
-    customerIdRef,
-    data,
-    setData,
-  });
+    closeMessages,
+  } = useCustomerMessages({ profileReloadKey, loading, isAdmin, customerId });
 
-  const workspaceSections = CUSTOMER_WORKSPACE_SECTIONS.filter(
-    (section) => isAdmin || !section.officeOnly,
-  );
-
-  const unreadConversations = useUnreadConversations(embedded, customerId);
+  const unreadConversations = useUnreadConversations(true, customerId);
 
   if (loading || !data?.customer)
     return (
@@ -11852,7 +10600,6 @@ export default function Customer360ProfileV2({
   const {
     notificationPrefs,
     prefs,
-    score,
     invoices,
     cards,
     paymentMethodConsents,
@@ -11896,7 +10643,6 @@ export default function Customer360ProfileV2({
   });
   const billingSummary = (
     <CustomerBillingSummary
-      embedded={embedded}
       c={c}
       isAdmin={isAdmin}
       collectionHold={collectionHold}
@@ -11927,50 +10673,57 @@ export default function Customer360ProfileV2({
       recipientPrefsSaving={recipientPrefsSaving}
       recipientPrefsDirty={recipientPrefsDirty}
       recipientPrefsErr={recipientPrefsErr}
-      embedded={embedded}
       notificationPrefs={notificationPrefs}
       updateNotificationPrefs={updateNotificationPrefs}
     />
   );
 
-  const conversation = (
-    <CustomerConversation
-      customerId={customerId}
-      composerProps={composerProps}
-      feedbackEnabled={feedbackEnabled}
-      commsChannel={commsChannel}
-      setCommsChannel={setCommsChannel}
-      commsHasMore={commsHasMore}
-      loadOlderComms={loadOlderComms}
-      retryComms={retryComms}
-      comms={comms}
-      commsLoading={commsLoading}
-      commsErr={commsErr}
-      embedded={embedded}
-      commsLoaded={commsLoaded}
-      c={c}
-      commsComposerReady={commsComposerReady}
-      isAdmin={isAdmin}
-      messageOpen={messageOpen}
-      linkRequest={linkRequest}
-      setCommsLoaded={setCommsLoaded}
-      reloadCustomer={reloadCustomer}
-      smsReply={smsReply}
-      setSmsReply={setSmsReply}
-      smsErr={smsErr}
-      setSmsErr={setSmsErr}
-      sendSms={sendSms}
-      sendingSms={sendingSms}
-      recipientDetails={recipientDetails}
-      data={data}
-    />
+  const conversation = messageOpened && (
+    <Sheet
+      open={messageOpen}
+      keepMounted
+      onClose={closeMessages}
+      width="lg"
+      className="admin-shell-v2 c360-message-sheet"
+      ariaLabel={`Conversation with ${c.firstName} ${c.lastName}`}
+    >
+      <SheetHeader>
+        <div>
+          <strong>{c.firstName} {c.lastName}</strong>
+          <p className="text-14 text-ink-secondary">{phoneLabel(c.phone)}</p>
+        </div>
+        <Button variant="secondary" onClick={closeMessages}>Back to customer</Button>
+      </SheetHeader>
+      <SheetBody>
+        <CustomerConversation
+          customerId={customerId}
+          composerProps={composerProps}
+          feedbackEnabled={feedbackEnabled}
+          commsChannel={commsChannel}
+          setCommsChannel={setCommsChannel}
+          commsHasMore={commsHasMore}
+          loadOlderComms={loadOlderComms}
+          retryComms={retryComms}
+          comms={comms}
+          commsLoading={commsLoading}
+          commsErr={commsErr}
+          commsLoaded={commsLoaded}
+          c={c}
+          commsComposerReady={commsComposerReady}
+          isAdmin={isAdmin}
+          messageOpen={messageOpen}
+          linkRequest={linkRequest}
+          setCommsLoaded={setCommsLoaded}
+          reloadCustomer={reloadCustomer}
+        />
+      </SheetBody>
+    </Sheet>
   );
 
   const sections = {
     contacts: recipientDetails,
     overview: (
       <CustomerProfileOverview
-        embedded={embedded}
         isAdmin={isAdmin}
         c={c}
         upcomingFuture={upcomingFuture}
@@ -11994,7 +10747,6 @@ export default function Customer360ProfileV2({
         setData={setData}
         setProfileActionErr={setProfileActionErr}
         reloadCustomer={reloadCustomer}
-        billingSummary={billingSummary}
         addressReview={isAdmin ? (
           <CustomerGeocodeReviewPanel
             key={customerId}
@@ -12008,7 +10760,6 @@ export default function Customer360ProfileV2({
     ),
     billing: (
       <CustomerProfileBilling
-        embedded={embedded}
         balanceOwed={balanceOwed}
         overdueBalance={overdueBalance}
         c={c}
@@ -12032,7 +10783,7 @@ export default function Customer360ProfileV2({
     ),
     services: (
       <CustomerProfileServices
-        expanded={!embedded}
+        expanded={initialTab === "services"}
         services={services}
         initialScheduledServiceId={initialScheduledServiceId}
         upcomingScheduled={upcomingScheduled}
@@ -12041,7 +10792,6 @@ export default function Customer360ProfileV2({
     ),
     property: (
       <CustomerProfileProperty
-        embedded={embedded}
         isAdmin={isAdmin}
         customerId={customerId}
         c={c}
@@ -12054,7 +10804,7 @@ export default function Customer360ProfileV2({
     ),
     compliance: (
       <CustomerProfileCompliance
-        showLawnData={!embedded || hasLawnHistory}
+        showLawnData={hasLawnHistory}
         compliance={compliance}
         nutrientSummary={nutrientSummary}
         nutrientLedger={nutrientLedger}
@@ -12085,74 +10835,38 @@ export default function Customer360ProfileV2({
     ),
     // Read-only sent/engagement feed.
     engagement: <CustomerEngagementTimeline customerId={customerId} adminOnly={isAdmin} />,
-    timeline: (
-      <CustomerProfileTimeline
-        isAdmin={isAdmin}
-        timelineError={timelineError}
-        filteredTimeline={timeline}
-        setTimelineFilter={setTimelineFilter}
-        timelineFilter={timelineFilter}
-        retryTimeline={history.retry}
-        timelineRetrying={history.loading}
-        timelineHasMore={history.hasMore}
-        loadOlderTimeline={history.loadOlder}
-      />
-    ),
     conversation,
   };
-  const Presentation = embedded
-    ? CustomerWorkspacePresentation
-    : CustomerOverlayPresentation;
   return (
-    <Presentation
+    <CustomerRecordLayout
+      embedded={embedded}
       panelRef={panelRef}
       dialogRef={dialogRef}
-      headerProps={{
-        c,
-        isAdmin,
-        openIntelligenceBar,
-        unreadConversations,
-        openEditModal,
-        changeWorkspaceTab,
-        openMessages,
-        setLinkRequest,
-        menuOpen,
-        setMenuOpen,
-        menuRef,
-        score,
-        onClose: guardedClose,
-        customerId,
-        setAnnualPrepayInvoiceOpen,
-        setActiveTab,
-      }}
+      name={customerDisplayName(c)}
+      onClose={guardedClose}
+      isAdmin={isAdmin}
+      customerId={customerId}
+      header={
+        <CustomerWorkspaceHeader
+          c={c}
+          isAdmin={isAdmin}
+          unreadConversations={unreadConversations}
+          onEdit={openEditModal}
+          onMessage={openMessages}
+          onSendLink={sendLink}
+          // The popup covers the shell's own Ask button.
+          onAsk={embedded ? undefined : openIntelligenceBar}
+        />
+      }
       activeTab={activeTab}
+      changeWorkspaceTab={changeWorkspaceTab}
       tabsAnchorRef={tabsAnchorRef}
       profileContentId={profileContentId}
       workspaceSections={workspaceSections}
       sections={sections}
-      alerts={alerts}
-      messageOpened={messageOpened}
-      messageOpen={messageOpen}
-      setMessageOpen={setMessageOpen}
       hasLawnHistory={hasLawnHistory}
       hasCompliance={compliance.length > 0}
       profileActionErr={profileActionErr}
-      actions={
-        <CustomerProfileMobileActions
-          onClose={guardedClose}
-          c={c}
-          isAdmin={isAdmin}
-          openIntelligenceBar={openIntelligenceBar}
-          openEditModal={openEditModal}
-          menuRef={menuRef}
-          menuButtonRef={menuButtonRef}
-          setMenuOpen={setMenuOpen}
-          menuOpen={menuOpen}
-          setAnnualPrepayInvoiceOpen={setAnnualPrepayInvoiceOpen}
-          setAnnualPrepayOpen={setAnnualPrepayOpen}
-          customerId={customerId}
-        />
-      }
       dialogs={
         <>
           {annualPrepayOpen && (
@@ -12184,14 +10898,10 @@ export default function Customer360ProfileV2({
             />
           )}
           {cancelPlanOpen && (
-            // This profile is a z-[1000] overlay and its own sub-modals sit at
-            // 1100/1120; ui/Dialog defaults to layer 120, which paints BENEATH
-            // the profile, so the dialog is raised to the sub-modal layer.
             <CancelPlanDialog
               customer={c}
               onClose={() => setCancelPlanOpen(false)}
               onDone={reloadCustomer}
-              layer={1120}
             />
           )}
           {refundPayment && (
@@ -12202,15 +10912,12 @@ export default function Customer360ProfileV2({
               onDone={reloadCustomer}
             />
           )}
-          {/* Renders nothing without a method. Same sub-modal layer as
-              CancelPlanDialog: ui/Dialog's default layer paints beneath this
-              z-[1000] profile overlay. */}
+          {/* Renders nothing without a method. */}
           <RemovePaymentMethodDialog
             customer={c}
             method={removePaymentMethod}
             onClose={() => setRemovePaymentMethod(null)}
             onDone={reloadCustomer}
-            layer={1120}
           />
           <CustomerProfileEditor
             editOpen={editOpen}
