@@ -33,10 +33,10 @@ function buildSetModeUpdateOpts(preventRaise, verifyReadback, expectedLiveBudget
   return Object.keys(opts).length ? opts : null;
 }
 
-function cappedModeBudget(calculated, mode, restoreCeilingDollars, campaignMetadata) {
+function cappedModeBudget(calculated, mode, restoreCeilingDollars, campaignMetadata, applyLockedCeiling) {
   if (mode !== 'base') return calculated;
   const reqCap = Number(restoreCeilingDollars);
-  const lockedCents = Number(parseJsonObject(parseJsonObject(campaignMetadata)?.route_fill_stop)?.restoreCeilingCents);
+  const lockedCents = applyLockedCeiling ? Number(parseJsonObject(parseJsonObject(campaignMetadata)?.route_fill_stop)?.restoreCeilingCents) : NaN;
   const lockedCap = Number.isFinite(lockedCents) && lockedCents > 0 ? lockedCents / 100 : Infinity;
   const effectiveCap = Math.min(Number.isFinite(reqCap) && reqCap > 0 ? reqCap : Infinity, lockedCap);
   return Number.isFinite(effectiveCap) ? Math.round(Math.min(calculated, effectiveCap) * 100) / 100 : calculated;
@@ -58,15 +58,13 @@ function buildRouteFillStopAnchor(campaign, prior, appliedBudget, previousDailyB
   };
 }
 function mergeModeMetadata(campaign, holdPatch, mode, appliedBudget, previousDailyBudget, routeFillStopAnchor, hold, googleAdsUpdated) {
-  const anchor = routeFillStopAnchor || (mode === 'stop' && hold?.mode === 'stop' && isRouteFillOwned(campaign) ? {} : null);
-  if (!anchor && mode !== 'base') return holdPatch;
+  const anchor = mode === 'stop' ? (routeFillStopAnchor || (hold?.mode === 'stop' && isRouteFillOwned(campaign) ? {} : null)) : null;
   const baseMeta = (holdPatch.metadata ? parseJsonObject(holdPatch.metadata) : parseJsonObject(campaign.metadata)) || {};
-  if (mode === 'base') {
+  if (!anchor) {
     if (!baseMeta.route_fill_stop) return holdPatch;
     const { route_fill_stop: _drop, ...rest } = baseMeta;
     return { metadata: JSON.stringify(rest) };
   }
-  if (mode !== 'stop' || !anchor) return holdPatch;
   const prior = parseJsonObject(baseMeta.route_fill_stop) || {};
   return { metadata: JSON.stringify({ ...baseMeta, route_fill_stop: buildRouteFillStopAnchor(campaign, prior, appliedBudget, previousDailyBudget, anchor, googleAdsUpdated) }) };
 }
@@ -188,9 +186,8 @@ function lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSa
   return sameModeNoopResult(campaign, mode, newBudget, preventRaise);
 }
 
-function liveVerifyNoopResult(campaign, mode, appliedBudget, { forceLiveVerify, googleAdsUpdated, holdOrClear, linked, routeFillStopAnchor }) {
+function liveVerifyNoopResult(campaign, mode, appliedBudget, { forceLiveVerify, googleAdsUpdated, holdOrClear, linked }) {
   if (!forceLiveVerify || googleAdsUpdated || holdOrClear || campaign.budget_mode !== mode) return null;
-  if (mode === 'stop' && routeFillStopAnchor && !parseJsonObject(campaign.metadata)?.route_fill_stop) return null;
   const currentCents = Math.round(parseFloat(campaign.daily_budget_current) * 100);
   const appliedCents = Math.round(appliedBudget * 100);
   if (!Number.isFinite(currentCents) || currentCents !== appliedCents) return null;
@@ -1436,14 +1433,14 @@ class BudgetManager {
           // A hold always takes the guarded path below, even when the campaign is
           // already in the held mode: a recorded mode or amount never proves what
           // Google runs, so a linked campaign is always pushed the held amount.
-          const newBudget = cappedModeBudget(this.calculateBudget(campaign, mode), mode, restoreCeilingDollars, campaign.metadata);
+          const newBudget = cappedModeBudget(this.calculateBudget(campaign, mode), mode, restoreCeilingDollars, campaign.metadata, Boolean(routeFillStopAnchor && trigger === 'auto'));
           const guardSkip = lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile, respectActiveHold, holdCheckDate, preventRaise, forceLiveVerify });
           if (guardSkip) return guardSkip;
           assertBudgetWithinCap(newBudget, campaign.campaign_name);
           const livePush = await runLinkedModePush(campaign, mode, newBudget, { lockAcquiredAt, opId, preventRaise, verifyReadback, expectedLiveBudgetDollars });
           const { linked, googleAdsUpdated, appliedBudget, previousDailyBudget } = livePush;
           pushedCampaign = livePush.pushedCampaign;
-          const verifyNoop = liveVerifyNoopResult(campaign, mode, appliedBudget, { forceLiveVerify, googleAdsUpdated, holdOrClear, linked, routeFillStopAnchor });
+          const verifyNoop = liveVerifyNoopResult(campaign, mode, appliedBudget, { forceLiveVerify, googleAdsUpdated, holdOrClear, linked });
           if (verifyNoop) return { ...verifyNoop, previousDailyBudget };
 
           // Wall-clock stamps (not trx.fn.now(), which is transaction-START

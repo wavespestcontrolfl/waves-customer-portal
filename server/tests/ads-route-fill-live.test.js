@@ -462,12 +462,18 @@ describe('live autonomous 2-tick throttle, restoreCeilingCents recovery, and saf
       stopPending: true, stoppedAt: TICK2.toISOString(), restoreCeilingCents: 500, appliedStopCents: 30,
     });
 
-    // 6) Standalone isSearchCampaign fallback still pauses confirmed Search when readCampaignGeoTargets returns null!
-    mockGoogle.isSearchCampaign = jest.fn().mockResolvedValueOnce(true);
+    // 6) Standalone isSearchCampaign fallback allows BOTH emergency pause AND downward capacity stop when geo read returns null, and emergency override records action='stop'!
+    mockGoogle.isSearchCampaign = jest.fn().mockResolvedValue(true);
     mockGoogle.readCampaignGeoTargets.mockResolvedValueOnce(null);
     mockLoadCapacity14d.mockResolvedValueOnce(capBundle(20, '2026-12-21T12'));
     const fallbackPause = await routeFill.recordRun({ now: TICK2, conn: fakeConn({ monthlySpendRows: [{ cost: '4600.00' }], nowForSync: TICK2 }).conn });
-    expect(fallbackPause.campaigns[0].push).toMatchObject({ attempted: true, ok: true, action: 'pause', paused: true });
+    expect(fallbackPause.campaigns[0]).toMatchObject({ action: 'stop', budget_mode: 'stop', push: { attempted: true, ok: true, action: 'pause', paused: true } });
+
+    mockBudgetManager.setMode.mockResolvedValueOnce({ newBudget: 0.3, previousDailyBudget: 30, googleAdsUpdated: true, livePushAttempted: true });
+    mockGoogle.readCampaignGeoTargets.mockResolvedValueOnce(null);
+    mockLoadCapacity14d.mockResolvedValueOnce(capBundle(2, '2026-12-21T12'));
+    const fallbackCapStop = await routeFill.recordRun({ now: TICK2, conn: fakeConn({ settings: { [routeFill.STATE_KEY]: JSON.stringify(lowPrior) }, nowForSync: TICK2 }).conn });
+    expect(fallbackCapStop.campaigns[0].push).toMatchObject({ attempted: true, ok: true, budget: { mode: 'stop', amount: 0.3 } });
     delete mockGoogle.isSearchCampaign;
   });
 });

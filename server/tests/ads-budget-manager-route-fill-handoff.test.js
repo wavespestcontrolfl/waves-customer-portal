@@ -593,5 +593,28 @@ describe('safety guards: direction-aware rollback, expired-hold isolation, and v
     expect(JSON.parse(mockDbRows.updates[0].patch.metadata).route_fill_stop).toEqual({
       stoppedAt: '2026-12-20T10:00:00.000Z', restoreCeilingCents: 1200, appliedStopCents: 30,
     });
+
+    // Explicit manual stop clears prior route_fill_stop anchor, and owner base hold gets full $30 base (not capped by automatic recovery ceiling)!
+    mockDbRows.updates = [];
+    mockDbRows.campaigns = [makeCampaign({
+      budget_mode: 'stop', daily_budget_base: 30, daily_budget_current: 0.3,
+      metadata: { route_line: 'pest', route_fill_stop: { stoppedAt: '2026-12-20T10:00:00.000Z', restoreCeilingCents: 1000, appliedStopCents: 30 } },
+    })];
+    mockGoogle.updateBudget.mockResolvedValueOnce({ success: true, dailyBudget: 0.3, previousDailyBudget: 0.3 });
+    await budgetManager.setMode('c-route', 'stop', 'Manual stop', { trigger: 'manual' });
+    expect(JSON.parse(mockDbRows.updates[0].patch.metadata).route_fill_stop).toBeUndefined();
+
+    mockDbRows.updates = [];
+    mockDbRows.campaigns = [makeCampaign({
+      budget_mode: 'stop', daily_budget_base: 30, daily_budget_current: 0.3,
+      metadata: { route_line: 'pest', route_fill_stop: { stoppedAt: '2026-12-20T10:00:00.000Z', restoreCeilingCents: 1000, appliedStopCents: 30 } },
+    })];
+    mockGoogle.updateBudget.mockResolvedValueOnce({ success: true, dailyBudget: 30, previousDailyBudget: 0.3 });
+    const ownerBaseHold = await budgetManager.setMode('c-route', 'base', 'Owner base hold', {
+      requireLivePush: true, requireActive: true, trigger: 'manual',
+      hold: { mode: 'base', until: '2026-12-30', reason: 'promo' },
+    });
+    expect(ownerBaseHold.newBudget).toBe(30);
+    expect(JSON.parse(mockDbRows.updates[0].patch.metadata).route_fill_stop).toBeUndefined();
   });
 });

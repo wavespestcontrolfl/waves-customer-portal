@@ -95,13 +95,23 @@ async function geoTargets(zips) {
  * list is a place with room, so a shorter list is still a right list. The ZIPs come from the territory table, not from
  * customer addresses.
  */
+async function fallbackSearchCheck(campaign, decision, base, errorMsg) {
+  const ga = getGoogleAds();
+  if (decision.budget_mode === 'stop' && typeof ga.isSearchCampaign === 'function') {
+    const ok = await ga.isSearchCampaign(campaign.platform_campaign_id);
+    if (ok === false) return { ...base, searchVerified: false, nonSearch: true, error: 'the Google campaign is not a Search campaign' };
+    if (ok === true) return { ...base, searchVerified: true, error: errorMsg };
+  }
+  return { ...base, error: errorMsg };
+}
+
 async function countTargets(campaign, decision, { geo, geoError }) {
   const [zips, emptyDiff] = [decision.zips || [], { add: [], remove: [] }];
   const [unmapped, wanted] = [zips.filter((z) => !geo[z]), zips.filter((z) => geo[z]).map((z) => geo[z])];
   const base = { ok: false, add: 0, remove: 0, unmapped };
   try {
     const geoRead = await getGoogleAds().readCampaignGeoTargets(campaign.platform_campaign_id);
-    if (!geoRead) return { targets: { ...base, error: 'Google did not answer the location read' }, diff: emptyDiff };
+    if (!geoRead) return { targets: await fallbackSearchCheck(campaign, decision, base, 'Google did not answer the location read'), diff: emptyDiff };
     const searchVerified = Boolean(geoRead.search);
     const drift = ctrl.findConfigDriftError(geoRead, decision.line);
     if (drift) return { targets: { ...base, searchVerified, ...drift }, diff: emptyDiff };
@@ -112,7 +122,7 @@ async function countTargets(campaign, decision, { geo, geoError }) {
     const exact = geoRead.targets.length === ctrl.EXPECTED_CORE_ZIP_COUNT && geoRead.targets.every((t) => t.type === 'LOCATION') && diff.add.length === 0 && diff.remove.length === 0;
     if (!exact) return { targets: { ...base, searchVerified, add: diff.add.length, remove: diff.remove.length, current: geoRead.targets.length, error: `Google geo target drift (+${diff.add.length} -${diff.remove.length}): fix 32 Core Corridor ZIPs in Google Ads` }, diff };
     return { targets: { ...base, searchVerified, ok: true, add: 0, remove: 0, current: geoRead.targets.length }, diff };
-  } catch (err) { return { targets: { ...base, error: err.message }, diff: emptyDiff }; }
+  } catch (err) { return { targets: await fallbackSearchCheck(campaign, decision, base, err.message), diff: emptyDiff }; }
 }
 /** Read-only verifies Search type, 32 Core Corridor ZIPs, and bidding/network settings. */
 async function campaignTargets(campaign, decision, geoCtx) {
@@ -350,6 +360,7 @@ async function saveRun(conn, run, controllerState, now) {
  * Throws when the route record cannot be built; nothing is recorded then.
  */
 function applyStopDecision(decision, guardKey, guardResult, reason) {
+  decision.action = 'stop';
   decision.budget_mode = 'stop';
   decision.zips = [];
   decision.areas = [];
