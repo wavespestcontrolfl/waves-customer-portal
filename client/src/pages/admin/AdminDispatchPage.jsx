@@ -28,6 +28,7 @@ import {
   CalendarPlus,
   ClipboardList,
   KeyRound,
+  FileText,
   Map,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -37,6 +38,7 @@ import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
 
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
+const ReportArchivePanel = lazyPanel(() => import("./ReportArchivePanel"));
 const DispatchPageV2 = lazyPanel(() => import("./DispatchPageV2"));
 const NeighborhoodGateCodesPage = lazyPanel(() => import("./NeighborhoodGateCodesPage"));
 
@@ -48,6 +50,7 @@ const TABS = {
   SCHEDULE: "schedule",
   PROTOCOLS: "protocols",
   GATE_CODES: "gate-codes",
+  REPORTS: "reports",
 };
 const TAB_LIST = [
   // Board (GET /admin/dispatch/board) is a requireAdmin route: an owner-only
@@ -57,6 +60,8 @@ const TAB_LIST = [
   { key: TABS.PROTOCOLS, label: "Protocols", Icon: ClipboardList },
   // The gate code directory (GET /admin/neighborhood-access) is requireAdmin.
   { key: TABS.GATE_CODES, label: "Gate codes", Icon: KeyRound, adminOnly: true },
+  // Past service reports for every customer, for admins and technicians (owner 2026-12-20).
+  { key: TABS.REPORTS, label: "Reports", Icon: FileText },
   // Retired view-only report tabs (Matching/Booking 2026-10-31, Insights
   // 2026-11-02, Scores/Capacity/Scorecard 2026-12-19 consolidation): old
   // ?tab= links fall back cleanly to Board (admin) or Schedule (technician).
@@ -66,19 +71,21 @@ const SHELL_HEIGHT_CLASS = {
   [TABS.SCHEDULE]: "min-h-full",
   [TABS.PROTOCOLS]: "min-h-full",
   [TABS.GATE_CODES]: "min-h-full",
+  [TABS.REPORTS]: "min-h-full",
 };
 
-function DispatchTabContent({ calendarRef, tab, searchParams, protocolBarSlot, handleOpenCloseout, setOpenCreateHandler, renderHeader }) {
+function DispatchTabContent({ calendarRef, tab, searchParams, handleOpenCloseout, setOpenCreateHandler, renderHeader }) {
   // Gate codes draws the Schedule header itself, with its own views as the second row.
   if (tab === TABS.GATE_CODES) return <NeighborhoodGateCodesPage renderHubHeader={renderHeader} />;
   if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
   if (tab === TABS.PROTOCOLS) {
     return (
       <div className="p-3 sm:p-4">
-        <ProtocolGlancePanel searchParams={searchParams} barSlot={protocolBarSlot} />
+        <ProtocolGlancePanel searchParams={searchParams} />
       </div>
     );
   }
+  if (tab === TABS.REPORTS) return <div className="p-3 sm:p-4"><ReportArchivePanel /></div>;
   return (
     <DispatchPageV2
       activeTab="board"
@@ -145,7 +152,6 @@ export default function AdminDispatchPage() {
   // mounting. Without this, a direct load of /admin/dispatch?tab=schedule
   // shows an immediately-clickable button whose clicks silently no-op
   // until the chunk resolves.
-  const [protocolBarSlot, setProtocolBarSlot] = useState(null);
   const [openCreate, setOpenCreate] = useState(null);
   const setOpenCreateHandler = useCallback(handler => setOpenCreate(() => handler), []);
 
@@ -159,10 +165,7 @@ export default function AdminDispatchPage() {
         sections={tabList}
         activeKey={tab} onSectionChange={setTab}
         ariaLabel="Schedule section"
-        navGridClassName={isAdmin ? "grid-cols-4" : "grid-cols-2"}
-        beforeSections={tab === TABS.PROTOCOLS && (
-          <div ref={setProtocolBarSlot} className="ui-command-top-slot pb-2.5 md:px-4 md:pb-3" />
-        )}
+        navGridClassName={isAdmin ? "grid-cols-5" : "grid-cols-3"}
         {...gateCodes}
         // Creating an appointment is office-only on the server; a technician login never sees the button.
         actions={gateCodes.actions || (tab === TABS.SCHEDULE && isAdmin
@@ -194,7 +197,6 @@ export default function AdminDispatchPage() {
             calendarRef={calendarRef}
             tab={tab}
             searchParams={searchParams}
-            protocolBarSlot={protocolBarSlot}
             handleOpenCloseout={handleOpenCloseout}
             setOpenCreateHandler={setOpenCreateHandler}
             renderHeader={renderHeader}

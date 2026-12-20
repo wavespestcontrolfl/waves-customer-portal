@@ -11,6 +11,7 @@ import {
 import { formatETDate } from '../../lib/timezone';
 import { Button, Input } from '../ui';
 import ReviewAiRewriteBar from './ReviewAiRewriteBar';
+import { FollowUpVisitCard, VisitLineSwitch, useFollowUpVisit } from './FollowUpVisitCard';
 import '../../styles/tech-workflow.css';
 
 const REVIEW_DAY_CHIPS = [
@@ -198,14 +199,14 @@ function ReviewComposerSlot({ compactReview, meta, state, reviewHint, disabled, 
   );
 }
 
-function FollowUpDraftRow({ row, index, meta, disabled, onChange, onRemove }) {
+function FollowUpDraftRow({ row, index, meta, visit, disabled, onChange, onRemove }) {
   const daysId = useId();
   const textId = useId();
   const parsedDays = parseDelayDaysInput(row.delayDays);
   const daysInvalid = !Number.isInteger(parsedDays);
   const hasText = Boolean(row.text.trim());
   const check = hasText
-    ? checkComposerText(row.text, { kind: 'follow_up', firstName: meta.firstName, techName: meta.techName, delayDays: parsedDays || 0 })
+    ? checkComposerText(row.text, { kind: 'follow_up', firstName: meta.firstName, techName: meta.techName, delayDays: parsedDays || 0, visitLine: row.visit?.line })
     : null;
   const whenLabel = !daysInvalid ? previewSendDayET({ serviceDate: meta.serviceDate, delayDays: parsedDays }).label : '';
 
@@ -247,9 +248,10 @@ function FollowUpDraftRow({ row, index, meta, disabled, onChange, onRemove }) {
         value={row.text}
         onChange={(e) => onChange(row.id, { text: e.target.value })}
       />
+      <VisitLineSwitch row={row} visit={visit} disabled={disabled} onChange={(next) => onChange(row.id, { visit: next })} />
       {check && (
         <>
-          <div className="tech-followup-preview" aria-label={`Follow-up ${index + 1} preview`}>{check.rendered}</div>
+          <div className="tech-followup-preview" aria-label={`Follow-up ${index + 1} preview`}>{check.rendered}{check.visitLine && <strong>{` ${check.visitLine}`}</strong>}</div>
           <p className="tech-visit-muted">{`${check.septets}/306 chars · ${check.segmentCount} text ${check.segmentCount === 1 ? 'part' : 'parts'}`}</p>
           {check.errors.map((err) => <p key={err} className="tech-followup-err" role="alert">{err}</p>)}
           {check.warnings.map((w) => <p key={w} className="tech-followup-warn">{w}</p>)}
@@ -263,7 +265,7 @@ function FollowUpCheckFeedback({ check }) {
   if (!check) return null;
   return (
     <>
-      <div className="tech-followup-preview" aria-label="Follow-up 1 preview">{check.rendered}</div>
+      <div className="tech-followup-preview" aria-label="Follow-up 1 preview">{check.rendered}{check.visitLine && <strong>{` ${check.visitLine}`}</strong>}</div>
       <p className="tech-visit-muted">{`${check.septets}/306 chars · ${check.segmentCount} text ${check.segmentCount === 1 ? 'part' : 'parts'}`}</p>
       {check.errors.map((err) => <p key={err} className="tech-followup-err" role="alert">{err}</p>)}
       {check.warnings.map((w) => <p key={w} className="tech-followup-warn">{w}</p>)}
@@ -271,12 +273,12 @@ function FollowUpCheckFeedback({ check }) {
   );
 }
 
-function FollowUpPrimaryControls({ row, delayDays, text, meta, disabled, onDays, onRemove }) {
+function FollowUpPrimaryControls({ row, delayDays, text, meta, visit, disabled, onDays, onVisit, onRemove }) {
   const daysId = useId();
   const parsedDays = parseDelayDaysInput(delayDays);
   const daysInvalid = !Number.isInteger(parsedDays);
   const check = text.trim()
-    ? checkComposerText(text, { kind: 'follow_up', firstName: meta.firstName, techName: meta.techName, delayDays: parsedDays || 0 })
+    ? checkComposerText(text, { kind: 'follow_up', firstName: meta.firstName, techName: meta.techName, delayDays: parsedDays || 0, visitLine: row?.visit?.line })
     : null;
   const whenLabel = !daysInvalid ? previewSendDayET({ serviceDate: meta.serviceDate, delayDays: parsedDays }).label : '';
 
@@ -298,12 +300,13 @@ function FollowUpPrimaryControls({ row, delayDays, text, meta, disabled, onDays,
       </div>
       {whenLabel && <p className="tech-visit-muted">{`Sends: ${whenLabel} · auto-cancels if customer replies`}</p>}
       {daysInvalid && <p className="tech-followup-err" role="alert">{`Wait days must be 0 to ${MAX_FOLLOWUP_DAYS}.`}</p>}
+      <VisitLineSwitch row={row} visit={visit} disabled={disabled} onChange={(next) => onVisit(row.id, next)} />
       <FollowUpCheckFeedback check={check} />
     </div>
   );
 }
 
-function FollowUpPrimaryBar({ row, extraCount = 0, meta, disabled, onText, onDays, onRemove }) {
+function FollowUpPrimaryBar({ row, extraCount = 0, meta, visit, disabled, onText, onDays, onVisit, onRemove }) {
   const textId = useId();
   const [active, setActive] = useState(false);
   const [draftDays, setDraftDays] = useState('7');
@@ -336,8 +339,10 @@ function FollowUpPrimaryBar({ row, extraCount = 0, meta, disabled, onText, onDay
           delayDays={delayDays}
           text={text}
           meta={meta}
+          visit={visit}
           disabled={disabled}
           onDays={handleDays}
+          onVisit={onVisit}
           onRemove={() => { onRemove(row.id); setActive(false); }}
         />
       )}
@@ -369,7 +374,7 @@ function ComposerStatusCard({ isAdmin, previewStatus, onRetryPreview, disabled }
   );
 }
 
-function FollowUpSectionCard({ meta, state, disabled }) {
+function FollowUpSectionCard({ meta, state, visit, disabled }) {
   const pending = meta.pendingFollowups || [];
   const usedCount = pending.length + state.followups.length;
   const primaryRow = state.followups[0] || null;
@@ -398,14 +403,16 @@ function FollowUpSectionCard({ meta, state, disabled }) {
           meta={meta}
           disabled={disabled}
           onText={state.setFirstFollowup}
+          visit={visit}
           onDays={(id, val) => state.updateFollowup(id, { delayDays: val })}
+          onVisit={(id, next) => state.updateFollowup(id, { visit: next })}
           onRemove={state.removeFollowup}
         />
       ) : (
         <p className="tech-visit-muted">{`Maximum ${MAX_PENDING_FOLLOWUPS} follow-up texts already queued.`}</p>
       )}
       {extraRows.map((row, idx) => (
-        <FollowUpDraftRow key={row.id} row={row} index={idx + 1} meta={meta} disabled={disabled} onChange={state.updateFollowup} onRemove={state.removeFollowup} />
+        <FollowUpDraftRow key={row.id} row={row} index={idx + 1} meta={meta} visit={visit} disabled={disabled} onChange={state.updateFollowup} onRemove={state.removeFollowup} />
       ))}
       {canAddSecond && (
         <div>
@@ -426,12 +433,19 @@ export default function VisitFollowUpComposer({
     return <ComposerStatusCard isAdmin={Boolean(isAdmin)} previewStatus={previewStatus || 'idle'} onRetryPreview={onRetryPreview} disabled={disabled} />;
   }
   const showReviewCard = willReview && !oneTimeRecapOnly && meta.reviewComposerEnabled !== false;
+  return <ComposerCards meta={meta} state={state} showReviewCard={showReviewCard} allowFollowups={allowFollowups} reviewHint={reviewHint} disabled={disabled} request={request} compactReview={compactReview} />;
+}
+
+// The composer's cards. The booked follow-up visit lives here, beside the texts that may name it.
+function ComposerCards({ meta, state, showReviewCard, allowFollowups, reviewHint, disabled, request, compactReview }) {
+  const followUpVisit = useFollowUpVisit({ meta, request });
   return (
     <div className="tech-wrapup tech-followup-composer" aria-label="Follow-up and review composer">
       {showReviewCard && (
         <ReviewComposerSlot compactReview={compactReview} meta={meta} state={state} reviewHint={reviewHint} disabled={disabled} request={request} />
       )}
-      {allowFollowups && <FollowUpSectionCard meta={meta} state={state} disabled={disabled} />}
+      {allowFollowups && <FollowUpVisitCard meta={meta} followUpVisit={followUpVisit} disabled={disabled} />}
+      {allowFollowups && <FollowUpSectionCard meta={meta} state={state} visit={followUpVisit.visit} disabled={disabled} />}
     </div>
   );
 }
