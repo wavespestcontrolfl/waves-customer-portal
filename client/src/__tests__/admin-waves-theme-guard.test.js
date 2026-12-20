@@ -31,7 +31,7 @@ const MIGRATED_ADMIN_FILES = [
   'components/admin/AdsResultsCard.jsx',
   'components/admin/CommunityGatesPanel.jsx',
   'components/admin/LeadFollowUpPanel.jsx',
-  'components/admin/PhoneInboxControls.jsx',
+  'components/admin/SmsInboxTriageControls.jsx',
   'components/schedule/CalendarViewsV2.jsx',
   'components/schedule/MobileDayStrip.jsx',
   'components/schedule/OpenTimesBox.jsx',
