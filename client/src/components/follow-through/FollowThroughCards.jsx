@@ -37,7 +37,7 @@ const EMPTY_TEXT = { true: 'Loading follow-through…', false: 'No follow-throug
 //   more pages remain, so a host can fold them into its own summary.
 // `openCall` = the viewer may place a call and open the call behind a promise
 // (admin-only: the call bridge and call records are owner-only routes).
-export default function FollowThroughCards({ ui, onSummary, hints = true, pollMs = DEFAULT_POLL_MS, openCall = true }) {
+export default function FollowThroughCards({ ui, onSummary, hints = true, pollMs = DEFAULT_POLL_MS, openCall = true, refreshKey }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -91,7 +91,8 @@ export default function FollowThroughCards({ ui, onSummary, hints = true, pollMs
   // the closure they were started under (a hints change mid-flight would
   // otherwise repaint the previous filter and cancel the newer request).
   const refreshRef = useRef(refresh);
-  useEffect(() => { refreshRef.current = refresh; }, [refresh]);
+  // refreshKey: the host reopened a callback itself, so its card shows now and not at the next poll.
+  useEffect(() => { refreshRef.current = refresh; if (refreshKey) refresh(); }, [refresh, refreshKey]);
   useEffect(() => {
     mounted.current = true;
     pages.current = 1;

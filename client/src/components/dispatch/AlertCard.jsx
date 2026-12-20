@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <AlertCard> — single action queue card. Type-aware rendering
  * (tech_late / missed_photo / moa_violation get pretty layouts;
@@ -31,22 +32,10 @@ import React, { useState } from 'react';
 import { Card, Button, cn } from '../ui';
 import { formatETTime, formatETDate } from '../../lib/timezone';
 
-const SEVERITY_TONE = {
-  info: 'neutral',
-  warn: 'neutral',     // V2 Badge tones don't include amber; use neutral + custom dot below
-  critical: 'alert',
-};
-
-const SEVERITY_BORDER = {
-  info: 'border-l-zinc-400',
-  warn: 'border-l-waves-gold',
-  critical: 'border-l-alert-fg',
-};
-
-const SEVERITY_LABEL_COLOR = {
-  info: 'text-zinc-600',
-  warn: 'text-waves-gold',
-  critical: 'text-alert-fg',
+const SEVERITY = {
+  info: { label: 'Info', border: 'border-l-zinc-400', color: 'text-zinc-600' },
+  warn: { label: 'Warning', border: 'border-l-waves-gold', color: 'text-ink-primary' },
+  critical: { label: 'Critical', border: 'border-l-alert-fg', color: 'text-alert-fg' },
 };
 
 function timeAgo(dateStr) {
@@ -446,7 +435,7 @@ function buildAlertCardButtons({
   }
   if (onResolve && !isNotClosedOut) {
     buttons.push(
-      <Button key="resolve" variant="ghost" className={btnClass} onClick={onResolve} disabled={resolving}>
+      <Button key="resolve" variant="primary" className={btnClass} onClick={onResolve} disabled={resolving}>
         {resolving ? 'Resolving…' : 'Resolve'}
       </Button>,
     );
@@ -462,14 +451,14 @@ function AlertCardFooter(props) {
     + Number(Boolean(props.onResolve && !props.isNotClosedOut));
   if (!count) return null;
 
-  const btnClass = count === 2
-    ? 'w-full shrink-0 sm:w-auto'
-    : 'w-auto shrink-0 whitespace-nowrap';
+  const btnClass = count <= 2
+    ? 'w-full min-w-0 h-auto min-h-11 whitespace-normal px-2 sm:w-auto'
+    : 'w-auto shrink-0 min-h-11 whitespace-nowrap';
   const buttons = buildAlertCardButtons(props, btnClass);
   const layoutClass = count === 2
     ? 'grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end'
     : count >= 3
-      ? 'flex items-center gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:justify-end'
+      ? 'u-scroll-strip flex items-center gap-2 overflow-x-auto pb-1 justify-start'
       : 'flex items-center justify-end gap-2';
 
   return (
@@ -481,6 +470,7 @@ function AlertCardFooter(props) {
 }
 
 export default function AlertCard({ alert, onResolve, onOpenJob, onOpenCloseout, onDecide }) {
+  const severity = SEVERITY[alert.severity] || { ...SEVERITY.info, label: alert.severity };
   const tracking = alert.payload?.source === 'no_show_detector';
   const Body = tracking ? TrackingBody : (TYPE_RENDERERS[alert.type] || GenericBody);
   const [resolving, setResolving] = useState(false);
@@ -525,20 +515,20 @@ export default function AlertCard({ alert, onResolve, onOpenJob, onOpenCloseout,
     <Card
       className={cn(
         'border-l-4 p-3 mb-2',
-        SEVERITY_BORDER[alert.severity] || SEVERITY_BORDER.info
+        severity.border
       )}
     >
       <div className="flex items-center justify-between gap-2 mb-1.5">
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={cn(
-              'text-14 font-bold capitalize',
-              SEVERITY_LABEL_COLOR[alert.severity] || SEVERITY_LABEL_COLOR.info
+              'text-14 font-bold',
+              severity.color
             )}
           >
-            {alert.severity}
+            {severity.label}
           </span>
-          <span className="text-14 font-bold text-ink-secondary truncate">
+          <span className="text-14 font-bold text-ink-secondary break-words">
             {PRETTY_HEADER_LABEL[alert.type] || (tracking ? 'Missing tracking' : alert.type)}
           </span>
         </div>

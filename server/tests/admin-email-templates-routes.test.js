@@ -281,6 +281,35 @@ describe('admin email template routes', () => {
     });
   });
 
+  test('a new template starts off, because it has no published version yet', async () => {
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/email-templates`, {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ template_key: 'example.new', name: 'Example', status: 'active' }),
+      });
+      expect(res.status).toBe(409);
+    });
+    expect(db).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a template with no published version', { status: 'draft', active_version_id: null }, 409],
+    ['a template with a published version', { status: 'paused', active_version_id: 'version-1' }, 200],
+    ['a template that is on already', { status: 'active', active_version_id: null }, 200],
+  ])('turning on %s', async (_label, row, status) => {
+    const existing = { id: 'template-1', template_key: 'example.notice', name: 'Example', mode: 'service', send_stream: 'service_operational', ...row };
+    const updateQuery = chain();
+    setTransactionQueues({ email_templates: [chain({ first: existing }), updateQuery, chain({ first: { ...existing, status: 'active' } })] });
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/email-templates/example.notice`, {
+        method: 'PUT', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ status: 'active' }),
+      });
+      expect(res.status).toBe(status);
+      if (status === 409) expect((await res.json()).error).toBe('Publish a version before you turn this template on.');
+    });
+    expect(updateQuery.update).toHaveBeenCalledTimes(status === 409 ? 0 : 1);
+  });
+
   test('rejects invalid template settings before writing', async () => {
     const loadQuery = chain({
       first: {

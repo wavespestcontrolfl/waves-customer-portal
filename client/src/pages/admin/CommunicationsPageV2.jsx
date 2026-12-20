@@ -5143,7 +5143,7 @@ export default function CommunicationsPageV2() {
             {templateKind === "sms" ? (
               <SmsTemplatesTabV2 />
             ) : (
-              <EmailTemplatesPanelV2 mobileActionTarget={mobileActionSlot} />
+              <EmailTemplatesPanelV2 mobileActionTarget={mobileActionSlot} routeHash={location.hash} />
             )}
           </>
         )}

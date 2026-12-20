@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { getAdminUser } from "../../lib/adminAuth";
 import {
   ActionFeedback,
@@ -61,7 +61,7 @@ const af = (p, o = {}) => {
     // A 401/403/500 JSON body is not data — throw so a technician's 403 on
     // save is reported instead of reading as success (same as PricingLogicPage).
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(body.error || `HTTP ${r.status}`), { status: r.status, data: body.data });
     return body;
   });
   return o.method === "PUT" ? track(request) : request;
@@ -92,6 +92,9 @@ const formatValue = (value) => {
   if (value == null) return "—";
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 };
+
+// The database sends money as text.
+const numberOrNull = (value) => value == null ? null : Number(value);
 
 const prettyJson = (value) => {
   if (typeof value !== "string") return JSON.stringify(value, null, 2);
@@ -280,22 +283,35 @@ function ProposalsTab() {
   );
 }
 
-function EditCell({ value, onSave, type = "number" }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value);
-  const editable = canEditPricing();
-  const finish = () => { onSave(type === "number" ? Number(draft) : draft); setEditing(false); };
-  if (editing) return <Input autoFocus type={type} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={finish} onKeyDown={(event) => { if (event.key === "Enter") finish(); if (event.key === "Escape") setEditing(false); }} className="min-w-20 text-right u-nums" />;
-  return <button type="button" disabled={!editable} onClick={() => { setDraft(value); setEditing(true); }} className="min-h-11 min-w-20 rounded-sm px-2 text-right text-ui-body text-zinc-900 u-focus-ring u-nums enabled:hover:bg-zinc-100 disabled:cursor-default" title={editable ? "Click to edit" : "Read-only — pricing edits are admin-only"}>{typeof value === "number" ? (value < 1 && value > 0 ? `${(value * 100).toFixed(1)}%` : value.toLocaleString(undefined, { minimumFractionDigits: value % 1 ? 2 : 0, maximumFractionDigits: 4 })) : String(value)}</button>;
+function EditCell({ value, disabled, locked, onSave }) {
+  const [draft, setDraft] = useState(null); // the typed text, or null while closed
+  const type = typeof value === "number" ? "number" : "text";
+  const finish = () => {
+    setDraft(null);
+    const next = type === "number" ? Number(draft) : draft;
+    // A blank box is no edit, never a zero. A typed 0 is an edit.
+    if (draft.trim() !== "" && !Number.isNaN(next) && next !== value) onSave(next);
+  };
+  if (draft !== null) return <Input autoFocus type={type} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={finish} onKeyDown={(event) => { if (event.key === "Enter") finish(); if (event.key === "Escape") setDraft(null); }} className="min-w-20 text-right u-nums" />;
+  return <button type="button" disabled={disabled} aria-busy={locked} onClick={() => setDraft(String(value))} className="min-h-11 min-w-20 rounded-sm px-2 text-right text-ui-body text-zinc-900 u-focus-ring u-nums enabled:hover:bg-zinc-100 disabled:cursor-default aria-busy:opacity-50" title={canEditPricing() ? "Click to edit" : "Read-only — pricing edits are admin-only"}>{type === "number" ? (value < 1 && value > 0 ? `${(value * 100).toFixed(1)}%` : value.toLocaleString(undefined, { minimumFractionDigits: value % 1 ? 2 : 0, maximumFractionDigits: 4 })) : value}</button>;
 }
 
-function ConfigCard({ config, onUpdate }) {
+// One stored value: a switch for yes or no, a box for a number or a word, a dash
+// where nothing is stored. `locked` while prices are being read or saved.
+function ValueCell({ value: stored, label, locked, onSave }) {
+  const [sending, setSending] = useState(null);
+  const value = sending ?? stored;
+  if (value == null || typeof value === "object") return formatValue(value);
+  const disabled = locked || !canEditPricing();
+  const save = async (next) => { setSending(next); await onSave(next); setSending(null); };
+  return typeof value === "boolean"
+    ? <Switch checked={value} disabled={disabled} aria-label={label} onChange={save} />
+    : <EditCell value={value} disabled={disabled} locked={locked} onSave={save} />;
+}
+
+function ConfigCard({ config, locked, onSave, draft, onDraft }) {
   const data = config.data;
   const [expanded, setExpanded] = useState(false);
-  const [rawEdit, setRawEdit] = useState(false);
-  const [rawText, setRawText] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
 
   const setAtPath = (object, path, value) => {
     if (!path.length) return value;
@@ -304,22 +320,9 @@ function ConfigCard({ config, onUpdate }) {
     base[head] = setAtPath(base[head], rest, value);
     return base;
   };
-  const saveData = async (updated) => {
-    setSaving(true); setError("");
-    try {
-      await af(`/admin/pricing-config/${config.config_key}`, { method: "PUT", body: JSON.stringify({ data: updated }) });
-      onUpdate(config.config_key, updated);
-      return true;
-    } catch (nextError) {
-      setError(`Save failed: ${nextError.message}`);
-      return false;
-    }
-    finally { setSaving(false); }
-  };
-  const handlePathUpdate = (path, value) => saveData(setAtPath(data, path, value));
+  const handlePathUpdate = (path, value) => onSave(config, () => setAtPath(data, path, value));
   const handleRawSave = async () => {
-    try { const parsed = JSON.parse(rawText); if (await saveData(parsed)) setRawEdit(false); }
-    catch (nextError) { setError(`Save failed: ${nextError.message}`); }
+    if (await onSave(config, () => JSON.parse(draft.text), draft.from)) onDraft(null);
   };
 
   const renderArray = (array, parentPath = null) => {
@@ -328,97 +331,80 @@ function ConfigCard({ config, onUpdate }) {
     const first = array[0];
     if (typeof first !== "object" || Array.isArray(first)) return <pre className="overflow-auto rounded-md bg-zinc-50 p-3 text-ui-body text-zinc-700 u-nums">{JSON.stringify(array, null, 2)}</pre>;
     const columns = Object.keys(first);
-    const updateCell = (rowIndex, column, value) => { if (parentKey) handlePathUpdate(parentKey, array.map((row, index) => index === rowIndex ? { ...row, [column]: value } : row)); };
-    const deleteRow = (rowIndex) => { if (parentKey) handlePathUpdate(parentKey, array.filter((_, index) => index !== rowIndex)); };
-    const addRow = () => { if (parentKey) handlePathUpdate(parentKey, [...array, Object.fromEntries(columns.map((column) => [column, typeof first[column] === "number" ? 0 : ""]))]); };
-    return <div className="space-y-2"><Table className="min-w-[580px]"><THead><TR>{columns.map((column) => <TH key={column}>{column.replace(/_/g, " ")}</TH>)}{parentKey && canEditPricing() && <TH aria-label="Actions" />}</TR></THead><TBody>{array.map((row, rowIndex) => <TR key={`row-${rowIndex}`}>{columns.map((column) => <TD key={column}>{parentKey ? <EditCell value={row[column]} onSave={(value) => updateCell(rowIndex, column, value)} type={typeof row[column] === "number" ? "number" : "text"} /> : formatValue(row[column])}</TD>)}{parentKey && canEditPricing() && <TD align="right"><Button variant="ghost" size="sm" aria-label={`Delete row ${rowIndex + 1}`} onClick={() => deleteRow(rowIndex)}><Trash2 size={16} aria-hidden /></Button></TD>}</TR>)}</TBody></Table>{parentKey && canEditPricing() && <Button variant="secondary" size="sm" onClick={addRow}><Plus size={16} aria-hidden /> Add row</Button>}</div>;
+    return <Table className="min-w-[580px]"><THead><TR>{columns.map((column) => <TH key={column}>{column.replace(/_/g, " ")}</TH>)}</TR></THead><TBody>{array.map((row, rowIndex) => <TR key={`row-${rowIndex}`}>{columns.map((column) => <TD key={column}>{parentKey ? <ValueCell value={row[column]} label={`${column.replace(/_/g, " ")}, row ${rowIndex + 1}`} locked={locked} onSave={(value) => handlePathUpdate([...parentKey, rowIndex, column], value)} /> : formatValue(row[column])}</TD>)}</TR>)}</TBody></Table>;
   };
 
   const renderValue = (key, value, parentPath = []) => {
     const path = [...parentPath, key];
     if (Array.isArray(value)) return <div key={key} className="mb-3 border-l-2 border-zinc-200 pl-3"><div className="mb-2 font-medium capitalize text-zinc-900">{key.replace(/_/g, " ")}</div>{renderArray(value, path)}</div>;
     if (typeof value === "object" && value !== null) return <div key={key} className="mb-3 border-l-2 border-zinc-200 pl-3"><div className="mb-2 font-medium capitalize text-zinc-900">{key.replace(/_/g, " ")}</div>{Object.entries(value).map(([nestedKey, nestedValue]) => renderValue(nestedKey, nestedValue, path))}</div>;
-    return <div key={key} className="flex min-h-11 items-center justify-between gap-3 border-b border-zinc-100 py-1"><span className="capitalize text-ink-secondary">{key.replace(/_/g, " ")}{!parentPath.length && fieldHelp(config.config_key, key) && <span className="mt-0.5 block text-ui-body normal-case text-ink-tertiary">{fieldHelp(config.config_key, key)}</span>}</span>{typeof value === "boolean" ? <Switch checked={value} disabled={!canEditPricing()} aria-label={key.replace(/_/g, " ")} onChange={(checked) => handlePathUpdate(path, checked)} /> : <EditCell value={value} onSave={(nextValue) => handlePathUpdate(path, nextValue)} type={typeof value === "number" ? "number" : "text"} />}</div>;
+    return <div key={key} className="flex min-h-11 items-center justify-between gap-3 border-b border-zinc-100 py-1"><span className="capitalize text-ink-secondary">{key.replace(/_/g, " ")}{!parentPath.length && fieldHelp(config.config_key, key) && <span className="mt-0.5 block text-ui-body normal-case text-ink-tertiary">{fieldHelp(config.config_key, key)}</span>}</span><ValueCell value={value} label={key.replace(/_/g, " ")} locked={locked} onSave={(nextValue) => handlePathUpdate(path, nextValue)} /></div>;
   };
 
   const isObject = typeof data === "object" && data !== null && !Array.isArray(data);
   return <Card>
     <CardHeader className="flex flex-wrap items-center justify-between gap-3">
       <button type="button" onClick={() => setExpanded(!expanded)} className="flex min-h-11 flex-1 items-center gap-2 text-left text-ui-body font-medium text-zinc-900 u-focus-ring" aria-expanded={expanded}>{expanded ? <ChevronDown size={17} aria-hidden /> : <ChevronRight size={17} aria-hidden />}{config.name}</button>
-      <div className="flex items-center gap-2">{saving && <Badge tone="strong">Saving...</Badge>}{expanded && canEditPricing() && <Button variant="secondary" size="sm" onClick={() => { setRawEdit(!rawEdit); if (!rawEdit) setRawText(JSON.stringify(data, null, 2)); }}>{rawEdit ? "Structured" : "Raw JSON"}</Button>}</div>
+      {expanded && canEditPricing() && <Button variant="secondary" size="sm" disabled={locked} onClick={() => onDraft(draft ? null : { text: JSON.stringify(data, null, 2), from: data })}>{draft ? "Structured" : "Raw JSON"}</Button>}
     </CardHeader>
-    {expanded && <CardBody className="space-y-3">{error && <ActionFeedback error>{error}</ActionFeedback>}{rawEdit ? <><Textarea aria-label="Configuration JSON" value={rawText} onChange={(event) => setRawText(event.target.value)} rows={Math.min(20, rawText.split("\n").length + 1)} className="u-nums" /><div className="flex gap-2"><Button onClick={handleRawSave} loading={saving}>Save</Button><Button variant="secondary" onClick={() => setRawEdit(false)}>Cancel</Button></div></> : isObject ? <div>{Object.entries(data).map(([key, value]) => renderValue(key, value))}</div> : Array.isArray(data) ? renderArray(data) : <pre className="overflow-auto rounded-md bg-zinc-50 p-3 text-ui-body text-zinc-700 u-nums">{JSON.stringify(data, null, 2)}</pre>}</CardBody>}
+    {expanded && <CardBody className="space-y-3">{draft ? <><Textarea aria-label="Configuration JSON" value={draft.text} disabled={locked} onChange={(event) => onDraft({ ...draft, text: event.target.value })} rows={Math.min(20, draft.text.split("\n").length + 1)} className="u-nums" /><div className="flex gap-2"><Button onClick={handleRawSave} loading={locked}>Save</Button><Button variant="secondary" disabled={locked} onClick={() => onDraft(null)}>Cancel</Button></div></> : isObject ? Object.entries(data).map(([key, value]) => renderValue(key, value)) : Array.isArray(data) ? renderArray(data) : <pre className="overflow-auto rounded-md bg-zinc-50 p-3 text-ui-body text-zinc-700 u-nums">{JSON.stringify(data, null, 2)}</pre>}</CardBody>}
   </Card>;
 }
 
-function LawnBracketsTab() {
+function LawnBracketsTab({ read, save, locked }) {
   const [tracks, setTracks] = useState({});
   const [loading, setLoading] = useState(true);
   const [activeTrack, setActiveTrack] = useState("st_augustine");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
   const tiers = ["standard", "enhanced", "premium"];
   const trackLabels = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia" };
-  const loadBrackets = useCallback(() => {
-    setLoading(true);
-    af("/admin/pricing-config/lawn-brackets")
-      .then((data) => { setTracks(data.tracks || {}); setLoadError(""); })
-      .catch((nextError) => setLoadError(nextError.message))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(() => { loadBrackets(); }, [loadBrackets]);
-  const handleCellUpdate = async (sqft, tier, newPrice) => {
-    const updated = (tracks[activeTrack] || []).map((row) => row.sqft_bracket === sqft && row.tier === tier ? { ...row, monthly_price: newPrice } : row);
-    setTracks((previous) => ({ ...previous, [activeTrack]: updated })); setSaving(true); setError("");
-    try { await af(`/admin/pricing-config/lawn-brackets/${activeTrack}`, {
+  const readBrackets = useCallback(() => af("/admin/pricing-config/lawn-brackets")
+    .then((data) => { setTracks(data.tracks || {}); setLoadError(""); })
+    .catch((nextError) => setLoadError(nextError.message))
+    .finally(() => setLoading(false)), []);
+  useEffect(() => { read(readBrackets); }, [read, readBrackets]);
+  const handleCellUpdate = (sqft, tier, newPrice) => save("lawn", "Lawn prices", async () => {
+    await af(`/admin/pricing-config/lawn-brackets/${activeTrack}`, {
         method: "PUT",
         body: JSON.stringify({
           brackets: [{ sqft_bracket: sqft, tier, monthly_price: newPrice }],
         }),
-      }); }
-    catch (nextError) { setError(`Save failed: ${nextError.message}`); }
-    finally { setSaving(false); }
-  };
+      });
+    await readBrackets(); // show what is stored, not what was typed
+  });
   if (loading) return <ActionFeedback>Loading brackets...</ActionFeedback>;
-  if (loadError) return <ActionFeedback error onRetry={loadBrackets}>Could not load lawn brackets: {loadError}</ActionFeedback>;
+  if (loadError) return <ActionFeedback error onRetry={() => { setLoading(true); read(readBrackets); }}>Could not load lawn brackets: {loadError}</ActionFeedback>;
   const trackKeys = Object.keys(tracks);
   if (trackKeys.length === 0) return <ActionFeedback>No bracket data found. Run the pricing_config migration first.</ActionFeedback>;
   const trackData = tracks[activeTrack] || [];
   const squareFootBrackets = [...new Set(trackData.map((row) => row.sqft_bracket))].sort((a, b) => a - b);
-  return <Card><CardHeader className="flex flex-wrap items-center justify-between gap-3"><CardTitle className="text-16">Monthly price brackets</CardTitle>{saving && <Badge tone="strong">Saving...</Badge>}</CardHeader><CardBody className="space-y-4">
-    {error && <ActionFeedback error>{error}</ActionFeedback>}
+  return <Card><CardHeader><CardTitle className="text-16">Monthly price brackets</CardTitle></CardHeader><CardBody className="space-y-4">
     <div className="flex flex-wrap gap-2" aria-label="Lawn type">{trackKeys.map((track) => <Button key={track} variant={activeTrack === track ? "primary" : "secondary"} aria-pressed={activeTrack === track} onClick={() => setActiveTrack(track)}>{trackLabels[track] || track}</Button>)}</div>
     {LAWN_TABLES_FOR_OLD_QUOTES.includes(activeTrack) && <p className="text-ui-body text-ink-secondary">This table prices only quotes made before the one-price lawn rule. New {trackLabels[activeTrack]} quotes use the St. Augustine table.</p>}
-    <Table className="min-w-[650px]" aria-label="Monthly lawn price brackets"><THead><TR><TH>Lawn SqFt</TH>{tiers.map((tier) => <TH key={tier} align="right">{tier === "standard" ? "6 applications / yr" : tier === "enhanced" ? "9 applications / yr" : "12 applications / yr"}</TH>)}</TR></THead><TBody>{squareFootBrackets.map((squareFeet) => <TR key={squareFeet}><TD nums>{squareFeet.toLocaleString()}</TD>{tiers.map((tier) => { const row = trackData.find((item) => item.sqft_bracket === squareFeet && item.tier === tier); return <TD key={tier} align="right"><span className="mr-1 text-ink-secondary">$</span><EditCell value={row ? Number(row.monthly_price) : 0} onSave={(value) => handleCellUpdate(squareFeet, tier, value)} /></TD>; })}</TR>)}</TBody></Table>
+    <Table key={activeTrack} className="min-w-[650px]" aria-label="Monthly lawn price brackets"><THead><TR><TH>Lawn SqFt</TH>{tiers.map((tier) => <TH key={tier} align="right">{tier === "standard" ? "6 applications / yr" : tier === "enhanced" ? "9 applications / yr" : "12 applications / yr"}</TH>)}</TR></THead><TBody>{squareFootBrackets.map((squareFeet) => <TR key={squareFeet}><TD nums>{squareFeet.toLocaleString()}</TD>{tiers.map((tier) => { const row = trackData.find((item) => item.sqft_bracket === squareFeet && item.tier === tier); return <TD key={tier} align="right"><span className="mr-1 text-ink-secondary">$</span><ValueCell value={numberOrNull(row?.monthly_price)} locked={locked} onSave={(value) => handleCellUpdate(squareFeet, tier, value)} /></TD>; })}</TR>)}</TBody></Table>
   </CardBody></Card>;
 }
 
-function DiscountRulesTab() {
+function DiscountRulesTab({ read, save, locked }) {
   const [rules, setRules] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
-  const loadRules = useCallback(() => {
-    setLoading(true);
-    af("/admin/pricing-config/discount-rules")
-      .then((data) => { setRules(data.rules || []); setLoadError(""); })
-      .catch((nextError) => setLoadError(nextError.message))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(() => { loadRules(); }, [loadRules]);
-  const handleUpdate = async (serviceKey, field, value) => {
-    setRules((previous) => previous.map((rule) => rule.service_key === serviceKey ? { ...rule, [field]: value } : rule)); setError("");
-    try { await af(`/admin/pricing-config/discount-rules/${serviceKey}`, {
+  const readRules = useCallback(() => af("/admin/pricing-config/discount-rules")
+    .then((data) => { setRules(data.rules || []); setLoadError(""); })
+    .catch((nextError) => setLoadError(nextError.message))
+    .finally(() => setLoading(false)), []);
+  useEffect(() => { read(readRules); }, [read, readRules]);
+  const handleUpdate = (serviceKey, field, value) => save("rules", "Discount rules", async () => {
+    await af(`/admin/pricing-config/discount-rules/${serviceKey}`, {
         method: "PUT",
         body: JSON.stringify({ [field]: value }),
-      }); }
-    catch (nextError) { setError(`Save failed: ${nextError.message}`); }
-  };
+      });
+    await readRules();
+  });
   if (loading) return <ActionFeedback>Loading discount rules...</ActionFeedback>;
-  if (loadError) return <ActionFeedback error onRetry={loadRules}>Could not load discount rules: {loadError}</ActionFeedback>;
+  if (loadError) return <ActionFeedback error onRetry={() => { setLoading(true); read(readRules); }}>Could not load discount rules: {loadError}</ActionFeedback>;
   if (rules.length === 0) return <ActionFeedback>No discount rules found. Run the pricing_config migration.</ActionFeedback>;
-  return <Card><CardHeader><CardTitle className="text-16">Service discount rules</CardTitle></CardHeader><CardBody className="space-y-3">{error && <ActionFeedback error>{error}</ActionFeedback>}<Table className="min-w-[900px]" aria-label="Service discount rules"><THead><TR><TH>Service</TH><TH align="center">Tier qualifier</TH><TH align="center">Max discount</TH><TH align="center">Exclude %</TH><TH align="center">Flat credit</TH><TH align="center">Min tier</TH><TH>Notes</TH></TR></THead><TBody>{rules.map((rule) => <TR key={rule.service_key}><TD className="font-medium capitalize">{rule.service_key.replace(/_/g, " ")}</TD><TD align="center"><Switch checked={rule.tier_qualifier} disabled={!canEditPricing()} aria-label={`${rule.service_key} tier qualifier`} onChange={(value) => handleUpdate(rule.service_key, "tier_qualifier", value)} /></TD><TD align="center">{rule.max_discount_pct != null ? <EditCell value={Number(rule.max_discount_pct)} onSave={(value) => handleUpdate(rule.service_key, "max_discount_pct", value)} /> : "—"}</TD><TD align="center"><Switch checked={rule.exclude_from_pct_discount} disabled={!canEditPricing()} aria-label={`${rule.service_key} exclude from percent discount`} onChange={(value) => handleUpdate(rule.service_key, "exclude_from_pct_discount", value)} /></TD><TD align="center">{rule.flat_credit ? <EditCell value={Number(rule.flat_credit)} onSave={(value) => handleUpdate(rule.service_key, "flat_credit", value)} /> : "—"}</TD><TD align="center" className="capitalize">{rule.flat_credit_min_tier || "—"}</TD><TD className="max-w-[240px] truncate text-ink-secondary" title={rule.notes || ""}>{rule.notes || "—"}</TD></TR>)}</TBody></Table></CardBody></Card>;
+  return <Card><CardHeader><CardTitle className="text-16">Service discount rules</CardTitle></CardHeader><CardBody><Table className="min-w-[900px]" aria-label="Service discount rules"><THead><TR><TH>Service</TH><TH align="center">Tier qualifier</TH><TH align="center">Max discount</TH><TH align="center">Exclude %</TH><TH align="center">Flat credit</TH><TH align="center">Min tier</TH><TH>Notes</TH></TR></THead><TBody>{rules.map((rule) => <TR key={rule.service_key}><TD className="font-medium capitalize">{rule.service_key.replace(/_/g, " ")}</TD><TD align="center"><ValueCell value={rule.tier_qualifier} label={`${rule.service_key} tier qualifier`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "tier_qualifier", value)} /></TD><TD align="center"><ValueCell value={numberOrNull(rule.max_discount_pct)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "max_discount_pct", value)} /></TD><TD align="center"><ValueCell value={rule.exclude_from_pct_discount} label={`${rule.service_key} exclude from percent discount`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "exclude_from_pct_discount", value)} /></TD><TD align="center"><ValueCell value={numberOrNull(rule.flat_credit)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "flat_credit", value)} /></TD><TD align="center" className="capitalize">{rule.flat_credit_min_tier || "—"}</TD><TD className="max-w-[240px] truncate text-ink-secondary" title={rule.notes || ""}>{rule.notes || "—"}</TD></TR>)}</TBody></Table></CardBody></Card>;
 }
 
 function ProductsTab() {
@@ -455,34 +441,91 @@ function AuditLog() {
   return <Card><CardHeader><CardTitle className="text-16">Recent changes</CardTitle></CardHeader><CardBody className="divide-y divide-zinc-200">{logs.map((log, index) => <div key={`${log.config_key}-${log.changed_at}-${index}`} className="py-2 text-ui-body text-ink-secondary"><span className="font-medium text-zinc-900 u-nums">{log.config_key}</span> changed by <span className="text-zinc-900">{log.changed_by || "admin"}</span> — <span className="u-nums">{formatDate(log.changed_at, true)}</span>{log.reason && <span> ({log.reason})</span>}</div>)}</CardBody></Card>;
 }
 
-export default function PricingLogicPanel() {
-  const [activeTab, setActiveTab] = useState("global");
+// While prices are being read or saved every price box is locked. So a save always
+// starts from what the screen shows, is sent at once, and two edits never race. A failed
+// save shows above the settings: its card can be closed when the server answers.
+function useSaves() {
+  const [running, setRunning] = useState(0);
+  const [failures, setFailures] = useState({});
+  const last = useRef(Promise.resolve());
+  const track = useCallback((request) => {
+    setRunning((count) => count + 1);
+    last.current = request.finally(() => setRunning((count) => count - 1));
+    return last.current;
+  }, []);
+  // A read waits for the request before it: it must not bring back a price from before a save.
+  const read = useCallback((task) => track(last.current.then(task)), [track]);
+  const save = useCallback((key, name, task) => {
+    const setFailure = (text) => setFailures((all) => ({ ...all, [key]: text }));
+    setFailure("");
+    return track(task().then(() => true, (error) => { setFailure(`Save failed: ${name}. ${error.message}`); return false; }));
+  }, [track]);
+  return { read, save, locked: running > 0, failures: Object.values(failures).filter(Boolean), clearFailures: () => setFailures({}) };
+}
+
+function SaveFailures({ failures }) {
+  const box = useRef(null);
+  const text = failures.join("\n");
+  useEffect(() => { if (text) box.current.scrollIntoView?.({ block: "center" }); }, [text]);
+  return text && <div ref={box}>{failures.map((failure) => <ActionFeedback key={failure} error>{failure}</ActionFeedback>)}</div>;
+}
+
+// A save replaces a whole setting, so one built on an older copy would put an old value
+// back. Each save names the copy it started from, and the server refuses any other.
+function usePriceSettings({ read, save }) {
   const [configs, setConfigs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const loadConfigs = useCallback(() => {
-    setLoading(true);
-    af("/admin/pricing-config")
-      .then((data) => { setConfigs(data.configs || []); setLoadError(""); })
-      .catch((error) => setLoadError(error.message))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(() => { loadConfigs(); }, [loadConfigs]);
-  const handleConfigUpdate = useCallback((key, data) => setConfigs((previous) => previous.map((config) => config.config_key === key ? { ...config, data } : config)), []);
+  const loadConfigs = useCallback(() => read(() => af("/admin/pricing-config")
+    .then((data) => { setConfigs(data.configs || []); setLoadError(""); })
+    .catch((error) => setLoadError(error.message))
+    .finally(() => setLoading(false))), [read]);
+
+  // A box starts from what the screen shows. Text replaces the whole setting, so it
+  // comes with the copy it was made from (`textFrom`).
+  const saveData = (config, change, textFrom) => save(config.config_key, config.name, async () => {
+    const expected = textFrom === undefined ? config.data : textFrom; // text can start from an empty setting
+    const showStored = (stored) => setConfigs((all) => all.map((item) => item.config_key === config.config_key ? { ...item, data: stored } : item));
+    try {
+      const data = change();
+      const saved = await af(`/admin/pricing-config/${config.config_key}`, { method: "PUT", body: JSON.stringify({ data, expected }) });
+      showStored(saved.data ?? data); // the server can tidy a setting as it stores it
+    } catch (error) {
+      if (error.status !== 409) throw error;
+      showStored(error.data);
+      throw new Error(`${error.message} ${textFrom === undefined ? "The current values are shown now." : "Cancel to see the current values."}`);
+    }
+  });
+  return { configs, loading, loadError, loadConfigs, retry: () => { setLoading(true); loadConfigs(); }, saveData };
+}
+
+// These categories bring their own page; the others list price settings.
+const OWN_PAGE = { products: ProductsTab, proposals: ProposalsTab, changelog: ChangelogTab };
+
+export default function PricingLogicPanel() {
+  const [activeTab, setActiveTab] = useState("global");
+  const { failures, clearFailures, ...saves } = useSaves();
+  const { configs, loading, loadError, loadConfigs, retry, saveData } = usePriceSettings(saves);
+  // Text edits that are not saved yet, each with the copy it was made from. They stay
+  // when another category opens.
+  const [drafts, setDrafts] = useState({});
+  // Opening a category reads the prices again: a rule saved under WaveGuard can
+  // change a Rodent setting, and prices also change outside this page.
+  useEffect(() => { loadConfigs(); }, [loadConfigs, activeTab]);
+  const openTab = (key) => { clearFailures(); setActiveTab(key); };
   const filteredConfigs = configs.filter((config) => config.category === activeTab);
-  const specialTab = ["products", "proposals", "changelog"].includes(activeTab);
+  const OwnPage = OWN_PAGE[activeTab];
   const sectionLabel = TABS.find((tab) => tab.key === activeTab)?.label || activeTab;
   return <div className="space-y-5 text-ui-body text-ink-primary">
-    <div className="flex flex-wrap gap-2" aria-label="Pricing configuration category">{TABS.map((tab) => <Button key={tab.key} variant={activeTab === tab.key ? "primary" : "secondary"} aria-pressed={activeTab === tab.key} onClick={() => setActiveTab(tab.key)}>{tab.label}</Button>)}</div>
+    <SaveFailures failures={failures} />
+    <div className="flex flex-wrap gap-2" aria-label="Pricing configuration category">{TABS.map((tab) => <Button key={tab.key} variant={activeTab === tab.key ? "primary" : "secondary"} aria-pressed={activeTab === tab.key} onClick={() => openTab(tab.key)}>{tab.label}</Button>)}</div>
     {loading ? <ActionFeedback className="min-h-20">Loading pricing configuration...</ActionFeedback> : <>
-      {loadError && !specialTab && <ActionFeedback error onRetry={loadConfigs}>Could not load pricing configuration: {loadError}</ActionFeedback>}
-      {activeTab === "lawn" && <LawnBracketsTab />}
-      {activeTab === "waveguard" && <DiscountRulesTab />}
-      {activeTab === "products" && <ProductsTab />}
-      {activeTab === "proposals" && <ProposalsTab />}
-      {activeTab === "changelog" && <ChangelogTab />}
-      {!specialTab && filteredConfigs.length > 0 && <div className="space-y-3"><h2 className="text-18 font-medium text-zinc-900">{activeTab === "waveguard" ? "Tier configuration" : activeTab === "lawn" ? "Lawn pricing config" : `${sectionLabel} configuration`}</h2>{filteredConfigs.map((config) => <ConfigCard key={config.config_key} config={config} onUpdate={handleConfigUpdate} />)}</div>}
-      {!specialTab && !loadError && filteredConfigs.length === 0 && activeTab !== "lawn" && activeTab !== "waveguard" && <ActionFeedback>No configuration data for this category yet. Run the pricing_config migration to seed data.</ActionFeedback>}
+      {loadError && !OwnPage && <ActionFeedback error onRetry={retry}>Could not load pricing configuration: {loadError}</ActionFeedback>}
+      {activeTab === "lawn" && <LawnBracketsTab {...saves} />}
+      {activeTab === "waveguard" && <DiscountRulesTab {...saves} />}
+      {OwnPage && <OwnPage />}
+      {!OwnPage && filteredConfigs.length > 0 && <div className="space-y-3"><h2 className="text-18 font-medium text-zinc-900">{activeTab === "waveguard" ? "Tier configuration" : activeTab === "lawn" ? "Lawn pricing config" : `${sectionLabel} configuration`}</h2>{filteredConfigs.map((config) => <ConfigCard key={config.config_key} config={config} locked={saves.locked} onSave={saveData} draft={drafts[config.config_key]} onDraft={(draft) => setDrafts((all) => ({ ...all, [config.config_key]: draft }))} />)}</div>}
+      {!OwnPage && !loadError && filteredConfigs.length === 0 && activeTab !== "lawn" && activeTab !== "waveguard" && <ActionFeedback>No configuration data for this category yet. Run the pricing_config migration to seed data.</ActionFeedback>}
       {["global", "waveguard", "lawn"].includes(activeTab) && <AuditLog />}
     </>}
   </div>;

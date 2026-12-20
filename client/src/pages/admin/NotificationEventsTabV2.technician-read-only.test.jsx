@@ -46,6 +46,14 @@ it("control: an admin keeps Save and enabled switches and fields on the SMS card
   expect(screen.getByDisplayValue("See you tomorrow")).not.toBeDisabled();
 });
 
+it("shows a failed load as an error with a retry, not as an empty list", async () => {
+  fetch.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ error: "Example outage" }) });
+  render(<NotificationEventsTabV2 isAdminRole />);
+  expect(await screen.findByText(/Automations could not load: Example outage/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("Reminder text")).toBeInTheDocument();
+});
+
 it("preserves unsaved SMS draft edits when save fails", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
     if (opts.method === "PUT") {

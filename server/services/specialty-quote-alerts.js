@@ -187,7 +187,7 @@ async function appendSpecialtyQuoteAlerts(alerts, failures, { conn = db, now = n
       alerts.push({
         id: s.id, kind: 'action', severity: 'warn', count: rows.length, amount: rows.reduce((sum, r) => sum + estimateAtStake(r), 0),
         members: queueMembers(rows.map((r) => r.id)), label: s.label(rows.length),
-        href: rows.length === 1 ? `/admin/estimates?estimateId=${encodeURIComponent(rows[0].id)}` : s.multiHref,
+        href: rows.length === 1 ? `/admin/pipeline?tab=estimates&selectedQuote=${encodeURIComponent(rows[0].id)}` : s.multiHref,
       });
     } catch (err) { failures.push({ id: s.id }); logger.error(`[dashboard-alerts] ${s.id}: ${err.message}`); }
   }

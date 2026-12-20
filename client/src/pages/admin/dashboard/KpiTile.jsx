@@ -54,7 +54,7 @@ export function KpiStrip({ loading, error, ready, gridClassName, children }) {
 // an owner-set target for those metrics would silently do nothing. `n` fades
 // a small-sample rate (< 5) and says so, mirroring the capital-allocation
 // small-N treatment.
-export function KpiTile({ label, value, sub, alert, chart, metricKey, metricValue, targets, history, n }) {
+export function KpiTile({ label, value, sub, alert, chart, metricKey, historyKey, metricValue, targets, history, n }) {
   const targetDef = resolveTargetDef(metricKey, targets);
   const lowConfidence = n != null && Number.isFinite(Number(n)) && Number(n) < MIN_CONFIDENT_N;
   // A small-sample rate never paints red/amber/green — noise isn't a verdict
@@ -63,7 +63,7 @@ export function KpiTile({ label, value, sub, alert, chart, metricKey, metricValu
   const tone = lowConfidence ? null : kpiTargetTone(toneValue, targetDef);
   const alertResolved = tone ? tone === "bad" : !lowConfidence && !!alert;
   const warn = tone === "warn";
-  const series = metricKey ? history?.[metricKey] : null;
+  const series = history?.[historyKey ?? metricKey];
   const subText = lowConfidence ? (
     <>
       {sub}

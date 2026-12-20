@@ -40,7 +40,6 @@ const SPEC_FIELDS = [
 export default function WdoIntelligenceBar({
   projectId,
   customerId,
-  serviceRecordId,
   scheduledServiceId,
   propertyAddress,
   findings = {},
@@ -155,7 +154,6 @@ export default function WdoIntelligenceBar({
         body: {
           ...(projectId ? { project_id: projectId } : {}),
           ...(customerId ? { customer_id: customerId } : {}),
-          ...(serviceRecordId ? { service_record_id: serviceRecordId } : {}),
           ...(scheduledServiceId ? { scheduled_service_id: scheduledServiceId } : {}),
           ...(address ? { property_address: address } : {}),
           ...(refresh ? { refresh: true } : {}),
@@ -223,7 +221,6 @@ export default function WdoIntelligenceBar({
       const fd = new FormData();
       if (projectId) fd.append('project_id', projectId);
       if (customerId) fd.append('customer_id', customerId);
-      if (serviceRecordId) fd.append('service_record_id', serviceRecordId);
       if (scheduledServiceId) fd.append('scheduled_service_id', scheduledServiceId);
       if (address) fd.append('property_address', address);
       fd.append('findings', JSON.stringify(findings || {}));

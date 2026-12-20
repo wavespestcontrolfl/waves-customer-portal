@@ -33,11 +33,14 @@ function rows(value) {
 
 const FEEDS = {
   sms: {
-    load: (signal) => adminFetch("/admin/communications/log?needsResponse=true&limit=25", { signal }),
+    // excludeHandled: a conversation marked Done on the phone is not open work here either.
+    load: (signal) => adminFetch("/admin/communications/log?needsResponse=true&excludeHandled=true&limit=25", { signal }),
     fallbackErr: "Could not load unresolved texts.",
     parse: (d) => {
-      const items = rows(d?.messages).filter((m) => m?.responseNeedsResponse === true);
-      return { items, total: items.length, hasMore: Boolean(d?.hasMore) };
+      const page = rows(d?.messages);
+      const items = page.filter((m) => m?.responseNeedsResponse === true);
+      // The server lists every waiting text before any history, so a page that reached history has them all.
+      return { items, total: items.length, hasMore: Boolean(d?.hasMore) && items.length === page.length };
     },
   },
   leads: {
@@ -170,7 +173,7 @@ export default function WorkQueue() {
           <QueueGroup icon={MessageSquare} title="Needs a reply" state={feeds.sms} emptyText="No unresolved texts right now." viewAllTo={SMS_ALL} viewAllLabel="View texts" onRetry={() => loadFeed("sms")}
             renderRow={(m) => <QueueRow key={m.id || m.twilioSid} to={smsHref(m)} primary={m.customerName || m.from || "Unknown sender"} secondary={(m.body || "").trim() || (m.media?.length ? "Media attachment" : "No text")} when={fmtWhen(m.createdAt)} />} />
           <QueueGroup icon={UserCheck} title="Lead follow-ups" state={feeds.leads} emptyText="No lead follow-ups waiting right now." viewAllTo={LEADS_ALL} viewAllLabel="View leads" onRetry={() => loadFeed("leads")}
-            renderRow={(x) => <QueueRow key={`${x.bucket || x._bucketLabel}-${x.leadId || x.estimateId || x.hotClickId}`} to={leadHref(x)} primary={x.name || "Lead"} badge={x._bucketLabel} secondary={[x.serviceLabel, x.city].filter(Boolean).join(" · ") || "Open lead"} when={fmtWhen(x.sortAt || x.clickedAt || x.draftCreatedAt || x.createdAt)} />} />
+            renderRow={(x) => <QueueRow key={`${x.bucket || x._bucketLabel}-${x.hotClickId || x.leadId || x.estimateId}`} to={leadHref(x)} primary={x.name || "Lead"} badge={x._bucketLabel} secondary={[x.serviceLabel, x.city].filter(Boolean).join(" · ") || "Open lead"} when={fmtWhen(x.sortAt || x.clickedAt || x.draftCreatedAt || x.createdAt)} />} />
         </div>
       </section>
       <section aria-label="Missed calls for review" className="space-y-2">

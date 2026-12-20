@@ -7,13 +7,12 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const rows = { value: [] };
+const rows = { value: [], error: '' };
 const requestPhotos = { value: [], unavailableCount: 0, error: '' };
 vi.mock('../../lib/adminFetch', () => ({
   adminFetch: vi.fn(async (url) => {
-    if (url.endsWith('/photos') && requestPhotos.error) {
-      return { ok: false, status: 503, json: async () => ({ error: requestPhotos.error }) };
-    }
+    const { error } = url.endsWith('/photos') ? requestPhotos : rows;
+    if (error) return { ok: false, status: 503, json: async () => ({ error }) };
     return {
       ok: true,
       json: async () => (url.endsWith('/photos')
@@ -29,6 +28,7 @@ import CustomerRequestsPanel from './CustomerRequestsPanel';
 afterEach(() => cleanup());
 beforeEach(() => {
   rows.value = [];
+  rows.error = '';
   requestPhotos.value = [];
   requestPhotos.unavailableCount = 0;
   requestPhotos.error = '';
@@ -113,5 +113,17 @@ describe('CustomerRequestsPanel property line', () => {
 
     expect(await screen.findByAltText('Photo 1 for Brown patch')).toHaveAttribute('src', requestPhotos.value[0]);
     expect(adminFetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('offers Try again when the list itself does not load', async () => {
+    rows.value = [{ id: 'r1', status: 'new', subject: 'Ants in kitchen', category: 'pest_sighting' }];
+    rows.error = 'Server busy';
+    render(<CustomerRequestsPanel customerId="c1" />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server busy');
+    rows.error = '';
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Ants in kitchen')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

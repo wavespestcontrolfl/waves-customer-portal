@@ -11,6 +11,13 @@ import {
 const MAPS_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "";
 const DEFAULT_CENTER = { lat: 27.4989, lng: -82.5748 };
 const ADDRESS_FIELDS = ["address_line1", "address_line2", "city", "state", "zip"];
+// Match resolveSchema in server/routes/admin-customer-geocodes.js.
+const ADDRESS_FORMATS = [
+  ["address_line1", /^\d+[A-Za-z-]*\s+\S/, "Start the address with the house number."],
+  ["city", /\S/],
+  ["state", /^[A-Za-z]{2}$/, "Use the 2-letter state."],
+  ["zip", /^\d{5}(?:-\d{4})?$/, "Use a 5-digit ZIP."],
+];
 
 function coordinate(value, min, max) {
   if (value == null || String(value).trim() === "") return null;
@@ -108,14 +115,13 @@ export default function CustomerGeocodeReviewForm({
   const address = Object.fromEntries(ADDRESS_FIELDS.map((key) => [key, draft[key].trim()]));
   const originalAddress = initialDraft(record);
   const addressChanged = ADDRESS_FIELDS.some((key) => address[key] !== originalAddress[key].trim());
-  const addressComplete = ["address_line1", "city", "state", "zip"].every((key) => address[key])
-    && /^\d+[A-Za-z-]*\s+\S/.test(address.address_line1);
+  const wrongFields = ADDRESS_FORMATS.filter(([key, format]) => !format.test(address[key]));
+  const formatError = wrongFields.filter(([key]) => address[key]).map(([, , message]) => message).join(" ");
   // Match server/services/service-area.js; this is a routing sanity check.
   const coordinatesValid = coordinate(draft.latitude, 26.3, 27.95) !== null
     && coordinate(draft.longitude, -82.9, -81.5) !== null;
   const canConfirmOutsideArea = !conflicted && !unavailable && draft.evidence.trim() && draft.confirmed;
-  const canVerify = canConfirmOutsideArea && addressComplete && coordinatesValid;
-  const retryAvailable = !hasCompletePin(record.customer);
+  const canVerify = canConfirmOutsideArea && !wrongFields.length && coordinatesValid;
   const mapQuery = addressText({ ...record.customer, ...draft });
 
   const verify = () => onResolve({
@@ -150,6 +156,7 @@ export default function CustomerGeocodeReviewForm({
             <Input aria-label="ZIP" value={draft.zip} disabled={saving} onChange={(event) => set("zip", event.target.value)} />
           </label>
         </div>
+        {formatError && <div role="alert" className="sm:col-span-2 text-14 text-alert-fg">{formatError}</div>}
       </div>
       {MAPS_KEY ? (
         <GooglePinPicker latitude={draft.latitude} longitude={draft.longitude} disabled={saving} onChange={(lat, lng) => {
@@ -202,7 +209,7 @@ export default function CustomerGeocodeReviewForm({
         >
           Mark saved address outside service area
         </Button>
-        {retryAvailable && (
+        {!hasCompletePin(record.customer) && (
           <Button variant="secondary" onClick={() => onResolve({ revision: record.revision, action: "retry" })} disabled={saving || conflicted || unavailable || addressChanged}>Retry saved address</Button>
         )}
         <Button variant="secondary" onClick={onCancel} disabled={cancelDisabled}>Cancel</Button>

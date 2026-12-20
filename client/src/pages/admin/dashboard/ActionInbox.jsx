@@ -35,6 +35,10 @@ const CHECK_NAMES = new Map([
   ["leads_unattributed_7d", "leads missing a source"],
   ["builder_warranty_expiring", "builder termite warranties expiring"],
   ["customer_duplicates_review", "possible duplicate customers"],
+  ["specialty_unsent_drafts_4h", "specialty quotes not sent"],
+  ["specialty_viewed_unaccepted_24h", "specialty quotes viewed, not accepted"],
+  ["ai_escalations_pending", "portal chat escalations"],
+  ["service_requests_new", "customer service requests"],
 ]);
 
 // "2 checks couldn't run: failed payments today and 1 more." — null when every

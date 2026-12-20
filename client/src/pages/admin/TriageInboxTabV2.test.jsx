@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render as renderPlain, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adminFetch } from '../../utils/admin-fetch';
 import TriageInboxTabV2, { CallPrepayEvidence, ConfirmEvidence, FamilyEvidence, NameSpellingEvidence, PhoneYesEvidence } from './TriageInboxTabV2';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
+
+const render = (ui) => renderPlain(ui, { wrapper: MemoryRouter });
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -43,6 +46,19 @@ describe('reschedule proposal controls', () => {
     expect(screen.queryByText(/add a note/i)).not.toBeInTheDocument();
   });
 
+  it('treats a cancellation request like a reschedule: no verdict, a way to Promises, and its own dismissal', async () => {
+    const cancel = { ...proposal, id: 'cancel', first_name: 'Cancel', payload: { cancel_proposal: { quote: 'Please cancel it.' } } };
+    adminFetch.mockImplementation(async (url) => (url.startsWith('/admin/triage?')
+      ? { items: [cancel], counts: { open: 1, resolved: 0, dismissed: 0 } } : { success: true }));
+    render(<TriageInboxTabV2 />);
+    const card = (await screen.findByText('Cancel Card')).closest('.py-4');
+    expect(within(card).queryByRole('button', { name: /accept|deny/i })).not.toBeInTheDocument();
+    expect(within(card).getByRole('link', { name: 'Review in Promises' })).toHaveAttribute('href', '/admin/communications#tab=owed');
+    fireEvent.click(within(card).getByRole('button', { name: /dismiss/i }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/call-recordings/proposals/cancel/dismiss',
+      { method: 'POST', body: JSON.stringify({ expected_at: cancel.updated_at }) }));
+  });
+
   it('preserves proposal siblings after accepting another card on the call', async () => {
     render(<TriageInboxTabV2 />);
     const ordinaryCard = (await screen.findByText('Ordinary Card')).closest('.py-4');
@@ -50,6 +66,34 @@ describe('reschedule proposal controls', () => {
     await waitFor(() => expect(screen.queryByText('Ordinary Card')).not.toBeInTheDocument());
     expect(adminFetch.mock.calls.filter(([url]) => url.startsWith('/admin/triage?'))).toHaveLength(2);
     expect(screen.getByText('Proposal Card')).toBeInTheDocument();
+  });
+});
+
+describe('cards a call verdict cannot settle', () => {
+  const list = (item) => ({ items: [item], counts: { open: 1, resolved: 0, dismissed: 0 } });
+
+  it('offers Resolve, not Accept or Deny, on a billing hold for an unlinked payer', async () => {
+    const hold = { ...ordinary, id: 'hold', first_name: 'Payer', feedback_verdict: null, reason_code: 'unresolved_billing_party' };
+    adminFetch.mockImplementation(async (url) => (url.startsWith('/admin/triage?') ? list(hold) : { ok: true }));
+    render(<TriageInboxTabV2 isAdmin />);
+    const card = (await screen.findByText('Payer Card')).closest('.py-4');
+    expect(within(card).queryByRole('button', { name: /accept|deny/i })).not.toBeInTheDocument();
+    fireEvent.click(within(card).getByRole('button', { name: 'Resolve' }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/triage/hold/resolve',
+      { method: 'PUT', body: JSON.stringify({ expected_updated_at: hold.updated_at }) }));
+  });
+
+  it('shows the instruction when Resolve is refused, instead of saying the card changed', async () => {
+    const unnamed = { ...ordinary, id: 'unnamed', first_name: 'Unnamed', feedback_verdict: null, reason_code: 'missing_first_name' };
+    adminFetch.mockImplementation(async (url) => {
+      if (url.startsWith('/admin/triage?')) return list(unnamed);
+      throw Object.assign(new Error('Enter the first name on the customer record first'), { status: 409, code: 'FIRST_NAME_STILL_MISSING' });
+    });
+    render(<TriageInboxTabV2 isAdmin />);
+    const card = (await screen.findByText('Unnamed Card')).closest('.py-4');
+    fireEvent.click(within(card).getByRole('button', { name: 'Resolve' }));
+    expect(await screen.findByText('Enter the first name on the customer record first')).toBeInTheDocument();
+    expect(screen.queryByText(/This card changed since it loaded/)).not.toBeInTheDocument();
   });
 });
 

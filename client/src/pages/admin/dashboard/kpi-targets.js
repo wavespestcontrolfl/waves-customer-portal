@@ -31,7 +31,7 @@ export const KPI_METRIC_LABELS = {
   collection_rate: "Collection rate (%)",
   recurring_autopay_pct: "Autopay coverage — recurring plans (%)",
   net_customers: "Net customers (month)",
-  net_mrr: "Net MRR (month, $)",
+  net_mrr: "Net plan revenue (month, $)",
 };
 
 // `targets` is the store fetch reshaped to { [metric]: row } (DashboardPageV2

@@ -200,7 +200,7 @@ describe("FillOpenHoursPanel", () => {
     expect(screen.queryByText(/Pat Lee/i)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Open quote" }));
-    expect(screen.getByTestId("location-spy")).toHaveTextContent("/admin/estimates?estimateId=est-exp-1");
+    expect(screen.getByTestId("location-spy")).toHaveTextContent("/admin/pipeline?tab=estimates&selectedQuote=est-exp-1");
 
     fireEvent.click(screen.getByRole("button", { name: "Lapsed / one-time (1)" }));
     expect(screen.getByText(/Chris Diaz/i)).toBeInTheDocument();

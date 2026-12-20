@@ -111,12 +111,11 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
 
   const clear = useCallback(() => {
     setQuery('');
-    setResults([]);
-    setError(null);
     inputRef.current?.focus();
   }, []);
 
   function handleSelect(svc) {
+    setQuery('');
     setOpen(false);
     inputRef.current?.blur();
     onSelect?.(svc);

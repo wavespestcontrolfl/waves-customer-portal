@@ -381,7 +381,8 @@ describe("DashboardPageV2 sections", () => {
     expect(heading.nextElementSibling).toHaveTextContent(/ · /);
 
     // One anchor <section> per command-center section.
-    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument());
+    // The first test pays for the cold load of every lazy section.
+    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 10000 });
     for (const id of ["today", "growth", "profit", "retention", "cash"]) {
       expect(document.getElementById(id)).toBeInTheDocument();
       expect(document.getElementById(id).tagName).toBe("SECTION");
@@ -396,7 +397,7 @@ describe("DashboardPageV2 sections", () => {
         ),
       ).toBe(true);
     }
-  });
+  }, 15000);
 
   it("keeps the existing cards, re-homed into their sections", async () => {
     renderPage();
@@ -411,6 +412,10 @@ describe("DashboardPageV2 sections", () => {
     );
     expect(document.getElementById("today")).toContainElement(
       screen.getByRole("link", { name: "Board alerts" }),
+    );
+    // The only screen that shows it.
+    expect(document.getElementById("today")).toContainElement(
+      screen.getByTestId("fill-open-hours-panel"),
     );
     expect(document.getElementById("today")).toContainElement(
       screen.getByText("Weekly ops scoreboard"),
@@ -529,8 +534,10 @@ describe("DashboardPageV2 sections", () => {
       screen.getByText("Prepaid Owed"),
     );
     expect(document.getElementById("cash")).toContainElement(
-      screen.getByText(/May ’26 snapshot · 1 live unsent draft/),
+      screen.getByText("May ’26 snapshot"),
     );
+    // Unsent drafts are their own number, in red while any wait.
+    expect(screen.getByText("Unsent Drafts").closest(".ui-card, [class*=rounded]")).toHaveTextContent("1 invoice, 3+ days old");
     expect(document.getElementById("cash")).toContainElement(
       screen.getByText("Cash forecast & runway"),
     );
@@ -540,7 +547,7 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("cash")).toContainElement(
       screen.getByText("Billing health"),
     );
-  });
+  }, 15000);
 
   it("moves the period selector into the sticky bar and switches periods", async () => {
     renderPage();
