@@ -1,8 +1,6 @@
 // client/src/pages/tech/TechLawnDiagnosticPage.jsx
 //
-// Tech portal Lawn Diagnostic capture flow (/tech/lawn-diagnostic).
-// Mobile-first, dark palette + Montserrat headings (CLAUDE.md tech rule —
-// NOT the customer warm tone or admin monochrome).
+// Lawn Diagnostic capture and review in the Field Ops workspace.
 //
 // Flow: capture photos -> AI diagnosis (analyze) -> review ->
 //       save internally / send prospect report / save as lead.
@@ -27,21 +25,6 @@ import { useTechBasePath } from '../../components/tech/techBasePath';
 const API = import.meta.env.VITE_API_URL || '';
 const MAX_PHOTOS = 5;
 
-// Inside the field workspace (.tech-field, tech-field.css) these resolve to the
-// Waves Admin look; the fallbacks are the same light values, for a render
-// outside it. `white` is text on an accent fill, `head` is a
-// heading, `sunk` is a field or sub-card sitting on a card.
-const D = {
-  bg: 'var(--tfx-bg, #fafaf9)', card: 'var(--tfx-card, #ffffff)', border: 'var(--tfx-border, #d6d3d1)',
-  teal: 'var(--tfx-accent, #1c1917)', green: 'var(--tfx-ok, #1c1917)', amber: 'var(--tfx-amber, #854d0e)', red: 'var(--tfx-red, #a32d2d)',
-  text: 'var(--tfx-text, #1c1917)', muted: 'var(--tfx-muted, #57534e)',
-  white: 'var(--tfx-on-accent, #ffffff)', head: 'var(--tfx-text, #1c1917)',
-  sunk: 'var(--tfx-bg, #fafaf9)', redBg: 'var(--tfx-red-bg, #fcebeb)', okBg: 'var(--tfx-card, #ffffff)',
-};
-const HEAD = "var(--tfx-font, 'Roboto', system-ui, sans-serif)";
-const BODY = "var(--tfx-font, 'Roboto', system-ui, sans-serif)";
-
-const SEVERITY_COLOR = { mild: D.green, moderate: D.amber, severe: D.red };
 const MODE_LABEL = {
   standard: 'Standard', conservative: 'Conservative', label_limited: 'Label-limited', minimal: 'Minimal',
 };
@@ -85,21 +68,64 @@ function mimeFromDataUrl(dataUrl, fallback = 'image/jpeg') {
   return m ? m[1] : fallback;
 }
 
-function btn(bg, fg = D.white, disabled = false) {
-  return {
-    minHeight: 46, padding: '0 16px', border: 'none', borderRadius: 4,
-    background: bg, color: fg, fontFamily: HEAD, fontWeight: 500, fontSize: 15,
-    cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.55 : 1,
-  };
+function DiagnosticPhotos({ photos, fileRef, onAdd, onRemove }) {
+  return (
+    <section className="tf-card tf-card-main">
+      <h2 className="tf-lawn-section-title">Photos ({photos.length}/{MAX_PHOTOS})</h2>
+      {photos.length ? (
+        <div className="tf-lawn-photos">
+          {photos.map((p) => (
+            <div key={p.id} className="tf-lawn-photo">
+              <img src={p.dataUrl} alt="lawn" className="tf-lawn-photo-img" />
+              <button type="button" onClick={() => onRemove(p.id)} aria-label="Remove photo" className="tf-lawn-photo-remove">
+                <span aria-hidden="true">×</span>
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <input ref={fileRef} type="file" accept="image/*" capture="environment" multiple onChange={(e) => onAdd(e.target.files)} style={{ display: 'none' }} />
+      {photos.length < MAX_PHOTOS ? (
+        <button type="button" onClick={() => fileRef.current?.click()} className="tf-button tf-btn-outline tf-lawn-add">+ Add photo</button>
+      ) : null}
+    </section>
+  );
 }
-const inputStyle = {
-  width: '100%', minWidth: 0, boxSizing: 'border-box', minHeight: 44, padding: '0 12px',
-  background: D.sunk, border: `1px solid ${D.border}`, borderRadius: 4,
-  color: D.text, fontSize: 16, fontFamily: BODY, outline: 'none',
-};
 
-function Card({ children, style }) {
-  return <div style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 6, padding: 16, marginBottom: 14, ...style }}>{children}</div>;
+function DiagnosisCard({ analysis, releaseMode, findings }) {
+  return (
+    <section className="tf-card tf-card-main">
+      <div className="tf-lawn-diag-head">
+        <h2>Diagnosis</h2>
+        {releaseMode ? (
+          <span className="tf-tag">{MODE_LABEL[releaseMode] || releaseMode}</span>
+        ) : null}
+      </div>
+      {analysis.customer_summary ? <p className="tf-lawn-summary">{analysis.customer_summary}</p> : null}
+      {findings.length ? (
+        <div className="tf-lawn-findings">
+          {findings.map((f, i) => (
+            <div key={`${f.name}-${i}`} className="tf-lawn-finding" data-severity={f.severity}>
+              <div className="tf-lawn-finding-head">
+                <strong className="tf-lawn-finding-name">{f.name}</strong>
+                <span className="tf-muted">{f.confidence}</span>
+              </div>
+              {f.customer_wording ? <p className="tf-muted">{f.customer_wording}</p> : null}
+              {f.confirmation_step ? <p className="tf-lawn-confirm">Confirm: {f.confirmation_step}</p> : null}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="tf-muted">No defensible finding from these photos — capture clearer or closer shots for a diagnosis you can send.</p>
+      )}
+      {analysis.watering?.customer_sequence ? (
+        <div className="tf-lawn-watering">
+          <div className="tf-lawn-eyebrow">Watering</div>
+          <p>{analysis.watering.customer_sequence}</p>
+        </div>
+      ) : null}
+    </section>
+  );
 }
 
 export default function TechLawnDiagnosticPage() {
@@ -121,11 +147,10 @@ export default function TechLawnDiagnosticPage() {
   const [notice, setNotice] = useState('');
   const fileRef = useRef(null);
 
-  const step = analysis ? 'review' : 'capture';
   const findings = analysis?.diagnosis?.findings || [];
   // Gate on having an analyzed report, NOT on findings — a minimal (no-diagnosis)
   // report is still a valid, sendable service summary (the no-block path).
-  const canActOnReport = !!analysis;
+  const reportDisabled = !!busy || !analysis;
 
   const addPhotos = async (fileList) => {
     setError('');
@@ -259,129 +284,84 @@ export default function TechLawnDiagnosticPage() {
   // the review step, so a tech who analyzed before filling contact details can still
   // enter them inline before sending instead of dead-ending on the send 422.
   const prospectInputs = (
-    <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
-      <input style={inputStyle} placeholder="Name" value={contact.name} onChange={(e) => setContact({ ...contact, name: e.target.value })} />
-      <input style={inputStyle} placeholder="Email" type="email" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} />
-      <input style={inputStyle} placeholder="Phone" type="tel" inputMode="tel" value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} />
-      <input style={inputStyle} placeholder="Street address" value={address.line1} onChange={(e) => setAddress({ ...address, line1: e.target.value })} />
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 72px 104px', gap: 8 }}>
-        <input style={inputStyle} placeholder="City" value={address.city} onChange={(e) => setAddress({ ...address, city: e.target.value })} />
-        <input style={inputStyle} placeholder="State" value={address.state} onChange={(e) => setAddress({ ...address, state: e.target.value })} />
-        <input style={inputStyle} placeholder="ZIP" inputMode="numeric" maxLength={10} value={address.zip} onChange={(e) => setAddress({ ...address, zip: e.target.value })} />
+    <div className="tf-lawn-fields">
+      <input className="tf-input" aria-label="Name" placeholder="Name" value={contact.name} onChange={(e) => setContact({ ...contact, name: e.target.value })} />
+      <input className="tf-input" aria-label="Email" placeholder="Email" type="email" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} />
+      <input className="tf-input" aria-label="Phone" placeholder="Phone" type="tel" inputMode="tel" value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} />
+      <input className="tf-input" aria-label="Street address" placeholder="Street address" value={address.line1} onChange={(e) => setAddress({ ...address, line1: e.target.value })} />
+      <div className="tf-lawn-city-row">
+        <input className="tf-input" aria-label="City" placeholder="City" value={address.city} onChange={(e) => setAddress({ ...address, city: e.target.value })} />
+        <input className="tf-input" aria-label="State" placeholder="State" value={address.state} onChange={(e) => setAddress({ ...address, state: e.target.value })} />
+        <input className="tf-input" aria-label="ZIP" placeholder="ZIP" inputMode="numeric" maxLength={10} value={address.zip} onChange={(e) => setAddress({ ...address, zip: e.target.value })} />
       </div>
     </div>
   );
 
   return (
-    <div style={{ maxWidth: 480, margin: '0 auto', color: D.text, fontFamily: BODY }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
-        <button type="button" onClick={() => navigate(visit ? `${techBase}?visit=${encodeURIComponent(visit)}` : techBase)} style={{ background: 'transparent', border: `1px solid ${D.border}`, color: D.text, padding: '8px 12px', borderRadius: 4, fontSize: 14, cursor: 'pointer' }}>
+    <div className="tf-page tf-lawn-page">
+      <div className="tf-page-heading">
+        <h1>Lawn Diagnostic</h1>
+        <button type="button" className="tf-button"
+          onClick={() => navigate(visit ? `${techBase}?visit=${encodeURIComponent(visit)}` : techBase)}>
           ← Back
         </button>
-        <h1 style={{ fontFamily: HEAD, fontSize: 20, fontWeight: 500, color: D.head, margin: 0 }}>Lawn Diagnostic</h1>
       </div>
 
-      {error ? <Card style={{ borderColor: D.red, background: D.redBg }}><span style={{ color: D.red }}>{error}</span></Card> : null}
-      {notice ? <Card style={{ borderColor: D.green, background: D.okBg }}><span style={{ color: D.green }}>{notice}</span></Card> : null}
+      {error ? <div role="alert" className="tf-alert tf-error">{error}</div> : null}
+      {notice ? <div role="status" className="tf-alert tf-signoff-ok">{notice}</div> : null}
 
-      {step === 'capture' ? (
-        <>
-          <Card>
-            <div style={{ fontFamily: HEAD, fontWeight: 500, fontSize: 16, color: D.head, marginBottom: 10 }}>Photos ({photos.length}/{MAX_PHOTOS})</div>
-            {photos.length ? (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(90px, 1fr))', gap: 8, marginBottom: 12 }}>
-                {photos.map((p) => (
-                  <div key={p.id} style={{ position: 'relative' }}>
-                    <img src={p.dataUrl} alt="lawn" style={{ width: '100%', height: 90, objectFit: 'cover', borderRadius: 4, border: `1px solid ${D.border}` }} />
-                    <button onClick={() => setPhotos((arr) => arr.filter((x) => x.id !== p.id))} aria-label="Remove photo"
-                      style={{ position: 'absolute', top: 0, right: 0, width: 44, height: 44, display: 'inline-flex', alignItems: 'flex-start', justifyContent: 'flex-end', padding: 4, border: 'none', background: 'transparent', cursor: 'pointer' }}>
-                      <span style={{ width: 24, height: 24, borderRadius: 999, background: 'rgba(0,0,0,0.65)', color: '#fff', fontSize: 14, lineHeight: '24px', textAlign: 'center' }}>×</span>
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            <input ref={fileRef} type="file" accept="image/*" capture="environment" multiple onChange={(e) => addPhotos(e.target.files)} style={{ display: 'none' }} />
-            {photos.length < MAX_PHOTOS ? (
-              <button onClick={() => fileRef.current?.click()} style={btn(D.sunk, D.teal)}>+ Add photo</button>
-            ) : null}
-          </Card>
+      {!analysis ? (
+        <div className="tf-stack">
+          <DiagnosticPhotos photos={photos} fileRef={fileRef} onAdd={addPhotos}
+            onRemove={id => setPhotos(arr => arr.filter(photo => photo.id !== id))} />
 
-          <Card>
-            <button onClick={() => setShowProspect((s) => !s)} style={{ ...btn('transparent', D.muted), padding: 0, minHeight: 0, fontWeight: 500 }}>
+          <section className="tf-card tf-card-main">
+            <button type="button" className="tf-button tf-ghost tf-lawn-toggle"
+              onClick={() => setShowProspect((s) => !s)} aria-expanded={showProspect}>
               {showProspect ? '▾' : '▸'} Prospect details (for sending a report)
             </button>
             {showProspect ? prospectInputs : null}
-          </Card>
+          </section>
 
-          <button onClick={analyze} disabled={busy === 'analyze' || !photos.length} style={{ ...btn(D.teal), width: '100%' }}>
+          <button type="button" onClick={analyze} disabled={busy === 'analyze' || !photos.length}
+            className="tf-button tf-primary tf-lawn-submit">
             {busy === 'analyze' ? 'Analyzing…' : 'Analyze lawn'}
           </button>
-        </>
+        </div>
       ) : (
-        <>
-          <Card>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <div style={{ fontFamily: HEAD, fontWeight: 500, fontSize: 16, color: D.head }}>Diagnosis</div>
-              {meta.releaseMode ? (
-                <span style={{ padding: '4px 10px', borderRadius: 4, background: D.sunk, border: `1px solid ${D.border}`, color: D.muted, fontSize: 12, fontWeight: 500, fontFamily: HEAD }}>
-                  {MODE_LABEL[meta.releaseMode] || meta.releaseMode}
-                </span>
-              ) : null}
-            </div>
-            {analysis?.customer_summary ? <p style={{ margin: '0 0 12px', color: D.text, fontSize: 14, lineHeight: 1.55 }}>{analysis.customer_summary}</p> : null}
-            {findings.length ? (
-              <div style={{ display: 'grid', gap: 8 }}>
-                {findings.map((f, i) => (
-                  <div key={`${f.name}-${i}`} style={{ background: D.sunk, border: `1px solid ${D.border}`, borderLeft: `4px solid ${SEVERITY_COLOR[f.severity] || D.teal}`, borderRadius: 4, padding: '10px 12px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                      <span style={{ fontFamily: HEAD, fontWeight: 500, fontSize: 14, color: D.head }}>{f.name}</span>
-                      <span style={{ color: D.muted, fontSize: 12 }}>{f.confidence}</span>
-                    </div>
-                    {f.customer_wording ? <div style={{ color: D.muted, fontSize: 13, marginTop: 4, lineHeight: 1.5 }}>{f.customer_wording}</div> : null}
-                    {f.confirmation_step ? <div style={{ color: D.amber, fontSize: 12, marginTop: 4 }}>Confirm: {f.confirmation_step}</div> : null}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p style={{ color: D.muted, fontSize: 14, margin: 0 }}>No defensible finding from these photos — capture clearer or closer shots for a diagnosis you can send.</p>
-            )}
-            {analysis?.watering?.customer_sequence ? (
-              <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${D.border}` }}>
-                <div style={{ color: D.muted, fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4 }}>Watering</div>
-                <div style={{ color: D.text, fontSize: 13, lineHeight: 1.5 }}>{analysis.watering.customer_sequence}</div>
-              </div>
-            ) : null}
-          </Card>
+        <div className="tf-stack">
+          <DiagnosisCard analysis={analysis} releaseMode={meta.releaseMode} findings={findings} />
 
           {sendResult ? (
-            <Card style={{ borderColor: D.green }}>
-              <div style={{ fontFamily: HEAD, fontWeight: 500, color: D.head, marginBottom: 8 }}>Report link ready</div>
-              <div style={{ wordBreak: 'break-all', color: D.teal, fontSize: 13, marginBottom: 10 }}>{sendResult.url}</div>
-              <button onClick={copyLink} style={btn(D.green)}>Copy link</button>
-            </Card>
+            <section className="tf-card tf-card-main tf-lawn-ready">
+              <h2>Report link ready</h2>
+              <p className="tf-lawn-link">{sendResult.url}</p>
+              <div className="tf-actions">
+                <button type="button" onClick={copyLink} className="tf-button tf-primary">Copy link</button>
+              </div>
+            </section>
           ) : null}
 
-          <Card>
-            <div style={{ fontFamily: HEAD, fontWeight: 500, fontSize: 16, color: D.head }}>Prospect details</div>
-            <div style={{ color: D.muted, fontSize: 12, marginTop: 4 }}>A name plus an email or address is required to send a report.</div>
+          <section className="tf-card tf-card-main">
+            <h2>Prospect details</h2>
+            <p className="tf-muted">A name plus an email or address is required to send a report.</p>
             {prospectInputs}
-          </Card>
+          </section>
 
-          <div style={{ display: 'grid', gap: 8 }}>
-            <button onClick={saveInternal} disabled={!!busy || !canActOnReport} style={btn(D.sunk, D.teal, !!busy || !canActOnReport)}>
+          <div className="tf-lawn-actions">
+            <button type="button" onClick={saveInternal} disabled={reportDisabled} className="tf-button tf-btn-outline">
               {busy === 'save' ? 'Saving…' : 'Save internally'}
             </button>
-            <button onClick={sendReport} disabled={!!busy || !canActOnReport} style={btn(D.teal, D.white, !!busy || !canActOnReport)}>
+            <button type="button" onClick={sendReport} disabled={reportDisabled} className="tf-button tf-primary tf-lawn-submit">
               {busy === 'send' ? 'Sending…' : sendResult ? 'Re-send report' : 'Send prospect report'}
             </button>
-            <button onClick={saveAsLead} disabled={!!busy || !!leadId} style={btn(D.sunk, D.green, !!busy || !!leadId)}>
+            <button type="button" onClick={saveAsLead} disabled={!!busy || !!leadId} className="tf-button tf-btn-outline">
               {busy === 'lead' ? 'Saving…' : leadId ? 'Saved as lead ✓' : 'Save as lead'}
             </button>
-            <button onClick={reset} disabled={!!busy} style={btn('transparent', D.muted, !!busy)}>Start over</button>
+            <button type="button" onClick={reset} disabled={!!busy} className="tf-button tf-ghost">Start over</button>
           </div>
-          {analysis && !findings.length ? <p style={{ color: D.muted, fontSize: 12, marginTop: 10 }}>No specific diagnosis from these photos — you can still send a calm service-summary report.</p> : null}
-        </>
+          {!findings.length ? <p className="tf-muted">No specific diagnosis from these photos — you can still send a calm service-summary report.</p> : null}
+        </div>
       )}
     </div>
   );
