@@ -138,9 +138,6 @@ describe('SMS "To" phone lookup and exact-typed-number guard', () => {
       if (u.includes('/admin/communications/log')) {
         return { ok: true, json: async () => ({ messages: [], hasMore: false, page: 1 }) };
       }
-      if (u.includes('/admin/communications/stats')) {
-        return { ok: true, json: async () => ({}) };
-      }
       return { ok: true, json: async () => ({}) };
     });
     vi.stubGlobal('fetch', fetchMock);

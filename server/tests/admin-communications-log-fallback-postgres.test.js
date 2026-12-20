@@ -28,7 +28,9 @@ jest.mock('../services/sms-auto-send', () => ({}));
 jest.mock('../services/messaging/send-customer-message', () => ({}));
 jest.mock('../services/sendgrid-mail', () => ({}));
 jest.mock('../services/ops-digest', () => ({}));
-jest.mock('../utils/known-caller-phone', () => ({ findKnownCallerCustomer: jest.fn(async () => null) }));
+jest.mock('../utils/known-caller-phone', () => ({
+  ...jest.requireActual('../utils/known-caller-phone'), findKnownCallerCustomer: jest.fn(async () => null),
+}));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, res, next) => req.headers.authorization === 'Bearer qa'
     ? next() : res.sendStatus(401),
@@ -91,11 +93,19 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
       -- the unanswered-text read always checks staff actions (a visit a person booked, a payment a person recorded)
       CREATE TEMP TABLE scheduled_services (
         id uuid PRIMARY KEY, customer_id uuid, created_at timestamptz NOT NULL DEFAULT now(),
-        recurring_parent_id uuid, source_action varchar(60), status varchar(30)
+        recurring_parent_id uuid, source_action varchar(60), source varchar(60), service_type text, status varchar(30)
       );
       CREATE TEMP TABLE invoices (id uuid PRIMARY KEY, customer_id uuid, payment_recorded_at timestamptz, payment_recorded_by text);
-      CREATE TEMP TABLE customers (id uuid PRIMARY KEY, phone text, first_name text, last_name text, deleted_at timestamptz, updated_at timestamptz DEFAULT now());
-      CREATE TEMP TABLE conversations (id uuid PRIMARY KEY, customer_id uuid, channel text, our_endpoint_id text, contact_phone text, unknown_contact boolean DEFAULT false);
+      CREATE TEMP TABLE customers (id uuid PRIMARY KEY, phone text, first_name text, last_name text, company_name text, pipeline_stage text, deleted_at timestamptz, updated_at timestamptz DEFAULT now(),
+        secondary_phone text, secondary_contact_name text, service_contacts_consent_at timestamptz, service_preferences jsonb,
+        service_contact_name text, service_contact_phone text, service_contact_email text, service_contact_role text,
+        service_contact2_name text, service_contact2_phone text, service_contact2_email text, service_contact2_role text,
+        service_contact3_name text, service_contact3_phone text, service_contact3_email text, service_contact3_role text,
+        address_line1 text, address_line2 text, city text, zip text);
+      CREATE TEMP TABLE sms_spam_senders (phone varchar(20) PRIMARY KEY);
+      CREATE TEMP TABLE leads (id uuid PRIMARY KEY, customer_id uuid, phone text, first_name text, last_name text, status text, converted_at timestamptz, deleted_at timestamptz);
+      CREATE TEMP TABLE conversations (id uuid PRIMARY KEY, customer_id uuid, channel text, our_endpoint_id text, contact_phone text, unknown_contact boolean DEFAULT false,
+        metadata jsonb, inbox_handled_at timestamptz, inbox_handled_by uuid, inbox_pinned_at timestamptz);
       CREATE TEMP TABLE messages (id uuid PRIMARY KEY, conversation_id uuid, channel text, direction text, body text,
         media jsonb DEFAULT '[]', author_type text, delivery_status text, message_type text, is_read boolean, read_at timestamptz,
         metadata jsonb DEFAULT '{}', twilio_sid text, created_at timestamptz DEFAULT now());
@@ -105,7 +115,7 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
       CREATE TEMP TABLE messaging_audit_log (id bigserial PRIMARY KEY, provider_message_id text, channel text,
         metadata jsonb DEFAULT '{}', created_at timestamptz DEFAULT now());
       CREATE TEMP TABLE message_drafts (id uuid PRIMARY KEY, intent text, sms_log_id uuid);
-      CREATE TEMP TABLE blocked_numbers (id uuid PRIMARY KEY, number text);
+      CREATE TEMP TABLE blocked_numbers (id uuid PRIMARY KEY, number text, block_type text);
       CREATE TEMP TABLE inbound_sms_optout_receipts (
         message_sid text PRIMARY KEY, phone text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now());
       -- the pending search reads calls that answered an inbound text
@@ -121,6 +131,22 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
   });
   beforeEach(async () => {
     await mockPg.raw('TRUNCATE customers, conversations, messages, sms_log, messaging_audit_log, message_drafts, blocked_numbers, inbound_sms_optout_receipts');
+  });
+
+  test('a search finds texts by kind and direction, as whole words only', async () => {
+    const conversationId = await insertThread({ contactPhone: '+19415559880', body: 'Synthetic question' });
+    const outbound = (messageType, body) => mockPg('messages').insert({
+      id: randomUUID(), conversation_id: conversationId, channel: 'sms', direction: 'outbound', body, message_type: messageType, delivery_status: 'sent',
+    });
+    await outbound('appointment_reminder', 'See you at nine');
+    await outbound('review_request', 'How did we do');
+    await outbound('billing_notice', 'Synthetic balance');
+    const found = async (search) => (await getLog(`?search=${encodeURIComponent(search)}`)).body.messages.map((row) => row.body).sort();
+    expect(await found('Reminders')).toEqual(['See you at nine']);
+    expect(await found('review request')).toEqual(['How did we do']);
+    expect(await found('inbound')).toEqual(['Synthetic question']);
+    expect(await found('outbound')).toEqual(['How did we do', 'See you at nine', 'Synthetic balance']);
+    expect(await found('Bill')).toEqual([]);
   });
 
   test('pending search returns the matching peer history with the unanswered row first', async () => {
@@ -173,12 +199,12 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
       id: pendingId, conversation_id: conversationId, channel: 'sms', direction: 'inbound',
       body: 'Can you confirm the original address?', author_type: 'customer',
       delivery_status: 'received', message_type: 'inbound', twilio_sid: sid,
-      created_at: '2026-09-23T12:00:00Z',
+      created_at: '2026-09-30T12:00:00Z',
     });
     await mockPg('sms_log').insert({
       customer_id: customerId, direction: 'inbound', from_phone: originalPhone, to_phone: ours,
       message_body: 'Can you confirm the original address?', message_type: 'inbound',
-      status: 'received', twilio_sid: sid, created_at: '2026-09-23T12:00:00Z',
+      status: 'received', twilio_sid: sid, created_at: '2026-09-30T12:00:00Z',
     });
     await mockPg('customers').where({ id: customerId }).update({ phone: changedPhone });
     await mockPg('conversations').where({ id: conversationId }).update({ contact_phone: changedPhone });
@@ -186,12 +212,12 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
       id: replyId, conversation_id: conversationId, channel: 'sms', direction: 'outbound',
       body: 'Reply sent to the new number', author_type: 'admin', delivery_status: 'sent',
       message_type: 'manual', twilio_sid: 'SM-new-number-reply',
-      created_at: '2026-09-23T12:01:00Z',
+      created_at: '2026-09-30T12:01:00Z',
     });
     await mockPg('sms_log').insert({
       customer_id: customerId, direction: 'outbound', from_phone: ours, to_phone: changedPhone,
       message_body: 'Reply sent to the new number', message_type: 'manual', status: 'sent',
-      twilio_sid: 'SM-new-number-reply', created_at: '2026-09-23T12:01:00Z',
+      twilio_sid: 'SM-new-number-reply', created_at: '2026-09-30T12:01:00Z',
     });
 
     const pending = await getLog('?needsResponse=true');
@@ -236,30 +262,30 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
         id: statementId, conversation_id: conversationId, channel: 'sms', direction: 'outbound',
         body: 'The work is complete.', author_type: 'admin', delivery_status: 'sent',
         message_type: 'manual', twilio_sid: 'SM-canonical-statement',
-        created_at: '2026-09-23T12:00:00Z',
+        created_at: '2026-09-30T12:00:00Z',
       },
       {
         id: okayId, conversation_id: conversationId, channel: 'sms', direction: 'inbound',
         body: 'Okay', author_type: 'customer', delivery_status: 'received',
         message_type: 'inbound', twilio_sid: 'SM-canonical-okay',
-        created_at: '2026-09-23T12:02:00Z',
+        created_at: '2026-09-30T12:02:00Z',
       },
     ]);
     await mockPg('sms_log').insert([
       {
         direction: 'outbound', from_phone: ours, to_phone: contactPhone,
         message_body: 'The work is complete.', message_type: 'manual', status: 'sent',
-        twilio_sid: 'SM-canonical-statement', created_at: '2026-09-23T12:00:00Z',
+        twilio_sid: 'SM-canonical-statement', created_at: '2026-09-30T12:00:00Z',
       },
       {
         direction: 'outbound', from_phone: ours, to_phone: contactPhone,
         message_body: 'Does 9am work?', message_type: 'manual', status: 'sent',
-        twilio_sid: 'SM-legacy-only-question', created_at: '2026-09-23T12:01:00Z',
+        twilio_sid: 'SM-legacy-only-question', created_at: '2026-09-30T12:01:00Z',
       },
       {
         direction: 'inbound', from_phone: contactPhone, to_phone: ours,
         message_body: 'Okay', message_type: 'inbound', status: 'received',
-        twilio_sid: 'SM-canonical-okay', created_at: '2026-09-23T12:02:00Z',
+        twilio_sid: 'SM-canonical-okay', created_at: '2026-09-30T12:02:00Z',
       },
     ]);
 
@@ -424,22 +450,22 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
       {
         id: inboundMessageId, conversation_id: conversationId, channel: 'sms', direction: 'inbound',
         body: 'Can you check the gate?', author_type: 'customer', twilio_sid: 'SM-anchor-exact',
-        created_at: '2026-09-23T12:00:00Z',
+        created_at: '2026-09-30T12:00:00Z',
       },
       {
         id: outboundMessageId, conversation_id: conversationId, channel: 'sms', direction: 'outbound',
         body: 'Yes, we can.', author_type: 'admin', twilio_sid: 'SM-reply-exact',
-        message_type: 'ai_approved', delivery_status: 'sent', created_at: '2026-09-23T12:00:10Z',
+        message_type: 'ai_approved', delivery_status: 'sent', created_at: '2026-09-30T12:00:10Z',
       },
     ]);
     await mockPg('sms_log').insert([
       {
         id: inboundLogId, twilio_sid: 'SM-anchor-exact', direction: 'inbound',
-        message_type: 'inbound', status: 'received', created_at: '2026-09-23T12:00:00Z',
+        message_type: 'inbound', status: 'received', created_at: '2026-09-30T12:00:00Z',
       },
       {
         twilio_sid: 'SM-reply-exact', direction: 'outbound', message_type: 'ai_approved',
-        status: 'sent', metadata: { draft_id: draftId }, created_at: '2026-09-23T12:00:04Z',
+        status: 'sent', metadata: { draft_id: draftId }, created_at: '2026-09-30T12:00:04Z',
       },
     ]);
     await mockPg('message_drafts').insert({ id: draftId, intent: 'reply', sms_log_id: inboundLogId });
@@ -450,8 +476,8 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
     expect(reply).toMatchObject({
       responseIsAnswer: true,
       responseReplyToMessageId: inboundMessageId,
-      responseCreatedAt: '2026-09-23T12:00:04.000Z',
-      createdAt: '2026-09-23T12:00:10.000Z',
+      responseCreatedAt: '2026-09-30T12:00:04.000Z',
+      createdAt: '2026-09-30T12:00:10.000Z',
     });
   });
 
@@ -504,10 +530,10 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
       delivery_status: direction === 'outbound' ? 'sent' : 'received',
       message_type: direction === 'outbound' ? 'manual' : 'inbound', created_at: createdAt,
     });
-    await insertMessage('2026-09-23T12:00:00Z', 'outbound', 'Does 9am work?');
-    await insertMessage('2026-09-23T12:01:00Z', 'inbound', 'Okay');
-    await insertMessage('2026-09-23T12:02:00Z', 'outbound', 'Your service is complete. Reply STOP to opt out.');
-    await insertMessage('2026-09-23T12:03:00Z', 'inbound', 'Thanks!');
+    await insertMessage('2026-09-30T12:00:00Z', 'outbound', 'Does 9am work?');
+    await insertMessage('2026-09-30T12:01:00Z', 'inbound', 'Okay');
+    await insertMessage('2026-09-30T12:02:00Z', 'outbound', 'Your service is complete. Reply STOP to opt out.');
+    await insertMessage('2026-09-30T12:03:00Z', 'inbound', 'Thanks!');
 
     const { status, body } = await getLog();
     expect(status).toBe(200);
@@ -525,24 +551,24 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
         unknown_contact: true, contact_phone: contactPhone,
       });
       await mockPg('inbound_sms_optout_receipts').insert({
-        message_sid: 'SM-delayed-stop', phone: contactPhone, applied_at: '2026-09-23T12:01:00Z',
+        message_sid: 'SM-delayed-stop', phone: contactPhone, applied_at: '2026-09-30T12:01:00Z',
       });
       await mockPg('messages').insert([
         {
           id: randomUUID(), conversation_id: conversationId, channel: 'sms', direction: 'inbound',
           body: 'Can you still come Friday?', author_type: 'customer', message_type: 'inbound',
-          twilio_sid: 'SM-real-question', created_at: '2026-09-23T12:02:00Z',
+          twilio_sid: 'SM-real-question', created_at: '2026-09-30T12:02:00Z',
         },
         {
           id: randomUUID(), conversation_id: conversationId, channel: 'sms', direction: 'inbound',
           body: 'STOP', author_type: 'customer', message_type: 'inbound',
-          twilio_sid: 'SM-delayed-stop', created_at: '2026-09-23T12:03:00Z',
+          twilio_sid: 'SM-delayed-stop', created_at: '2026-09-30T12:03:00Z',
         },
       ]);
       if (withLegacyStop) {
         await mockPg('sms_log').insert({
           twilio_sid: 'SM-delayed-stop', direction: 'inbound', message_type: 'opt_out',
-          status: 'received', created_at: '2026-09-23T12:03:00Z',
+          status: 'received', created_at: '2026-09-30T12:03:00Z',
         });
       }
 
@@ -551,11 +577,11 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
       expect(body.messages.find((message) => message.body === 'STOP')).toMatchObject({
         messageType: 'inbound',
         responseMessageType: 'opt_out',
-        createdAt: '2026-09-23T12:01:00.000Z',
+        createdAt: '2026-09-30T12:01:00.000Z',
       });
       expect(body.messages.find((message) => message.body === 'Can you still come Friday?')).toMatchObject({
         responseMessageType: 'inbound',
-        createdAt: '2026-09-23T12:02:00.000Z',
+        createdAt: '2026-09-30T12:02:00.000Z',
       });
     },
   );

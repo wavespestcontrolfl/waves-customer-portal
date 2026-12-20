@@ -73,7 +73,6 @@ describe('matcher', () => {
     ['POST', '/api/admin/communications/call', false],
     ['POST', '/api/admin/communications/sms', true],
     ['GET', '/api/admin/communications/agent-draft', true],
-    ['GET', '/api/admin/communications/stats', false],
     ['GET', '/api/dispatch/jobs', true],
     ['POST', '/api/admin/review-requests/trigger', true],
     ['GET', '/api/admin/reviews/send-time-preview', true],
