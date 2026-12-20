@@ -144,6 +144,11 @@ export function completionInvoicePrediction({
   oneTimeRecapOnly = false,
   visitOutcome = "completed",
 }) {
+  // An in-flight bank debit is not collectible. The server withholds
+  // both links until settlement, even for a visit with a positive price.
+  if (service.checkoutInvoiceStatus === 'processing') {
+    return { willInvoice: false, reviewAwaitsPayment: true };
+  }
   const hasVisitPrice = isPriced(visitPrice, applyingDiscounts);
   const predictionKind = predictionKindOf(service);
   const sibling = siblingInvoiceOf(service);
