@@ -34,10 +34,6 @@ function alertSearchText(item) {
   return [item?.label, item?.id, item?.severity, item?.amount != null ? `$${item.amount}` : ""].filter(Boolean).join(" ");
 }
 
-function staleVisitSearchText(item) {
-  return [item?.customer?.name, item?.metadata?.serviceType, item?.metadata?.scheduledDate, item?.metadata?.status, item?.metadata?.invoiceStatus].filter(Boolean).join(" ");
-}
-
 function dispatchAlertSearchText(alert) {
   const p = alert?.payload || {};
   return [
@@ -46,22 +42,6 @@ function dispatchAlertSearchText(alert) {
     p.customer_first_name, p.customer_last_name, p.service_type, p.message, p.date,
     Array.isArray(p.issues) ? p.issues.join(" ") : "",
   ].filter(Boolean).join(" ");
-}
-
-function filterStaleVisits(staleVisits, query) {
-  if (!staleVisits || !query) return staleVisits;
-  const visits = filterByText(staleVisits.visits || [], query, staleVisitSearchText);
-  const unbilledCompleted = filterByText(
-    staleVisits.unbilledCompleted || [],
-    query,
-    (row) => [row?.customerName, row?.serviceType, row?.scheduledDate].filter(Boolean).join(" "),
-  );
-  const ambiguousCharges = filterByText(
-    staleVisits.ambiguousCharges || [],
-    query,
-    (row) => [row?.invoiceNumber, row?.customerName].filter(Boolean).join(" "),
-  );
-  return { ...staleVisits, visits, unbilledCompleted, ambiguousCharges, total: visits.length, hasMore: false };
 }
 
 function TodayQuickBar({ today, todayError }) {
@@ -220,8 +200,6 @@ function NeedsYouTab({ overview, query }) {
     return filterByText(overview.alerts.alerts, query, alertSearchText);
   }, [overview.alerts, query]);
 
-  const filteredStaleVisits = useMemo(() => filterStaleVisits(overview.staleVisits, query), [overview.staleVisits, query]);
-
   return (
     <>
       <TodayQuickBar today={overview.today} todayError={overview.errors.today} />
@@ -234,10 +212,11 @@ function NeedsYouTab({ overview, query }) {
         <ActionFeedback error onRetry={() => overview.refresh()} className="mb-4">Action inbox is out of date.</ActionFeedback>
       )}
       <StaleVisitsCard
-        data={filteredStaleVisits}
+        data={overview.staleVisits}
         error={overview.errors.staleVisits}
         pending={overview.loading && !overview.staleVisits}
         onRetry={() => overview.refresh()}
+        query={query}
       />
     </>
   );

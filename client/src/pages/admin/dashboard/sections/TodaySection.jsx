@@ -37,29 +37,52 @@ function failedChecksMessage(failures) {
   return `${count} couldn't run: ${names.join(", ")}${unnamed > 0 ? ` and ${unnamed} more` : ""}.`;
 }
 
-function summarizeAlerts(alerts, alertsLoading, staleVisits) {
-  const list = Array.isArray(alerts) ? alerts : [];
-  const urgentCount = list.filter((a) => a.tier !== "standing").length;
-  const criticalCount = list.filter((a) => a.tier !== "standing" && a.severity === "critical").length;
+function formatCountPart(loading, unavailable, count, singular, plural, unavailableLabel) {
+  if (loading) return `loading ${plural}`;
+  if (unavailable) return unavailableLabel;
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function summarizeAlerts({ alerts, alertsLoading, staleVisits, errors, pending }) {
+  const urgent = (Array.isArray(alerts) ? alerts : []).filter((a) => a.tier !== "standing");
+  const criticalCount = urgent.filter((a) => a.severity === "critical").length;
+  const alertsPending = Boolean(alertsLoading && !alerts);
+  const alertsUnavailable = Boolean(errors.alerts && !alerts);
+  const stalePending = Boolean(pending.staleVisits && !staleVisits);
+  const staleUnavailable = Boolean(errors.staleVisits && !staleVisits);
   const overdueCount = Number(staleVisits?.total ?? staleVisits?.visits?.length ?? 0);
-  const summary = alertsLoading && !alerts
+
+  const summary = alertsPending && stalePending
     ? "Loading"
-    : `${urgentCount} open alert${urgentCount === 1 ? "" : "s"} · ${overdueCount} overdue visit${overdueCount === 1 ? "" : "s"}`;
-  return { totalCount: urgentCount + overdueCount, criticalCount, summary };
+    : [
+      formatCountPart(alertsPending, alertsUnavailable, urgent.length, "open alert", "open alerts", "alerts unavailable"),
+      formatCountPart(stalePending, staleUnavailable, overdueCount, "overdue visit", "overdue visits", "overdue visits unavailable"),
+    ].join(" · ");
+
+  return {
+    totalCount: urgent.length + overdueCount,
+    criticalCount,
+    incomplete: alertsUnavailable || staleUnavailable,
+    loading: alertsPending || stalePending,
+    summary,
+  };
 }
 
 function AlertsHandoffCard({ alerts, alertFailures, alertsLoading, staleVisits, errors, pending, onRetry }) {
-  const stats = summarizeAlerts(alerts, alertsLoading, staleVisits);
+  const stats = summarizeAlerts({ alerts, alertsLoading, staleVisits, errors, pending });
   const failedNote = failedChecksMessage(alertFailures);
+  const staleErrorText = staleVisits
+    ? "Overdue visits could not be refreshed. Showing last loaded data."
+    : "Overdue visits could not be loaded.";
 
   return (
     <Card className="mb-4">
       <CardHeader className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <CardTitle>Alerts</CardTitle>
-          {failedNote ? (
+          {failedNote || stats.incomplete ? (
             <Badge tone="neutral">incomplete</Badge>
-          ) : !alertsLoading && (
+          ) : !stats.loading && (
             <Badge tone={stats.criticalCount > 0 ? "alert" : "neutral"}>{stats.totalCount}</Badge>
           )}
         </div>
@@ -70,6 +93,11 @@ function AlertsHandoffCard({ alerts, alertFailures, alertsLoading, staleVisits, 
         {errors.alerts && (
           <ActionFeedback error onRetry={pending.alerts ? undefined : onRetry}>
             {pending.alerts ? "Retrying alerts…" : "Alerts are out of date."}
+          </ActionFeedback>
+        )}
+        {errors.staleVisits && (
+          <ActionFeedback error onRetry={pending.staleVisits ? undefined : onRetry}>
+            {pending.staleVisits ? "Retrying overdue visits…" : staleErrorText}
           </ActionFeedback>
         )}
         <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">

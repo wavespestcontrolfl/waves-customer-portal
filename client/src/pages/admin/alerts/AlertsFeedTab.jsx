@@ -36,13 +36,32 @@ function mergeRows(prev, rows, append) {
   return [...prev, ...rows.filter((r) => !prev.some((p) => p.id === r.id))];
 }
 
-function FeedItemCard({ item, busyId, onOpen, onDone }) {
-  const unread = !item.read_at;
-  const href = typeof item.link === "string" && item.link.startsWith("/") ? item.link : null;
-  const area = item?.metadata?.area || null;
-  const isBusy = busyId === item.id;
+function FeedItemActions({ item, href, canMarkDone, isBusy, onOpen, onDone }) {
+  if (!href && !canMarkDone) return null;
+  const paired = Boolean(href && canMarkDone);
+  const btnClass = paired ? "w-full sm:w-auto" : "";
   return (
-    <Card className={unread ? "border-l-4 border-l-[#065A8C]" : ""}>
+    <div className={paired ? "grid grid-cols-2 gap-2 pt-1 sm:flex sm:justify-end" : "flex justify-end pt-1"}>
+      {href && (
+        <Button type="button" variant="primary" className={btnClass} onClick={() => onOpen(item, href)}>
+          Open
+        </Button>
+      )}
+      {canMarkDone && (
+        <Button type="button" variant="ghost" className={btnClass} disabled={isBusy} onClick={() => onDone(item)}>
+          {isBusy ? "Saving…" : "Done"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function FeedItemCard({ item, busyId, onOpen, onDone }) {
+  const href = typeof item.link === "string" && item.link.startsWith("/") ? item.link : null;
+  const canMarkDone = !String(item.id || "").startsWith("live:");
+  const area = item?.metadata?.area || null;
+  return (
+    <Card className={item.read_at ? "" : "border-l-4 border-l-[#065A8C]"}>
       <CardBody className="space-y-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -51,58 +70,49 @@ function FeedItemCard({ item, busyId, onOpen, onDone }) {
           </div>
           <div className="text-14 text-ink-secondary">{timeAgo(item.created_at)}</div>
         </div>
-        {item.source_text && (
-          <p className="m-0 text-14 text-zinc-900">&ldquo;{item.source_text}&rdquo;</p>
-        )}
-        {item.body && (
-          <p className="m-0 text-14 text-ink-secondary [overflow-wrap:anywhere]">{item.body}</p>
-        )}
-        <div className={href ? "grid grid-cols-2 gap-2 pt-1 sm:flex sm:justify-end" : "flex justify-end pt-1"}>
-          {href && (
-            <Button type="button" variant="primary" className="w-full sm:w-auto" onClick={() => onOpen(item, href)}>
-              Open
-            </Button>
-          )}
-          <Button type="button" variant="ghost" className={href ? "w-full sm:w-auto" : ""} disabled={isBusy} onClick={() => onDone(item.id)}>
-            {isBusy ? "Saving…" : "Done"}
-          </Button>
-        </div>
+        {item.source_text && <p className="m-0 text-14 text-zinc-900">&ldquo;{item.source_text}&rdquo;</p>}
+        {item.body && <p className="m-0 text-14 text-ink-secondary [overflow-wrap:anywhere]">{item.body}</p>}
+        <FeedItemActions item={item} href={href} canMarkDone={canMarkDone} isBusy={busyId === item.id} onOpen={onOpen} onDone={onDone} />
       </CardBody>
     </Card>
   );
 }
 
-async function fetchFeedPage(cursor) {
-  const qs = new URLSearchParams({ limit: String(PAGE_LIMIT) });
-  if (cursor) qs.set("cursor", cursor);
+async function fetchFeedPage({ before = null, page = 1 } = {}) {
+  const qs = new URLSearchParams({ limit: String(PAGE_LIMIT), page: String(page) });
+  if (before) qs.set("before", before);
   const data = await adminFetch(`/admin/notifications?${qs.toString()}`);
   return {
     rows: Array.isArray(data?.notifications) ? data.notifications : [],
-    nextCursor: data?.nextCursor || null,
-    hasMore: Boolean(data?.hasMore && data?.nextCursor),
+    next: data?.next || null,
+    hasMore: data?.hasMore === true,
+    restart: data?.restart === true,
   };
 }
 
 function useAlertsFeed() {
   const [items, setItems] = useState([]);
   const [nextCursor, setNextCursor] = useState(null);
+  const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
   const reqIdRef = useRef(0);
 
-  const loadFeed = useCallback(async ({ cursor = null, append = false } = {}) => {
+  const loadFeed = useCallback(async ({ before = null, nextPage = 1, append = false } = {}) => {
     const reqId = ++reqIdRef.current;
     setLoadingMore(append);
     setLoading(!append);
     setError(null);
     try {
-      const page = await fetchFeedPage(cursor);
+      const res = await fetchFeedPage({ before, page: nextPage });
       if (reqId !== reqIdRef.current) return;
-      setItems((prev) => mergeRows(prev, page.rows, append));
-      setNextCursor(page.nextCursor);
-      setHasMore(page.hasMore);
+      const shouldAppend = append && !res.restart;
+      setItems((prev) => mergeRows(prev, res.rows, shouldAppend));
+      setNextCursor(res.next);
+      setPage(shouldAppend ? nextPage : 1);
+      setHasMore(res.hasMore);
     } catch (err) {
       if (reqId === reqIdRef.current) setError(err?.message || "Notifications could not be loaded.");
     } finally {
@@ -117,7 +127,7 @@ function useAlertsFeed() {
     loadFeed();
   }, [loadFeed]);
 
-  return { items, setItems, nextCursor, hasMore, loading, loadingMore, error, loadFeed };
+  return { items, setItems, nextCursor, page, hasMore, loading, loadingMore, error, loadFeed };
 }
 
 function FeedBody({ loading, visible, normalizedQuery, busyId, onOpen, onDone }) {
@@ -153,15 +163,19 @@ export default function AlertsFeedTab({ query = "" }) {
     navigate(href);
   }, [feed, navigate]);
 
-  const handleDone = useCallback(async (id) => {
-    if (busyId) return;
-    setBusyId(id);
+  const handleDone = useCallback(async (item) => {
+    if (!item?.id || busyId) return;
+    setBusyId(item.id);
     setActionError(null);
     try {
-      await adminFetch(`/admin/notifications/${encodeURIComponent(id)}/done`, { method: "PUT" });
-      feed.setItems((prev) => prev.filter((row) => row.id !== id));
+      await adminFetch(`/admin/notifications/${encodeURIComponent(item.id)}/done`, {
+        method: "PUT",
+        body: JSON.stringify({ version: item.version }),
+      });
+      feed.setItems((prev) => prev.filter((row) => row.id !== item.id));
     } catch (err) {
-      setActionError(err?.message || "Could not mark alert done.");
+      if (err?.status === 409) feed.loadFeed();
+      setActionError(err?.status === 409 ? "That alert changed — reloaded the latest version." : (err?.message || "Could not mark alert done."));
     } finally {
       setBusyId(null);
     }
@@ -189,16 +203,9 @@ export default function AlertsFeedTab({ query = "" }) {
   return (
     <Card>
       <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2"><CardTitle>Feed</CardTitle><Badge tone="neutral">{visible.length}</Badge></div>
         <div className="flex items-center gap-2">
-          <CardTitle>Feed</CardTitle>
-          <Badge tone="neutral">{visible.length}</Badge>
-        </div>
-        <div className="flex items-center gap-2">
-          {unreadCount > 0 && (
-            <Button type="button" variant="ghost" disabled={markingAll} onClick={handleMarkAllRead}>
-              {markingAll ? "Saving…" : "Mark all read"}
-            </Button>
-          )}
+          {unreadCount > 0 && <Button type="button" variant="ghost" disabled={markingAll} onClick={handleMarkAllRead}>{markingAll ? "Saving…" : "Mark all read"}</Button>}
           <a href="/admin/settings" className={buttonStyles({ variant: "ghost", density: "comfortable" })}>Settings</a>
         </div>
       </CardHeader>
@@ -208,7 +215,7 @@ export default function AlertsFeedTab({ query = "" }) {
         <FeedBody loading={feed.loading} visible={visible} normalizedQuery={normalizedQuery} busyId={busyId} onOpen={handleOpen} onDone={handleDone} />
         {feed.hasMore && !feed.loading && (
           <div className="pt-2">
-            <Button type="button" variant="primary" className="w-full sm:w-auto" disabled={feed.loadingMore} onClick={() => feed.loadFeed({ cursor: feed.nextCursor, append: true })}>
+            <Button type="button" variant="primary" className="w-full sm:w-auto" disabled={feed.loadingMore} onClick={() => feed.loadFeed({ before: feed.nextCursor, nextPage: feed.page + 1, append: true })}>
               {feed.loadingMore ? "Loading…" : "Load more"}
             </Button>
           </div>

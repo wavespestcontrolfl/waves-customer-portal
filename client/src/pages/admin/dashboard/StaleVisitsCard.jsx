@@ -297,14 +297,70 @@ function StaleVisitsFooter({ hasMore, sort, shown, total, paging, onLoadMore }) 
   );
 }
 
-export default function StaleVisitsCard({ data, error, pending = false, onRetry }) {
+function matchesQuery(fields, query) {
+  return fields.filter(Boolean).join(" ").toLowerCase().includes(query);
+}
+
+function applyStaleQuery(view, normalizedQuery) {
+  if (!normalizedQuery) {
+    return {
+      visits: view.visits,
+      unbilledCompleted: view.unbilledCompleted,
+      ambiguousCharges: view.ambiguousCharges,
+      hasMatchedRows: !view.isEmpty,
+    };
+  }
+  const visits = view.visits.filter((item) => matchesQuery([
+    item?.customer?.name, item?.metadata?.serviceType, item?.metadata?.scheduledDate, item?.metadata?.status, item?.metadata?.invoiceStatus,
+  ], normalizedQuery));
+  const unbilledCompleted = view.unbilledCompleted.filter((row) => matchesQuery([
+    row?.customerName, row?.serviceType, row?.scheduledDate,
+  ], normalizedQuery));
+  const ambiguousCharges = view.ambiguousCharges.filter((row) => matchesQuery([
+    row?.invoiceNumber, row?.customerName,
+  ], normalizedQuery));
+  return {
+    visits,
+    unbilledCompleted,
+    ambiguousCharges,
+    hasMatchedRows: visits.length + unbilledCompleted.length + ambiguousCharges.length > 0,
+  };
+}
+
+function StaleVisitsRows({ visits, normalizedQuery, hasMore, reviewWindowDays }) {
+  if (normalizedQuery && visits.length === 0 && hasMore) {
+    return <div className="py-2 text-14 text-ink-secondary">No loaded overdue visits match your search.</div>;
+  }
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+      {visits.map((item) => (
+        <StaleVisitRow key={item.id} item={item} inReviewWindow={isInsideReviewWindow(item, reviewWindowDays)} />
+      ))}
+    </div>
+  );
+}
+
+function resolveCountBadge(activeData, view, filtered, normalizedQuery, pending) {
+  if (normalizedQuery) return filtered.visits.length;
+  if (activeData) return view.total;
+  return pending ? "loading" : "unavailable";
+}
+
+function shouldHideStaleCard(activeData, view, filtered, normalizedQuery, pending, error) {
+  if (error) return false;
+  if (!activeData && !pending) return true;
+  if (activeData && view.isEmpty) return true;
+  return Boolean(normalizedQuery && !filtered.hasMatchedRows && !view.hasMore);
+}
+
+export default function StaleVisitsCard({ data, error, pending = false, onRetry, query = "" }) {
   const { activeData, paging, pageError, loadPage } = useStaleVisitsPaging(data);
-  if (!activeData && !pending && !error) return null;
-
   const view = normalizeStaleData(activeData);
-  if (activeData && view.isEmpty && !error) return null;
+  const normalizedQuery = String(query || "").trim().toLowerCase();
+  const filtered = applyStaleQuery(view, normalizedQuery);
+  if (shouldHideStaleCard(activeData, view, filtered, normalizedQuery, pending, error)) return null;
 
-  const countBadge = activeData ? view.total : (pending ? "loading" : "unavailable");
+  const countBadge = resolveCountBadge(activeData, view, filtered, normalizedQuery, pending);
   const nextSort = view.sort === "newest" ? "oldest" : "newest";
 
   return (
@@ -327,11 +383,7 @@ export default function StaleVisitsCard({ data, error, pending = false, onRetry 
             Invoice status badges could not be loaded right now.
           </ActionFeedback>
         )}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-          {view.visits.map((item) => (
-            <StaleVisitRow key={item.id} item={item} inReviewWindow={isInsideReviewWindow(item, view.reviewWindowDays)} />
-          ))}
-        </div>
+        <StaleVisitsRows visits={filtered.visits} normalizedQuery={normalizedQuery} hasMore={view.hasMore} reviewWindowDays={view.reviewWindowDays} />
         <StaleVisitsFooter
           hasMore={view.hasMore}
           sort={view.sort}
@@ -341,9 +393,9 @@ export default function StaleVisitsCard({ data, error, pending = false, onRetry 
           onLoadMore={() => loadPage({ nextSort: view.sort, nextOffset: view.visits.length, append: true })}
         />
         <EodExtrasSection
-          unbilledCompleted={view.unbilledCompleted}
+          unbilledCompleted={filtered.unbilledCompleted}
           unbilledCompletedError={view.unbilledCompletedError}
-          ambiguousCharges={view.ambiguousCharges}
+          ambiguousCharges={filtered.ambiguousCharges}
           ambiguousChargesError={view.ambiguousChargesError}
           onRetry={onRetry}
         />
