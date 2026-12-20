@@ -15,7 +15,7 @@ const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { loadOwnerExceptionBrief, TRIAGE_REASON_LABELS, PROMISE_KIND_LABELS } = require('./owner-exception-brief');
 const { findRecentSpendWriteBreaches } = require('./spend-write-guard');
 const { listParkedZelleReviewSummary } = require('./zelle-parked-review');
-const { loadActionableUnsentDrafts } = require('./morning-ops-draft-filter');
+const { loadActionableUnsentDrafts } = require('./estimate-stuck-alert');
 
 const MATT_WATCH_START = '2027-01-04';
 const MATT_WATCH_SOLO_UNTIL = '2027-01-18';
@@ -359,18 +359,13 @@ async function checkYesterdayCloseout(conn, nowDate) {
   return { items };
 }
 
-async function checkPaymentsAndQuotes(conn, nowDate) {
-  const today = etDateString(nowDate);
-  const cutoff24h = new Date(nowDate.getTime() - 24 * 3600 * 1000);
+async function checkPaymentsAndQuotes(conn, nowDate, loadDrafts = loadActionableUnsentDrafts) {
   const items = [];
-  const drafts = await loadActionableUnsentDrafts(conn, {
-    cutoff24h,
-    todayEt: today,
-    consultRegex: CONSULTATION_SERVICE_TYPE_SQL_REGEX,
-  });
+  const allDrafts = await loadDrafts({ now: nowDate, conn, lookbackDays: 30 });
+  const drafts = (allDrafts || []).filter((d) => !d.needsPrice);
   if (drafts.length > 0) {
-    const ids = drafts.map((d) => String(d.id)).join(',');
-    const total = drafts.reduce((sum, d) => sum + num(d.total), 0);
+    const ids = drafts.map((d) => String(d.id)).sort().join(',');
+    const total = drafts.reduce((sum, d) => sum + num(d.oneTimeTotal || d.annualTotal || d.monthlyTotal), 0);
     items.push({
       key: `unsent-drafts:${idHash(ids)}`,
       bucket: 'adam',

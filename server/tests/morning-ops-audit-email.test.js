@@ -20,7 +20,6 @@ const {
   },
 } = require('../services/morning-ops-audit-checks');
 const { _private: { composeNightlyAuditEmail } } = require('../services/auto-dispatch/nightly-audit-email');
-const { filterActionableDraftRows } = require('../services/morning-ops-draft-filter');
 
 const SAMPLE_DATE = new Date('2026-12-19T10:30:00Z'); // Sat Dec 19, 5:30 AM ET
 
@@ -373,74 +372,26 @@ describe('Morning Ops & Money Audit Email', () => {
     expect(sixOfficePlusCommercial.find((i) => i.bucket === 'adam').title).toBe('Commercial quote: Morgan B.');
   });
 
-  test('filterActionableDraftRows requires same property and same service, never hiding unrelated drafts or missing-address rows', () => {
-    const catalog = [
-      { id: 'svc-otp', service_key: 'one_time_pest_control', name: 'One-Time Pest', short_name: 'One-Time Pest', category: 'pest_control', billing_type: 'one_time' },
-      { id: 'svc-term', service_key: 'termite_bait', name: 'Termite Bait', short_name: 'Termite', category: 'termite', billing_type: 'one_time' },
-      { id: 'svc-lawn', service_key: 'lawn_care_6week', name: 'Lawn Care', short_name: 'Lawn', category: 'lawn_care', billing_type: 'recurring', frequency: 'every_6_weeks', visits_per_year: 9 },
-    ];
-    const mkEstData = (...items) => ({ result: { oneTime: { items } } });
-    const drafts = [
-      // Kept: customer completed a DIFFERENT service (one-time pest) at same property while Termite draft sits unsent
-      { id: 'd-diff-svc', customer_id: 'c1', property_id: 'p1', address: '100 Main St, Bradenton, FL 34205', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'termite_bait', name: 'Termite Bait', price: 348 }), total: 348 },
-      // Kept: customer completed same service at Property B while Property A draft sits unsent
-      { id: 'd-diff-prop', customer_id: 'c2', property_id: 'pA', address: '100 Oak St, Bradenton, FL 34205', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 230 }), total: 230 },
-      // Kept: sibling sent estimate has a MISSING address (must fail closed, never suppress)
-      { id: 'd-missing-addr', customer_id: 'c3', property_id: null, address: '', customer_phone: '9415551111', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 220 }), total: 220 },
-      // Kept: generic Waves Assessment (lawn_inspection) must NOT hide an unlinked lawn or termite draft
-      { id: 'd-unrelated-assess', customer_id: 'c6', property_id: 'p6', address: '600 Bay St, Bradenton, FL 34205', created_at: '2026-12-16T12:00:00Z', estimate_data: { result: { recurring: { services: [{ service: 'lawn_care', name: 'Lawn Care', visitsPerYear: 9, perTreatment: 65 }] } } }, total: 585 },
-      // Kept: pest-only sibling quote & pest-only completion must NOT hide a pest+termite BUNDLE draft (P1 #3)
-      { id: 'd-partial-bundle', customer_id: 'c7', property_id: 'p7', address: '700 Gulf Dr, Sarasota, FL 34231', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 200 }, { service: 'termite_bait', name: 'Termite Bait', price: 350 }), total: 550 },
-      // Kept: draft with unmapped custom line must NOT disappear when sibling only covers mapped pest line
-      { id: 'd-unmapped-custom', customer_id: 'c8', property_id: 'p8', address: '800 Coral Way, Sarasota, FL 34231', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 200 }, { service: 'custom_misc_work', name: 'Custom Attic Work', price: 400 }), total: 600 },
-      // Kept: blank-address draft with property_id must NOT be suppressed by an unstamped visit lacking property_id
-      { id: 'd-blank-addr-prop', customer_id: 'c9', property_id: 'p9-second', address: '', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 225 }), total: 225 },
-      // Kept: completed linked Waves Assessment must NOT suppress its unsent quote draft
-      { id: 'd-done-assess', customer_id: 'c10', property_id: 'p10', address: '1000 Cove Rd, Bradenton, FL 34205', created_at: '2026-12-16T12:00:00Z', estimate_data: { scheduled_service_id: '22222222-2222-2222-2222-222222222222', result: { oneTime: { items: [{ service: 'termite_bait', name: 'Termite Bait', price: 420 }] } } }, total: 420 },
-      // Kept: undelivered self-serve sibling or manual_accept without verified delivery must NOT suppress draft
-      { id: 'd-undelivered-sib', customer_id: 'c11', property_id: 'p11', address: '1100 Palm Way, Sarasota, FL 34231', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 240 }), total: 240 },
-      // Kept: draft with an unresolved quote-required termite line must NOT disappear after a pest-only completion
-      { id: 'd-quote-req', customer_id: 'c12', property_id: 'p12', address: '1200 River Rd, Parrish, FL 34219', created_at: '2026-12-16T12:00:00Z', estimate_data: { result: { oneTime: { items: [{ service: 'one_time_pest_control', name: 'One-Time Pest', price: 210 }, { service: 'termite_bait', name: 'Termite Bait', quoteRequired: true, price: 0 }] } } }, total: 210 },
-      // Suppressed: pre-draft booking linked via estimate_data.scheduled_service_id to upcoming Waves Assessment
-      { id: 'd-predraft-linked', customer_id: 'c6', property_id: 'p6', address: '600 Bay St, Bradenton, FL 34205', created_at: '2026-12-16T12:00:00Z', estimate_data: { scheduled_service_id: '11111111-1111-1111-1111-111111111111', result: { oneTime: { items: [{ service: 'termite_bait', name: 'Termite Bait', price: 450 }] } } }, total: 450 },
-      // Suppressed: genuine same-property + full-service verified delivered replacement estimate (created & delivered after draft)
-      { id: 'd-dup-sent', customer_id: 'c4', property_id: 'p4', address: '400 Pine Rd, Sarasota, FL 34231', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 250 }), total: 250 },
-      // Suppressed: genuine same-property + full-service completed one-time visit
-      { id: 'd-done-same', customer_id: 'c5', property_id: 'p5', address: '500 Palm Ave, Parrish, FL 34219', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 210 }), total: 210 },
-    ];
-    const visits = [
-      { id: 'v1', customer_id: 'c1', property_id: 'p1', service_id: 'svc-otp', service_key: 'one_time_pest_control', is_recurring: false, status: 'completed', created_at: '2026-12-17T12:00:00Z' },
-      { id: 'v2', customer_id: 'c2', property_id: 'pB', service_id: 'svc-otp', service_key: 'one_time_pest_control', is_recurring: false, status: 'completed', created_at: '2026-12-17T12:00:00Z' },
-      { id: 'v5', customer_id: 'c5', property_id: 'p5', service_id: 'svc-otp', service_key: 'one_time_pest_control', is_recurring: false, status: 'completed', created_at: '2026-12-17T12:00:00Z' },
-      { id: '11111111-1111-1111-1111-111111111111', customer_id: 'c6', property_id: 'p6', service_key: 'lawn_inspection', service_type: 'Waves Assessment', is_upcoming_consultation: true, status: 'scheduled', scheduled_date: '2026-12-22', created_at: '2026-12-17T12:00:00Z' },
-      { id: '22222222-2222-2222-2222-222222222222', customer_id: 'c10', property_id: 'p10', service_key: 'lawn_inspection', service_type: 'Waves Assessment', is_upcoming_consultation: false, status: 'completed', scheduled_date: '2026-12-17', created_at: '2026-12-16T13:00:00Z' },
-      { id: 'v7', customer_id: 'c7', property_id: 'p7', service_id: 'svc-otp', service_key: 'one_time_pest_control', is_recurring: false, status: 'completed', created_at: '2026-12-17T12:00:00Z' },
-      { id: 'v9', customer_id: 'c9', property_id: null, service_id: 'svc-otp', service_key: 'one_time_pest_control', is_recurring: false, status: 'completed', created_at: '2026-12-17T12:00:00Z', cust_address_line1: '900 Primary Ln', cust_city: 'Bradenton', cust_zip: '34205' },
-      { id: 'v12', customer_id: 'c12', property_id: 'p12', service_id: 'svc-otp', service_key: 'one_time_pest_control', is_recurring: false, status: 'completed', created_at: '2026-12-17T12:00:00Z' },
-    ];
-    const siblings = [
-      { id: 's-missing', customer_id: 'c3', property_id: null, address: '', customer_phone: '9415551111', created_at: '2026-12-17T12:00:00Z', handed_off_at: '2026-12-17T12:05:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 220 }) },
-      { id: 's-diff-svc', customer_id: 'c1', property_id: 'p1', address: '100 Main St, Bradenton, FL 34205', created_at: '2026-12-17T12:00:00Z', handed_off_at: '2026-12-17T12:05:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 210 }) },
-      { id: 's-partial', customer_id: 'c7', property_id: 'p7', address: '700 Gulf Dr, Sarasota, FL 34231', created_at: '2026-12-17T12:00:00Z', handed_off_at: '2026-12-17T12:05:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 200 }) },
-      { id: 's-unmapped', customer_id: 'c8', property_id: 'p8', address: '800 Coral Way, Sarasota, FL 34231', created_at: '2026-12-17T12:00:00Z', handed_off_at: '2026-12-17T12:05:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 200 }) },
-      { id: 's-undelivered', customer_id: 'c11', property_id: 'p11', address: '1100 Palm Way, Sarasota, FL 34231', created_at: '2026-12-17T12:00:00Z', accepted_at: '2026-12-17T12:05:00Z', price_locked_by: 'manual_accept', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 240 }) },
-      { id: 's-dup', customer_id: 'c4', property_id: 'p4', address: '400 Pine Rd, Sarasota, FL 34231', created_at: '2026-12-17T12:00:00Z', handed_off_at: '2026-12-17T12:05:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 250 }) },
-    ];
-    const kept = filterActionableDraftRows({ drafts, visits, siblings, serviceCatalog: catalog, todayEt: '2026-12-19' });
-    expect(kept.map((d) => d.id)).toEqual(['d-diff-svc', 'd-diff-prop', 'd-missing-addr', 'd-unrelated-assess', 'd-partial-bundle', 'd-unmapped-custom', 'd-blank-addr-prop', 'd-done-assess', 'd-undelivered-sib', 'd-quote-req']);
-  });
+  test('checkPaymentsAndQuotes reuses canonical unsent-draft loader, excludes $0 needsPrice placeholders, and totals priced drafts', async () => {
+    const loadDrafts = jest.fn(async () => [
+      { id: 'd-zero', needsPrice: true, oneTimeTotal: 0, annualTotal: 0, monthlyTotal: 0 },
+      { id: 'd-b', needsPrice: false, oneTimeTotal: 250, annualTotal: 0, monthlyTotal: 0 },
+      { id: 'd-a', needsPrice: false, oneTimeTotal: 0, annualTotal: 436, monthlyTotal: 36.33 },
+    ]);
+    const mockConn = { raw: jest.fn(async () => ({ rows: [{ cnt: 0 }] })) };
+    const res = await checkPaymentsAndQuotes(mockConn, SAMPLE_DATE, loadDrafts);
+    expect(loadDrafts).toHaveBeenCalledWith({ now: SAMPLE_DATE, conn: mockConn, lookbackDays: 30 });
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0]).toMatchObject({
+      bucket: 'adam',
+      title: '2 unsent quote drafts >24h ($686)',
+      dollarImpact: 686,
+    });
 
-  test('checkPaymentsAndQuotes returns clean empty list when no priced drafts >24h exist', async () => {
-    const calls = [];
-    const mockConn = {
-      raw: jest.fn((sql, bindings) => {
-        calls.push({ sql, bindings });
-        return Promise.resolve({ rows: [] });
-      }),
-    };
-    const res = await checkPaymentsAndQuotes(mockConn, SAMPLE_DATE);
-    expect(res.items).toEqual([]);
-    expect(calls[0].sql).toMatch(/> 0/);
+    const emptyRes = await checkPaymentsAndQuotes(mockConn, SAMPLE_DATE, async () => [
+      { id: 'd-only-zero', needsPrice: true, oneTimeTotal: 0, annualTotal: 0, monthlyTotal: 0 },
+    ]);
+    expect(emptyRes.items).toEqual([]);
   });
 
   test('checkHoldsPromisesComms excludes activity feed, cancelled-root guards, and hot-quote nudges while labeling WDO holds', async () => {
