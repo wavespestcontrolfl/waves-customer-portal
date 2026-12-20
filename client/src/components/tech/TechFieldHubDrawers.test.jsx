@@ -93,6 +93,21 @@ it('renders verified 24/7 hospitals and core emergency contacts in Today SOS whe
   expect(screen.getByText('AdventHealth Port Charlotte')).toBeInTheDocument();
 });
 
+it('keeps a single keyboard stop and follows the selected Mix tool across both ends', async () => {
+  renderFieldShell();
+  fireEvent.click(screen.getByRole('button', { name: 'Mix' }));
+  await screen.findByText(/12,000 measured lawn sq ft/i);
+  const tabs = screen.getAllByRole('tab');
+  expect(tabs).toHaveLength(5);
+  tabs[0].focus();
+  for (const [key, index] of [['ArrowLeft', 4], ['ArrowRight', 0], ['End', 4], ['Home', 0], ['ArrowRight', 1]]) {
+    fireEvent.keyDown(document.activeElement, { key });
+    expect(tabs[index]).toHaveFocus();
+    expect(screen.getByRole('tab', { selected: true })).toBe(tabs[index]);
+    expect(tabs.filter((tab) => tab.tabIndex === 0)).toEqual([tabs[index]]);
+  }
+});
+
 it('opens the Mix drawer with morning route loads and offline top-off/spreader tabs', async () => {
   renderFieldShell();
   fireEvent.click(screen.getByRole('button', { name: 'Mix' }));

@@ -1,5 +1,5 @@
 import { useContext } from 'react';
-import { ArrowRight, BookMarked, BookOpen, Camera, ChevronRight, ClipboardList, CloudRain, FileText, Leaf, MapPin, Navigation, RefreshCw, Truck, Wrench } from 'lucide-react';
+import { ArrowRight, BookMarked, BookOpen, Camera, ChevronRight, ClipboardList, CloudRain, FileText, Leaf, MapPin, Navigation, RefreshCw, Truck } from 'lucide-react';
 import { AdminMobileTitleContext } from '../../components/admin/AdminMobileTitleContext';
 import { onSiteStopsOf, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopPropertyAlerts, stopStatusLabel, stopSummaryLabel, stopWindow, stopHasCustomerSentPhotos } from './routeStops';
 import { stopDirectionsHref } from '../../lib/directionsHref';
@@ -35,10 +35,18 @@ function isSameCommunityAsPrevious(stops, stop) {
   return Boolean(last && last.primary?.gateGuidance?.neighborhoodId === nbId);
 }
 
-function StopNavigationAction({ service, sameCommunity }) {
-  if (service.gateGuidance) return <GateNavigationPanel key={service.id} service={service} sameCommunity={Boolean(sameCommunity)} />;
-  if (!service.address) return null;
-  return <a className="tf-button" href={stopDirectionsHref(service)} target="_blank" rel="noopener noreferrer"><Navigation aria-hidden="true" />Directions</a>;
+function FeaturedStopActions({ stop, sameCommunity, onOpen, disabled }) {
+  const service = stop.primary;
+  const showDirections = service.address && !service.gateGuidance;
+  return (
+    <>
+      {service.gateGuidance && <GateNavigationPanel key={service.id} service={service} sameCommunity={Boolean(sameCommunity)} />}
+      <div className={showDirections ? 'tf-actions tf-actions-pair' : 'tf-actions'}>
+        {showDirections && <a className="tf-button tf-btn-outline" href={stopDirectionsHref(service)} target="_blank" rel="noopener noreferrer"><Navigation aria-hidden="true" />Directions</a>}
+        <button type="button" className="tf-button tf-primary" onClick={() => onOpen(stop)} disabled={disabled}>Open visit <ArrowRight aria-hidden="true" /></button>
+      </div>
+    </>
+  );
 }
 
 function StopCard({ stop, onOpen, disabled, featured = false, index, gaps, sameCommunity }) {
@@ -66,9 +74,13 @@ function StopCard({ stop, onOpen, disabled, featured = false, index, gaps, sameC
   );
   return (
     <article className="tf-card tf-next">
-      <div className="tf-card-top"><Navigation size={18} aria-hidden="true" />{active ? 'Current visit' : 'Up next'}</div>
+      <div className="tf-card-top tf-card-top--next">
+        <Navigation size={16} aria-hidden="true" />
+        <span>{active ? 'Current visit' : 'Up next'}</span>
+        <span aria-hidden="true">·</span>
+        <span>{serviceWindowLabel(stopWindow(stop)) || 'Time not set'}</span>
+      </div>
       <div className="tf-card-main">
-        <p className="tf-muted">{serviceWindowLabel(stopWindow(stop)) || 'Time not set'}</p>
         <h2>{name}</h2>
         <p className="tf-muted">{service.address}</p>
         <div className="tf-tags">
@@ -82,8 +94,7 @@ function StopCard({ stop, onOpen, disabled, featured = false, index, gaps, sameC
             {typeof alert === 'string' ? alert : alert.text}
           </div>
         ))}
-        <StopNavigationAction service={service} sameCommunity={sameCommunity} />
-        <div className="tf-actions"><button type="button" className="tf-button tf-primary" onClick={() => onOpen(stop)} disabled={disabled}>Open visit <ArrowRight aria-hidden="true" /></button></div>
+        <FeaturedStopActions sameCommunity={sameCommunity} onOpen={onOpen} stop={stop} disabled={disabled} />
       </div>
     </article>
   );
@@ -98,12 +109,16 @@ function TodayHeading({ loading, refreshing, error, completed, stops, serviceCou
     <div className="tf-page-heading">
       <div>
         <h1 className={repeatPhoneTitle ? 'sr-only' : undefined}>Today</h1>
-        <p className="tf-muted">
+        <p className="tf-today-date">
           {new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'long', month: 'long', day: 'numeric' })}
-          {!loading && !error && ` · ${completed} of ${stops.length} stops complete${openCount > 0 ? ` · ${openCount} still open` : ''} · ${serviceCount} services`}
         </p>
+        {!loading && !error && (
+          <p className="tf-muted">
+            {`${completed} of ${stops.length} stops complete${openCount > 0 ? ` · ${openCount} still open` : ''} · ${serviceCount} services`}
+          </p>
+        )}
       </div>
-      <button type="button" className="tf-button" aria-label="Refresh route" onClick={onRetry} disabled={loading || refreshing}><RefreshCw aria-hidden="true" /></button>
+      <button type="button" className="tf-button tf-refresh-btn" aria-label="Refresh route" onClick={onRetry} disabled={loading || refreshing}><RefreshCw aria-hidden="true" /></button>
     </div>
   );
 }
@@ -224,16 +239,44 @@ function MoreSection({ hideTimeClock, timecardSignoff, timekeeping }) {
   );
 }
 
-export default function TechFieldHome({ section, truckCheck, toolGaps, stops, inlineReminders, onReminderStatusChange, onEditReminder, reminderBusyId, nextStop, loading, refreshing = false, error, notice, rainChance, onRetry, onOpen, busy, tools, timekeeping, timecardSignoff, visit, followThrough, handoffCards = null, scheduleChanges = null, timeClock = null, hideTimeClock, onboarding, heldVisits, backgroundHolds = null, unfinishedPriorVisits, reminders = null }) {
-  if (section === 'tools') return (
+const TOOL_ICONS = {
+  protocol: BookOpen, reference: BookMarked, lawn: Leaf, social: Camera,
+  project: FileText, estimate: ClipboardList, truck: Truck,
+};
+
+function ToolGroupSection({ title, items }) {
+  if (!items.length) return null;
+  return (
+    <section className="tf-tools-group" aria-label={title}>
+      <h2 className="tf-tools-group-title">{title}</h2>
+      <div className="tf-card tf-tool-group-card">
+        {items.map(({ label, description, icon, onClick, disabled }) => {
+          const Icon = TOOL_ICONS[icon] || FileText;
+          return (
+            <button type="button" key={label} className="tf-tool" onClick={onClick} disabled={disabled}>
+              <span className="tf-tool-icon" aria-hidden="true"><Icon size={20} /></span>
+              <span><strong>{label}</strong><small>{description}</small></span>
+              <ChevronRight size={20} aria-hidden="true" />
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function ToolsSection({ tools = [] }) {
+  return (
     <div className="tf-page">
-      <div className="tf-page-heading"><div><h1>Tools</h1><p className="tf-muted">Field references and reporting</p></div><Wrench aria-hidden="true" /></div>
-      <div className="tf-tool-grid">{tools.map(({ label, description, icon, onClick, disabled }) => {
-        const Icon = { protocol: BookOpen, reference: BookMarked, lawn: Leaf, social: Camera, project: FileText, estimate: ClipboardList, truck: Truck }[icon];
-        return <button type="button" key={label} className="tf-card tf-tool" onClick={onClick} disabled={disabled}><Icon aria-hidden="true" /><span><strong>{label}</strong><small>{description}</small></span><ChevronRight aria-hidden="true" /></button>;
-      })}</div>
+      <div className="tf-page-heading"><h1>Tools</h1></div>
+      <ToolGroupSection title="Reference" items={tools.filter((tool) => tool.group === 'reference')} />
+      <ToolGroupSection title="Field work" items={tools.filter((tool) => tool.group !== 'reference')} />
     </div>
   );
+}
+
+export default function TechFieldHome({ section, truckCheck, toolGaps, stops, inlineReminders, onReminderStatusChange, onEditReminder, reminderBusyId, nextStop, loading, refreshing = false, error, notice, rainChance, onRetry, onOpen, busy, tools, timekeeping, timecardSignoff, visit, followThrough, handoffCards = null, scheduleChanges = null, timeClock = null, hideTimeClock, onboarding, heldVisits, backgroundHolds = null, unfinishedPriorVisits, reminders = null }) {
+  if (section === 'tools') return <ToolsSection tools={tools} />;
   if (section === 'more') return <MoreSection hideTimeClock={hideTimeClock} timecardSignoff={timecardSignoff} timekeeping={timekeeping} />;
   // The saved-copy warning must sit above the visit view too: a reopen at a
   // persisted ?visit= URL lands here, never on the route list.

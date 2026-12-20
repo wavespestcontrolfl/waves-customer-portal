@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { useState } from 'react';
 import {
   Bell, Calendar, CreditCard, FileText, Mail, MessageSquare, Package,
   PhoneMissed, UserPlus, Voicemail, X,
@@ -164,6 +166,7 @@ function RecentlyDoneSection({
   loadDone, reopenDone, displayTitle, timeAgo,
 }) {
   if (!isAdminRole) return null;
+  const retry = doneError === 'load';
   return (
     <div className="admin-bell-footer-block">
       <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring" onClick={toggleDone} aria-expanded={doneOpen}>
@@ -194,9 +197,9 @@ function RecentlyDoneSection({
               )}
             </div>
           ))}
-          {!doneLoading && doneNext && (
-            <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring" onClick={() => loadDone({ more: true })}>
-              Load more done
+          {!doneLoading && (doneNext || retry) && (
+            <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring" onClick={() => loadDone({ more: Boolean(doneNext) })}>
+              {retry ? 'Try again' : 'Load more done'}
             </button>
           )}
         </div>
@@ -259,6 +262,11 @@ export default function AdminBellPanel({
   loading, loadFailed, notifications, groups, hasMore, loadingMore, moreFailed,
   loadNotifications, loadMore, helpers, handlers, doneProps, settingsHref,
 }) {
+  const [readState, setReadState] = useState('idle');
+  const handleMarkAllRead = async () => {
+    setReadState('saving');
+    setReadState(await markAllRead() ? 'idle' : 'failed');
+  };
   return (
     <div
       ref={panelRef}
@@ -271,7 +279,7 @@ export default function AdminBellPanel({
         <h2 className="admin-bell-title">Notifications</h2>
         <div className="admin-bell-header-actions">
           {unreadCount > 0 && (
-            <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring" onClick={markAllRead}>
+            <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring" onClick={handleMarkAllRead} disabled={readState === 'saving'}>
               Mark all read
             </button>
           )}
@@ -280,20 +288,24 @@ export default function AdminBellPanel({
           </button>
         </div>
       </div>
+      {readState === 'failed' && (
+        <div role="alert" className="admin-bell-error" style={{ marginTop: 0, padding: '8px 16px', borderBottom: '1px solid var(--bell-border)', background: 'var(--bell-bg)' }}>
+          Couldn’t mark all read. Try again.
+        </div>
+      )}
 
-      {showPushStrip && <AdminPushStrip enabling={pushEnabling} error={pushError} onClick={handleEnablePush} />}
-
+      {actionNote && (
+        <div role="status" className="admin-bell-status">
+          <span>{actionNote}</span>
+          {undoOffer && canUndo && (
+            <button type="button" className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring" onClick={undoSend}>
+              Undo
+            </button>
+          )}
+        </div>
+      )}
       <div className="admin-bell-scroll">
-        {actionNote && (
-          <div role="status" className="admin-bell-status">
-            <span>{actionNote}</span>
-            {undoOffer && canUndo && (
-              <button type="button" className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring" onClick={undoSend}>
-                Undo
-              </button>
-            )}
-          </div>
-        )}
+        {showPushStrip && <AdminPushStrip enabling={pushEnabling} error={pushError} onClick={handleEnablePush} />}
         {doneProps.isAdminRole && (
           <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring"
             onClick={() => handlers.openLink('/admin/dispatch?tab=schedule&view=follow-ups')}>

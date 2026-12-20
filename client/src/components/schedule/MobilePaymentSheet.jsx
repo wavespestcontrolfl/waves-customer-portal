@@ -167,8 +167,8 @@ function useSafariTapToPayReturnPoll({
   return { checkingSafariPayment, checkingSafariRef };
 }
 
-function TapToPaySection({ offline, charging, checkingPayment = false, onTapToPay }) {
-  const disabled = charging || checkingPayment || offline;
+function TapToPaySection({ offline, charging, checkingPayment = false, sendingInvoice, onTapToPay }) {
+  const disabled = charging || checkingPayment || sendingInvoice || offline;
   return (
     <>
       {offline && (
@@ -245,15 +245,12 @@ export default function MobilePaymentSheet({
   const isAdmin = useIsStaffAdmin();
   const offline = useOfflineStatus();
   const subSheetOpen = showManualCard || showCash || showCheck || showCardOnFile;
+  // Keep one checkout action active until the native result or Safari poll
+  // settles. Each nested form owns Back and Escape, including its busy lock.
+  const checkoutBusy = sendingInvoice || charging || checkingSafariPayment;
   const dialogRef = useModalFocus(
     Boolean(service && invoiceId),
-    () => {
-      if (showManualCard) setShowManualCard(false);
-      else if (showCash) setShowCash(false);
-      else if (showCheck) setShowCheck(false);
-      else if (showCardOnFile) setShowCardOnFile(false);
-      else if (!sendingInvoice) onClose?.();
-    },
+    () => { if (!checkoutBusy && !subSheetOpen) onClose?.(); },
     !subSheetOpen,
   );
 
@@ -375,6 +372,8 @@ export default function MobilePaymentSheet({
     <>
       <div
         ref={dialogRef}
+        inert={subSheetOpen ? '' : undefined}
+        aria-hidden={subSheetOpen}
         role="dialog"
         aria-modal="true"
         aria-label="Take payment"
@@ -387,8 +386,8 @@ export default function MobilePaymentSheet({
         >
           <button
             type="button"
-            onClick={() => { if (!sendingInvoice) onClose?.(); }}
-            disabled={sendingInvoice}
+            onClick={() => onClose?.()}
+            disabled={checkoutBusy}
             aria-label="Close"
             className="flex items-center justify-center h-11 w-11 u-focus-ring text-zinc-900 disabled:opacity-50"
           >
@@ -413,7 +412,7 @@ export default function MobilePaymentSheet({
           </div>
 
           {/* Tap to Pay card */}
-          <TapToPaySection offline={offline} charging={charging} checkingPayment={checkingSafariPayment} onTapToPay={handleTapToPay} />
+          <TapToPaySection offline={offline} charging={charging} checkingPayment={checkingSafariPayment} onTapToPay={handleTapToPay} sendingInvoice={sendingInvoice} />
           {error && (
             <div
               className="text-alert-fg text-center"
@@ -430,7 +429,7 @@ export default function MobilePaymentSheet({
                 key={m.key}
                 type="button"
                 onClick={m.onClick}
-                disabled={m.disabled}
+                disabled={checkoutBusy || m.disabled}
                 className={
                   'w-full flex items-center justify-between py-4 border-b border-hairline border-zinc-200 text-left u-focus-ring bg-white ' +
                   (m.disabled ? 'opacity-60 cursor-not-allowed' : 'active:bg-zinc-50')
@@ -515,8 +514,6 @@ export default function MobilePaymentSheet({
           stackedOverSheet={stackedOverSheet}
           service={service}
           invoiceId={invoiceId}
-          customerId={service?.customerId || service?.customer_id}
-          customerName={service?.customerName || service?.customer_name}
           onClose={() => setShowCardOnFile(false)}
           onChargeSuccess={(r) => {
             onChargeSuccess?.(r);

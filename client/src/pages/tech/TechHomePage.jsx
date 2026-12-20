@@ -40,6 +40,7 @@
 //   the day's route re-fetch / re-render correctly? Stale rows are
 //   common here.
 import { Suspense, useCallback, useEffect, useLayoutEffect, useState, useRef } from 'react';
+import { Bell, ChevronRight, FileText } from 'lucide-react';
 import { lazyPanel } from '../../components/LazyPanel';
 import { useFieldPortalClass } from '../../components/tech/fieldPortal';
 import { createPortal } from 'react-dom';
@@ -1256,9 +1257,13 @@ export default function TechHomePage({ section = 'today' }) {
     if (navigationBusy) return;
     setSearchParams((params) => { params.delete('visit'); return params; });
   };
+  const openProtocolsReference = () => {
+    if (navigationBusy) return;
+    navigate(`${base}/reference${visitSearch}`);
+  };
   const fieldTools = [
-    { label: 'Protocols', description: 'Mix amounts, safety rules, and full SOPs', icon: 'reference', onClick: () => navigate(`${base}/reference${visitSearch}`) },
-    { label: 'ID guide and scripts', description: 'Pest ID photos, customer scripts, and equipment checklists', icon: 'protocol', onClick: () => navigate(`${base}/protocols${visitSearch}`) },
+    { group: 'reference', label: 'Protocols', description: 'Mix amounts, safety rules, and full SOPs', icon: 'reference', onClick: openProtocolsReference },
+    { group: 'reference', label: 'ID guide and scripts', description: 'Pest ID photos, customer scripts, and equipment checklists', icon: 'protocol', onClick: () => navigate(`${base}/protocols${visitSearch}`) },
     ...truckCheckTool(truckKit.data, () => navigate(`${base}/truck-check${visitSearch}`)),
     { label: 'Lawn Diagnostic', description: 'Inspect and document lawn conditions', icon: 'lawn', onClick: () => navigate(`${base}/lawn-diagnostic${visitSearch}`) },
     projectReportTool({ saved, projectServices, loading, onClick: handleProjectQuickAction }),
@@ -1311,11 +1316,7 @@ export default function TechHomePage({ section = 'today' }) {
           truckCheck={<TechTruckCheckCard kit={truckKit.data} base={base} visitSearch={visitSearch} />} toolGaps={toolGapsOf(truckKit.data)}
           onboarding={<OnboardingCard available={documentsAvailable} base={base} visitSearch={visitSearch} />}
           timecardSignoff={<div className="tf-existing"><TimecardSignoffCard techName={techName} /></div>}
-          timekeeping={<>
-            <div className="tf-existing"><TechIntelligenceBar /></div>
-            {documentsAvailable && <div className="tf-actions"><Link className="tf-button" to={`${base}/documents${visitSearch}`}>Staff documents</Link></div>}
-            <AlertSettings />
-          </>}
+          timekeeping={<MoreResources documentsAvailable={documentsAvailable} base={base} visitSearch={visitSearch} />}
           visit={selectedVisitKey && section === 'today' ? (
             <TechFieldVisit
               stop={selectedVisit} targetService={selectedTargetService} loading={loading} error={scheduleError}
@@ -1325,10 +1326,10 @@ export default function TechHomePage({ section = 'today' }) {
               onMove={(svc) => openQuickMove(svc, quickMoveReasonForStop({ service: svc, notice: readyAlertFor(svc?.id)?.notice || null, todayET }))}
               onManage={(svc) => setDetailService(svc)}
               arrivalBanner={<VisitArrivalBanner alert={readyAlertFor(selectedTargetService?.id)} onOpenActions={setDetailService} onDismiss={trackingFeed.dismiss} />}
-              onJobCard={setJobCardService} backgroundHolds={backgroundHoldsStrip}
+              onJobCard={setJobCardService} onProtocols={openProtocolsReference} backgroundHolds={backgroundHoldsStrip}
             >
               {selectedVisit && <div className="tf-existing"><VisitBriefPanel
-                stop={selectedVisit} detail={stopDetail[selectedVisit.primary.id]}
+                stop={selectedVisit} detail={stopDetail[selectedVisit.primary.id]} leadAlertsShown
                 onRetry={() => loadStopDetail(selectedVisit)}
                 onPhotos={(service) => setPhotoTarget({ id: service.id, customerName: service.customerName || service.customer_name || 'Customer' })}
                 onProject={openServiceReport} onZone={setZoneTarget}
@@ -1881,6 +1882,30 @@ function ProjectServicePicker({ services, recoveryServiceIds, onClose, onSelect 
   );
 }
 
+function MoreResources({ documentsAvailable, base, visitSearch }) {
+  return (
+    <>
+      <section className="tf-card tf-card-main tf-more-ask" aria-label="Ask Waves AI">
+        <label className="tf-more-ask-label" htmlFor="tech-intelligence-prompt">Ask Waves AI</label>
+        <div className="tf-existing"><TechIntelligenceBar /></div>
+      </section>
+      <section className="tf-tools-group" aria-label="Resources">
+        <h2 className="tf-tools-group-title">Resources</h2>
+        <div className="tf-card tf-tool-group-card">
+          {documentsAvailable && (
+            <Link className="tf-tool" to={`${base}/documents${visitSearch}`}>
+              <span className="tf-tool-icon" aria-hidden="true"><FileText size={20} /></span>
+              <span><strong>Staff documents</strong></span>
+              <ChevronRight size={20} aria-hidden="true" />
+            </Link>
+          )}
+          <AlertSettings />
+        </div>
+      </section>
+    </>
+  );
+}
+
 // Alert settings on More (owner 2026-11-04): the Push Settings page, which for a
 // technician login lists only the alert types a technician can receive and
 // saves a mute per type. The bell's "Notification settings" link lands here
@@ -1890,12 +1915,12 @@ function AlertSettings() {
   const [open, setOpen] = useState(() => typeof window !== 'undefined' && window.location.hash === '#notifications');
   return (
     <div id="alert-settings">
-      <div className="tf-actions">
-        <button type="button" className="tf-button" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-          {open ? 'Hide alert settings' : 'Alert settings'}
-        </button>
-      </div>
-      {open && <div className="tf-existing"><Suspense fallback={<p role="status">Loading alert settings…</p>}><PushSettingsV2 /></Suspense></div>}
+      <button type="button" className="tf-tool" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <span className="tf-tool-icon" aria-hidden="true"><Bell size={20} /></span>
+        <span><strong>{open ? 'Hide alert settings' : 'Alert settings'}</strong></span>
+        <ChevronRight size={20} aria-hidden="true" />
+      </button>
+      {open && <div className="tf-existing tf-resource-panel"><Suspense fallback={<p role="status">Loading alert settings…</p>}><PushSettingsV2 /></Suspense></div>}
     </div>
   );
 }

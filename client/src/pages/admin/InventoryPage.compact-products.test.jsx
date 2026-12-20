@@ -146,10 +146,10 @@ describe('Inventory compact layout and products controls', () => {
     await screen.findByText('Synthetic barrier concentrate');
 
     expect(screen.queryByRole('button', { name: /Filters/i })).not.toBeInTheDocument();
-    const searches = screen.getAllByRole('textbox', { name: 'Search products' });
+    const searches = screen.getAllByRole('searchbox', { name: 'Search' });
     expect(searches).toHaveLength(1);
     const search = searches[0];
-    expect(search).toHaveAttribute('placeholder', 'Search product or ingredient');
+    expect(search).not.toHaveAttribute('placeholder');
     const start = search.closest('.inv-search-sticky').previousElementSibling;
     start.scrollIntoView = vi.fn();
     fireEvent.change(search, { target: { value: 'barrier' } });

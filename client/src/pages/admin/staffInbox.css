@@ -3,12 +3,12 @@
   background: var(--surface-primary, #ffffff); border: 1px solid var(--border-default, #d7e4ef);
   border-radius: 14px; box-shadow: var(--waves-shadow-panel, 0 1px 2px rgba(27, 44, 91, 0.04));
 }
-.admin-shell-v2 .staff-inbox-sms .ui-btn-primary.staff-inbox-new-text[aria-expanded] {
+.admin-shell-v2 :is(.staff-inbox-sms .staff-inbox-new-text, .comms-mobile-action-slot > button).ui-btn-primary[aria-expanded] {
   background: var(--waves-gold, #ffd700); border: 1px solid var(--waves-gold-border, #e0bd00); color: var(--waves-gold-ink, #04395e);
   border-radius: 10px; min-height: 44px; font-size: 14px; font-weight: 600; text-transform: none; letter-spacing: 0;
 }
-html.admin-app .admin-shell-v2 .staff-inbox-sms .ui-btn-primary.staff-inbox-new-text[aria-expanded]:hover:not(:disabled) { background: var(--waves-gold-hover, #f2cb00); }
-html.admin-app .admin-shell-v2 .staff-inbox-sms .ui-btn-primary.staff-inbox-new-text[aria-expanded]:active:not(:disabled) { background: var(--waves-gold-active, #e5bf00); }
+html.admin-app .admin-shell-v2 :is(.staff-inbox-sms .staff-inbox-new-text, .comms-mobile-action-slot > button).ui-btn-primary[aria-expanded]:hover:not(:disabled) { background: var(--waves-gold-hover, #f2cb00); }
+html.admin-app .admin-shell-v2 :is(.staff-inbox-sms .staff-inbox-new-text, .comms-mobile-action-slot > button).ui-btn-primary[aria-expanded]:active:not(:disabled) { background: var(--waves-gold-active, #e5bf00); }
 .staff-inbox-sms > .mb-3 > input { border-radius: 10px; border-color: var(--border-default, #d7e4ef); background: var(--surface-primary, #ffffff); text-overflow: ellipsis; }
 .staff-inbox-sms :is(.staff-inbox-row, .staff-conversation-header) button[title="Open customer profile"] {
   appearance: none; background: transparent; border: 0; padding: 0; min-width: 0;
@@ -62,7 +62,7 @@ html.admin-app .admin-shell-v2 .staff-inbox-sms .ui-btn-primary.staff-inbox-new-
     --surface-primary: #181b1f; --surface-hover: #22262c; --border-default: #2c313a; --waves-navy: #e2ecf8;
     --waves-ocean: #7dd3fc; --waves-ice: rgba(56, 189, 248, 0.18); --waves-ice-border: rgba(125, 211, 252, 0.35); --waves-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3);
   }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .staff-inbox-sms .ui-btn-primary.staff-inbox-new-text[aria-expanded] { background: var(--waves-gold, #ffd700); border-color: var(--waves-gold-border, #e0bd00); color: var(--waves-gold-ink, #04395e); }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(.staff-inbox-sms .staff-inbox-new-text, .comms-mobile-action-slot > button).ui-btn-primary[aria-expanded] { background: var(--waves-gold, #ffd700); border-color: var(--waves-gold-border, #e0bd00); color: var(--waves-gold-ink, #04395e); }
   html.admin-app[data-admin-theme="dark"] .staff-inbox-sms .staff-inbox-row > [aria-hidden] { background: var(--waves-ice); border-color: var(--waves-ice-border); color: var(--waves-navy); }
   html.admin-app[data-admin-theme="dark"] .staff-inbox-sms .staff-inbox-row > .flex-1 > div:first-child :is(button, span.truncate) { color: var(--waves-navy); }
   html.admin-app[data-admin-theme="dark"] .staff-inbox-sms .staff-inbox-row [aria-label="Unread"] { background: var(--waves-ocean); }
