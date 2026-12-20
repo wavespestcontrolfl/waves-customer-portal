@@ -35,7 +35,7 @@ import { OnSiteContactSection } from './OnSiteContactRow';
 import MobileCustomerDetailSheet from './MobileCustomerDetailSheet';
 import RainOutSheet from './RainOutSheet';
 import { formatTimeWindow } from './timeWindow';
-import { Badge, buttonStyles } from '../ui';
+import { Badge, buttonStyles, SearchInput } from '../ui';
 import { toldBadgeText } from './dayOnlyPromise';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import BillingLaneCard from './BillingLaneCard';
@@ -1454,17 +1454,11 @@ function NewCallerLinkPanel({ serviceId, onLinked }) {
         </button>
       ) : (
         <div className="mt-3 flex flex-col" style={{ gap: 8 }}>
-          <label className="flex flex-col text-zinc-900" style={{ fontSize: 14, gap: 4 }}>
-            Search customers
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => { setQuery(e.target.value); setPicked(null); }}
-              placeholder="Name or phone"
-              className="w-full border border-hairline border-zinc-300 rounded-sm px-3"
-              style={{ fontSize: 14, minHeight: 44 }}
-            />
-          </label>
+          <SearchInput
+            aria-label="Search customers"
+            value={query}
+            onChange={(e) => { setQuery(e.target.value); setPicked(null); }}
+          />
           {searchFailed && (
             <div className="text-alert-fg" style={{ fontSize: 14 }}>The search did not load. Type again to retry.</div>
           )}

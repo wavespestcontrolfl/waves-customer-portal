@@ -77,11 +77,11 @@ export default function OnHoldStrip({ enabled = false, refreshKey = 0, onChanged
             </div>
             {row.holdNote && <div className="text-zinc-900 [overflow-wrap:anywhere]" style={{ fontSize: 14 }}>{row.holdNote}</div>}
             <div className="mt-1 flex flex-wrap gap-2">
-              <Button variant="secondary" density="touch" onClick={() => release(row)} disabled={busyId === row.id}>
+              <Button density="touch" onClick={() => release(row)} disabled={busyId === row.id}>
                 {busyId === row.id ? 'Releasing…' : 'Release hold'}
               </Button>
               {onReschedule && (
-                <Button variant="secondary" density="touch" onClick={() => onReschedule(row)}>Reschedule</Button>
+                <Button density="touch" onClick={() => onReschedule(row)}>Reschedule</Button>
               )}
             </div>
           </li>

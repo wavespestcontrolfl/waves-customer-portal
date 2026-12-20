@@ -28,6 +28,7 @@ import {
   Tab,
   TabPanel,
   Input,
+  SearchInput,
   Dialog,
   DialogHeader,
   DialogTitle,
@@ -214,7 +215,7 @@ function LinkDialog({ open, onClose, type, id, onLinked, allowLead = true }) {
             Lead linking is unavailable until the prospect unlocks their report — their claim creates and links the lead.
           </p>
         ) : null}
-        <Input placeholder={`Search ${kind}s by name, phone, email…`} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <SearchInput aria-label={`Search ${kind}s by name, phone, email…`} value={query} onChange={(e) => setQuery(e.target.value)} />
         {results.length ? (
           <div className="border border-hairline border-zinc-200 rounded-[14px] overflow-hidden divide-y divide-zinc-100">
             {renderWithDidYouMean(results, (r) => (

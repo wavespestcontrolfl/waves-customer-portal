@@ -113,21 +113,21 @@ export function DraftActions({ fact, ownerActions, onDone, onStale, onEditing })
       {mode === "discard" && (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-ui-body">Discard this draft for good?</span>
-          <Button variant="danger" loading={busy} onClick={() => {
+          <Button loading={busy} onClick={() => {
             const mine = discardDialog.current;
             run(() => send(`/${fact.id}`, "DELETE", discardBase), "Draft discarded.", undefined, () => {
               if (discardDialog.current === mine) setMode((now) => (now === "discard" ? "view" : now));
             });
           }}>Discard</Button>
-          <Button variant="secondary" onClick={() => { discardDialog.current += 1; setMode("view"); }}>Keep</Button>
+          <Button variant="ghost" onClick={() => { discardDialog.current += 1; setMode("view"); }}>Keep</Button>
         </div>
       )}
       {mode === "view" && (
         <div className="flex flex-wrap gap-2">
           {ownerActions && <Button loading={busy} disabled={!canApprove} onClick={approve}>Approve</Button>}
-          <Button variant="secondary" onClick={() => { discardDialog.current += 1; setMode("edit"); }}>Edit</Button>
-          <Button variant="secondary" loading={busy} onClick={checkAgain}>Check again</Button>
-          <Button variant="secondary" onClick={() => { discardDialog.current += 1; setDiscardBase({ baseTextSha256: fact.text_sha256, baseUpdatedAt: fact.updated_at }); setMode("discard"); }}>Discard</Button>
+          <Button onClick={() => { discardDialog.current += 1; setMode("edit"); }}>Edit</Button>
+          <Button loading={busy} onClick={checkAgain}>Check again</Button>
+          <Button variant="ghost" onClick={() => { discardDialog.current += 1; setDiscardBase({ baseTextSha256: fact.text_sha256, baseUpdatedAt: fact.updated_at }); setMode("discard"); }}>Discard</Button>
         </div>
       )}
       {!ownerActions && <p className="text-ui-caption text-ink-secondary">Only the owner account can approve.</p>}
@@ -169,15 +169,15 @@ export function ApprovedActions({ fact, onDone, onStale, onEditing }) {
             <Input value={reason} maxLength={300} onChange={(event) => setReason(event.target.value)} />
           </Field>
           <div className="flex flex-wrap gap-2">
-            <Button variant="danger" loading={busy} disabled={!reasonOk} onClick={() => run(() => send(`/${fact.id}/retire`, "POST", { reason: reason.trim() }), "Fact retired.", "retired")}>Retire fact</Button>
-            <Button variant="secondary" onClick={() => setMode("view")}>Keep it</Button>
+            <Button loading={busy} disabled={!reasonOk} onClick={() => run(() => send(`/${fact.id}/retire`, "POST", { reason: reason.trim() }), "Fact retired.", "retired")}>Retire fact</Button>
+            <Button variant="ghost" onClick={() => setMode("view")}>Keep it</Button>
           </div>
         </div>
       )}
       {mode === "view" && (
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={() => setMode("edit")}>Edit</Button>
-          <Button variant="secondary" onClick={() => setMode("retire")}>Retire</Button>
+          <Button onClick={() => setMode("edit")}>Edit</Button>
+          <Button variant="ghost" onClick={() => setMode("retire")}>Retire</Button>
         </div>
       )}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
@@ -189,7 +189,7 @@ export function RetiredActions({ fact, onDone, onStale }) {
   const { busy, error, run } = useAction(onDone, onStale);
   return (
     <div className="space-y-3">
-      <Button variant="secondary" loading={busy} onClick={() => run(() => send(`/${fact.id}/restore`, "POST"), "Restored as a new draft. It still needs the owner's approval.", "draft")}>
+      <Button loading={busy} onClick={() => run(() => send(`/${fact.id}/restore`, "POST"), "Restored as a new draft. It still needs the owner's approval.", "draft")}>
         Restore as a new draft
       </Button>
       {error && <ActionFeedback error>{error}</ActionFeedback>}
