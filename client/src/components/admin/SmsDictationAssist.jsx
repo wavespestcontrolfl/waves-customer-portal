@@ -65,7 +65,13 @@ export function dropMoneyChange(prev, item) {
 export function replaceSuggestionWord(text, found, replacement) {
   const escaped = String(found).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const re = new RegExp(`(?<!\\w)${escaped}(?!\\w|\\.\\d)`);
-  return re.test(text) ? text.replace(re, replacement) : text.replace(found, replacement);
+  return re.test(text) ? text.replace(re, replacement) : text;
+}
+
+function unchangedContextOf(snap) {
+  const base = String(snap?.prevBody || "");
+  if (typeof snap?.start !== "number" || typeof snap?.end !== "number" || snap.end <= snap.start) return base;
+  return `${base.slice(0, snap.start)}\n${base.slice(snap.end)}`;
 }
 
 function pruneMoneyForBody(money, body) {
@@ -101,27 +107,16 @@ function useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, s
     abortRef.current = controller;
     setTidying(true);
     try {
-      const res = await tidyDictationText(
-        targetUndo.snippet,
-        { customerId: selectedCustomerId, phone: toNumber, channel: "sms" },
-        readToken(),
-        controller.signal,
-      );
+      const res = await tidyDictationText(targetUndo.snippet, { customerId: selectedCustomerId, phone: toNumber, channel: "sms" }, readToken(), controller.signal);
       if (reqIdRef.current !== reqId || !res?.text || msgBodyRef.current !== targetUndo.afterBody) return;
-      if (res.text === targetUndo.snippet) {
-        setUndo({ ...targetUndo, tidied: true });
-        return;
-      }
+      if (res.text === targetUndo.snippet) { setUndo({ ...targetUndo, tidied: true }); return; }
       const { text: nextBody } = spliceComposerWithCaret(targetUndo.prevBody, targetUndo.start, targetUndo.end, res.text);
       msgBodyRef.current = nextBody;
       const metaSnap = onTidied(nextBody, res, targetUndo);
       setUndo({ ...targetUndo, afterBody: nextBody, rawBody: targetUndo.afterBody, snippet: res.text, tidied: true, ...metaSnap });
       setMsgBody((prev) => (String(prev || "") === targetUndo.afterBody ? nextBody : prev));
     } finally {
-      if (reqIdRef.current === reqId) {
-        abortRef.current = null;
-        setTidying(false);
-      }
+      if (reqIdRef.current === reqId) { abortRef.current = null; setTidying(false); }
     }
   }, [cancelPending, msgBodyRef, onTidied, selectedCustomerId, setMsgBody, setUndo, tidying, toNumber, undo]);
   return { tidying, tidyLast };
@@ -148,10 +143,12 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     const base = el ? el.value : msgBodyRef.current;
     const { text: nextBody, caret } = spliceComposerWithCaret(base, start, end, snippet);
     msgBodyRef.current = nextBody;
+    const untouched = unchangedContextOf({ prevBody: base, start, end });
+    const baseMoney = untouched === base ? moneyRef.current : pruneMoneyForBody(moneyRef.current, untouched);
+    const baseSuggestions = untouched === base ? suggestionsRef.current : suggestionsRef.current.filter((s) => untouched.includes(s.found));
+    if (untouched !== base) { setMoney(baseMoney); setSuggestions(baseSuggestions); }
     const rawBody = opts.rawSnippet && opts.rawSnippet !== snippet ? spliceComposerText(base, start, end, opts.rawSnippet) : null;
-    setUndo(opts.preserveUndo
-      ? { prevBody: base, afterBody: nextBody, snippet, start, end, rawBody, tidied: false, prevMoney: moneyRef.current, prevSuggestions: suggestionsRef.current }
-      : null);
+    setUndo(opts.preserveUndo ? { prevBody: base, afterBody: nextBody, snippet, start, end, rawBody, tidied: false, prevMoney: baseMoney, prevSuggestions: baseSuggestions } : null);
     setMsgBody(nextBody);
     if (opts.moveCaret) restoreCaret(el, caret);
   }, [setMsgBody, smsComposerRef]);
@@ -174,8 +171,9 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
 
   const handleTidied = useCallback((nextBody, res, targetUndo) => {
     const prevMeta = { rawMoney: moneyRef.current, rawSuggestions: suggestionsRef.current };
-    setMoney(mergeMoneyWarnings(pruneMoneyForBody(targetUndo?.prevMoney, nextBody), res?.money));
-    setSuggestions(mergeSuggestions((targetUndo?.prevSuggestions || []).filter((s) => nextBody.includes(s.found)), res?.suggestions));
+    const untouched = unchangedContextOf(targetUndo);
+    setMoney(mergeMoneyWarnings(pruneMoneyForBody(targetUndo?.prevMoney, untouched), res?.money));
+    setSuggestions(mergeSuggestions((targetUndo?.prevSuggestions || []).filter((s) => untouched.includes(s.found)), res?.suggestions));
     return prevMeta;
   }, []);
   const { tidying, tidyLast } = useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, setMsgBody, onTidied: handleTidied });

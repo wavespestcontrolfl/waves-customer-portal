@@ -44,6 +44,7 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(formatDictationNumbers('Used twenty-five point five gallons')).toBe('Used 25.5 gallons');
     expect(formatDictationNumbers('Used twenty five point five gallons')).toBe('Used 25.5 gallons');
     expect(formatDictationNumbers('Used one hundred point five gallons')).toBe('Used one hundred point five gallons');
+    expect(formatDictationNumbers('One hundred twenty-five point five gallons')).toBe('One hundred twenty-five point five gallons');
     expect(formatDictationNumbers('At this point two treatments should be enough')).toBe('At this point 2 treatments should be enough');
     expect(formatDictationNumbers('At this point five ounces is enough')).toBe('At this point 5 ounces is enough');
     expect(formatDictationNumbers('The entry point five feet above the ground')).toBe('The entry point 5 feet above the ground');
@@ -79,6 +80,8 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('We cannot treat Tuesday, no wait Wednesday at the usual time', 'We cannot treat Wednesday at the usual time.')).toBe(true);
     // Verified staff/customer names must never mutate commitments ("may" -> "will" when a staff member is named Will).
     expect(validateProtectedFacts('We may be there at noon.', 'We will be there at noon.', { verifiedNames: ['Will'] })).toBe(false);
+    expect(validateProtectedFacts('See you June 5.', 'See you Jane 5.', { verifiedNames: ['Jane'] })).toBe(false);
+    expect(validateProtectedFacts('Booked for ten tomorrow morning.', 'Booked for Ben tomorrow morning.', { verifiedNames: ['Ben'] })).toBe(false);
     // Leading decimal points must never turn into whole numbers (".5 ounces" -> "5 ounces").
     expect(validateProtectedFacts('Apply .5 ounces per gallon.', 'Apply 5 ounces per gallon.')).toBe(false);
     expect(validateProtectedFacts('Apply .5 ounces per gallon.', 'Apply .5 ounces per gallon.')).toBe(true);
@@ -91,6 +94,7 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('We can spray today. No, wait until Friday.', 'We can spray until Friday.')).toBe(false);
     expect(validateProtectedFacts('We can meet 7 AM, no wait. Please call to confirm.', 'We can meet. Please call to confirm.')).toBe(false);
     expect(validateProtectedFacts('You said no. Actually, want to keep the appointment?', 'You want to keep the appointment?')).toBe(false);
+    expect(validateProtectedFacts('You said no, actually want to keep the appointment?', 'You want to keep the appointment?')).toBe(false);
     expect(validateProtectedFacts('We can see you at 7 AM, no wait 7 PM tomorrow.', 'We can see you at 7 PM tomorrow.')).toBe(true);
     // Negative signs on dollar amounts and numbers (adjacent or separated, ASCII or Unicode minus) must never disappear.
     expect(validateProtectedFacts('Your balance is -$50.', 'Your balance is $50.')).toBe(false);

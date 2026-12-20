@@ -325,8 +325,10 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use $160' }));
     await waitFor(() => expect(textarea).toHaveValue('Hi there. um total is $60 and $160 next month'));
 
-    // replaceSuggestionWord skips decimal measurements ("at 1.5") and replaces the bare clock time ("at 1").
+    // replaceSuggestionWord skips decimal measurements ("at 1.5") and never falls back to corrupt them when bare "at 1" is gone.
     expect(replaceSuggestionWord("I sprayed at 1.5 ounces per gallon. I'll return at 1.", 'at 1', 'at 1 PM'))
       .toBe("I sprayed at 1.5 ounces per gallon. I'll return at 1 PM.");
+    expect(replaceSuggestionWord("I sprayed at 1.5 ounces per gallon.", 'at 1', 'at 1 PM'))
+      .toBe("I sprayed at 1.5 ounces per gallon.");
   });
 });

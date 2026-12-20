@@ -163,24 +163,13 @@ export async function tidyDictationText(text, { customerId, serviceId, phone, ch
   if (serviceId) ids.set("service_id", String(serviceId));
   if (channel) ids.set("channel", String(channel));
   const query = ids.toString();
-  const headers = {
-    Authorization: `Bearer ${token}`,
-    "Content-Type": "application/json",
-    ...(phone ? { "X-Dictation-Phone": String(phone) } : {}),
-  };
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(phone ? { "X-Dictation-Phone": String(phone) } : {}) };
   try {
-    const r = await fetch(`${API_BASE}/tech/dictation/tidy${query ? `?${query}` : ""}`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ text: String(text) }),
-      ...(signal ? { signal } : {}),
-    });
+    const r = await fetch(`${API_BASE}/tech/dictation/tidy${query ? `?${query}` : ""}`, { method: "POST", headers, body: JSON.stringify({ text: String(text) }), ...(signal ? { signal } : {}) });
     if (!r.ok) return null;
     const data = await r.json().catch(() => null);
     return data && typeof data.text === "string" ? data : null;
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
 
 /**
