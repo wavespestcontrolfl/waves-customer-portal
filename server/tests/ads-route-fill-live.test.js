@@ -24,6 +24,7 @@ jest.mock('../services/ads/google-ads', () => mockGoogle);
 const mockBudgetManager = {
   MAX_DAILY_BUDGET: 1000,
   setMode: jest.fn(),
+  pauseCampaignEmergency: jest.fn(),
   activeBudgetHold: jest.fn((metadata, todayEt) => {
     const m = typeof metadata === 'string' ? JSON.parse(metadata) : metadata;
     const hold = m?.budget_hold;
@@ -247,6 +248,7 @@ beforeEach(() => {
   mockGoogle.syncCampaignZipTargets.mockResolvedValue({ ok: true, added: 1, removed: 1 });
   mockGoogle.updateBudget.mockResolvedValue({ success: true });
   mockBudgetManager.setMode.mockResolvedValue({ googleAdsUpdated: true });
+  mockBudgetManager.pauseCampaignEmergency.mockResolvedValue({ status: 'paused', googleAdsUpdated: true, verified: true, noop: false });
 });
 
 describe('route-fill live push gating', () => {
@@ -356,10 +358,17 @@ describe('route-fill live push guards and flows', () => {
     mockGoogle.findPostalGeoTargets.mockResolvedValue({ 34202: '9012001', 34211: '9012002' });
     mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001), location(9012777)]));
 
-    // Same day AND next day (+1 < 7) are both blocked by weekly_cooldown.
+    // Same day AND next day (+1 < 7, with fresh daily sync health) are both blocked by weekly_cooldown.
     const second = await routeFill.recordRun({ now: LATER_SAME_DAY, conn });
     expect(second.campaigns[0].push_skipped).toBe('weekly_cooldown');
-    const nextDay = await routeFill.recordRun({ now: NEXT_DAY, conn });
+    const nextDayConn = fakeConn({
+      settings: store,
+      jobHealthRows: [
+        { job_name: 'google-ads-sync', last_status: 'success', last_success_at: NEXT_DAY.toISOString() },
+        { job_name: 'google-lsa-sync', last_status: 'success', last_success_at: NEXT_DAY.toISOString() },
+      ],
+    });
+    const nextDay = await routeFill.recordRun({ now: NEXT_DAY, conn: nextDayConn.conn });
     expect(nextDay.campaigns[0].push_skipped).toBe('weekly_cooldown');
     expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
     expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
@@ -667,7 +676,7 @@ describe('route-fill live push guards and flows', () => {
     expect(saved(store, routeFill.LAST_PUSH_DATE_KEY)).toEqual({ 'c-lawn': '2026-11-23' });
   });
 
-  test('CPA guard (>= $800 spent and > $400/won customer) forces stop budget and alerts owner', async () => {
+  test('CPA guard (>= $800 spent and > $400/won customer) triggers verified emergency pause and alerts owner', async () => {
     mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)]));
     const { conn } = fakeConn({
       campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })],
@@ -682,22 +691,23 @@ describe('route-fill live push guards and flows', () => {
       budget_mode: 'stop',
       zips: [],
       cpa_guard: { tripped: true, spend: 850, wonCustomers: 1, costPerWon: 850 },
+      push: { attempted: true, ok: true, action: 'pause', paused: true },
     });
     expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
-    expect(mockBudgetManager.setMode).toHaveBeenCalledWith(
+    expect(mockBudgetManager.pauseCampaignEmergency).toHaveBeenCalledWith(
       'c-pest',
-      'stop',
       expect.stringContaining('CPA guard: $850 spent with 1 won customer(s)'),
-      expect.objectContaining({ requireLivePush: true }),
+      { trigger: 'auto' },
     );
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
     expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
       'lead',
-      expect.objectContaining({ action: 'Pause Route Fill search ad', severity: 'needs-you' }),
+      expect.objectContaining({ action: 'Route Fill ad hit CPA guard', severity: 'needs-you', why: expect.stringContaining('paused on Google') }),
       { bell: true, dedupeKey: 'ads-route-fill:cpa-guard:c-pest:2026-11' },
     );
   });
 
-  test('CPA guard skips owner alert when live stop push is blocked by budget hold', async () => {
+  test('CPA emergency pause overrides an active owner budget hold and still alerts owner', async () => {
     mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)]));
     const { conn } = fakeConn({
       campaigns: [campaign({
@@ -710,9 +720,10 @@ describe('route-fill live push guards and flows', () => {
     });
     const out = await routeFill.recordRun({ now: NOW, conn });
 
-    expect(out.campaigns[0].push_skipped).toBe('budget_hold');
+    expect(out.campaigns[0].push).toMatchObject({ attempted: true, ok: true, action: 'pause', paused: true });
+    expect(mockBudgetManager.pauseCampaignEmergency).toHaveBeenCalledTimes(1);
     expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
-    expect(mockRaiseAdminAlert).not.toHaveBeenCalled();
+    expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
   });
 
   test('CPA guard DB error fails closed with zero live writes', async () => {
@@ -757,7 +768,7 @@ describe('route-fill live push guards and flows', () => {
     });
     expect(floorRun.campaigns[0].push).toMatchObject({ attempted: true, ok: true, budget: { changed: true, mode: 'stop', amount: 0.5 } });
 
-    // 3) CPA guard trip still forces stop reduction and alerts owner
+    // 3) CPA guard trip still triggers verified emergency pause and alerts owner
     const cpaRun = await routeFill.recordRun({
       now: NOW,
       conn: fakeConn({
@@ -765,95 +776,96 @@ describe('route-fill live push guards and flows', () => {
         spendRows: [{ cost: '850.00' }],
       }).conn,
     });
-    expect(cpaRun.campaigns[0].push).toMatchObject({ attempted: true, ok: true, budget: { changed: true, mode: 'stop', amount: 0.5 } });
+    expect(cpaRun.campaigns[0].push).toMatchObject({ attempted: true, ok: true, action: 'pause', paused: true });
     expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
   });
 
-  test('live stop push proceeds for confirmed monthly cap even when CPA guard fails', async () => {
+  test('live emergency pause proceeds for confirmed monthly cap even when CPA guard fails', async () => {
     mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)]));
-    let calls = 0;
     const { conn } = fakeConn({
       campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })],
       monthlySpendRows: [{ cost: '4600.00' }],
     });
     const mixedConn = (name) => {
       if (name === 'ad_performance_daily') {
-        calls += 1;
-        const idx = calls;
-        return {
-          where: () => ({ where: () => ({ select: () => (idx === 1 ? Promise.reject(new Error('cpa read failed')) : Promise.resolve([])) }) }),
-          whereIn: () => ({ where: () => ({ select: () => Promise.resolve([{ cost: '4600.00' }]) }) }),
+        const b = {
+          where: () => b,
+          whereIn: () => ({
+            where: () => ({ where: () => ({ select: () => Promise.resolve([{ cost: '4600.00' }]) }) }),
+          }),
+          select: () => Promise.reject(new Error('cpa read failed')),
         };
+        return b;
       }
       return conn(name);
     };
     const out = await routeFill.recordRun({ now: NOW, conn: mixedConn });
     expect(out.campaigns[0]).toMatchObject({
       budget_mode: 'stop',
-      push: { attempted: true, ok: true, budget: { changed: true, mode: 'stop', amount: 0.5 } },
+      push: { attempted: true, ok: true, action: 'pause', paused: true },
     });
     expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
       'lead',
-      expect.objectContaining({ action: 'Monthly Google Ads + LSA spend cap reached', severity: 'needs-you' }),
-      { bell: true, dedupeKey: 'ads-route-fill:monthly-cap:2026-11' },
+      expect.objectContaining({ action: 'Monthly ad spend cap reached', severity: 'needs-you' }),
+      expect.objectContaining({ bell: true, dedupeKey: 'ads-portfolio:monthly-cap:2026-11' }),
     );
   });
 
-  test('raises monthly-cap alert and verifies live Google budget even when local DB is already stopped at floor', async () => {
+  test('raises monthly-cap alert and verifies emergency pause on Google even when local DB is already stopped at floor', async () => {
     mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([]));
-    mockBudgetManager.setMode.mockResolvedValueOnce({ noop: true, newBudget: 0.5, googleAdsUpdated: false });
+    mockBudgetManager.pauseCampaignEmergency.mockResolvedValueOnce({ status: 'paused', noop: true, googleAdsUpdated: false, verified: true });
     const { conn, store } = fakeConn({
       campaigns: [campaign({ budget_mode: 'stop', daily_budget_base: 50, daily_budget_current: 0.5 })],
       monthlySpendRows: [{ cost: '4600.00' }],
     });
     const out = await routeFill.recordRun({ now: NOW, conn });
-    expect(mockBudgetManager.setMode).toHaveBeenCalledWith(
+    expect(mockBudgetManager.pauseCampaignEmergency).toHaveBeenCalledWith(
       'c-pest',
-      'stop',
       expect.stringContaining('Monthly cap guard: $4600'),
-      expect.objectContaining({ preventRaise: true, verifyReadback: true, forceLiveVerify: true }),
+      { trigger: 'auto' },
     );
     expect(out.campaigns[0].push).toMatchObject({
       attempted: true,
       ok: true,
-      budget: { changed: false, mode: 'stop', amount: 0.5 },
+      action: 'pause',
+      paused: true,
+      budget: { changed: false, mode: 'paused', amount: 0 },
     });
     expect(store[routeFill.LAST_PUSH_DATE_KEY]).toBeUndefined();
     expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
       'lead',
-      expect.objectContaining({ action: 'Monthly Google Ads + LSA spend cap reached', severity: 'needs-you' }),
-      { bell: true, dedupeKey: 'ads-route-fill:monthly-cap:2026-11' },
+      expect.objectContaining({ action: 'Monthly ad spend cap reached', severity: 'needs-you' }),
+      expect.objectContaining({ bell: true, dedupeKey: 'ads-portfolio:monthly-cap:2026-11' }),
     );
   });
 
-  test('emergency CPA stop verifies and slashes live Google drift even when local DB says stop at floor during night/cooldown', async () => {
+  test('emergency CPA pause runs immediately during night and cooldown even when local DB says stop at floor', async () => {
     mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([]));
-    mockBudgetManager.setMode.mockResolvedValueOnce({ newBudget: 0.5, googleAdsUpdated: true });
     const { conn } = fakeConn({
       campaigns: [campaign({ budget_mode: 'stop', daily_budget_base: 50, daily_budget_current: 0.5 })],
       settings: { [routeFill.LAST_PUSH_DATE_KEY]: JSON.stringify({ 'c-pest': '2026-11-23' }) },
       spendRows: [{ cost: '850.00' }],
     });
     const out = await routeFill.recordRun({ now: MIDNIGHT_ET, conn });
-    expect(mockBudgetManager.setMode).toHaveBeenCalledWith(
+    expect(mockBudgetManager.pauseCampaignEmergency).toHaveBeenCalledWith(
       'c-pest',
-      'stop',
       expect.stringContaining('CPA guard: $850'),
-      expect.objectContaining({ preventRaise: true, verifyReadback: true, forceLiveVerify: true }),
+      { trigger: 'auto' },
     );
     expect(out.campaigns[0].push).toMatchObject({
       attempted: true,
       ok: true,
-      budget: { changed: true, mode: 'stop', amount: 0.5 },
+      action: 'pause',
+      paused: true,
     });
     expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
       'lead',
-      expect.objectContaining({ action: 'Pause Route Fill search ad', severity: 'needs-you' }),
+      expect.objectContaining({ action: 'Route Fill ad hit CPA guard', severity: 'needs-you' }),
       { bell: true, dedupeKey: 'ads-route-fill:cpa-guard:c-pest:2026-11' },
     );
   });
 
-  test('same-day morning base push does not block a later monthly-cap stop reduction on the same ET date', async () => {
+  test('same-day morning base push does not block a later monthly-cap emergency pause on the same ET date', async () => {
     mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)]));
     const { conn, store } = fakeConn({
       campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })],
@@ -870,30 +882,30 @@ describe('route-fill live push guards and flows', () => {
     mockLoadInput.mockResolvedValue({ the: 'input' });
     mockBuild.mockReturnValue(record({ tick: '2026-11-23T14' }));
     mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)]));
-    mockBudgetManager.setMode.mockResolvedValue({ success: true });
+    mockBudgetManager.pauseCampaignEmergency.mockResolvedValue({ status: 'paused', googleAdsUpdated: true, verified: true, noop: false });
     const later = fakeConn({
       campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })],
       settings: store,
       monthlySpendRows: [{ cost: '4550.00' }],
     });
     const out = await routeFill.recordRun({ now: LATER_SAME_DAY, conn: later.conn });
-    expect(out.campaigns[0].push).toMatchObject({ attempted: true, ok: true, budget: { changed: true, mode: 'stop', amount: 0.5 } });
-    expect(mockBudgetManager.setMode).toHaveBeenCalledWith(
+    expect(out.campaigns[0].push).toMatchObject({ attempted: true, ok: true, action: 'pause', paused: true });
+    expect(mockBudgetManager.pauseCampaignEmergency).toHaveBeenCalledWith(
       'c-pest',
-      'stop',
       expect.stringContaining('Monthly cap guard: $4550'),
-      expect.any(Object),
+      { trigger: 'auto' },
     );
   });
 
-  test('never bypasses cooldown when safety-stop target exceeds current budget ($0.50 -> $1)', async () => {
+  test('emergency monthly-cap pause still fires when daily_budget_current is below 1% floor (pause does not raise budget)', async () => {
     const { conn } = fakeConn({
       campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 100, daily_budget_current: 0.5 })],
       settings: { [routeFill.LAST_PUSH_DATE_KEY]: JSON.stringify({ 'c-pest': '2026-11-23' }) },
       monthlySpendRows: [{ cost: '4600.00' }],
     });
     const out = await routeFill.recordRun({ now: LATER_SAME_DAY, conn });
-    expect(out.campaigns[0].push_skipped).toBe('weekly_cooldown');
+    expect(out.campaigns[0].push).toMatchObject({ attempted: true, ok: true, action: 'pause', paused: true });
+    expect(mockBudgetManager.pauseCampaignEmergency).toHaveBeenCalledTimes(1);
     expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
   });
 
@@ -916,8 +928,8 @@ describe('route-fill live push guards and flows', () => {
     expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
   });
 
-  test('P0-3: transient Google location read error or Presence-or-Interest NEVER blocks a downward stop (capacity, CPA, or monthly cap)', async () => {
-    // 1) Location read returns null + 2:00 AM ET + inside cooldown + unreadable lock -> monthly-cap stop STILL executes!
+  test('P0-3: transient Google location read error or Presence-or-Interest NEVER blocks emergency pause or capacity stop', async () => {
+    // 1) Location read returns null + 2:00 AM ET + inside cooldown + unreadable lock -> monthly-cap emergency pause STILL executes!
     mockGoogle.readCampaignGeoTargets.mockResolvedValueOnce(null);
     const capRun = await routeFill.recordRun({
       now: MIDNIGHT_ET,
@@ -927,12 +939,11 @@ describe('route-fill live push guards and flows', () => {
         monthlySpendRows: [{ cost: '4600.00' }],
       }).conn,
     });
-    expect(capRun.campaigns[0].push).toMatchObject({ attempted: true, ok: true, budget: { changed: true, mode: 'stop', amount: 0.5 } });
-    expect(mockBudgetManager.setMode).toHaveBeenCalledWith(
+    expect(capRun.campaigns[0].push).toMatchObject({ attempted: true, ok: true, action: 'pause', paused: true });
+    expect(mockBudgetManager.pauseCampaignEmergency).toHaveBeenCalledWith(
       'c-pest',
-      'stop',
       expect.stringContaining('Monthly cap guard'),
-      expect.objectContaining({ preventRaise: true, verifyReadback: true }),
+      { trigger: 'auto' },
     );
 
     // 2) Presence-or-Interest error + inside 7-day cooldown -> capacity stop STILL executes immediately!

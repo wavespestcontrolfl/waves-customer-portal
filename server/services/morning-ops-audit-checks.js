@@ -508,20 +508,29 @@ async function checkHoldsPromisesComms(conn, nowDate, brief) {
   return { items, meta: { oldestHold } };
 }
 
+function routeFillAuditDetail(rf, badCount) {
+  if (rf.error) return { suffix: rf.error, detail: String(rf.error).slice(0, 80) };
+  const p = rf.portfolio;
+  if (p?.tripped) return { suffix: 'portfolio', detail: `Monthly ad spend reached $${p.monthSpend} of $${p.capDollars} cap` };
+  if (p?.error) return { suffix: 'portfolio', detail: `Portfolio spend watch error: ${String(p.error).slice(0, 60)}` };
+  if (p?.syncIncomplete) return { suffix: 'portfolio', detail: `Ad spend sync incomplete (${(p.staleJobs || []).join(', ')})` };
+  if (badCount > 0) return { suffix: badCount, detail: `${badCount} campaign(s) tripped guard or failed push` };
+  return null;
+}
+
 async function checkRouteFillSetting(conn) {
   const rfRow = await conn('system_settings').where({ key: 'ads.route_fill.last' }).first('value');
   if (!rfRow?.value) return null;
   const rf = typeof rfRow.value === 'string' ? JSON.parse(rfRow.value) : rfRow.value;
   const campaigns = Array.isArray(rf?.campaigns) ? rf.campaigns : [];
-  const badCampaigns = campaigns.filter((c) => (
-    c?.push?.ok === false || c?.targets?.ok === false || c?.cpa_guard?.tripped || c?.monthly_cap_guard?.tripped
-  ));
-  if (!rf?.error && badCampaigns.length === 0) return null;
+  const badCount = campaigns.filter((c) => c && (c.push?.ok === false || c.targets?.ok === false || c.cpa_guard?.tripped || c.monthly_cap_guard?.tripped)).length;
+  const hit = routeFillAuditDetail(rf || {}, badCount);
+  if (!hit) return null;
   return {
-    key: `ads-route-fill:${rf.error || badCampaigns.length}`,
+    key: `ads-route-fill:${hit.suffix}`,
     bucket: 'adam',
     title: 'Ad Filler reported an error or spend guard trip',
-    detail: rf.error ? String(rf.error).slice(0, 80) : `${badCampaigns.length} campaign(s) tripped guard or failed push`,
+    detail: hit.detail,
     dollarImpact: 0,
     urgent48h: false,
     link: '/admin/ads',
@@ -794,5 +803,5 @@ module.exports = {
   MATT_WATCH_END,
   shortName,
   runMorningOpsChecks,
-  _private: { runCheck, checkMattLaunchWatch, checkFridaySupplies, checkParkedZelleNotices, shortPayerName },
+  _private: { runCheck, checkRouteFillSetting, checkMattLaunchWatch, checkFridaySupplies, checkParkedZelleNotices, shortPayerName },
 };

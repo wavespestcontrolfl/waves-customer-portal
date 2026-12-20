@@ -34,6 +34,7 @@ const { raiseAdminAlert } = require('../admin-alert-compose');
 const { customerVisibleBookingWhere } = require('../call-booking-source-actions');
 const { excludeHeld, heldColumn, rowIsHeld } = require('../visit-hold');
 const routeAreas = require('./route-areas');
+const portfolioSpendWatch = require('./portfolio-spend-watch');
 
 // Lazy, like budget-manager: requiring this module must not load the google-ads-api client.
 let _googleAds;
@@ -58,8 +59,7 @@ const CPA_GUARD_ZERO_LEAD_SPEND_DOLLARS = 300;
 const CPA_GUARD_MIN_SPEND_DOLLARS = 800;
 const CPA_GUARD_MAX_COST_PER_WON_DOLLAR = 400;
 const CPA_GUARD_WINDOW_DAYS = 90;
-const MONTHLY_COMBINED_CAP_DOLLARS = 4500;
-const SEARCH_CAMPAIGN_TYPES = new Set(['2', 'SEARCH', 'google_search']);
+const MONTHLY_COMBINED_CAP_DOLLARS = portfolioSpendWatch.MONTHLY_PORTFOLIO_CAP_DOLLARS;
 const WON_VISIT_STATUSES = ['confirmed', 'en_route', 'on_site', 'completed'];
 
 function isLivePushEnabled() {
@@ -548,58 +548,6 @@ async function countLeadAndWonMetrics(conn, campaign, sinceDay) {
   return { qualifiedLeads, wonCustomers: won.size };
 }
 
-const SPEND_SYNC_MAX_AGE_MS = 26 * 60 * 60 * 1000;
-
-async function findStaleSpendSyncJobs(conn, relevantCampaigns, now) {
-  const expected = [];
-  if (relevantCampaigns.some((c) => c.platform === 'google_ads')) expected.push('google-ads-sync');
-  if (relevantCampaigns.some((c) => c.platform === 'google_lsa')) expected.push('google-lsa-sync');
-  if (!expected.length) return [];
-  const rows = await conn('job_health')
-    .whereIn('job_name', expected)
-    .select('job_name', 'last_status', 'last_success_at');
-  const byName = new Map((rows || []).map((r) => [r.job_name, r]));
-  const nowMs = now.getTime();
-  return expected.filter((name) => {
-    const row = byName.get(name);
-    if (!row || row.last_status === 'failed' || !row.last_success_at) return true;
-    const okMs = new Date(row.last_success_at).getTime();
-    return !Number.isFinite(okMs) || nowMs - okMs > SPEND_SYNC_MAX_AGE_MS;
-  });
-}
-
-/**
- * Evaluates the combined Google Search + LSA monthly ceiling ($4,500/mo) and verifies spend sync freshness.
- * Purely read-only; trips decision to 'stop' when spend reaches ceiling, and blocks base increases when sync is stale.
- */
-async function evaluateMonthlyCapGuard(conn, { now = new Date() } = {}) {
-  const monthStart = `${etDateString(now).slice(0, 7)}-01`;
-  const campaigns = await conn('ad_campaigns')
-    .whereIn('platform', ['google_ads', 'google_lsa'])
-    .select('id', 'platform', 'campaign_type');
-  const relevant = (campaigns || [])
-    .filter((c) => c.platform === 'google_lsa' || SEARCH_CAMPAIGN_TYPES.has(String(c.campaign_type ?? '')));
-  const ids = relevant.map((c) => c.id).filter(Boolean);
-  if (!ids.length) {
-    return { tripped: false, monthSpend: 0, capDollars: MONTHLY_COMBINED_CAP_DOLLARS, syncIncomplete: false, staleJobs: [] };
-  }
-  const [spendRows, staleJobs] = await Promise.all([
-    conn('ad_performance_daily')
-      .whereIn('campaign_id', ids)
-      .where('date', '>=', monthStart)
-      .select('cost'),
-    findStaleSpendSyncJobs(conn, relevant, now),
-  ]);
-  const monthSpend = Math.round(spendRows.reduce((acc, r) => acc + (Number(r.cost) || 0), 0) * 100) / 100;
-  return {
-    tripped: monthSpend >= MONTHLY_COMBINED_CAP_DOLLARS,
-    monthSpend,
-    capDollars: MONTHLY_COMBINED_CAP_DOLLARS,
-    syncIncomplete: staleJobs.length > 0,
-    staleJobs,
-  };
-}
-
 /**
  * Evaluates spend guards ($300+ with 0 qualified leads, OR $800+ in 90d with >$400/won customer).
  * Purely read-only; trips decision to 'stop' and raises one monthly-deduped owner alert.
@@ -626,14 +574,24 @@ async function evaluateCpaGuard(conn, campaign, { now = new Date() } = {}) {
   return { tripped, spend, qualifiedLeads, wonCustomers, costPerWon, trigger: tripped ? 'cpa_ceiling' : null };
 }
 
-async function notifyCpaGuardTripped(campaign, now) {
+function cpaAlertWhy(pushResult, liveGateOn) {
+  if (liveGateOn && pushResult?.ok === false) {
+    return 'A Route Fill search campaign hit its spend guard and auto-pause failed, pause it manually.';
+  }
+  if (liveGateOn && pushResult?.paused) {
+    return 'A Route Fill search campaign hit its spend guard and was paused on Google.';
+  }
+  return 'A Route Fill search campaign hit its spend guard while live control is off, review in Ads.';
+}
+
+async function notifyCpaGuardTripped(campaign, pushResult, liveGateOn, now) {
   const monthKey = etDateString(now).slice(0, 7);
   try {
     await raiseAdminAlert('lead', {
       area: 'Leads',
       severity: 'needs-you',
-      action: 'Pause Route Fill search ad',
-      why: 'Route Fill search hit a lead or CPA spend guard threshold and was dropped to floor.',
+      action: 'Route Fill ad hit CPA guard',
+      why: cpaAlertWhy(pushResult, liveGateOn),
       subject: { type: 'check', id: campaign.id },
       doneWhen: 'pause_campaign',
       who: 'person',
@@ -641,24 +599,6 @@ async function notifyCpaGuardTripped(campaign, now) {
     }, { bell: true, dedupeKey: `ads-route-fill:cpa-guard:${campaign.id}:${monthKey}` });
   } catch (err) {
     logger.warn(`[ads-route-fill] CPA guard alert failed for ${campaign.campaign_name}: ${err.message}`);
-  }
-}
-
-async function notifyMonthlyCapTripped(campaign, monthlyCap, now) {
-  const monthKey = etDateString(now).slice(0, 7);
-  try {
-    await raiseAdminAlert('lead', {
-      area: 'Leads',
-      severity: 'needs-you',
-      action: 'Monthly Google Ads + LSA spend cap reached',
-      why: `Combined Google Search and LSA spend reached $${monthlyCap.monthSpend} this month ($${MONTHLY_COMBINED_CAP_DOLLARS} ceiling).`,
-      subject: { type: 'check', id: campaign.id },
-      doneWhen: 'review_ads_spend',
-      who: 'person',
-      link: '/admin/ads',
-    }, { bell: true, dedupeKey: `ads-route-fill:monthly-cap:${monthKey}` });
-  } catch (err) {
-    logger.warn(`[ads-route-fill] monthly cap alert failed for ${campaign.campaign_name}: ${err.message}`);
   }
 }
 
@@ -753,8 +693,7 @@ function isEmergencyStop(decision) {
 
 /** Applies the live budget change through budgetManager.setMode (locked writer + active-hold recheck + audit trail). */
 async function pushCampaignBudget(campaign, decision, budgetPlan, todayEt) {
-  const verifyLiveStop = isEmergencyStop(decision) && budgetPlan.budgetMatches;
-  if (budgetPlan.budgetMatches && !verifyLiveStop) {
+  if (budgetPlan.budgetMatches) {
     return { ok: true, changed: false, mode: decision.budget_mode, amount: budgetPlan.targetBudget };
   }
   const result = await getBudgetManager().setMode(campaign.id, decision.budget_mode, decision.reason, {
@@ -766,7 +705,6 @@ async function pushCampaignBudget(campaign, decision, budgetPlan, todayEt) {
     holdCheckDate: todayEt,
     verifyReadback: true,
     ...(decision.budget_mode === 'stop' ? { preventRaise: true } : {}),
-    ...(verifyLiveStop ? { forceLiveVerify: true } : {}),
   });
   if (result?.skipped === 'budget_hold') {
     return {
@@ -811,12 +749,9 @@ function livePushSkipReason(item, { todayEt, hourEt, lastPushDates, budgetPlan }
   const preflight = preflightSkipReason(item, { todayEt, budgetPlan });
   if (preflight) return preflight;
   const { campaign, decision, diff } = item;
-  const verifyLiveStop = isEmergencyStop(decision) && budgetPlan.budgetMatches;
-  if (!verifyLiveStop && !hasGeoDiff(decision, diff) && budgetPlan.budgetMatches) return 'no_change';
+  if (!hasGeoDiff(decision, diff) && budgetPlan.budgetMatches) return 'no_change';
   const isDownwardStop = decision.budget_mode === 'stop' && budgetPlan.isDecrease;
-  return (isDownwardStop || verifyLiveStop)
-    ? null
-    : routineCadenceSkipReason(campaign.id, { todayEt, hourEt, lastPushDates });
+  return isDownwardStop ? null : routineCadenceSkipReason(campaign.id, { todayEt, hourEt, lastPushDates });
 }
 
 async function stampPushCooldown(conn, lastPushDates, campaignId, todayEt, now) {
@@ -826,10 +761,21 @@ async function stampPushCooldown(conn, lastPushDates, campaignId, todayEt, now) 
   return true;
 }
 
-/** Executes the live push for one campaign (weekly for routine base/ZIP pushes, immediate for downward stops). Never throws. */
+async function pushEmergencyPause(campaign, decision, targets, todayEt) {
+  if (!campaign.platform_campaign_id || targets?.nonSearch) return { attempted: false, skipped: 'preflight_failed' };
+  const result = await getBudgetManager().pauseCampaignEmergency(campaign.id, decision.reason, { trigger: 'auto' });
+  return {
+    attempted: true, ok: true, date_et: todayEt, action: 'pause', paused: true,
+    googleAdsUpdated: Boolean(result?.googleAdsUpdated),
+    budget: { changed: !result?.noop, mode: 'paused', amount: 0 },
+  };
+}
+
+/** Executes the live push for one campaign (verified pause for emergency stops, budget/geo for routine runs). Never throws. */
 async function pushCampaignLive(item, { todayEt, hourEt, lastPushDates, conn, now }) {
-  const { campaign, decision, diff } = item;
+  const { campaign, decision, diff, targets } = item;
   try {
+    if (isEmergencyStop(decision)) return await pushEmergencyPause(campaign, decision, targets, todayEt);
     const budgetPlan = computeBudgetPlan(campaign, decision.budget_mode);
     const skipped = livePushSkipReason(item, { todayEt, hourEt, lastPushDates, budgetPlan });
     if (skipped) return { attempted: false, skipped };
@@ -927,12 +873,12 @@ function applyMonthlyCapStop(picked, monthlyCap) {
       decision,
       'monthly_cap_guard',
       monthlyCap,
-      `Monthly cap guard: $${monthlyCap.monthSpend} combined Google Search + LSA spend reached $${MONTHLY_COMBINED_CAP_DOLLARS}/mo ceiling`,
+      `Monthly cap guard: $${monthlyCap.monthSpend} portfolio ad spend reached $${monthlyCap.capDollars}/mo ceiling`,
     );
   }
 }
 
-async function applyCpaGuards(conn, picked, problems, now) {
+async function applyCpaGuards(conn, picked, portfolio, problems, now) {
   for (const item of picked) {
     const { campaign, decision } = item;
     try {
@@ -946,20 +892,19 @@ async function applyCpaGuards(conn, picked, problems, now) {
       markGuardFailure(item, problems, `${campaign.campaign_name}: CPA guard check failed (${err.message})`);
     }
   }
-  try {
-    const monthlyCap = await evaluateMonthlyCapGuard(conn, { now });
-    if (monthlyCap.tripped) {
-      applyMonthlyCapStop(picked, monthlyCap);
-      return;
-    }
-    if (!monthlyCap.syncIncomplete) return;
+  if (portfolio?.error) {
     for (const item of picked) {
-      markGuardFailure(item, problems, `${item.campaign.campaign_name}: Monthly spend sync incomplete (${monthlyCap.staleJobs.join(', ')})`);
+      markGuardFailure(item, problems, `${item.campaign.campaign_name}: Monthly cap guard check failed (${portfolio.error})`);
     }
-  } catch (err) {
-    for (const item of picked) {
-      markGuardFailure(item, problems, `${item.campaign.campaign_name}: Monthly cap guard check failed (${err.message})`);
-    }
+    return;
+  }
+  if (portfolio?.tripped) {
+    applyMonthlyCapStop(picked, portfolio);
+    return;
+  }
+  if (!portfolio?.syncIncomplete) return;
+  for (const item of picked) {
+    markGuardFailure(item, problems, `${item.campaign.campaign_name}: Monthly spend sync incomplete (${portfolio.staleJobs.join(', ')})`);
   }
 }
 
@@ -980,51 +925,105 @@ async function lookupRunGeoTargets(picked) {
   }
 }
 
-function shouldNotifyCpaStop(item, pushResult) {
-  return pushResult.attempted === true
-    && pushResult.ok === true
-    && Boolean(item.decision.cpa_guard?.tripped)
-    && pushResult.budget?.mode === 'stop'
-    && Boolean(pushResult.budget?.changed);
+async function runIndependentPortfolioWatch(conn, now, problems) {
+  try {
+    return await portfolioSpendWatch.evaluatePortfolioSpend(conn, { now });
+  } catch (err) {
+    problems.push(`Portfolio spend watch failed (${err.message})`);
+    return { error: err.message, tripped: false, syncIncomplete: true, staleJobs: [], alertableStaleJobs: [] };
+  }
 }
 
-async function applyLivePushes(conn, evaluated, run, problems, now) {
-  if (!isLivePushEnabled()) return;
-  const todayEt = etDateString(now);
-  const hourEt = etParts(now).hour;
+async function emergencyPauseActiveCampaigns(campaigns, reason, todayEt, problems) {
+  const summary = { paused: 0, failed: 0 };
+  for (const campaign of campaigns) {
+    if (!campaign.platform_campaign_id) continue;
+    try {
+      await getBudgetManager().pauseCampaignEmergency(campaign.id, reason, { trigger: 'auto' });
+      summary.paused += 1;
+    } catch (err) {
+      summary.failed += 1;
+      problems.push(`${campaign.campaign_name}: emergency pause failed (${err.message})`);
+    }
+  }
+  return summary;
+}
+
+async function runLivePushBatch(conn, evaluated, problems, now) {
+  const pauseSummary = { paused: 0, failed: 0 };
+  const [todayEt, hourEt] = [etDateString(now), etParts(now).hour];
   const lastPushDates = await loadLastPushDates(conn);
   for (const item of evaluated) {
     const pushResult = await pushCampaignLive(item, { todayEt, hourEt, lastPushDates, conn, now });
     item.entry.push = pushResult;
     if (pushResult.skipped) item.entry.push_skipped = pushResult.skipped;
-    if (pushResult.attempted && pushResult.ok === false) {
+    const failed = pushResult.attempted && pushResult.ok === false;
+    if (failed) {
+      if (pushResult.step === 'pause' || isEmergencyStop(item.decision)) pauseSummary.failed += 1;
       problems.push(`${item.campaign.campaign_name}: live push failed (${pushResult.error || 'unknown error'})`);
-      continue;
-    }
-    if (shouldNotifyCpaStop(item, pushResult)) {
-      await notifyCpaGuardTripped(item.campaign, now);
+    } else if (pushResult.paused) {
+      pauseSummary.paused += 1;
     }
   }
-  const monthlyCapItem = evaluated.find((item) => item.decision.monthly_cap_guard?.tripped);
-  if (monthlyCapItem) {
-    await notifyMonthlyCapTripped(monthlyCapItem.campaign, monthlyCapItem.decision.monthly_cap_guard, now);
+  return pauseSummary;
+}
+
+async function applyLivePushes(conn, evaluated, portfolio, problems, now) {
+  const liveGateOn = isLivePushEnabled();
+  const pauseSummary = liveGateOn
+    ? await runLivePushBatch(conn, evaluated, problems, now)
+    : { paused: 0, failed: 0 };
+  for (const item of evaluated) {
+    if (item.decision.cpa_guard?.tripped) {
+      await notifyCpaGuardTripped(item.campaign, item.entry.push, liveGateOn, now);
+    }
+  }
+  await portfolioSpendWatch.notifyPortfolioSpend(portfolio, { liveGateOn, pauseSummary, now });
+}
+
+async function saveLastOnly(conn, run, now, problems) {
+  try {
+    await conn('system_settings')
+      .insert({ key: LAST_KEY, value: JSON.stringify(run), category: 'ads', description: 'Latest ads route-fill run' })
+      .onConflict('key')
+      .merge({ value: JSON.stringify(run), updated_at: now });
+  } catch (err) {
+    problems.push(`the run was not saved: ${err.message}`);
   }
 }
 
 async function recordRun({ now = new Date(), conn = db } = {}) {
   const problems = [];
-  // One plain read; the table holds a handful of rows.
+  const liveGateOn = isLivePushEnabled();
+  const mode = liveGateOn ? 'live' : 'shadow';
+  const portfolio = await runIndependentPortfolioWatch(conn, now, problems);
   const rows = await conn('ad_campaigns').where('platform', 'google_ads');
   const campaigns = rows.filter((c) => ['active', 'paused'].includes(c.status) && routeLineOf(c));
-  if (!campaigns.length) return { tick: null, campaigns: [], problems };
+  if (!campaigns.length) {
+    await portfolioSpendWatch.notifyPortfolioSpend(portfolio, { liveGateOn, pauseSummary: { paused: 0, failed: 0 }, now });
+    const emptyRun = { at: now.toISOString(), tick: null, mode, portfolio, campaigns: [] };
+    await saveLastOnly(conn, emptyRun, now, problems);
+    return { tick: null, campaigns: [], portfolio, problems };
+  }
 
-  const record = routeAreas.buildRouteAreas(await routeAreas.loadRouteAreasInput(conn, now));
-  await attachPestRouteFillWindow(conn, now, record, campaigns);
+  let record;
+  try {
+    record = routeAreas.buildRouteAreas(await routeAreas.loadRouteAreasInput(conn, now));
+    await attachPestRouteFillWindow(conn, now, record, campaigns);
+  } catch (err) {
+    const pauseSummary = portfolio.tripped && liveGateOn
+      ? await emergencyPauseActiveCampaigns(campaigns, `Monthly cap guard: $${portfolio.monthSpend} portfolio spend`, etDateString(now), problems)
+      : { paused: 0, failed: 0 };
+    await portfolioSpendWatch.notifyPortfolioSpend(portfolio, { liveGateOn, pauseSummary, now });
+    await saveLastOnly(conn, { at: now.toISOString(), tick: null, mode, portfolio, error: err.message, campaigns: [] }, now, problems);
+    throw err;
+  }
+
   const picked = campaigns.map((c) => ({ campaign: c, decision: decideLine(record, routeLineOf(c)), problems: [] }));
-  await applyCpaGuards(conn, picked, problems, now);
+  await applyCpaGuards(conn, picked, portfolio, problems, now);
   const { geo, geoError } = await lookupRunGeoTargets(picked);
 
-  const run = { at: now.toISOString(), tick: record.tick, mode: isLivePushEnabled() ? 'live' : 'shadow', dates: record.dates, campaigns: [] };
+  const run = { at: now.toISOString(), tick: record.tick, mode, dates: record.dates, portfolio, campaigns: [] };
   const evaluated = [];
   for (const item of picked) {
     const { campaign, decision } = item;
@@ -1048,14 +1047,14 @@ async function recordRun({ now = new Date(), conn = db } = {}) {
       + `${decision.zips.length} ZIPs${targetsNote(targets)}`);
   }
 
-  await applyLivePushes(conn, evaluated, run, problems, now);
+  await applyLivePushes(conn, evaluated, portfolio, problems, now);
 
   try {
     await saveRun(conn, run, now);
   } catch (err) {
     problems.push(`the run was not saved: ${err.message}`);
   }
-  return { tick: record.tick, campaigns: run.campaigns, problems };
+  return { tick: record.tick, campaigns: run.campaigns, portfolio, problems };
 }
 
 /**
@@ -1089,7 +1088,7 @@ module.exports = {
   routeLineOf,
   decideLine,
   diffLocations,
-  evaluateMonthlyCapGuard,
+  evaluateMonthlyCapGuard: portfolioSpendWatch.evaluatePortfolioSpend,
   evaluateCpaGuard,
   recordRun,
   recordRouteFill,
