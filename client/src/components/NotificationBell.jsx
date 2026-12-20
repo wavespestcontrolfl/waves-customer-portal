@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { confirmLeaveIfGuarded } from '../lib/navigation-guard.js';
 import useLockBodyScroll from '../hooks/useLockBodyScroll';
 import useModalFocus from '../hooks/useModalFocus';
 import useOptionalNavigate, { navigateSpaOrFallback } from '../hooks/useOptionalNavigate';
@@ -20,6 +21,13 @@ const PUSH_RECEIVED_MESSAGE = 'waves:push-received';
 const isBellPanelVisible = (open, biometricLocked) => open && !biometricLocked;
 const redirectDocumentHref = (url) => { window.location.href = url; };
 const runWhenVisible = (fn) => () => { if (document.visibilityState !== 'hidden') fn(); };
+
+function openBellLink(href, type, navigate, setOpen) {
+  // Alert cards navigate in code, outside the page's anchor-click guard.
+  if (type === 'admin' && !confirmLeaveIfGuarded()) return;
+  setOpen(false);
+  navigateSpaOrFallback(navigate, href, redirectDocumentHref);
+}
 
 // Local, unverified role hint from the staff JWT — gates nothing
 // security-sensitive (same pattern as push-subscribe.js): the server
@@ -566,7 +574,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   // Prefer SPA router navigation for same-origin app routes so tapping a
   // notification does not reload the document or re-lock Face ID; external
   // URLs and server-handled paths (/api, /l, /r) keep document navigation.
-  const openLink = (href) => { setOpen(false); navigateSpaOrFallback(routerNavigate, href, redirectDocumentHref); };
+  const openLink = (href) => openBellLink(href, type, routerNavigate, setOpen);
 
   const handleEnablePush = async () => {
     setPushEnabling(true);

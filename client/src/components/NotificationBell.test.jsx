@@ -8,6 +8,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import NotificationBell, { _test } from './NotificationBell';
 import api from '../utils/api';
+import { registerLeaveGuard } from '../lib/navigation-guard.js';
 import { CUSTOMER_SURFACE } from '../theme-customer';
 
 const native = vi.hoisted(() => ({ enabled: false, locked: false, request: vi.fn(), connection: vi.fn(), permission: vi.fn() }));
@@ -2585,7 +2586,7 @@ describe('NotificationBell customer alerts strip, tabs and link taps', () => {
     }
   });
 
-  describe('taps on a customer row with a portal link', () => {
+  describe('taps on a notification with a portal link', () => {
     const linkRow = (link) => ({
       id: 'l1', category: 'appointment', title: 'Report ready', body: 'Open it.',
       created_at: new Date().toISOString(), read_at: null, link,
@@ -2605,6 +2606,28 @@ describe('NotificationBell customer alerts strip, tabs and link taps', () => {
       );
       return seen;
     }
+
+    it('keeps the staff bell and current page open when a draft blocks navigation, then honors approval', async () => {
+      mockList('/admin/dispatch');
+      const confirmLeave = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+      const unregister = registerLeaveGuard(confirmLeave);
+      try {
+        const seen = renderInRouter('admin');
+        fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+        const row = await screen.findByRole('link', { name: /Report ready/ });
+        await act(async () => { fireEvent.click(row); });
+        expect(seen.path).toBe('/');
+        expect(screen.getByRole('dialog', { name: 'Notifications' })).toBeInTheDocument();
+        expect(confirmLeave).toHaveBeenCalledTimes(1);
+
+        await act(async () => { fireEvent.click(screen.getByRole('link', { name: /Report ready/ })); });
+        expect(seen.path).toBe('/admin/dispatch');
+        expect(screen.queryByRole('dialog', { name: 'Notifications' })).toBeNull();
+        expect(confirmLeave).toHaveBeenCalledTimes(2);
+      } finally {
+        unregister();
+      }
+    });
 
     it('routes same-origin SPA links via React Router and falls back to document navigation for external or server paths', async () => {
       const original = window.location;
