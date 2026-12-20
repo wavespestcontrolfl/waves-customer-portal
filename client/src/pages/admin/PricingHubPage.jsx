@@ -59,16 +59,23 @@ export default function PricingHubPage() {
     setSearchParams(nextParams);
   };
 
+  // Prices stays on the page behind the other tabs once it was opened, so a text edit
+  // that is not saved yet is still there after a look at Margins.
+  const [pricesOpened, setPricesOpened] = useState(false);
+  if (activeArea === "prices" && !pricesOpened) setPricesOpened(true);
+
   // Held here so a price can be changed on Prices and checked on the same property.
   const [sample, setSample] = useState(MARGIN_SAMPLE);
   const flaggedService = searchParams.get("service");
-  const pages = {
-    prices: <>
+  const prices = (
+    <div hidden={activeArea !== "prices"}>
       {/* A below-floor review prompt from the estimate audit is a warning, so
           amber; alert red is for request failures. */}
       {searchParams.get("focus") === "margin" && <div role="status" className="waves-tint-warn mb-5 rounded-md border px-3 py-2 text-14">Review margin rules{flaggedService ? ` for ${flaggedService.replace(/_/g, " ")}` : ""}. The estimate audit flagged this service below the pricing floor.</div>}
       <PricingLogicPanel />
-    </>,
+    </div>
+  );
+  const pages = {
     margins: <MarginCalculator sample={sample} onSampleChange={setSample} />,
     "rate-review": <RateReviewPage embedded />,
     notices: <AdminPriceChangePage embedded />,
@@ -84,7 +91,8 @@ export default function PricingHubPage() {
           ariaLabel="Pricing areas"
           hideSectionPicker
       />
-      {pages[activeArea] || <ActionFeedback className="min-h-20">Loading pricing…</ActionFeedback>}
+      {pricesOpened && prices}
+      {activeArea !== "prices" && (pages[activeArea] || <ActionFeedback className="min-h-20">Loading pricing…</ActionFeedback>)}
     </UiSurface>
   );
 }

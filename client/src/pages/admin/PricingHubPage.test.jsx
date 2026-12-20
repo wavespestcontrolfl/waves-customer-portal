@@ -59,12 +59,13 @@ function renderHub(entry = "/admin/pricing-logic") {
 
 const WORKSPACES = { Prices: "Prices workspace", Margins: "Margins workspace", "Rate review": "Rate review workspace", Notices: "Price notices workspace" };
 
-// The tab is selected AND its content is the only content on the page.
+// The tab is selected AND its content is the only content to see.
 function expectOnly(tab) {
   expect(screen.getByRole("button", { name: tab })).toHaveAttribute("aria-current", "page");
   for (const [name, text] of Object.entries(WORKSPACES)) {
-    if (name === tab) expect(screen.getByText(text)).toBeInTheDocument();
-    else expect(screen.queryByText(text)).not.toBeInTheDocument();
+    if (name === tab) expect(screen.getByText(text)).toBeVisible();
+    else if (name !== "Prices") expect(screen.queryByText(text)).not.toBeInTheDocument();
+    else if (screen.queryByText(text)) expect(screen.getByText(text)).not.toBeVisible();
   }
 }
 
@@ -104,7 +105,7 @@ describe("PricingHubPage tabs", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Margins" }));
     await screen.findByText(WORKSPACES.Margins);
-    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+    expect(screen.getByText(warning)).not.toBeVisible();
   });
 
   it("switches tabs, keeps other query context and drops the old section key", async () => {

@@ -99,6 +99,39 @@ describe("Pricing admin new UI foundation", () => {
     expect(await screen.findByRole("table", { name: "Service margins" })).toBeInTheDocument();
   });
 
+  it("a save that fails first does not hide that an earlier one is still on its way", async () => {
+    const landings = [];
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options = {}) => (options.method === "PUT" ? new Promise((resolve) => { landings.push(resolve); }) : answer(url, options)));
+    renderPricing("");
+    fireEvent.click(await screen.findByText("Loaded labor rate"));
+    for (const [index, value] of [[0, "42"], [0, "43"]]) {
+      fireEvent.click(screen.getAllByTitle("Click to edit")[index]);
+      fireEvent.change(screen.getByRole("spinbutton", { name: "" }), { target: { value } });
+      fireEvent.blur(screen.getByRole("spinbutton", { name: "" }));
+    }
+    await waitFor(() => expect(landings).toHaveLength(2));
+    await act(async () => landings[1](response({ error: "Synthetic refusal" }, 500)));
+    fireEvent.click(screen.getByRole("button", { name: "Margins" }));
+    await act(async () => {});
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/margin-check"))).toEqual([]);
+    await act(async () => landings[0](response({ success: true })));
+    expect(screen.getByRole("button", { name: "Prices" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("an unsaved text edit is still there after a look at Margins", async () => {
+    renderPricing("");
+    fireEvent.click(await screen.findByText("Loaded labor rate"));
+    fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
+    fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: '{ "value": 44' } });
+    fireEvent.click(screen.getByRole("button", { name: "Margins" }));
+    expect(await screen.findByRole("table", { name: "Service margins" })).toBeVisible();
+    expect(screen.getByLabelText("Configuration JSON")).not.toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Prices" }));
+    expect(screen.getByLabelText("Configuration JSON")).toBeVisible();
+    expect(screen.getByLabelText("Configuration JSON")).toHaveValue('{ "value": 44');
+  });
+
   it("opens Prices for an old Job timing link and no longer runs the job timing sync", async () => {
     renderPricing("?section=calibration");
     expect(await screen.findByText("Loaded labor rate")).toBeInTheDocument();

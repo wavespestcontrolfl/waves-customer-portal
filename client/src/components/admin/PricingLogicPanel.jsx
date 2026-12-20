@@ -30,13 +30,12 @@ import {
 const canEditPricing = () => getAdminUser()?.role === "admin";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
-// True once the saves now on their way have landed, false if one failed. The tabs wait
+// True once every save now on its way has landed, false if one failed. The tabs wait
 // for it: a failed save is never hidden, and Margins never reads a price mid-save.
 let onTheWay = Promise.resolve(true);
 export const pricesSaved = () => onTheWay;
 function track(request) {
-  const earlier = onTheWay;
-  const all = request.then(() => earlier, () => false);
+  const all = Promise.all([onTheWay, request.then(() => true, () => false)]).then((landed) => landed.every(Boolean));
   onTheWay = all;
   all.then(() => { if (onTheWay === all) onTheWay = Promise.resolve(true); });
   return request;
