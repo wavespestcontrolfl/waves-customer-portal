@@ -469,7 +469,7 @@ async function propagateCustomerEmailChange({
     // Terminal contracts (signed/cancelled/voided — mirrors
     // document-contract-delivery TERMINAL_STATUSES) are history.
     counts.contracts += await conn('customer_contracts')
-      .where({ customer_id: customerId })
+      .where({ customer_id: customerId }).whereRaw("COALESCE(recipient_type, 'customer') = 'customer'")
       .whereRaw('LOWER(recipient_email) = ?', [oldEmail])
       .whereNotIn('status', ['signed', 'cancelled', 'voided'])
       .update({ recipient_email: newEmail, updated_at: now });

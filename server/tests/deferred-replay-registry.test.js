@@ -1099,6 +1099,14 @@ describe('deferred-replay registry', () => {
     db.mockReturnValueOnce(firstChain({ status: 'sent', signed_at: null }));
     const open = await recheckDeferredReplay('document_request_reminder_deferred', { contract_id: 'ct1' });
     expect(open.eligible).toBe(true);
+
+    db.mockReturnValueOnce(firstChain({ status: 'sent', signed_at: null, recipient_type: 'legacy_unverified' }));
+    const quarantined = await recheckDeferredReplay('document_request_reminder_deferred', { contract_id: 'ct1' });
+    expect(quarantined).toEqual({ eligible: false, reason: 'contract-legacy_unverified' });
+
+    db.mockReturnValueOnce(firstChain({ status: 'sent', signed_at: null, recipient_type: 'third_party' }));
+    const thirdParty = await recheckDeferredReplay('document_request_reminder_deferred', { contract_id: 'ct1' });
+    expect(thirdParty).toEqual({ eligible: false, reason: 'contract-third_party' });
   });
 
   test('a held Mark accepted consumer notice text is not sent once its gate is off; other document texts are unaffected', async () => {

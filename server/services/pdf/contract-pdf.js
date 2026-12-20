@@ -17,6 +17,7 @@ const {
   drawFieldMasthead,
 } = require('./field-pdf');
 const { signatureImageBuffer } = require('../signature-image');
+const { frozenCustomerName, isThirdPartyContract, thirdPartyRoleLabel } = require('../../config/contract-third-party');
 
 const NAVY = PDF_COLORS.navy;
 const WAVES_BLUE = PDF_COLORS.blue;
@@ -103,15 +104,45 @@ function recipientBlock(doc, { recipient, requestedDate }) {
   return y;
 }
 
+function drawThirdPartySignatureLines(doc, contract, customer, y) {
+  if (!isThirdPartyContract(contract)) return y;
+  const roleLabel = thirdPartyRoleLabel(contract.recipient_role);
+  const behalf = frozenCustomerName(contract, customer, 'Customer');
+  doc.fontSize(9).font('Helvetica-Bold').fillColor(BODY)
+    .text(`Role: ${roleLabel} · Signed on behalf of ${behalf}`, MARGIN_X, y, { width: CONTENT_W });
+  let nextY = y + 13;
+  if (contract.signing_authority_attested || contract.signing_authority_attested_at) {
+    doc.fontSize(8).font('Helvetica').fillColor(MUTED)
+      .text(`Signing authority confirmed: ${formatDateTime(contract.signing_authority_attested_at || contract.signed_at)}`, MARGIN_X, nextY, { width: CONTENT_W });
+    nextY += 11;
+  }
+  return nextY;
+}
+
+function signatureBlockLayout(contract, drawn) {
+  const thirdParty = isThirdPartyContract(contract);
+  const needed = (contract.countersigned_at ? 130 : 96) + (drawn ? DRAWN_SIGNATURE_H + 8 : 0) + (thirdParty ? 26 : 0);
+  const sigHeader = thirdParty ? 'AUTHORIZED REPRESENTATIVE SIGNATURE' : 'CUSTOMER SIGNATURE';
+  return { needed, sigHeader };
+}
+
+function drawSignedAuditLine(doc, contract, y) {
+  const auditBits = [];
+  if (contract.signer_ip) auditBits.push(`IP ${contract.signer_ip}`);
+  if (contract.signer_user_agent) auditBits.push(String(contract.signer_user_agent).slice(0, 90));
+  if (!auditBits.length) return y;
+  doc.fontSize(7).font('Helvetica').fillColor(MUTED)
+    .text(`Electronically signed · ${auditBits.join(' · ')}`, MARGIN_X, y, { width: CONTENT_W });
+  return y + 11;
+}
+
 // Signature block: stamped execution details when signed, or a blank
 // signature line on the review copy.
-function signatureBlock(doc, contract, { signed }) {
+function signatureBlock(doc, contract, customer, { signed }) {
   // The drawn signature (customer_contracts.signature_image, a validated PNG/JPEG data URL) prints
   // above the typed name on the executed copy. An image that fails to decode is skipped, never fatal.
   const drawn = signed ? signatureImageBuffer(contract.signature_image) : null;
-  // Keep the block together — push to a new page if it won't fit. A
-  // countersigned agreement adds one more stamped line below.
-  const needed = (contract.countersigned_at ? 130 : 96) + (drawn ? DRAWN_SIGNATURE_H + 8 : 0);
+  const { needed, sigHeader } = signatureBlockLayout(contract, drawn);
   if (doc.y + needed > FOOTER_TOP - 16) doc.addPage();
 
   let y = doc.y + 10;
@@ -120,7 +151,7 @@ function signatureBlock(doc, contract, { signed }) {
   doc.restore();
   y += 12;
 
-  doc.fontSize(8).font('Helvetica-Bold').fillColor(MUTED).text('CUSTOMER SIGNATURE', MARGIN_X, y, { characterSpacing: 1.2 });
+  doc.fontSize(8).font('Helvetica-Bold').fillColor(MUTED).text(sigHeader, MARGIN_X, y, { characterSpacing: 1.2 });
   y += 14;
 
   if (signed) {
@@ -134,17 +165,10 @@ function signatureBlock(doc, contract, { signed }) {
     }
     doc.fontSize(13).font('Helvetica-Bold').fillColor(NAVY).text(contract.signed_name || '—', MARGIN_X, y);
     y += 18;
+    y = drawThirdPartySignatureLines(doc, contract, customer, y);
     doc.fontSize(9).font('Helvetica').fillColor(BODY)
       .text(`Initials: ${contract.recipient_initials || '—'}    Signed: ${formatDateTime(contract.signed_at)}`, MARGIN_X, y);
-    y += 13;
-    const auditBits = [];
-    if (contract.signer_ip) auditBits.push(`IP ${contract.signer_ip}`);
-    if (contract.signer_user_agent) auditBits.push(String(contract.signer_user_agent).slice(0, 90));
-    if (auditBits.length) {
-      doc.fontSize(7).font('Helvetica').fillColor(MUTED)
-        .text(`Electronically signed · ${auditBits.join(' · ')}`, MARGIN_X, y, { width: CONTENT_W });
-      y += 11;
-    }
+    y = drawSignedAuditLine(doc, contract, y + 13);
   } else {
     doc.fontSize(11).font('Helvetica').fillColor('#9AA1B1').text('X ______________________________', MARGIN_X, y);
     y += 18;
@@ -229,7 +253,7 @@ function generateContractPDF(contract, customer, sink, opts = {}) {
   // View-only documents (requires_signature=false) get no signature block —
   // the signing page labels them "no signature required", and the PDF must
   // not contradict that by asking for a signature that can't be given.
-  if (requiresSignature) signatureBlock(doc, contract, { signed });
+  if (requiresSignature) signatureBlock(doc, contract, customer, { signed });
 
   // E-sign disclosure line (small print) under the signature block.
   if (requiresSignature && contract.esign_disclosure_snapshot) {

@@ -95,8 +95,18 @@ describe('open-hours-board', () => {
     const board = await getOpenHoursBoard({ conn: mockConn(), now: new Date('2026-11-29T12:00:00Z') });
     expect(board.blocks).toEqual([]);
     expect(board.totalOpenMin).toBe(0);
+    expect(board.winbackFailed).toBe(false);
     expect(_internals.estimatePriceLabel({ monthly_total: 0, annual_total: 480 })).toBe('$480/yr');
     expect(_internals.estimatePriceLabel({ monthly_total: 40, annual_total: 480, onetime_total: 99 })).toBe('$40/mo + $99 one-time');
+  });
+
+  test('says when expired quotes and lapsed customers could not be checked', async () => {
+    const listed = [{ day: '2026-11-30', tech: 'Adam', techId: 't1', start: 600, min: 180, source: 'plan' }];
+    buildOpenBlocksSnapshot.mockResolvedValue({ fresh: null, sum: { totalMin: 180, slots: 2, blocks: listed }, listed, fill: null });
+    const conn = () => { throw new Error('read failed'); };
+    const board = await getOpenHoursBoard({ conn, now: new Date('2026-11-29T12:00:00Z') });
+    expect(board.winbackFailed).toBe(true);
+    expect(board.blocks).toHaveLength(1);
   });
 
   test('throws when live opening rules fail to read instead of reporting zero open hours', async () => {

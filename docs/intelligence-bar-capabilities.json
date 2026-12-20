@@ -23,7 +23,7 @@
     {"id":"c83abf2f55655547de047175","module":"alerts","ui":{"file":"client/src/pages/admin/alerts/AlertsFeedTab.jsx","line":87,"handler":"fetchFeedPage"},"operation":{"method":"GET","endpoint":"/admin/notifications","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"UgNQKa8-LQ5Dz9N7L4pw4JkzYDuSNwx5KzMlB_SSnjY","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
     {"id":"ee393b8ccb6821940a7b514d","module":"accounting","ui":{"file":"client/src/pages/admin/accounting/api.js","line":39,"handler":"downloadCsv"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"ZOCZovRtgfoiKrPOCNqYym9N2S_MQMup0R5S3yW5GLQ","evidence":["server/tests/accounting-csv-export.test.js","client/src/pages/admin/accounting/ReportsTab.test.jsx"],"exception":{"review":"General Ledger CSV report exports PR 2A (owner 2026-12-19 accounting audit fixes, $0/mo): source review, server Jest route/CSV-escaping/TIN-masking tests, client Vitest RTL tests, and Playwright desktop/mobile visual verification.","reason":"Authenticated read-only CSV download helper (GET /api/admin/accounting/reports/:reportType/export.csv, requireAdmin) streaming binary text/csv files for CPA/tax exports; binary file download is outside Intelligence Bar text tool scope."}},
     {"id":"60f402970a994e43609ca95f","module":"accounting","ui":{"file":"client/src/pages/admin/accounting/api.js","line":64,"handler":"downloadCsv"},"operation":{"method":"LOCAL_EXPORT","endpoint":null,"resolution":"local_export"},"status":"reviewed_unmapped","reviewedFingerprint":"SBMez_bNgaPgcTlUQWo4ounE4KQHdOHvoPee8nefTL4","evidence":["server/tests/accounting-csv-export.test.js","client/src/pages/admin/accounting/ReportsTab.test.jsx"],"exception":{"review":"General Ledger CSV report exports PR 2A (owner 2026-12-19 accounting audit fixes, $0/mo): source review, server Jest route/CSV-escaping/TIN-masking tests, client Vitest RTL tests, and Playwright desktop/mobile visual verification.","reason":"Browser Blob URL creation (URL.createObjectURL) to save the downloaded read-only General Ledger CSV report locally; client-side file save is outside Intelligence Bar text tool scope."}},
-    {"id":"bf905e927ce2ab9822b63b66","module":"ContractSendPanel.jsx","ui":{"file":"client/src/pages/admin/ContractSendPanel.jsx","line":431,"handler":"createContractDraft"},"operation":{"method":"POST","endpoint":"/admin/document-templates/:param/contracts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"fS88eQEUxEJRfHevJWafsPx4onpm-AHMSSv4WUqvbcw","evidence":["client/src/pages/admin/DocumentTemplatesPage.link-freshness.test.jsx","client/src/pages/admin/DocumentTemplatesPage.issue-bulk.test.jsx","server/tests/admin-contracts-direct-send.test.js"],"exception":{"review":"Contracts mobile send-first overhaul PR 1 (owner 2026-12-19, $0/mo): source review, fail-first server guard proof, Vitest RTL tests, and Playwright 390px/1440px visual check.","reason":"Direct admin contract send workflow (customer lookup, draft-only contract create, and single-token Email/SMS/Both send); outbound customer messaging deliberately excluded from Intelligence Bar chat actions."}},
+    {"id":"bf905e927ce2ab9822b63b66","module":"ContractSendPanel.jsx","ui":{"file":"client/src/pages/admin/ContractSendPanel.jsx","line":488,"handler":"createContractDraft"},"operation":{"method":"POST","endpoint":"/admin/document-templates/:param/contracts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"dCrNq6LyFrolx3jqE5pfxtp9UqjuCrviw3hewxoZZ7U","evidence":["client/src/pages/admin/DocumentTemplatesPage.link-freshness.test.jsx","client/src/pages/admin/DocumentTemplatesPage.issue-bulk.test.jsx","server/tests/admin-contracts-direct-send.test.js","server/tests/contract-third-party-email.test.js","client/src/pages/admin/ContractThirdPartySend.test.jsx"],"exception":{"review":"Contracts mobile send-first overhaul PR 1 + Email-first third-party sending PR 2 (GATE_CONTRACT_THIRD_PARTY_SEND, owner 2026-12-19, $0/mo): source review, fail-first server guard proofs, Vitest RTL tests, and Playwright 390px/1440px visual check.","reason":"Direct admin contract send workflow (customer lookup, draft-only contract create, and single-token Email/SMS/Both send); outbound customer messaging deliberately excluded from Intelligence Bar chat actions."}},
     {"id":"d4fce113e836b8b43acf0b14","module":"ContractSendPanel.jsx","ui":{"file":"client/src/pages/admin/ContractSendPanel.jsx","line":87,"handler":"useCustomerSearch"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"J4x2OZSJjdJjUvsRV4QC9DTrme5KrGDJ8tVE5yKBu9o","evidence":["client/src/pages/admin/DocumentTemplatesPage.link-freshness.test.jsx","client/src/pages/admin/DocumentTemplatesPage.issue-bulk.test.jsx","server/tests/admin-contracts-direct-send.test.js"],"exception":{"review":"Contracts mobile redesign and direct Email/SMS/Both send PR (Fable 5.2 + Astra 6.3 advised); server/tests/admin-contracts-direct-send.test.js and client/src/pages/admin/DocumentTemplatesPage.*.test.jsx cover these actions.","reason":"Admin Contracts screen manual send/template actions; covered by dedicated admin routes and tests rather than Intelligence Bar write tools."}},
     {"id":"d8601aa1cf660560e6b380ef","module":"ContractSendPanel.jsx","ui":{"file":"client/src/pages/admin/ContractSendPanel.jsx","line":474,"handler":"handleSend"},"operation":{"method":"POST","endpoint":"/admin/contracts/:param/send","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"sJkRrMGGg3n0TKXDYEUPSQHLs8Uvvbwrc8lnVR9YMV8","evidence":["client/src/pages/admin/DocumentTemplatesPage.link-freshness.test.jsx","client/src/pages/admin/DocumentTemplatesPage.issue-bulk.test.jsx","server/tests/admin-contracts-direct-send.test.js"],"exception":{"review":"Contracts mobile redesign and direct Email/SMS/Both send PR (Fable 5.2 + Astra 6.3 advised); server/tests/admin-contracts-direct-send.test.js and client/src/pages/admin/DocumentTemplatesPage.*.test.jsx cover these actions.","reason":"Admin Contracts screen manual send/template actions; covered by dedicated admin routes and tests rather than Intelligence Bar write tools."}},
     {"id":"4561e5e67b0970391dfd0437","module":"shared admin","ui":{"file":"client/src/pages/tech/TechHomePage.jsx","line":1700,"handler":"TechHomePage"},"operation":{"method":"GET","endpoint":"/admin/dispatch","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"mMvtYrnp7JDEUesa56ILn_DTn2UJsi8lCy4VstoEeq0","evidence":["client/src/pages/tech/TechHomePage.tracking-actions.test.jsx"],"exception":{"review":"Actionable Arrival Sheet (owner 2026-12-19 \"build safe\", PR #9753): source review, Vitest RTL tests, and Playwright 1440px/390px visual check.","reason":"Client-side React Router navigation link to /admin/dispatch from the read-only arrival alert recovery sheet (Open Dispatch); not an HTTP API call or Intelligence Bar capability."}},
@@ -6965,7 +6965,7 @@
       "module": "dashboard",
       "ui": {
         "file": "client/src/pages/admin/dashboard/useDashboardData.js",
-        "line": 53,
+        "line": 155,
         "handler": "fetchDashboard"
       },
       "operation": {
@@ -6974,9 +6974,9 @@
         "resolution": "unresolved"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "LbWNT9NdTGr1QoWUYmcBSWfORFJjnCq7JRrUOqNIE6k",
+      "reviewedFingerprint": "0VKxftZ8SKK9rvqa_kQjWHGoHo_ssY1q6EDssU0R8-0",
       "exception": {
-        "review": "PR #4646 dashboard loading preparation, integrated by #4647; bounded read-only requests to the existing dashboard endpoints with timeout, abort, and per-feed failure handling.",
+        "review": "PR #4646 dashboard loading preparation, integrated by #4647; bounded read-only requests to the existing dashboard endpoints with timeout, abort, and per-feed failure handling. 2026-12-19, #9858: an explicit retry now sends fetch cache \"reload\" to read past the 60-second answer cache; the request is still a bounded read.",
         "reason": "The consolidated adminFetch transport reads the fixed REQUESTS table. It adds no Intelligence Bar tool or verified domain capability. The original per-endpoint dashboard census entries remain recorded and unsupported scopes are not promoted."
       }
     },
@@ -8362,22 +8362,7 @@
       "baselineFingerprint": "WO2fLcSLMoIXhVDVP0xebuCb7DcQKHU7m-6tdzsQleo",
       "status": "unmapped"
     },
-    {
-      "id": "3096aacf890e10727376a458",
-      "module": "InventoryPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 2277,
-        "handler": "ProductsTab"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/inventory",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "1Lwt5DMlFHa5Ppqdim6QWsemfQJkhuvLyzvqhbljGM4",
-      "status": "unmapped"
-    },
+    {"id":"d885efe19fd1796166f48788","module":"InventoryPage.jsx","ui":{"file":"client/src/pages/admin/InventoryPage.jsx","line":2398,"handler":"addProduct"},"operation":{"method":"POST","endpoint":"/admin/inventory","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"hp0dbvcptVrSORHDCHg2qdnlpEIT5vGfIkZkMbzRFvU","tools":[],"evidence":["client/src/pages/admin/InventoryPage.product-form.test.jsx"],"exception":{"review":"Admin audit 2026-12-19 (Inventory lane): the call moved out of the button into addProduct, with a lock while it saves. Route traced in-session against server/routes/admin-inventory.js POST / (name required, unit checked by assertSupportedInventoryUnit, 409 on an active duplicate name, the opening count recorded with the signed-in person).","reason":"Adds one catalog product from a form an admin fills in. No Intelligence Bar tool creates a product, so none is claimed."}},
     {
       "id": "30ec73841fb82507241501e9",
       "module": "BidKitPage.jsx",
@@ -47112,14 +47097,6 @@
           "line": 1404,
           "method": "GET",
           "path": "/review-trend",
-          "guards": [
-            "dashboardCache"
-          ]
-        },
-        {
-          "line": 1519,
-          "method": "GET",
-          "path": "/lead-source",
           "guards": [
             "dashboardCache"
           ]

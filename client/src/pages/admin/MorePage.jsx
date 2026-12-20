@@ -84,14 +84,6 @@ function MenuItemRow({ item }) {
   );
 }
 
-const OFFICE_HINTS = {
-  money: "Invoices, dashboard, taxes",
-  fieldOps: "Today, reports, inventory",
-  salesExtras: "Bids, contracts, gate codes",
-  growth: "Reviews, ads, referrals",
-  team: "Staff, recruiting",
-};
-
 function MenuDirectory({ menu, office }) {
   return (
     <div className={office ? "office-menu" : undefined}>
@@ -100,7 +92,7 @@ function MenuDirectory({ menu, office }) {
         {menu.businessGroups.length > 0 && (
           <section aria-label="Workspaces">
             {menu.businessGroups.map((group) => (
-              <WorkspaceGroup key={group.id} group={group} hint={office ? OFFICE_HINTS[group.id] : undefined} source="more" />
+              <WorkspaceGroup key={group.id} group={group} scrollOnExpand={office} source="more" />
             ))}
           </section>
         )}

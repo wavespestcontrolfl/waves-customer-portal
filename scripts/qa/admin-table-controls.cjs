@@ -378,7 +378,7 @@ async function exerciseSavedViews(page, context, server, report, kind) {
     }, { capture: true, once: true });
   }, storageKey);
   await row.click();
-  if (kind === "customers") await page.getByRole("tab", { name: "Details", exact: true }).waitFor();
+  if (kind === "customers") await page.getByRole("tab", { name: "Property", exact: true }).waitFor();
   else await page.getByRole("button", { name: "Close", exact: true }).waitFor();
   report.scrollTrace.push(await page.evaluate(() => globalThis.__tableViewPointer));
   await recordScroll(page, report, storageKey, `${kind} record visible`);

@@ -17,12 +17,12 @@ it("makes every section reachable by keyboard with one selected tab in the tab o
   const overview = screen.getByRole("tab", { name: "Summary" });
   overview.focus();
   fireEvent.keyDown(overview, { key: "End" });
-  const compliance = screen.getByRole("tab", { name: "Details" });
-  expect(compliance).toHaveFocus();
-  expect(compliance).toHaveAttribute("aria-selected", "true");
-  expect(screen.getByRole("tabpanel")).toHaveTextContent("property");
-  expect(screen.getAllByRole("tab").filter((tab) => tab.tabIndex === 0)).toEqual([compliance]);
-  fireEvent.keyDown(compliance, { key: "ArrowRight" });
+  const documents = screen.getByRole("tab", { name: "Documents" });
+  expect(documents).toHaveFocus();
+  expect(documents).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tabpanel")).toHaveTextContent("contracts");
+  expect(screen.getAllByRole("tab").filter((tab) => tab.tabIndex === 0)).toEqual([documents]);
+  fireEvent.keyDown(documents, { key: "ArrowRight" });
   expect(overview).toHaveFocus();
   expect(overview).toHaveAttribute("aria-selected", "true");
   fireEvent.keyDown(overview, { key: "ArrowRight" });
@@ -30,12 +30,12 @@ it("makes every section reachable by keyboard with one selected tab in the tab o
 });
 
 it("keeps keyboard navigation inside the sections available to the role", () => {
-  render(<Sections sections={CUSTOMER_WORKSPACE_SECTIONS.filter((section) => section.key !== "billing")} />);
-  expect(screen.queryByRole("tab", { name: "Billing" })).not.toBeInTheDocument();
+  render(<Sections sections={CUSTOMER_WORKSPACE_SECTIONS.filter((section) => !section.officeOnly)} />);
+  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Summary", "Activity", "Property", "Contacts"]);
   fireEvent.keyDown(screen.getByRole("tab", { name: "Summary" }), { key: "ArrowRight" });
   const activity = screen.getByRole("tab", { name: "Activity" });
   expect(activity).toHaveFocus();
   fireEvent.keyDown(activity, { key: "ArrowRight" });
-  expect(screen.getByRole("tab", { name: "Details" })).toHaveFocus();
+  expect(screen.getByRole("tab", { name: "Property" })).toHaveFocus();
   expect(screen.getByRole("tabpanel")).toHaveTextContent("property");
 });
