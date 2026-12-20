@@ -7047,8 +7047,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setLineDiscountOpenIdx((current) => (current === idx ? null : current)); }}
                   >
                     {serviceFieldLabel('Discount')}
-                    <InlineSearchInput
-                      icon={lineDiscountPresets.length > 0}
+                    <InlineSearchInput icon={lineDiscountPresets.length > 0}
                       value={lineDiscountQueries[svc.lineId || idx] || ''}
                       onChange={(e) => {
                         setLineDiscountQueries((prev) => ({ ...prev, [svc.lineId || idx]: e.target.value }));
