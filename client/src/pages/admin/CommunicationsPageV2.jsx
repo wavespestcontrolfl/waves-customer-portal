@@ -121,8 +121,6 @@ import {
   Link2,
   MessageSquare,
   Ban,
-  Mic,
-  MicOff,
   PhoneCall,
   ScanSearch,
   Sparkles,
@@ -174,7 +172,7 @@ import {
 } from "../../components/ui";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
-import SmsDictationAssist, { useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
+import SmsDictationAssist, { SmsMicButton, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
 import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInline";
 import useSmsDraft from "../../hooks/useSmsDraft";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
@@ -4378,24 +4376,12 @@ export function SmsTab({
               )}
             </Button>
             {dictationSupported && (
-              <Button
-                variant={listening ? "danger" : "secondary"}
+              <SmsMicButton
+                dictation={smsDict.dictation}
+                listening={listening}
+                disabled={rewritingSms}
                 onClick={toggleDictation}
-                disabled={rewritingSms || smsDict.dictation.uploading}
-                aria-busy={smsDict.dictation.uploading || undefined}
-                aria-label={smsDict.dictation.uploading ? "Transcribing" : listening ? "Stop dictation" : "Start voice dictation"}
-                title={smsDict.dictation.uploading ? "Transcribing" : listening ? "Stop dictation" : "Start voice dictation"}
-                className={cn(
-                  "sms-writing-tool ui-icon-action",
-                  listening && "animate-pulse",
-                )}
-              >
-                {listening ? (
-                  <MicOff size={16} strokeWidth={2.2} />
-                ) : (
-                  <Mic size={16} strokeWidth={2.2} />
-                )}
-              </Button>
+              />
             )}
             <Button variant="secondary" onClick={smsDict.insertParagraphBreak} disabled={smsDict.breakDisabled} aria-label="Insert paragraph break" title="Insert paragraph break" className="sms-writing-tool ui-icon-action font-semibold">¶</Button>
             {/* Insert Link — opens the searchable link library sheet: the

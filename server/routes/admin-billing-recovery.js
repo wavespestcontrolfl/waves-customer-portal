@@ -575,12 +575,13 @@ router.get('/unsent-drafts', async (req, res) => {
  * GET /api/admin/billing-recovery/aging?min_amount=0
  * AR aging for invoiced-but-unpaid invoices. Reuses the dashboard
  * get_outstanding_balances tool (ET-anchored 30/60/90 buckets) — single
- * source of truth so the numbers reconcile with the dashboard.
+ * source of truth so the numbers reconcile with the dashboard. `list_all`:
+ * the page searches this list, so it needs every bill.
  */
 router.get('/aging', async (req, res) => {
   try {
     const minAmount = Math.max(0, parseFloat(req.query.min_amount) || 0);
-    const aging = await executeDashboardTool('get_outstanding_balances', { min_amount: minAmount });
+    const aging = await executeDashboardTool('get_outstanding_balances', { min_amount: minAmount, list_all: true });
     // The tool catches its own errors and returns { error } rather than throwing —
     // don't pass that through as a successful 200 (the client would read $0 AR).
     if (aging && aging.error) {

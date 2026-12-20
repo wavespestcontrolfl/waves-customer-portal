@@ -446,6 +446,8 @@ module.exports = {
   DONE_WHEN,
   DAILY_BELL_CAP,
   live,
+  loadWaveguardTierDiscounts,
+  tierDiscountRate,
   evaluateCustomerTierDrift,
   findDriftedTierCustomers,
   raiseTierBadgeBells,

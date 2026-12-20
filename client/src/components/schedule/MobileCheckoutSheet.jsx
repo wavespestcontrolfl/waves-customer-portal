@@ -24,7 +24,7 @@
 //   ESC behavior should restore the parent's scroll position and not
 //   leak focus.
 
-import { buttonStyles } from '../ui/Button';
+import { Button, buttonStyles, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input } from '../ui';
 import { createPortal } from 'react-dom';
 import { stackDiscounts, percentageDiscountDollars, stackGroupConflict } from '../../lib/discountStack';
 import { useDiscountStackingState, ensureStackingFresh } from '../../hooks/useDiscountStacking';
@@ -119,7 +119,92 @@ function CheckoutPrimaryServiceRow({ isAdmin, onEditServiceLine, service, baseSe
   );
 }
 
+function ServicePriceDialog({ item, onCancel, onAdd }) {
+  const base = Number(item.base_price);
+  const [text, setText] = useState(base > 0 ? String(base) : '0');
+  const [error, setError] = useState('');
+  const submitted = useRef(false);
+  const submit = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (submitted.current) return;
+    const price = Number(text);
+    if (!Number.isFinite(price) || price <= 0) {
+      setError('Enter a price above 0, without a dollar sign or commas.');
+      return;
+    }
+    submitted.current = true;
+    onAdd(item, price);
+  };
+  return (
+    <Dialog open size="sm" layer={1400} onClose={onCancel}>
+      <DialogHeader><DialogTitle>Price for {item.name}</DialogTitle></DialogHeader>
+      <form onSubmit={submit}>
+        <DialogBody>
+          <Field label="Price ($)" error={error}>
+            <Input
+              autoFocus autoComplete="off" inputMode="decimal" value={text}
+              onFocus={(event) => event.target.select()}
+              onChange={(event) => { setText(event.target.value); setError(''); }}
+            />
+          </Field>
+        </DialogBody>
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
+          <Button type="submit">Add service</Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+  );
+}
+
+// Keep the draft inside the eligible visit's Add Service control. A new
+// visit, a role change or an attached invoice unmounts any unfinished entry.
+function AddCheckoutService({ customerId, desktopVisible, onAdd }) {
+  const [picking, setPicking] = useState(false);
+  const [item, setItem] = useState(null);
+  const choose = (service) => {
+    setPicking(false);
+    const base = Number(service.base_price);
+    if (service.pricing_type === 'variable' || service.pricing_type === 'quoted' || !(base > 0)) {
+      setItem(service);
+    } else {
+      onAdd(service, base);
+    }
+  };
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setPicking(true)}
+        className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
+        style={{ padding: '12px', fontSize: 16 }}
+      >
+        Add Service
+      </button>
+      {picking && (
+        <MobileServicePickerSheet
+          desktopVisible={desktopVisible}
+          customerId={customerId}
+          onClose={() => setPicking(false)}
+          onSelect={choose}
+        />
+      )}
+      {item && (
+        <ServicePriceDialog
+          item={item}
+          onCancel={() => setItem(null)}
+          onAdd={(service, price) => { setItem(null); onAdd(service, price); }}
+        />
+      )}
+    </>
+  );
+}
+
 function CheckoutFooterActions({
+  visitId,
+  customerId,
+  desktopVisible,
   invoicePreview,
   processingVisitInvoice,
   attachedInvoiceRefusedForFeeAtCompletion,
@@ -153,14 +238,12 @@ function CheckoutFooterActions({
   if (!isAdmin) return null;
   return (
     <div className="mt-4 grid grid-cols-2 gap-2">
-      <button
-        type="button"
-        onClick={onAddService}
-        className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
-        style={{ padding: '12px', fontSize: 16 }}
-      >
-        Add Service
-      </button>
+      <AddCheckoutService
+        key={visitId}
+        customerId={customerId}
+        desktopVisible={desktopVisible}
+        onAdd={onAddService}
+      />
       <button
         type="button"
         onClick={onAddItem}
@@ -201,7 +284,6 @@ export default function MobileCheckoutSheet({
   const [extras, setExtras] = useState([]);
   // { id, description, unit_price, quantity, amount, _kind }
   //   _kind is 'service' | 'discount' (UI label only — server treats uniformly)
-  const [showServicePicker, setShowServicePicker] = useState(false);
   const [showItemPicker, setShowItemPicker] = useState(false);
   // Reset local draft/loading state whenever the mounted visit changes so
   // unsaved extras or a prior error never bleed across visits (P0-3).
@@ -210,7 +292,6 @@ export default function MobileCheckoutSheet({
     setMinting(false);
     setMintError(null);
     setExtras([]);
-    setShowServicePicker(false);
     setShowItemPicker(false);
   }, [service?.id]);
   // Owner ruling 2026-11-27: technicians cannot add services, custom
@@ -641,17 +722,7 @@ export default function MobileCheckoutSheet({
     ? `WaveGuard ${tierLabel(tier)} | Monthly autopay`
     : 'Single visit';
 
-  const handleAddService = (svc) => {
-    setShowServicePicker(false);
-    const isVariable = svc.pricing_type === 'variable' || svc.pricing_type === 'quoted' || !(Number(svc.base_price) > 0);
-    let unitPrice = Number(svc.base_price || 0);
-    if (isVariable) {
-      const input = window.prompt(`Price for ${svc.name}:`, unitPrice > 0 ? String(unitPrice) : '0');
-      if (input == null) return;
-      const n = Number(input);
-      if (!Number.isFinite(n) || n <= 0) return;
-      unitPrice = n;
-    }
+  const handleAddService = (svc, unitPrice) => {
     setExtras((prev) => [...prev, {
       id: uid(),
       _kind: 'service',
@@ -1067,19 +1138,14 @@ export default function MobileCheckoutSheet({
           attachedInvoiceRefusedForFeeAtCompletion={attachedInvoiceRefusedForFeeAtCompletion}
           feeOnlyPerApplicationPreview={feeOnlyPerApplicationPreview}
           isAdmin={isAdmin}
-          onAddService={() => setShowServicePicker(true)}
+          visitId={service.id}
+          customerId={service.customerId || service.customer_id || null}
+          desktopVisible={desktopVisible}
+          onAddService={handleAddService}
           onAddItem={() => setShowItemPicker(true)}
         />
       </div>
 
-      {showServicePicker && (
-        <MobileServicePickerSheet
-          desktopVisible={desktopVisible}
-          customerId={service?.customerId || service?.customer_id || null}
-          onClose={() => setShowServicePicker(false)}
-          onSelect={handleAddService}
-        />
-      )}
       {showItemPicker && (
         <MobileItemDiscountPickerSheet
           chosenDiscounts={stackingEnabled ? extras.filter((e) => e._kind === 'discount' && e.discount_id) : []}

@@ -9,6 +9,9 @@ const { executeAutoAction } = require('../services/email/email-actions');
 const { mergePreservedDigestMeta } = require('../services/email/regulatory-email-rules');
 const { unblockSender, manualBlockSender } = require('../services/email/spam-blocker');
 const { sendEmailMessage } = require('../services/email/send-message');
+const { applyListSearch } = require('../services/list-search-sql');
+const { cleanSearchInput } = require('../../shared/search-query.cjs');
+const { hasLabelSql, NOT_A_DRAFT_SQL } = require('../services/email/label-sql');
 const logger = require('../services/logger');
 const { publicPortalUrl } = require('../utils/portal-url');
 const { parseETDateTime, etParts, etDateString, etWallClockOccurrences } = require('../utils/datetime-et');
@@ -23,6 +26,10 @@ const MAX_PAGE_LIMIT = 200;
 // known-vendor-domain class email-sync stores at insert, which stays until
 // (or if) the background classifier replaces it.
 const VENDOR_CLASSES = ['vendor', 'vendor_invoice', 'vendor_communication'];
+// The list filters that ask for mail by label.
+const LABEL_FILTERS = {
+  vendor: VENDOR_CLASSES, leads: ['lead_inquiry'], invoices: ['vendor_invoice'], customer: ['customer_request', 'scheduling'], complaints: ['complaint'],
+};
 // Owner ruling 2026-12-01 ("build all"): Business & Billing view surfaces
 // vendor, invoice, and government/regulatory notices without GitHub CI noise,
 // spam, or marketing newsletters.
@@ -34,6 +41,38 @@ function applyBusinessBillingFilter(query) {
     q = q.whereRaw("LOWER(COALESCE(from_address, '')) !~ '@github\\.com([>\\s]|$)'");
   }
   return q;
+}
+// Spam Hold: mail held for the 8 PM sweep, and mail whose hold or release did not
+// finish. Staff must be able to find both.
+const SPAM_HOLD_ACTIONS = ['spam_quarantined', 'spam_quarantine_ambiguous', 'spam_reclass_retry'];
+// Sent, spam and trashed mail is archived too. The Archived list shows only what was put away;
+// a search there still finds the rest. Mail from our mailbox to itself (a website form) came in, so it counts.
+const PUT_AWAY_SQL = `NOT ${hasLabelSql('SPAM', 'TRASH')}
+  AND (NOT ${hasLabelSql('SENT')} OR lower(from_address) = ANY (regexp_split_to_array(lower(to_address), '[\\s<>,;"()]+')))`;
+// A whole word of the mail's label ("invoice", "leads", "complaints") finds that mail.
+const LABEL_SEARCH_SQL = "regexp_replace(lower(btrim(?::text, '%')), 's$', '') = ANY (string_to_array(COALESCE(emails.classification, ''), '_'))";
+// HTML-only mail has no text part: a search word is found between the tags, not inside a tag or a style rule.
+// Our own replies start with plain words, so the start and the end of the mail count as edges too.
+// Inbox mail and our own replies only, since the whole archive takes far too long. The cheap checks stand first.
+const SEARCH_WORD_REGEX_SQL = "regexp_replace(regexp_replace(?::text, '^%|%$', '', 'g'), '([.+*\\?()[\\]{}|^$])', '\\\\\\1', 'g')";
+const HTML_WORDS_SQL = `(COALESCE(emails.body_text, '') = '' AND (NOT emails.is_archived OR ${hasLabelSql('SENT')})
+  AND emails.body_html ~* ('(^|>)[^<]*' || ${SEARCH_WORD_REGEX_SQL} || '[^<]*($|<(\\?!/style))'))`;
+const LIST_COLUMNS = ['id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address',
+  'reply_to', 'subject', 'snippet', 'has_attachments', 'received_at', 'is_read', 'is_starred',
+  'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id', 'label_ids'];
+// One read gives the page and the count: a search reads every message, so it must not run twice.
+async function readListPage(query, { offset, limit }) {
+  const rows = await query.clone()
+    .orderBy('received_at', 'desc')
+    .offset(offset)
+    .limit(limit)
+    .select([...LIST_COLUMNS, db.raw('count(*) OVER ()::int AS total')]);
+  if (!rows.length && offset) {
+    // Past the last page no row carries the count, and the pager needs it to lead back.
+    const [{ count }] = await query.count('* as count');
+    return { emails: [], total: parseInt(count) };
+  }
+  return { emails: rows.map(({ total, ...email }) => email), total: rows[0]?.total || 0 };
 }
 // "Today" is the Eastern day: the server runs in UTC, where local midnight
 // is 8 PM (EDT) or 7 PM (EST) the evening before.
@@ -176,45 +215,35 @@ router.post('/sync', async (req, res) => {
 // GET /inbox — list emails with filters
 router.get('/inbox', async (req, res) => {
   try {
-    const { category, is_read, is_archived, search, page = 1, limit = 50 } = req.query;
+    const { category, is_read, is_archived, page = 1, limit = 50 } = req.query;
+    const search = cleanSearchInput(req.query.search);
     const parsedLimit = Math.min(Math.max(parseInt(limit) || 50, 1), MAX_PAGE_LIMIT);
     const parsedPage = Math.max(parseInt(page) || 1, 1);
     const offset = (parsedPage - 1) * parsedLimit;
 
     let query = category === 'quarantine'
-      ? db('emails').where('auto_action', 'spam_quarantined')
+      ? db('emails').whereIn('auto_action', SPAM_HOLD_ACTIONS)
       : db('emails').where('is_archived', is_archived === 'true');
+    query = query.whereRaw(NOT_A_DRAFT_SQL);
+    if (category !== 'quarantine' && is_archived === 'true' && !search) query = query.whereRaw(PUT_AWAY_SQL);
 
     if (category === 'unread') query = query.where('is_read', false);
     else if (category === 'starred') query = query.where('is_starred', true);
     else if (category === 'business') query = applyBusinessBillingFilter(query);
-    else if (category === 'vendor') query = query.whereIn('classification', VENDOR_CLASSES);
-    else if (category === 'leads') query = query.where('classification', 'lead_inquiry');
-    else if (category === 'invoices') query = query.where('classification', 'vendor_invoice');
-    else if (category === 'customer') query = query.whereIn('classification', ['customer_request', 'scheduling']);
-    else if (category === 'complaints') query = query.where('classification', 'complaint');
+    else if (Object.hasOwn(LABEL_FILTERS, category)) query = query.whereIn('classification', LABEL_FILTERS[category]);
     else if (category !== 'quarantine' && is_read === 'false') query = query.where('is_read', false);
     else if (category !== 'quarantine' && is_read === 'true') query = query.where('is_read', true);
 
     if (search) {
-      query = query.where(function () {
-        this.whereILike('subject', `%${search}%`)
-          .orWhereILike('from_name', `%${search}%`)
-          .orWhereILike('from_address', `%${search}%`)
-          .orWhereILike('snippet', `%${search}%`);
+      query = applyListSearch(query, search, {
+        textExprs: ['emails.subject', 'emails.from_name', 'emails.from_address', 'emails.to_address', 'emails.reply_to', 'emails.snippet'],
+        unitExistsSqls: [LABEL_SEARCH_SQL, 'emails.body_text ILIKE ?', HTML_WORDS_SQL],
       });
     }
 
-    const [{ count }] = await query.clone().count('* as count');
-    const emails = await query
-      .orderBy('received_at', 'desc')
-      .offset(offset)
-      .limit(parsedLimit)
-      .select('id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address',
-        'reply_to', 'subject', 'snippet', 'has_attachments', 'received_at', 'is_read', 'is_starred',
-        'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id');
+    const { emails, total } = await readListPage(query, { offset, limit: parsedLimit });
 
-    res.json({ emails, total: parseInt(count), page: parsedPage, limit: parsedLimit });
+    res.json({ emails, total, page: parsedPage, limit: parsedLimit });
   } catch (err) {
     logger.error(`[email] Inbox error: ${err.message}`);
     res.status(500).json({ error: err.message });
@@ -226,6 +255,7 @@ router.get('/thread/:threadId', async (req, res) => {
   try {
     const emails = await db('emails')
       .where('gmail_thread_id', req.params.threadId)
+      .whereRaw(NOT_A_DRAFT_SQL)
       .orderBy('received_at', 'asc');
 
     // Get attachments for all emails in thread
@@ -268,7 +298,7 @@ async function applyInGmail(change) {
 // GET /message/:id — full email with body
 router.get('/message/:id', async (req, res) => {
   try {
-    const email = await db('emails').where('id', req.params.id).first();
+    const email = await db('emails').where('id', req.params.id).whereRaw(NOT_A_DRAFT_SQL).first();
     if (!email) return res.status(404).json({ error: 'Email not found' });
 
     const attachments = await db('email_attachments').where('email_id', email.id);
@@ -376,8 +406,9 @@ router.post('/message/:id/trash', async (req, res) => {
     const email = await db('emails').where('id', req.params.id).first();
     if (!email) return res.status(404).json({ error: 'Not found' });
     if (!(await applyInGmail(() => gmailClient.trashMessage(email.gmail_id)))) return res.status(502).json({ error: GMAIL_REFUSED });
-    const patch = { is_archived: true };
-    if (['spam_quarantined', 'spam_quarantine_ambiguous'].includes(email.auto_action)) {
+    const labels = (Array.isArray(email.label_ids) ? email.label_ids : []).filter((label) => label !== 'INBOX' && label !== 'TRASH');
+    const patch = { is_archived: true, label_ids: JSON.stringify([...labels, 'TRASH']) };
+    if (SPAM_HOLD_ACTIONS.includes(email.auto_action)) {
       patch.auto_action = 'spam_trashed_manual';
       patch.quarantined_at = null;
       patch.updated_at = new Date();
@@ -654,7 +685,7 @@ router.get('/stats', async (req, res) => {
     const [starred] = await db('emails').where({ is_starred: true, is_archived: false }).count('* as count');
 
     const [todayCount] = await db('emails').where('received_at', '>=', etMidnight()).count('* as count');
-    const [quarantined] = await db('emails').where('auto_action', 'spam_quarantined').count('* as count');
+    const [quarantined] = await db('emails').whereIn('auto_action', SPAM_HOLD_ACTIONS).count('* as count');
 
     res.json({
       unread: parseInt(unread.count),

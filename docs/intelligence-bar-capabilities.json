@@ -32163,7 +32163,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/tech/FastCompleteVoiceFill.jsx",
-        "line": 135,
+        "line": 187,
         "handler": "useNoteClip"
       },
       "operation": {
@@ -32172,9 +32172,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "XS-rnPmEDv9YvTxMHVCoiiRWA88xGKWGrEezRX4Fku8",
+      "reviewedFingerprint": "ZgsA0xbaTlxA2OMvxTRtwUgO3ppChMChCoDpJuV3cDs",
       "exception": {
-        "review": "Fast Complete voice fill on the report flow (GATE_FAST_COMPLETE_VOICE_FILL; owner 2026-10-03 \"always our transcriber\", then \"extend to recurring pest\"): the note mic on any pest visit's report-flow sheet records a clip and sends it to POST /admin/dispatch/:id/fast-complete/voice-fill/dictation, which transcribes it with the sheet's own product names (services/fast-complete-voice-fill.js transcribeVisitClip) and answers the words for the note box. The route stores nothing. Tests: server admin-dispatch-fast-complete-voice-fill-report-flow.test.js, client FastCompleteSheet.report-voice-products.test.jsx.",
+        "review": "Fast Complete voice fill on the report flow (GATE_FAST_COMPLETE_VOICE_FILL; owner 2026-10-03 \"always our transcriber\", then \"extend to recurring pest\"): the note mic on any pest visit's report-flow sheet records a clip and sends it to POST /admin/dispatch/:id/fast-complete/voice-fill/dictation, which transcribes it with the sheet's own product names (services/fast-complete-voice-fill.js transcribeVisitClip) and answers the words for the note box. The route stores nothing. Tests: server admin-dispatch-fast-complete-voice-fill-report-flow.test.js, client FastCompleteSheet.report-voice-products.test.jsx. PR #9916 adds optional privacy-safe numeric capture telemetry headers with no route behavior change.",
         "reason": "A read-only helper inside the completion sheet: it proposes values for the form and the person confirms and completes it. Not an operator action for the Intelligence Bar to map."
       }
     },
@@ -43080,7 +43080,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/hooks/useVoiceFill.js",
-        "line": 47,
+        "line": 48,
         "handler": "useVoiceFill"
       },
       "operation": {
@@ -43089,9 +43089,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "nD9EwnXuza4hm_Z0BEppk9sUON_orOkDs6YzHehYMNs",
+      "reviewedFingerprint": "9Nv2715I57exKS90LyY1vnG3UpDoMLKcLSI4FVXWHcE",
       "exception": {
-        "review": "Fast Complete voice fill (GATE_FAST_COMPLETE_VOICE_FILL; owner rulings 2026-10-02 \"one tap per product\" and \"confirm visit taps too\", 2026-10-03 \"always our transcriber\"): the mic on the pest re-service Fast Complete sheet records a clip and sends it to POST /admin/dispatch/:id/fast-complete/voice-fill/clip, which transcribes it with the sheet's own product names (services/fast-complete-voice-fill.js voiceFillFromClip) and returns a validated proposal plus Checks. The sheet applies it as unconfirmed taps the technician confirms one by one; the route stores nothing and completes nothing, and no transcript reaches the browser. Tests: server admin-dispatch-fast-complete-voice-fill-clip.test.js and fast-complete-voice-fill.test.js, client FastCompleteSheet.voice-fill.test.jsx, useVoiceFill.test.jsx and fast-complete-voice-plan.test.js.",
+        "review": "Fast Complete voice fill (GATE_FAST_COMPLETE_VOICE_FILL; owner rulings 2026-10-02 \"one tap per product\" and \"confirm visit taps too\", 2026-10-03 \"always our transcriber\"): the mic on the pest re-service Fast Complete sheet records a clip and sends it to POST /admin/dispatch/:id/fast-complete/voice-fill/clip, which transcribes it with the sheet's own product names (services/fast-complete-voice-fill.js voiceFillFromClip) and returns a validated proposal plus Checks. The sheet applies it as unconfirmed taps the technician confirms one by one; the route stores nothing and completes nothing, and no transcript reaches the browser. Tests: server admin-dispatch-fast-complete-voice-fill-clip.test.js and fast-complete-voice-fill.test.js, client FastCompleteSheet.voice-fill.test.jsx, useVoiceFill.test.jsx and fast-complete-voice-plan.test.js. PR #9916 adds optional privacy-safe numeric capture telemetry headers with no route behavior change.",
         "reason": "A read-only helper inside the completion sheet: it proposes values for the form and the person confirms and completes it. Not an operator action for the Intelligence Bar to map."
       }
     },
@@ -43296,7 +43296,7 @@
       "module": "email",
       "ui": {
         "file": "client/src/pages/admin/email/useEmailInbox.js",
-        "line": 283,
+        "line": 491,
         "handler": "handleDownloadAttachment"
       },
       "operation": {
@@ -43305,8 +43305,13 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "IZHJQsb0tf38AgcGvSRyqUXt9q3pM3DMigm9UMMJRwk",
-      "status": "unmapped",
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "status": "reviewed_unmapped",
+      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
+      "reviewedFingerprint": "2ND87Yyg3GBWkG5fOdjNx1Pn1foAT9ViVZ_GAfwEd_I",
+      "exception": {
+        "review": "Admin audit, Email behaviour fixes (2026-12-19)",
+        "reason": "Same attachment read behind the same click; the file is saved through the app's own share step on a phone. No write."
+      }
     },
     {
       "id": "fd2f37e3eb46be0adffb2f2e",

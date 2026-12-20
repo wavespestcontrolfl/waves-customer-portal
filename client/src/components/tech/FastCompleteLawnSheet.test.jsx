@@ -1161,7 +1161,7 @@ describe('products', () => {
     await openSheet({ request });
     expect(screen.queryByRole('group', { name: 'Talak 7.9%' })).toBeNull();
     expect(screen.queryByText(/No products yet/)).toBeNull();
-    expect(screen.getByLabelText('Search products').getAttribute('placeholder')).toBe('Search products');
+    expect(screen.getByLabelText('Search products').placeholder).toBe('');
     expect(screen.queryByRole('button', { name: '+ Other product' })).toBeNull();
     expect(request.mock.calls.some(([path]) => path.includes('/treatment-plans/'))).toBe(false);
     await analyze();

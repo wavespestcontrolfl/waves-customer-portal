@@ -1351,6 +1351,26 @@ function reachedSub(reach) {
     : base;
 }
 
+function LeadFilterSummary({ filters, sourcePeriodLabel, phone, onShowAllLeads, onClearFilters }) {
+  const details = [
+    filters.source_name,
+    sourcePeriodLabel || [filters.start_date, filters.end_date].filter(Boolean).join(" to "),
+    BUILDER_WARRANTY_FILTER_LABELS[filters.builder_warranty],
+  ].filter(Boolean);
+  const stageActive = filters.status && (filters.status !== "open" || filters.search);
+  const count = details.length + Number(Boolean(phone && stageActive));
+  if (!count) return null;
+  if (phone) details.unshift(count === 1 ? "1 filter active" : `${count} filters active`);
+  return (
+    <div className="flex items-center justify-between gap-2 text-ui-body text-zinc-900">
+      <span className="min-w-0 break-words u-nums">{details.join(" · ")}</span>
+      <Button type="button" variant="ghost" className="shrink-0" onClick={phone ? onClearFilters : onShowAllLeads}>
+        {phone ? "Clear filters" : "Show all leads"}
+      </Button>
+    </div>
+  );
+}
+
 export function LeadsSection({ newLeadRequest = 0 }) {
   const navigate = useNavigate();
   // Only this lead can seed the builder. Back restores the previous queue filters.
@@ -1484,7 +1504,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const legacyLinkedLeadId = searchParams.get("leadId");
   const linkedLeadId = searchParams.get("lead") || legacyLinkedLeadId;
   const setFilters = useCallback(
-    (updater) => {
+    (updater, { clearStage = false } = {}) => {
       setSearchParams(
         (params) => {
           const current = leadFiltersFromParams(params);
@@ -1506,7 +1526,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           const stage = next.status === current.status
             ? params.get("leadStatus") || params.get("status")
             : next.status || "all";
-          if (stage && (stage !== "open" || next.search || next.source_name)) updated.set("leadStatus", stage);
+          if (!clearStage && stage && (stage !== "open" || next.search || next.source_name)) updated.set("leadStatus", stage);
           return updated;
         },
         {
@@ -2056,14 +2076,12 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // ═════════════════════════════════════════════════════════════════════════
   const renderPipeline = () => {
     const draggingLead = leads.find((lead) => lead.id === draggingLeadId);
-    // What a dashboard, report or bell link narrowed the list to. The way out is "Show all leads".
-    const narrowedTo = [
-      filters.source_name,
-      sourcePeriodLabel || [filters.start_date, filters.end_date].filter(Boolean).join(" to "),
-      BUILDER_WARRANTY_FILTER_LABELS[filters.builder_warranty],
-    ].filter(Boolean).join(" · ");
     const showAllLeads = () => {
       setFilters({ status: "open", search: "", sort: "first_contact_at", page: 1 });
+      setSourcePeriodLabel("");
+    };
+    const clearFilters = () => {
+      setFilters((current) => ({ search: current.search, sort: current.sort, page: 1 }), { clearStage: true });
       setSourcePeriodLabel("");
     };
     const columnMode = queueLayout;
@@ -2110,12 +2128,13 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             options={LEAD_STAGE_OPTIONS}
             onChange={(stage) => setFilters((current) => ({ ...current, status: stage === "all" ? "" : stage, page: 1 }))}
           />
-          {narrowedTo && (
-            <div className="flex items-center justify-between gap-2 text-ui-body text-zinc-900">
-              <span className="min-w-0">{narrowedTo}</span>
-              <Button variant="ghost" className="shrink-0" onClick={showAllLeads}>Show all leads</Button>
-            </div>
-          )}
+          <LeadFilterSummary
+            filters={filters}
+            sourcePeriodLabel={sourcePeriodLabel}
+            phone={phone}
+            onShowAllLeads={showAllLeads}
+            onClearFilters={clearFilters}
+          />
           <div role="status" aria-live="polite" className="text-ui-body text-ink-secondary u-nums">
             {{
               loading: "Loading leads…",

@@ -293,16 +293,27 @@ describe('diffLocations (pure)', () => {
 });
 
 describe('recordRun', () => {
-  test('with no marked campaign it reads the campaign list and nothing more', async () => {
-    const { conn, store, state } = fakeConn({ campaigns: [campaign({ metadata: null }), campaign({ id: 'c-2', metadata: { route_line: 'termite' } })] });
+  test('with no marked campaign it still runs portfolio spend watch and skips route-areas and Google geo reads', async () => {
+    const { conn, store } = fakeConn({
+      campaigns: [campaign({ metadata: null }), campaign({ id: 'c-2', metadata: { route_line: 'termite' } })],
+      monthlySpendRows: [{ cost: '4600.00' }],
+    });
     const out = await routeFill.recordRun({ now: NOW, conn });
-    expect(out).toEqual({ tick: null, campaigns: [], problems: [] });
-    expect(state.tables).toEqual(['ad_campaigns']);
-    expect(state.filters).toEqual([['platform', 'google_ads']]);
+    expect(out).toMatchObject({
+      tick: null,
+      campaigns: [],
+      problems: [],
+      portfolio: { tripped: true, monthSpend: 4600, capDollars: 4500 },
+    });
     expect(mockLoadInput).not.toHaveBeenCalled();
     expect(mockGoogle.readCampaignGeoTargets).not.toHaveBeenCalled();
     expect(mockGoogle.findPostalGeoTargets).not.toHaveBeenCalled();
-    expect(store).toEqual({});
+    expect(JSON.parse(store[routeFill.LAST_KEY])).toMatchObject({ tick: null, campaigns: [], portfolio: { tripped: true } });
+    expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
+      'lead',
+      expect.objectContaining({ action: 'Monthly ad spend cap reached', severity: 'needs-you' }),
+      expect.objectContaining({ bell: true, dedupeKey: 'ads-portfolio:monthly-cap:2026-11' }),
+    );
   });
 
   test('only a marked campaign that is active or paused is in the record', async () => {
@@ -426,11 +437,19 @@ describe('recordRun', () => {
     expect(out.problems).toEqual(['Waves Fill - Pest (route): the campaign has no Google campaign id']);
   });
 
-  test('a route record that cannot be built throws, and nothing is recorded', async () => {
+  test('a route record that cannot be built still runs portfolio watch, records error+portfolio in last, and throws', async () => {
     mockLoadInput.mockRejectedValue(new Error('db down'));
-    const { conn, store } = fakeConn();
+    const { conn, store } = fakeConn({ monthlySpendRows: [{ cost: '4600.00' }] });
     await expect(routeFill.recordRun({ now: NOW, conn })).rejects.toThrow('db down');
-    expect(store).toEqual({});
+    expect(JSON.parse(store[routeFill.LAST_KEY])).toMatchObject({
+      error: 'db down',
+      portfolio: { tripped: true, monthSpend: 4600 },
+    });
+    expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
+      'lead',
+      expect.objectContaining({ action: 'Monthly ad spend cap reached' }),
+      expect.objectContaining({ dedupeKey: 'ads-portfolio:monthly-cap:2026-11' }),
+    );
   });
 });
 
@@ -531,7 +550,12 @@ describe('recordRouteFill (the cron step)', () => {
 
   test('a run with no marked campaign is a clean tick', async () => {
     const { conn } = fakeConn({ campaigns: [campaign({ metadata: null })] });
-    await expect(routeFill.recordRouteFill({ now: NOW, conn })).resolves.toEqual({ tick: null, campaigns: [], problems: [] });
+    await expect(routeFill.recordRouteFill({ now: NOW, conn })).resolves.toMatchObject({
+      tick: null,
+      campaigns: [],
+      problems: [],
+      portfolio: { tripped: false },
+    });
   });
 
   test('a run with a problem logs each problem with its tick and throws, so job_health shows the failed tick', async () => {
@@ -744,7 +768,12 @@ describe('two-phase Route Fill 38/44 ruling and guards', () => {
       zips: [],
       cpa_guard: { tripped: true, spend: 850, qualifiedLeads: 1, wonCustomers: 0, costPerWon: null },
     });
-    expect(mockRaiseAdminAlert).not.toHaveBeenCalled();
+    // Truthful CPA alert fires even in shadow mode so owner is notified without live writes
+    expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
+      'lead',
+      expect.objectContaining({ action: 'Route Fill ad hit CPA guard', why: expect.stringContaining('live control is off') }),
+      { bell: true, dedupeKey: 'ads-route-fill:cpa-guard:c-pest:2026-11' },
+    );
   });
 
   test('CPA guard $300 zero-qualified-lead leading threshold stops early and passes once a real lead arrives', async () => {
@@ -855,20 +884,27 @@ describe('two-phase Route Fill 38/44 ruling and guards', () => {
     expect(guard).toMatchObject({ tripped: false, spend: 350, qualifiedLeads: 3, wonCustomers: 0 });
   });
 
-  test('monthly $4,500 combined Google Search + LSA ceiling excludes Display/PMax and forces stop mode', async () => {
+  test('monthly $4,500 portfolio ceiling includes all Google Ads types (Search, PMax, Display) + LSA + Meta and forces stop mode', async () => {
     const scoped = fakeConn({
       campaigns: [
         campaign(),
         { id: 'c-lsa', platform: 'google_lsa', campaign_type: null, status: 'active', metadata: {} },
         { id: 'c-pmax', platform: 'google_ads', campaign_type: 'PERFORMANCE_MAX', status: 'active', metadata: {} },
         { id: 'c-disp', platform: 'google_ads', campaign_type: 'DISPLAY', status: 'active', metadata: {} },
+        { id: 'c-meta', platform: 'facebook', campaign_type: null, status: 'paused', metadata: {} },
       ],
       spendRows: [{ cost: '100.00' }],
       monthlySpendRows: [{ cost: '4499.99' }],
+      jobHealthRows: [
+        { job_name: 'google-ads-sync', last_status: 'success', last_success_at: NOW.toISOString() },
+        { job_name: 'google-lsa-sync', last_status: 'success', last_success_at: NOW.toISOString() },
+        { job_name: 'meta-ads-campaigns', last_status: 'success', last_success_at: NOW.toISOString() },
+        { job_name: 'meta-ads-performance', last_status: 'success', last_success_at: NOW.toISOString() },
+      ],
     });
     const underRun = await routeFill.recordRun({ now: NOW, conn: scoped.conn });
     expect(entryOf(underRun, 'c-pest').budget_mode).toBe('base');
-    expect(scoped.state.monthlyCampaignIds).toEqual(['c-pest', 'c-lsa']);
+    expect(scoped.state.monthlyCampaignIds).toEqual(['c-pest', 'c-lsa', 'c-pmax', 'c-disp', 'c-meta']);
 
     const over = fakeConn({ spendRows: [{ cost: '100.00' }], monthlySpendRows: [{ cost: '2600.00' }, { cost: '1900.00' }] }).conn;
     const overRun = await routeFill.recordRun({ now: NOW, conn: over });
