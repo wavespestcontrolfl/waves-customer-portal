@@ -133,6 +133,22 @@ function nextStep(visit) {
   return "draft";
 }
 
+const canBillOrFree = (visit) => nextStep(visit) === "draft" && !visit.prepay_invoice_number;
+
+// What staff must know before they act. A note gives an instruction only when the row
+// offers that step.
+const visitNotes = (visit) => [
+  isStatusOnly(visit) && { text: "Completed by status only — no service record yet", alert: true },
+  visit.voided_invoice_number && { text: `Invoice ${visit.voided_invoice_number} was voided — check for a replacement invoice before billing` },
+  visit.billed_elsewhere_invoice_number && {
+    text: `Marked as billed on ${visit.billed_elsewhere_invoice_number}, which is now ${visit.billed_elsewhere_invoice_status || "no longer live"}${canBillOrFree(visit) ? " — bill this visit or mark it free" : ""}`,
+    alert: true,
+  },
+  visit.prepay_invoice_number && { text: `Prepay bill ${visit.prepay_invoice_number} covers this visit — ${isStatusOnly(visit) ? "" : "mark it billed elsewhere on that bill, "}do not bill it again` },
+  // Neither a hand-made invoice nor a backdated closeout takes the payment off by itself.
+  isPartPaid(visit) && { text: `${formatMoney(visit.prepaid)} of this visit is already paid — check that its invoice takes it off`, alert: true },
+].filter(Boolean);
+
 function ReviewTags({ visit }) {
   const tags = reviewTags(visit);
   return tags.length > 0 && (
@@ -181,30 +197,9 @@ function VisitRow({ visit, busy, billing, onBill, onCheckAgain, onFree, onElsewh
           {" · "}
           {visit.service_type || "—"}
         </div>
-        {statusOnly && (
-          <div className="text-ui-caption text-alert-fg mt-1">Completed by status only — no service record yet</div>
-        )}
-        {visit.voided_invoice_number && (
-          <div className="text-ui-caption text-ink-secondary mt-1">
-            Invoice {visit.voided_invoice_number} was voided — check for a replacement invoice before billing
-          </div>
-        )}
-        {visit.billed_elsewhere_invoice_number && (
-          <div className="text-ui-caption text-alert-fg mt-1">
-            Marked as billed on {visit.billed_elsewhere_invoice_number}, which is now {visit.billed_elsewhere_invoice_status || "no longer live"} — bill this visit or mark it free
-          </div>
-        )}
-        {visit.prepay_invoice_number && (
-          <div className="text-ui-caption text-ink-secondary mt-1">
-            Prepay bill {visit.prepay_invoice_number} covers this visit — mark it billed elsewhere on that bill, do not bill it again
-          </div>
-        )}
-        {/* Neither a hand-made invoice nor a backdated closeout takes the payment off by itself. */}
-        {isPartPaid(visit) && (
-          <div className="text-ui-caption text-alert-fg mt-1">
-            {formatMoney(visit.prepaid)} of this visit is already paid — check that its invoice takes it off
-          </div>
-        )}
+        {visitNotes(visit).map((note) => (
+          <div key={note.text} className={cn("text-ui-caption mt-1", note.alert ? "text-alert-fg" : "text-ink-secondary")}>{note.text}</div>
+        ))}
         <ReviewTags visit={visit} />
       </td>
       <td className="money-visit-price">{visit.price == null ? "—" : formatMoney(visit.price)}</td>

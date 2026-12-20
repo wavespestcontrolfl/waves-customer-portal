@@ -158,6 +158,7 @@ describe("BillingRecoveryPage create draft step", () => {
     ["a finished visit", {}, ["Create draft", "Billed elsewhere", "Mark free"]],
     ["a status-only visit", statusOnly, ["Open completion", "Mark free"]],
     ["a visit on a prepay bill", { ...prepayBill, review_reasons: ["prepay_bill"] }, ["Create draft", "Billed elsewhere", "Mark free"]],
+    ["a status-only visit on a prepay bill", { ...statusOnly, ...prepayBill, review_reasons: ["prepay_bill"] }, ["Open completion", "Mark free"]],
     ["a failed check for another bill", { review_reasons: ["coverage_unchecked"] }, ["Check again", "Billed elsewhere", "Mark free"]],
     ["a failed check on a prepay bill", { ...prepayBill, review_reasons: ["prepay_bill", "coverage_unchecked"] }, ["Check again", "Billed elsewhere", "Mark free"]],
     ["a failed check on a status-only visit", { ...statusOnly, review_reasons: ["coverage_unchecked"] }, ["Check again", "Mark free"]],
@@ -169,12 +170,19 @@ describe("BillingRecoveryPage create draft step", () => {
     ["a failed check beside a combined invoice to review", { review_reasons: ["combined_invoice", "coverage_unchecked"] }, ["Check again", "Billed elsewhere", "Mark free"]],
     ["a failed check on a part-paid visit", { prepaid: 50, review_reasons: ["coverage_unchecked", "partial_prepay"] }, ["Check again", "Billed elsewhere"]],
   ])("offers %s only the steps that fit it", async (_state, extra, steps) => {
-    mockReads({ review: [reviewVisit({ review_reasons: ["monthly"], ...extra })] });
+    const voidCover = { billed_elsewhere_invoice_number: "WPC-TEST-0601", billed_elsewhere_invoice_status: "void" };
+    mockReads({ review: [reviewVisit({ review_reasons: ["monthly"], ...voidCover, ...extra })] });
     renderPage();
     const row = within(await screen.findByRole("table", { name: "Needs review visits" }));
     expect([...row.queryAllByRole("link"), ...row.queryAllByRole("button")].map((step) => step.textContent)).toEqual(steps);
     expect(row.queryAllByText(/is already paid/).map((hint) => hint.textContent))
       .toEqual(extra.prepaid ? ["$50.00 of this visit is already paid — check that its invoice takes it off"] : []);
+    // a note tells staff to do only what the row offers
+    const billIt = steps[0] === "Create draft" && !extra.prepay_invoice_number ? " — bill this visit or mark it free" : "";
+    expect(row.getByText(/^Marked as billed on/).textContent).toBe(`Marked as billed on WPC-TEST-0601, which is now void${billIt}`);
+    const recordIt = steps.includes("Billed elsewhere") ? "mark it billed elsewhere on that bill, " : "";
+    expect(row.queryAllByText(/^Prepay bill/).map((hint) => hint.textContent))
+      .toEqual(extra.prepay_invoice_number ? [`Prepay bill WPC-TEST-0700 covers this visit — ${recordIt}do not bill it again`] : []);
     if (steps[0] === "Open invoices") expect(row.getByRole("link")).toHaveAttribute("href", "/admin/invoices?customerId=customer-2");
     if (steps[0] === "Open customer") expect(row.getByRole("link")).toHaveAttribute("href", "/admin/customers?customerId=customer-2");
   });
