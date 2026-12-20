@@ -406,9 +406,9 @@ function useAutoClearNotice(notice, setNotice) {
   }, [notice, setNotice]);
 }
 
-function UndoToast({ undoEntry, notice, failedClip, pendingInsert, tidyAvailable, tidying, onTidy, onUseRaw, onUndo }) {
+function UndoToast({ undoEntry, notice, busy, failedClip, pendingInsert, tidyAvailable, tidying, onTidy, onUseRaw, onUndo }) {
   const toastHost = undoEntry?.el ? hostFor(undoEntry.el) : null;
-  if (!undoEntry || notice || failedClip || pendingInsert || !toastHost) return null;
+  if (!toastHost || [notice, failedClip, pendingInsert, busy && !tidying].some(Boolean)) return null;
   const showTidy = Boolean(tidyAvailable && !undoEntry.tidied && undoEntry.snippet);
   return createPortal(
     <div
@@ -516,12 +516,15 @@ function useBoxTidy({ undoEntry, setUndoEntry, mutatingRef }) {
   return { tidying, handleTidy };
 }
 
-function useBoxUndo(setNotice) {
+const contextSignature = (ctx) => `${ctx?.customerId || ""}|${ctx?.serviceId || ""}|${ctx?.phone || ""}|${ctx?.channel || ""}`;
+
+function useBoxUndo(pageData, setNotice) {
   const [undoEntry, setUndoEntry] = useState(null);
   const [pendingInsert, setPendingInsert] = useState(null);
   const mutatingRef = useRef(false);
   const { tidying, handleTidy } = useBoxTidy({ undoEntry, setUndoEntry, mutatingRef });
   useAutoClearNotice(undoEntry && !tidying ? undoEntry : null, setUndoEntry);
+  useEffect(() => { setPendingInsert(null); }, [pageData?.customer_id, pageData?.appointment_id]);
   useEffect(() => {
     const el = undoEntry?.el;
     if (!el) return undefined;
@@ -541,11 +544,16 @@ function useBoxUndo(setNotice) {
   const applyPendingInsert = useCallback(() => {
     if (!pendingInsert) return;
     const { el, text, context } = pendingInsert;
+    if (contextSignature(buildBoxDictationContext(pageData, null, el)) !== contextSignature(context)) {
+      setPendingInsert(null);
+      return;
+    }
     const prev = el?.value ?? "";
     if (insertNow(el, text, el ? { start: prev.length, end: prev.length, value: prev } : null, context)) {
       setPendingInsert(null);
     }
-  }, [insertNow, pendingInsert]);
+  }, [insertNow, pageData, pendingInsert]);
+  const clearUndo = useCallback(() => setUndoEntry(null), []);
   const handleUndo = useCallback(() => {
     if (!undoEntry) return;
     if (undoEntry.el?.isConnected && undoEntry.el.value === undoEntry.afterValue) restoreBoxValue(undoEntry.el, undoEntry.prevValue);
@@ -556,7 +564,7 @@ function useBoxUndo(setNotice) {
     if (undoEntry.el?.isConnected && undoEntry.el.value === undoEntry.afterValue) restoreBoxValue(undoEntry.el, undoEntry.rawValue);
     setUndoEntry(null);
   }, [undoEntry]);
-  return { undoEntry, pendingInsert, setPendingInsert, insertNow, applyPendingInsert, tidying, handleTidy, handleUseRaw, handleUndo };
+  return { undoEntry, clearUndo, pendingInsert, setPendingInsert, insertNow, applyPendingInsert, tidying, handleTidy, handleUseRaw, handleUndo };
 }
 
 function boxMicFlags(dict, tidying, { pinned, focused, undoEl }) {
@@ -579,7 +587,7 @@ function FocusedBoxMicInner() {
   const [notice, setNotice] = useState(null);
   const busyRef = useRef(false);
   const dictationContext = buildBoxDictationContext(pageData, busyRef.current ? pinned : null, focused || pinned);
-  const { undoEntry, pendingInsert, setPendingInsert, insertNow, applyPendingInsert, tidying, handleTidy, handleUseRaw, handleUndo } = useBoxUndo(setNotice);
+  const { undoEntry, clearUndo, pendingInsert, setPendingInsert, insertNow, applyPendingInsert, tidying, handleTidy, handleUseRaw, handleUndo } = useBoxUndo(pageData, setNotice);
 
   const onTranscript = useCallback((text) => {
     const session = sessionRef.current;
@@ -613,10 +621,11 @@ function FocusedBoxMicInner() {
     if (!activeCapture && !dict.uploading && focused) {
       sessionRef.current = { el: focused, selection: readSelection(focused), context: buildBoxDictationContext(pageData, null, focused) };
       setPinned(focused);
+      clearUndo();
     }
     setPendingInsert(null);
     dict.toggle();
-  }, [activeCapture, dict, focused, pageData, setPendingInsert, tidying]);
+  }, [activeCapture, clearUndo, dict, focused, pageData, setPendingInsert, tidying]);
 
   useDictationShortcuts({ canStart: Boolean(uploadMode && !busy && focused && place), canStop: Boolean(uploadMode && activeCapture), onTap, onCancel: dict.abandon });
 
@@ -633,7 +642,7 @@ function FocusedBoxMicInner() {
         <MicButton micRef={micRef} host={micHost} place={place} starting={dict.starting} listening={dict.recording} uploading={dict.uploading || tidying} liveText={dict.liveText} audioLevel={dict.audioLevel} elapsedSeconds={dict.elapsedSeconds} onTap={onTap} onCancel={dict.abandon} />
       ) : null}
       {assist}
-      <UndoToast undoEntry={undoEntry} notice={notice} failedClip={dict.failedClip} pendingInsert={pendingInsert} tidyAvailable={dict.tidyAvailable} tidying={tidying} onTidy={handleTidy} onUseRaw={handleUseRaw} onUndo={handleUndo} />
+      <UndoToast undoEntry={undoEntry} notice={notice} busy={busy} failedClip={dict.failedClip} pendingInsert={pendingInsert} tidyAvailable={dict.tidyAvailable} tidying={tidying} onTidy={handleTidy} onUseRaw={handleUseRaw} onUndo={handleUndo} />
     </>
   );
 }

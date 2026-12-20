@@ -306,6 +306,16 @@ describe("FocusedBoxMic", () => {
     expect(tidyUrls[0]).toContain("customer_id=22222222-2222-4222-8222-222222222222");
   });
 
+  it("preserves channel=search for the SMS inbox search input", async () => {
+    stubServer({ available: true });
+    await mount(<input aria-label="sms search" placeholder="Search all SMS by name, phone, or message text…" defaultValue="" />);
+    await focusBox("sms search");
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Stop dictation" })); });
+    await waitFor(() => expect(clipRequests).toHaveLength(1));
+    expect(clipRequests[0]).toContain("channel=search");
+  });
+
   it("shows timer, level meter, and Cancel button while recording; Cancel and Escape discard without uploading", async () => {
     stubServer({ available: true });
     await mount(<textarea aria-label="notes" defaultValue="Keep me" />);
