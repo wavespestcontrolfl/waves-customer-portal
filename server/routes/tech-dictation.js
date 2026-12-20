@@ -45,7 +45,7 @@ const express = require('express');
 
 const router = express.Router();
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
-const { dictationAudioUpload, dictationClipType, dictationLimiter } = require('../services/dictation-upload');
+const { dictationAudioUpload, dictationClipType, dictationLimiter, formatCaptureTelemetry } = require('../services/dictation-upload');
 const featureGates = require('../config/feature-gates');
 const logger = require('../services/logger');
 const { normalizeSpokenMoney } = require('../utils/spoken-money');
@@ -135,8 +135,9 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
       const context = serviceId ? 'service' : customerId ? 'customer' : 'none';
       const durationSeconds = Number(req.body?.duration_seconds) || 0;
       const channel = req.dictationChannel || 'general';
+      const captureMeta = formatCaptureTelemetry(req);
       if (!result) {
-        logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=false chars=0 hintsMs=${hintsMs} transcribeMs=${transcribeMs} totalMs=${Date.now() - totalStart}`);
+        logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=false chars=0 hintsMs=${hintsMs} transcribeMs=${transcribeMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
         return res.status(502).json({ error: 'Transcription unavailable. Type instead.' });
       }
       // Same hallucination guard as call recordings and field dictation: far
@@ -153,7 +154,7 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
         cleanupContext,
       });
       const cleanupMs = Date.now() - finalizeStart;
-      logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=true chars=${heard.length} hintsMs=${hintsMs} transcribeMs=${transcribeMs} cleanupMs=${cleanupMs} totalMs=${Date.now() - totalStart}`);
+      logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=true chars=${heard.length} hintsMs=${hintsMs} transcribeMs=${transcribeMs} cleanupMs=${cleanupMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
       return res.json(finalPayload);
     } catch (err) { return next(err); }
   });
