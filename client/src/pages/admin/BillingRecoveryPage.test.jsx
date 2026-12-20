@@ -123,8 +123,8 @@ describe("BillingRecoveryPage create draft step", () => {
   };
 
   it.each([
-    ["prepay_bill", { prepay_invoice_number: "WPC-TEST-0700" }, "Prepay bill WPC-TEST-0700 covers this visit, so a draft would bill it a second time."],
-    ["prepay_not_covering", { prepaid: 129 }, "it ended, or it is for another service or property. Confirm the customer has not already paid"],
+    ["prepay_bill", { prepay_invoice_number: "WPC-TEST-0700" }, "a draft would bill it a second time. Cancel and use Billed elsewhere. Create a draft only if that prepay bill is wrong."],
+    ["prepay_not_covering", { prepaid: 129 }, "does not cover it. Check that payment, and confirm the customer has not already paid for this visit."],
     ["per_application", { billing_mode: "per_application", monthly_rate: 55 }, "Confirm completion billing really did miss this visit."],
     ["monthly", { monthly_rate: 55 }, "Has a monthly rate ($55.00)."],
     ["service_type", { service_type: "WDO Inspection" }, "Confirm this one should be billed."],

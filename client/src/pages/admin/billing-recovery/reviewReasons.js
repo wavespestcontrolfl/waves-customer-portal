@@ -7,7 +7,7 @@ import { fmtMoney } from "../../../lib/money";
 // nextStep in BillingRecoveryPage.jsx).
 const REASONS = {
   prepay_bill: {
-    check: (visit) => `Prepay bill ${visit.prepay_invoice_number} covers this visit, so a draft would bill it a second time. Use Billed elsewhere, unless that prepay bill is wrong.`,
+    check: (visit) => `Prepay bill ${visit.prepay_invoice_number} covers this visit, so a draft would bill it a second time. Cancel and use Billed elsewhere. Create a draft only if that prepay bill is wrong.`,
   },
   coverage_unchecked: {
     label: () => "Check for another bill failed",
@@ -17,7 +17,7 @@ const REASONS = {
   },
   prepay_not_covering: {
     label: () => "Not covered by the annual prepay",
-    check: () => "The annual prepay on this visit does not cover it: it ended, or it is for another service or property. Confirm the customer has not already paid for this visit.",
+    check: () => "The annual prepay on this visit does not cover it. Check that payment, and confirm the customer has not already paid for this visit.",
   },
   per_application: {
     label: () => "Per application",
