@@ -69,8 +69,7 @@ function adminFetch(path, options = {}) {
 // =============================================================================
 // CUSTOMER INTELLIGENCE TAB
 // =============================================================================
-async function fetchOpportunities() {
-  const result = await adminFetch("/admin/customers/intelligence");
+function currentOpportunities(result) {
   if (!Number.isFinite(result?.totalCustomers)) throw new Error("Incomplete intelligence summary");
   return { ...result, ...selectCurrentOutreach(result.pendingOutreach) };
 }
@@ -96,7 +95,8 @@ function CustomerIntelligenceTab() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetchOpportunities()
+    adminFetch("/admin/customers/intelligence")
+      .then(currentOpportunities)
       .then((result) => {
         if (!cancelled) setData(result);
       })
@@ -128,7 +128,7 @@ function CustomerIntelligenceTab() {
     const seq = ++refreshSeqRef.current;
     const uncertaintySnapshot = uncertainSeqRef.current;
     try {
-      const result = await fetchOpportunities();
+      const result = currentOpportunities(await adminFetch("/admin/customers/intelligence"));
       if (seq !== refreshSeqRef.current) return true;
       setData(result);
       setUncertainApprovals((current) => Object.fromEntries(
