@@ -664,6 +664,17 @@ function applyRowChemistry(prevRow, nextRow) {
   return out;
 }
 
+const CHEMISTRY_INPUTS = ['product_name', 'square_footage', 'linear_feet', 'trench_depth_ft', 'concentration_pct'];
+
+// One edit of the findings. A certificate's first application keeps these same keys at the top
+// level. Only an edit of one of the inputs recalculates: the numbers of a saved certificate do
+// not move because another field was corrected.
+export function editedFindings(fields, findings, key, value) {
+  const next = { ...findings, [key]: value };
+  const recalculates = CHEMISTRY_INPUTS.includes(key) && fields?.some((field) => field.key === 'gallons_applied');
+  return recalculates ? applyRowChemistry(findings, next) : next;
+}
+
 // Repeatable per-product application block (pre-treatment certificate):
 // each row carries its own method + product + EPA/A.I./concentration +
 // coverage so a combined job (soil barrier + wood treatment) records one

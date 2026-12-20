@@ -9,13 +9,13 @@ import {
   readCachedProjectTypes, writeCachedProjectsList, writeCachedProjectTypes,
 } from "../../lib/projectsReadCache";
 import { isOverdueWdoDraft, reportDay, reportMatches, reportSearchTokens, wdoDraftOverdueAt } from "../../lib/reportSearch";
-import { registerLeaveGuard } from "../../lib/navigation-guard";
 import CreateProjectModal from "../../components/tech/CreateProjectModal";
 import { IssueWarrantyAction } from "../../components/admin/IssueWarrantyDialog";
 import WdoIntelligenceBar from "../../components/tech/WdoIntelligenceBar";
 import WdoSignaturePad from "../../components/tech/WdoSignaturePad";
 import SentAnotherWayAction from "../../components/admin/SentAnotherWayAction";
 import useIsMobile from "../../hooks/useIsMobile";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import useDictationPending from "../../hooks/dictationPending";
 import { applyProfileToWdoFindings, applyHistoryToWdoFindings } from "../../lib/wdoProfileToFindings";
 import {
@@ -35,6 +35,7 @@ import {
   wdoSectionTwoIssueClient,
 } from "../../lib/wdoReportFields";
 import ProjectFindingFieldInput, {
+  editedFindings,
   hasCatalogBackedProjectFields,
   normalizeApplicationRows,
   productFacts,
@@ -334,6 +335,51 @@ function deliveryResults(channels) {
   return Object.entries(CHANNEL_LABELS)
     .filter(([key]) => channels?.[key])
     .map(([key, label]) => ({ key, label, ok: channels[key].ok, outcome: channels[key].ok ? "sent" : channels[key].error || "failed" }));
+}
+
+const FOLLOWUP_BLOCKS_CLOSE =
+  "Auto-schedule follow-up is not available yet. Change the follow-up policy to alert or schedule the follow-up manually before closing.";
+
+// Why this project cannot close now, or "" when it can.
+function closeBlockedReason(preview) {
+  if (preview?.billing?.required && !preview.billing.resolved)
+    return `${closeoutBillingLabel(preview.billing)}. Create or collect the invoice before closing this project.`;
+  if (preview?.followup?.unsupported) return FOLLOWUP_BLOCKS_CLOSE;
+  if (preview?.canClose !== false) return "";
+  const status = preview.serviceCompletion?.status;
+  return status
+    ? `This project cannot close while the linked service is ${status}.`
+    : "This project cannot close from its current service state.";
+}
+
+function closeConfirmText(preview) {
+  const service = preview?.serviceCompletion;
+  const lines = [
+    service?.willCompleteService && `Service: complete ${service.serviceType || "linked service"}`,
+    preview?.billing && `Billing: ${closeoutBillingLabel(preview.billing)}`,
+    preview?.followup && `Follow-up: ${closeoutFollowupLabel(preview.followup)}`,
+    preview?.portal && `Portal: ${preview.portal.attached ? "attached" : "token-only"}`,
+  ].filter(Boolean);
+  return ["Close this project? It stays in the list as Closed.", ...lines].join("\n");
+}
+
+function closedNotice({ serviceCompleted, portalAttached, followup }) {
+  const alert = followup?.alert;
+  return [
+    "Project closed.",
+    serviceCompleted && "Service marked completed.",
+    portalAttached && "Report attached to the customer portal.",
+    serviceCompleted && !portalAttached && "Report remains token-only for this customer.",
+    alert?.created && "Follow-up alert created.",
+    !alert?.created && alert?.existingAlertId && "Existing follow-up alert kept.",
+  ].filter(Boolean).join(" ");
+}
+
+function closeFailureText(e) {
+  if (e.payload?.code === "project_completion_billing_required")
+    return `${e.message}. Amount: ${money(e.payload.details?.amount)}. Create or collect the invoice before closing.`;
+  if (e.payload?.code === "project_followup_auto_schedule_unsupported") return FOLLOWUP_BLOCKS_CLOSE;
+  return e.message || "Could not close project";
 }
 
 function deliverySummary(channels) {
@@ -1256,8 +1302,7 @@ function CustomerProjectReportPreview({
 }
 
 // The same prompt Dispatch and the tech home show before they close this editor.
-const confirmDiscardReport = () =>
-  window.confirm("Discard unsaved report edits?");
+const DISCARD_REPORT = "Discard unsaved report edits?";
 
 export default function ProjectsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1273,6 +1318,7 @@ export default function ProjectsPage() {
   const [typesFailed, setTypesFailed] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
+  const [confirmAsk, confirmDialog] = useConfirmDialog();
   const loadSeqRef = useRef(0);
   const isMobile = useIsMobile(900);
   const isAdmin = getAdminRole() === "admin";
@@ -1315,89 +1361,36 @@ export default function ProjectsPage() {
     setSelectedId(match?.id ?? initialProjectId);
   }, [initialProjectId, projects]);
 
+  const mayLeaveReport = useCallback(
+    async () => !editorDirty || confirmAsk(DISCARD_REPORT, { confirmLabel: "Discard edits" }),
+    [confirmAsk, editorDirty],
+  );
+
   const selectProject = useCallback(
-    (projectId) => {
+    async (projectId) => {
       if (!projectId) return;
-      if (
-        editorDirty &&
-        String(projectId) !== String(selectedId) &&
-        !confirmDiscardReport()
-      )
-        return;
+      if (String(projectId) !== String(selectedId) && !(await mayLeaveReport())) return;
       const next = new URLSearchParams(searchParams);
       next.set("projectId", String(projectId));
       setSearchParams(next);
       setSelectedId(projectId);
     },
-    [editorDirty, searchParams, selectedId, setSearchParams],
+    [mayLeaveReport, searchParams, selectedId, setSearchParams],
   );
 
-  const closeProject = useCallback(() => {
-    if (editorDirty && !confirmDiscardReport()) return;
+  const closeProject = useCallback(async () => {
+    if (!(await mayLeaveReport())) return;
     const next = new URLSearchParams(searchParams);
     next.delete("projectId");
     setSearchParams(next, { replace: true });
     setSelectedId(null);
-  }, [editorDirty, searchParams, setSearchParams]);
+  }, [mayLeaveReport, searchParams, setSearchParams]);
 
-  // While the open report holds unsaved edits, every way off it asks first,
-  // like the × close and the list: a same-tab link (sidebar, tab bar, page
-  // finder), browser Back/Forward, sign-out and alert taps (the shared
-  // registry in lib/navigation-guard.js), and a reload or tab close. Same
-  // capture-phase link and history pattern as AdminInvoicesPage. A link or
-  // history entry that keeps this report open loses nothing, so it never asks.
-  useEffect(() => {
-    if (!editorDirty || !selectedId) return undefined;
-    const pagePath = window.location.pathname;
-    const openId = String(selectedId);
-    const keepsReport = (url) =>
-      url.pathname === pagePath && url.searchParams.get("projectId") === openId;
-    const beforeUnload = (event) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    const guardLink = (event) => {
-      const link = event.target.closest?.("a[href]");
-      if (!link || link.target === "_blank" || link.hasAttribute("download")) return;
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      if (link.origin !== window.location.origin || keepsReport(new URL(link.href))) return;
-      if (confirmDiscardReport()) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    // BrowserRouter stamps an index on each history entry, so a declined
-    // Back/Forward steps back to this entry before the router's own popstate
-    // listener can switch or close the report.
-    let entryIndex = window.history.state?.idx;
-    let restoring = false;
-    const guardHistory = (event) => {
-      if (restoring) {
-        restoring = false;
-        event.stopImmediatePropagation();
-        return;
-      }
-      const nextIndex = event.state?.idx;
-      if (!Number.isInteger(entryIndex) || !Number.isInteger(nextIndex) || entryIndex === nextIndex) return;
-      // The browser has already moved to the popped-to URL here.
-      if (keepsReport(new URL(window.location.href)) || confirmDiscardReport()) {
-        entryIndex = nextIndex;
-        return;
-      }
-      event.stopImmediatePropagation();
-      restoring = true;
-      window.history.go(entryIndex - nextIndex);
-    };
-    window.addEventListener("beforeunload", beforeUnload);
-    window.addEventListener("popstate", guardHistory, true);
-    document.addEventListener("click", guardLink, true);
-    const unregister = registerLeaveGuard(confirmDiscardReport);
-    return () => {
-      window.removeEventListener("beforeunload", beforeUnload);
-      window.removeEventListener("popstate", guardHistory, true);
-      document.removeEventListener("click", guardLink, true);
-      unregister();
-    };
-  }, [editorDirty, selectedId]);
+  // While the open report holds unsaved edits, every way off it asks first. A link or history entry
+  // that keeps this report open loses nothing, so it never asks.
+  useUnsavedLeaveGuard(editorDirty, DISCARD_REPORT, {
+    samePageKeepsWork: (url) => url.searchParams.get("projectId") === String(selectedId),
+  });
 
   const loadTypes = useCallback(async () => {
     const cacheCtx = getAdminReadCacheContext();
@@ -1494,6 +1487,7 @@ export default function ProjectsPage() {
           }}
         />
       )}
+      {confirmDialog}
     </div>
   );
 }
@@ -1627,10 +1621,11 @@ export function ProjectDetail({
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [aiWriting, setAiWriting] = useState(false);
   // A finding-field mic is recording or transcribing: its words are still on the way, so every
   // action that saves or sends the project waits for them.
   const dictationPending = useDictationPending();
-  const actionsBlocked = saving || dictationPending;
+  const actionsBlocked = saving || aiWriting || dictationPending;
   const [editFindings, setEditFindings] = useState({});
   const [editRecs, setEditRecs] = useState("");
   const [editTitle, setEditTitle] = useState("");
@@ -1639,7 +1634,6 @@ export function ProjectDetail({
   const editRevisionRef = useRef(0);
   const [dirtyPhotoIds, setDirtyPhotoIds] = useState(() => new Set());
   const [sentLink, setSentLink] = useState("");
-  const [aiWriting, setAiWriting] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [delivery, setDelivery] = useState(null);
@@ -1665,16 +1659,13 @@ export function ProjectDetail({
       setError("");
     }
     try {
-      const [projectRes, activityRes] = await Promise.all([
-        adminFetch(`/admin/projects/${projectId}`),
-        adminFetch(`/admin/projects/${projectId}/activity`),
+      const read = async (answer) => readJsonResponse(await answer, "Could not load project");
+      // The history is extra: when only it fails, the report still opens (activity null).
+      const [d, activity] = await Promise.all([
+        read(adminFetch(`/admin/projects/${projectId}`)),
+        read(adminFetch(`/admin/projects/${projectId}/activity`)).then((history) => history.activity || [], () => null),
       ]);
-      const d = await readJsonResponse(projectRes, "Could not load project");
-      const activityData = await readJsonResponse(
-        activityRes,
-        "Could not load project history",
-      );
-      d.activity = activityData.activity || [];
+      d.activity = activity;
       setData(d);
       if (!preserveEdits && editRevisionRef.current === hydrateRevision) {
         setEditFindings(d.project.findings || {});
@@ -1966,6 +1957,7 @@ export function ProjectDetail({
   async function viewFilledFdacsPdf() {
     if (!projectId) return;
     if (blockedByUnsavedCaption()) return;
+    setSaving(true);
     setError("");
     // Open the tab synchronously inside the click gesture; Safari/iOS and strict
     // popup blockers reject window.open that happens only after an await. We set
@@ -1988,6 +1980,8 @@ export function ProjectDetail({
     } catch (e) {
       if (win) win.close();
       setError(e.message || "Could not open the filled FDACS-13645 PDF");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -2156,21 +2150,8 @@ export function ProjectDetail({
         // the admin manually saves. Other pending edits (title/findings)
         // are included in the same PUT.
         try {
-          const saveRes = await adminFetch(`/admin/projects/${projectId}`, {
-            method: "PUT",
-            body: {
-              title: editTitle || null,
-              project_date: editProjectDate || null,
-              findings: editFindings,
-              recommendations: aiText,
-            },
-          });
-          await readJsonResponse(
-            saveRes,
-            "AI draft created but autosave failed",
-          );
-          if (editRevisionRef.current === savedRevision) setDirty(false);
-          await load({ background: true, hydrateRevision: savedRevision });
+          await saveFields("AI draft created but autosave failed", aiText);
+          onChanged?.();
           setNotice("AI draft saved.");
         } catch {
           // Autosave failed — leave it marked dirty so manual Save still works.
@@ -2190,111 +2171,46 @@ export function ProjectDetail({
       setError("Admin access required to close projects.");
       return;
     }
-    // Re-check the closeout preview at decision time (Codex r6 P3 on
-    // #2717): the mounted preview goes stale when the linked visit is
-    // cancelled/no-showed out-of-band (e.g. the schedule's overlaid
-    // appointment sheet while this editor stays mounted), so the gates
-    // below would promise "complete linked service" and then 409. Only
-    // the preview is refreshed — data/edit state stay untouched so
-    // unsaved edits survive; falls back to the mounted preview if the
-    // fetch fails.
-    let preview = closeoutPreview;
-    try {
-      const pr = await adminFetch(`/admin/projects/${projectId}`);
-      const pd = await readJsonResponse(pr, "Could not refresh closeout preview");
-      if (pd?.closeoutPreview) preview = pd.closeoutPreview;
-    } catch {
-      /* keep the mounted preview */
-    }
-    if (preview?.billing?.required && !preview?.billing?.resolved) {
-      setError(
-        `${closeoutBillingLabel(preview.billing)}. Create or collect the invoice before closing this project.`,
-      );
+    if (blockedByUnsavedCaption()) return;
+    if (dirty) {
+      setNotice("");
+      setError("Save your changes first. Closing uses the saved report.");
       return;
     }
-    if (preview?.followup?.unsupported) {
-      setError(
-        "Auto-schedule follow-up is not available yet. Change the follow-up policy to alert or schedule the follow-up manually before closing.",
-      );
-      return;
-    }
-    if (preview?.canClose === false) {
-      const status = preview?.serviceCompletion?.status;
-      setError(
-        status
-          ? `This project cannot close while the linked service is ${status}.`
-          : "This project cannot close from its current service state.",
-      );
-      return;
-    }
-    const closeoutLines = [
-      preview?.serviceCompletion?.willCompleteService
-        ? `Service: complete ${preview.serviceCompletion.serviceType || "linked service"}`
-        : null,
-      preview?.billing ? `Billing: ${closeoutBillingLabel(preview.billing)}` : null,
-      preview?.followup ? `Follow-up: ${closeoutFollowupLabel(preview.followup)}` : null,
-      preview?.portal
-        ? `Portal: ${preview.portal.attached ? "attached" : "token-only"}`
-        : null,
-    ].filter(Boolean);
-    const confirmText = [
-      "Close this project? It stays accessible but is filtered out of Sent view.",
-      closeoutLines.length ? `\n${closeoutLines.join("\n")}` : "",
-    ].join("");
-    if (!(await confirmAsk(confirmText, { confirmLabel: "Close project" })))
-      return;
     setSaving(true);
     setError("");
     setNotice("");
     try {
+      // Read the closeout again at decision time: the linked visit can be cancelled or no-showed
+      // while this editor stays open (Codex r6 P3 on #2717). When that read fails, the closeout
+      // on screen decides, and the server checks it once more.
+      const preview = (await load({ preserveEdits: true, background: true }))?.closeoutPreview || closeoutPreview;
+      const blocked = closeBlockedReason(preview);
+      if (blocked) {
+        setError(blocked);
+        return;
+      }
+      if (!(await confirmAsk(closeConfirmText(preview), { confirmLabel: "Close project" }))) return;
       const r = await adminFetch(`/admin/projects/${projectId}/close`, {
         method: "POST",
       });
       const d = await readJsonResponse(r, "Could not close project");
-      const serviceText = d.serviceCompleted ? " Service marked completed." : "";
-      const portalText = d.portalAttached
-        ? " Report attached to the customer portal."
-        : d.serviceCompleted
-        ? " Report remains token-only for this customer."
-        : "";
-      const followupText = d.followup?.alert?.created
-        ? " Follow-up alert created."
-        : d.followup?.alert?.existingAlertId
-          ? " Existing follow-up alert kept."
-          : "";
-      // Notice BEFORE the host signal (house review): on a filtered Jobs
-      // list onChanged's refetch can drop this project and unmount the
-      // panel — a later setNotice would land on an unmounted component and
-      // the operator would never see the close confirmation.
-      setNotice(`Project closed.${serviceText}${portalText}${followupText}`);
-      // Close also completes the linked visit — tell the host so schedule
-      // embeds can retire their visit snapshot (DispatchPageV2 Details
-      // handoff, Codex P1 on #2717). Emitted BEFORE the project reload:
-      // during that await the host still rendered the Details pill off
-      // the stale active snapshot, and a quick tap could cancel the
-      // just-completed visit (Codex r10 P1). Consumers that take no args
-      // (loadProjects) are unaffected by the earlier emission.
+      setNotice(closedNotice(d));
+      // Told to the host BEFORE the reload below: until then the host still shows the visit as
+      // active, and a quick tap on its Details could cancel the visit this close completed
+      // (Codex r10 P1 on #2717).
       onChanged?.({ visitCompleted: !!d.serviceCompleted });
       await load({ preserveEdits: true, background: true });
     } catch (e) {
-      if (e.payload?.code === "project_completion_billing_required") {
-        setError(
-          `${e.message}. Amount: ${money(e.payload?.details?.amount || 0)}. Create or collect the invoice before closing.`,
-        );
-      } else if (e.payload?.code === "project_followup_auto_schedule_unsupported") {
-        setError(
-          "Auto-schedule follow-up is not available yet. Change the follow-up policy to alert or schedule the follow-up manually before closing.",
-        );
-      } else {
-        setError(e.message || "Could not close project");
-      }
+      setError(closeFailureText(e));
     } finally {
       setSaving(false);
     }
   }
 
   async function handlePhotoDelete(photoId) {
-    if (!(await confirmAsk("Remove this photo?", { confirmLabel: "Remove" }))) return;
+    if (saving || !(await confirmAsk("Remove this photo?", { confirmLabel: "Remove" }))) return;
+    setSaving(true);
     setError("");
     setNotice("");
     try {
@@ -2304,9 +2220,12 @@ export function ProjectDetail({
       );
       await readJsonResponse(r, "Could not remove photo");
       await load({ preserveEdits: true, background: true });
+      onChanged?.();
       setNotice("Photo removed.");
     } catch (e) {
       setError(e.message || "Could not remove photo");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -2339,6 +2258,7 @@ export function ProjectDetail({
       }
     }
     await load({ preserveEdits: true, background: true });
+    onChanged?.();
     if (failed.length) {
       setError(`Some photos did not upload: ${failed.join("; ")}`);
     } else {
@@ -2360,6 +2280,7 @@ export function ProjectDetail({
         caption: "Previous treatment evidence review",
       });
       await load({ preserveEdits: true, background: true });
+      onChanged?.();
       setNotice("Previous-treatment photo uploaded.");
     } catch (e) {
       setError(e.message || "Could not upload previous-treatment photo");
@@ -2427,6 +2348,8 @@ export function ProjectDetail({
   const status = STATUS_STYLES[project.status] || STATUS_STYLES.draft;
   const idPrefix = `project-${projectId}`;
   const isOfficialTermiteDocument = OFFICIAL_TERMITE_DOCUMENT_TYPES.has(project.project_type);
+  // No AI text on the two state documents (AGENTS.md).
+  const aiWriteOffered = canAdminActions && !isOfficialTermiteDocument;
   const sendOffered = canAdminActions && (project.status !== "closed" || project.report_hold_status === "held");
   const blockedReason = dictationPending
     ? "Finish dictating first. The words are still being typed in."
@@ -2787,10 +2710,7 @@ export function ProjectDetail({
               name={`findings.${field.key}`}
               value={editFindings[field.key] || ""}
               onChange={(value) => {
-                setEditFindings((f) => ({
-                  ...f,
-                  [field.key]: value,
-                }));
+                setEditFindings((f) => editedFindings(typeCfg.findingsFields, f, field.key, value));
                 markDirty();
               }}
               inputStyle={inputStyle}
@@ -2817,12 +2737,11 @@ export function ProjectDetail({
             >
               Recommendations / notes
             </Label>
-            {canAdminActions && (
+            {aiWriteOffered && (
               <button
                 type="button"
                 onClick={handleAiWrite}
-                disabled={aiWriting || actionsBlocked}
-                title="Claude drafts Customer Concern, What We Inspected, What We Found, What We Did, and What We Recommend from selected context."
+                disabled={actionsBlocked}
                 style={{
                   padding: "4px 10px",
                   minHeight: 44,
@@ -2832,7 +2751,7 @@ export function ProjectDetail({
                   background: aiWriting ? "#71717A" : "#FFFFFF",
                   color: "#09090B",
                   border: `1px solid #D4D4D8`,
-                  cursor: aiWriting || actionsBlocked ? "default" : "pointer",
+                  cursor: actionsBlocked ? "default" : "pointer",
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 6,
@@ -2844,7 +2763,7 @@ export function ProjectDetail({
               </button>
             )}
           </div>
-          {canAdminActions && (
+          {aiWriteOffered && (
             <div
               style={{
                 display: "flex",
@@ -2893,7 +2812,6 @@ export function ProjectDetail({
               markDirty();
             }}
             rows={8}
-            placeholder={`Write freely, or tap "Write with AI" to draft the customer-facing report sections from findings, communication context, tech notes, and photos.`}
             style={{
               ...inputStyle,
               resize: "vertical",
@@ -2952,7 +2870,8 @@ export function ProjectDetail({
                 fontWeight: 500,
                 background: "#18181B",
                 color: "#fff",
-                cursor: "pointer",
+                cursor: actionsBlocked ? "default" : "pointer",
+                opacity: actionsBlocked ? 0.5 : 1,
               }}
             >
               + Upload
@@ -2962,6 +2881,7 @@ export function ProjectDetail({
                 type="file"
                 accept="image/*"
                 multiple
+                disabled={actionsBlocked}
                 onChange={handlePhotoUpload}
                 style={{ display: "none" }}
               />{" "}
@@ -3089,7 +3009,10 @@ export function ProjectDetail({
             )}
           </div>
         )}
-        <ProjectHistoryPanel activity={data.activity || []} />{" "}
+        <ProjectHistoryPanel
+          activity={data.activity}
+          onRetry={() => load({ preserveEdits: true, background: true })}
+        />{" "}
       </div>
       {/* Signature capture is a FIELD action — the licensee signs at the
           inspection, and POST /:id/wdo-signature is requireTechOrAdmin — so
@@ -3102,6 +3025,7 @@ export function ProjectDetail({
             signature={project.wdo_signature}
             defaultSignerName={project.wdo_applicator?.name || project.tech_name || ""}
             defaultSignerIdCard={project.wdo_applicator?.idCardNo || ""}
+            waitReason={dirty || dirtyPhotoIds.size > 0 ? "Save your changes first. The signature covers the saved report." : ""}
             onChanged={() => load({ preserveEdits: true, background: true })}
           />
         </div>
@@ -3138,18 +3062,17 @@ export function ProjectDetail({
             Portal invite
           </button>
         )}
-        {canAdminActions && !isOfficialTermiteDocument && (
+        {canAdminActions && !isOfficialTermiteDocument && hasPrepGuide && (
           <button
             type="button"
             onClick={handleSendPrepGuide}
-            disabled={actionsBlocked || !hasPrepGuide}
-            title={hasPrepGuide ? "Send prep guide" : "No default prep guide for this project type"}
+            disabled={actionsBlocked}
             style={{
               ...btnSecondary,
               display: "inline-flex",
               alignItems: "center",
               gap: 8,
-              opacity: actionsBlocked || !hasPrepGuide ? 0.45 : 1,
+              opacity: actionsBlocked ? 0.5 : 1,
             }}
           >
             <BookOpen size={16} />
@@ -3161,15 +3084,6 @@ export function ProjectDetail({
             type="button"
             onClick={handleClose}
             disabled={actionsBlocked || closeoutBlocksClose}
-            title={
-              billingBlocksClose
-                ? "Send the invoice before closing"
-                : followupBlocksClose
-                  ? "Resolve follow-up automation before closing"
-                  : previewBlocksClose
-                    ? "Project cannot close from the current service state"
-                  : "Close project"
-            }
             style={{ ...btnSecondary, opacity: actionsBlocked || closeoutBlocksClose ? 0.5 : 1 }}
           >
             {billingBlocksClose
@@ -3265,6 +3179,16 @@ const PROJECT_ACTIVITY_LABELS = {
   project_photo_uploaded: "Photo uploaded",
   project_photo_deleted: "Photo deleted",
   project_report_viewed: "Viewed",
+  project_report_copy_sent: "Report copy sent",
+  project_report_delivery_failed: "Report not delivered",
+  project_report_readiness_override: "Sent with an override reason",
+  project_report_question_asked: "Customer asked a question",
+  project_wdo_signed: "Signed",
+  project_wdo_signature_cleared: "Signature removed",
+  project_wdo_signature_stale: "Signature out of date",
+  project_wdo_marked_sent_outside: "Sent another way",
+  project_prep_expiry_set: "Prep link end date set",
+  project_prep_expiry_cleared: "Prep link end date removed",
 };
 
 function fmtDateTime(value) {
@@ -3280,7 +3204,8 @@ function fmtDateTime(value) {
   });
 }
 
-function ProjectHistoryPanel({ activity }) {
+// activity is null when the history could not be read: that is not "no activity".
+function ProjectHistoryPanel({ activity, onRetry }) {
   return (
     <div>
       {" "}
@@ -3294,7 +3219,8 @@ function ProjectHistoryPanel({ activity }) {
       >
         History
       </div>
-      {activity.length > 0 ? (
+      {!activity && <ActionFeedback error onRetry={onRetry}>Could not load the history.</ActionFeedback>}
+      {activity?.length > 0 ? (
         <div
           style={{
             border: `1px solid ${ESTIMATE_BORDER}`,
@@ -3351,7 +3277,7 @@ function ProjectHistoryPanel({ activity }) {
             </div>
           ))}
         </div>
-      ) : (
+      ) : activity && (
         <div style={{ padding: "12px 0", fontSize: 14, color: "#71717A" }}>
           No activity recorded yet.
         </div>
@@ -3371,6 +3297,7 @@ export function PhotoThumb({ photo, projectId, onDelete, onCaptionSaved, onDirty
   const [editingCaption, setEditingCaption] = useState(false);
   const [captionDraft, setCaptionDraft] = useState(photo.caption || "");
   const [captionSaving, setCaptionSaving] = useState(false);
+  const [captionError, setCaptionError] = useState("");
   const captionDirty = editingCaption && captionDraft !== (photo.caption || "");
   const captionDirtyRef = useRef(captionDirty);
   captionDirtyRef.current = captionDirty;
@@ -3383,20 +3310,20 @@ export function PhotoThumb({ photo, projectId, onDelete, onCaptionSaved, onDirty
   }, [onDirtyChange, photo.id]);
 
   async function saveCaption() {
+    if (captionSaving) return;
     setCaptionSaving(true);
+    setCaptionError("");
     try {
       const r = await adminFetch(`/admin/projects/${projectId}/photos/${photo.id}`, {
         method: "PUT",
         body: { caption: captionDraft.slice(0, 200) },
       });
-      if (!r.ok) {
-        const d = await r.json().catch(() => ({}));
-        throw new Error(d.error || "Could not save caption");
-      }
+      await readJsonResponse(r, "Could not save the caption");
       setEditingCaption(false);
       await onCaptionSaved?.();
-    } catch {
-      // keep the editor open so the admin can retry
+    } catch (e) {
+      // The caption box stays open, with the typed text, for another try.
+      setCaptionError(e.message || "Could not save the caption");
     } finally {
       setCaptionSaving(false);
     }
@@ -3473,11 +3400,15 @@ export function PhotoThumb({ photo, projectId, onDelete, onCaptionSaved, onDirty
           fontSize: 10,
           fontWeight: 500,
           display: "flex",
+          flexWrap: editingCaption ? "wrap" : "nowrap",
           alignItems: "center",
           justifyContent: "space-between",
         }}
       >
         {" "}
+        {editingCaption && captionError && (
+          <span role="alert" style={{ flexBasis: "100%" }}>{captionError}</span>
+        )}
         {editingCaption ? (
           <>
             <input
@@ -3521,14 +3452,7 @@ export function PhotoThumb({ photo, projectId, onDelete, onCaptionSaved, onDirty
           </>
         ) : (
           <>
-            <span
-              title={photo.caption || undefined}
-              style={{
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-              }}
-            >
+            <span title={photo.caption || undefined} className="truncate">
               {photo.caption || (photo.category || "").replace(/_/g, " ")}
             </span>{" "}
             <button
