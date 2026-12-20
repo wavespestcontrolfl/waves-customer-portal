@@ -1,4 +1,3 @@
-// admin-ui-standard: v1
 import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // Multi-day time grid (5-day or 7-day Week views).
