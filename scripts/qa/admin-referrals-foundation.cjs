@@ -871,33 +871,32 @@ async function main() {
         await closePage(page);
       });
 
-      // Main silently degrades a failed initial load (each list falls back to
-      // an empty value, `stats` stays null) rather than surfacing an error —
-      // this scenario locks in that this migration kept the same behavior.
-      await scenario(`load failure degrades quietly at ${width}`, async () => {
-        const { page } = await openPage(width, "error");
+      await scenario(`load failure and retry at ${width}`, async () => {
+        const { page, state } = await openPage(width, "error");
         await page.goto(`${server.baseUrl}/admin/referrals`);
-        await page.getByText("Referrals", { exact: true }).first().waitFor();
+        const warning = (what) =>
+          page.getByRole("alert").filter({
+            hasText: `Could not load ${what}. This is not an empty list.`,
+          });
+        await warning("referral stats").waitFor();
+        await warning("recent referrals").waitFor();
+        await warning("top promoters").waitFor();
+        await page.getByRole("button", { name: "Queue", exact: true }).click();
+        await warning("the referral queue").waitFor();
         check(
-          `${width} dashboard renders nothing when stats fails to load`,
-          (await page.getByText("Recent Activity").count()) === 0,
+          `${width} a failed queue does not look empty`,
+          (await page.getByText("No pending referrals").count()) === 0,
         );
-        await page
-          .getByRole("button", { name: "Queue (0)", exact: true })
-          .click();
-        await page.getByText("No pending referrals", { exact: true }).waitFor();
-        await page
-          .getByRole("button", { name: "Promoters", exact: true })
-          .click();
-        await page
-          .getByLabel("Search promoters", { exact: true })
-          .waitFor();
-        await page
-          .getByRole("button", { name: "Payouts", exact: true })
-          .click();
-        await page.getByText("No payout requests", { exact: true }).waitFor();
-        check(`${width} no pageerror on a fully-failed load`, true);
+        await page.getByRole("button", { name: "Promoters", exact: true }).click();
+        await warning("promoters").waitFor();
+        await page.getByRole("button", { name: "Payouts", exact: true }).click();
+        const payoutWarning = warning("payouts");
+        await payoutWarning.waitFor();
         await screenshot(page, `load-failure-${width}`);
+        state.failReferrals = false;
+        await payoutWarning.getByRole("button", { name: "Retry" }).click();
+        await page.getByRole("button", { name: "Approve", exact: true }).waitFor();
+        check(`${width} retry replaces the payout warning`, (await payoutWarning.count()) === 0);
         await closePage(page);
       });
     }
