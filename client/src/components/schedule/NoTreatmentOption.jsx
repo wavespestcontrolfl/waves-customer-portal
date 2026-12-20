@@ -1,24 +1,32 @@
 // admin-ui-standard: v1
 import { useRef, useState } from 'react';
-import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Textarea } from '../ui';
+import { Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Textarea } from '../ui';
+import DictationButton from '../tech/DictationButton';
 import { adminFetch } from '../../lib/adminFetch';
 import { attachedVisitInvoice } from './visitInvoice';
 
 // "No treatment needed" on the visit details sheet (owner 2026-12-20): the
 // tech arrived, the problem was gone and the customer did not want a
-// treatment. One tap and a confirm close the visit as completed with nothing
-// applied, through the same completion endpoint every closeout uses:
-// visitOutcome inspection_only, no products, no invoice, and the fixed
-// "No treatment was needed during this visit" customer text. No review ask
-// goes out with it. `noTreatmentNeeded` tells the server no findings form
-// comes with this closeout.
+// treatment. The tech writes (or dictates) the customer's text; there is no
+// default wording. Confirm then runs three existing requests in order:
 //
-// The confirm step promises no charge, so the choice is not offered on a
-// visit that already carries an invoice or a prepayment.
+//   1. with the review box ticked, the composer's review link for this
+//      customer (POST /admin/communications/customer-link), which opens the
+//      Google profile of the office that serves their address;
+//   2. the closeout (POST /admin/dispatch/:id/complete): inspection_only, no
+//      products, no invoice, no automatic completion text and no automatic
+//      review ask. `noTreatmentNeeded` tells the server no findings form comes
+//      with it. The tech's words are saved as the visit note;
+//   3. the tech's text, with the review line under it (POST
+//      /admin/communications/sms, the staff composer's send).
 //
-// The first send fixes the attempt (its Idempotency-Key and its note) for the
-// life of the sheet: a retry after "the text could not be sent" replays the
-// same closeout instead of starting a second one, so the note locks once sent.
+// The closeout mints no invoice, so the choice is not offered on a visit that
+// already carries an invoice or a prepayment.
+//
+// The first confirm fixes the attempt (its Idempotency-Key, its words and its
+// review link) for the life of the sheet, so the box locks once sent. A retry
+// repeats only what has not happened yet: a closed visit is never closed
+// again, and a refused text is sent again with the same words.
 
 function carriesMoney(service) {
   return !!attachedVisitInvoice(service) || Number(service.prepaidAmount ?? service.checkoutPrepaidCredit) > 0;
@@ -29,57 +37,98 @@ function newAttemptKey(serviceId) {
   return `no-treatment-${serviceId}-${random}`;
 }
 
-async function completeWithNoTreatment(serviceId, note, idempotencyKey) {
-  const r = await adminFetch(`/admin/dispatch/${serviceId}/complete`, {
-    method: 'POST',
-    headers: { 'Idempotency-Key': idempotencyKey },
-    body: {
-      visitOutcome: 'inspection_only',
-      noTreatmentNeeded: true,
-      technicianNotes: note.trim(),
-      products: [],
-      areasServiced: [],
-      sendCompletionSms: true,
-      requestReview: false,
-    },
+async function post(path, body, headers) {
+  const r = await adminFetch(path, { method: 'POST', headers, body });
+  const json = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(json?.error || json?.reason || `HTTP ${r.status}`);
+  return json;
+}
+
+async function reviewLinkFor(service) {
+  const link = await post('/admin/communications/customer-link', {
+    kind: 'review_request', channel: 'sms', phone: service.customerPhone, customerId: service.customerId, serviceId: service.id,
   });
-  if (!r.ok) {
-    const json = await r.json().catch(() => ({}));
-    throw new Error(json?.error || `HTTP ${r.status}`);
+  if (!link.url) throw new Error('No review link came back. Untick the review link to send the text without it.');
+  return { requestId: link.requestId, line: String(link.line || '').trim() || link.url };
+}
+
+function closeVisit(service, attempt) {
+  return post(`/admin/dispatch/${service.id}/complete`, {
+    visitOutcome: 'inspection_only',
+    noTreatmentNeeded: true,
+    technicianNotes: attempt.text,
+    products: [],
+    areasServiced: [],
+    sendCompletionSms: false,
+    requestReview: false,
+  }, { 'Idempotency-Key': attempt.key });
+}
+
+function textCustomer(service, attempt) {
+  const link = attempt.link;
+  return post('/admin/communications/sms', {
+    to: service.customerPhone,
+    customerId: service.customerId,
+    body: link ? `${attempt.text}\n\n${link.line}` : attempt.text,
+    ...(link?.requestId ? { reviewRequestId: link.requestId } : {}),
+  });
+}
+
+// Runs what is left of the attempt and records each step as it lands.
+async function runAttempt(service, attempt) {
+  if (attempt.wantsReviewLink && !attempt.link) attempt.link = await reviewLinkFor(service);
+  if (!attempt.closed) {
+    await closeVisit(service, attempt);
+    attempt.closed = true;
+  }
+  try {
+    await textCustomer(service, attempt);
+  } catch (err) {
+    throw new Error(`The visit is complete, but the text was not sent: ${err.message}`);
   }
 }
 
 /**
  * @param {object} props
- * @param {object} props.service        the visit (its `id` is read)
+ * @param {object} props.service        the visit (`id`, `customerId`, `customerPhone` are read)
  * @param {boolean} [props.disabled]    another action on the sheet is running
  * @param {Function} props.beforeOpen   runs the open step once the sheet's unsaved appointment note is saved
- * @param {Function} [props.onCompleted] called with `service` once the visit is closed
+ * @param {Function} [props.onCompleted] called with `service` once the visit is closed and the text is sent
  */
 export default function NoTreatmentOption({ service, disabled = false, beforeOpen, onCompleted }) {
   const [open, setOpen] = useState(false);
-  const [note, setNote] = useState('');
+  const [text, setText] = useState('');
+  const [addReviewLink, setAddReviewLink] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const attempt = useRef(null);
+  const locked = busy || !!attempt.current;
 
   const confirm = async () => {
     setBusy(true);
     setError('');
-    attempt.current ||= { key: newAttemptKey(service.id), note };
+    attempt.current ||= { key: newAttemptKey(service.id), text: text.trim(), wantsReviewLink: addReviewLink };
     try {
-      await completeWithNoTreatment(service.id, attempt.current.note, attempt.current.key);
+      await runAttempt(service, attempt.current);
       setOpen(false);
       onCompleted?.(service);
     } catch (err) {
+      // Nothing has happened yet (the review link was refused): the tech may change the words or untick the link.
+      if (attempt.current.wantsReviewLink && !attempt.current.link) attempt.current = null;
       setError(err.message);
     } finally {
       setBusy(false);
     }
   };
 
-  if (carriesMoney(service)) return null;
+  // Leaving after the visit closed (the text was refused) still tells the sheet the visit is done.
+  const leave = () => {
+    if (busy) return;
+    setOpen(false);
+    if (attempt.current?.closed) onCompleted?.(service);
+  };
 
+  if (carriesMoney(service)) return null;
   return (
     <>
       <Button
@@ -92,21 +141,31 @@ export default function NoTreatmentOption({ service, disabled = false, beforeOpe
       >
         No treatment needed
       </Button>
-      <Dialog open={open} size="sm" layer={1400} onClose={() => { if (!busy) setOpen(false); }}>
+      <Dialog open={open} size="sm" layer={1400} onClose={leave}>
         <DialogHeader><DialogTitle>No treatment needed</DialogTitle></DialogHeader>
         <DialogBody>
-          <p className="text-16 leading-6 text-zinc-900">This marks the visit complete with nothing applied.</p>
-          <ul className="mt-2 mb-4 list-disc pl-5 text-16 leading-6 text-zinc-900">
-            <li>No charge for this visit</li>
-            <li>The customer&rsquo;s text says no treatment was needed</li>
-          </ul>
-          <Field label="Note" error={error}>
-            <Textarea rows={3} value={note} disabled={busy || !!attempt.current} onChange={(e) => setNote(e.target.value)} />
-          </Field>
+          <div className="relative">
+            <Field label="Text to customer">
+              <Textarea rows={4} value={text} disabled={locked} onChange={(e) => setText(e.target.value)} style={{ paddingRight: 56 }} />
+            </Field>
+            <span className="absolute bottom-3 right-3">
+              <DictationButton
+                onAppend={(words) => setText((prev) => `${prev}${prev ? ' ' : ''}${words}`)}
+                size={36}
+                title="Talk your text"
+                disabled={locked}
+                dictationContext={{ customerId: service.customerId, serviceId: service.id }}
+              />
+            </span>
+          </div>
+          {error && <div role="alert" className="mt-2 text-ui-caption text-alert-fg">{error}</div>}
+          <div className="mt-4">
+            <Checkbox id="no-treatment-review" checked={addReviewLink} disabled={locked} onChange={(e) => setAddReviewLink(e.target.checked)} label="Add review link" />
+          </div>
         </DialogBody>
         <DialogFooter className="grid grid-cols-2">
-          <Button type="button" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>Back</Button>
-          <Button type="button" disabled={busy} onClick={confirm}>{busy ? 'Completing' : 'Complete visit'}</Button>
+          <Button type="button" variant="ghost" disabled={busy} onClick={leave}>Back</Button>
+          <Button type="button" disabled={busy || !text.trim()} onClick={confirm}>{busy ? 'Completing' : 'Complete visit'}</Button>
         </DialogFooter>
       </Dialog>
     </>

@@ -395,27 +395,81 @@ describe('mobile access to appointment availability', () => {
     }
   });
 
-  it('closes the visit as inspection only with no products, no review ask, and the fixed customer text', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true }) });
+  // The confirm step's three requests, answered by path. `answers` maps a path ending to ({ ok, status, body }).
+  const noTreatmentFetch = (answers = {}) => vi.fn().mockImplementation(async (url) => {
+    const hit = Object.keys(answers).find((end) => String(url).endsWith(end));
+    const { ok = true, status = 200, body = { success: true } } = (hit && answers[hit]()) || {};
+    return { ok, status, json: async () => body };
+  });
+  const sentTo = (fetchMock, end) => fetchMock.mock.calls.filter(([u]) => String(u).endsWith(end)).map(([, o]) => ({ headers: o.headers, body: JSON.parse(o.body) }));
+  const openNoTreatment = (words, onDone) => {
+    render(<MobileAppointmentDetailSheet service={{ ...baseService, status: 'confirmed', customerPhone: '(941) 555-0144' }}
+      onBillingChanged={onDone} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'No treatment needed' }));
+    if (words) fireEvent.change(screen.getByLabelText('Text to customer'), { target: { value: words } });
+  };
+
+  it('closes the visit with no automatic text, then texts the customer exactly what the tech wrote', async () => {
+    const fetchMock = noTreatmentFetch();
     vi.stubGlobal('fetch', fetchMock);
-    const onNoTreatmentCompleted = vi.fn();
+    const onDone = vi.fn();
     try {
-      render(<MobileAppointmentDetailSheet service={{ ...baseService, status: 'confirmed' }}
-        onBillingChanged={onNoTreatmentCompleted} onClose={vi.fn()} />);
-      fireEvent.click(screen.getByRole('button', { name: 'No treatment needed' }));
-      // Opening the confirm step sends nothing.
-      expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/complete'))).toHaveLength(0);
-      fireEvent.change(screen.getByLabelText('Note'), { target: { value: ' Fleas are gone. ' } });
+      openNoTreatment(null, onDone);
+      // Nothing is sent by opening the step, and there is no default wording to send.
+      expect(screen.getByLabelText('Text to customer').value).toBe('');
+      expect(screen.getByRole('button', { name: 'Complete visit' }).disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText('Text to customer'), { target: { value: ' Fleas are gone, so no treatment today. ' } });
       fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
-      await waitFor(() => expect(onNoTreatmentCompleted).toHaveBeenCalledTimes(1));
-      const [url, options] = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/admin/dispatch/55/complete'));
-      expect(url).toContain('/admin/dispatch/55/complete');
-      expect(options.method).toBe('POST');
-      expect(options.headers['Idempotency-Key']).toMatch(/^no-treatment-55-/);
-      expect(JSON.parse(options.body)).toEqual({
-        visitOutcome: 'inspection_only', noTreatmentNeeded: true, technicianNotes: 'Fleas are gone.',
-        products: [], areasServiced: [], sendCompletionSms: true, requestReview: false,
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+      const [closeout] = sentTo(fetchMock, '/admin/dispatch/55/complete');
+      expect(closeout.headers['Idempotency-Key']).toMatch(/^no-treatment-55-/);
+      expect(closeout.body).toEqual({
+        visitOutcome: 'inspection_only', noTreatmentNeeded: true, technicianNotes: 'Fleas are gone, so no treatment today.',
+        products: [], areasServiced: [], sendCompletionSms: false, requestReview: false,
       });
+      expect(sentTo(fetchMock, '/admin/communications/sms').map((s) => s.body)).toEqual([
+        { to: '(941) 555-0144', customerId: 9, body: 'Fleas are gone, so no treatment today.' },
+      ]);
+      expect(sentTo(fetchMock, '/customer-link')).toHaveLength(0);
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('adds the customer\'s review link under the tech\'s words when the box is ticked', async () => {
+    const fetchMock = noTreatmentFetch({
+      '/customer-link': () => ({ body: { url: 'wavespc.co/rv1', line: 'Would you share how we did? It takes 30 seconds: wavespc.co/rv1\n\n', requestId: 'rr-1' } }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const onDone = vi.fn();
+    try {
+      openNoTreatment('Fleas are gone.', onDone);
+      fireEvent.click(screen.getByLabelText('Add review link'));
+      fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+      expect(sentTo(fetchMock, '/customer-link')[0].body).toEqual({ kind: 'review_request', channel: 'sms', phone: '(941) 555-0144', customerId: 9, serviceId: 55 });
+      expect(sentTo(fetchMock, '/admin/communications/sms').map((s) => s.body)).toEqual([{
+        to: '(941) 555-0144', customerId: 9, reviewRequestId: 'rr-1',
+        body: 'Fleas are gone.\n\nWould you share how we did? It takes 30 seconds: wavespc.co/rv1',
+      }]);
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('closes nothing and texts nothing when the review link is refused, and lets the tech untick it', async () => {
+    const fetchMock = noTreatmentFetch({ '/customer-link': () => ({ ok: false, status: 404, body: { error: 'This customer was asked for a review recently.' } }) });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      openNoTreatment('Fleas are gone.', vi.fn());
+      fireEvent.click(screen.getByLabelText('Add review link'));
+      fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
+      expect((await screen.findByRole('alert')).textContent).toBe('This customer was asked for a review recently.');
+      expect(sentTo(fetchMock, '/complete')).toHaveLength(0);
+      expect(sentTo(fetchMock, '/admin/communications/sms')).toHaveLength(0);
+      expect(screen.getByLabelText('Add review link').disabled).toBe(false);
     } finally {
       cleanup();
       vi.unstubAllGlobals();
@@ -451,23 +505,61 @@ describe('mobile access to appointment availability', () => {
     }
   });
 
-  it('keeps the confirm step open with the server reason when the closeout is refused, and retries on the same key', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 502, json: async () => ({ error: 'The completion text could not be sent.' }) });
+  it('says the visit is complete when only the text fails, and a retry sends the same text without closing the visit again', async () => {
+    let textFails = true;
+    const fetchMock = noTreatmentFetch({
+      '/admin/communications/sms': () => (textFails ? { ok: false, status: 502, body: { error: 'The text could not be sent.' } } : {}),
+    });
     vi.stubGlobal('fetch', fetchMock);
-    const onNoTreatmentCompleted = vi.fn();
+    const onDone = vi.fn();
     try {
-      render(<MobileAppointmentDetailSheet service={{ ...baseService, status: 'confirmed' }}
-        onBillingChanged={onNoTreatmentCompleted} onClose={vi.fn()} />);
-      fireEvent.click(screen.getByRole('button', { name: 'No treatment needed' }));
+      openNoTreatment('Fleas are gone.', onDone);
       fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
-      expect((await screen.findByRole('alert')).textContent).toBe('The completion text could not be sent.');
+      expect((await screen.findByRole('alert')).textContent).toBe('The visit is complete, but the text was not sent: The text could not be sent.');
+      expect(onDone).not.toHaveBeenCalled();
+      // The words are locked so the retry cannot send something else.
+      expect(screen.getByLabelText('Text to customer').disabled).toBe(true);
+      textFails = false;
       fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
-      await waitFor(() => expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/complete'))).toHaveLength(2));
-      // The retry replays the same closeout: same key, same body, and the note is locked so it cannot drift.
-      const sends = fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/complete')).map(([, o]) => [o.headers['Idempotency-Key'], o.body]);
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+      expect(sentTo(fetchMock, '/complete')).toHaveLength(1);
+      const texts = sentTo(fetchMock, '/admin/communications/sms').map((s) => s.body);
+      expect(texts).toHaveLength(2);
+      expect(texts[0]).toEqual(texts[1]);
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('tells the sheet the visit is done when the tech leaves after the text was refused', async () => {
+    const fetchMock = noTreatmentFetch({ '/admin/communications/sms': () => ({ ok: false, status: 422, body: { reason: 'Customer has opted out of texts.' } }) });
+    vi.stubGlobal('fetch', fetchMock);
+    const onDone = vi.fn();
+    try {
+      openNoTreatment('Fleas are gone.', onDone);
+      fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
+      expect((await screen.findByRole('alert')).textContent).toBe('The visit is complete, but the text was not sent: Customer has opted out of texts.');
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      expect(onDone).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('replays the same closeout when the server refuses it, and texts nothing until the visit is closed', async () => {
+    const fetchMock = noTreatmentFetch({ '/complete': () => ({ ok: false, status: 409, body: { error: 'This visit is being completed elsewhere.' } }) });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      openNoTreatment('Fleas are gone.', vi.fn());
+      fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
+      expect((await screen.findByRole('alert')).textContent).toBe('This visit is being completed elsewhere.');
+      fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
+      await waitFor(() => expect(sentTo(fetchMock, '/complete')).toHaveLength(2));
+      const sends = sentTo(fetchMock, '/complete');
       expect(sends[0]).toEqual(sends[1]);
-      expect(screen.getByLabelText('Note').disabled).toBe(true);
-      expect(onNoTreatmentCompleted).not.toHaveBeenCalled();
+      expect(sentTo(fetchMock, '/admin/communications/sms')).toHaveLength(0);
     } finally {
       cleanup();
       vi.unstubAllGlobals();
