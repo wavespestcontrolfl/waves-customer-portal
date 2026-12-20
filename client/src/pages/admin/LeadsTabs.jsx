@@ -9,7 +9,7 @@ import React, {
   useMemo,
 } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, ChevronDown, Clock, FilePlus2, Network, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Clock, FilePlus2, Trash2 } from "lucide-react";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
@@ -840,85 +840,6 @@ function PipelineStatusCard({ label, value }) {
     </Card>
   );
 }
-const leadTools = [
-  { key: "sources", label: "Sources", icon: Network },
-  { key: "analytics", label: "Analytics", icon: BarChart3 },
-];
-
-function PhoneLeadTools({ active, onChange }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef(null);
-  const trigger = useRef(null);
-  const selected = leadTools.find((item) => item.key === active);
-  function close() {
-    setOpen(false);
-    trigger.current?.focus({ preventScroll: true });
-  }
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event) => {
-      if (!root.current?.contains(event.target)) setOpen(false);
-    };
-    const escape = (event) => {
-      if (event.key === "Escape") close();
-    };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("focusin", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("focusin", outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [open]);
-  return (
-    <div className="relative min-w-0" ref={root}>
-      <Button
-        ref={trigger}
-        variant="secondary"
-        aria-current={selected ? "page" : undefined}
-        aria-expanded={open}
-        aria-label={selected ? `Tools, ${selected.label}` : "Tools"}
-        onClick={() => setOpen(!open)}
-      >
-        {selected?.label || "Tools"} <ChevronDown size={16} aria-hidden />
-      </Button>
-      {open && (
-        <div className="absolute right-0 top-full z-20 mt-1 grid w-44 rounded-xl border border-[var(--border-default)] bg-[var(--surface-primary)] p-1 shadow-lg">
-          {leadTools.map(({ key, label, icon: Icon }) => (
-            <Button key={key} variant="secondary" aria-current={active === key ? "page" : undefined} className="min-h-11 justify-start gap-2 border-0"
-              onClick={() => { close(); onChange(key); }}>
-              <Icon size={18} aria-hidden /> {label}
-            </Button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function LeadsWorkspaceNav({ active, onChange, phone }) {
-  const sections = [
-    { key: "pipeline", label: "Work queue" },
-    { key: "followup", label: "Follow-Up" },
-  ];
-  if (!phone) sections.push(...leadTools);
-  return (
-    <nav aria-label="Lead tools" className="flex [justify-content:safe_center] gap-[16px] mb-[12px] overflow-x-auto [&>button]:shrink-0">
-      {sections.map(({ key, label }) => (
-        <Button
-          key={key}
-          onClick={() => onChange(key)}
-          aria-current={active === key ? "page" : undefined}
-          variant="secondary"
-        >
-          {label}
-        </Button>
-      ))}
-      {phone && <PhoneLeadTools active={active} onChange={onChange} />}
-    </nav>
-  );
-}
 const SOURCE_READ_COPY = {
   roi: {
     loading: "Loading source ROI…",
@@ -1318,6 +1239,14 @@ const LEAD_TABLE_COLUMNS = [
 ];
 const ALL_LEAD_TABLE_COLUMNS = LEAD_TABLE_COLUMNS.map((column) => column.id);
 
+// Follow-Up, Sources and Analytics sit beside Leads in the page's one tab row. The address holds the choice, so Back,
+// refresh and a link all land on it.
+export const LEADS_PARTS = ["followup", "sources", "analytics"];
+export function leadsPartFromParams(params) {
+  if (params.get("followup") === "1") return "followup";
+  return LEADS_PARTS.find((part) => part === params.get("leadsTab")) || "";
+}
+
 // A link to one lead, a search or a source report looks at every stage unless it names one; the plain list shows open leads.
 function leadStatusFromParams(params, drill) {
   const status = params.get("leadStatus");
@@ -1383,18 +1312,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const compactQueue = useIsMobile(1280);
   const phone = useIsMobile();
   const queueLayout = phone ? "phone" : compactQueue ? "compact" : "full";
-  const followupRequested = searchParams.get("leadsTab") === "followup" || searchParams.get("followup") === "1";
-  const [tab, setTab] = useState(followupRequested ? "followup" : "pipeline");
-  useEffect(() => {
-    if (!followupRequested) return;
-    setTab("followup");
-    const next = new URLSearchParams(searchParams);
-    next.delete("leadsTab");
-    next.delete("followup");
-    next.delete("lead");
-    next.delete("leadId");
-    setSearchParams(next, { replace: true });
-  }, [followupRequested, searchParams, setSearchParams]);
+  const tab = leadsPartFromParams(searchParams) || "pipeline";
   const openMessages = useCustomerSms();
   const openEstimateSend = useEstimateSend();
   // appendDraft: unlike initialDraft (only seeds an EMPTY draft — an
@@ -1876,7 +1794,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     );
   }, [legacyLinkedLeadId, setSearchParams]);
   useEffect(() => {
-    if (!linkedLeadId || followupRequested) {
+    if (!linkedLeadId || tab !== "pipeline") {
       if (!linkedLeadId) openedLinkedLeadRef.current = null;
       return;
     }
@@ -1885,7 +1803,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     // snap the operator back to List or refetch the same activity timeline.
     if (openedLinkedLeadRef.current === linkedLeadId) return;
     openedLinkedLeadRef.current = linkedLeadId;
-    setTab("pipeline");
     if (!legacyLinkedLeadId) {
       setPipelineView("table");
     }
@@ -1896,7 +1813,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   }, [
     linkedLeadId,
     legacyLinkedLeadId,
-    followupRequested,
+    tab,
     setActiveLead,
     loadLeadActivities,
     setPipelineView,
@@ -1921,7 +1838,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     sourceDeepLinkDone.current = true;
     const sp = new URLSearchParams(window.location.search);
     if (!sp.get("source_name")) return;
-    setTab("pipeline");
     setPipelineView("table");
     // Keep the scoped filters in the URL so Back and refresh preserve the
     // exact reporting cohort. Ordinary filter changes normalize legacy keys.
@@ -4831,11 +4747,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           .lead-queue-table > tbody > tr:not(.lead-queue-record) > td > div { padding: 16px !important; }
         }
       `}</style>
-      <LeadsWorkspaceNav
-        active={tab}
-        onChange={setTab}
-        phone={phone}
-      />
       {tabLoadError && (
         <ActionFeedback error className="mb-4">
           Pipeline data failed to load:{" "}
@@ -4863,16 +4774,13 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           navigate={navigate}
           onOpenLead={(leadId) => {
             openedLinkedLeadRef.current = null;
-            setTab("pipeline");
-            setPipelineView("table");
+            // A new step in the history: Back returns to Follow-Up.
             setSearchParams((prev) => {
               const next = new URLSearchParams(prev);
-              next.delete("leadsTab");
-              next.delete("followup");
-              next.delete("leadId");
+              ["leadsTab", "followup", "leadId", "leadView"].forEach((key) => next.delete(key));
               next.set("lead", leadId);
               return next;
-            }, { replace: true });
+            });
           }}
         />
       )}

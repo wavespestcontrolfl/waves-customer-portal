@@ -41,7 +41,7 @@ import {
   detectCompetitor,
   isBookedOtherWayEstimate,
 } from "./EstimatePage";
-import { LeadsSection } from "./LeadsTabs";
+import { LEADS_PARTS, LeadsSection, leadsPartFromParams } from "./LeadsTabs";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 const EstimateToolViewV2 = lazyPanel(() => import("./EstimateToolViewV2"));
@@ -1336,40 +1336,35 @@ function WorkQueueRail({ value, onChange, counts }) {
     </Card>
   );
 }
+// The page's one tab row. Follow-Up, Sources and Analytics are parts of Leads (`leadsTab` in the address).
+const PIPELINE_SECTIONS = [
+  { key: "leads", label: "Leads" },
+  { key: "followup", label: "Follow-Up" },
+  { key: "estimates", label: "Estimates" },
+  { key: "sources", label: "Sources" },
+  { key: "analytics", label: "Analytics" },
+];
 function PipelineCommandHeader({
   activeTab,
+  leadsPart,
   onTabChange,
   onNewLead,
 }) {
   if (activeTab === "new") return null;
-  const sections = TABS.filter((item) => item.key !== "new");
+  const onLeads = activeTab === "leads";
   const actions = [
-    {
-      key: "create-estimate",
-      label: "Create estimate",
-      icon: FilePlus2,
-      onClick: () => onTabChange("new"),
-      variant: activeTab === "leads" ? "secondary" : "primary",
-    },
-    activeTab === "leads"
-      ? {
-          key: "new-lead",
-          label: "New lead",
-          icon: Plus,
-          onClick: onNewLead,
-        }
-      : null,
+    onLeads && { key: "new-lead", label: "New lead", icon: Plus, onClick: onNewLead },
+    { key: "create-estimate", label: "Create estimate", icon: FilePlus2, onClick: () => onTabChange("new") },
   ].filter(Boolean);
   return (
     <AdminCommandHeader
       variant="workspace"
-      title="Pipeline"
+      title="Quotes"
       icon={Users}
-      sections={sections}
-      activeKey={activeTab}
+      sections={PIPELINE_SECTIONS}
+      activeKey={(onLeads && leadsPart) || activeTab}
       onSectionChange={onTabChange}
-      ariaLabel="Pipeline section"
-      navGridClassName="grid-cols-2"
+      ariaLabel="Quotes section"
       actions={actions}
     />
   );
@@ -5438,12 +5433,19 @@ function EstimatesWorkspace() {
   }, [activeTab, hasPrefill]);
   const selectTab = useCallback(
     (key) => {
+      const leadsPart = LEADS_PARTS.includes(key) ? key : "";
+      const tab = leadsPart ? "leads" : key;
       setNewLeadRequest(0);
-      setActiveTab(key);
+      setActiveTab(tab);
       const next = new URLSearchParams(searchParams);
       PREFILL_PARAM_KEYS.forEach((k) => next.delete(k));
+      // A bell link to Follow-Up also names its lead. The Leads tab then opens on the whole list, not on that one lead.
+      if (leadsPartFromParams(next)) next.delete("lead");
+      next.delete("leadsTab");
+      next.delete("followup");
       if (key === "leads") next.delete("tab");
-      else next.set("tab", key);
+      else next.set("tab", tab);
+      if (leadsPart) next.set("leadsTab", leadsPart);
       setSearchParams(next, {
         replace: false,
       });
@@ -5458,6 +5460,7 @@ function EstimatesWorkspace() {
       <MobileActionScope>
       <PipelineCommandHeader
         activeTab={activeTab}
+        leadsPart={leadsPartFromParams(searchParams)}
         onTabChange={selectTab}
         onNewLead={() => setNewLeadRequest((value) => value + 1)}
       />

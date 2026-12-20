@@ -46,34 +46,6 @@ function deferred() {
   return { promise, resolve, reject };
 }
 describe('Pipeline queue navigation', () => {
-  it('keeps the common phone views visible and dismisses Tools without reloading leads', async () => {
-    vi.stubGlobal('innerWidth', 390);
-    mount();
-    await screen.findByRole('button', { name: 'QA Prospect' });
-    const tools = screen.getByRole('button', { name: 'Tools' });
-    expect(screen.getByRole('button', { name: 'Work queue' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('button', { name: 'Follow-Up' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Sources' })).toBeNull();
-    fireEvent.click(tools);
-    expect(screen.getByRole('button', { name: 'Analytics' })).toBeVisible();
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(tools).toHaveFocus();
-    expect(tools).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(tools);
-    fireEvent.pointerDown(document.body);
-    expect(tools).toHaveAttribute('aria-expanded', 'false');
-    expect(queueCalls()).toHaveLength(1);
-    fireEvent.click(tools);
-    fireEvent.click(screen.getByRole('button', { name: 'Sources' }));
-    expect(tools).toHaveAttribute('aria-current', 'page');
-    expect(tools).toHaveAccessibleName('Tools, Sources');
-    expect(tools).toHaveAttribute('aria-expanded', 'false');
-    vi.stubGlobal('innerWidth', 768);
-    fireEvent.resize(window);
-    expect(screen.getByRole('button', { name: 'Sources' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.queryByRole('button', { name: /^Tools/ })).toBeNull();
-  });
-
   it('keeps phone stages independent of expansion and shows the source explanation in details', async () => {
     vi.stubGlobal('innerWidth', 320);
     const sample = { ...lead, phone: '+19415550123', source_evidence: { kind: 'website', label: 'Website', detail: 'Contact form' } };
