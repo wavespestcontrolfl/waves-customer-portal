@@ -27,7 +27,8 @@ import {
   TabList,
   Tab,
   TabPanel,
-  Input, SearchInput,
+  Input,
+  SearchInput,
   Dialog,
   DialogHeader,
   DialogTitle,
@@ -114,7 +115,7 @@ function SendReportDialog({ open, onClose, type, id, defaultEmail, onSent }) {
               This emails the tokenized report link. It only ever sends on this click — nothing automated uses it.
             </p>
             <div>
-              <label className="block text-[13px] text-zinc-500 mb-1">Recipient email</label>
+              <label className="block text-[14px] font-medium text-zinc-500 mb-1">Recipient email</label>
               <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="prospect@example.com" />
             </div>
             {error ? <div className="text-[14px] text-alert-fg">{error}</div> : null}
@@ -204,7 +205,7 @@ function LinkDialog({ open, onClose, type, id, onLinked, allowLead = true }) {
       </DialogHeader>
       <DialogBody className="space-y-3">
         <Tabs value={kind} onValueChange={setKind}>
-          <TabList>
+          <TabList scrollable aria-label="Link record type">
             <Tab value="lead" disabled={!allowLead}>Lead</Tab>
             <Tab value="customer">Customer</Tab>
           </TabList>
@@ -216,14 +217,14 @@ function LinkDialog({ open, onClose, type, id, onLinked, allowLead = true }) {
         ) : null}
         <SearchInput aria-label={`Search ${kind}s by name, phone, email…`} value={query} onChange={(e) => setQuery(e.target.value)} />
         {results.length ? (
-          <div className="border border-hairline border-zinc-200 rounded-md divide-y divide-zinc-100">
+          <div className="border border-hairline border-zinc-200 rounded-[14px] overflow-hidden divide-y divide-zinc-100">
             {renderWithDidYouMean(results, (r) => (
               <button
                 key={r.id}
                 type="button"
                 disabled={busy}
                 onClick={() => link(found.kind, r.id)}
-                className="w-full text-left px-3 py-2 text-[14px] text-zinc-900 hover:bg-zinc-50"
+                className="w-full min-h-[44px] text-left px-3 py-2.5 text-[14px] text-zinc-900 hover:bg-zinc-50"
               >
                 {/* Leads return snake_case fields; /api/admin/customers returns camelCase. */}
                 {[r.first_name || r.firstName, r.last_name || r.lastName].filter(Boolean).join(" ") || r.name || r.id}
@@ -251,7 +252,7 @@ function LawnTechView({ contract }) {
   return (
     <div className="space-y-3">
       {findings.map((f, i) => (
-        <div key={f.finding_id || i} className="border border-hairline border-zinc-200 rounded-md p-3">
+        <div key={f.finding_id || i} className="border border-hairline border-zinc-200 rounded-[14px] p-3">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[15px] text-zinc-900">{f.name}</span>
             <Badge tone="neutral">{f.severity || "—"}</Badge>
@@ -290,13 +291,13 @@ function PestTechView({ techView }) {
       <Row label="Urgency">{techView.urgency}</Row>
       {techView.tech_notes ? (
         <div>
-          <div className="text-[13px] uppercase tracking-label text-zinc-500 mb-1">Tech notes</div>
+          <div className="text-[14px] font-medium text-zinc-500 mb-1">Tech notes</div>
           <div className="text-[14px] text-zinc-700">{techView.tech_notes}</div>
         </div>
       ) : null}
       {Array.isArray(techView.differentials) && techView.differentials.length ? (
         <div>
-          <div className="text-[13px] uppercase tracking-label text-zinc-500 mb-1">Differentials</div>
+          <div className="text-[14px] font-medium text-zinc-500 mb-1">Differentials</div>
           {techView.differentials.map((d) => (
             <div key={d.slug} className="text-[14px] text-zinc-700 mb-1"><span className="text-zinc-900">{d.label}:</span> {d.tech_notes}</div>
           ))}
@@ -304,7 +305,7 @@ function PestTechView({ techView }) {
       ) : null}
       {Array.isArray(techView.observations) && techView.observations.length ? (
         <div>
-          <div className="text-[13px] uppercase tracking-label text-zinc-500 mb-1">Model observations (internal)</div>
+          <div className="text-[14px] font-medium text-zinc-500 mb-1">Model observations (internal)</div>
           {techView.observations.map((o, i) => <div key={i} className="text-[14px] text-zinc-600 mb-1">{o}</div>)}
         </div>
       ) : null}
@@ -321,14 +322,14 @@ function CustomerPreview({ type, preview }) {
         <Row label="Overall status">{preview.overall_status}</Row>
         {preview.summary ? <div className="text-[14px] text-zinc-700">{preview.summary}</div> : null}
         {findings.map((f, i) => (
-          <div key={i} className="border border-hairline border-zinc-200 rounded-md p-3">
+          <div key={i} className="border border-hairline border-zinc-200 rounded-[14px] p-3">
             <div className="text-[15px] text-zinc-900">{f.name}</div>
             {f.customer_note ? <div className="text-[14px] text-zinc-600 mt-1">{f.customer_note}</div> : null}
           </div>
         ))}
         {Array.isArray(preview.pricing?.tiers) && preview.pricing.tiers.length ? (
           <div>
-            <div className="text-[13px] uppercase tracking-label text-zinc-500 mb-1">Pricing shown</div>
+            <div className="text-[14px] font-medium text-zinc-500 mb-1">Pricing shown</div>
             {preview.pricing.tiers.map((t, i) => (
               <Row key={i} label={t.label}>{t.monthly != null ? `$${t.monthly}/mo` : ""} {t.annual != null ? `· $${t.annual}/yr` : ""}</Row>
             ))}
@@ -377,13 +378,13 @@ function TreeShrubReportView({ techView }) {
   const categories = techView?.categories || [];
   return (
     <div className="space-y-3">
-      <div className="text-[14px] text-zinc-600 border border-hairline border-zinc-200 rounded-md p-3 bg-zinc-50">
+      <div className="text-[14px] text-zinc-600 border border-hairline border-zinc-200 rounded-[14px] p-3 bg-zinc-50">
         No customer report for tree &amp; shrub yet — this view is admin-only, so Get link and Send report are unavailable. Follow up with the customer directly.
       </div>
       <Row label="Overall health">{techView?.scores?.overallScore != null ? `${techView.scores.overallScore}/100` : null}</Row>
       <Row label="Worst signal">{techView?.worst_signal?.label || "No flagged signals"}</Row>
       {categories.map((c) => (
-        <div key={c.key} className="border border-hairline border-zinc-200 rounded-md p-3">
+        <div key={c.key} className="border border-hairline border-zinc-200 rounded-[14px] p-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[15px] text-zinc-900">{c.label}</span>
             <span className="text-[14px] text-zinc-600 tabular-nums">
@@ -415,7 +416,7 @@ function TreeShrubTechView({ techView }) {
       <Row label="Suggested next step">{techView.suggested_customer_action}</Row>
       <Row label="Photos scored">{techView.photo_count != null ? `${techView.scored_count ?? 0} of ${techView.photo_count}` : null}</Row>
       {findings.map((f) => (
-        <div key={f.key} className="border border-hairline border-zinc-200 rounded-md p-3">
+        <div key={f.key} className="border border-hairline border-zinc-200 rounded-[14px] p-3">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[15px] text-zinc-900">{f.label}</span>
             <Badge tone="neutral">{f.status}</Badge>
@@ -552,52 +553,48 @@ export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, on
   return (
     <Sheet open={open} onClose={onClose} width="lg" ariaLabel={`${TYPE_LABELS[type] || 'Assessment'} details`}>
       <SheetHeader>
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div>
-            <div className="text-[16px] text-zinc-900">{TYPE_LABELS[type] || "Assessment"}{contactName ? ` — ${contactName}` : ""}</div>
-            <div className="flex items-center gap-2 mt-1 flex-wrap">
-              {assessment ? <Badge tone={stage.key === "sent" ? "strong" : "neutral"}>{stage.label}</Badge> : null}
-              {assessment ? <span className="text-[13px] text-zinc-500">{assessment.headline}</span> : null}
+        <div className="flex flex-col gap-3 min-w-0">
+          <div className="flex items-start justify-between gap-2 min-w-0">
+            <div className="min-w-0">
+              <div className="text-[16px] font-semibold text-zinc-900">{TYPE_LABELS[type] || "Assessment"}{contactName ? ` — ${contactName}` : ""}</div>
+              <div className="flex items-center gap-2 mt-1 flex-wrap">
+                {assessment ? <Badge tone={stage.key === "sent" ? "strong" : "neutral"}>{stage.label}</Badge> : null}
+                {assessment ? <span className="text-[14px] text-zinc-500">{assessment.headline}</span> : null}
+              </div>
             </div>
+            <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close" className="shrink-0">Close</Button>
           </div>
-          <div className="flex gap-2 flex-wrap">
-            {assessment?.report_url ? (
-              <Button onClick={copyLink}>{copied ? "Copied" : "Copy link"}</Button>
-            ) : canRelease ? (
-              <Button onClick={generateLink} disabled={minting}>
-                {copied ? "Copied" : minting ? "Getting link…" : "Get link"}
-              </Button>
-            ) : null}
-            <Button onClick={() => setShowLink(true)}>Link…</Button>
-            {canRelease ? <Button onClick={() => setShowSend(true)}>Send report</Button> : null}
-            <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">Close</Button>
-          </div>
+          {assessment ? (
+            <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Assessment actions">
+              {canRelease ? <Button onClick={() => setShowSend(true)}>Send report</Button> : null}
+              {assessment.report_url
+                ? <Button onClick={copyLink}>{copied ? "Copied" : "Copy link"}</Button>
+                : canRelease ? <Button onClick={generateLink} disabled={minting}>{copied ? "Copied" : minting ? "Getting link…" : "Get link"}</Button> : null}
+              <Button onClick={() => setShowLink(true)}>Link…</Button>
+            </div>
+          ) : null}
         </div>
       </SheetHeader>
       <SheetBody>
-        {loading || !data ? (
+        {loading || !assessment ? (
           <div className="text-[14px] text-zinc-500 p-4">{loading ? "Loading…" : "Could not load this assessment."}</div>
         ) : (
           <Tabs value={tab} onValueChange={setTab}>
-            <TabList>
+            <TabList scrollable aria-label="Assessment sections">
               <Tab value="report">Report</Tab>
               <Tab value="tech">Tech</Tab>
               <Tab value="photos">Photos ({data.photos?.length || 0})</Tab>
               <Tab value="details">Details</Tab>
             </TabList>
-            <TabPanel value="report" className="pt-3">
-              {panels.report(data)}
-            </TabPanel>
-            <TabPanel value="tech" className="pt-3">
-              {panels.tech(data)}
-            </TabPanel>
+            <TabPanel value="report" className="pt-3">{panels.report(data)}</TabPanel>
+            <TabPanel value="tech" className="pt-3">{panels.tech(data)}</TabPanel>
             <TabPanel value="photos" className="pt-3">
               {data.photos?.length ? (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {data.photos.map((p) => (
                     p.url
-                      ? <a key={p.id} href={p.url} target="_blank" rel="noreferrer"><img src={p.url} alt={`Assessment photo ${p.photo_index + 1}`} className="w-full h-36 object-cover rounded-md border border-hairline border-zinc-200" /></a>
-                      : <div key={p.id} className="w-full h-36 rounded-md border border-hairline border-zinc-200 bg-zinc-50 flex items-center justify-center text-[13px] text-zinc-500">No stored image</div>
+                      ? <a key={p.id} href={p.url} target="_blank" rel="noreferrer"><img src={p.url} alt={`Assessment photo ${p.photo_index + 1}`} className="w-full h-36 object-cover rounded-[10px] border border-hairline border-zinc-200" /></a>
+                      : <div key={p.id} className="w-full h-36 rounded-[10px] border border-hairline border-zinc-200 bg-zinc-50 flex items-center justify-center text-[14px] text-zinc-500">No stored image</div>
                   ))}
                 </div>
               ) : (

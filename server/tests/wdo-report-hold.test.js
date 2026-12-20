@@ -2626,7 +2626,7 @@ describe('audit fixes', () => {
       const source = require('fs').readFileSync(require('path').join(__dirname, '../routes/admin-projects.js'), 'utf8');
       expect(source).toContain("if (confirmedFirstSend) sendClaimQuery.whereNull('sent_at').whereRaw(\"status IS DISTINCT FROM 'sent'\");");
       const client = require('fs').readFileSync(require('path').join(__dirname, '../../client/src/pages/admin/ProjectsPage.jsx'), 'utf8');
-      expect(client).toContain('expected_sent: project.status === "sent",');
+      expect(client).toContain('expected_sent: saved.project.status === "sent",');
     });
 
     test('a held send claims the invoice with its own token, and settles or finalizes only that claim', async () => {

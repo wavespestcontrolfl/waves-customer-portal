@@ -126,13 +126,13 @@ function FunnelTiles({ funnel }) {
         return (
           <Card key={t.type}>
             <CardBody className="py-3">
-              <div className="flex items-baseline justify-between">
-                <div className="text-[13px] uppercase tracking-label text-zinc-500">
+              <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                <div className="text-[14px] font-medium text-zinc-500">
                   {TYPE_LABELS[t.type]} funnel · {funnel.days ? `last ${funnel.days}d` : "all time"}
                 </div>
-                <div className="text-[13px] text-zinc-500">{rate}% unlock rate</div>
+                <div className="text-[14px] text-zinc-500 tabular-nums">{rate}% unlock rate</div>
               </div>
-              <div className="mt-2 flex items-center gap-4 flex-wrap">
+              <div className="mt-2 grid grid-cols-3 sm:grid-cols-5 gap-x-3 gap-y-2">
                 {[
                   ["Analyzed", t.analyzed],
                   ["Unlocked", t.claimed],
@@ -141,8 +141,8 @@ function FunnelTiles({ funnel }) {
                   ["Booked", t.booked],
                 ].map(([label, n]) => (
                   <div key={label}>
-                    <div className="text-[20px] leading-6 text-zinc-900 tabular-nums">{n ?? 0}</div>
-                    <div className="text-[13px] text-zinc-500">{label}</div>
+                    <div className="text-[20px] leading-6 font-semibold text-zinc-900 tabular-nums">{n ?? 0}</div>
+                    <div className="text-[14px] text-zinc-500">{label}</div>
                   </div>
                 ))}
               </div>
@@ -204,7 +204,7 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
       </DialogHeader>
       <DialogBody className="space-y-3">
         <div>
-          <label className="block text-[13px] text-zinc-500 mb-1">Type</label>
+          <label className="block text-[14px] font-medium text-zinc-500 mb-1">Type</label>
           <Select value={type} onChange={(e) => setType(e.target.value)}>
             <option value="lawn">Lawn assessment</option>
             <option value="pest">Pest identification</option>
@@ -212,24 +212,24 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
           </Select>
         </div>
         <div>
-          <label className="block text-[13px] text-zinc-500 mb-1">Photos (1–5)</label>
+          <label className="block text-[14px] font-medium text-zinc-500 mb-1">Photos (1–5)</label>
           <input
             type="file"
             accept="image/*"
             multiple
             onChange={(e) => setFiles(Array.from(e.target.files || []).slice(0, 5))}
-            className="block w-full text-[14px] text-zinc-700 file:mr-3 file:rounded-md file:border file:border-zinc-300 file:bg-white file:px-3 file:py-1.5 file:text-[14px] file:text-zinc-900"
+            className="block w-full text-[14px] text-zinc-700 file:mr-3 file:min-h-[44px] file:rounded-[10px] file:border file:border-[var(--border-strong)] file:bg-[var(--surface-primary)] file:px-3 file:py-1.5 file:text-[14px] file:font-medium file:text-[var(--text-primary)]"
           />
-          {files.length ? <div className="mt-1 text-[13px] text-zinc-500">{files.length} photo{files.length > 1 ? "s" : ""} selected</div> : null}
+          {files.length ? <div className="mt-1 text-[14px] text-zinc-500">{files.length} photo{files.length > 1 ? "s" : ""} selected</div> : null}
         </div>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <Input placeholder="First name" value={contact.first_name} onChange={(e) => setContact((c) => ({ ...c, first_name: e.target.value }))} />
           <Input placeholder="Last name" value={contact.last_name} onChange={(e) => setContact((c) => ({ ...c, last_name: e.target.value }))} />
           <Input placeholder="Email" type="email" value={contact.email} onChange={(e) => setContact((c) => ({ ...c, email: e.target.value }))} />
           <Input placeholder="Phone" type="tel" value={contact.phone} onChange={(e) => setContact((c) => ({ ...c, phone: e.target.value }))} />
         </div>
         <div>
-          <label className="block text-[13px] text-zinc-500 mb-1">What are they seeing? (optional)</label>
+          <label className="block text-[14px] font-medium text-zinc-500 mb-1">What are they seeing? (optional)</label>
           <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
         </div>
         {error ? <div className="text-[14px] text-alert-fg">{error}</div> : null}
@@ -323,17 +323,14 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
   }, [hubOwnsHeader, onSecondaryNav]);
 
   return (
-    <div className={embedded ? "max-w-[1200px]" : "p-4 md:p-6 max-w-[1200px]"}>
+    <div className={embedded ? "max-w-[1200px] min-w-0" : "p-4 md:p-6 max-w-[1200px] min-w-0"}>
       <div className="flex items-start justify-between gap-3 flex-wrap mb-4">
-        <div>
+        <div className="min-w-0">
           {!embedded && (
-            <h1 className="text-[22px] leading-7 text-zinc-900">Photo assessments</h1>
+            <h1 className="text-[22px] leading-7 font-semibold text-zinc-900">Photo assessments</h1>
           )}
-          <p className="text-[14px] text-zinc-500 mt-0.5">
-            Lawn-assessment and pest-identifier lead magnets — teaser → unlock → report → booking. Tree &amp; shrub assessments are admin-run.
-          </p>
           {gates ? (
-            <div className="flex gap-2 mt-2">
+            <div className="flex gap-2 flex-wrap mt-2">
               <Badge tone={gates.lawn ? "strong" : "neutral"}>Lawn funnel {gates.lawn ? "LIVE" : "DARK"}</Badge>
               <Badge tone={gates.pest ? "strong" : "neutral"}>Pest funnel {gates.pest ? "LIVE" : "DARK"}</Badge>
             </div>
@@ -346,17 +343,17 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
 
       <FunnelTiles funnel={funnel} />
 
-      <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
-        <Tabs value={typeTab} onValueChange={setTypeTab}>
-          <TabList>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
+        <Tabs value={typeTab} onValueChange={setTypeTab} className="min-w-0 max-w-full sm:flex-1">
+          <TabList scrollable aria-label="Assessment type">
             <Tab value="all">All</Tab>
             <Tab value="lawn">Lawn</Tab>
             <Tab value="pest">Pest</Tab>
             <Tab value="tree_shrub">Tree &amp; Shrub</Tab>
           </TabList>
         </Tabs>
-        <div className="w-40">
-          <Select value={status} onChange={(e) => setStatus(e.target.value)}>
+        <div className="w-full sm:w-44 shrink-0">
+          <Select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Assessment status">
             <option value="all">All statuses</option>
             <option value="analyzed">Analyzed</option>
             <option value="sent">Sent</option>
@@ -368,7 +365,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
       {loadError ? <div className="text-[14px] text-alert-fg mb-3">{loadError} <Button variant="ghost" onClick={load}>Retry</Button></div> : null}
 
       <Card>
-        <Table>
+        <Table layout="records">
           <THead>
             <TR>
               <TH>Created</TH>
@@ -394,13 +391,13 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
                   className="cursor-pointer hover:bg-zinc-50"
                   onClick={() => setSelected({ type: row.type, id: row.id })}
                 >
-                  <TD className="whitespace-nowrap tabular-nums">{dateTimeET(row.created_at)}</TD>
-                  <TD>{TYPE_LABELS[row.type]}</TD>
-                  <TD>{name || <span className="text-zinc-400">No contact yet</span>}</TD>
-                  <TD>{row.headline}{row.type === "pest" && row.urgency ? <span className="text-zinc-500"> · {row.urgency}</span> : null}</TD>
-                  <TD><Badge tone={stage.key === "sent" ? "strong" : "neutral"}>{stage.label}</Badge></TD>
-                  <TD className="text-zinc-500">{SOURCE_LABELS[row.source] || row.source}</TD>
-                  <TD className="text-zinc-500">
+                  <TD data-label="Created" className="whitespace-nowrap tabular-nums">{dateTimeET(row.created_at)}</TD>
+                  <TD data-label="Type">{TYPE_LABELS[row.type]}</TD>
+                  <TD data-label="Contact">{name || <span className="text-zinc-500">No contact yet</span>}</TD>
+                  <TD data-label="Result">{row.headline}{row.type === "pest" && row.urgency ? <span className="text-zinc-500"> · {row.urgency}</span> : null}</TD>
+                  <TD data-label="Stage"><Badge tone={stage.key === "sent" ? "strong" : "neutral"}>{stage.label}</Badge></TD>
+                  <TD data-label="Source" className="text-zinc-500">{SOURCE_LABELS[row.source] || row.source}</TD>
+                  <TD data-label="Linked" className="text-zinc-500">
                     {[row.lead_id ? "Lead" : null, row.customer_id ? "Customer" : null].filter(Boolean).join(" + ") || "—"}
                   </TD>
                 </TR>

@@ -49,7 +49,7 @@ export default function RemovePaymentMethodDialog({ method, ...props }) {
   return method ? <RemoveConfirm key={method.id} method={method} {...props} /> : null;
 }
 
-function RemoveConfirm({ customer, method, onClose, onDone, layer }) {
+function RemoveConfirm({ customer, method, onClose, onDone }) {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState(null);
@@ -89,7 +89,7 @@ function RemoveConfirm({ customer, method, onClose, onDone, layer }) {
   };
 
   return (
-    <Dialog open onClose={() => !running && onClose()} size="sm" layer={layer}>
+    <Dialog open onClose={() => !running && onClose()} size="sm">
       <DialogHeader>
         <DialogTitle>{hold ? "This card holds an appointment" : `Remove ${label}?`}</DialogTitle>
       </DialogHeader>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { useTechBasePath } from '../../components/tech/techBasePath';
@@ -88,7 +88,7 @@ function ProductSpreaderBlock({ spreader }) {
   if (!spreader) return null;
   const hasUntested = (spreader.rows || []).some((r) => r.basis !== 'tested' && r.basis !== 'field_tested');
   return (
-    <div style={{ padding: '8px 10px', border: '1px solid var(--tfx-border, #e7e5e4)', borderRadius: 4, display: 'grid', gap: 6 }}>
+    <div style={{ padding: '8px 10px', border: '1px solid var(--tf-line)', borderRadius: 10, display: 'grid', gap: 6 }}>
       <strong>Spreader Dial Settings ({spreader.spreader})</strong>
       {(spreader.rows || []).map((row, idx) => (
         <div key={`${row.lbPer1000}-${idx}`} style={{ display: 'grid', gap: 2 }}>
@@ -111,7 +111,7 @@ function ProductSpreaderBlock({ spreader }) {
 function ProductUseSitesBlock({ sites }) {
   if (!Array.isArray(sites) || !sites.length) return null;
   return (
-    <div style={{ padding: '8px 10px', border: '1px solid var(--tfx-border, #e7e5e4)', borderRadius: 4, display: 'grid', gap: 6 }}>
+    <div style={{ padding: '8px 10px', border: '1px solid var(--tf-line)', borderRadius: 10, display: 'grid', gap: 6 }}>
       <strong>Verified Use-Site Rates</strong>
       {sites.map((row) => (
         <div key={row.site} style={{ display: 'grid', gap: 2 }}>
@@ -182,12 +182,12 @@ function ProductBody({ product }) {
       {(product.labelUrl || product.sdsUrl) && (
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 4 }}>
           {product.labelUrl && (
-            <a href={product.labelUrl} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>
+            <a href={product.labelUrl} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--tf-ocean)', fontWeight: 600, textDecoration: 'underline', minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>
               Product Label
             </a>
           )}
           {product.sdsUrl && (
-            <a href={product.sdsUrl} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>
+            <a href={product.sdsUrl} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--tf-ocean)', fontWeight: 600, textDecoration: 'underline', minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>
               SDS Sheet
             </a>
           )}
@@ -215,7 +215,7 @@ function ReferenceMixList({ mixRates }) {
           ? SPRAYERS.filter((s) => row.sprayers.includes(s.key)).map((s) => `${s.label}: ${formatRefMixAmount(row.perGallon.amount * s.gallons, row.perGallon.unit, row.perGallon.amountMax ? row.perGallon.amountMax * s.gallons : 0)}`)
           : [];
         return (
-          <div key={`${row.product}-${idx}`} style={{ padding: '6px 8px', border: '1px solid var(--tfx-border, #e7e5e4)', borderRadius: 4 }}>
+          <div key={`${row.product}-${idx}`} style={{ padding: '8px 10px', border: '1px solid var(--tf-line)', borderRadius: 10 }}>
             <div>
               <strong>{row.product}</strong>
               {row.generic ? <span className="tf-muted">{formatGenericTag(row.generic)}</span> : null}
@@ -236,7 +236,7 @@ function ReferenceMixList({ mixRates }) {
 function ProtocolVisitBlock({ visit }) {
   const facts = visit.labelFacts;
   return (
-    <div style={{ borderTop: '1px solid var(--tfx-border, #e7e5e4)', paddingTop: 8, display: 'grid', gap: 4 }}>
+    <div style={{ borderTop: '1px solid var(--tf-line)', paddingTop: 8, display: 'grid', gap: 4 }}>
       <strong>
         Visit {visit.visit}
         {visit.month ? ` (${visit.month})` : ''}
@@ -325,7 +325,7 @@ function ReferenceItemCard({ item, expanded, onToggle }) {
           textAlign: 'left',
           cursor: 'pointer',
           color: 'inherit',
-          minHeight: 44,
+          minHeight: 48,
         }}
       >
         <span style={{ minWidth: 0, flex: 1 }}>
@@ -335,7 +335,7 @@ function ReferenceItemCard({ item, expanded, onToggle }) {
             {item.subtitle && <span>{item.subtitle}</span>}
           </span>
         </span>
-        <span aria-hidden="true" style={{ fontSize: 14, fontWeight: 700, paddingTop: 2 }}>{expanded ? 'Hide' : 'Show'}</span>
+        <span aria-hidden="true" style={{ fontSize: 14, fontWeight: 700, paddingTop: 2, color: 'var(--tf-ocean)' }}>{expanded ? 'Hide' : 'Show'}</span>
       </button>
 
       {expanded && item.kind === 'articles' && <ArticleBody article={item.data} />}
@@ -361,6 +361,17 @@ export default function TechFieldReferencePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retryKey, setRetryKey] = useState(0);
+  const sectionStripRef = useRef(null);
+
+  useEffect(() => {
+    const strip = sectionStripRef.current;
+    const activeBtn = strip?.querySelector('[aria-pressed="true"]');
+    if (!strip || !activeBtn) return;
+    const bounds = strip.getBoundingClientRect();
+    const item = activeBtn.getBoundingClientRect();
+    if (item.left < bounds.left + 8) strip.scrollLeft -= bounds.left + 8 - item.left;
+    else if (item.right > bounds.right - 36) strip.scrollLeft += item.right - bounds.right + 36;
+  }, [section]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -407,9 +418,8 @@ export default function TechFieldReferencePage() {
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
         <button
           type="button"
-          className="tf-button"
+          className="tf-button tf-btn-outline"
           onClick={() => navigate(backPath)}
-          style={{ display: 'inline-flex', alignItems: 'center', minHeight: 48, borderRadius: 4, fontSize: 14, fontWeight: 700 }}
         >
           Tools
         </button>
@@ -418,50 +428,34 @@ export default function TechFieldReferencePage() {
 
       <ProtocolGlancePanel searchParams={searchParams} query={query} onQueryChange={setQuery} onCatalogKeys={setGlanceProgramKeys} />
 
-      <section aria-label="More results" style={{ display: 'grid', gap: 12, paddingTop: 8 }}>
+      <section aria-label="More results" style={{ display: 'grid', gap: 12, paddingTop: 8, minWidth: 0 }}>
         <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>More results</h2>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} role="group" aria-label="Reference sections">
-          {SECTIONS.map((tab) => {
-            const active = section === tab.key;
-            const count = (buckets[tab.key] || []).length;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                aria-pressed={active}
-                onClick={() => { setSection(tab.key); setExpandedId(null); }}
-                className="tf-button"
-                style={{
-                  minHeight: 48,
-                  borderRadius: 4,
-                  padding: '8px 12px',
-                  fontSize: 14,
-                  fontWeight: active ? 700 : 400,
-                  background: active ? 'var(--tfx-accent, #111827)' : undefined,
-                  color: active ? 'var(--tfx-on-accent, #ffffff)' : undefined,
-                }}
-              >
-                {tab.label} ({count})
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            aria-pressed={section === 'mix-safety'}
-            onClick={() => { setSection('mix-safety'); setExpandedId(null); }}
-            className="tf-button"
-            style={{
-              minHeight: 48,
-              borderRadius: 4,
-              padding: '8px 12px',
-              fontSize: 14,
-              fontWeight: section === 'mix-safety' ? 700 : 400,
-              background: section === 'mix-safety' ? 'var(--tfx-accent, #111827)' : undefined,
-              color: section === 'mix-safety' ? 'var(--tfx-on-accent, #ffffff)' : undefined,
-            }}
-          >
-            Mix safety
-          </button>
+        <div className="tf-mix-tabs-wrap tf-mix-tabs-wrap--page">
+          <div ref={sectionStripRef} className="tf-mix-tabs u-scroll-strip" role="group" aria-label="Reference sections">
+            {SECTIONS.map((tab) => {
+              const active = section === tab.key;
+              const count = (buckets[tab.key] || []).length;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => { setSection(tab.key); setExpandedId(null); }}
+                  className={`tf-chip tf-mix-tab${active ? ' tf-chip-active' : ''}`}
+                >
+                  {tab.label} ({count})
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              aria-pressed={section === 'mix-safety'}
+              onClick={() => { setSection('mix-safety'); setExpandedId(null); }}
+              className={`tf-chip tf-mix-tab${section === 'mix-safety' ? ' tf-chip-active' : ''}`}
+            >
+              Mix safety
+            </button>
+          </div>
         </div>
 
         {section === 'mix-safety' && <TechMixSafetySection query={query} />}
@@ -469,7 +463,7 @@ export default function TechFieldReferencePage() {
         {section !== 'mix-safety' && error && (
           <div role="alert" className="tf-alert tf-error">
             <div>Could not load field reference: {error}</div>
-            <button type="button" className="tf-button" style={{ minHeight: 48, borderRadius: 4 }} onClick={() => setRetryKey((k) => k + 1)}>
+            <button type="button" className="tf-button" style={{ marginTop: 8 }} onClick={() => setRetryKey((k) => k + 1)}>
               Try again
             </button>
           </div>

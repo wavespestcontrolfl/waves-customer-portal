@@ -124,13 +124,22 @@ describe('warmFieldViewLanding', () => {
   // is the page it saved for an open with no signal ('/'): its HTML (by
   // default this page's own build), an Error its read throws, or null when
   // none is saved. `cache.saveShell(html)` replaces it, as a newer tab does.
-  function controlledBy({ stored = [], stores = () => true, shell = savedShell(TODAY_FILES) } = {}) {
+  function controlledBy({ stored = [], stores = () => true, shell = savedShell(TODAY_FILES), adminShell = null } = {}) {
     const cache = new Set(stored);
     let shellPage = shell;
+    let adminShellPage = adminShell;
     cache.saveShell = (html) => { shellPage = html; };
+    cache.saveAdminShell = (html) => { adminShellPage = html; };
+    const shellResponse = (page) => (page === null ? undefined : {
+      text: async () => {
+        if (page instanceof Error) throw page;
+        return page;
+      },
+    });
     vi.stubGlobal('caches', {
       match: vi.fn(async (url) => {
-        if (url === '/') return shellPage === null ? undefined : { text: async () => { if (shellPage instanceof Error) throw shellPage; return shellPage; } };
+        if (url === '/__waves/admin-shell') return shellResponse(adminShellPage);
+        if (url === '/') return shellResponse(shellPage);
         return cache.has(url) ? {} : undefined;
       }),
     });
@@ -377,6 +386,114 @@ describe('warmFieldViewLanding', () => {
     expect(fetch).toHaveBeenCalledTimes(TODAY_FILES.length);
     await expect(warm({ again: true })).resolves.toBe(true);
     expect(fetch).toHaveBeenCalledTimes(TODAY_FILES.length * 2);
+  });
+
+  it('keeps waiting past 3 s while the worker steadily stores a large file list', async () => {
+    vi.useFakeTimers();
+    const manyFiles = Array.from({ length: 24 }, (_, idx) => `/assets/TodayChunk-${idx}.js`);
+    listTodayFiles(manyFiles);
+    const cache = controlledBy({ shell: savedShell(manyFiles), stores: () => false });
+    let nextToStore = 0;
+    fetch.mockImplementation(async (url) => {
+      const delay = (nextToStore += 1) * 250; // 24 files x 250ms = 6.0s (> old 3s cutoff)
+      setTimeout(() => cache.add(url), delay);
+      return { arrayBuffer: async () => new ArrayBuffer(0) };
+    });
+    const warm = await freshWarm();
+    const ready = warm();
+    await vi.advanceTimersByTimeAsync(7000);
+    await expect(ready).resolves.toBe(true);
+  });
+
+  it('checks the isolated admin shell (/__waves/admin-shell) before /', async () => {
+    vi.useFakeTimers();
+    listTodayFiles();
+    controlledBy({
+      shell: savedShell(TODAY_FILES),
+      adminShell: savedShell(NEWER_FILES),
+      stored: TODAY_FILES,
+      stores: (url) => url !== NEWER_FILES[2],
+    });
+    const warm = await freshWarm();
+    const ready = warm();
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(ready).resolves.toBe(false);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([...TODAY_FILES, NEWER_FILES[0], NEWER_FILES[2]]);
+  });
+
+  it('does not fall back to / when /__waves/admin-shell exists without a readable list', async () => {
+    listTodayFiles();
+    controlledBy({
+      shell: savedShell(TODAY_FILES),
+      adminShell: '<!doctype html><html><head></head><body></body></html>',
+      stored: TODAY_FILES,
+    });
+    await expect((await freshWarm())()).resolves.toBe(false);
+  });
+
+  it('recovers mid-warm when the worker commits a newer saved shell after a deploy, even if an old-deploy fetch rejected', async () => {
+    vi.useFakeTimers();
+    const OLD_FILES = ['/assets/TodayShell-old1.js', '/assets/TechHomePage-old2.js'];
+    listTodayFiles();
+    const cache = controlledBy({
+      shell: savedShell(OLD_FILES),
+      stores: (url) => TODAY_FILES.includes(url),
+    });
+    const baseFetch = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options) => (
+      OLD_FILES.includes(url) ? Promise.reject(new Error('old deploy gone')) : baseFetch(url, options)
+    ));
+    setTimeout(() => cache.saveAdminShell(savedShell(TODAY_FILES)), 900);
+    const warm = await freshWarm();
+    const ready = warm();
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(ready).resolves.toBe(true);
+  });
+
+  it('retries inside the 5-minute cooldown once the saved shell changes, without looping on full storage', async () => {
+    vi.useFakeTimers();
+    const OLD_FILES = ['/assets/TodayShell-old1.js', '/assets/TechHomePage-old2.js'];
+    listTodayFiles();
+    const cache = controlledBy({
+      shell: savedShell(OLD_FILES),
+      stores: (url) => TODAY_FILES.includes(url),
+    });
+    const warm = await freshWarm();
+    const first = warm();
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(first).resolves.toBe(false);
+    const fetchesAfterFail = fetch.mock.calls.length;
+
+    // Same shell + missing files still unstored: stays cached with zero fetches.
+    await expect(warm()).resolves.toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(fetchesAfterFail);
+
+    // Worker finishes committing the new deploy's admin shell: retries immediately.
+    cache.saveAdminShell(savedShell(TODAY_FILES));
+    const retry = warm();
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(retry).resolves.toBe(true);
+    expect(fetch.mock.calls.length).toBeGreaterThan(fetchesAfterFail);
+  });
+
+  it('promotes a timed-out warm to ready from local storage without refetching once all files finish saving', async () => {
+    vi.useFakeTimers();
+    listTodayFiles();
+    const cache = controlledBy({ stores: (url) => url !== TODAY_FILES[2] });
+    vi.resetModules();
+    const fieldView = await import('./fieldView');
+    const first = fieldView.warmFieldViewLanding();
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(first).resolves.toBe(false);
+    expect(fieldView.fieldViewReadiness()).toBe(false);
+    const fetchesAfterFail = fetch.mock.calls.length;
+
+    // Background worker finishes writing the last file 10 s later (inside 5-min window).
+    cache.add(TODAY_FILES[2]);
+    await vi.advanceTimersByTimeAsync(10 * 1000);
+    await expect(fieldView.warmFieldViewLanding()).resolves.toBe(true);
+    expect(fieldView.fieldViewReadiness()).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(fetchesAfterFail);
   });
 });
 

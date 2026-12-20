@@ -167,7 +167,7 @@ function SlotCard({ slot, technicians, defaultDate, call, onChanged }) {
                 <TD>
                   <Button
                     type="button"
-                    variant="secondary"
+                    variant="ghost"
                     disabled={busy}
                     onClick={() => remove(entry)}
                   >
@@ -232,7 +232,7 @@ export default function PrintSlotsPanel({ call }) {
 
         {!open && (
           <div>
-            <Button variant="secondary" onClick={openPanel}>Manage print slots</Button>
+            <Button onClick={openPanel}>Manage print slots</Button>
           </div>
         )}
 

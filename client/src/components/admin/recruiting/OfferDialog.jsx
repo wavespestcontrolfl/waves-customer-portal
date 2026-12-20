@@ -352,7 +352,7 @@ function ReadOnlyNotice({ refused, changed, locked, message, hasNewer, outChange
         <ActionFeedback error className="flex-1">
           {message} {outChange.detail}
         </ActionFeedback>
-        <Button size="sm" variant="secondary" onClick={outChange.onContinue}>
+        <Button size="sm" onClick={outChange.onContinue}>
           Continue with this draft
         </Button>
       </div>
@@ -365,7 +365,7 @@ function ReadOnlyNotice({ refused, changed, locked, message, hasNewer, outChange
           {message || (hasNewer ? "This draft changed. Review the new version." : "This draft is no longer open. Close this form to see the offer.")}
         </ActionFeedback>
         {hasNewer && (
-          <Button size="sm" variant="secondary" onClick={onAdopt}>
+          <Button size="sm" variant="ghost" onClick={onAdopt}>
             Show the new version
           </Button>
         )}
@@ -674,7 +674,7 @@ function OfferFormBody({ applicationId, contact, data, draft, seenOut, stale, cl
         <Button size="sm" variant="ghost" onClick={onClose} disabled={busy}>
           Close
         </Button>
-        <Button size="sm" variant="secondary" onClick={save} disabled={busy || locked || !fieldsOk || !dirty}>
+        <Button size="sm" onClick={save} disabled={busy || locked || !fieldsOk || !dirty}>
           {busy && !confirming ? "Saving…" : "Save draft"}
         </Button>
         {ownerActions && !locked && (

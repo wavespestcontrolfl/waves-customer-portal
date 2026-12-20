@@ -256,7 +256,7 @@ function StreakAndSeasonCard({ streak, busySeason, onSelectPrizeChoice, prizeBus
           <span className="text-ui-caption text-ink-secondary">Top prize choice:</span>
           <Button
             type="button"
-            variant={busySeason.choice === 'cash' ? 'primary' : 'secondary'}
+            aria-pressed={busySeason.choice === 'cash'}
             disabled={prizeBusy || busySeason.choice === 'cash'}
             onClick={() => onSelectPrizeChoice(busySeason.year, 'cash')}
           >
@@ -264,7 +264,7 @@ function StreakAndSeasonCard({ streak, busySeason, onSelectPrizeChoice, prizeBus
           </Button>
           <Button
             type="button"
-            variant={busySeason.choice === 'paid_days_off' ? 'primary' : 'secondary'}
+            aria-pressed={busySeason.choice === 'paid_days_off'}
             disabled={prizeBusy || busySeason.choice === 'paid_days_off'}
             onClick={() => onSelectPrizeChoice(busySeason.year, 'paid_days_off')}
           >
@@ -395,7 +395,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
           ))}
         </div>}
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="secondary" disabled={busyId === item.id} onClick={() => onResolveTruckCheck(item.id, 'upheld')}>
+          <Button type="button" disabled={busyId === item.id} onClick={() => onResolveTruckCheck(item.id, 'upheld')}>
             Uphold fail
           </Button>
           <Button type="button" disabled={busyId === item.id} onClick={() => onResolveTruckCheck(item.id, 'overridden_pass')}>
@@ -415,7 +415,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
         <div className="flex flex-wrap gap-2">
           <Button
             type="button"
-            variant={item.choice === 'cash' ? 'primary' : 'secondary'}
+            aria-pressed={item.choice === 'cash'}
             disabled={busyId === item.technicianId || item.choice === 'cash'}
             onClick={() => onSavePrizeChoice(item.technicianId, item.seasonYear, 'cash')}
           >
@@ -423,7 +423,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
           </Button>
           <Button
             type="button"
-            variant={item.choice === 'paid_days_off' ? 'primary' : 'secondary'}
+            aria-pressed={item.choice === 'paid_days_off'}
             disabled={busyId === item.technicianId || item.choice === 'paid_days_off'}
             onClick={() => onSavePrizeChoice(item.technicianId, item.seasonYear, 'paid_days_off')}
           >

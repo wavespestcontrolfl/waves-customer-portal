@@ -122,13 +122,13 @@ export default function LaneModelCard({ lane, catalog, draft, effectiveLeg, envF
             <span className="text-13 text-ink-tertiary">fixed in code</span>
           ) : primaryDraft ? (
             <>
-              <Button size="sm" variant="secondary" onClick={() => onPick(l, l.primary, "primary")}>
+              <Button size="sm" onClick={() => onPick(l, l.primary, "primary")}>
                 {primaryDraft === UNPIN ? "Unpinned" : modelLabel(catalog, primaryDraft)}
               </Button>
               <DiscardButton onClick={() => onDiscard(primaryEnv)} label={`Discard change to ${l.name}`} />
             </>
           ) : (
-            <Button size="sm" variant="secondary" onClick={() => onPick(l, l.primary, "primary")} className="gap-1.5">
+            <Button size="sm" onClick={() => onPick(l, l.primary, "primary")} className="gap-1.5">
               <Search size={12} strokeWidth={2} aria-hidden />
               Change
             </Button>
@@ -149,7 +149,7 @@ export default function LaneModelCard({ lane, catalog, draft, effectiveLeg, envF
                     <span className="text-11 uppercase tracking-label text-ink-tertiary">{which}</span>
                     <ModelChip catalog={catalog} id={effectiveLeg(leg)} />
                     {env && !l.lock ? (
-                      <Button size="sm" variant="secondary" onClick={() => onPick(l, leg, which)}>
+                      <Button size="sm" onClick={() => onPick(l, leg, which)}>
                         {d ? (d === UNPIN ? "Unpinned" : "Changed") : "Change"}
                       </Button>
                     ) : (

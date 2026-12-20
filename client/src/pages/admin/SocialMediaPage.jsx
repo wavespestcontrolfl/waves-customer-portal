@@ -306,7 +306,7 @@ function FailureAlertBanner({ alert, onDismiss }) {
             })}
           </div>
         </div>
-        <Button onClick={onDismiss} variant="secondary">
+        <Button onClick={onDismiss} variant="ghost">
           Dismiss
         </Button>
       </Card>
@@ -450,7 +450,7 @@ export default function SocialMediaPage() {
       {readError && (
         <Card className="mb-3 flex items-center justify-between gap-3 border-alert-fg bg-alert-bg border-l-4 text-alert-fg">
           <span>{readError}</span>
-          <Button onClick={loadData} variant="secondary">Retry</Button>
+          <Button onClick={loadData}>Retry</Button>
         </Card>
       )}
       {activeGroup.tabs.length > 1 && (
@@ -463,8 +463,7 @@ export default function SocialMediaPage() {
               <Button
                 key={key}
                 type="button"
-                onClick={() => setTab(key)}
-                variant="secondary" aria-pressed={active}
+                onClick={() => setTab(key)} aria-pressed={active}
                 className="gap-1.5"
               >
                 <LeafIcon size={14} strokeWidth={1.9} />
@@ -774,7 +773,6 @@ function AutonomousStudioPanel({ showToast, onRan }) {
         <Button
           onClick={() => run("draft")}
           disabled={!!running}
-          variant="secondary"
         >
           {running === "draft" ? "Running..." : "Run Draft"}
         </Button>
@@ -844,7 +842,6 @@ function AutonomousDraftReview({ run, variants, chosenIdx, chosenVariant, chosen
                               }))
                             }
                             title={v?.conceptKey || `Variant ${idx + 1}`}
-                            variant="secondary"
                             className={cn(
                               "p-0 rounded-md cursor-pointer leading-none relative",
                               selected
@@ -930,7 +927,7 @@ function AutonomousDraftReview({ run, variants, chosenIdx, chosenVariant, chosen
                     <Button
                       onClick={() => rejectRun(run)}
                       disabled={busy}
-                      variant="danger"
+                      variant="ghost"
                     >
                       {acting === `reject-${run.id}`
                         ? "Rejecting..."
@@ -1278,7 +1275,6 @@ function AutonomousRunAuditTab({ showToast, onRan }) {
           <Button
             onClick={() => runNow("draft")}
             disabled={!!running}
-            variant="secondary"
           >
             {running === "draft" ? "Running..." : "Run Draft"}
           </Button>
@@ -1297,7 +1293,7 @@ function AutonomousRunAuditTab({ showToast, onRan }) {
       {loadError && (
         <Card className="text-alert-fg flex items-center justify-between gap-3">
           <span>{loadError}</span>
-          <Button onClick={() => load()} disabled={loading} variant="secondary">
+          <Button onClick={() => load()} disabled={loading}>
             Retry
           </Button>
         </Card>
@@ -1518,7 +1514,6 @@ function CampaignBuilderTab({ showToast, onSaved }) {
               <Button
                 onClick={saveDraft}
                 disabled={!preview || saving}
-                variant="secondary"
                 className="flex-1"
               >
                 {saving ? "Saving..." : "Save Draft"}
@@ -2302,7 +2297,6 @@ function ComposeTab({ showToast, onPublished }) {
             <Button
               onClick={handlePublish}
               disabled={publishing || !preview}
-              variant="secondary"
               className="flex-1"
             >
               {publishing ? "Publishing..." : "Publish All"}

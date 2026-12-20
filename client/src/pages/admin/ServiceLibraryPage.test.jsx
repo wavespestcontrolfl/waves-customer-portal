@@ -46,9 +46,14 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
 vi.mock("../../components/admin/MobileServiceLibrary", () => ({
   default: ({ initialView, onBackToCatalog, onSecondaryNav }) => {
     React.useEffect(() => {
-      if (!onSecondaryNav || initialView !== "services") return undefined;
+      if (!onSecondaryNav) return undefined;
+      const discount = initialView === "discounts";
       onSecondaryNav({
-        actions: [{ key: "add-service", label: "Add Service", onClick: () => {} }],
+        actions: [{
+          key: discount ? "add-discount" : "add-service",
+          label: discount ? "Add Discount" : "Add Service",
+          onClick: () => {},
+        }],
       });
       return () => onSecondaryNav(null);
     }, [initialView, onSecondaryNav]);
@@ -281,6 +286,7 @@ describe("ServiceLibraryPage hub", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Discounts" }));
     expect(screen.getByTestId("mobile-service-library")).toHaveAttribute("data-initial-view", "discounts");
+    expect(screen.getByRole("button", { name: "Add Discount" })).toHaveAttribute("data-header-action", "true");
     expect(screen.queryByRole("button", { name: "Add Service" })).not.toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId("location-search")).toHaveTextContent("?source=settings&tab=discounts");
