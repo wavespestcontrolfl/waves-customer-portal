@@ -475,7 +475,7 @@ function DraftSummary({ draft, contact, account, onPreview, onSendOutcome, sendM
           </ul>
         </div>
       )}
-      <Button variant="secondary"
+      <Button
         type="button"
         onClick={onPreview}
         className="flex w-full items-center justify-center gap-2 hover:bg-zinc-50"
@@ -580,7 +580,7 @@ export function LearningPanel({ leadId, user, memories, onReload }) {
           placeholder="Why this should become a repeatable rule (optional)"
           className="w-full"
         />
-        <Button variant="secondary"
+        <Button
           type="button"
           disabled={saving || rule.trim().length < 12}
           onClick={submitCandidate}
@@ -601,7 +601,7 @@ export function LearningPanel({ leadId, user, memories, onReload }) {
                   <>
                     <div className="mt-3 flex gap-2">
                       <Button variant="primary" type="button" disabled={reviewingId !== null} onClick={() => review(memory.id, "approved")} className="">Approve</Button>
-                      <Button variant="secondary" type="button" disabled={reviewingId !== null} onClick={() => review(memory.id, "rejected")} className="">Reject</Button>
+                      <Button variant="ghost" type="button" disabled={reviewingId !== null} onClick={() => review(memory.id, "rejected")} className="">Reject</Button>
                     </div>
                     {reviewError?.id === memory.id && (
                       <div role="alert" className="mt-2 text-ui-body text-zinc-700">{reviewError.message}</div>
@@ -911,7 +911,7 @@ export default function AgentEstimatePage() {
 
                   <div className="flex gap-2 overflow-x-auto pb-1">
                     {quickActions.filter((action) => action.id !== "build").map((action) => (
-                      <Button variant="secondary"
+                      <Button
                         key={action.id}
                         type="button"
                         disabled={askDisabled}
@@ -921,7 +921,7 @@ export default function AgentEstimatePage() {
                         {action.label}
                       </Button>
                     ))}
-                    <Button variant="secondary"
+                    <Button
                       type="button"
                       disabled={askDisabled}
                       onClick={() => setPasteOpen((open) => !open)}
@@ -968,7 +968,7 @@ export default function AgentEstimatePage() {
                         >
                           Use in prompt
                         </Button>
-                        <Button variant="secondary"
+                        <Button variant="ghost"
                           type="button"
                           onClick={() => {
                             setPasteOpen(false);
@@ -1007,7 +1007,7 @@ export default function AgentEstimatePage() {
                   )}
 
                   <div className="grid grid-cols-[auto_1fr] gap-2 sm:flex">
-                    <Button variant="secondary"
+                    <Button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
                       disabled={askDisabled || intelligence.attachmentsLoading}
@@ -1125,7 +1125,7 @@ export default function AgentEstimatePage() {
       <Dialog open={previewOpen && !!previewUrl} onClose={() => setPreviewOpen(false)} size="lg" className="h-[calc(100dvh-2rem)] max-w-6xl overflow-hidden">
         <DialogHeader className="flex items-center justify-between gap-3">
           <DialogTitle>Customer preview</DialogTitle>
-          <Button variant="secondary" type="button" onClick={() => setPreviewOpen(false)} aria-label="Close preview" className="ui-icon-action flex items-center justify-center"><X size={20} /></Button>
+          <Button variant="ghost" type="button" onClick={() => setPreviewOpen(false)} aria-label="Close preview" className="ui-icon-action flex items-center justify-center"><X size={20} /></Button>
         </DialogHeader>
         <DialogBody className="h-[calc(100%-77px)] p-0">
           {previewUrl && <iframe title="Full customer estimate preview" src={previewUrl} className="h-full w-full bg-white" />}

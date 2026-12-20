@@ -118,7 +118,7 @@ function PendingItem({ item, highlighted, itemRef, busy, message, onDecide }) {
           Add
         </Button>
         <Button
-          variant="secondary"
+          variant="ghost"
           disabled={busy}
           aria-label={`Decline “${item.text}”`}
           onClick={() => onDecide(item, "decline")}
@@ -384,7 +384,7 @@ function NegativeKeywordsCard({ highlightId }) {
                       <TD>
                         {row.canUndo && (
                           <Button
-                            variant="secondary"
+                            variant="ghost"
                             size="sm"
                             disabled={isBusy(row.id)}
                             aria-label={`Undo “${row.text}”`}

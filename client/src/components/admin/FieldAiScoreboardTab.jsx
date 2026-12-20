@@ -25,7 +25,7 @@ function FlagPhotoCard({ photo, onClose }) {
     <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-2">
         <CardTitle>Field flag photo · {photo.label}</CardTitle>
-        <Button type="button" variant="secondary" onClick={onClose}>Close</Button>
+        <Button type="button" variant="ghost" onClick={onClose}>Close</Button>
       </CardHeader>
       <CardBody className="flex flex-col gap-3 sm:flex-row sm:items-start">
         <img src={photo.url} alt={photo.label} className="max-h-64 rounded-lg border border-zinc-200 object-contain" />
@@ -113,7 +113,7 @@ function GrassLockCard({ grass, savingId, onConfirm, onRefresh }) {
     <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-2">
         <CardTitle>Confirm active lawn grass types ({grass.unconfirmedCount} of {grass.totalActiveLawns} left)</CardTitle>
-        <Button type="button" variant="secondary" onClick={onRefresh}>Refresh</Button>
+        <Button type="button" onClick={onRefresh}>Refresh</Button>
       </CardHeader>
       <CardBody>
         {grass.lawns.length === 0 ? (

@@ -25,7 +25,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Input,
+  Input, SearchInput,
   Select,
   Table,
   TBody,
@@ -306,8 +306,7 @@ function DashboardTab({ domain }) {
         {[7, 28, 90].map((p) => (
           <Button
             key={p}
-            onClick={() => setPeriod(p)}
-            variant="secondary" aria-pressed={period === p}
+            onClick={() => setPeriod(p)} aria-pressed={period === p}
           >
             {p === 7 ? "7 Days" : p === 28 ? "28 Days" : "90 Days"}
           </Button>
@@ -356,8 +355,7 @@ function DashboardTab({ domain }) {
             ].map(([k, l]) => (
               <Button
                 key={k}
-                onClick={() => setQueryFilter(k)}
-                variant="secondary" aria-pressed={queryFilter === k}
+                onClick={() => setQueryFilter(k)} aria-pressed={queryFilter === k}
               >
                 {l}
               </Button>
@@ -1018,7 +1016,6 @@ function GeoGridTab() {
         <Button
           onClick={openKwEditor}
           title="Edit the tracked keywords"
-          variant="secondary"
         >
           Edit keywords
         </Button>
@@ -1041,7 +1038,6 @@ function GeoGridTab() {
           onClick={downloadCsv}
           disabled={!heat?.pins?.length}
           title="Export this heat map to CSV"
-          variant="secondary"
         >
           Export CSV
         </Button>
@@ -1054,8 +1050,7 @@ function GeoGridTab() {
           {["grid", "map"].map((v) => (
             <Button
               key={v}
-              onClick={() => setView(v)}
-              variant="secondary" aria-pressed={view === v}
+              onClick={() => setView(v)} aria-pressed={view === v}
             >
               {v}
             </Button>
@@ -1079,7 +1074,7 @@ function GeoGridTab() {
             <Button onClick={saveKeywords} disabled={kwSaving}>
               {kwSaving ? "Saving…" : "Save"}
             </Button>
-            <Button onClick={() => setEditingKw(false)} variant="secondary">
+            <Button onClick={() => setEditingKw(false)} variant="ghost">
               Cancel
             </Button>
           </div>
@@ -1536,8 +1531,7 @@ function RankingsMonitorTab() {
           {[7, 28, 90].map((p) => (
             <Button
               key={p}
-              onClick={() => setPeriod(p)}
-              variant="secondary" aria-pressed={period === p}
+              onClick={() => setPeriod(p)} aria-pressed={period === p}
             >
               {p === 7 ? "7 Days" : p === 28 ? "28 Days" : "3 Months"}
             </Button>
@@ -1946,7 +1940,6 @@ function LlmHeaderCard({ llmDash, llmError, llmScanning, handleLlmScan, canRunSe
           <Button
             onClick={handleLlmScan}
             disabled={llmScanning}
-            variant="secondary"
           >
             {llmScanning ? "Scanning…" : "Run Scan"}
           </Button>
@@ -1963,7 +1956,6 @@ function LlmHeaderCard({ llmDash, llmError, llmScanning, handleLlmScan, canRunSe
         <Button
           onClick={onRetry}
           className="[margin-top:12px]"
-          variant="secondary"
         >
           Retry loading observations
         </Button>
@@ -2451,14 +2443,13 @@ function CitationEditor({ c, edit, setEdit, locations, saving, error, onSave }) 
       </div>
       <div className="flex [gap:10px] items-center flex-wrap">
         <Button
-          variant="secondary"
           disabled={saving || c.status === "missing"}
           onClick={() => onSave(c.id, { status: "missing" })}
         >
           Mark missing
         </Button>
         <Button
-          variant="secondary"
+          variant="ghost"
           disabled={saving || c.status === "unverified"}
           onClick={() => onSave(c.id, { status: "unverified" })}
         >
@@ -2506,7 +2497,7 @@ function CitationRow({ c, canEdit, editing, onToggle }) {
         {CITATION_STATUS_LABEL[c.status] || c.status}
       </span>
       {canEdit && (
-        <Button variant="secondary" onClick={onToggle}>
+        <Button variant={editing ? "ghost" : "primary"} onClick={onToggle}>
           {editing ? "Close" : "Edit"}
         </Button>
       )}
@@ -2706,15 +2697,14 @@ function BacklinksTab() {
             <Button
               key={t.key}
               onClick={() => setSubTab(t.key)}
-              className="whitespace-nowrap shrink-0"
-              variant="secondary" aria-pressed={subTab === t.key}
+              className="whitespace-nowrap shrink-0" aria-pressed={subTab === t.key}
             >
               {t.label}
             </Button>
           ))}
         </div>{" "}
         {canRunSeoActions && (
-          <Button onClick={handleScan} disabled={scanning} variant="secondary" className="self-end">
+          <Button onClick={handleScan} disabled={scanning} className="self-end">
             {scanning ? "Scanning..." : "Scan Backlinks"}
           </Button>
         )}{" "}
@@ -3060,8 +3050,7 @@ function LinkBuildingBoard({ canRun }) {
             <Button
               key={v.key}
               onClick={() => setView(v.key)}
-              className="whitespace-nowrap"
-              variant="secondary" aria-pressed={view === v.key}
+              className="whitespace-nowrap" aria-pressed={view === v.key}
             >
               {v.label}
             </Button>
@@ -3070,7 +3059,7 @@ function LinkBuildingBoard({ canRun }) {
         {canRun && (
           <div className="flex [gap:8px]">
             <Button onClick={() => setAdding((a) => !a)}>+ Add prospect</Button>
-            <Button onClick={runVerify} disabled={busy} variant="secondary">
+            <Button onClick={runVerify} disabled={busy}>
               {busy ? "Verifying..." : "Verify now"}
             </Button>
           </div>
@@ -3283,7 +3272,6 @@ function LinkBuildingBoard({ canRun }) {
                           <Button
                             onClick={() => setDrafting(p)}
                             className="[margin-right:6px]"
-                            variant="secondary"
                           >
                             {p.outreach_status === "drafted"
                               ? "Edit draft"
@@ -3294,7 +3282,6 @@ function LinkBuildingBoard({ canRun }) {
                         <Button
                           onClick={() => recheck(p.id)}
                           disabled={busy}
-                          variant="secondary"
                         >
                           Recheck
                         </Button>
@@ -3796,7 +3783,7 @@ function OutreachDraftModal({ prospect, onClose, onSaved }) {
         {err && <ActionFeedback error>{err}</ActionFeedback>}
       </DialogBody>
       <DialogFooter>
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
         <Button
@@ -4067,11 +4054,10 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
             </option>
           ))}
         </Select>
-        <Input
+        <SearchInput aria-label="Search domain"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && load(stateFilter, search, 1)}
-          placeholder="Search domain…"
           className="[flex:1] [min-width:160px]"
         />
         <Button onClick={() => load(stateFilter, search, 1)} disabled={loading}>
@@ -4152,7 +4138,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
                             onClick={() => doAction(d.id, "reject")}
                             disabled={busyId === d.id}
                             className="text-alert-fg"
-                            variant="secondary"
+                            variant="ghost"
                           >
                             Reject
                           </Button>
@@ -4682,7 +4668,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
       {readError && (
         <div className="[margin-bottom:8px] text-ui-body text-alert-fg flex items-center justify-between [gap:8px]">
           <span>{readError}</span>
-          <Button onClick={load} disabled={busy !== null} variant="secondary">
+          <Button onClick={load} disabled={busy !== null}>
             Retry
           </Button>
         </div>
@@ -5597,10 +5583,10 @@ function BacklinkAgentPanel() {
             ? "Processing..."
             : `Process Queue (${stats?.pending || 0})`}
         </Button>{" "}
-        <Button onClick={handlePoll} variant="secondary">
+        <Button onClick={handlePoll}>
           Poll X Targets
         </Button>{" "}
-        <Button onClick={handleVerifyEmails} variant="secondary">
+        <Button onClick={handleVerifyEmails}>
           Verify Emails
         </Button>{" "}
       </div>{" "}
@@ -5608,7 +5594,7 @@ function BacklinkAgentPanel() {
         {loadError && (
           <div className="text-ui-body text-alert-fg flex items-center justify-between [gap:8px]">
             <span>{loadError}</span>
-            <Button onClick={loadData} variant="secondary">Retry</Button>
+            <Button onClick={loadData}>Retry</Button>
           </div>
         )}
         {/* X Targets */}
@@ -5659,7 +5645,7 @@ function BacklinkAgentPanel() {
                   <Button
                     onClick={() => handleDeleteTarget(target.id)}
                     className="text-alert-fg"
-                    variant="secondary"
+                    variant="ghost"
                   >
                     Remove
                   </Button>{" "}
@@ -5702,7 +5688,6 @@ function BacklinkAgentPanel() {
               <Button
                 onClick={() => runIntake(true)}
                 disabled={intakeBusy || !intakeText.trim()}
-                variant="secondary"
               >
                 Preview
               </Button>{" "}
@@ -5843,7 +5828,6 @@ function BacklinkAgentPanel() {
                           <Button
                             onClick={() => handleRetry(item.id)}
                             className="[margin-right:4px]"
-                            variant="secondary"
                           >
                             Retry
                           </Button>
@@ -5852,7 +5836,7 @@ function BacklinkAgentPanel() {
                           item.status === "failed") && (
                           <Button
                             onClick={() => handleSkip(item.id)}
-                            variant="secondary"
+                            variant="ghost"
                           >
                             Skip
                           </Button>
@@ -6226,7 +6210,6 @@ function RefreshAuditTab() {
             disabled={batching}
             title="Score up to 100 unscored pages with the Content QA gate, then re-rank"
             className="whitespace-nowrap"
-            variant="secondary"
           >
             {batching ? "Scoring…" : "Run QA batch"}
           </Button>
@@ -6332,7 +6315,6 @@ function RefreshAuditTab() {
                             ].includes(st)}
                             title={enqErr[c.blogPostId] || ""}
                             className="whitespace-nowrap"
-                            variant={st === "queued" ? "primary" : "secondary"}
                           >
                             {st === "queued"
                               ? "Queued ✓"
@@ -6541,8 +6523,7 @@ function BySiteTab() {
         {[7, 30, 90].map((d) => (
           <Button
             key={d}
-            onClick={() => setDays(d)}
-            variant="secondary" aria-pressed={days === d}
+            onClick={() => setDays(d)} aria-pressed={days === d}
           >
             {d}d
           </Button>
@@ -6888,8 +6869,7 @@ function AnalyticsTab() {
         {[7, 14, 28, 30, 90].map((d) => (
           <Button
             key={d}
-            onClick={() => setDays(d)}
-            variant="secondary" aria-pressed={days === d}
+            onClick={() => setDays(d)} aria-pressed={days === d}
           >
             {d}d
           </Button>
@@ -7048,7 +7028,6 @@ function AnalyticsTab() {
                     onClick={() => validateDataManager("qualified_lead")}
                     disabled={!!dataManagerBusy || !dmQualified?.configured}
                     className="inline-flex items-center [gap:6px]"
-                    variant={dmQualified?.configured ? "primary" : "secondary"}
                   >
                     <UploadCloud size={14} />
                     {dataManagerBusy === "qualified_lead"
@@ -7060,7 +7039,6 @@ function AnalyticsTab() {
                     onClick={() => validateDataManager("completed_job_revenue")}
                     disabled={!!dataManagerBusy || !dmCompleted?.configured}
                     className="inline-flex items-center [gap:6px]"
-                    variant={dmCompleted?.configured ? "primary" : "secondary"}
                   >
                     <UploadCloud size={14} />
                     {dataManagerBusy === "completed_job_revenue"
@@ -7918,8 +7896,7 @@ function UrlIntelTab({ domain }) {
               onClick={() => {
                 setSubTab(st.key);
                 setScanPage(0);
-              }}
-              variant="secondary" aria-pressed={subTab === st.key}
+              }} aria-pressed={subTab === st.key}
             >
               {st.label}
             </Button>
@@ -8138,7 +8115,7 @@ function UrlIntelTab({ domain }) {
                 <Button
                   disabled={scanPage === 0}
                   onClick={() => setScanPage((p) => Math.max(0, p - 1))}
-                  variant="secondary"
+                  variant="ghost"
                 >
                   Prev
                 </Button>
@@ -8150,7 +8127,7 @@ function UrlIntelTab({ domain }) {
                 <Button
                   disabled={(scanPage + 1) * 25 >= scanData.total}
                   onClick={() => setScanPage((p) => p + 1)}
-                  variant="secondary"
+                  variant="ghost"
                 >
                   Next
                 </Button>
@@ -8458,7 +8435,6 @@ function ActionsTab({ domain }) {
                 `Auto-approved ${fmt(r?.auto_approved)}. Approved actions stay in Progress until they are done.`,
             })
           }
-          variant="secondary"
         >
           Auto-Approve
         </Button>
@@ -8504,8 +8480,7 @@ function ActionsTab({ domain }) {
           {subTabs.map((st) => (
             <Button
               key={st.key}
-              onClick={() => changeSubTab(st.key)}
-              variant="secondary" aria-pressed={subTab === st.key}
+              onClick={() => changeSubTab(st.key)} aria-pressed={subTab === st.key}
             >
               {st.label}
             </Button>
@@ -8594,7 +8569,7 @@ function ActionsTab({ domain }) {
                                 <Button
                                   onClick={() => handleAction(a.id, "reject")}
                                   className="text-alert-fg"
-                                  variant="secondary"
+                                  variant="ghost"
                                 >
                                   Reject
                                 </Button>
@@ -8691,7 +8666,7 @@ function ActionsTab({ domain }) {
                               <Button
                                 onClick={() => handleAction(a.id, "reject")}
                                 className="text-alert-fg"
-                                variant="secondary"
+                                variant="ghost"
                               >
                                 Reject
                               </Button>
@@ -8773,7 +8748,6 @@ function ActionsTab({ domain }) {
                                       failure: "Could not mark the action done.",
                                     })
                                   }
-                                  variant="secondary"
                                 >
                                   Mark done
                                 </Button>
@@ -8976,8 +8950,7 @@ function IndexationTab({ domain }) {
         {subTabs.map((st) => (
           <Button
             key={st.key}
-            onClick={() => setSubTab(st.key)}
-            variant="secondary" aria-pressed={subTab === st.key}
+            onClick={() => setSubTab(st.key)} aria-pressed={subTab === st.key}
           >
             {st.label}
           </Button>

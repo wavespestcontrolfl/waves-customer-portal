@@ -30,7 +30,7 @@ import {
   DialogBody,
   DialogFooter,
   Textarea,
-  Input,
+  Input, SearchInput,
   Field,
   Checkbox,
   UiSurface,
@@ -246,7 +246,7 @@ function UntouchedApplicationsBanner({ count, tab, hasSearch, onViewNew }) {
         {count} new {count === 1 ? "application" : "applications"} untouched over 3 days
       </span>
       {canJump && (
-        <Button size="sm" variant="secondary" onClick={onViewNew}>
+        <Button size="sm" onClick={onViewNew}>
           View New
         </Button>
       )}
@@ -931,7 +931,6 @@ function InterviewSchedulingBlock({ detail, onOpenStageDialog, disabled }) {
           {detail.status === "interview" && (
             <Button
               size="sm"
-              variant="secondary"
               onClick={() => onOpenStageDialog("interview", { resend: true })}
               disabled={disabled}
             >
@@ -972,7 +971,6 @@ function SamePhoneBlock({ records, onOpenApplication }) {
             </span>
             <Button
               size="sm"
-              variant="secondary"
               aria-label={`Open the ${STATUS_LABEL[other.status] || other.status} record of ${other.name || "this applicant"}`}
               onClick={() => onOpenApplication(other.id)}
             >
@@ -1065,7 +1063,7 @@ function AiScreenCard({ detail, rescreening, rescreenError, onRescreen }) {
             <div className="text-14 text-zinc-600">Not screened yet</div>
             {rescreenError && <ActionFeedback error className="mt-1.5">{rescreenError}</ActionFeedback>}
           </div>
-          <Button size="sm" variant="secondary" onClick={onRescreen} disabled={rescreening}>
+          <Button size="sm" onClick={onRescreen} disabled={rescreening}>
             {rescreening ? "Screening…" : "Run AI screen"}
           </Button>
         </div>
@@ -1262,9 +1260,8 @@ function RecruitingFilterBar({
 }) {
   return (
     <form className="flex flex-wrap items-center gap-2 mb-4" onSubmit={onSubmitSearch}>
-      <Input
+      <SearchInput
         aria-label="Search applicants"
-        placeholder="Search name, phone, email, city…"
         value={searchInput}
         onChange={onSearchInputChange}
         className="w-full sm:w-64"
@@ -1280,7 +1277,7 @@ function RecruitingFilterBar({
           <option key={key} value={key}>{label}</option>
         ))}
       </select>
-      <Button type="submit" size="sm" variant="secondary">
+      <Button type="submit" size="sm">
         Search
       </Button>
       {activeFilters && (
@@ -1367,7 +1364,7 @@ function ApplicationListSection({ loading, loadedStatus, tab, applications, coun
       ))}
       {applications.length < (counts[tab] || 0) && (
         <div className="text-center mt-1">
-          <Button size="sm" variant="secondary" disabled={loadingMore} onClick={onLoadMore}>
+          <Button size="sm" disabled={loadingMore} onClick={onLoadMore}>
             {loadingMore ? "Loading…" : `Load more (${applications.length} of ${counts[tab]})`}
           </Button>
         </div>

@@ -217,7 +217,7 @@ export default function KeywordPlannerCard({ fetchIdeas = defaultFetchIdeas }) {
             </Button>
             <Button
               type="button"
-              variant="secondary"
+              variant="ghost"
               onClick={handleClear}
               disabled={loading || loadingMore}
             >
@@ -285,7 +285,6 @@ export default function KeywordPlannerCard({ fetchIdeas = defaultFetchIdeas }) {
               <div>
                 <Button
                   type="button"
-                  variant="secondary"
                   loading={loadingMore}
                   disabled={loading}
                   onClick={handleLoadMore}

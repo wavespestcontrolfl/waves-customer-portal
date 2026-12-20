@@ -204,7 +204,7 @@ function ShadowConfirmationDialog({ confirmation, busy, error, onCancel, onConfi
         {error && <ActionFeedback error>{error}</ActionFeedback>}
       </DialogBody>
       <DialogFooter>
-        <Button autoFocus variant="secondary" onClick={onCancel} disabled={busy}>
+        <Button autoFocus variant="ghost" onClick={onCancel} disabled={busy}>
           Cancel
         </Button>
         <Button onClick={onConfirm} loading={busy}>
@@ -366,7 +366,7 @@ function VoiceProfileSection({ profiles, busy, onReview }) {
           <Button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            variant="secondary"
+            variant="ghost"
             className="ml-auto"
           >
             {expanded ? "Collapse" : "Read profile"}
@@ -390,7 +390,7 @@ function VoiceProfileSection({ profiles, busy, onReview }) {
               disabled={busy}
               onClick={(event) => onReview(pending, "reject", event.currentTarget)}
               loading={busy}
-              variant="secondary"
+              variant="ghost"
             >
               Reject
             </Button>
@@ -412,7 +412,7 @@ function VoiceProfileSection({ profiles, busy, onReview }) {
             disabled={busy}
             onClick={(event) => onReview(approved, "revoke", event.currentTarget)}
             loading={busy}
-            variant="secondary"
+            variant="ghost"
           >
             Revoke — back to base voice
           </Button>
@@ -503,7 +503,6 @@ function SealedExamSection({ exam, busy, onSeal, onRun, onResume }) {
               type="button"
               disabled={busy || exam.gateEnabled === false}
               onClick={onSeal}
-              variant="secondary"
             >
               Top up sealed items
             </Button>
@@ -512,7 +511,6 @@ function SealedExamSection({ exam, busy, onSeal, onRun, onResume }) {
                 type="button"
                 disabled={busy}
                 onClick={() => onResume(inFlight)}
-                variant="secondary"
               >
                 Resume stalled run
               </Button>
@@ -523,7 +521,6 @@ function SealedExamSection({ exam, busy, onSeal, onRun, onResume }) {
                     type="button"
                     disabled={busy || exam.gateEnabled === false}
                     onClick={() => onResume(resumableFailure)}
-                    variant="secondary"
                   >
                     Resume failed run ({LEG_LABELS[resumableFailure.providerLeg] || resumableFailure.providerLeg})
                   </Button>
@@ -534,7 +531,6 @@ function SealedExamSection({ exam, busy, onSeal, onRun, onResume }) {
                     type="button"
                     disabled={busy || exam.gateEnabled === false || !items.active}
                     onClick={(event) => onRun(leg, event.currentTarget)}
-                    variant="secondary"
                   >
                     Run exam — {label}
                   </Button>
@@ -592,7 +588,7 @@ function ProposalCard({ proposal, busy, onReview, currentVersion }) {
         <Button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          variant="secondary"
+          variant="ghost"
           className="ml-auto"
         >
           {expanded ? "Collapse" : "Read proposal"}
@@ -617,7 +613,7 @@ function ProposalCard({ proposal, busy, onReview, currentVersion }) {
             disabled={busy}
             onClick={(event) => onReview(proposal, "dismiss", event.currentTarget)}
             loading={busy}
-            variant="secondary"
+            variant="ghost"
           >
             Dismiss
           </Button>
@@ -1102,7 +1098,7 @@ export default function AgentShadowDraftsPage({ embedded = false }) {
       <PathologySection data={pathology} busy={pathologyBusy} onReview={reviewProposal} />
 
       <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Draft intent">
-        <Button type="button" onClick={() => setIntentFilter("")} variant={intentFilter === "" ? "primary" : "secondary"} aria-pressed={intentFilter === ""}>
+        <Button type="button" onClick={() => setIntentFilter("")} aria-pressed={intentFilter === ""}>
           All intents
         </Button>
         {intents.map((intent) => (
@@ -1110,7 +1106,6 @@ export default function AgentShadowDraftsPage({ embedded = false }) {
             key={intent}
             type="button"
             onClick={() => setIntentFilter(intent === intentFilter ? "" : intent)}
-            variant={intentFilter === intent ? "primary" : "secondary"}
             aria-pressed={intentFilter === intent}
           >
             {intentLabel(intent)}

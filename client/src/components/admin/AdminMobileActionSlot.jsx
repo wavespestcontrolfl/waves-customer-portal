@@ -25,7 +25,7 @@ export function AdminMobileAction({ target, label, icon: Icon = Plus, onClick, c
 export function SectionCreateButton({ target, icon: Icon = Plus, onClick, children, ...props }) {
   return (
     <AdminMobileAction target={target} label={children} icon={Icon} onClick={onClick}>
-      <Button variant="secondary" onClick={onClick} {...props}>
+      <Button onClick={onClick} {...props}>
         <Icon size={14} strokeWidth={1.75} className="shrink-0" aria-hidden />
         {children}
       </Button>
