@@ -35,6 +35,9 @@
 .inv-compact .inv-row-toggle { appearance: none; display: inline-flex; align-items: center; width: 100%; padding: 0; border: 0; background: transparent; color: var(--text-primary); font-size: 14px; font-weight: 500; line-height: 1.35; text-align: left; cursor: pointer; }
 .inv-compact .inv-row-toggle:hover { color: var(--waves-ocean); }
 .inv-compact .inv-row-name { overflow-wrap: anywhere; }
+.inv-compact .inv-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--border-subtle); font-size: 14px; line-height: 1.35; }
+.inv-compact .inv-line:last-child { border-bottom: 0; }
+.inv-compact .inv-line-meta { grid-column: 1 / -1; color: var(--text-secondary); overflow-wrap: anywhere; }
 .inv-compact :is(.inv-stock-cell-inner, .inv-stock-values) { display: inline-flex; align-items: center; gap: 6px; color: var(--text-primary); }
 .inv-compact .inv-stock-qty { font-weight: 600; }
 .inv-compact .inv-stock-low { font-size: 14px; font-weight: 600; }

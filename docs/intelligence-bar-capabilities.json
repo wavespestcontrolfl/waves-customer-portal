@@ -38989,20 +38989,29 @@
       }
     },
     {
-      "id": "e590ab3fa063faa29a6f9281",
-      "module": "InventoryPage.jsx",
+      "id": "d10e8cf8738ac09928db3dd5",
+      "module": "ProductStockPanel.jsx",
       "ui": {
-        "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 3145,
-        "handler": "ExpandedProduct"
+        "file": "client/src/pages/admin/ProductStockPanel.jsx",
+        "line": 61,
+        "handler": "useMovements"
       },
       "operation": {
         "method": "GET",
         "endpoint": "/admin/inventory/:param/movements",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "QuyiWggh5bBtokcpMNHdOEI1OSFvAUFZGA1S4-KproM",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "hokGzgoUuEzfeiS_xBo6tTb-QjS7Pk6HWDBnZMbyq_A",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/InventoryPage.movement-history.test.jsx",
+        "client/src/pages/admin/InventoryPage.technician-readonly.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Inventory lane): the read moved from ExpandedProduct into ProductStockPanel.jsx. Route traced in-session against server/routes/admin-inventory.js GET /:productId/movements (requireAdmin; movement rows carry costs).",
+        "reason": "Read-only history of one product's stock, shown to an admin inside the opened product. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "e59f3f68201ea9a56fb56c16",
@@ -43179,11 +43188,11 @@
       "status": "unmapped"
     },
     {
-      "id": "fcb648dbd683393aded38b8a",
-      "module": "InventoryPage.jsx",
+      "id": "7e29b69a09d60efecfc4a77f",
+      "module": "inventoryCompactHelpers.jsx",
       "ui": {
-        "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 37,
+        "file": "client/src/pages/admin/inventoryCompactHelpers.jsx",
+        "line": 9,
         "handler": "adminFetch"
       },
       "operation": {
@@ -43191,8 +43200,17 @@
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "h9gNTP0v8sAQm57otIeZORgZNnk9HTs_t5crapLLxqI",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "h9gNTP0v8sAQm57otIeZORgZNnk9HTs_t5crapLLxqI",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/InventoryPage.delete-confirm.test.jsx",
+        "client/src/pages/admin/InventoryPage.failed-reads.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Inventory lane): the page's request wrapper moved from InventoryPage.jsx to inventoryCompactHelpers.jsx so the stock panel can use it. Each call site keeps its own row.",
+        "reason": "Shared wrapper that adds the sign-in header and raises the server's message. It names no endpoint of its own."
+      }
     },
     {
       "id": "fcecb5a2acba6de82ae6163b",
