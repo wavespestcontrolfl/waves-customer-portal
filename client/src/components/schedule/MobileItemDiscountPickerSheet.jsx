@@ -115,9 +115,9 @@ export default function MobileItemDiscountPickerSheet({
   );
 
   return (
-    <div className={`fixed inset-0 z-[110] bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
+    <div className={`ui-dialog visit-sheet fixed inset-0 z-[110] bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
       <div
-        className="sticky top-0 bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
+        className="sticky top-0 z-[1] bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
         style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
         <button
@@ -134,7 +134,7 @@ export default function MobileItemDiscountPickerSheet({
         <div className="w-11" />
       </div>
 
-      <div className="px-4 pt-4 pb-10 mx-auto" style={{ maxWidth: 640 }}>
+      <div className="px-4 pt-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))] mx-auto" style={{ maxWidth: 640 }}>
         <div className="relative mb-3">
           <span aria-hidden className="absolute left-4 top-1/2 -translate-y-1/2 text-ink-tertiary" style={{ fontSize: 14 }}>⌕</span>
           <input
@@ -142,8 +142,8 @@ export default function MobileItemDiscountPickerSheet({
             inputMode="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search"
-            className="block w-full bg-white text-16 text-ink-primary border border-hairline border-zinc-200 rounded-sm h-12 pl-10 pr-4 focus:outline-none focus:ring-2 focus:ring-zinc-900"
+            aria-label="Search"
+            className="block w-full bg-white text-16 text-ink-primary border border-hairline border-zinc-200 rounded-[10px] h-12 pl-10 pr-4 focus:outline-none focus:ring-2 focus:ring-zinc-900"
           />
         </div>
 
@@ -197,7 +197,7 @@ export default function MobileItemDiscountPickerSheet({
 
           {/* Library discounts (office-only — server rejects technician discounts during field checkout) */}
           {isStaffAdmin && (loading ? (
-            <div className="p-10 text-center text-ink-secondary" style={{ fontSize: 13 }}>Loading…</div>
+            <div className="p-10 text-center text-ink-secondary" style={{ fontSize: 14 }}>Loading…</div>
           ) : activeDiscounts.map((d) => (
             <button
               key={d.id}
