@@ -144,6 +144,8 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     expect(screen.queryByText(falseEmpty)).not.toBeInTheDocument();
     // Shared, already-loaded KPI tiles remain available beside the held feed.
     expect(screen.queryByText("Loading metrics…")).not.toBeInTheDocument();
+    // The page asks for four feeds at a time, so "Loading" can show before this one is asked for.
+    await waitFor(() => expect(adminFetch.mock.calls.some(([url]) => String(url).split("?")[0] === path)).toBe(true), { timeout: 5000 });
     await act(async () => fail(new Error("Offline")));
     await screen.findByText(`${label} is unavailable.`);
     expect(screen.queryByText(falseEmpty)).not.toBeInTheDocument();
