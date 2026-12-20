@@ -5,6 +5,7 @@ const { isCommercialServiceReport } = require('./service-report/commercial-partn
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
 const { dateOnlyAtNoonUtc, validDateOnly } = require('../utils/date-only');
 const { clean, maskEmail, visitAgreementScope, contractFamily, matchesVisitAgreement, serializePendingContract, fetchCustomerDocumentContracts } = require('./pending-visit-agreement');
+const { isNonCustomerContract } = require('../config/contract-third-party');
 const CUSTOMER_ELIGIBLE_STATUSES = new Set(['sent', 'viewed']);
 const [CLOSEOUT_REMINDER_COOLDOWN_MS, PUBLIC_REPORT_RESEND_COOLDOWN_MS, ACTIVE_CLAIM_TTL_MS] = [12 * 3600e3, 5 * 60e3, 5 * 60e3];
 const [UNLINKED_BEFORE_VISIT_MS, UNLINKED_AFTER_VISIT_MS] = [90 * 86400e3, 7 * 86400e3];
@@ -70,7 +71,8 @@ function matchesCloseoutWindow(row, ctx, { visitId, sourceEstimateId }, scope) {
 const sameReplacementScope = (a, b) => (!a.prop || !b.prop || a.prop === b.prop) && (!a.visit || !b.visit || a.visit === b.visit) && (!a.est || !b.est || a.est === b.est);
 function isSupersededByNewer(row, allContracts) {
   const rowScope = snapshotScope(row);
-  return Boolean(row.document_template_key) && allContracts.some((o) => String(o.id) !== String(row.id) && o.document_template_key === row.document_template_key
+  return Boolean(row.document_template_key) && allContracts.some((o) => !isNonCustomerContract(o)
+    && String(o.id) !== String(row.id) && o.document_template_key === row.document_template_key
     && ['sent', 'viewed', 'signed'].includes(clean(o.status).toLowerCase()) && new Date(o.created_at || 0) > new Date(row.created_at || 0) && sameReplacementScope(rowScope, snapshotScope(o)));
 }
 async function filterOutSupersededContracts(rows, allContracts, db) {
@@ -91,6 +93,7 @@ function serializeCloseoutContract(row, now) {
   return { id, title: safeAgreementTitle(title), status, isExpired, recipientEmailHint: maskEmail(email) };
 }
 function isEffectivelyLive(row, now) {
+  if (isNonCustomerContract(row)) return false;
   if (!CUSTOMER_ELIGIBLE_STATUSES.has(clean(row?.status).toLowerCase())) return false;
   const exp = row?.share_token_expires_at ? new Date(row.share_token_expires_at) : null;
   return !exp || Number.isNaN(exp.getTime()) || exp >= now;
@@ -103,8 +106,9 @@ async function loadCloseoutPendingAgreements(options = {}) {
   const ctx = await resolveVisitContext({ sourceEstimateId: options.sourceEstimateId, visitId: options.visitId, visitDate: options.visitDate, customerId: options.customerId, db });
   const ids = { visitId: options.visitId || null, sourceEstimateId: ctx.sourceEstimateId };
   const allContracts = await fetchCustomerDocumentContracts(options.customerId, db);
-  const candidates = allContracts.filter((r) => isEffectivelyLive(r, now) && isServiceAgreementContract(r) && Boolean(validContractEmail(r)) && matchesVisitAgreement(r, scope, { ...ids, now }) && matchesCloseoutWindow(r, ctx, ids, scope));
-  return (await filterOutSupersededContracts(candidates, allContracts, db)).map((row) => serializeCloseoutContract(row, now)).filter(Boolean);
+  const customerContracts = allContracts.filter((r) => !isNonCustomerContract(r));
+  const candidates = customerContracts.filter((r) => isEffectivelyLive(r, now) && isServiceAgreementContract(r) && Boolean(validContractEmail(r)) && matchesVisitAgreement(r, scope, { ...ids, now }) && matchesCloseoutWindow(r, ctx, ids, scope));
+  return (await filterOutSupersededContracts(candidates, customerContracts, db)).map((row) => serializeCloseoutContract(row, now)).filter(Boolean);
 }
 async function buildCloseoutPendingAgreementAppend(options = {}) {
   if (!isCloseoutGateOn() || !options.customerId) return null;
@@ -146,7 +150,7 @@ async function claimContractEmailSend({ contractId, customerId, actorType, coold
   const runClaim = async (trx) => {
     if (typeof trx.raw === 'function') await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['closeout_agreement_send', String(contractId)]);
     if (!(await isCustomerActive(customerId, trx))) return { claimed: false, reason: 'ineligible' };
-    const liveRow = await trx('customer_contracts').where({ id: contractId, customer_id: customerId }).first('id', 'status', 'recipient_email', 'share_token_expires_at');
+    const liveRow = await trx('customer_contracts').where({ id: contractId, customer_id: customerId }).first('id', 'status', 'recipient_email', 'recipient_type', 'share_token_expires_at');
     if (!isEffectivelyLive(liveRow, now) || !validContractEmail(liveRow)) return { claimed: false, reason: 'ineligible' };
     if (await trx('customer_contract_events').where({ contract_id: liveRow.id, event_type: SUPERSEDED_EVENT }).first('id')) return { claimed: false, reason: 'ineligible' };
     if (await hasActiveSendOrCooldown(trx, contractId, cooldownMs, now, actorType)) return { claimed: false, reason: 'cooldown' };

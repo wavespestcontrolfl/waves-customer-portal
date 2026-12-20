@@ -5,6 +5,10 @@ const EmailService = require('./email');
 const { wrapEmail, plainText } = require('./email-template');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { toE164 } = require('../utils/phone');
+const { googleMailboxIdentity } = require('../utils/customer-comms-lock');
+const featureGates = require('../config/feature-gates');
+const { isLegacyUnverifiedContract, isThirdPartyContract, isValidBareEmail } = require('../config/contract-third-party');
+const { buildThirdPartyEmailPayload } = require('./document-third-party-email');
 const {
   DOCUMENT_REQUEST_EMAIL,
   documentEmailSuppression,
@@ -317,6 +321,10 @@ function parseJsonObject(value) {
 }
 
 function recipientFor(contract, customer, channel) {
+  if (isThirdPartyContract(contract)) {
+    if (channel === 'email') return clean(contract.recipient_email).toLowerCase();
+    return '';
+  }
   if (channel === 'email') return clean(contract.recipient_email || customer.email).toLowerCase();
   if (channel === 'sms') return clean(contract.recipient_phone || customer.phone);
   return '';
@@ -418,18 +426,63 @@ async function assertEmailNotSuppressed(contract, recipient) {
   throw deliveryError(`Recipient email is suppressed (${suppressionReason(suppression)}).`, 422, 'EMAIL_SUPPRESSED');
 }
 
+function assertThirdPartyGateLive(contract) {
+  if (isLegacyUnverifiedContract(contract)) {
+    throw deliveryError(
+      'This older document request has an unverified alternate recipient. Create a fresh request in Contracts before sending.',
+      409,
+      'LEGACY_RECIPIENT_UNVERIFIED',
+    );
+  }
+  if (isThirdPartyContract(contract) && featureGates.contractThirdPartySendLive?.() !== true) {
+    throw deliveryError('Third-party contract sending is currently disabled.', 403, 'THIRD_PARTY_SEND_DISABLED');
+  }
+}
+
+function assertThirdPartyDeliveryAllowed(contract, channel) {
+  if (!isThirdPartyContract(contract)) return false;
+  if (channel === 'sms') {
+    throw deliveryError('Third-party contract sending is email-only for now.', 422, 'THIRD_PARTY_SMS_UNAVAILABLE');
+  }
+  assertThirdPartyGateLive(contract);
+  return true;
+}
+
+function isSameCustomerMailbox(recipient, customerEmail) {
+  if (!recipient || !customerEmail) return false;
+  if (recipient === customerEmail) return true;
+  const recipientGoogle = googleMailboxIdentity?.(recipient);
+  const customerGoogle = googleMailboxIdentity?.(customerEmail);
+  return Boolean(recipientGoogle && customerGoogle && recipientGoogle === customerGoogle);
+}
+
+async function assertEmailRecipientAllowed(prepared, recipient, thirdParty) {
+  if (thirdParty && !isValidBareEmail(recipient)) {
+    throw deliveryError('Third-party recipient email must be a valid bare email address.', 422, 'THIRD_PARTY_EMAIL_REQUIRED');
+  }
+  const customerEmail = clean(prepared.customer?.email).toLowerCase();
+  if (!thirdParty || isSameCustomerMailbox(recipient, customerEmail)) {
+    let prefs;
+    try {
+      prefs = await db('notification_prefs').where({ customer_id: prepared.contract.customer_id }).first();
+    } catch (err) {
+      logger.warn(`[document-delivery] notification_prefs lookup failed for contract ${prepared.contract.id} (${err.code || err.name || 'error'})`);
+      throw deliveryError('Could not verify recipient email preferences. Please try again.', 503, 'EMAIL_PREFS_UNAVAILABLE');
+    }
+    if (prefs?.email_enabled === false) {
+      throw deliveryError('Recipient has email notifications disabled.', 422, 'EMAIL_OPTED_OUT');
+    }
+  }
+  await assertEmailNotSuppressed(prepared.contract, recipient);
+}
+
 async function validatePreparedChannel(prepared, channel) {
+  const thirdParty = assertThirdPartyDeliveryAllowed(prepared.contract, channel);
   const recipient = recipientFor(prepared.contract, prepared.customer, channel);
   if (!recipient) {
     throw deliveryError(channel === 'email' ? 'No recipient email is available for this document request.' : 'No recipient phone is available for this document request.', 400, 'DOCUMENT_RECIPIENT_MISSING');
   }
-  if (channel === 'email') {
-    const prefs = await db('notification_prefs').where({ customer_id: prepared.contract.customer_id }).first().catch(() => null);
-    if (prefs?.email_enabled === false) {
-      throw deliveryError('Recipient has email notifications disabled.', 422, 'EMAIL_OPTED_OUT');
-    }
-    await assertEmailNotSuppressed(prepared.contract, recipient);
-  }
+  if (channel === 'email') await assertEmailRecipientAllowed(prepared, recipient, thirdParty);
   if (channel === 'sms') {
     const recipientPhone = trustedPhone(recipient);
     const customerPhone = trustedPhone(prepared.customer.phone);
@@ -454,6 +507,7 @@ async function prepareDelivery(contractId, req, { channel, action, disallowExpir
 
   if (!row) throw deliveryError('Document request not found', 404, 'DOCUMENT_REQUEST_NOT_FOUND');
   if (row.contract_type !== 'document_template') throw deliveryError('Only template-backed document requests can be delivered this way.', 409, 'NOT_DOCUMENT_TEMPLATE');
+  assertThirdPartyGateLive(row);
   if (TERMINAL_STATUSES.has(String(row.status || '').toLowerCase())) {
     throw deliveryError(`Cannot deliver a ${row.status} document request.`, 409, 'DOCUMENT_REQUEST_TERMINAL');
   }
@@ -594,7 +648,7 @@ async function sendPreparedChannel(prepared, req, {
     });
 }
 
-function emailPayload({ contract, customer, signingUrl, action }) {
+function customerEmailPayload({ contract, customer, signingUrl, action }) {
   const reminder = action === 'reminder';
   const needsSignature = requiresSignature(contract);
   const title = clean(contract.title) || 'Waves document';
@@ -636,23 +690,33 @@ function emailPayload({ contract, customer, signingUrl, action }) {
   return { subject, heading, html, text };
 }
 
+function emailPayload(args) {
+  return isThirdPartyContract(args.contract)
+    ? buildThirdPartyEmailPayload({ ...args, customerName, dateLabel })
+    : customerEmailPayload(args);
+}
+
 async function sendEmailDelivery({ contract, customer, recipient, signingUrl, action }) {
   const payload = emailPayload({ contract, customer, signingUrl, action });
   if (sendgrid.isConfigured()) {
-    const result = await sendgrid.sendOne({
-      to: recipient,
-      fromEmail: 'contact@wavespestcontrol.com',
-      fromName: 'Waves Pest Control',
-      replyTo: 'contact@wavespestcontrol.com',
-      subject: payload.subject,
-      html: payload.html,
-      text: payload.text,
-      categories: ['document_request', action === 'reminder' ? 'document_reminder' : 'document_send'],
-      asmGroupId: sendgrid.serviceGroupId(),
-    });
-    return { ok: true, provider: 'sendgrid', providerMessageId: result.messageId || null };
+    try {
+      const result = await sendgrid.sendOne({
+        to: recipient,
+        fromEmail: 'contact@wavespestcontrol.com',
+        fromName: 'Waves Pest Control',
+        replyTo: 'contact@wavespestcontrol.com',
+        subject: payload.subject,
+        html: payload.html,
+        text: payload.text,
+        categories: ['document_request', action === 'reminder' ? 'document_reminder' : 'document_send'],
+        asmGroupId: sendgrid.serviceGroupId(),
+        suppressErrorLog: true,
+      });
+      return { ok: true, provider: 'sendgrid', providerMessageId: result.messageId || null };
+    } catch (err) {
+      throw deliveryError(`Email delivery failed (status ${err.status || 'unknown'}).`, 422, 'EMAIL_DELIVERY_FAILED');
+    }
   }
-
   const fallback = await EmailService.send({
     to: recipient,
     subject: payload.subject,
@@ -661,7 +725,7 @@ async function sendEmailDelivery({ contract, customer, recipient, signingUrl, ac
     ctaUrl: signingUrl,
     ctaLabel: requiresSignature(contract) ? 'Review and sign' : 'View document',
   });
-  if (!fallback.ok) throw deliveryError(fallback.error || 'Email could not be sent.', 422, 'EMAIL_DELIVERY_FAILED');
+  if (!fallback.ok) throw deliveryError('Email could not be sent.', 422, 'EMAIL_DELIVERY_FAILED');
   return { ok: true, provider: 'smtp_fallback', providerMessageId: null };
 }
 
@@ -1146,6 +1210,11 @@ async function hasPriorDelivery(contractId) {
   return !!row;
 }
 
+function reminderScheduleForContract(contract) {
+  if (isThirdPartyContract(contract) || isLegacyUnverifiedContract(contract)) return [];
+  return parseReminderSchedule(contract.template_reminder_schedule_days);
+}
+
 async function processDueDocumentReminders({ now = new Date(), limit = 25 } = {}) {
   const sendLimit = Math.max(1, Math.min(100, Number(limit) || 25));
   const pageSize = Math.max(sendLimit, 25);
@@ -1156,6 +1225,7 @@ async function processDueDocumentReminders({ now = new Date(), limit = 25 } = {}
 
   while (sent + failed < sendLimit) {
     const rows = await requestSelect(requestBaseQuery())
+      .whereRaw("COALESCE(cc.recipient_type, 'customer') = 'customer'")
       .whereIn('cc.status', ['sent', 'viewed'])
       .where((builder) => {
         builder.whereNull('cc.share_token_expires_at').orWhere('cc.share_token_expires_at', '>', now);
@@ -1167,7 +1237,7 @@ async function processDueDocumentReminders({ now = new Date(), limit = 25 } = {}
 
     for (const contract of rows) {
       if (sent + failed >= sendLimit) break;
-      const schedule = parseReminderSchedule(contract.template_reminder_schedule_days);
+      const schedule = reminderScheduleForContract(contract);
       if (!schedule.length) {
         skipped += 1;
         continue;
