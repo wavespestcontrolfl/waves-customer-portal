@@ -219,15 +219,58 @@ describe('3. Owner exception brief — dedupe, money split, and read-only safety
     expect(queries[0].sql).toMatch(/ss\.estimated_price IS NOT DISTINCT FROM/);
     expect(queries[0].sql).toMatch(/service_records sr ON sr\.id = i\.service_record_id/);
     expect(queries[0].sql).toMatch(/i\.archived_at IS NULL/);
-    // 2. Triage query has no 14-day ceiling and requires blocking severity for commercial quotes
+    // 2. Triage query has no 14-day ceiling by default, joins call_log + customer COALESCE, and ranks emergencies/complaints first
     expect(queries[1].sql).not.toMatch(/t\.created_at >=/);
     expect(queries[1].sql).toMatch(/COALESCE\(t\.severity, 'blocking'\) <> 'advisory'/);
-    // 3. Commitments query reuses canonical effectiveDueSql, staleAiRowSql, quietCallSql, and due/snooze lookback
+    expect(queries[1].sql).toMatch(/LEFT JOIN call_log cl ON cl\.id = t\.call_log_id/);
+    expect(queries[1].sql).toMatch(/COALESCE\(t\.related_customer_id, cl\.customer_id\)/);
+    expect(queries[1].sql).toMatch(/WHEN 'after_hours_emergency' THEN 0/);
+    expect(queries[1].sql).toMatch(/WHEN 'prior_complaint_unresolved' THEN 1/);
+    // 3. Commitments query reuses canonical effectiveDueSql, staleAiRowSql, quietCallSql, email/SMS customer joins, and due/snooze lookback
+    expect(queries[2].sql).toMatch(/COALESCE\(cl\.customer_id, cc\.email_customer_id, sl\.customer_id\)/);
     expect(queries[2].sql).toMatch(/NOT \(cc\.human_state IS NULL AND cc\.source = 'ai'/);
     expect(queries[2].sql).toMatch(/vendor_logged/);
     expect(queries[2].sql).toMatch(/IS NOT TRUE/);
     expect(queries[2].sql).toMatch(/cc\.snoozed_until IS NULL OR cc\.snoozed_until <=/);
     expect(queries[2].sql).toMatch(/GREATEST\(cc\.created_at/);
+
+    // 4. Optional triageLookbackDays caps routine quote/emergency calls while keeping commercial & complaint calls uncapped
+    queries.length = 0;
+    await ownerBrief.loadOwnerExceptionBrief(mockDb, now, { triageLookbackDays: 14 });
+    expect(queries[1].sql).toMatch(/PARTITION BY \(t\.reason_code = 'commercial_requires_quote'\)/);
+    expect(queries[1].sql).toMatch(/t\.reason_code IN \('commercial_requires_quote', 'prior_complaint_unresolved'\) OR t\.created_at >=/);
+    expect(queries[1].bindings).toHaveLength(3);
+
+    // 5. Shared call with complaint + commercial quote preserves BOTH, and 8 repeat promises for one customer do NOT starve the next customer
+    let callIdx = 0;
+    const mixedDb = {
+      raw: jest.fn(() => {
+        callIdx += 1;
+        if (callIdx === 2) {
+          return Promise.resolve({
+            rows: [
+              { id: 't-comp', call_log_id: 'call-shared', reason_code: 'prior_complaint_unresolved', resolved_customer_id: 'c1', created_at: '2026-12-18T12:00:00Z' },
+              { id: 't-comm', call_log_id: 'call-shared', reason_code: 'commercial_requires_quote', resolved_customer_id: 'c1', created_at: '2026-12-18T12:00:00Z' },
+            ],
+          });
+        }
+        if (callIdx === 3) {
+          return Promise.resolve({
+            rows: [
+              ...Array.from({ length: 8 }, (_, i) => ({
+                id: `p-dup-${i}`, call_log_id: `c-dup-${i}`, kind: 'callback', resolved_customer_id: 'c-repeat', first_name: 'Pat', last_name: 'Repeat',
+              })),
+              { id: 'p-next', call_log_id: 'c-next', kind: 'callback', resolved_customer_id: 'c-next', first_name: 'Sam', last_name: 'Next' },
+            ],
+          });
+        }
+        if (callIdx === 4) return Promise.resolve({ rows: [{ cnt: 0 }] });
+        return Promise.resolve({ rows: [] });
+      }),
+    };
+    const mixedBrief = await ownerBrief.loadOwnerExceptionBrief(mixedDb, now);
+    expect(mixedBrief.urgentCalls.map((r) => r.id)).toEqual(['t-comp', 't-comm']);
+    expect(mixedBrief.overduePromises.some((r) => r.id === 'p-next')).toBe(true);
   });
 
   test('composeNightlyAuditEmail keeps unrelated Needs Adam call/quote lines out of the dispatch audit email', () => {

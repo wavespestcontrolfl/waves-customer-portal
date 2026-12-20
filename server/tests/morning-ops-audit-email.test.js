@@ -6,9 +6,21 @@ const {
 } = require('../services/morning-ops-audit-email');
 const {
   shortName,
-  _private: { checkMattLaunchWatch, checkParkedZelleNotices, shortPayerName, runCheck },
+  _private: {
+    checkMattLaunchWatch,
+    checkParkedZelleNotices,
+    checkPaymentsAndQuotes,
+    checkHoldsPromisesComms,
+    mapBriefHoldsAndPromises,
+    dedupeUrgentCalls,
+    dedupeOverduePromises,
+    displayPersonName,
+    shortPayerName,
+    runCheck,
+  },
 } = require('../services/morning-ops-audit-checks');
 const { _private: { composeNightlyAuditEmail } } = require('../services/auto-dispatch/nightly-audit-email');
+const { filterActionableDraftRows } = require('../services/morning-ops-draft-filter');
 
 const SAMPLE_DATE = new Date('2026-12-19T10:30:00Z'); // Sat Dec 19, 5:30 AM ET
 
@@ -246,5 +258,187 @@ describe('Morning Ops & Money Audit Email', () => {
     ));
     expect(broken.ok).toBe(false);
     expect(broken.error).toBe('ECONNRESET');
+  });
+
+  test('money-first display sort pins emergencies/complaints first, keeps overdue AR above $0 rows, and returns capped items next day', () => {
+    const items = [
+      ...Array.from({ length: 5 }, (_, i) => ({
+        key: `zero-urgent-${i}`,
+        bucket: 'office',
+        title: `Zero urgent ${i}`,
+        detail: 'Routine follow-up',
+        dollarImpact: 0,
+        urgent48h: true,
+      })),
+      {
+        key: 'overdue-ar',
+        bucket: 'office',
+        title: '13 invoices >7d past due ($3,387)',
+        detail: 'Open Invoices to follow up on collections',
+        dollarImpact: 3386.55,
+        urgent48h: false,
+      },
+      {
+        key: 'emergency-call',
+        bucket: 'office',
+        title: 'Emergency call: Pat S.',
+        detail: 'After-hours emergency call (Dec 19)',
+        dollarImpact: 0,
+        urgent48h: true,
+        priorityPin: true,
+      },
+    ];
+    const day2 = composeMorningOpsAuditEmail({
+      checks: [makeCheck('holds_promises_comms', 'Holds', items)],
+      isFriday: false,
+      priorState: { baselineDate: '2026-12-18', seenKeys: [] },
+      autoDispatchNote: 'Auto-Dispatch email sent 4:41 AM ET',
+      nowDate: SAMPLE_DATE,
+    });
+    const emergencyIdx = day2.text.indexOf('Emergency call: Pat S.');
+    const arIdx = day2.text.indexOf('13 invoices >7d past due ($3,387)');
+    const zeroIdx = day2.text.indexOf('Zero urgent 0');
+    expect(emergencyIdx).toBeGreaterThan(-1);
+    expect(arIdx).toBeGreaterThan(emergencyIdx);
+    expect(zeroIdx).toBeGreaterThan(arIdx);
+    // Items cut off past the 5-line cap stay unseen so they return on the next day
+    expect(day2.allKeys).toContain('emergency-call');
+    expect(day2.allKeys).toContain('overdue-ar');
+    expect(day2.allKeys).not.toContain('zero-urgent-3');
+    expect(day2.allKeys).not.toContain('zero-urgent-4');
+  });
+
+  test('urgent calls and promises resolve names, preserve unknown callers separately, and dedupe duplicate customer rows', () => {
+    expect(displayPersonName({ first_name: 'Sam', last_name: 'Tester' })).toBe('Sam T.');
+    expect(displayPersonName({ extracted_caller_name: 'Robin Sample' })).toBe('Robin S. (caller said)');
+    expect(displayPersonName({})).toBe('Unknown caller');
+
+    const mapped = mapBriefHoldsAndPromises({
+      urgentCalls: [
+        { id: 'c1', reason_code: 'prior_complaint_unresolved', created_at: '2026-12-18T19:50:00Z', resolved_customer_id: 'cust-1', first_name: 'Alex', last_name: 'Example' },
+        { id: 'c2', reason_code: 'prior_complaint_unresolved', created_at: '2026-12-15T15:15:00Z', resolved_customer_id: 'cust-1', first_name: 'Alex', last_name: 'Example' },
+        { id: 'c3', reason_code: 'after_hours_emergency', created_at: '2026-12-19T02:30:00Z', resolved_customer_id: null, extracted_caller_name: 'Jordan Demo' },
+        { id: 'c4', reason_code: 'after_hours_emergency', created_at: '2026-12-19T03:30:00Z', resolved_customer_id: null, extracted_caller_name: null },
+      ],
+      overduePromises: [
+        { id: 'p1', kind: 'send_estimate', created_at: '2026-12-10T18:00:00Z', resolved_customer_id: 'cust-2', first_name: 'Taylor', last_name: 'Sample' },
+        { id: 'p2', kind: 'send_estimate', created_at: '2026-12-12T18:00:00Z', resolved_customer_id: 'cust-2', first_name: 'Taylor', last_name: 'Sample' },
+        { id: 'p3', kind: 'callback', created_at: '2026-12-14T15:00:00Z', resolved_customer_id: null },
+        { id: 'p4', kind: 'callback', created_at: '2026-12-15T15:00:00Z', resolved_customer_id: null },
+      ],
+    });
+    const callItems = mapped.filter((i) => i.key.startsWith('urgent-call:'));
+    expect(callItems).toHaveLength(3);
+    expect(callItems[0]).toMatchObject({
+      title: 'Complaint call: Alex E.',
+      detail: 'Unresolved customer complaint (Dec 18) (+1 more)',
+      priorityPin: true,
+    });
+    expect(callItems[1].title).toBe('Emergency call: Jordan D. (caller said)');
+    expect(callItems[2].title).toBe('Emergency call: Unknown caller');
+
+    const promItems = mapped.filter((i) => i.key.startsWith('overdue-promise:'));
+    expect(promItems).toHaveLength(3);
+    expect(promItems[0]).toMatchObject({
+      title: 'Overdue Waves promise: Taylor S.',
+      detail: 'Send estimate past due (Dec 10) (+1 more)',
+    });
+    expect(dedupeUrgentCalls([{ id: 'a', reason_code: 'quote_promised' }, { id: 'b', reason_code: 'quote_promised' }])).toHaveLength(2);
+    expect(dedupeOverduePromises([{ id: 'a', kind: 'callback' }, { id: 'b', kind: 'callback' }])).toHaveLength(2);
+
+    // 6+ office emergency/complaint calls NEVER starve a blocking commercial quote in Adam's section
+    const sixOfficePlusCommercial = mapBriefHoldsAndPromises({
+      urgentCalls: [
+        ...Array.from({ length: 6 }, (_, i) => ({
+          id: `em-${i}`,
+          reason_code: 'after_hours_emergency',
+          created_at: '2026-12-19T02:00:00Z',
+          resolved_customer_id: `cust-em-${i}`,
+          first_name: `Caller${i}`,
+          last_name: 'Test',
+        })),
+        {
+          id: 'comm-1',
+          reason_code: 'commercial_requires_quote',
+          created_at: '2026-12-18T14:00:00Z',
+          resolved_customer_id: 'cust-comm-1',
+          first_name: 'Morgan',
+          last_name: 'Biz',
+        },
+      ],
+      overduePromises: [],
+    });
+    expect(sixOfficePlusCommercial.filter((i) => i.bucket === 'office')).toHaveLength(5);
+    expect(sixOfficePlusCommercial.filter((i) => i.bucket === 'adam')).toHaveLength(1);
+    expect(sixOfficePlusCommercial.find((i) => i.bucket === 'adam').title).toBe('Commercial quote: Morgan B.');
+  });
+
+  test('filterActionableDraftRows requires same property and same service, never hiding unrelated drafts or missing-address rows', () => {
+    const catalog = [
+      { id: 'svc-otp', service_key: 'one_time_pest_control', name: 'One-Time Pest', short_name: 'One-Time Pest', category: 'pest_control', billing_type: 'one_time' },
+      { id: 'svc-term', service_key: 'termite_bait', name: 'Termite Bait', short_name: 'Termite', category: 'termite', billing_type: 'one_time' },
+      { id: 'svc-lawn', service_key: 'lawn_care_6week', name: 'Lawn Care', short_name: 'Lawn', category: 'lawn_care', billing_type: 'recurring', frequency: 'every_6_weeks', visits_per_year: 9 },
+    ];
+    const mkEstData = (...items) => ({ result: { oneTime: { items } } });
+    const drafts = [
+      // Kept: customer completed a DIFFERENT service (one-time pest) at same property while Termite draft sits unsent
+      { id: 'd-diff-svc', customer_id: 'c1', property_id: 'p1', address: '100 Main St, Bradenton, FL 34205', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'termite_bait', name: 'Termite Bait', price: 348 }), total: 348 },
+      // Kept: customer completed same service at Property B while Property A draft sits unsent
+      { id: 'd-diff-prop', customer_id: 'c2', property_id: 'pA', address: '100 Oak St, Bradenton, FL 34205', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 230 }), total: 230 },
+      // Kept: sibling sent estimate has a MISSING address (must fail closed, never suppress)
+      { id: 'd-missing-addr', customer_id: 'c3', property_id: null, address: '', customer_phone: '9415551111', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 220 }), total: 220 },
+      // Kept: upcoming LAWN assessment at same property must NOT hide an unlinked TERMITE draft (P1 #2)
+      { id: 'd-unrelated-assess', customer_id: 'c6', property_id: 'p6', address: '600 Bay St, Bradenton, FL 34205', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'termite_bait', name: 'Termite Bait', price: 450 }), total: 450 },
+      // Kept: pest-only sibling quote & pest-only completion must NOT hide a pest+termite BUNDLE draft (P1 #3)
+      { id: 'd-partial-bundle', customer_id: 'c7', property_id: 'p7', address: '700 Gulf Dr, Sarasota, FL 34231', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 200 }, { service: 'termite_bait', name: 'Termite Bait', price: 350 }), total: 550 },
+      // Suppressed: genuine same-property + full-service replacement sent estimate
+      { id: 'd-dup-sent', customer_id: 'c4', property_id: 'p4', address: '400 Pine Rd, Sarasota, FL 34231', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 250 }), total: 250 },
+      // Suppressed: genuine same-property + full-service completed one-time visit
+      { id: 'd-done-same', customer_id: 'c5', property_id: 'p5', address: '500 Palm Ave, Parrish, FL 34219', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 210 }), total: 210 },
+    ];
+    const visits = [
+      { id: 'v1', customer_id: 'c1', property_id: 'p1', service_id: 'svc-otp', service_key: 'one_time_pest_control', is_recurring: false, status: 'completed', created_at: '2026-12-17T12:00:00Z' },
+      { id: 'v2', customer_id: 'c2', property_id: 'pB', service_id: 'svc-otp', service_key: 'one_time_pest_control', is_recurring: false, status: 'completed', created_at: '2026-12-17T12:00:00Z' },
+      { id: 'v5', customer_id: 'c5', property_id: 'p5', service_id: 'svc-otp', service_key: 'one_time_pest_control', is_recurring: false, status: 'completed', created_at: '2026-12-17T12:00:00Z' },
+      { id: 'v6', customer_id: 'c6', property_id: 'p6', service_key: 'lawn_inspection', service_type: 'Waves Assessment', is_upcoming_consultation: true, status: 'scheduled', scheduled_date: '2026-12-22', created_at: '2026-12-17T12:00:00Z' },
+      { id: 'v7', customer_id: 'c7', property_id: 'p7', service_id: 'svc-otp', service_key: 'one_time_pest_control', is_recurring: false, status: 'completed', created_at: '2026-12-17T12:00:00Z' },
+    ];
+    const siblings = [
+      { id: 's-missing', customer_id: 'c3', property_id: null, address: '', customer_phone: '9415551111', created_at: '2026-12-17T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 220 }) },
+      { id: 's-diff-svc', customer_id: 'c1', property_id: 'p1', address: '100 Main St, Bradenton, FL 34205', created_at: '2026-12-17T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 210 }) },
+      { id: 's-partial', customer_id: 'c7', property_id: 'p7', address: '700 Gulf Dr, Sarasota, FL 34231', created_at: '2026-12-17T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 200 }) },
+      { id: 's-dup', customer_id: 'c4', property_id: 'p4', address: '400 Pine Rd, Sarasota, FL 34231', created_at: '2026-12-17T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 250 }) },
+    ];
+    const kept = filterActionableDraftRows({ drafts, visits, siblings, serviceCatalog: catalog, todayEt: '2026-12-19' });
+    expect(kept.map((d) => d.id)).toEqual(['d-diff-svc', 'd-diff-prop', 'd-missing-addr', 'd-unrelated-assess', 'd-partial-bundle']);
+  });
+
+  test('checkPaymentsAndQuotes returns clean empty list when no priced drafts >24h exist', async () => {
+    const calls = [];
+    const mockConn = {
+      raw: jest.fn((sql, bindings) => {
+        calls.push({ sql, bindings });
+        return Promise.resolve({ rows: [] });
+      }),
+    };
+    const res = await checkPaymentsAndQuotes(mockConn, SAMPLE_DATE);
+    expect(res.items).toEqual([]);
+    expect(calls[0].sql).toMatch(/> 0/);
+  });
+
+  test('checkHoldsPromisesComms excludes activity feed, cancelled-root guards, and hot-quote nudges while labeling WDO holds', async () => {
+    const calls = [];
+    const mockConn = {
+      raw: jest.fn((sql) => {
+        calls.push(sql);
+        if (calls.length === 1) return Promise.resolve({ rows: [{ id: 'h1', category: 'wdo', created_at: '2026-12-02T12:00:00Z' }] });
+        return Promise.resolve({ rows: [{ cnt: 0 }] });
+      }),
+    };
+    const res = await checkHoldsPromisesComms(mockConn, SAMPLE_DATE, { urgentCalls: [], overduePromises: [] });
+    expect(res.meta.oldestHold.category).toBe('wdo');
+    expect(calls[0]).toMatch(/COALESCE\(metadata->>'feed', ''\) <> 'activity'/);
+    expect(calls[0]).toMatch(/COALESCE\(metadata->>'dedupeKey', ''\) NOT LIKE 'series-price-guard:cancelled-root:%'/);
+    expect(calls[0]).toMatch(/COALESCE\(metadata->>'dedupeKey', ''\) NOT LIKE 'termite-quote-hot-unfollowed:%'/);
   });
 });

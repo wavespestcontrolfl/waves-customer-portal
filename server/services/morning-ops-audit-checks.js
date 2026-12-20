@@ -6,19 +6,28 @@
  * instead of silently looking clean. Zero customer comms, zero writes, $0 API spend.
  */
 const crypto = require('crypto');
-const { etDateString, addETDays, etParts } = require('../utils/datetime-et');
+const { etDateString, addETDays, etParts, formatETDayDate } = require('../utils/datetime-et');
 const { toDateStr } = require('./auto-dispatch/dates');
 const { resolveGeo } = require('./auto-dispatch/geo');
 const { ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX, CONSULTATION_SERVICE_TYPE_SQL_REGEX } = require('./no-cost-visit-types');
 const { MONTHLY_LANE_SQL } = require('./billing-lane');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
-const { loadOwnerExceptionBrief } = require('./owner-exception-brief');
+const { loadOwnerExceptionBrief, TRIAGE_REASON_LABELS, PROMISE_KIND_LABELS } = require('./owner-exception-brief');
 const { findRecentSpendWriteBreaches } = require('./spend-write-guard');
 const { listParkedZelleReviewSummary } = require('./zelle-parked-review');
+const { loadActionableUnsentDrafts } = require('./morning-ops-draft-filter');
 
 const MATT_WATCH_START = '2027-01-04';
 const MATT_WATCH_SOLO_UNTIL = '2027-01-18';
 const MATT_WATCH_END = '2027-01-31';
+const URGENT_CALL_LOOKBACK_DAYS = 14;
+const TRIAGE_HEADINGS = Object.freeze({
+  after_hours_emergency: 'Emergency call',
+  prior_complaint_unresolved: 'Complaint call',
+  commercial_requires_quote: 'Commercial quote',
+  quote_promised: 'Promised quote',
+});
+const PINNED_TRIAGE_REASONS = new Set(['after_hours_emergency', 'prior_complaint_unresolved']);
 
 const shortName = (first, last) => {
   const f = String(first || '').trim();
@@ -33,6 +42,19 @@ const shortPayerName = (raw) => {
   const parts = String(raw || '').trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return 'Unknown payer';
   return parts.length === 1 ? parts[0] : shortName(parts[0], parts[parts.length - 1]);
+};
+const displayPersonName = (row) => {
+  if (String(row?.first_name || '').trim() || String(row?.last_name || '').trim()) {
+    return shortName(row.first_name, row.last_name);
+  }
+  const spoken = String(row?.extracted_caller_name || '').trim();
+  return spoken ? `${shortPayerName(spoken)} (caller said)` : 'Unknown caller';
+};
+const shortETDateTag = (ts) => {
+  if (!ts) return '';
+  const dt = new Date(ts);
+  if (Number.isNaN(dt.getTime())) return '';
+  return ` (${formatETDayDate(dt).replace(/^[A-Za-z]+,\s*/, '')})`;
 };
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const etDayOffset = (nowDate, n) => etDateString(addETDays(nowDate, n));
@@ -338,25 +360,23 @@ async function checkYesterdayCloseout(conn, nowDate) {
 }
 
 async function checkPaymentsAndQuotes(conn, nowDate) {
+  const today = etDateString(nowDate);
   const cutoff24h = new Date(nowDate.getTime() - 24 * 3600 * 1000);
   const items = [];
-  const draftRes = await conn.raw(`
-    SELECT COUNT(*)::int AS cnt, STRING_AGG(id::text, ',' ORDER BY id) AS ids,
-           COALESCE(SUM(COALESCE(NULLIF(onetime_total, 0), NULLIF(annual_total, 0), NULLIF(monthly_total, 0), 0)), 0)::numeric AS total
-    FROM estimates
-    WHERE status = 'draft'
-      AND archived_at IS NULL
-      AND created_at <= ?
-      AND created_at >= NOW() - INTERVAL '30 days'
-  `, [cutoff24h]);
-  const dr = draftRes?.rows?.[0];
-  if (num(dr?.cnt) > 0) {
+  const drafts = await loadActionableUnsentDrafts(conn, {
+    cutoff24h,
+    todayEt: today,
+    consultRegex: CONSULTATION_SERVICE_TYPE_SQL_REGEX,
+  });
+  if (drafts.length > 0) {
+    const ids = drafts.map((d) => String(d.id)).join(',');
+    const total = drafts.reduce((sum, d) => sum + num(d.total), 0);
     items.push({
-      key: `unsent-drafts:${idHash(dr.ids)}`,
+      key: `unsent-drafts:${idHash(ids)}`,
       bucket: 'adam',
-      title: `${dr.cnt} unsent quote draft${num(dr.cnt) === 1 ? '' : 's'} >24h (${fmtUsd(dr.total)})`,
+      title: `${drafts.length} unsent quote draft${drafts.length === 1 ? '' : 's'} >24h (${fmtUsd(total)})`,
       detail: 'Review and send or archive in Estimates',
-      dollarImpact: num(dr.total),
+      dollarImpact: total,
       urgent48h: false,
       link: '/admin/estimates',
     });
@@ -444,26 +464,60 @@ async function checkParkedZelleNotices(conn, nowDate, listSummary = listParkedZe
   };
 }
 
+function dedupeUrgentCalls(calls = []) {
+  const grouped = new Map();
+  for (const c of calls) {
+    const key = c.resolved_customer_id ? `cust:${c.resolved_customer_id}:${c.reason_code}` : `row:${c.id}`;
+    const existing = grouped.get(key);
+    if (existing) existing.extraCount += 1;
+    else grouped.set(key, { row: c, extraCount: 0 });
+  }
+  return [...grouped.values()];
+}
+
+function dedupeOverduePromises(promises = []) {
+  const grouped = new Map();
+  for (const p of promises) {
+    const key = p.resolved_customer_id ? `cust:${p.resolved_customer_id}:${p.kind}` : `row:${p.id}`;
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.extraCount += 1;
+    } else {
+      grouped.set(key, { row: p, extraCount: 0 });
+    }
+  }
+  return [...grouped.values()];
+}
+
 function mapBriefHoldsAndPromises(brief) {
   const items = [];
-  for (const c of (brief?.urgentCalls || []).slice(0, 5)) {
+  const dedupedCalls = dedupeUrgentCalls(brief?.urgentCalls || []);
+  const adamCalls = dedupedCalls.filter((g) => g.row.reason_code === 'commercial_requires_quote').slice(0, 5);
+  const officeCalls = dedupedCalls.filter((g) => g.row.reason_code !== 'commercial_requires_quote').slice(0, 5);
+  for (const { row: c, extraCount } of [...adamCalls, ...officeCalls]) {
     const isCommercial = c.reason_code === 'commercial_requires_quote';
+    const heading = TRIAGE_HEADINGS[c.reason_code] || 'Urgent call';
+    const reason = TRIAGE_REASON_LABELS[c.reason_code] || 'Urgent call follow-up';
+    const more = extraCount > 0 ? ` (+${extraCount} more)` : '';
     items.push({
       key: `urgent-call:${c.id}`,
       bucket: isCommercial ? 'adam' : 'office',
-      title: `${isCommercial ? 'Commercial quote' : 'Urgent call'}: ${shortName(c.first_name, c.last_name)}`,
-      detail: 'Open Communications for call triage details',
+      title: `${heading}: ${displayPersonName(c)}`,
+      detail: `${reason}${shortETDateTag(c.created_at)}${more}`,
       dollarImpact: 0,
       urgent48h: true,
+      priorityPin: PINNED_TRIAGE_REASONS.has(c.reason_code),
       link: '/admin/communications',
     });
   }
-  for (const p of (brief?.overduePromises || []).slice(0, 5)) {
+  for (const { row: p, extraCount } of dedupeOverduePromises(brief?.overduePromises || []).slice(0, 5)) {
+    const label = PROMISE_KIND_LABELS[p.kind] || String(p.kind || 'follow_up').replace(/_/g, ' ');
+    const more = extraCount > 0 ? ` (+${extraCount} more)` : '';
     items.push({
       key: `overdue-promise:${p.id}`,
       bucket: 'office',
-      title: `Overdue Waves promise: ${shortName(p.first_name, p.last_name)}`,
-      detail: `${String(p.kind || 'follow_up').replace(/_/g, ' ')} past due`,
+      title: `Overdue Waves promise: ${displayPersonName(p)}`,
+      detail: `${label} past due${shortETDateTag(p.created_at)}${more}`,
       dollarImpact: 0,
       urgent48h: true,
       link: '/admin/communications',
@@ -475,10 +529,18 @@ function mapBriefHoldsAndPromises(brief) {
 async function checkHoldsPromisesComms(conn, nowDate, brief) {
   const items = mapBriefHoldsAndPromises(brief);
   const holdRes = await conn.raw(`
-    SELECT id, category, created_at
+    SELECT id,
+           CASE
+             WHEN LOWER(COALESCE(metadata->>'dedupeKey', '')) LIKE '%wdo%' THEN 'wdo'
+             ELSE category
+           END AS category,
+           created_at
     FROM notifications
     WHERE recipient_type = 'admin'
       AND done_at IS NULL
+      AND COALESCE(metadata->>'feed', '') <> 'activity'
+      AND COALESCE(metadata->>'dedupeKey', '') NOT LIKE 'series-price-guard:cancelled-root:%'
+      AND COALESCE(metadata->>'dedupeKey', '') NOT LIKE 'termite-quote-hot-unfollowed:%'
       AND (
         category IN ('complaint', 'safety', 'cancellation', 'refund', 'dispute', 'termite', 'wdo')
         OR LOWER(COALESCE(metadata->>'dedupeKey', '')) ~ '(complaint|safety|cancel|refund|dispute|termite|wdo|unpinned)'
@@ -758,7 +820,7 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
   let brief = null;
   let briefErr = null;
   try {
-    brief = await loadOwnerExceptionBrief(conn, nowDate);
+    brief = await loadOwnerExceptionBrief(conn, nowDate, { triageLookbackDays: URGENT_CALL_LOOKBACK_DAYS });
   } catch (err) {
     briefErr = err?.code || err?.name || 'query_failed';
   }
@@ -794,5 +856,17 @@ module.exports = {
   MATT_WATCH_END,
   shortName,
   runMorningOpsChecks,
-  _private: { runCheck, checkMattLaunchWatch, checkFridaySupplies, checkParkedZelleNotices, shortPayerName },
+  _private: {
+    runCheck,
+    checkMattLaunchWatch,
+    checkFridaySupplies,
+    checkParkedZelleNotices,
+    checkPaymentsAndQuotes,
+    checkHoldsPromisesComms,
+    mapBriefHoldsAndPromises,
+    dedupeUrgentCalls,
+    dedupeOverduePromises,
+    displayPersonName,
+    shortPayerName,
+  },
 };

@@ -87,16 +87,34 @@ async function saveBaselineState(conn, state) {
   }
 }
 
+function itemDollarValue(item) {
+  const n = Number(item?.dollarImpact || 0);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function displayRank(item) {
+  const dollars = itemDollarValue(item);
+  if (item?.priorityPin) return 4;
+  if (item?.urgent48h && dollars > 0) return 3;
+  if (dollars > 0) return 2;
+  if (item?.urgent48h) return 1;
+  return 0;
+}
+
+function sortDisplayPriority(a, b) {
+  return (displayRank(b) - displayRank(a)) || (itemDollarValue(b) - itemDollarValue(a));
+}
+
 function selectSurfacedItems(allItems, priorState) {
-  const sortPriority = (a, b) => (Number(b.urgent48h) - Number(a.urgent48h)) || ((b.dollarImpact || 0) - (a.dollarImpact || 0));
+  const sortStanding = (a, b) => itemDollarValue(b) - itemDollarValue(a);
   if (!priorState || !Array.isArray(priorState.seenKeys)) {
-    const urgent = allItems.filter((i) => i.urgent48h).sort(sortPriority);
-    const standing = allItems.filter((i) => !i.urgent48h).sort(sortPriority);
-    const surfaced = [...urgent, ...standing.slice(0, DAY1_TOP_STANDING)];
+    const urgent = allItems.filter((i) => i.urgent48h).sort(sortDisplayPriority);
+    const standing = allItems.filter((i) => !i.urgent48h).sort(sortStanding);
+    const surfaced = [...urgent, ...standing.slice(0, DAY1_TOP_STANDING)].sort(sortDisplayPriority);
     return { isDay1: true, surfaced, oldBacklogCount: Math.max(0, standing.length - DAY1_TOP_STANDING) };
   }
   const seen = new Set(priorState.seenKeys);
-  const surfaced = allItems.filter((i) => !seen.has(i.key) || i.urgent48h).sort(sortPriority);
+  const surfaced = allItems.filter((i) => !seen.has(i.key) || i.urgent48h).sort(sortDisplayPriority);
   const oldBacklogCount = allItems.length - surfaced.length;
   return { isDay1: false, surfaced, oldBacklogCount };
 }
