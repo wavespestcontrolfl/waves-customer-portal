@@ -180,7 +180,7 @@ function OpenThread({ detail, text, setText, onSend }) {
 // onCount(n): how many threads wait for an answer, so the tab label follows
 // the list as replies go out. onMutate: refreshes cross-tab badges after replies/reads.
 // routeHash: the page's router hash, so a link to another thread opens it while the tab is already showing.
-export default function MessengerTabV2({ onCount, onMutate, routeHash = "" }) {
+export default function MessengerTabV2({ onCount, onMutate, routeHash }) {
   // list: the loaded threads, whether older ones exist, and the server's count of threads
   // waiting for an answer (the whole inbox, not just the loaded page).
   const [list, setList] = useState(null);

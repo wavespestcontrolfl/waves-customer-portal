@@ -4934,21 +4934,10 @@ const TEMPLATE_KINDS = [
   { key: "email", label: "Mail" },
 ];
 
-export default function CommunicationsPageV2() {
-  const location = useLocation();
-  const navigate = useNavigate();
-  const [tab, setTab] = useState(() => new URLSearchParams(location.hash.replace(/^#/, "")).get("tab") || "sms");
-  const [templateKind, setTemplateKind] = useState("sms");
-  const [mobileActionSlot, setMobileActionSlot] = useState(null);
-  // Server-verified role from the shell's Outlet context (never localStorage).
-  const outletContext = useOutletContext();
-  const isAdminRole = outletContext?.user?.role === "admin";
-  // Memoized by role: the hash-sync effect below depends on `tabs`, and a
-  // fresh array every render would re-run applyHashTab() after each tab
-  // click, snapping the user back to the deep-linked tab (codex P2).
-  // counts: a tab's key is present once its one-time summary read answered (a failed read or a role
-  // without the tab leaves it out, and the tab shows with no count). The tabs report later counts through
-  // countSetters, which keep one identity for the life of the page.
+// counts: a tab's key is present once its one-time summary read answered (a failed read or a role
+// without the tab leaves it out, and the tab shows with no count). The tabs report later counts through
+// countSetters, which keep one identity for the life of the page.
+function useInboxTabCounts(isAdminRole) {
   const [counts, setCounts] = useState({});
   const countSeqRef = useRef({});
   const countSetters = useMemo(() => Object.fromEntries(INBOX_TABS.map(({ tab: { key } }) => [
@@ -4980,6 +4969,22 @@ export default function CommunicationsPageV2() {
   useEffect(() => {
     refreshInboxCounts();
   }, [refreshInboxCounts]);
+  return { counts, countSetters, refreshInboxCounts };
+}
+
+export default function CommunicationsPageV2() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [tab, setTab] = useState(() => new URLSearchParams(location.hash.replace(/^#/, "")).get("tab") || "sms");
+  const [templateKind, setTemplateKind] = useState("sms");
+  const [mobileActionSlot, setMobileActionSlot] = useState(null);
+  // Server-verified role from the shell's Outlet context (never localStorage).
+  const outletContext = useOutletContext();
+  const isAdminRole = outletContext?.user?.role === "admin";
+  // Memoized by role: the hash-sync effect below depends on `tabs`, and a
+  // fresh array every render would re-run applyHashTab() after each tab
+  // click, snapping the user back to the deep-linked tab (codex P2).
+  const { counts, countSetters, refreshInboxCounts } = useInboxTabCounts(isAdminRole);
   const tabs = useMemo(() => INBOX_TABS.reduce(
     (nav, { tab, after }) => (!tab.adminOnly || isAdminRole ? insertTabAfter(nav, tab, after) : nav),
     TABS.filter((t) => !t.adminOnly || isAdminRole),
