@@ -1133,7 +1133,7 @@
     },
     {
       "endpoint": "/admin/invoices",
-      "reviewed": "Handler + InvoiceService.list: invoices joined to customers, limit default 50 max 100, filters status, customer_id, from, to, search, archived, sort. Rows are invoices.* plus customer name and contact, card brand and last four, and the active payment plan. The row omits the pay token, the send claim token, the Stripe payment and charge ids and the receipt URL. Only customer_id is offered (not the customerId alias) so the scope parameter is the one the handler reads first. write:transaction is the optionalInvoiceRead helper, which only opens a nested transaction around a read. Free text: notes are withheld by the key-name default. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. limit is not offered: the route computes the page offset from the raw limit while the service caps the page at 100, so limit>100 with page>1 would skip rows (Codex #6366 r3); the default 50 pages correctly. Re-reviewed 2026-10-29 (#6976 Undo): the response adds undoPaymentEnabled, one boolean read from GATE_UNDO_MANUAL_PAYMENT (undoManualPaymentLive); no new table, row field or write, and the keep list leaves it out. Re-reviewed 2026-10-29 (partial payments): the handler also sends the partialPaymentsEnabled flag; rows now carry amount_paid (money received on a still-open invoice), kept beside credit_applied; signals and unresolved unchanged. Re-reviewed 2026-10-30 (billing audit finding 7): the list date filter and ordering read an undated invoice on the Eastern day it was created ((created_at AT TIME ZONE 'America/New_York')::date instead of created_at::date); same rows and columns, no new table, field or write; signals and unresolved unchanged. Re-reviewed 2026-10-31 (after-visit prepay not overdue): status=overdue also leaves out the annual prepays whose charge waits for the first visit (invoices.id NOT IN AWAITING_FIRST_VISIT_INVOICE_IDS_SQL from paf-prepay-release.js: a read of annual_prepay_terms and each term's estimate_data prepayAutoChargeJob); a filter only, same rows and columns, no new field or write; signals and unresolved unchanged. Re-read 2026-11-04 (technician visibility H8/A10): only the router's staff exemption changed (a UUID-only single-invoice GET; the card-on-file POSTs behind GATE_TECH_CARD_ON_FILE); this route and its handler are unchanged for an admin, the bar's caller. Re-reviewed 2026-11-18 (#7957 checkout receipt): only the feature-gates import line in admin-invoices.js gained checkoutTenderReceiptLive; the handler chain, signals and unresolved are unchanged. Re-reviewed 2026-12-19 (chemical review hold release): InvoiceService.list derives chemical_review_hold boolean from invoiceHeldForChemicalReview(row); keep-list omits it, signals and unresolved unchanged.",
+      "reviewed": "Handler + InvoiceService.list: invoices joined to customers, limit default 50 max 100, filters status, customer_id, from, to, search, archived, sort. Rows are invoices.* plus customer name and contact, card brand and last four, and the active payment plan. The row omits the pay token, the send claim token, the Stripe payment and charge ids and the receipt URL. Only customer_id is offered (not the customerId alias) so the scope parameter is the one the handler reads first. write:transaction is the optionalInvoiceRead helper, which only opens a nested transaction around a read. Free text: notes are withheld by the key-name default. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. limit is not offered: the route computes the page offset from the raw limit while the service caps the page at 100, so limit>100 with page>1 would skip rows (Codex #6366 r3); the default 50 pages correctly. Re-reviewed 2026-10-29 (#6976 Undo): the response adds undoPaymentEnabled, one boolean read from GATE_UNDO_MANUAL_PAYMENT (undoManualPaymentLive); no new table, row field or write, and the keep list leaves it out. Re-reviewed 2026-10-29 (partial payments): the handler also sends the partialPaymentsEnabled flag; rows now carry amount_paid (money received on a still-open invoice), kept beside credit_applied; signals and unresolved unchanged. Re-reviewed 2026-10-30 (billing audit finding 7): the list date filter and ordering read an undated invoice on the Eastern day it was created ((created_at AT TIME ZONE 'America/New_York')::date instead of created_at::date); same rows and columns, no new table, field or write; signals and unresolved unchanged. Re-reviewed 2026-10-31 (after-visit prepay not overdue): status=overdue also leaves out the annual prepays whose charge waits for the first visit (invoices.id NOT IN AWAITING_FIRST_VISIT_INVOICE_IDS_SQL from paf-prepay-release.js: a read of annual_prepay_terms and each term's estimate_data prepayAutoChargeJob); a filter only, same rows and columns, no new field or write; signals and unresolved unchanged. Re-read 2026-11-04 (technician visibility H8/A10): only the router's staff exemption changed (a UUID-only single-invoice GET; the card-on-file POSTs behind GATE_TECH_CARD_ON_FILE); this route and its handler are unchanged for an admin, the bar's caller. Re-reviewed 2026-11-18 (#7957 checkout receipt): only the feature-gates import line in admin-invoices.js gained checkoutTenderReceiptLive; the handler chain, signals and unresolved are unchanged. Re-reviewed 2026-12-19 (chemical review hold release): InvoiceService.list derives chemical_review_hold boolean from invoiceHeldForChemicalReview(row); keep-list omits it, signals and unresolved unchanged. Re-reviewed 2026-12-19 (owed means delivered): status=overdue keeps only delivered invoices (status in OWN_COLLECTIBLE_INVOICE_STATUSES: sent, viewed, overdue) instead of every status outside INVOICE_UNCOLLECTIBLE_STATUSES, so a draft, scheduled or mid-send invoice past its due date is no longer returned; the handler passes stableOrder, which ends the ordering with invoices.id; a filter and an order only, same columns, no new table, field or write; signals and unresolved unchanged.",
       "scope": "customer",
       "scopeParam": "customer_id",
       "query": [
@@ -1235,7 +1235,7 @@
         "services/invoice.js#database.transaction",
         "services/invoice.js#read"
       ],
-      "hash": "714fdfd5ebade583abf97453a40fb24a"
+      "hash": "a320d5f881ef051048d02b96f8789ff3"
     },
     {
       "endpoint": "/admin/invoices/:id",
@@ -1404,7 +1404,7 @@
     },
     {
       "endpoint": "/admin/invoices/:id/recipients",
-      "reviewed": "Handler + getInvoiceDeliveryRecipients: invoice id, number, customer name, primary contact, sms and email recipients, billing preference or the payer AP contact. Explicit columns; PayerService.attachToInvoice only fills the in-memory invoice. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-read 2026-11-04 (technician visibility H8/A10): only the router's staff exemption changed (a UUID-only single-invoice GET; the card-on-file POSTs behind GATE_TECH_CARD_ON_FILE); this route and its handler are unchanged for an admin, the bar's caller. Re-reviewed 2026-11-18 (#7957 checkout receipt): only the feature-gates import line in admin-invoices.js gained checkoutTenderReceiptLive; the handler chain, signals and unresolved are unchanged.",
+      "reviewed": "Handler + getInvoiceDeliveryRecipients: invoice id, number, customer name, primary contact, sms and email recipients, billing preference or the payer AP contact. Explicit columns; PayerService.attachToInvoice only fills the in-memory invoice. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-read 2026-11-04 (technician visibility H8/A10): only the router's staff exemption changed (a UUID-only single-invoice GET; the card-on-file POSTs behind GATE_TECH_CARD_ON_FILE); this route and its handler are unchanged for an admin, the bar's caller. Re-reviewed 2026-11-18 (#7957 checkout receipt): only the feature-gates import line in admin-invoices.js gained checkoutTenderReceiptLive; the handler chain, signals and unresolved are unchanged. Re-reviewed 2026-12-19 (#9831): a payer invoice also names the payer's own AP phone (payerSmsPhone, kept) when its pay-link text follows the accepted email; payerSmsPhoneFor reads the payers row (active, ap_phone) and applies payerTextInvoiceProblem and payerTextNumber, both pure. The invoice select gained only the columns those rules read. The unresolved call is Array.includes on a constant list. No write, no send.",
       "scope": "invoice",
       "scopeParam": "id",
       "params": {
@@ -1421,6 +1421,7 @@
         "customerId",
         "customerName",
         "payerBilled",
+        "payerSmsPhone",
         "primaryContact.name",
         "primaryContact.email",
         "primaryContact.phone",
@@ -1435,8 +1436,10 @@
         "billingPreference.email"
       ],
       "signals": [],
-      "unresolved": [],
-      "hash": "235fceb4b31c8b075091a36358151d5a"
+      "unresolved": [
+        "services/messaging/validators/payer-recipient.js#SEND_FINALIZABLE_STATUSES.includes"
+      ],
+      "hash": "0b2b2077bb43287c231349ce5b1f4320"
     },
     {
       "endpoint": "/admin/invoices/customers/search",
@@ -1470,7 +1473,7 @@
     },
     {
       "endpoint": "/admin/invoices/stats",
-      "reviewed": "InvoiceService.getStats (invoice.js): COUNT/SUM FILTER selects over invoices and estimate_deposits, no row data returned; read end to end. Re-reviewed 2026-10-29 (partial payments PR 1a): total_outstanding also subtracts amount_paid; still aggregates only, no row data. Re-reviewed 2026-10-31 (after-visit prepay not overdue): the overdue count leaves out the annual prepays whose charge waits for the first visit (the list's overdue subquery, a read of annual_prepay_terms and estimates); the table check is annualPrepayInvoiceTableExists, whose optionalInvoiceRead is the write:transaction signal (a nested transaction around a schema read, as on /admin/invoices); still aggregates only, no row data. Re-read 2026-11-04 (technician visibility H8): only the router's staff exemption changed (UUID-only single-invoice GET, so /Stats in any letter case is admin only; card-on-file POSTs behind GATE_TECH_CARD_ON_FILE); the handler is unchanged and still admin only. Re-reviewed 2026-11-18 (#7957 checkout receipt): only the feature-gates import line in admin-invoices.js gained checkoutTenderReceiptLive; the handler chain, signals and unresolved are unchanged.",
+      "reviewed": "InvoiceService.getStats (invoice.js): COUNT/SUM FILTER selects over invoices and estimate_deposits, no row data returned; read end to end. Re-reviewed 2026-10-29 (partial payments PR 1a): total_outstanding also subtracts amount_paid; still aggregates only, no row data. Re-reviewed 2026-10-31 (after-visit prepay not overdue): the overdue count leaves out the annual prepays whose charge waits for the first visit (the list's overdue subquery, a read of annual_prepay_terms and estimates); the table check is annualPrepayInvoiceTableExists, whose optionalInvoiceRead is the write:transaction signal (a nested transaction around a schema read, as on /admin/invoices); still aggregates only, no row data. Re-read 2026-11-04 (technician visibility H8): only the router's staff exemption changed (UUID-only single-invoice GET, so /Stats in any letter case is admin only; card-on-file POSTs behind GATE_TECH_CARD_ON_FILE); the handler is unchanged and still admin only. Re-reviewed 2026-11-18 (#7957 checkout receipt): only the feature-gates import line in admin-invoices.js gained checkoutTenderReceiptLive; the handler chain, signals and unresolved are unchanged. Re-reviewed 2026-12-19 (owed means delivered): outstanding, overdue and total_outstanding count only delivered invoices (status in OWN_COLLECTIBLE_INVOICE_STATUSES: sent, viewed, overdue), the statuses the list's overdue filter uses; the one new unresolved name is Array map over that frozen constant, which builds the placeholders; still aggregates only, no row data, no new table or write; signals unchanged.",
       "scope": "broad",
       "acceptSignals": [
         "write:transaction"
@@ -1479,10 +1482,11 @@
         "write:transaction"
       ],
       "unresolved": [
+        "services/invoice.js#OWN_COLLECTIBLE_INVOICE_STATUSES.map",
         "services/invoice.js#database.transaction",
         "services/invoice.js#read"
       ],
-      "hash": "746dd4649e193c395f7fa5843f5c82dc"
+      "hash": "38af710286ebca1e170495cbbf6c22d5"
     },
     {
       "endpoint": "/admin/job-forms/templates/by-service/:serviceType",

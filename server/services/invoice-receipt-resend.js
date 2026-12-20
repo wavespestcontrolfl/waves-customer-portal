@@ -407,4 +407,4 @@ async function sendInvoiceReceipt(invoiceId, { memo, via = 'both', actorTechnici
   };
 }
 
-module.exports = { sendInvoiceReceipt };
+module.exports = { sendInvoiceReceipt, smsDelivery };

@@ -6002,10 +6002,10 @@
       },
       "baselineFingerprint": "MqTKyro8ZyDLI-8RioQ841MZHeaoquqsgSfawhuSve4",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "5ClX1ZIb8-tgNCcziFo3GOVqNLBkfkcUcqAyXFf3sdU",
+      "reviewedFingerprint": "3Yvu8uCI-l_kjxDhDOvouVVXO-wfepH4TQDxTlwC-Go",
       "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#invoices; PR #4323 focused tests and synthetic browser workflow evidence",
-        "reason": "The request/export call has an identical normalized AST to main 82c09751c; only source formatting changed during the shared-control migration. Endpoints, methods and payloads are unchanged. Intelligence Bar parity remains unverified."
+        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#invoices; PR #9831 focused route and page tests",
+        "reason": "Same two batch endpoints and method. The body gains resendIds: the picked rows the operator confirmed will go out again; the server sends every other row as a first delivery only. It narrows what a batch can repeat; no Intelligence Bar capability is added and parity remains unverified."
       }
     },
     {
