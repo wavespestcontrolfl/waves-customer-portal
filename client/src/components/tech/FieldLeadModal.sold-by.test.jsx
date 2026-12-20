@@ -12,7 +12,6 @@ vi.mock('../../hooks/useFeatureFlag', () => ({
 }));
 vi.mock('./fieldPortal', () => ({ useFieldPortalClass: () => '' }));
 vi.mock('../../hooks/useModalFocus', () => ({ default: () => ({ current: null }) }));
-vi.mock('../../hooks/useIsMobile', () => ({ default: () => false }));
 vi.mock('../../lib/adminAuth', () => ({ getAdminAuthToken: () => 'token' }));
 
 import FieldLeadModal from './FieldLeadModal';
@@ -49,6 +48,20 @@ describe('FieldLeadModal with the gate off', () => {
 });
 
 describe('FieldLeadModal with the gate on', () => {
+  it('names the controls and exposes the selected customer and urgency', () => {
+    mockGateOn = true;
+    render(<FieldLeadModal service={SERVICE} onClose={() => {}} />);
+    expect(screen.getByRole('combobox', { name: 'Service Type' })).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: 'Notes' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'This visit', pressed: true })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Neighbor' }));
+    expect(screen.getByRole('button', { name: 'Neighbor', pressed: true })).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'First name' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Urgent' }));
+    expect(screen.getByRole('button', { name: 'Urgent', pressed: true })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Normal', pressed: false })).toBeVisible();
+  });
+
   it('sends the visit it was opened from with a customer flag', async () => {
     mockGateOn = true;
     render(<FieldLeadModal service={SERVICE} onClose={() => {}} />);

@@ -1,8 +1,9 @@
+// admin-ui-standard: v1
 import { useEffect, useRef, useState } from "react";
 import PropertyServiceAreas from "../tech/PropertyServiceAreas";
 import PropertyFertilizerMap from "../tech/PropertyFertilizerMap";
 import AddressAutocomplete, { sameAutocompleteAddress } from "../AddressAutocomplete";
-import { ActionFeedback, Input, inputStyles, useUiDensity, Select, Button, Card, CardBody, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter } from "../ui";
+import { ActionFeedback, Field, Input, inputStyles, useUiDensity, Select, Button, Card, CardBody, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter } from "../ui";
 import { OCCUPANCY_OPTIONS, RELATIONSHIP_OPTIONS } from "../../lib/contact-roles";
 import { adminFetch } from "../../utils/admin-fetch";
 import CustomerSameFamilySection from "./CustomerSameFamilySection";
@@ -41,6 +42,11 @@ function selectedCoordinates(selected, form) {
 
 // The reclaimed-water control. A person's answer (office or customer) is shown as the choice; with no
 // answer the control reads "Automatic" and the line under it says what the county meter match found.
+const ROW_CHOICES = [
+  { name: "Relationship", key: "relationship", options: RELATIONSHIP_OPTIONS, blank: "" },
+  { name: "Occupancy", key: "occupancy_type", options: OCCUPANCY_OPTIONS, blank: "unknown" },
+];
+
 function reclaimedChoice(p) {
   if (p.reclaimed_water_source === "office" || p.reclaimed_water_source === "customer") return p.reclaimed_water ? "yes" : "no";
   return "";
@@ -265,6 +271,19 @@ export default function CustomerPropertiesPanelV2({
     await patchRow(id, { label: next || null });
   };
 
+  const onLabelKey = (e) => {
+    if (e.key !== "Enter" && e.key !== "Escape") return;
+    e.preventDefault();
+    if (e.key === "Enter") {
+      commitLabel();
+      return;
+    }
+    // The 360 drawer closes on a window-level Escape: cancelling a label edit must not close the profile.
+    e.stopPropagation();
+    e.nativeEvent?.stopImmediatePropagation?.();
+    setLabelEdit(null);
+  };
+
   const previewPrimary = async (propertyId) => {
     if (writeBusy) return;
     const seq = ++primaryPreviewSeq.current;
@@ -305,173 +324,38 @@ export default function CustomerPropertiesPanelV2({
     }
   };
 
+  // For a property manager the primary row is the default service address, not a residence.
+  const rowLocked = !canEdit || writeBusy;
+  const mayChangePrimary = canEdit && canChangePrimary;
   const primaryCopy = contactRole === "property_manager"
-    ? { label: "Default", title: "Default service address", description: "This contact is a property manager — the primary row is the default service address on the profile, not a residence." }
-    : { label: "Primary", title: "Address on the profile", description: "The primary row is the address on the profile; every other row is an additional serviced property." };
-  const inputCls =
-    "w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring";
+    ? { label: "Default", title: "Default service address" }
+    : { label: "Primary", title: "Address on the profile" };
 
   return (
-    <Card className="mb-5" data-testid="customer-properties-panel">
+    <Card className="mb-4" data-testid="customer-properties-panel">
       <CardBody className="p-4">
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <div className="ui-label text-ink-secondary">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-2">
+          <div className="text-16 font-semibold">
             Service addresses{properties.length > 0 ? ` (${properties.length})` : ""}
           </div>
           {canEdit && !adding && (
-            <Button variant="secondary" size="sm" onClick={() => { selectedAddressRef.current = null; setAdding(true); }}>
+            <Button variant="primary" className="w-full sm:w-auto" onClick={() => { selectedAddressRef.current = null; setAdding(true); }}>
               Add service address
             </Button>
           )}
         </div>
-        <div className="text-ui-label text-ink-secondary mb-3">
-          {primaryCopy.description}
-        </div>
-
-        {loading && <div className="text-ui-label text-ink-secondary">Loading…</div>}
-        {loadErr && <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>{loadErr}</ActionFeedback>}
-
-        {!loading && !loadErr && (
-          <div className="divide-y divide-zinc-200/60">
-            {properties.map((p) => (
-              <div
-                key={p.id}
-                className="py-2"
-                data-testid="customer-property-row"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                <div className="flex-1 min-w-0">
-                  <div className="text-ui-body text-zinc-900 break-words">
-                    {p.is_primary && (
-                      <span
-                        className="text-ui-caption ui-label text-ink-tertiary mr-1.5"
-                        title={primaryCopy.title}
-                      >
-                        {primaryCopy.label}
-                      </span>
-                    )}
-                    {formatPropertyAddress(p)}
-                  </div>
-                  {labelEdit?.id === p.id ? (
-                    <Input
-                      aria-label={`Label for ${p.address_line1}`}
-                      data-modal-escape-owned="true"
-                      autoFocus
-                      value={labelEdit.value}
-                      maxLength={PROPERTY_LABEL_MAX}
-                      onChange={(e) =>
-                        setLabelEdit((le) => (le ? { ...le, value: e.target.value } : le))
-                      }
-                      onBlur={commitLabel}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          commitLabel();
-                        } else if (e.key === "Escape") {
-                          // The 360 drawer closes on a window-level Escape —
-                          // cancelling a label edit must not close the profile.
-                          e.preventDefault();
-                          e.stopPropagation();
-                          e.nativeEvent?.stopImmediatePropagation?.();
-                          setLabelEdit(null);
-                        }
-                      }}
-                      className="mt-1 w-full max-w-xs h-8 px-2 text-ui-label text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
-                    />
-                  ) : canEdit ? (
-                    <button data-ui-text-action
-                      type="button"
-                      aria-label={`Edit label for ${p.address_line1}`}
-                      disabled={writeBusy}
-                      onClick={() => setLabelEdit({ id: p.id, value: p.label || "" })}
-                      className="block p-0 border-0 bg-transparent text-ui-label text-ink-secondary hover:text-zinc-900 hover:underline u-focus-ring text-left disabled:opacity-50"
-                    >
-                      {p.label || "Add label"}
-                    </button>
-                  ) : (
-                    p.label && (
-                      <div className="text-ui-label text-ink-secondary">{p.label}</div>
-                    )
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Select
-                    aria-label={`Relationship for ${p.address_line1}`}
-                    value={p.relationship || ""}
-                    disabled={!canEdit || writeBusy}
-                    onChange={(e) => patchRow(p.id, { relationship: e.target.value || null })}
-                    className="text-14 text-zinc-900 border border-hairline border-zinc-300 rounded-xs px-2 py-1 bg-white"
-                  >
-                    {RELATIONSHIP_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </Select>
-                  <Select
-                    aria-label={`Occupancy for ${p.address_line1}`}
-                    value={p.occupancy_type || "unknown"}
-                    disabled={!canEdit || writeBusy}
-                    onChange={(e) => patchRow(p.id, { occupancy_type: e.target.value })}
-                    className="text-14 text-zinc-900 border border-hairline border-zinc-300 rounded-xs px-2 py-1 bg-white"
-                  >
-                    {OCCUPANCY_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-                <div className="max-w-64" data-testid="reclaimed-water-control">
-                  <Select
-                    aria-label={`Reclaimed water for ${p.address_line1}`}
-                    value={reclaimedChoice(p)}
-                    disabled={!canEdit || writeBusy}
-                    onChange={(e) => putReclaimed(p.id, e.target.value)}
-                    className="text-14 text-zinc-900 border border-hairline border-zinc-300 rounded-xs px-2 py-1 bg-white"
-                  >
-                    <option value="">Reclaimed water: automatic</option>
-                    <option value="yes">Reclaimed water: yes</option>
-                    <option value="no">Reclaimed water: no</option>
-                  </Select>
-                  <p className="mt-1 text-14 text-ink-secondary">{reclaimedHint(p)}</p>
-                </div>
-                {canEdit && canChangePrimary && !p.is_primary && (
-                  <div className="max-w-64">
-                    <Button variant="secondary" size="sm" className="text-14" disabled={writeBusy || !p.primary_change_eligible} onClick={() => previewPrimary(p.id)}>
-                      Make primary
-                    </Button>
-                    {p.primary_change_unavailable && <p className="mt-1 text-14 text-ink-secondary">{p.primary_change_unavailable}</p>}
-                  </div>
-                )}
-                </div>
-                {canEdit && serviceAreasEnabled && <PropertyServiceAreas customerId={customerId} propertyId={p.id} refreshToken={refreshToken} disabled={writeBusy} />}
-                {canEdit && p.active !== false && <PropertyFertilizerMap disabled={writeBusy}
-                  endpoint={`/admin/customers/${customerId}/properties/${p.id}/areas/fertilizer-map`} />}
-              </div>
-            ))}
-            {properties.length === 0 && (
-              <div className="text-ui-label text-ink-secondary py-2">{primaryAddress?.line1 ? `Primary address: ${[primaryAddress.line1, primaryAddress.line2, primaryAddress.city, primaryAddress.state, primaryAddress.zip].filter(Boolean).join(", ")}. No additional service addresses recorded.` : "No service address on file."}</div>
-            )}
-          </div>
-        )}
-        {rowErr && (
-          <div className="mt-2 px-2 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">{rowErr}</div>
-        )}
-
         {adding && (
-          <form onSubmit={submitAdd} className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <form aria-label="Add service address" onSubmit={submitAdd} className="mb-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div className="sm:col-span-2">
-              <label className="ui-label text-ink-secondary block mb-1" htmlFor="cp-line1">
+              <label className="text-14 font-medium text-ink-secondary block mb-1" htmlFor="cp-line1">
                 Street address
               </label>
               <AddressAutocomplete
                 enabled={import.meta.env.VITE_GATE_ADMIN_ADDRESS_AUTOCOMPLETE === "true"}
                 appearance="admin"
                 geocodeOnBlur={false}
-                placeholder="Start typing an address…"
                 id="cp-line1"
-                className={inputStyles({ density, className: `${inputCls} text-16` })}
+                className={inputStyles({ density })}
                 maxLength={LIMITS.address_line1}
                 value={form.address_line1}
                 onChange={(value) => setForm((f) => ({ ...f, address_line1: value }))}
@@ -499,24 +383,22 @@ export default function CustomerPropertiesPanelV2({
               />
             </div>
             <div className="sm:col-span-2">
-              <label className="ui-label text-ink-secondary block mb-1" htmlFor="cp-line2">
+              <label className="text-14 font-medium text-ink-secondary block mb-1" htmlFor="cp-line2">
                 Unit / line 2
               </label>
               <Input
                 id="cp-line2"
-                className={inputCls}
                 maxLength={LIMITS.address_line2}
                 value={form.address_line2}
                 onChange={(e) => setForm((f) => ({ ...f, address_line2: e.target.value }))}
               />
             </div>
             <div>
-              <label className="ui-label text-ink-secondary block mb-1" htmlFor="cp-city">
+              <label className="text-14 font-medium text-ink-secondary block mb-1" htmlFor="cp-city">
                 City
               </label>
               <Input
                 id="cp-city"
-                className={inputCls}
                 maxLength={LIMITS.city}
                 value={form.city}
                 onChange={(e) => setForm((f) => ({ ...f, city: e.target.value }))}
@@ -524,12 +406,11 @@ export default function CustomerPropertiesPanelV2({
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="ui-label text-ink-secondary block mb-1" htmlFor="cp-state">
+                <label className="text-14 font-medium text-ink-secondary block mb-1" htmlFor="cp-state">
                   State
                 </label>
                 <Input
                   id="cp-state"
-                  className={inputCls}
                   value={form.state}
                   maxLength={2}
                   placeholder="FL"
@@ -542,12 +423,11 @@ export default function CustomerPropertiesPanelV2({
                 />
               </div>
               <div>
-                <label className="ui-label text-ink-secondary block mb-1" htmlFor="cp-zip">
+                <label className="text-14 font-medium text-ink-secondary block mb-1" htmlFor="cp-zip">
                   ZIP
                 </label>
                 <Input
                   id="cp-zip"
-                  className={inputCls}
                   maxLength={LIMITS.zip}
                   value={form.zip}
                   onChange={(e) => setForm((f) => ({ ...f, zip: e.target.value }))}
@@ -555,12 +435,11 @@ export default function CustomerPropertiesPanelV2({
               </div>
             </div>
             <div>
-              <label className="ui-label text-ink-secondary block mb-1" htmlFor="cp-rel">
+              <label className="text-14 font-medium text-ink-secondary block mb-1" htmlFor="cp-rel">
                 Relationship
               </label>
               <Select
                 id="cp-rel"
-                className={`${inputCls} text-14`}
                 value={form.relationship}
                 onChange={(e) => setForm((f) => ({ ...f, relationship: e.target.value }))}
               >
@@ -572,12 +451,11 @@ export default function CustomerPropertiesPanelV2({
               </Select>
             </div>
             <div>
-              <label className="ui-label text-ink-secondary block mb-1" htmlFor="cp-occ">
+              <label className="text-14 font-medium text-ink-secondary block mb-1" htmlFor="cp-occ">
                 Occupancy
               </label>
               <Select
                 id="cp-occ"
-                className={`${inputCls} text-14`}
                 value={form.occupancy_type}
                 onChange={(e) => setForm((f) => ({ ...f, occupancy_type: e.target.value }))}
               >
@@ -589,27 +467,26 @@ export default function CustomerPropertiesPanelV2({
               </Select>
             </div>
             <div>
-              <label className="ui-label text-ink-secondary block mb-1" htmlFor="cp-label">
+              <label className="text-14 font-medium text-ink-secondary block mb-1" htmlFor="cp-label">
                 Label (optional)
               </label>
               <Input
                 id="cp-label"
-                className={inputCls}
                 maxLength={PROPERTY_LABEL_MAX}
                 value={form.label}
                 onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
               />
             </div>
             {saveErr && (
-              <div className="sm:col-span-2 px-2 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+              <div className="sm:col-span-2 px-2 py-2 bg-alert-bg text-alert-fg rounded-xs text-14">
                 {saveErr}
               </div>
             )}
-            <div className="sm:col-span-2 flex gap-2 justify-end">
+            <div className="sm:col-span-2 grid grid-cols-2 gap-2">
               <Button
                 type="button"
-                variant="secondary"
-                size="sm"
+                variant="ghost"
+                className="w-full"
                 disabled={saving}
                 onClick={() => {
                   setAdding(false);
@@ -619,12 +496,104 @@ export default function CustomerPropertiesPanelV2({
               >
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={writeBusy}>
+              <Button type="submit" variant="primary" className="w-full" disabled={writeBusy}>
                 {saving ? "Saving…" : "Save address"}
               </Button>
             </div>
           </form>
         )}
+        {loadErr ? (
+          <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>{loadErr}</ActionFeedback>
+        ) : loading ? (
+          <div className="text-14 text-ink-secondary">Loading…</div>
+        ) : (
+          <div className="divide-y divide-zinc-200">
+            {properties.map((p) => (
+              <div key={p.id} className="py-2" data-testid="customer-property-row">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-start gap-2">
+                <div className="w-full min-w-0">
+                  <div className="text-14 text-zinc-900 break-words">
+                    {p.is_primary && (
+                      <span className="text-14 font-medium text-ink-secondary mr-2" title={primaryCopy.title}>{primaryCopy.label}</span>
+                    )}
+                    {formatPropertyAddress(p)}
+                  </div>
+                  {labelEdit?.id === p.id ? (
+                    <Input
+                      aria-label={`Label for ${p.address_line1}`}
+                      data-modal-escape-owned="true"
+                      autoFocus
+                      value={labelEdit.value}
+                      maxLength={PROPERTY_LABEL_MAX}
+                      onChange={(e) => setLabelEdit((le) => (le ? { ...le, value: e.target.value } : le))}
+                      onBlur={commitLabel}
+                      onKeyDown={onLabelKey}
+                      className="mt-1 max-w-xs"
+                    />
+                  ) : canEdit ? (
+                    <Button
+                      variant="ghost"
+                      aria-label={`Edit label for ${p.address_line1}`}
+                      disabled={writeBusy}
+                      onClick={() => setLabelEdit({ id: p.id, value: p.label || "" })}
+                      className="-ml-3 !justify-start"
+                    >
+                      {p.label ? `Label: ${p.label}` : "Add label"}
+                    </Button>
+                  ) : (
+                    p.label && (
+                      <div className="text-14 text-ink-secondary">{p.label}</div>
+                    )
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {ROW_CHOICES.map(({ name, key, options, blank }) => (
+                    <Field key={key} label={name}>
+                      <Select aria-label={`${name} for ${p.address_line1}`} value={p[key] || blank} disabled={rowLocked}
+                        onChange={(e) => patchRow(p.id, { [key]: e.target.value || null })}>
+                        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                      </Select>
+                    </Field>
+                  ))}
+                </div>
+                <div data-testid="reclaimed-water-control">
+                  <Field label="Reclaimed water">
+                  <Select
+                    aria-label={`Reclaimed water for ${p.address_line1}`}
+                    value={reclaimedChoice(p)}
+                    disabled={rowLocked}
+                    onChange={(e) => putReclaimed(p.id, e.target.value)}
+                  >
+                    <option value="">Automatic</option>
+                    <option value="yes">Yes</option>
+                    <option value="no">No</option>
+                  </Select>
+                  </Field>
+                  <p className="mt-1 text-14 text-ink-secondary">{reclaimedHint(p)}</p>
+                </div>
+                {mayChangePrimary && !p.is_primary && (
+                  <div className="sm:max-w-64">
+                    <Button variant="primary" className="w-full sm:w-auto" disabled={writeBusy || !p.primary_change_eligible} onClick={() => previewPrimary(p.id)}>
+                      Make primary
+                    </Button>
+                    {p.primary_change_unavailable && <p className="mt-1 text-14 text-ink-secondary">{p.primary_change_unavailable}</p>}
+                  </div>
+                )}
+                </div>
+                {canEdit && serviceAreasEnabled && <PropertyServiceAreas customerId={customerId} propertyId={p.id} refreshToken={refreshToken} disabled={writeBusy} />}
+                {canEdit && p.active !== false && <PropertyFertilizerMap disabled={writeBusy}
+                  endpoint={`/admin/customers/${customerId}/properties/${p.id}/areas/fertilizer-map`} />}
+              </div>
+            ))}
+            {properties.length === 0 && (
+              <div className="text-14 text-ink-secondary py-2">{primaryAddress?.line1 ? `Primary address: ${[primaryAddress.line1, primaryAddress.line2, primaryAddress.city, primaryAddress.state, primaryAddress.zip].filter(Boolean).join(", ")}. No additional service addresses recorded.` : "No service address on file."}</div>
+            )}
+          </div>
+        )}
+        {rowErr && (
+          <div className="mt-2 px-2 py-2 bg-alert-bg text-alert-fg rounded-xs text-14">{rowErr}</div>
+        )}
+
         {/* GET/POST/DELETE multi-home-family are requireAdmin; this panel is mounted for admins only (canEdit). */}
         {canEdit && <CustomerSameFamilySection customerId={customerId} refreshToken={refreshToken} />}
       </CardBody>
@@ -632,13 +601,13 @@ export default function CustomerPropertiesPanelV2({
         <DialogHeader><DialogTitle>Change primary property</DialogTitle></DialogHeader>
         <DialogBody className="text-14 space-y-3">
           <p className="font-medium">{primaryPreview.primary_property.address}</p>
-          <ul className="list-disc pl-5 space-y-2">
+          <ul className="list-disc pl-6 space-y-2">
             {primaryPreview.effects.map(effect => <li key={effect}>{effect}</li>)}
           </ul>
         </DialogBody>
         <DialogFooter>
-          <Button variant="secondary" className="text-14" disabled={writeBusy} onClick={() => setPrimaryPreview(null)}>Cancel</Button>
-          <Button className="text-14" disabled={writeBusy} onClick={confirmPrimary}>{writeBusy ? "Saving…" : "Confirm primary property"}</Button>
+          <Button variant="ghost" disabled={writeBusy} onClick={() => setPrimaryPreview(null)}>Cancel</Button>
+          <Button variant="primary" disabled={writeBusy} onClick={confirmPrimary}>{writeBusy ? "Saving…" : "Confirm primary property"}</Button>
         </DialogFooter>
       </Dialog>}
     </Card>

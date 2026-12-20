@@ -365,22 +365,14 @@ describe("DashboardPageV2 sections", () => {
   it("renders the five command-center sections with jump-nav pills", async () => {
     renderPage();
 
-    // Wait for the initial load to settle (header greeting appears post-load).
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
-
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     expect(document.querySelector('[data-ui-density="comfortable"]')).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", {
-        name: /Good (morning|afternoon|evening), Waves/,
-        level: 1,
-      }),
-    ).toHaveClass("text-22");
     expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
     expect(screen.queryByText(/^Updated /)).not.toBeInTheDocument();
 
     // One anchor <section> per command-center section.
     // The first test pays for the cold load of every lazy section.
-    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 10000 });
+    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 20000 });
     for (const id of ["today", "growth", "profit", "retention", "cash"]) {
       expect(document.getElementById(id)).toBeInTheDocument();
       expect(document.getElementById(id).tagName).toBe("SECTION");
@@ -395,11 +387,11 @@ describe("DashboardPageV2 sections", () => {
         ),
       ).toBe(true);
     }
-  }, 15000);
+  }, 30000);
 
   it("keeps the existing cards, re-homed into their sections", async () => {
     renderPage();
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
 
     // TODAY — consolidated Alerts handoff + completion + collapsible extra reports
     expect(document.getElementById("today")).toContainElement(
@@ -545,17 +537,17 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("cash")).toContainElement(
       screen.getByText("Billing health"),
     );
-  }, 15000);
+  }, 30000);
 
   it("moves the period selector into the sticky bar and switches periods", async () => {
     renderPage();
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
 
-    const mtd = screen.getByRole("button", { name: "MTD" });
+    const mtd = screen.getByRole("button", { name: "This month" });
     expect(mtd).toBeInTheDocument();
 
     adminFetch.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "7D" }));
+    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
     // The period effects re-fetch core-kpis + the three attribution endpoints.
     await vi.waitFor(() => {
       const urls = adminFetch.mock.calls.map((c) => String(c[0]));
@@ -586,7 +578,7 @@ describe("DashboardPageV2 sections", () => {
     adminFetch.mockImplementation((path, options) => path.includes("/ebitda-bridge")
       ? Promise.reject(new Error("Unavailable")) : fetchFixture(path, options));
     renderPage();
-    await screen.findByText("profitability is unavailable.");
+    await screen.findByText("Could not load profitability.");
     await act(async () => {});
     const retry = screen.getAllByRole("button", { name: "Try again" })[0];
     const completedCalls = adminFetch.mock.calls.length;
@@ -652,7 +644,7 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
     const label = await screen.findByText("Service Completion");
     await waitFor(() => expect(label.parentElement.querySelector("polyline")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "7D" }));
+    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
     await waitFor(() => expect(within(document.getElementById("today")).getByText("Service Completion").parentElement.querySelector("polyline")).toBeNull());
   });
 
@@ -668,7 +660,7 @@ describe("DashboardPageV2 sections", () => {
 
     renderPage();
 
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     await waitFor(() => expect(screen.queryByText("Cash forecast & runway")).not.toBeInTheDocument());
     expect(screen.queryByText("Dashboard access requires an admin account.")).not.toBeInTheDocument();
     expect(screen.queryByText(/Some dashboard data could not be refreshed/)).not.toBeInTheDocument();
@@ -712,9 +704,9 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
 
     // Both failed cards stay on the page and say so.
-    expect(await screen.findByText("sales capture is unavailable.", {}, { timeout: 10000 })).toBeInTheDocument();
-    expect(screen.getByText("revenue by city is unavailable.")).toBeInTheDocument();
-    expect(screen.getByText("tech leaderboard is unavailable.")).toBeInTheDocument();
+    expect(await screen.findByText("Could not load sales capture.", {}, { timeout: 20000 })).toBeInTheDocument();
+    expect(screen.getByText("Could not load revenue by city.")).toBeInTheDocument();
+    expect(screen.getByText("Could not load tech leaderboard.")).toBeInTheDocument();
     for (const label of [
       "Google Reviews", "Call → Booking", "Net Plan Revenue", "Net Customers", "Retention",
       "Collection Rate", "AR Days", "Autopay Coverage", "Card Balance Owed",
@@ -725,7 +717,7 @@ describe("DashboardPageV2 sections", () => {
     }
     expect(screen.getAllByText("card balance not counted")).toHaveLength(2);
     expect(screen.getByText(/Online time-picker conversion/)).toHaveTextContent("unavailable");
-  }, 15000);
+  }, 30000);
 
   it("passes the alerts response's failed checks to the action inbox instead of All clear", async () => {
     const fetchFixture = adminFetch.getMockImplementation();

@@ -573,7 +573,7 @@ function inAppEnabled() {
  * eval) still get an ops_digest row here: that row is what the Activity feed
  * lists, and it is created only on the email's cadence.
  */
-async function deliverOpsDigest({ key, subject, text, html, link = null, metadata = {}, headline = null, summary = null, audience = null, count, newCount, itemKeys, ringOnFirstIdentity = false, ringAfterQuietClose, dedupeKey, dedupeWindowMs, refreshOnDedupe, fallOff = false, supersedePrior, trx = null, sendEmail }) {
+async function deliverOpsDigest({ key, subject, text, html, link = null, metadata = {}, headline = null, summary = null, audience = null, count, newCount, itemKeys, ringOnFirstIdentity = false, ringAfterQuietClose, dedupeKey, dedupeWindowMs, refreshOnDedupe, fallOff = false, supersedePrior, trx = null, onRing, sendEmail }) {
   if (typeof sendEmail !== 'function') throw new Error('deliverOpsDigest: sendEmail is required');
   if (!inAppEnabled()) {
     const result = await sendEmail();
@@ -651,7 +651,36 @@ async function deliverOpsDigest({ key, subject, text, html, link = null, metadat
   }
   logger.info(`[ops-digest] ${key}: recorded in-app (${row.id || 'suppressed'}) — email skipped`);
   await supersedeOlderDigests({ key, row, conn: trx, enabled: supersedePrior });
+  notifyDigestRing(onRing, row, key, trx);
   return { ok: true, channel: 'in_app', id: row.id || null };
+}
+
+function digestRowRang(row) {
+  if (!row?.id || row.suppressed) return false;
+  const meta = parseMeta(row.metadata);
+  if (meta.quiet === true || meta.feed === 'activity') return false;
+  return !row.deduped || (row.refreshed === true && row.rung === true);
+}
+
+function invokeDigestOnRing(onRing, row, key) {
+  try {
+    onRing(row);
+  } catch (err) {
+    logger.warn(`[ops-digest] ${key}: onRing hook failed (${err?.code || err?.name || 'error'})`);
+  }
+}
+
+function notifyDigestRing(onRing, row, key, trx = null) {
+  if (typeof onRing !== 'function' || !digestRowRang(row)) return;
+  if (!trx || trx === require('../models/db')) {
+    invokeDigestOnRing(onRing, row, key);
+    return;
+  }
+  let scope = trx;
+  for (let depth = 0; scope?.parentTransaction && depth < 32; depth += 1) scope = scope.parentTransaction;
+  if (typeof scope?.executionPromise?.then === 'function') {
+    scope.executionPromise.then(() => invokeDigestOnRing(onRing, row, key), () => {});
+  }
 }
 
 const SUPERSEDED_RESOLUTION = 'Replaced by a newer digest from the same check';

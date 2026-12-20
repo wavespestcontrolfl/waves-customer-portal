@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Loader2, Mic, MicOff } from "lucide-react";
 import { Button } from "../ui";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
-import { LiveWordsBubble, RecordingStatusPill } from "../tech/DictationButton";
+import { DictationStatusPill, dictationButtonLabel, LiveWordsBubble } from "../tech/DictationButton";
 
 function spliceComposerWithCaret(base, start, end, snippet) {
   const text = String(base || "");
@@ -235,21 +236,49 @@ function useSmsEscapeAbandon(active, abandon) {
   }, [active, abandon]);
 }
 
+export function SmsMicButton({ dictation, listening, disabled, onClick }) {
+  const starting = Boolean(dictation?.starting);
+  const uploading = Boolean(dictation?.uploading);
+  const label = dictationButtonLabel({ starting, uploading, listening, title: "Start voice dictation" });
+  const busyIcon = starting || uploading;
+  return (
+    <Button
+      variant={listening ? "danger" : "secondary"}
+      onClick={onClick}
+      disabled={disabled || uploading}
+      aria-busy={busyIcon || undefined}
+      aria-label={label}
+      title={label}
+      className={`sms-writing-tool ui-icon-action${listening || starting ? " animate-pulse" : ""}`}
+    >
+      {busyIcon ? <Loader2 size={16} strokeWidth={2.2} className="animate-spin" /> : listening ? <MicOff size={16} strokeWidth={2.2} /> : <Mic size={16} strokeWidth={2.2} />}
+    </Button>
+  );
+}
+
+const SMS_CAPTURE_BAR = {
+  starting: { testId: "sms-dictation-starting-bar", text: "Starting microphone… tap × or Esc to cancel" },
+  recording: { testId: "sms-dictation-recording-bar", text: "Recording… tap mic to finish or Esc to cancel" },
+};
+
 function SmsLivePreviewBar({ dictation }) {
-  const isRecording = Boolean(dictation?.recording && typeof dictation?.abandon === "function");
+  const state = dictation?.recording ? "recording" : dictation?.starting ? "starting" : null;
+  const bar = state ? SMS_CAPTURE_BAR[state] : null;
   const liveText = String(dictation?.liveText || "");
-  useSmsEscapeAbandon(isRecording, dictation?.abandon);
+  useSmsEscapeAbandon(Boolean(bar), dictation?.abandon);
   return (
     <>
-      {isRecording && (
-        <div className="mt-2 flex items-center gap-2" data-testid="sms-dictation-recording-bar">
-          <RecordingStatusPill
+      {bar && (
+        <div className="mt-2 flex items-center gap-2" data-testid={bar.testId}>
+          <DictationStatusPill
+            starting={state === "starting"}
+            recording={state === "recording"}
             elapsedSeconds={dictation.elapsedSeconds}
             audioLevel={dictation.audioLevel}
             onCancel={dictation.abandon}
             migrated
           />
-          <span className="text-12 text-ink-secondary">Recording… tap mic to finish or Esc to cancel</span>
+          <span className="text-12 text-ink-secondary">{bar.text}</span>
         </div>
       )}
       {liveText && (

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// Messenger channel inside the SMS section (owner 2026-12-19 consolidation):
-// Messenger moves out of More into the SMS channel bar for all staff roles,
-// keeping #tab=messenger deep links working and server-scoped for technicians.
+// Messenger tab (owner 2026-10-31): the tab always shows, for any staff role, with
+// the count of threads waiting for an answer, from the one-time summary read, in its label.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -54,43 +53,46 @@ function mount(role, entry = "/admin/communications") {
 
 const summaryCalls = () => fetch.mock.calls.filter(([url]) => String(url).includes("/admin/messenger/summary"));
 
-describe("Communications Messenger inside SMS", () => {
-  it("shows Messenger with no count inside the SMS channel bar when the summary cannot be read", async () => {
+const openMore = () => fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+
+describe("Communications Messenger tab", () => {
+  it("shows inside More with no count when the summary cannot be read", async () => {
     messengerSummary = null;
     mount("admin");
     await screen.findByText("Synthetic customer text");
     await waitFor(() => expect(summaryCalls()).toHaveLength(1));
-    expect(await screen.findByRole("button", { name: "Messenger" })).toBeInTheDocument();
+    openMore();
+    expect(await screen.findByRole("menuitem", { name: "Messenger" })).toBeInTheDocument();
   });
 
-  it("shows Messenger with the waiting count in the SMS channel bar, right after Portal, and not inside More", async () => {
+  it("shows inside More with the waiting count in its label, right after Portal", async () => {
     mount("admin");
     await screen.findByText("Synthetic customer text");
-    const item = await screen.findByRole("button", { name: "Messenger (3)" });
+    await waitFor(() => expect(summaryCalls()).toHaveLength(1));
+    openMore();
+    const item = await screen.findByRole("menuitem", { name: "Messenger (3)" });
     await waitFor(() => expect(item.previousElementSibling).toHaveTextContent("Portal (5)"));
     expect(summaryCalls()).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: /^More/ }));
-    expect(screen.queryByRole("menuitem", { name: /^Messenger/ })).not.toBeInTheDocument();
   });
 
   it("drops the count from the label when nothing waits", async () => {
     messengerSummary = { enabled: true, unanswered: 0 };
     mount("admin");
     await screen.findByText("Synthetic customer text");
-    expect(await screen.findByRole("button", { name: "Messenger" })).toBeInTheDocument();
+    openMore();
+    expect(await screen.findByRole("menuitem", { name: "Messenger" })).toBeInTheDocument();
   });
 
-  it("shows for a technician inside the SMS channel bar (without Portal)", async () => {
+  it("shows for a technician too inside More", async () => {
     mount("technician");
     await screen.findByText("Synthetic customer text");
-    expect(await screen.findByRole("button", { name: "Messenger (3)" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Portal/ })).not.toBeInTheDocument();
+    openMore();
+    expect(await screen.findByRole("menuitem", { name: "Messenger (3)" })).toBeInTheDocument();
   });
 
-  it("lands on the Messenger channel inside SMS from a #tab=messenger deep link", async () => {
+  it("lands on the Messenger tab from a #tab=messenger deep link", async () => {
     window.location.hash = "#tab=messenger";
     mount("admin", "/admin/communications#tab=messenger");
     expect(await screen.findByText("No Facebook messages yet.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Messenger/ })).toHaveAttribute("aria-pressed", "true");
   });
 });

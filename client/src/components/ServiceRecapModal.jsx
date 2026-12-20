@@ -545,7 +545,7 @@ export default function ServiceRecapModal({
               />
               {error && <ActionFeedback error className="tech-visit-feedback tech-visit-error-banner">{error}</ActionFeedback>}
               <div className="tech-visit-actions">
-                <Button variant="secondary" className="tech-visit-action" onClick={close} disabled={submitting}>Cancel</Button>
+                <Button variant="ghost" className="tech-visit-action" onClick={close} disabled={submitting}>Cancel</Button>
                 <Button
                   className="tech-visit-action tech-visit-complete"
                   onClick={() => handleSubmit(false)}
@@ -580,7 +580,6 @@ function RecapProducts({ products, catalogLoadFailed, selected, rates, productBy
           {products.map((product) => (
             <Button
               key={product.id}
-              variant="secondary"
               className="tech-visit-action tech-visit-product"
               aria-pressed={selected.has(product.id)}
               onClick={() => toggleProduct(product.id)}
@@ -631,7 +630,7 @@ function RecapMessage({ message, setMessage, drafting, handleDraft, includeComms
           placeholder="The recap your customer receives. Tap “Draft with AI” to generate from your note, then edit."
         />
       </Field>
-      <Button variant="secondary" className="tech-visit-action" onClick={handleDraft} loading={drafting}>
+      <Button className="tech-visit-action" onClick={handleDraft} loading={drafting}>
         {drafting ? 'Drafting…' : '✨ Draft with AI'}
       </Button>
       <label className="ui-choice-label tech-visit-choice">

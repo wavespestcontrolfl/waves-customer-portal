@@ -178,17 +178,17 @@ describe('CustomerMovingCardV2', () => {
     expect(await screen.findByTestId('moving-status')).toHaveTextContent('No move yet');
     expect(adminFetch).toHaveBeenCalledTimes(1);
     expect(adminFetch.mock.calls[0][0]).toBe(`/admin/customers/${CUSTOMER}/moves`);
-    expect(screen.getByRole('link', { name: 'Text moving link' })).toHaveAttribute('href', `/admin/communications?thread=${CUSTOMER}#tab=sms`);
+    expect(screen.getByRole('link', { name: 'Text link' })).toHaveAttribute('href', `/admin/communications?thread=${CUSTOMER}#tab=sms`);
   });
 
   it('a customer with no texts gets a new text to their phone; no phone disables the button', async () => {
     state.list = { moves: [], text: { phone: '+19415550100', hasTexts: false } };
     const { unmount } = render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
-    expect(await screen.findByRole('link', { name: 'Text moving link' })).toHaveAttribute('href', '/admin/communications?phone=%2B19415550100&action=sms#tab=sms');
+    expect(await screen.findByRole('link', { name: 'Text link' })).toHaveAttribute('href', '/admin/communications?phone=%2B19415550100&action=sms#tab=sms');
     unmount();
     state.list = { moves: [], text: { phone: null, hasTexts: false } };
     render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
-    expect(await screen.findByRole('button', { name: 'Text moving link' })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: 'Text link' })).toBeDisabled();
   });
 
   it('new-home estimate: start, open and blocked each show their own control', async () => {
@@ -232,9 +232,9 @@ describe('CustomerMovingCardV2', () => {
     expect(screen.queryByRole('link', { name: 'Estimate for new home' })).toBeNull();
   });
 
-  it('Email moving link posts the email route and reports the outcome', async () => {
+  it('Email link posts the email route and reports the outcome', async () => {
     render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Email moving link' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Email link' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Moving link emailed.');
     expect(adminFetch).toHaveBeenCalledWith(`/admin/customers/${CUSTOMER}/moving-email`, { method: 'POST', body: '{}' });
   });
@@ -242,19 +242,19 @@ describe('CustomerMovingCardV2', () => {
   it('a skipped email says why in plain words', async () => {
     state.email = { ok: false, sent: false, reason: 'email_opted_out' };
     render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Email moving link' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Email link' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Email not sent. This customer turned email off.');
   });
 
-  it('Copy moving link falls back to a selectable box when the clipboard is blocked', async () => {
+  it('Copy link falls back to a selectable box when the clipboard is blocked', async () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async () => { throw new Error('blocked'); }) } });
     render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy moving link' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy link' }));
     expect(await screen.findByLabelText('Moving link')).toHaveValue('https://wvs.example/m/abc');
     expect(adminFetch).toHaveBeenCalledWith(`/admin/customers/${CUSTOMER}/moving-link`, { method: 'POST', body: '{}' });
   });
 
-  it('Copy moving link does not write to the clipboard if the card unmounts before the request resolves', async () => {
+  it('Copy link does not write to the clipboard if the card unmounts before the request resolves', async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     let resolveLink;
@@ -266,7 +266,7 @@ describe('CustomerMovingCardV2', () => {
       return origImpl(url, opts);
     });
     const { unmount } = render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy moving link' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy link' }));
     unmount();
     resolveLink({ ok: true, status: 200, json: async () => ({ url: 'https://wvs.example/m/late' }) });
     await Promise.resolve();
@@ -354,7 +354,7 @@ describe('CustomerMovingCardV2', () => {
         <CustomerMovingCardV2 customerId={CUSTOMER} />
       </UiSurface>,
     );
-    const textLink = await screen.findByRole('link', { name: 'Text moving link' });
+    const textLink = await screen.findByRole('link', { name: 'Text link' });
     const startLink = screen.getByRole('link', { name: 'Estimate for new home' });
     const openLink = screen.getByRole('link', { name: 'Open new-home estimate' });
     for (const link of [textLink, startLink, openLink]) {

@@ -9,12 +9,18 @@ jest.mock('../services/visit-context/balance', () => ({
   zeroOpenInvoiceFacts: jest.fn(() => ({ balance: 0, count: 0, overdue: false, complete: true })),
   loadOpenSelfPayCandidateCustomerIds: jest.fn(),
 }));
+jest.mock('../services/billing-lane', () => ({
+  loadBatchMonthlyDuesEvidence: jest.fn(),
+}));
 jest.mock('../services/scheduling/day-view-batches', () => ({
   loadBatchPrepaidApplied: jest.fn(),
+  monthlyMembershipCustomerIds: jest.fn((services) => [...new Set((services || []).filter((s) => s.billing_mode === 'monthly_membership').map((s) => s.customer_id))]),
+  duesMonthKeysForDates: jest.fn(() => ['2026-12']),
 }));
 
 const autopayEligibility = require('../services/autopay-eligibility');
 const balance = require('../services/visit-context/balance');
+const billingLane = require('../services/billing-lane');
 const dayBatches = require('../services/scheduling/day-view-batches');
 const {
   WEEK_POOL_CONCURRENCY,
@@ -35,6 +41,7 @@ describe('week-view-batches', () => {
     autopayEligibility.customerOnAutopayFromMethods.mockReturnValue(false);
     balance.loadOpenSelfPayCandidateCustomerIds.mockResolvedValue(new Set());
     balance.openInvoiceFacts.mockResolvedValue({ balance: 120, count: 1, overdue: true, complete: true });
+    billingLane.loadBatchMonthlyDuesEvidence.mockResolvedValue({ resolve: () => false });
     dayBatches.loadBatchPrepaidApplied.mockResolvedValue(new Set());
   });
 
@@ -188,12 +195,14 @@ describe('week-view-batches', () => {
         ['openCandidates', () => { balance.loadOpenSelfPayCandidateCustomerIds.mockRejectedValue(new Error('open')); }],
         ['absentTechDays', (l) => { l.absentTechDays.mockRejectedValue(new Error('abs')); }],
         ['prepaidApplied', () => { dayBatches.loadBatchPrepaidApplied.mockRejectedValue(new Error('prepaid')); }],
+        ['monthlyDues', () => { billingLane.loadBatchMonthlyDuesEvidence.mockRejectedValue(new Error('dues')); }],
       ];
 
       for (const [name, inject] of failures) {
         jest.clearAllMocks();
         autopayEligibility.loadBatchStripePaymentMethods.mockResolvedValue(new Map());
         balance.loadOpenSelfPayCandidateCustomerIds.mockResolvedValue(new Set());
+        billingLane.loadBatchMonthlyDuesEvidence.mockResolvedValue({ resolve: () => false });
         dayBatches.loadBatchPrepaidApplied.mockResolvedValue(new Set());
         const loaders = baseLoaders();
         inject(loaders);
@@ -211,6 +220,10 @@ describe('week-view-batches', () => {
         if (name === 'checkoutInvoices') {
           expect(res.checkoutInvoicesResult.ok).toBe(false);
           expect(dayBatches.loadBatchPrepaidApplied).not.toHaveBeenCalled();
+        }
+        if (name === 'monthlyDues') {
+          expect(res.monthlyDuesResult.ok).toBe(false);
+          expect(res.monthlyDuesResult.error.message).toBe('dues');
         }
       }
       await new Promise((r) => setImmediate(r));

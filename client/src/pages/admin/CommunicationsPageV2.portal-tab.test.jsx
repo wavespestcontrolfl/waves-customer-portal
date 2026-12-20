@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// Portal channel inside the SMS section (owner 2026-12-19 consolidation):
-// Portal moves out of More into the SMS channel bar for admins only, while
-// preserving #tab=portal deep links and keeping technicians blocked from all
-// /admin/portal-inbox* requests.
+// Portal tab (owner 2026-10-31): the tab always shows for the owner, with the
+// open count from the one-time summary read in its label.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -26,8 +24,6 @@ beforeEach(() => {
     else if (path.endsWith("/blocked-numbers")) data = { numbers: [] };
     else if (path.endsWith("/admin/portal-inbox/summary")) data = summary;
     else if (path.endsWith("/admin/portal-inbox")) data = { enabled: true, cutoff: "2026-10-17T12:00:00.000Z", items: portalItems, olderItems: [], total: portalItems.length, older: { chats: 0, requests: 0 } };
-    else if (path.endsWith("/admin/messenger/summary")) data = { enabled: true, unanswered: 0 };
-    else if (path.endsWith("/admin/messenger/threads")) data = { enabled: true, threads: [] };
     else if (path.endsWith("/admin/notifications/bell-1/done")) data = { success: true, updated: true };
     return new Response(JSON.stringify(data), { status: 200, headers: { "Content-Type": "application/json" } });
   }));
@@ -36,7 +32,6 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();
-  window.location.hash = "";
 });
 
 function mount(role, entry = "/admin/communications") {
@@ -52,26 +47,28 @@ function mount(role, entry = "/admin/communications") {
 }
 
 const summaryCalls = () => fetch.mock.calls.filter(([url]) => String(url).includes("/admin/portal-inbox/summary"));
-const portalCalls = () => fetch.mock.calls.filter(([url]) => String(url).includes("/admin/portal-inbox"));
 
-describe("Communications Portal inside SMS", () => {
-  it("shows Portal with the open count inside the SMS channel bar (not inside More)", async () => {
+const openMore = () => fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+
+describe("Communications Portal tab", () => {
+  it("shows inside More with the open count in its label", async () => {
     mount("admin");
     await screen.findByText("Synthetic customer text");
-    expect(await screen.findByRole("button", { name: "Portal (5)" })).toBeInTheDocument();
+    await waitFor(() => expect(summaryCalls()).toHaveLength(1));
+    openMore();
+    expect(await screen.findByRole("menuitem", { name: "Portal (5)" })).toBeInTheDocument();
     expect(summaryCalls()).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: /^More/ }));
-    expect(screen.queryByRole("menuitem", { name: /^Portal/ })).not.toBeInTheDocument();
   });
 
-  it("lands on the Portal channel inside SMS from a #tab=portal deep link", async () => {
+  it("lands on the Portal tab from a #tab=portal deep link, and the label follows the list", async () => {
     window.location.hash = "#tab=portal";
     mount("admin", "/admin/communications#tab=portal");
     expect(await screen.findByText(/Nothing open/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Portal/ })).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByRole("button", { name: "More (Portal)" })).toBeInTheDocument();
+    window.location.hash = "";
   });
 
-  it("lists a booking-not-finished item under #tab=portal and marks it handled through the bell's own Done route", async () => {
+  it("lists a booking-not-finished item and marks it handled through the bell's own Done route", async () => {
     portalItems = [{
       kind: "booking", id: "bell-1", version: "0123456789abcdef0123456789abcdef", createdAt: "2026-10-31T15:00:00.000Z",
       customer: { id: "cust-7", firstName: "Jo", lastName: "Visitor", phone: "+19415550107", hasTexts: false },
@@ -86,17 +83,17 @@ describe("Communications Portal inside SMS", () => {
     const done = fetch.mock.calls.find(([url]) => String(url).includes("/admin/notifications/bell-1/done"));
     expect(done[1].method).toBe("PUT");
     expect(JSON.parse(done[1].body)).toEqual({ version: "0123456789abcdef0123456789abcdef", resolution: "Handled in Communications → Portal" });
+    window.location.hash = "";
   });
 
-  it("is never requested or shown for a technician (including #tab=portal deep links)", async () => {
-    window.location.hash = "#tab=portal";
-    mount("technician", "/admin/communications#tab=portal");
+  it("is never requested for a technician", async () => {
+    mount("technician");
     await screen.findByText("Synthetic customer text");
-    expect(portalCalls()).toHaveLength(0);
+    expect(summaryCalls()).toHaveLength(0);
     expect(screen.queryByRole("button", { name: /^Portal/ })).not.toBeInTheDocument();
   });
 
-  it("shows Portal with no count when the summary cannot be read", async () => {
+  it("shows inside More with no count when the summary cannot be read", async () => {
     fetch.mockImplementation(async (url) => {
       const path = new URL(String(url), "http://localhost").pathname;
       if (path.endsWith("/admin/portal-inbox/summary")) return new Response("{}", { status: 500 });
@@ -104,10 +101,11 @@ describe("Communications Portal inside SMS", () => {
     });
     mount("admin");
     await waitFor(() => expect(summaryCalls()).toHaveLength(1));
-    expect(await screen.findByRole("button", { name: "Portal" })).toBeInTheDocument();
+    openMore();
+    expect(await screen.findByRole("menuitem", { name: "Portal" })).toBeInTheDocument();
   });
 
-  it("refreshes channel counts when a mutation happens in PortalInboxTabV2", async () => {
+  it("refreshes tab badges when a mutation happens in PortalInboxTabV2", async () => {
     portalItems = [{
       kind: "booking", id: "bell-1", version: "0123456789abcdef0123456789abcdef", createdAt: "2026-10-31T15:00:00.000Z",
       customer: { id: "cust-7", firstName: "Jo", lastName: "Visitor", phone: "+19415550107", hasTexts: false },
@@ -120,5 +118,6 @@ describe("Communications Portal inside SMS", () => {
     summary = { enabled: true, count: 0 };
     fireEvent.click(screen.getByRole("button", { name: "Mark handled" }));
     await waitFor(() => expect(summaryCalls().length).toBeGreaterThan(before));
+    window.location.hash = "";
   });
 });

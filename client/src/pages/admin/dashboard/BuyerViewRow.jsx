@@ -1,8 +1,9 @@
+// admin-ui-standard: v1
 import { fmtMoney, fmtMoneyCompact } from "../../../components/dashboard/chartPrimitives";
 import DashboardFeed from "./DashboardFeed";
-import FormulaNote from "./FormulaNote";
 import { KpiGrid, KpiTile } from "./KpiTile";
 import { isBuyerViewPayload } from "./buyer-view-shape";
+import { formatETDateOnly } from "../../../lib/timezone";
 
 // Buyer view (/admin/dashboard/buyer-view): the six numbers a buyer of the business asks about, over the newest 12
 // stored months. A figure that is blank on the server (no data, or a part of the year not stored yet) shows a dash,
@@ -76,35 +77,17 @@ function tiles(data, arDays) {
   ];
 }
 
-function BasisList({ data }) {
-  const items = [
-    ["Revenue", data.revenue.basis],
-    ["Recurring share", data.recurring.basis],
-    ["Plan revenue kept", data.planRevenueKept && data.planRevenueKept.basis],
-    ["Gross margin", data.grossMargin.basis],
-    ["Owner-paid profit", data.ownerProfit.basis],
-    ["Office cost per stop", data.officeCost.basis],
-  ].filter(([, text]) => text);
-  return (
-    <FormulaNote summary="How these six are calculated">
-      <ul className="space-y-1.5">
-        {items.map(([name, text]) => (
-          <li key={name}><span className="font-medium text-zinc-900">{name}.</span> {text}</li>
-        ))}
-      </ul>
-    </FormulaNote>
-  );
-}
-
 export default function BuyerViewRow({ data, pending, onRetry, arDays = null }) {
   const ready = isBuyerViewPayload(data);
   return (
     <section aria-label="Buyer view" className="mb-6">
-      <div className="flex items-baseline justify-between gap-3 pb-1.5 border-b border-hairline border-zinc-200 mb-3">
-        <h2 className="text-18 font-medium leading-[1.35] text-zinc-900">Buyer view</h2>
-        <span className="text-right text-ui-caption text-ink-secondary">
-          {ready && data.months.count ? `${data.months.count} stored months to ${data.months.to?.slice(0, 7)}` : "The numbers a buyer asks about"}
-        </span>
+      <div className="mb-3 flex items-baseline justify-between gap-3">
+        <h3 className="m-0 text-18 font-medium leading-[1.35] text-[var(--waves-navy)]">Buyer view</h3>
+        {ready && data.months.count > 0 && (
+          <span className="text-14 text-ink-secondary">
+            {data.months.count} months to {formatETDateOnly(data.months.to, { month: "short", year: "numeric" })}
+          </span>
+        )}
       </div>
       <DashboardFeed value={ready ? data : null} pending={pending} label="buyer view" onRetry={onRetry}>
         {ready && (
@@ -117,7 +100,6 @@ export default function BuyerViewRow({ data, pending, onRetry, arDays = null }) 
                 {data.pnlIncompleteMonths.length} stored month(s) were written before the Stripe ledger finished syncing, so their cash figures can still change.
               </div>
             )}
-            <BasisList data={data} />
           </>
         )}
       </DashboardFeed>

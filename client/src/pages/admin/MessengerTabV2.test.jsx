@@ -178,7 +178,7 @@ describe("Messenger tab", () => {
   it("shows a plain error and keeps the text when Facebook refuses the reply", async () => {
     adminFetch.mockImplementation(async (url) => {
       if (url === "/admin/messenger/threads") return { enabled: true, threads, hasMore: false, unanswered: threads.filter((t) => !t.answered).length };
-      if (url.endsWith("/reply")) throw Object.assign(new Error("send_failed"), { status: 502, details: { error: "send_failed" } });
+      if (url.endsWith("/reply")) throw Object.assign(new Error("send_failed"), { status: 503, details: { error: "send_failed" } });
       if (url.endsWith("/read")) return { updated: 0 };
       return detailFor(open);
     });
@@ -495,7 +495,7 @@ describe("Messenger tab", () => {
         if (url.endsWith("/read")) return { updated: 0 };
         if (url.endsWith("/reply")) {
           calls += 1;
-          if (calls <= 2) throw Object.assign(new Error("send_failed"), { status: 502, details: { error: "send_failed" } });
+          if (calls <= 2) throw Object.assign(new Error("send_failed"), { status: 503, details: { error: "send_failed" } });
           return { sent: true, message: { id: "m-new" } };
         }
         return detailFor(open);

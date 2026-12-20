@@ -310,10 +310,11 @@ it('the mobile Week list opens the Protocol panel, as the Day list does', async 
   expect(await screen.findByText('Protocol panel week-visit on null')).toBeInTheDocument();
 });
 
-it('carries a newly saved project through Details before completion is reopened', async () => {
+async function openSavedReport(loadTypes = () => ({ types: {} })) {
   vi.stubGlobal('innerWidth', 390);
   const service = { id: 'wdo-service', customerName: 'WDO customer', status: 'confirmed', scheduledDate: '2026-09-12', completionProfile: { projectBacked: true, projectType: 'wdo_inspection' } };
-  vi.mocked(adminFetch).mockResolvedValue({ services: [service], technicians: [], products: [], types: [] });
+  vi.mocked(adminFetch).mockImplementation(async (url) => url === '/admin/projects/types'
+    ? loadTypes() : { services: [service], technicians: [], products: [], types: [] });
   render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
 
   fireEvent.click(await screen.findByRole('button', { name: 'Open mobile WDO customer' }));
@@ -322,7 +323,26 @@ it('carries a newly saved project through Details before completion is reopened'
   act(() => { projectModalState.props.onCreated(created); projectModalState.props.onViewDetails(created); });
 
   fireEvent.click(await screen.findByRole('button', { name: 'Complete details created-project' }));
-  expect(await screen.findByText('Existing report created-project')).toBeInTheDocument();
+  return screen.findByText('Existing report created-project');
+}
+
+it('carries a newly saved project through Details before completion is reopened', async () => {
+  expect(await openSavedReport()).toBeInTheDocument();
+});
+
+it('shows missing report fields and retries in place without closing the editor', async () => {
+  const loadTypes = vi.fn().mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ types: {} })
+    .mockResolvedValueOnce({ types: { wdo_inspection: { name: 'Inspection' } } });
+  const editor = await openSavedReport(loadTypes);
+  const retry = async () => fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText('Could not load report fields.')).toBeInTheDocument();
+  await retry();
+  await waitFor(() => expect(loadTypes).toHaveBeenCalledTimes(2));
+  await retry();
+  await waitFor(() => expect(loadTypes).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(screen.queryByText('Could not load report fields.')).not.toBeInTheDocument());
+  expect(editor).toBeInTheDocument();
 });
 
 
@@ -397,10 +417,10 @@ it('opens the selected visit from the target day instead of editing the partial 
   });
   render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
   await screen.findByText(/Earlier day/);
-  fireEvent.change(screen.getByLabelText('Search clients for upcoming appointments'), { target: { value: 'House' } });
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'House' } });
   fireEvent.click(await screen.findByRole('button', { name: /Quarterly service.*22 Sample Way/ }));
   expect(await screen.findByText('Complete details fresh')).toBeInTheDocument();
-  expect(screen.getByLabelText('Search clients for upcoming appointments')).toHaveValue('');
+  expect(screen.getByRole('searchbox', { name: 'Search' })).toHaveValue('');
 });
 
 function MissingAppointmentLink() {

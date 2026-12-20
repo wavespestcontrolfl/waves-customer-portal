@@ -79,7 +79,7 @@ describe('ScheduleClientSearch', () => {
       approximateCount: 1,
     });
     render(<ScheduleClientSearch onSelect={() => {}} />);
-    const input = screen.getByLabelText('Search clients for upcoming appointments');
+    const input = screen.getByRole('searchbox', { name: 'Search' });
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: 'Orlan Stompf' } });
     await waitFor(() => expect(screen.getByTestId('did-you-mean')).toBeInTheDocument(), { timeout: 2000 });
@@ -92,7 +92,7 @@ describe('ScheduleClientSearch', () => {
   it('shows no divider when the server returns only exact rows', async () => {
     vi.mocked(adminFetch).mockResolvedValue({ services: [svc('a1', 'c1', 'Orlan Stompf')] });
     render(<ScheduleClientSearch onSelect={() => {}} />);
-    const input = screen.getByLabelText('Search clients for upcoming appointments');
+    const input = screen.getByRole('searchbox', { name: 'Search' });
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: 'Orlan Stompf' } });
     await screen.findByText('Orlan Stompf', {}, { timeout: 2000 });
@@ -107,7 +107,7 @@ describe('CreateAppointmentModal customer picker', () => {
       ? reply({ customers: [exact, sound], total: 1, approximateCount: 1 })
       : reply({}))));
     render(<MemoryRouter><CreateAppointmentModal onClose={() => {}} onCreated={() => {}} onChange={() => {}} /></MemoryRouter>);
-    fireEvent.change(screen.getByPlaceholderText('Search by name or phone...'), { target: { value: 'Orlan Stompf' } });
+    fireEvent.change(screen.getByLabelText('Search customers by name or phone'), { target: { value: 'Orlan Stompf' } });
     await screen.findByText(/Stimpf/);
     expect(screen.getAllByTestId('did-you-mean')).toHaveLength(1);
     const text = document.body.textContent;

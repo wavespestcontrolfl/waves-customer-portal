@@ -1,6 +1,7 @@
+// admin-ui-standard: v1
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Badge, Button, cn, useConfirmDialog } from '../ui';
+import { Badge, Button, SearchInput, cn, useConfirmDialog } from '../ui';
 import { addETDays, etDateString } from '../../lib/timezone';
 import { useBulkSlotConflicts } from './useSlotConflicts';
 import { fetchSeriesMovePreview, isCollectivePreview } from './seriesMove';
@@ -367,8 +368,8 @@ export default function ScheduleListView({ technicians = [], onEdit, onRefresh, 
     setBulkBusy(false);
   };
 
-  const thClass = 'text-left text-11 uppercase tracking-label font-medium text-zinc-500 px-3 py-2 border-b border-hairline border-zinc-200 whitespace-nowrap';
-  const tdClass = 'px-3 py-2.5 text-13 border-b border-hairline border-zinc-100';
+  const thClass = 'text-left text-14 font-medium text-zinc-500 px-3 py-2 border-b border-hairline border-zinc-200 whitespace-nowrap';
+  const tdClass = 'px-3 py-2.5 text-14 border-b border-hairline border-zinc-100';
 
   const SortIndicator = ({ col }) => {
     if (sortCol !== col) return null;
@@ -385,7 +386,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onRefresh, 
       <button
         type="button"
         onClick={() => toggleSort(col)}
-        className="inline-flex items-center gap-0.5 uppercase tracking-label font-medium text-inherit hover:text-zinc-900 u-focus-ring"
+        className="inline-flex items-center gap-0.5 font-medium text-inherit hover:text-zinc-900 u-focus-ring"
       >
         {label}<SortIndicator col={col} />
       </button>
@@ -398,19 +399,19 @@ export default function ScheduleListView({ technicians = [], onEdit, onRefresh, 
       {/* Filter bar */}
       <div className="flex flex-wrap items-end gap-2 px-1">
         <label className="flex flex-col gap-0.5">
-          <span className="text-10 uppercase tracking-label text-zinc-500 font-medium">From</span>
+          <span className="text-14 text-zinc-500 font-medium">From</span>
           <input type="date" value={filterFrom} onChange={e => { setFilterFrom(e.target.value); setPage(1); }}
-            className="text-12 u-nums px-2 py-1.5 border-hairline border-zinc-300 rounded-sm" />
+            className="min-h-11 text-16 u-nums px-2 py-1.5 border-hairline border-zinc-300 rounded-sm" />
         </label>
         <label className="flex flex-col gap-0.5">
-          <span className="text-10 uppercase tracking-label text-zinc-500 font-medium">To</span>
+          <span className="text-14 text-zinc-500 font-medium">To</span>
           <input type="date" value={filterTo} onChange={e => { setFilterTo(e.target.value); setPage(1); }}
-            className="text-12 u-nums px-2 py-1.5 border-hairline border-zinc-300 rounded-sm" />
+            className="min-h-11 text-16 u-nums px-2 py-1.5 border-hairline border-zinc-300 rounded-sm" />
         </label>
         <label className="flex flex-col gap-0.5">
-          <span className="text-10 uppercase tracking-label text-zinc-500 font-medium">Status</span>
+          <span className="text-14 text-zinc-500 font-medium">Status</span>
           <select value={filterStatus} onChange={e => { setFilterStatus(e.target.value); setPage(1); }}
-            className="text-12 px-2 py-1.5 border-hairline border-zinc-300 rounded-sm">
+            className="min-h-11 text-16 px-2 py-1.5 border-hairline border-zinc-300 rounded-sm">
             <option value="">All</option>
             <option value="pending">Pending</option>
             <option value="confirmed">Confirmed</option>
@@ -421,41 +422,39 @@ export default function ScheduleListView({ technicians = [], onEdit, onRefresh, 
           </select>
         </label>
         <label className="flex flex-col gap-0.5">
-          <span className="text-10 uppercase tracking-label text-zinc-500 font-medium">Tech</span>
+          <span className="text-14 text-zinc-500 font-medium">Tech</span>
           <select value={filterTech} onChange={e => { setFilterTech(e.target.value); setPage(1); }}
-            className="text-12 px-2 py-1.5 border-hairline border-zinc-300 rounded-sm">
+            className="min-h-11 text-16 px-2 py-1.5 border-hairline border-zinc-300 rounded-sm">
             <option value="">All</option>
             <option value="unassigned">Unassigned</option>
             {technicians.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
         </label>
         <label className="flex flex-col gap-0.5">
-          <span className="text-10 uppercase tracking-label text-zinc-500 font-medium">Prepaid</span>
+          <span className="text-14 text-zinc-500 font-medium">Prepaid</span>
           <select value={filterPrepaid} onChange={e => { setFilterPrepaid(e.target.value); setPage(1); }}
-            className="text-12 px-2 py-1.5 border-hairline border-zinc-300 rounded-sm">
+            className="min-h-11 text-16 px-2 py-1.5 border-hairline border-zinc-300 rounded-sm">
             <option value="">All</option>
             <option value="true">Prepaid</option>
             <option value="false">Not prepaid</option>
           </select>
         </label>
-        <label className="flex flex-col gap-0.5">
-          <span className="text-10 uppercase tracking-label text-zinc-500 font-medium">Search</span>
-          <input type="text" value={filterSearch} onChange={e => { setFilterSearch(e.target.value); setPage(1); }}
-            placeholder="Name or service…"
-            className="text-12 px-2 py-1.5 border-hairline border-zinc-300 rounded-sm w-36" />
-        </label>
+        <div className="w-full md:w-52">
+          <SearchInput aria-label="Search" value={filterSearch}
+            onChange={e => { setFilterSearch(e.target.value); setPage(1); }} />
+        </div>
         <div className="flex-1" />
-        {!loading && !loadError && <span className="text-12 text-zinc-500 u-nums self-end pb-1.5">{total} results</span>}
+        {!loading && !loadError && <span className="text-14 text-zinc-500 u-nums self-end pb-1.5">{total} results</span>}
       </div>
 
       {/* Bulk actions toolbar */}
       {canBulk && selected.size > 0 && (
-        <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-zinc-900 text-white rounded-sm text-12">
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-zinc-900 text-white rounded-sm text-14">
           <span className="u-nums font-medium">{selected.size} selected</span>
           <span className="text-zinc-500">·</span>
           <select value={bulkAction}
             onChange={e => { setBulkAction(e.target.value); setBulkWaiveCardHoldFee(false); setBulkNotify(e.target.value === 'cancel' ? 'text' : 'none'); }}
-            className="text-12 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
+            className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
             <option value="">Choose action…</option>
             <option value="reassign">Reassign tech</option>
             <option value="reschedule">Reschedule</option>
@@ -464,24 +463,24 @@ export default function ScheduleListView({ technicians = [], onEdit, onRefresh, 
           </select>
           {bulkAction === 'reassign' && (
             <select value={bulkTechId} onChange={e => setBulkTechId(e.target.value)}
-              className="text-12 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
+              className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
               <option value="">Unassign</option>
               {technicians.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           )}
           {bulkAction === 'reschedule' && (
             <input type="date" value={bulkDate} onChange={e => setBulkDate(e.target.value)}
-              className="text-12 u-nums px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600" />
+              className="min-h-11 text-16 u-nums px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600" />
           )}
           {(bulkAction === 'reschedule' || bulkAction === 'cancel') && (
             <select value={bulkNotify} onChange={e => setBulkNotify(e.target.value)}
-              className="text-12 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
+              className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
               <option value="text">Text each customer</option>
               <option value="none">Don&rsquo;t send notifications</option>
             </select>
           )}
           {bulkAction === 'cancel' && (
-            <label className="flex items-center gap-1.5 text-12 text-zinc-300 select-none cursor-pointer">
+            <label className="flex items-center gap-1.5 text-14 text-zinc-300 select-none cursor-pointer">
               <input
                 type="checkbox"
                 checked={bulkWaiveCardHoldFee}
@@ -495,9 +494,9 @@ export default function ScheduleListView({ technicians = [], onEdit, onRefresh, 
             <>
               <input type="number" value={bulkPrepaidAmount} onChange={e => setBulkPrepaidAmount(e.target.value)}
                 placeholder="$" min="0" step="0.01"
-                className="text-12 u-nums px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600 w-20" />
+                className="min-h-11 text-16 u-nums px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600 w-20" />
               <select value={bulkPrepaidMethod} onChange={e => setBulkPrepaidMethod(e.target.value)}
-                className="text-12 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
+                className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
                 <option value="cash">Cash</option>
                 <option value="zelle">Zelle</option>
                 <option value="venmo">Venmo</option>
@@ -508,26 +507,23 @@ export default function ScheduleListView({ technicians = [], onEdit, onRefresh, 
             </>
           )}
           {bulkAction && (
-            // variant=secondary, not primary + white overrides: cn() is plain
-            // clsx, so the old bg-white/text-zinc-900 overrides lost the
-            // stylesheet-order conflict and rendered Apply black-on-black.
             <Button
-              size="sm"
-              variant="secondary"
+              density="comfortable"
+              variant="primary"
               onClick={executeBulkAction}
               // loading: a bulk action must not read selection meta while
               // the save-driven refresh is still in flight (Codex #3868 r4).
               disabled={bulkBusy || loading || loadError || (bulkAction === 'reschedule' && !bulkDate) || (bulkAction === 'mark_prepaid' && !bulkPrepaidAmount)}
-              className="rounded-sm"
+              className="min-h-11"
             >
               {bulkBusy ? 'Applying…' : 'Apply'}
             </Button>
           )}
           <div className="flex-1" />
           <button type="button" onClick={() => setSelected(new Set())}
-            className="text-11 text-zinc-400 hover:text-white">Clear</button>
+            className="min-h-11 px-2 text-14 text-white">Clear</button>
           {bulkAction === 'reschedule' && (bulkConflicts.conflictCount > 0 || bulkConflicts.truncated) && (
-            <span className="basis-full text-11" style={{ color: '#FDE68A' }}>
+            <span className="basis-full text-14" style={{ color: 'var(--waves-gold)' }}>
               {bulkConflicts.conflictCount > 0
                 ? `⚠️ ${bulkConflicts.conflictCount} of the selected visits overlap existing appointments on ${bulkDate}.`
                 : '⚠️ Overlap check covered only the first 25 selected visits.'}
@@ -535,7 +531,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onRefresh, 
             </span>
           )}
           {bulkCancelPlanNotice && (
-            <span className="basis-full text-11" style={{ color: '#FDE68A' }}>
+            <span className="basis-full text-14" style={{ color: 'var(--waves-gold)' }}>
               ⚠️ {bulkCancelPlanNotice}
             </span>
           )}
@@ -569,7 +565,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onRefresh, 
           </thead>
           <tbody>
             {loading && (
-              <tr><td colSpan={colCount} className="px-3 py-8 text-center text-zinc-400 text-13">Loading…</td></tr>
+              <tr><td colSpan={colCount} className="px-3 py-8 text-center text-zinc-400 text-14">Loading…</td></tr>
             )}
             {!loading && loadError && (
               <tr><td colSpan={colCount} className="px-3 py-8 text-center text-14">
@@ -578,7 +574,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onRefresh, 
               </td></tr>
             )}
             {!loading && !loadError && sorted.length === 0 && (
-              <tr><td colSpan={colCount} className="px-3 py-8 text-center text-zinc-400 text-13">No appointments match your filters</td></tr>
+              <tr><td colSpan={colCount} className="px-3 py-8 text-center text-zinc-400 text-14">No appointments match your filters</td></tr>
             )}
             {!loading && sorted.map(s => {
               const isSelected = selected.has(s.id);
@@ -620,7 +616,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onRefresh, 
                   <td className={tdClass}>
                     {Number(s.prepaidAmount ?? s.checkoutPrepaidCredit) > 0 ? (
                       <span
-                        className="inline-flex items-center rounded-full uppercase tracking-label font-medium"
+                        className="inline-flex items-center rounded-full font-medium"
                         style={{ height: 18, padding: '0 8px', background: '#DCFCE7', color: '#166534', fontSize: 10 }}
                       >Paid</span>
                     ) : <span className="text-zinc-300">—</span>}
@@ -639,10 +635,10 @@ export default function ScheduleListView({ technicians = [], onEdit, onRefresh, 
       {total > 50 && (
         <div className="flex items-center justify-center gap-3 py-2">
           <button type="button" disabled={page <= 1} onClick={() => setPage(p => p - 1)}
-            className="text-12 px-3 py-1 border-hairline border-zinc-300 rounded-sm disabled:opacity-40">Prev</button>
-          <span className="text-12 u-nums text-zinc-500">Page {page} of {Math.ceil(total / 50)}</span>
+            className="min-h-11 text-14 px-3 py-1 waves-seg-btn rounded-sm disabled:opacity-40">Prev</button>
+          <span className="text-14 u-nums text-zinc-500">Page {page} of {Math.ceil(total / 50)}</span>
           <button type="button" disabled={page >= Math.ceil(total / 50)} onClick={() => setPage(p => p + 1)}
-            className="text-12 px-3 py-1 border-hairline border-zinc-300 rounded-sm disabled:opacity-40">Next</button>
+            className="min-h-11 text-14 px-3 py-1 waves-seg-btn rounded-sm disabled:opacity-40">Next</button>
         </div>
       )}
     </div>

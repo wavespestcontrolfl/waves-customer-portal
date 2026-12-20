@@ -3,6 +3,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { CHART_ALERT, CHART_SUCCESS, CHART_WARN } from "../../../components/dashboard/chartPrimitives";
 import { KpiGrid, KpiTile } from "./KpiTile";
 import MarginByLineBars from "./MarginByLineBars";
 
@@ -28,7 +29,7 @@ describe("KpiTile target-store integration", () => {
       />,
     );
     // 40 vs target 60 (band 3) → bad → the ring strokes alert red.
-    expect(container.innerHTML).toContain("#C8312F");
+    expect(container.innerHTML).toContain(CHART_ALERT);
   });
 
   it("falls back to the built-in default target while the store is unfetched", () => {
@@ -41,17 +42,17 @@ describe("KpiTile target-store integration", () => {
         chart={{ kind: "gauge", value: 56, max: 100 }}
       />,
     );
-    // 56 ≥ default target 55 → good → emerald ring, no alert red.
-    expect(container.innerHTML).toContain("#10B981");
-    expect(container.innerHTML).not.toContain("#C8312F");
+    // 56 ≥ default target 55 → good → green ring, no alert red.
+    expect(container.innerHTML).toContain(CHART_SUCCESS);
+    expect(container.innerHTML).not.toContain(CHART_ALERT);
   });
 
   it("matches MarginByLineBars at 45%, 48%, and 55% with default gross_margin thresholds", () => {
-    for (const [pct, expectedHex, expectedRgb] of [
-      [45, "#F59E0B", "rgb(245, 158, 11)"],
-      [48, "#F59E0B", "rgb(245, 158, 11)"],
-      [55, "#10B981", "rgb(16, 185, 129)"],
-      [44.9, "#C8312F", "rgb(200, 49, 47)"],
+    for (const [pct, color, barColor] of [
+      [45, CHART_WARN, "rgb(245, 158, 11)"],
+      [48, CHART_WARN, "rgb(245, 158, 11)"],
+      [55, CHART_SUCCESS, "rgb(16, 185, 129)"],
+      [44.9, CHART_ALERT, "rgb(200, 49, 47)"],
     ]) {
       const tile = render(
         <KpiTile
@@ -62,7 +63,7 @@ describe("KpiTile target-store integration", () => {
           chart={{ kind: "gauge", value: pct, max: 100 }}
         />,
       );
-      expect(tile.container.innerHTML).toContain(expectedHex);
+      expect(tile.container.innerHTML).toContain(color);
       tile.unmount();
 
       const bars = render(
@@ -71,7 +72,7 @@ describe("KpiTile target-store integration", () => {
           targetPct={55}
         />,
       );
-      expect(bars.container.innerHTML).toContain(expectedRgb);
+      expect(bars.container.innerHTML).toContain(barColor);
       bars.unmount();
     }
   });
@@ -105,8 +106,8 @@ describe("KpiTile target-store integration", () => {
     // 40 < target 70 would be red — but n=2 is noise, not a verdict. The
     // ring must stay neutral too: the target is withheld from it, so a few
     // favorable samples can't paint a green "meets target" either.
-    expect(container.innerHTML).not.toContain("#C8312F");
-    expect(container.innerHTML).not.toContain("#10B981");
+    expect(container.innerHTML).not.toContain(CHART_ALERT);
+    expect(container.innerHTML).not.toContain(CHART_SUCCESS);
     expect(container.firstChild.className).toContain("opacity-70");
     expect(screen.getByText(/n=2 — low sample/)).toBeInTheDocument();
   });
@@ -121,7 +122,7 @@ describe("KpiTile target-store integration", () => {
         value="$130.00"
       />,
     );
-    expect(screen.getByText("$130.00").className).toContain("text-emerald-600");
+    expect(screen.getByText("$130.00").className).toContain("--waves-tint-success-ink");
   });
 
   it("keeps the caller-passed alert for tiles without a resolvable target", () => {
@@ -165,7 +166,7 @@ describe("KpiTile target-store integration", () => {
       />,
     );
     const num = screen.getByText("$96.00");
-    expect(num.className).toContain("text-amber-600");
+    expect(num.className).toContain("--waves-tint-warn-ink");
     expect(num.className).not.toContain("text-alert-fg");
   });
 });

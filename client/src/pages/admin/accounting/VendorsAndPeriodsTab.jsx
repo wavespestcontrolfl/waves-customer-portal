@@ -181,7 +181,7 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
               <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="sync-to">To</label>
               <Input id="sync-to" type="date" value={syncTo} onChange={(e) => setSyncTo(e.target.value)} />
             </div>
-            <Button variant="secondary" loading={syncBusy} onClick={() => handleSync(true)}>Preview Dry Run</Button>
+            <Button loading={syncBusy} onClick={() => handleSync(true)}>Preview Dry Run</Button>
             <Button variant="primary" loading={syncBusy} onClick={() => handleSync(false)}>Sync to GL</Button>
           </div>
           {syncResult ? (
@@ -226,10 +226,10 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
               <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="lock-notes">Close / Lock Note</label>
               <Input id="lock-notes" placeholder="e.g. Oct 2026 bank & card statements reconciled" value={lockNotes} onChange={(e) => setLockNotes(e.target.value)} />
             </div>
-            <Button variant="secondary" loading={periodBusy} onClick={() => handlePeriodAction(lockMonth, "close", lockNotes)}>
+            <Button loading={periodBusy} onClick={() => handlePeriodAction(lockMonth, "close", lockNotes)}>
               Soft Close
             </Button>
-            <Button variant="secondary" loading={periodBusy} onClick={() => handlePeriodAction(lockMonth, "lock", lockNotes)}>
+            <Button loading={periodBusy} onClick={() => handlePeriodAction(lockMonth, "lock", lockNotes)}>
               Lock Period
             </Button>
           </div>
@@ -259,11 +259,11 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
                   <TD data-label="Notes" className="text-[var(--text-secondary)]">{p.notes || "—"}</TD>
                   <TD align="right" className="space-x-2 whitespace-nowrap">
                     {p.status !== "locked" ? (
-                      <Button variant="secondary" size="sm" onClick={() => handlePeriodAction(p.period_month, "lock", "Locked via Close Books")}>
+                      <Button size="sm" onClick={() => handlePeriodAction(p.period_month, "lock", "Locked via Close Books")}>
                         Lock
                       </Button>
                     ) : (
-                      <Button variant="secondary" size="sm" onClick={() => handlePeriodAction(p.period_month, "reopen", "Reopened for CPA adjustment")}>
+                      <Button size="sm" onClick={() => handlePeriodAction(p.period_month, "reopen", "Reopened for CPA adjustment")}>
                         Reopen
                       </Button>
                     )}
@@ -286,7 +286,7 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
                 {summary1099.unlinked_contractor_count > 0 ? ` · Unlinked contractor JEs: ${summary1099.unlinked_contractor_count}` : ""}
               </Badge>
             ) : null}
-            <MobileCreateAction variant="secondary" size="sm" onClick={() => setVendorOpen(true)}>Add Vendor</MobileCreateAction>
+            <MobileCreateAction size="sm" onClick={() => setVendorOpen(true)}>Add Vendor</MobileCreateAction>
           </div>
         </CardHeader>
         <CardBody className="p-0">
@@ -371,7 +371,7 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setVendorOpen(false)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setVendorOpen(false)}>Cancel</Button>
             <Button variant="primary" type="submit" loading={vSaving}>Save Vendor</Button>
           </DialogFooter>
         </form>

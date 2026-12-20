@@ -4,6 +4,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PricingLogicPanel from "./PricingLogicPanel";
 
@@ -13,6 +14,7 @@ const reply = (data, status = 200) => ({ ok: status < 300, status, json: async (
 
 let stored; // what the server holds
 let saves; // every save sent, in order
+let audit; // the server's list of edits
 let answer; // (body sent) => the server's reply
 let reading; // a read waits for this
 
@@ -24,9 +26,11 @@ beforeEach(() => {
     rule: { service_key: "lawn_care", tier_qualifier: true, max_discount_pct: "0.15", exclude_from_pct_discount: false, flat_credit: null, flat_credit_min_tier: null, notes: "" },
   };
   saves = [];
+  audit = [];
   reading = Promise.resolve();
   answer = (body) => {
     if (body.data) stored.setting = body.data;
+    audit.push({ config_key: "test_fees", changed_by: "Fixture operator", changed_at: "2026-12-01T12:00:00Z" });
     return reply({ success: true, data: body.data });
   };
   vi.stubGlobal("localStorage", { getItem: (key) => (key === "waves_admin_user" ? JSON.stringify({ role: "admin" }) : "synthetic-token") });
@@ -39,20 +43,27 @@ beforeEach(() => {
     await reading;
     if (path === "/lawn-brackets") return reply({ tracks: { st_augustine: stored.lawn, bermuda: stored.bermuda } });
     if (path === "/discount-rules") return reply({ rules: [stored.rule] });
+    if (path.startsWith("/audit-log")) return reply({ logs: [...audit] });
     return reply({ configs: [{ config_key: "test_fees", name: "Test fees", category: "global", data: stored.setting }] });
   }));
 });
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const openCategory = (label) => fireEvent.click(screen.getByRole("button", { name: label }));
-const openFees = async () => { openCategory("Constants"); fireEvent.click(await screen.findByRole("button", { name: "Test fees" })); };
-const open = async (category, ready) => {
-  render(<PricingLogicPanel />);
-  if (category === "Constants") await openFees(); else openCategory(category);
+const tap = (name) => fireEvent.click(screen.getByRole("button", { name }));
+const openService = (label) => {
+  if (screen.queryByRole("button", { name: "All prices" })) tap("All prices");
+  tap(label);
+};
+const openFees = async () => { openService("Labor & fees"); await screen.findByText("Test fees"); };
+const show = () => render(<MemoryRouter><PricingLogicPanel /></MemoryRouter>);
+const open = async (service, ready) => {
+  show();
+  openService(service);
   await screen.findByText(ready);
   await unlocked();
 };
+const search = (text) => fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: text } });
 const boxes = () => screen.getAllByTitle("Click to edit");
 const unlocked = () => waitFor(() => boxes().forEach((box) => expect(box).toBeEnabled()));
 const expectAllLocked = () => boxes().forEach((box) => expect(box).toBeDisabled());
@@ -83,7 +94,7 @@ const strictServer = () => {
 
 describe("a price box", () => {
   it("saves nothing when it is cleared, untouched, unchanged or cancelled, and saves a typed 0", async () => {
-    await open("Constants", "trip");
+    await open("Labor & fees", "trip");
     type(cell("trip"), "", null);
     type(cell("trip"), null, null);
     type(cell("trip"), "50.0", null);
@@ -99,7 +110,7 @@ describe("a price box", () => {
 
   it("shows the typed price and locks every box until the server answers, then shows the old price if it was refused", async () => {
     const held = heldAnswers();
-    await open("Constants", "trip");
+    await open("Labor & fees", "trip");
     type(cell("trip"), "55");
     expect(cell("trip")).toHaveTextContent("55");
     expectAllLocked();
@@ -110,7 +121,7 @@ describe("a price box", () => {
   });
 
   it("is a switch for yes or no, and a dash where nothing is stored", async () => {
-    await open("Constants", "trip");
+    await open("Labor & fees", "trip");
     const rows = within(screen.getByRole("table")).getAllByRole("row");
     expect(within(rows[2]).getAllByRole("cell")[0]).toHaveTextContent("—");
     expect(within(rows[2]).getAllByRole("button")).toHaveLength(1);
@@ -121,7 +132,7 @@ describe("a price box", () => {
   });
 
   it("comes without a one-tap row delete or a row of zeros", async () => {
-    await open("Constants", "trip");
+    await open("Labor & fees", "trip");
     expect(screen.queryByRole("button", { name: /Delete row/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Add row/ })).not.toBeInTheDocument();
   });
@@ -130,7 +141,7 @@ describe("a price box", () => {
 describe("one save at a time", () => {
   it("opens no second box during a save, and builds the next edit on the saved one", async () => {
     const held = heldAnswers();
-    await open("Constants", "trip");
+    await open("Labor & fees", "trip");
     type(cell("trip"), "55");
     fireEvent.click(cell("rush"));
     expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
@@ -147,7 +158,7 @@ describe("one save at a time", () => {
 
   it("does not carry a refused value into the next save", async () => {
     const held = heldAnswers();
-    await open("Constants", "trip");
+    await open("Labor & fees", "trip");
     type(cell("trip"), "9999");
     await act(async () => held[0]({ error: "trip is too high" }, 400));
     await unlocked();
@@ -155,11 +166,11 @@ describe("one save at a time", () => {
     expect(saves[1].data).toEqual({ ...DATA, rush: 25 });
   });
 
-  it("stays locked when the category is closed and opened again during a save", async () => {
+  it("stays locked when the service is closed and opened again during a save", async () => {
     const held = heldAnswers();
-    await open("Constants", "trip");
+    await open("Labor & fees", "trip");
     type(cell("trip"), "55");
-    openCategory("Pest");
+    openService("Pest");
     await openFees();
     expectAllLocked();
     await act(async () => held[0]());
@@ -168,11 +179,11 @@ describe("one save at a time", () => {
   });
 
   it("is locked while prices are being read again, so no open box changes underneath", async () => {
-    await open("Constants", "trip");
+    await open("Labor & fees", "trip");
     let land;
     reading = new Promise((resolve) => { land = resolve; });
     stored.setting = { ...DATA, rush: 22 }; // changed elsewhere
-    openCategory("Pest");
+    openService("Pest");
     await openFees();
     expectAllLocked();
     await act(async () => land());
@@ -184,7 +195,7 @@ describe("one save at a time", () => {
 describe("a setting that changed elsewhere", () => {
   it("shows the current values, writes back nothing old, and takes the edit when it is made again", async () => {
     strictServer();
-    await open("Constants", "trip");
+    await open("Labor & fees", "trip");
     stored.setting = { ...DATA, trip: 60, rush: 22 };
     type(cell("trip"), "55");
 
@@ -203,7 +214,7 @@ describe("a setting that changed elsewhere", () => {
   it.each([["a setting", DATA], ["an empty setting", null]])("keeps text edited from an older copy of %s, and refuses it however often it is saved", async (_name, older) => {
     strictServer();
     stored.setting = older;
-    render(<PricingLogicPanel />);
+    show();
     await openFees();
     fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
     const box = screen.getByLabelText("Configuration JSON");
@@ -220,13 +231,13 @@ describe("a setting that changed elsewhere", () => {
     expect(stored.setting).toEqual({ ...DATA, trip: 60 });
   });
 
-  it("keeps the text when its save is refused after the person has opened another category", async () => {
+  it("keeps the text when its save is refused after the person has opened another service", async () => {
     const held = heldAnswers();
-    await open("Constants", "trip");
+    await open("Labor & fees", "trip");
     fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
     fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: '{"trip":51}' } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    openCategory("Pest");
+    openService("Pest");
     await act(async () => held[0]({ error: CHANGED, data: DATA }, 409));
     expect(await screen.findByText(/Cancel to see the current values/)).toBeInTheDocument();
 
@@ -242,14 +253,14 @@ describe("rows replaced by a text save", () => {
   it("puts the next edit on the row the screen shows, never on the row that used to be there", async () => {
     strictServer();
     const held = heldAnswers();
-    await open("Constants", "trip");
+    await open("Labor & fees", "trip");
     fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
     const replaced = { ...DATA, ladder: [{ sqft: 500, price: 8, custom: false }, ...DATA.ladder] };
     fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: JSON.stringify(replaced) } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled(); // the save is already on its way
 
-    openCategory("Pest");
+    openService("Pest");
     await openFees();
     expect(screen.getByLabelText("Configuration JSON")).toBeDisabled(); // still the text, not the old rows
     await act(async () => held[0]());
@@ -262,32 +273,86 @@ describe("rows replaced by a text save", () => {
 });
 
 describe("a save and the rest of the tab", () => {
-  it("still reports a failure after the person has opened another category", async () => {
+  it("still reports a failure after the person has opened another service", async () => {
     const held = heldAnswers();
-    await open("Constants", "trip");
+    await open("Labor & fees", "trip");
     type(cell("trip"), "55");
-    openCategory("Pest");
+    openService("Pest");
     await act(async () => held[0]({ error: "The server is busy" }, 500));
     expect(await screen.findByText("Save failed: Test fees. The server is busy")).toBeInTheDocument();
   });
 
-  it("reads the prices again when a category opens, after the save before it", async () => {
+  it("reads the prices again when a service opens, after the save before it", async () => {
     const held = heldAnswers();
-    await open("Constants", "trip");
+    await open("Labor & fees", "trip");
     type(cell("trip"), "55");
-    openCategory("Pest");
+    openService("Pest");
     await openFees();
     await act(async () => held[0]());
     await waitFor(() => expect(cell("trip")).toHaveTextContent("55"));
 
     stored.setting = { ...DATA, trip: 61 }; // changed elsewhere
-    openCategory("Pest");
+    openService("Pest");
     await openFees();
     await waitFor(() => expect(cell("trip")).toHaveTextContent("61"));
   });
 });
 
+describe("a save seen from another list", () => {
+  it("shows one policy in the rules and in the setting that the server keeps equal, whichever was saved", async () => {
+    stored.setting = { tier_qualifier: true };
+    answer = (body) => {
+      const { tier_qualifier } = body.data || body;
+      stored.setting = { tier_qualifier };
+      stored.rule = { ...stored.rule, tier_qualifier };
+      return reply({ success: true });
+    };
+    show();
+    search("tier qualifier");
+    fireEvent.click(await screen.findByRole("button", { name: "Test fees" }));
+    const rule = () => screen.getByRole("switch", { name: "lawn_care tier qualifier" });
+    const setting = () => screen.getByRole("switch", { name: "tier qualifier" });
+    const policies = () => [rule(), setting()].map((box) => box.getAttribute("aria-checked"));
+    await waitFor(() => expect(rule()).toBeEnabled());
+
+    fireEvent.click(rule());
+    await waitFor(() => expect(setting()).toBeEnabled());
+    expect(policies()).toEqual(["false", "false"]);
+
+    fireEvent.click(setting());
+    await waitFor(() => expect(rule()).toBeEnabled());
+    expect(policies()).toEqual(["true", "true"]);
+    expect(saves).toHaveLength(2);
+  });
+
+  it("is in Price history, also when history was opened before the save had landed", async () => {
+    const held = heldAnswers();
+    await open("Labor & fees", "trip");
+    type(cell("trip"), "55");
+    openService("Price history");
+    await act(async () => {}); // a read that does not wait for the save ends here, without it
+    await act(async () => held[0]());
+    expect(await screen.findByText("test_fees")).toBeInTheDocument();
+  });
+});
+
 describe("lawn prices and discount rules", () => {
+  it("keeps a row that a search found by its old price, until the next search", async () => {
+    show();
+    search("70");
+    await screen.findByRole("table", { name: "Monthly lawn price brackets" });
+    await unlocked();
+    answer = () => { stored.lawn = [{ ...stored.lawn[0], monthly_price: "75.00" }, stored.lawn[1]]; return reply({ success: true }); };
+    type(prices()[0], "75");
+    await waitFor(() => expect(saves).toHaveLength(1));
+    await unlocked();
+    expect(prices().map((button) => button.textContent)).toEqual(["75", "90"]);
+    search("75");
+    expect(prices()).toHaveLength(2);
+    search("70");
+    expect(screen.getByText("No prices match.")).toBeInTheDocument();
+  });
+
   it("shows the stored lawn prices after a save, and a box cannot open before that", async () => {
     const held = heldAnswers();
     await open("Lawn", "Monthly price brackets");
@@ -305,7 +370,7 @@ describe("lawn prices and discount rules", () => {
     const held = heldAnswers();
     await open("Lawn", "Monthly price brackets");
     type(prices()[0], "55");
-    openCategory("Bermuda");
+    tap("Bermuda");
     expect(prices().map((button) => button.textContent)).toEqual(["64"]);
     await act(async () => held[0]());
     expect(saves).toEqual([{ path: "/lawn-brackets/st_augustine", brackets: [{ sqft_bracket: 5000, tier: "standard", monthly_price: 55 }] }]);

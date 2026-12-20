@@ -351,31 +351,9 @@ router.post('/:id/interest', async (req, res, next) => {
     ).length;
     const newTier = getTierForServiceCount(currentCount + 1);
 
-    // Tell the office: a ringing owner alert (services/owner-alerts.js). It was a text to the owner's phone that
-    // reached nobody since about 2026-09-01. One row per customer, service and ET day, keyed on the service as
-    // the server names it (never the client's promotion id or labels): a repeat or replayed tap refreshes that
-    // row and rings nothing new, so a customer cannot flood the bell. Owner-alert rows never push.
-    try {
-      const { fitAction } = require('../services/admin-alert-names');
-      const { normalizeRequestedServiceKey, requestedServiceLabel } = require('../services/estimate-add-service-request');
-      const serviceKey = normalizeRequestedServiceKey(serviceType) || 'other';
-      const label = serviceKey === 'other' ? 'a service' : requestedServiceLabel(serviceKey);
-      const name = `${customer.first_name || ''} ${customer.last_name || ''}`.trim() || 'A customer';
-      const item = `${req.customerId}:${serviceKey}:${etDateString()}`;
-      await require('../services/owner-alerts').recordOwnerAlert('promotion-interest', {
-        action: fitAction('Estimates', name, [(who) => `follow up with ${who} about ${label}`, (who) => `follow up with ${who}`]),
-        why: `Tapped interested in ${label} on a portal promotion.`,
-        link: `/admin/customers?customerId=${encodeURIComponent(req.customerId)}`,
-        subject: { type: 'customer', id: String(req.customerId) },
-        // The client's own words, capped (they are not validated server-side).
-        text: `Promotion interest: ${name} wants to add ${String(serviceName || serviceType || '').slice(0, 80)} (promotion ${String(promoId).slice(0, 80)}). The request is open on their profile.`,
-        dedupeKey: `owner-alert:promotion-interest:${item}`,
-        itemKeys: [item],
-        metadata: { customerId: req.customerId },
-      });
-    } catch (alertErr) {
-      logger.error(`Promotion interest owner alert failed for request ${request.id}: ${alertErr.message}`);
-    }
+    // Tell the office: a ringing owner alert plus a portal_ask phone push when the bell rings
+    // (a replayed tap under the same customer, service and ET day refreshes quietly and never double-pushes).
+    await notifyPromotionInterest({ customer, customerId: req.customerId, promoId, request, serviceType, serviceName });
 
     // SMS to customer
     try {
@@ -419,6 +397,41 @@ router.post('/:id/interest', async (req, res, next) => {
     next(err);
   }
 });
+
+async function notifyPromotionInterest({ customer, customerId, promoId, request, serviceType, serviceName }) {
+  try {
+    const { fitAction } = require('../services/admin-alert-names');
+    const { normalizeRequestedServiceKey, requestedServiceLabel } = require('../services/estimate-add-service-request');
+    const { pushPortalAsk, shortName } = require('../services/portal-ask-push');
+    const serviceKey = normalizeRequestedServiceKey(serviceType) || 'other';
+    const label = serviceKey === 'other' ? 'a service' : requestedServiceLabel(serviceKey);
+    const name = `${customer.first_name || ''} ${customer.last_name || ''}`.trim() || 'A customer';
+    const item = `${customerId}:${serviceKey}:${etDateString()}`;
+    const link = `/admin/customers?customerId=${encodeURIComponent(customerId)}`;
+    await require('../services/owner-alerts').recordOwnerAlert('promotion-interest', {
+      action: fitAction('Estimates', name, [(who) => `follow up with ${who} about ${label}`, (who) => `follow up with ${who}`]),
+      why: `Tapped interested in ${label} on a portal promotion.`,
+      link,
+      subject: { type: 'customer', id: String(customerId) },
+      // The client's own words, capped (they are not validated server-side).
+      text: `Promotion interest: ${name} wants to add ${String(serviceName || serviceType || '').slice(0, 80)} (promotion ${String(promoId).slice(0, 80)}). The request is open on their profile.`,
+      dedupeKey: `owner-alert:promotion-interest:${item}`,
+      itemKeys: [item],
+      metadata: { customerId },
+      onRing: () => {
+        void pushPortalAsk({
+          itemKey: `promotion-interest:${item}`,
+          title: 'Follow up on a portal add-service request',
+          body: `${shortName(customer.first_name, customer.last_name)} tapped interested in ${label}`,
+          link,
+          customerId,
+        });
+      },
+    });
+  } catch (alertErr) {
+    logger.error(`Promotion interest owner alert failed for request ${request.id}: ${alertErr.message}`);
+  }
+}
 
 // =========================================================================
 // POST /api/promotions/:id/dismiss

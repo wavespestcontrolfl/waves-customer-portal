@@ -1037,7 +1037,7 @@ describe('admin billing-recovery routes', () => {
       const res = await fetch(`${baseUrl}/admin/billing-recovery/aging`, { headers: { Authorization: 'Bearer admin' } });
       const body = await res.json();
       expect(res.status).toBe(200);
-      expect(executeDashboardTool).toHaveBeenCalledWith('get_outstanding_balances', { min_amount: 0 });
+      expect(executeDashboardTool).toHaveBeenCalledWith('get_outstanding_balances', { min_amount: 0, list_all: true });
       expect(body.total_outstanding).toBe(500);
     });
   });

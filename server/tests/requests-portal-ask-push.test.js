@@ -115,3 +115,17 @@ test('a push that throws never fails the customer\'s submission', async () => {
   triggerNotification.mockRejectedValueOnce(new Error('push down'));
   expect((await post(body)).status).toBe(201);
 });
+
+test('marks customer service requests as declared contacts so GATE_ADMIN_BELL_POLICY cannot silence the bell or phone push', async () => {
+  const res = await post(body);
+  expect(res.status).toBe(201);
+  const [category, _title, _body, opts] = NotificationService.notifyAdmin.mock.calls[0];
+  expect(category).toBe('service');
+  expect(opts.metadata).toMatchObject({ contact: true });
+  const { bellAllowed } = require('../services/notification-bell-policy');
+  expect(await bellAllowed({
+    category,
+    options: { bell: opts.bell, bellDefault: opts.bellDefault },
+    declared: { contact: opts.metadata?.contact === true, promise: opts.metadata?.promise === true },
+  })).toBe(true);
+});

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 // The panel lists every pricing_config row by category, so the mosquito misting row
 // (mosquito_misting_pricing, category "mosquito") needs no panel code of its own. This pins
-// that it shows under the Mosquito tab and that the server's strict validation message
+// that it shows under Mosquito and that the server's strict validation message
 // reaches the operator when an edit is refused.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PricingLogicPanel from "./PricingLogicPanel";
 
@@ -40,12 +41,12 @@ describe("PricingLogicPanel mosquito misting row", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<PricingLogicPanel />);
+    render(<MemoryRouter><PricingLogicPanel /></MemoryRouter>);
     await screen.findByRole("button", { name: "Mosquito" });
     expect(screen.queryByText("Mosquito Misting System Pricing")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Mosquito" }));
-    fireEvent.click(await screen.findByText("Mosquito Misting System Pricing"));
+    expect(await screen.findByText("Mosquito Misting System Pricing")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
     fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: '{"extraNozzlePrice":75,"plan":{"monthly":9999}}' } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
