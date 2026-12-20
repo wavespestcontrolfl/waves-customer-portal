@@ -61,12 +61,12 @@ const SHELL_HEIGHT_CLASS = {
   [TABS.PROTOCOLS]: "min-h-full",
 };
 
-function DispatchTabContent({ calendarRef, tab, searchParams, protocolBarSlot, handleOpenCloseout, setOpenCreateHandler }) {
+function DispatchTabContent({ calendarRef, tab, searchParams, handleOpenCloseout, setOpenCreateHandler }) {
   if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
   if (tab === TABS.PROTOCOLS) {
     return (
       <div className="p-3 sm:p-4">
-        <ProtocolGlancePanel searchParams={searchParams} barSlot={protocolBarSlot} />
+        <ProtocolGlancePanel searchParams={searchParams} />
       </div>
     );
   }
@@ -137,7 +137,6 @@ export default function AdminDispatchPage() {
   // mounting. Without this, a direct load of /admin/dispatch?tab=schedule
   // shows an immediately-clickable button whose clicks silently no-op
   // until the chunk resolves.
-  const [protocolBarSlot, setProtocolBarSlot] = useState(null);
   const [openCreate, setOpenCreate] = useState(null);
   const setOpenCreateHandler = useCallback(handler => setOpenCreate(() => handler), []);
 
@@ -157,9 +156,6 @@ export default function AdminDispatchPage() {
           onSectionChange={setTab}
           ariaLabel="Schedule section"
           navGridClassName={navGridClassName}
-          beforeSections={tab === TABS.PROTOCOLS && (
-            <div ref={setProtocolBarSlot} className="ui-command-top-slot pb-2.5 md:px-4 md:pb-3" />
-          )}
           actions={[
             // Creating an appointment is office-only on the server; a
             // technician login never sees the button.
@@ -187,7 +183,6 @@ export default function AdminDispatchPage() {
             calendarRef={calendarRef}
             tab={tab}
             searchParams={searchParams}
-            protocolBarSlot={protocolBarSlot}
             handleOpenCloseout={handleOpenCloseout}
             setOpenCreateHandler={setOpenCreateHandler}
           />

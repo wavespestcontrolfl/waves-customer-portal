@@ -5,7 +5,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createPortal } from "react-dom";
 
 vi.mock("../../components/admin/AdminCommandHeader", () => ({
   default: ({ sections, activeKey, onSectionChange, ariaLabel, actions = [], beforeSections }) => (
@@ -30,12 +29,7 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
 }));
 
 vi.mock("../../components/protocols/ProtocolGlancePanel", () => ({
-  default: ({ barSlot }) => (
-    <div>
-      {barSlot ? createPortal(<div data-testid="protocol-ib-bar">Protocol Intelligence Bar</div>, barSlot) : null}
-      <div>Shared protocol library workspace</div>
-    </div>
-  ),
+  default: () => <div>Shared protocol library workspace</div>,
 }));
 
 vi.mock("./DispatchBoardPage", () => ({
@@ -185,15 +179,14 @@ describe("AdminDispatchPage", () => {
     expect(await screen.findByText(/Dispatch workspace:/)).toBeInTheDocument();
     expect(screen.queryByText("Dispatch board workspace")).not.toBeInTheDocument();
   });
-  it("renders Protocols outside DispatchPageV2 with the Protocol Intelligence Bar positioned before Schedule tabs", async () => {
+  it("renders Protocols outside DispatchPageV2 with no search bar above the Schedule tabs", async () => {
     renderSchedule("/admin/dispatch?tab=protocols");
     expect(await screen.findByText("Shared protocol library workspace")).toBeInTheDocument();
     expect(screen.queryByText(/Dispatch workspace:/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add Appointment" })).not.toBeInTheDocument();
-
-    const bar = await screen.findByTestId("protocol-ib-bar");
     const scheduleTabs = screen.getByRole("navigation", { name: "Schedule section" });
-    expect(bar.compareDocumentPosition(scheduleTabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+    expect(scheduleTabs).toBeInTheDocument();
   });
 });
 
