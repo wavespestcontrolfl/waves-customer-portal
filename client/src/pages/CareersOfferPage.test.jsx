@@ -1247,3 +1247,95 @@ describe('CareersOfferPage — other states', () => {
     expect(document.head.querySelector('meta[name="robots"]')).toBeNull();
   });
 });
+
+describe('CareersOfferPage — Vehicle Agreement preview and post-signing checklist', () => {
+  const VEHICLE = {
+    title: 'Vehicle Use & Commuting Agreement',
+    markdown: '## Care\nDrive safely.\n\n<img src=x onerror=alert(1)>',
+  };
+
+  it('shows the collapsible read-only Vehicle Agreement preview before signing, renders markdown safely, and never shows the checklist while open', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(openPayload({ vehicleAgreement: VEHICLE, onboardingChecklist: true })));
+    renderPage();
+    const toggle = await screen.findByRole('button', { name: /Read the Vehicle Agreement/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByTestId('offer-vehicle-agreement-collapsed')).toHaveStyle({ display: 'none' });
+    expect(screen.queryByTestId('offer-first-day-checklist')).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const body = screen.getByTestId('offer-vehicle-agreement');
+    expect(body).toHaveStyle({ display: 'block' });
+    expect(body).toHaveTextContent('Read-only preview — you fill in your vehicle details and sign this in the Waves app on Day 1.');
+    expect(body).toHaveTextContent('Drive safely.');
+    expect(body.querySelector('img')).toBeNull();
+    expect(body).toHaveTextContent('<img src=x onerror=alert(1)>');
+  });
+
+  it('omits the Vehicle Agreement section when the offer snapshot has none', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(openPayload({ vehicleAgreement: null })));
+    renderPage();
+    await screen.findByText('Pest Control Technician');
+    expect(screen.queryByRole('button', { name: /Vehicle Agreement/ })).toBeNull();
+  });
+
+  it('immediately shows the Before your first day checklist after signing a new offer, with official IRS/USCIS links and zero sensitive data', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse(openPayload({ vehicleAgreement: VEHICLE, onboardingChecklist: true })))
+      .mockResolvedValueOnce(jsonResponse({ state: 'signed', signedAt: '2026-12-20T15:00:00.000Z' }));
+    globalThis.fetch = fetchMock;
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Type your full name to sign'), { target: { value: 'Jordan Rivera' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Accept and sign' }));
+
+    const checklist = await screen.findByTestId('offer-first-day-checklist');
+    expect(checklist).toHaveTextContent('Before your first day');
+    expect(checklist).toHaveTextContent('Mon, Jan 4, 2027');
+    expect(checklist).toHaveTextContent(/Do not email or text your Social Security number or bank account numbers/);
+    expect(checklist).toHaveTextContent(/Choose which acceptable original document\(s\) you prefer to bring/);
+    expect(checklist).toHaveTextContent(/direct deposit or paper check — your choice/);
+    expect(checklist).toHaveTextContent(/Sam will contact you/);
+
+    const w4 = screen.getByRole('link', { name: /Download official IRS Form W-4/ });
+    expect(w4).toHaveAttribute('href', 'https://www.irs.gov/pub/irs-pdf/fw4.pdf');
+    expect(w4).toHaveAttribute('target', '_blank');
+    expect(w4).toHaveAttribute('rel', 'noopener noreferrer');
+
+    const i9 = screen.getByRole('link', { name: /View official USCIS Form I-9/ });
+    expect(i9).toHaveAttribute('href', 'https://www.uscis.gov/i-9');
+    expect(i9).toHaveAttribute('target', '_blank');
+    expect(i9).toHaveAttribute('rel', 'noopener noreferrer');
+
+    // Hard privacy and brand guards: no Schwab account, no EIN, no drug testing, no Google login link.
+    const fullText = document.body.textContent || '';
+    expect(fullText).not.toMatch(/9625-2887|99-1124472|drug test|drug screen/i);
+    expect(screen.queryByRole('link', { name: /google|sign in|login/i })).toBeNull();
+
+    // Vehicle Agreement preview and Print/save copy remain available after signing.
+    expect(screen.getByRole('button', { name: /Read the Vehicle Agreement/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Print / save copy' })).toBeInTheDocument();
+  });
+
+  it('keeps legacy signed offers unchanged when onboardingChecklist is absent or false', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(openPayload({
+      state: 'signed', signedName: 'Jordan Rivera', signedAt: '2026-12-12T13:15:00.000Z',
+    })));
+    renderPage();
+    expect(await screen.findByText(/This offer was signed by Jordan Rivera/)).toBeInTheDocument();
+    expect(screen.queryByTestId('offer-first-day-checklist')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Vehicle Agreement/ })).toBeNull();
+  });
+
+  it.each([
+    ['declined', openPayload({ state: 'declined', onboardingChecklist: true, vehicleAgreement: VEHICLE })],
+    ['date_requested', openPayload({ state: 'date_requested', requestedStartDate: '2027-01-11', onboardingChecklist: true, vehicleAgreement: VEHICLE })],
+    ['expired', { state: 'expired', message: 'Expired.', contactPhone: '(941) 297-5749', onboardingChecklist: true }],
+    ['withdrawn', { state: 'withdrawn', message: 'Withdrawn.', contactPhone: '(941) 297-5749', onboardingChecklist: true }],
+    ['superseded', { state: 'superseded', message: 'Updated.', contactPhone: '(941) 297-5749', onboardingChecklist: true }],
+  ])('never shows the post-signing checklist in %s state', async (_label, payload) => {
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(payload));
+    renderPage();
+    await screen.findByRole('heading', { name: 'Your job offer' });
+    expect(screen.queryByTestId('offer-first-day-checklist')).toBeNull();
+  });
+});
