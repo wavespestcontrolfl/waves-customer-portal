@@ -12,6 +12,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, ChevronDown, Clock, FilePlus2, Network, Trash2, Search, SlidersHorizontal } from "lucide-react";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
+import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import { LeadVisitDisclosure } from "../../components/admin/SourceVisitLinks";
 import useIsMobile from "../../hooks/useIsMobile";
@@ -1053,11 +1054,10 @@ function LeadCustomerPicker({ lead, selectedId, onPick }) {
         />
       </Field>
       <div role="group" aria-label="Matching customers" className="grid gap-2">
-        {customers.map((customer) => {
+        {renderWithDidYouMean(customers, (customer) => {
           const picked = customer.id === selectedId;
           return (
             <button
-              key={customer.id}
               type="button"
               aria-pressed={picked}
               onClick={() => onPick(customer.id)}
@@ -1074,7 +1074,7 @@ function LeadCustomerPicker({ lead, selectedId, onPick }) {
               </span>
             </button>
           );
-        })}
+        }, { style: { padding: 0, border: 0, background: "none", color: "var(--text-secondary)" } })}
       </div>
       {note && <p role="status" className="m-0 text-ui-body text-ink-secondary">{CUSTOMER_MATCH_NOTE[note]}</p>}
     </div>

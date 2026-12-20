@@ -240,6 +240,16 @@ describe('Convert to customer', () => {
     expect(within(popup).queryByRole('button', { name: /Quinn Sample/ })).toBeNull();
   });
 
+  it('puts customers who only sound alike under "Did you mean", after the real matches', async () => {
+    serve([...customers, { ...customers[0], id: 'customer-guess', firstName: 'Kwin', approximate: true }]);
+    const { popup } = await openPopup('Convert to customer', 'Convert to customer');
+    const guess = await within(popup).findByRole('button', { name: /Kwin Sample/ });
+    const divider = within(popup).getByRole('separator', { name: 'Did you mean' });
+    const match = within(popup).getByRole('button', { name: /Quinn Sample/ });
+    expect(match.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(divider.compareDocumentPosition(guess) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('says what to do when no customer matches', async () => {
     serve([]);
     const { popup } = await openPopup('Convert to customer', 'Convert to customer');
