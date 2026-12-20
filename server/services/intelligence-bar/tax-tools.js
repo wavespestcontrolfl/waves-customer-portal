@@ -12,7 +12,7 @@ const logger = require('../logger');
 const { WAGE_CATEGORY, DEDUCTIBLE_SQL, loadAdvisorAlerts, formatAdvisorReport } = require('../tax-advisor-records');
 const { pnlPayRunWagesLive } = require('../../config/feature-gates');
 const { PAY_RUN_CATEGORY_NAME, payRunTotals, leaveOutPayRunCategory } = require('../pay-run-books');
-const { dateOnlyString, addDateOnlyDays, diffDateOnlyDays } = require('../../utils/date-only');
+const { dateOnlyString, diffDateOnlyDays, validDateOnly } = require('../../utils/date-only');
 const { computeQuarterlyEstimate } = require('../pnl-report');
 const { etDateString, etParts, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 
@@ -216,7 +216,7 @@ async function getTaxDashboard(yearInput) {
 
 
 async function matchingPayroll({ vendor, category }, from, through) {
-  if (vendor || from > through) return null;
+  if (vendor) return null;
   const key = (category || 'payroll').trim().toLowerCase();
   const components = new Map([
     [PAY_RUN_CATEGORY_NAME.toLowerCase(), 'total'], ['payroll', 'total'], [WAGE_CATEGORY.toLowerCase(), 'total'], ['wages', 'wages'],
@@ -233,10 +233,11 @@ async function getExpenses(input) {
   const { category, date_from, date_to, deductible_only, vendor, sort = 'date', limit: rawLimit } = input;
   const limit = Math.min(rawLimit || 30, 200);
   const today = etDateString();
-  const year = today.slice(0, 4);
-  const from = date_from > `${year}-01-01` ? date_from : `${year}-01-01`;
-  const through = date_to ? (date_to < today ? date_to : today) : addDateOnlyDays(today, -1);
-  const wages = pnlPayRunWagesLive?.();
+  const { year, startDate, endDate } = require('../tax-advisor').reportWindow([date_from, date_to, today].find(Boolean).slice(0, 4));
+  const from = date_from || startDate, through = date_to || endDate;
+  if (![from, through].every(d => validDateOnly(d) && d.startsWith(year) && d <= today) || from > through)
+    return { error: 'Choose dates in order within one tax year, through today at the latest.' };
+  const wages = pnlPayRunWagesLive();
 
   let query = db('expenses').leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id')
     .whereBetween('expenses.expense_date', [from, through])

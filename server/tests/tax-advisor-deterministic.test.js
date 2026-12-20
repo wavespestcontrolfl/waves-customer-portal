@@ -338,6 +338,26 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     expect((await TaxAdvisor.gatherFinancialSnapshot([], '2026')).windowEnd).toBe('2026-12-31');
   });
 
+  test('explicit historical expenses and payroll share one tax year and reject invalid or inverted ranges', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-04-20T11:00:00Z'));
+    process.env.GATE_PNL_PAY_RUN_WAGES = 'true';
+    mockExcludeCategory.mockImplementation((q) => q);
+    mockTotals.mockResolvedValue({ total: 150, checks: 1 });
+    const { executeTaxTool } = require('../services/intelligence-bar/tax-tools');
+    const prior = await executeTaxTool('get_expenses', { date_from: '2025-03-01', date_to: '2025-04-30' });
+    expect(prior).toMatchObject({ from: '2025-03-01', through: '2025-04-30', finalized_payroll: { total: 150 } });
+    expect(mockTotals).toHaveBeenCalledWith(mockDb, '2025-03-01', '2025-04-30');
+    expect(dbState.whereClauses).toContainEqual({ table: 'expenses', op: 'where', args: ['expenses.tax_year', '2025'] });
+    expect(dbState.whereClauses).toContainEqual({ table: 'expenses', op: 'whereBetween', args: ['expenses.expense_date', ['2025-03-01', '2025-04-30']] });
+    expect(await executeTaxTool('get_expenses', { date_to: '2025-04-30' })).toMatchObject({ from: '2025-01-01', through: '2025-04-30' });
+    expect(await executeTaxTool('get_expenses', { date_from: '2025-04-01' })).toMatchObject({ from: '2025-04-01', through: '2025-12-31' });
+    mockTotals.mockClear();
+    for (const date_from of ['2024-01-01', '2025-02-29', '2025-03-02']) {
+      expect(await executeTaxTool('get_expenses', { date_from, date_to: '2025-03-01' })).toHaveProperty('error');
+    }
+    expect(mockTotals).not.toHaveBeenCalled();
+  });
+
   test('expense detail totals include finalized wages for the selected period without duplicating bank rows', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-04-20T11:00:00Z'));
     process.env.GATE_PNL_PAY_RUN_WAGES = 'true';

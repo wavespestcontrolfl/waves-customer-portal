@@ -280,8 +280,7 @@ async function syncReportAlerts(allAlerts, conn = db, now = new Date()) {
   return applyReportAlertSync(conn, allAlerts, now);
 }
 
-// One set of rows feeds both the totals and the optional manual review.
-// Match the quarterly estimate's deduction limits and finalized wages.
+// Use the quarterly estimate’s deduction limits and finalized wages for both reviews.
 async function advisorExpenses(year, start, end) {
   const wages = pnlPayRunWagesLive?.();
   const q = db('expenses').where('expenses.tax_year', year).whereBetween('expenses.expense_date', [start, end]);
@@ -806,6 +805,7 @@ Please search for current FL and federal tax changes, then provide your analysis
 }
 
 module.exports = new TaxAdvisor();
+module.exports.reportWindow = reportWindow;
 module.exports.isUsableTaxReport = isUsableTaxReport;
 module.exports.normalizeTaxAlerts = normalizeTaxAlerts;
 module.exports.normalizeTaxReportHeader = normalizeTaxReportHeader;
