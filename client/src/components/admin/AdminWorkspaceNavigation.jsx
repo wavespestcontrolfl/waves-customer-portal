@@ -60,18 +60,15 @@ function WorkspaceGroupChildren({ panelId, isExpanded, items, activeItemId, onNa
   </ul>;
 }
 
-function WorkspaceGroupHeader({ group, hint, panelId, isExpanded, isActive, hasChildren, activeItemId, unreadCount, onNavigate, onToggle, source }) {
+function WorkspaceGroupHeader({ group, panelId, isExpanded, isActive, hasChildren, activeItemId, unreadCount, onNavigate, onToggle, source }) {
   const Icon = group.icon;
-  const description = hint ? { 'aria-label': group.label, 'aria-describedby': panelId + '-hint' } : {};
-  const label = <><Icon size={18} strokeWidth={1.75} className="shrink-0" aria-hidden /><span className="min-w-0 flex-1">{group.label}
-      {hint && <span id={panelId + '-hint'} className="office-menu-hint">{hint}</span>}
-    </span>
+  const label = <><Icon size={18} strokeWidth={1.75} className="shrink-0" aria-hidden /><span className="min-w-0 flex-1">{group.label}</span>
     {group.id === 'communications' && <UnreadPill count={unreadCount} />}</>;
   const expansion = <ChevronDown size={16} aria-hidden className={cn('shrink-0 transition-transform', isExpanded && 'rotate-180')} />;
   return <div className={cn('admin-nav-group-header flex items-stretch rounded-[10px]', isExpanded && 'admin-nav-group-open', isActive && 'admin-nav-group-active')}>
     {group.target ? <WorkspaceLink item={group.target} active={isActive && activeItemId === group.target.id} onNavigate={onNavigate} source={source}>
       {label}
-    </WorkspaceLink> : <Button variant="ghost" className={rowClass} {...description} aria-expanded={isExpanded} aria-controls={panelId} onClick={onToggle}>
+    </WorkspaceLink> : <Button variant="ghost" className={rowClass} aria-expanded={isExpanded} aria-controls={panelId} onClick={onToggle}>
       {label}{expansion}
     </Button>}
     {group.target && hasChildren && <Button variant="ghost" aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${group.label}`} aria-expanded={isExpanded} aria-controls={panelId}
@@ -79,7 +76,7 @@ function WorkspaceGroupHeader({ group, hint, panelId, isExpanded, isActive, hasC
   </div>;
 }
 
-export function WorkspaceGroup({ group, hint, onNavigate, unreadCount, source = 'sidebar' }) {
+export function WorkspaceGroup({ group, scrollOnExpand = false, onNavigate, unreadCount, source = 'sidebar' }) {
   const panelId = useId();
   const section = useRef(null);
   const { expanded, toggleGroup, selection } = useAdminNavigation();
@@ -94,12 +91,12 @@ export function WorkspaceGroup({ group, hint, onNavigate, unreadCount, source = 
   const toggle = () => {
     toggleGroup(group.id);
     // Reveal the newly opened phone links, never scroll on saved-state restoration.
-    if (hint && !isExpanded) {
+    if (scrollOnExpand && !isExpanded) {
       requestAnimationFrame(() => section.current?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' }));
     }
   };
   return <div ref={section} className="admin-workspace-group">
-    <WorkspaceGroupHeader group={group} hint={hint} panelId={panelId} isExpanded={isExpanded} isActive={selection.groupId === group.id}
+    <WorkspaceGroupHeader group={group} panelId={panelId} isExpanded={isExpanded} isActive={selection.groupId === group.id}
       hasChildren={hasChildren} activeItemId={selection.itemId} unreadCount={unreadCount} onNavigate={onNavigate} onToggle={toggle} source={source} />
     {hasChildren && <WorkspaceGroupChildren panelId={panelId} isExpanded={isExpanded} items={children} activeItemId={selection.itemId} onNavigate={onNavigate} source={source} />}
   </div>;
