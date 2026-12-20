@@ -1501,12 +1501,12 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             if (next[key] && next[key] !== plain[key]) updated.set(param, String(next[key]));
             else updated.delete(param);
           }
-          // A stage is kept when somebody chose it. Typing a word looks at every stage; clearing it shows open leads again.
+          // A stage is kept when somebody chose it, "All" too. Without one, a typed word looks at every stage and an empty box
+          // shows open leads again.
           const stage = next.status === current.status
             ? params.get("leadStatus") || params.get("status")
             : next.status || "all";
-          const usual = next.search || next.source_name ? "all" : "open";
-          if (stage && stage !== usual) updated.set("leadStatus", stage);
+          if (stage && (stage !== "open" || next.search || next.source_name)) updated.set("leadStatus", stage);
           return updated;
         },
         {

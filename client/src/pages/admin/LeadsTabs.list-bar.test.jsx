@@ -74,6 +74,19 @@ describe('Leads search and stage row', () => {
     expect(route().get('leadStatus')).toBe('estimate_sent');
   });
 
+  it('keeps a chosen "All" after a word was typed and cleared', async () => {
+    mount();
+    await screen.findByRole('button', { name: 'QA Prospect' });
+    fireEvent.click(stage('All'));
+    await waitFor(() => expect(lastRequest().get('status')).toBeNull());
+    type('mosquito');
+    await waitFor(() => expect(lastRequest().get('search')).toBe('mosquito'));
+    type('');
+    await waitFor(() => expect(lastRequest().get('search')).toBeNull());
+    expect(lastRequest().get('status')).toBeNull();
+    expect(stage('All')).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('shows the list, never the drag board, on a phone', async () => {
     vi.stubGlobal('innerWidth', 390);
     mount('?leadView=board');
