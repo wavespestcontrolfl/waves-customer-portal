@@ -813,34 +813,15 @@ router.post('/:id/reschedule', async (req, res, next) => {
     }
 
     // The durable status/notes update is authoritative. Surface it in the
-    // operator notification feed as a best-effort alert so the promised
-    // follow-up is not dependent on someone noticing the status change.
-    try {
-      const customerName = [req.customer?.first_name, req.customer?.last_name].filter(Boolean).join(' ') || 'Customer';
-      const notification = await NotificationService.notifyAdmin(
-        'schedule',
-        `Reschedule request from ${customerName}`,
-        `${normalizeServiceType(service.service_type)} on ${service.scheduled_date}` +
-          (preferredDate ? `\nPreferred date: ${preferredDate}` : '') +
-          (notes ? `\nNotes: ${notes}` : ''),
-        {
-          icon: '📅',
-          // The dispatch page opens the visit's detail sheet from ?appointment=
-          // on ?date= (nothing reads ?serviceId=).
-          link: `/admin/dispatch?tab=schedule&date=${encodeURIComponent(dateOnlyStamp(service.scheduled_date))}&appointment=${encodeURIComponent(service.id)}`,
-          metadata: {
-            scheduledServiceId: service.id,
-            customerId: req.customerId,
-            preferredDate: preferredDate || null,
-          },
-        },
-      );
-      if (!notification) {
-        logger.error(`Admin notification did not persist for reschedule request ${service.id}`);
-      }
-    } catch (notificationErr) {
-      logger.error(`Failed to notify staff about reschedule request ${service.id}: ${notificationErr.message}`);
-    }
+    // operator notification feed and page the admin phones once the bell exists.
+    await notifyPortalReschedule({
+      customer: req.customer,
+      customerId: req.customerId,
+      service,
+      request,
+      preferredDate,
+      notes,
+    });
 
     res.json({
       success: true,
@@ -850,6 +831,50 @@ router.post('/:id/reschedule', async (req, res, next) => {
     next(err);
   }
 });
+
+async function notifyPortalReschedule({ customer, customerId, service, request, preferredDate, notes }) {
+  try {
+    const customerName = [customer?.first_name, customer?.last_name].filter(Boolean).join(' ') || 'Customer';
+    const link = `/admin/dispatch?tab=schedule&date=${encodeURIComponent(dateOnlyStamp(service.scheduled_date))}&appointment=${encodeURIComponent(service.id)}`;
+    const notification = await NotificationService.notifyAdmin(
+      'schedule',
+      `Reschedule request from ${customerName}`,
+      `${normalizeServiceType(service.service_type)} on ${service.scheduled_date}` +
+        (preferredDate ? `\nPreferred date: ${preferredDate}` : '') +
+        (notes ? `\nNotes: ${notes}` : ''),
+      {
+        bell: true,
+        dedupeKey: `portal-reschedule:${request.id}`,
+        icon: '📅',
+        // The dispatch page opens the visit's detail sheet from ?appointment=
+        // on ?date= (nothing reads ?serviceId=).
+        link,
+        metadata: {
+          requestId: request.id,
+          scheduledServiceId: service.id,
+          customerId,
+          preferredDate: preferredDate || null,
+        },
+      },
+    );
+    if (!notification) {
+      logger.error(`Admin notification did not persist for reschedule request ${service.id}`);
+      return;
+    }
+    if (notification.id && !notification.suppressed && !notification.deduped) {
+      const { pushPortalAsk, shortName } = require('../services/portal-ask-push');
+      void pushPortalAsk({
+        itemKey: `request:${request.id}`,
+        title: 'Answer a portal reschedule request',
+        body: `${shortName(customer?.first_name, customer?.last_name)} requested to reschedule a visit`,
+        link,
+        customerId,
+      });
+    }
+  } catch (notificationErr) {
+    logger.error(`Failed to notify staff about reschedule request ${service.id}: ${notificationErr.message}`);
+  }
+}
 
 // =========================================================================
 // GET /api/schedule/next — Get the next upcoming service

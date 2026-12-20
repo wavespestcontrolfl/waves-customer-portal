@@ -9,6 +9,10 @@ jest.mock('../services/admin-alert-compose', () => {
   const actual = jest.requireActual('../services/admin-alert-compose');
   return { ...actual, raiseAdminAlert: jest.fn(async () => ({ id: 'n1' })) };
 });
+jest.mock('../services/portal-ask-push', () => {
+  const actual = jest.requireActual('../services/portal-ask-push');
+  return { ...actual, pushPortalAsk: jest.fn(async () => ({ sent: true })) };
+});
 
 const Moves = require('../services/customer-moves');
 const { cancelMoveAddressVerdict, moveVerdictLabel } = require('../services/move-address-verdict');
@@ -230,6 +234,39 @@ describe('the move alert and the admin bell policy', () => {
     expect(await bellAllowed({ category, options: opts, declared })).toBe(true);
     // The same alert without the declaration is silenced by the policy.
     expect(await bellAllowed({ category, options: opts, declared: { contact: false, promise: false } })).toBe(false);
+  });
+
+  test('pages admin phones via portal_ask with lock-screen-safe copy when the move bell rings, and skips suppressed/quiet dedupes', async () => {
+    const { pushPortalAsk } = require('../services/portal-ask-push');
+    pushPortalAsk.mockClear();
+    await composedMoveAlert();
+    expect(pushPortalAsk).toHaveBeenCalledTimes(1);
+    const payload = pushPortalAsk.mock.calls[0][0];
+    expect(payload).toEqual({
+      itemKey: 'moving:move-1',
+      title: 'Review a customer move',
+      body: 'Pat E. submitted move details in the portal',
+      link: '/admin/customers?customerId=3f2b8c4e-9d1a-4f6b-8e2c-5a7d9b1c3e5f',
+      customerId: '3f2b8c4e-9d1a-4f6b-8e2c-5a7d9b1c3e5f',
+    });
+    expect(JSON.stringify(payload)).not.toMatch(/Example|12 Example Way|Parrish/);
+
+    pushPortalAsk.mockClear();
+    raiseAdminAlert.mockResolvedValueOnce({ id: 'n1', deduped: true, refreshed: true, rung: true });
+    await composedMoveAlert();
+    expect(pushPortalAsk).toHaveBeenCalledTimes(1);
+
+    for (const silent of [
+      null,
+      { id: null, suppressed: true },
+      { id: 'n1', deduped: true },
+      { id: 'n1', deduped: true, refreshed: true, rung: false },
+    ]) {
+      pushPortalAsk.mockClear();
+      raiseAdminAlert.mockResolvedValueOnce(silent);
+      await composedMoveAlert();
+      expect(pushPortalAsk).not.toHaveBeenCalled();
+    }
   });
 });
 
