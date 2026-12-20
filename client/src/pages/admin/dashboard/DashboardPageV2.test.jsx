@@ -474,8 +474,10 @@ describe("DashboardPageV2 sections", () => {
     expect(screen.getByLabelText("Buyer view")).toBeInTheDocument();
     expect(screen.getByText("Revenue, 12 months")).toBeInTheDocument();
     expect(screen.getByText("$120.0k")).toBeInTheDocument();
-    expect(screen.getByText("61.2%")).toBeInTheDocument();
+    // The scorecard above the fold repeats the recurring share, so the fold's tile is read inside the buyer view.
+    expect(within(screen.getByLabelText("Buyer view")).getByText("61.2%")).toBeInTheDocument();
     expect(screen.getByText("94.1%")).toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Scorecard numbers" })).getAllByRole("button")).toHaveLength(8);
     expect(screen.getByText(/per job at standard minutes 55.1%/)).toBeInTheDocument();
     expect(screen.getByText("$11.50")).toBeInTheDocument();
     // Office cost per stop: the stored-snapshot card, with the owner-time note while it is not counted.

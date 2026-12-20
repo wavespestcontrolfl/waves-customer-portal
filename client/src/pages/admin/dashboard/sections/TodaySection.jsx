@@ -10,6 +10,7 @@ import BuyerViewRow from "../BuyerViewRow";
 import OpsScoreboardCard from "../OpsScoreboardCard";
 import WeeklyBiCard from "../WeeklyBiCard";
 import AdvisorPrioritiesCard from "../AdvisorPrioritiesCard";
+import OwnerScorecard from "../OwnerScorecard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import Verdict from "../Verdict";
 import { completionVerdict } from "../scorecard-metrics";
@@ -171,7 +172,7 @@ export default function TodaySection({
   onRetry,
   today,
   staleVisits,
-  buyerView,
+  buyerView, recurringPlansBridge, capAlloc, opsMetrics,
   opsScoreboard,
   weeklyBi,
   kpis, kpisLoading, kpisError,
@@ -189,6 +190,7 @@ export default function TodaySection({
         pending={pending}
         onRetry={onRetry}
       />
+      <OwnerScorecard feeds={{ buyerView, recurringPlansBridge, capAlloc, opsMetrics, kpis }} errors={errors} kpiTargets={kpiTargets} />
       <WorkdayOverview today={today} kpis={kpis} errors={errors} />
       <AdvisorPrioritiesCard
         data={weeklyBi?.advisorPriorities ?? null}
