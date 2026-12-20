@@ -168,7 +168,6 @@ export default function PortalUsageTab({ canAdmin }) {
         {WINDOWS.map((window) => (
           <Button
             key={window.days}
-            variant={days === window.days ? "primary" : "secondary"}
             aria-pressed={days === window.days}
             onClick={() => setDays(window.days)}
           >
@@ -177,10 +176,10 @@ export default function PortalUsageTab({ canAdmin }) {
         ))}
         {canAdmin && (
           <div className="flex flex-wrap gap-2 sm:ml-auto">
-            <Button variant={scope === "me" ? "primary" : "secondary"} aria-pressed={scope === "me"} onClick={() => setScope("me")}>
+            <Button aria-pressed={scope === "me"} onClick={() => setScope("me")}>
               Just me
             </Button>
-            <Button variant={scope === "all" ? "primary" : "secondary"} aria-pressed={scope === "all"} onClick={() => setScope("all")}>
+            <Button aria-pressed={scope === "all"} onClick={() => setScope("all")}>
               Everyone
             </Button>
           </div>

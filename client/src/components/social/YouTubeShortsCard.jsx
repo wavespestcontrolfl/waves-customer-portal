@@ -365,7 +365,6 @@ export default function YouTubeShortsCard() {
           </p>
         </div>
         <Button
-          variant={overview ? "secondary" : "primary"}
           size="sm"
           loading={loading}
           onClick={loadOverview}

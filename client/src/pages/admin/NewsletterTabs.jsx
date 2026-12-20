@@ -9,7 +9,6 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Download,
-  Search,
   Upload,
   UserPlus,
 } from "lucide-react";
@@ -25,7 +24,7 @@ import {
   Card,
   cn,
   Field,
-  Input,
+  Input, SearchInput,
   Checkbox,
   UiSurface,
 } from "../../components/ui";
@@ -382,7 +381,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                                 ? "Hide A/B breakdown"
                                 : "Show A/B breakdown"
                             }
-                            variant="secondary"
+                            variant="ghost"
                             aria-label={
                               isOpen
                                 ? "Hide A/B breakdown"
@@ -402,7 +401,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                                 ? "Hide quiz results"
                                 : "Show quiz results"
                             }
-                            variant="secondary"
+                            variant="ghost"
                             aria-label={
                               quizIsOpen
                                 ? "Hide quiz results"
@@ -422,7 +421,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                                 ? "Hide reader feedback"
                                 : "Show reader feedback"
                             }
-                            variant="secondary"
+                            variant="ghost"
                             aria-label={
                               feedbackOpenId === s.id
                                 ? "Hide reader feedback"
@@ -457,7 +456,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                           type="button"
                           onClick={() => deleteDraft(s.id)}
                           className=""
-                          variant="secondary"
+                          variant="ghost"
                         >
                           Delete
                         </Button>
@@ -467,7 +466,6 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                           type="button"
                           onClick={() => resumeSend(s)}
                           className=""
-                          variant="secondary"
                         >
                           {s.sending_stale ? "Recover stalled send" : "Resume"}
                         </Button>
@@ -477,7 +475,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                           type="button"
                           onClick={() => cancelSchedule(s.id)}
                           className=""
-                          variant="secondary"
+                          variant="ghost"
                         >
                           Cancel schedule
                         </Button>
@@ -1147,7 +1145,6 @@ export function SubscribersView({ mobileActionTarget }) {
                 event.currentTarget.focus({ preventScroll: true });
                 importInputRef.current?.click();
               }}
-              variant="secondary"
             >
               <Upload
                 size={14}
@@ -1157,7 +1154,7 @@ export function SubscribersView({ mobileActionTarget }) {
               />
               Import CSV
             </Button>{" "}
-            <Button onClick={exportCsv} variant="secondary">
+            <Button onClick={exportCsv}>
               {" "}
               <Download
                 size={14}
@@ -1195,7 +1192,6 @@ export function SubscribersView({ mobileActionTarget }) {
                 onClick={() => setFilter(f)}
                 className="gap-1.5 rounded-full"
                     aria-pressed={active}
-                    variant={active ? "primary" : "secondary"}
               >
                 {f.charAt(0).toUpperCase() + f.slice(1)}
                 <span
@@ -1211,18 +1207,9 @@ export function SubscribersView({ mobileActionTarget }) {
           })}
           <div className="relative w-full sm:w-72 sm:ml-auto">
             {" "}
-            <Search
-              size={14}
-              strokeWidth={1.75}
-              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary"
-              aria-hidden
-            />{" "}
-            <Input
-              type="text"
+            <SearchInput
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search email…"
-              className="w-full pl-8"
               aria-label="Search email…"
             />{" "}
           </div>{" "}
@@ -1288,7 +1275,7 @@ export function SubscribersView({ mobileActionTarget }) {
                       setUnsubscribeTarget({ id: s.id, email: s.email });
                     }}
                     className=""
-                    variant="secondary"
+                    variant="ghost"
                   >
                     Unsubscribe
                   </Button>
@@ -1300,7 +1287,6 @@ export function SubscribersView({ mobileActionTarget }) {
                 {" "}
                 <Button
                   onClick={loadMore}
-                  variant="secondary"
                   disabled={loadingMore}
                 >
                   {loadingMore
@@ -1340,7 +1326,7 @@ export function SubscribersView({ mobileActionTarget }) {
             {addError && <ActionFeedback error>{addError}</ActionFeedback>}
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={closeAddDialog} disabled={adding}>
+            <Button variant="ghost" onClick={closeAddDialog} disabled={adding}>
               Cancel
             </Button>
             <Button type="submit" loading={adding} disabled={!addEmail}>
@@ -1370,7 +1356,7 @@ export function SubscribersView({ mobileActionTarget }) {
             {importError && <ActionFeedback error>{importError}</ActionFeedback>}
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={closeImportDialog} disabled={importing}>
+            <Button variant="ghost" onClick={closeImportDialog} disabled={importing}>
               Cancel
             </Button>
             <Button type="submit" loading={importing} autoFocus>
@@ -1397,10 +1383,10 @@ export function SubscribersView({ mobileActionTarget }) {
             {unsubscribeError && <ActionFeedback error>{unsubscribeError}</ActionFeedback>}
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={closeUnsubscribeDialog} disabled={unsubscribing}>
+            <Button variant="ghost" onClick={closeUnsubscribeDialog} disabled={unsubscribing}>
               Cancel
             </Button>
-            <Button type="submit" variant="danger" loading={unsubscribing} autoFocus>
+            <Button type="submit" loading={unsubscribing} autoFocus>
               Unsubscribe
             </Button>
           </DialogFooter>

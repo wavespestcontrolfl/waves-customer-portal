@@ -378,7 +378,7 @@ function LoadError({ message, onRetry }) {
   return (
     <UiCard className="[padding:16px] flex flex-col items-start [gap:8px]">
       <AdvisorAlert message={message} />
-      <Button onClick={onRetry} variant="secondary">
+      <Button onClick={onRetry}>
         Try again
       </Button>
     </UiCard>
@@ -510,20 +510,18 @@ function CallBridgeTab() {
             {["7d", "30d", "90d"].map((p) => (
               <Button
                 key={p}
-                onClick={() => setPeriod(p)}
-                variant="secondary" aria-pressed={period === p}
+                onClick={() => setPeriod(p)} aria-pressed={period === p}
               >
                 {p}
               </Button>
             ))}
           </div>
-          <Button onClick={load} variant="secondary">
+          <Button onClick={load}>
             Preview
           </Button>
           <Button
             onClick={applyBridge}
             disabled={!canApply}
-            variant={canApply ? "primary" : "secondary"}
           >
             {applyLabel}
           </Button>
@@ -743,8 +741,7 @@ function ServiceLinesTab() {
         {["7d", "30d", "90d"].map((p) => (
           <Button
             key={p}
-            onClick={() => setPeriod(p)}
-            variant="secondary" aria-pressed={period === p}
+            onClick={() => setPeriod(p)} aria-pressed={period === p}
           >
             {p === "7d" ? "7 Days" : p === "30d" ? "30 Days" : "90 Days"}
           </Button>
@@ -1188,7 +1185,7 @@ function AdvisorHeader({ report, generating, onGenerate }) {
             )}`
           : ""}
       </div>{" "}
-      <Button onClick={onGenerate} disabled={generating} variant="secondary">
+      <Button onClick={onGenerate} disabled={generating}>
         {generating ? "Regenerating..." : "Regenerate"}
       </Button>{" "}
     </div>
@@ -1312,7 +1309,6 @@ function ApplyControl({ rec, state, generating, onApply }) {
       <Button
         onClick={onApply}
         disabled={done || pending || generating}
-        variant={done ? "primary" : "secondary"}
       >
         {done
           ? `Applied at ${state.at}`

@@ -25,7 +25,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Input,
+  Input, SearchInput,
   Select as UiSelect,
   Textarea,
   UiSurface,
@@ -342,7 +342,7 @@ function ConfirmActionDialog({
       </DialogHeader>
       <DialogBody>{children}</DialogBody>
       <DialogFooter>
-        <Button onClick={onCancel} disabled={busy} variant="secondary">
+        <Button onClick={onCancel} disabled={busy} variant="ghost">
           Cancel
         </Button>
         <Button
@@ -433,7 +433,7 @@ function ReviewAutoReplyPanel({
             the current review and edit it before posting.
           </div>
         )}
-        <Button onClick={onUseDraft} variant="secondary" className="mt-[8px]">
+        <Button onClick={onUseDraft} className="mt-[8px]">
           Use Draft
         </Button>{" "}
         {showAutoActions && (
@@ -451,7 +451,7 @@ function ReviewAutoReplyPanel({
               onClick={onSkipAuto}
               disabled={autoBusy}
               title="Take this review out of the automatic reply pipeline"
-              variant="secondary"
+              variant="ghost"
               className="mt-[8px] ml-[4px]"
             >
               Skip auto
@@ -484,7 +484,7 @@ function ReviewAutoReplyPanel({
         {postNowLabel}
       </Button>{" "}
       ·{" "}
-      <Button onClick={onSkipAuto} disabled={autoBusy} variant="secondary">
+      <Button onClick={onSkipAuto} disabled={autoBusy} variant="ghost">
         Skip auto
       </Button>
     </div>
@@ -863,7 +863,6 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                     setEditing(true);
                     setReplyText(review.reply);
                   }}
-                  variant="secondary"
                   className="min-h-[44px]"
                 >
                   Edit
@@ -871,7 +870,6 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                 <Button
                   onClick={handleAiReply}
                   disabled={aiLoading}
-                  variant="secondary"
                 >
                   {aiLoading ? "Generating..." : "AI Reply"}
                 </Button>{" "}
@@ -880,7 +878,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                     onClick={() => runAuto("retract")}
                     disabled={autoBusy}
                     title="Delete this automatically posted reply on Google"
-                    variant="danger"
+                    variant="ghost"
                   >
                     {autoBusy ? "Working..." : "Retract"}
                   </Button>
@@ -918,12 +916,11 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
               <Button
                 onClick={handleAiReply}
                 disabled={aiLoading}
-                variant="secondary"
               >
                 {aiLoading ? "Generating..." : "AI Reply"}
               </Button>
               {replyText.trim() && (
-                <Button onClick={handleCopyReply} variant="secondary">
+                <Button onClick={handleCopyReply}>
                   {copied ? "Copied" : "Copy"}
                 </Button>
               )}
@@ -943,7 +940,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                     setGroundingToken(null);
                     setFromAgentDraft(false);
                   }}
-                  variant="secondary"
+                  variant="ghost"
                 >
                   Cancel
                 </Button>
@@ -963,7 +960,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
               setConfirmDismissOpen(true);
             }}
             disabled={dismissBusy || autoBusy}
-            variant="secondary"
+            variant="ghost"
             className="opacity-[0.6]"
           >
             {dismissBusy ? "Dismissing..." : "Dismiss"}
@@ -1303,7 +1300,6 @@ function PayoutLedgerCard({
         <Button
           onClick={onRequestMarkPaid}
           disabled={markingPaid || pendingCount === 0}
-          variant="secondary"
           className="inline-flex items-center gap-[6px]"
         >
           <CheckCircle2 size={15} />
@@ -1319,7 +1315,7 @@ function PayoutLedgerCard({
               ? ` Mark Pending Paid includes all ${pendingCount} pending (${money(pendingTotalCents)}).`
               : ""}
           </span>
-          <Button onClick={onToggleShowAll} variant="secondary">
+          <Button onClick={onToggleShowAll} variant="ghost">
             {showAllPayouts
               ? `Show first ${PAYOUT_LEDGER_INITIAL_LIMIT}`
               : `Show all ${payouts.length}`}
@@ -1686,7 +1682,6 @@ function ReviewIncentivesPanel() {
           </Button>
           <Button
             onClick={downloadCsv}
-            variant="secondary"
             className="inline-flex items-center gap-[6px]"
           >
             <Download size={15} />
@@ -1698,7 +1693,7 @@ function ReviewIncentivesPanel() {
       {readError && (
         <Card className="text-alert-fg p-[12px] mb-[14px] text-ui-body flex items-center justify-between gap-[12px]">
           <span>{readError}</span>
-          <Button onClick={() => load()} disabled={loading || running} variant="secondary">
+          <Button onClick={() => load()} disabled={loading || running}>
             Retry
           </Button>
         </Card>
@@ -1873,7 +1868,6 @@ function ReviewIncentivesPanel() {
                           <div className="flex gap-[8px] flex-wrap">
                             <Button
                               onClick={() => openRepair(review)}
-                              variant="secondary"
                               className="inline-flex items-center justify-center gap-[6px] whitespace-nowrap"
                             >
                               <Search size={14} />
@@ -1883,7 +1877,7 @@ function ReviewIncentivesPanel() {
                               <Button
                                 onClick={() => dismissNameMatch(review)}
                                 disabled={Boolean(dismissing[review.id])}
-                                variant="secondary"
+                                variant="ghost"
                                 className="whitespace-nowrap"
                               >
                                 {review.reason === "name_match_disputed"
@@ -2536,8 +2530,7 @@ export default function ReviewsPage() {
               <Button
                 key={key}
                 type="button"
-                onClick={() => setActiveTab(key)}
-                variant="secondary" aria-pressed={active}
+                onClick={() => setActiveTab(key)} aria-pressed={active}
               >
                 <LeafIcon size={14} strokeWidth={1.9} />
                 {leaf.label}
@@ -2586,7 +2579,7 @@ export default function ReviewsPage() {
                     Could not refresh reviews: {error}. The list below is
                     from the last successful load.
                   </span>
-                  <Button onClick={loadData} variant="secondary">
+                  <Button onClick={loadData}>
                     Retry
                   </Button>
                 </div>
@@ -2672,14 +2665,12 @@ export default function ReviewsPage() {
                   }}
                   options={respondedOptions}
                 />{" "}
-                <Input
-                  type="text"
+                <SearchInput aria-label="Search reviews"
                   value={search}
                   onChange={(e) => {
                     setPinnedReviewId(null);
                     setSearch(e.target.value);
                   }}
-                  placeholder="Search reviews..."
                   className="flex-[1_1_180px] min-w-[160px]"
                 />{" "}
                 <span className="text-ui-body text-ink-secondary" role="status">
@@ -2722,7 +2713,6 @@ export default function ReviewsPage() {
                   <Button
                     onClick={loadMore}
                     disabled={loadingMore}
-                    variant="secondary"
                     className="min-h-[44px]"
                   >
                     {loadingMore ? "Loading..." : "Load more reviews"}
