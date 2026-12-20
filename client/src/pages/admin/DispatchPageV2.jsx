@@ -94,7 +94,6 @@ import DispatchStagedHoldStrip, {
   shouldMarkCompletionStatusDone,
   useCompleteServiceDeepLink,
 } from "../../components/schedule/DispatchStagedHoldStrip";
-import GateCoverageBanner from "../../components/dispatch/GateCoverageBanner";
 import OnHoldStrip from "./OnHoldStrip";
 import CalendarRemindersStrip, { EditReminderModal, patchCalendarReminder } from "../../components/schedule/CalendarRemindersStrip";
 import { computeDispatchInlineIds, mergeScheduleFeedReminders } from "../../components/schedule/inlineReminders";
@@ -441,7 +440,6 @@ export function ScheduleFollowUps() {
         <Link className="text-14 u-focus-ring" to="/admin/dispatch?tab=schedule">Back to Schedule</Link>
       </div>
       <ForgottenMoneyStrip enabled refreshKey={refreshKey} />
-      <GateCoverageBanner enabled refreshKey={refreshKey} />
       <OnHoldStrip enabled refreshKey={refreshKey} onReschedule={(row) => setMoving(holdRowToReschedule(row))} />
       {moving && (
         <Suspense fallback={<div role="status">Opening visit…</div>}>
