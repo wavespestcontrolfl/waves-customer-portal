@@ -62,7 +62,6 @@ import {
   Bell,
   CheckCircle2,
   ChevronLeft,
-  Copy,
   CreditCard,
   Droplets,
   FileText,
@@ -899,6 +898,18 @@ function ContractSection({ title, description, defaultOpen = false, children }) 
   </details>;
 }
 
+// The answer to a contract button, in the card or form where it was tapped.
+function ContractAnswer({ action, err, url, onCopy }) {
+  return (
+    <div className="col-span-full flex flex-col items-start gap-2 text-14">
+      {url && <div className="break-all text-zinc-900">{url}</div>}
+      {url && <Button size="sm" onClick={onCopy}>Copy link</Button>}
+      {action && <div role="status" className="text-zinc-900">{action}</div>}
+      {err && <div role="alert" className="text-alert-fg">{err}</div>}
+    </div>
+  );
+}
+
 function ElectronicAuthorizationContractV2({
   customer,
   consents = [],
@@ -961,9 +972,10 @@ function ElectronicAuthorizationContractV2({
     cancellationDeadline: "",
   });
   const [creatingContract, setCreatingContract] = useState(false);
-  const [contractAction, setContractAction] = useState("");
-  const [contractErr, setContractErr] = useState("");
-  const [signingUrl, setSigningUrl] = useState("");
+  // The answer to the last contract button: { card, action, err, url }. `card`
+  // says where it shows: a history contract's id, "document" for the document
+  // form, or nothing for the Auto Pay form.
+  const [answer, setAnswer] = useState({});
   // Standalone Auto Pay setup link (GATE_AUTOPAY_SETUP_LINK): copy the
   // tokenized /secure link or text it — outcome reported verbatim.
   const [setupLinkBusy, setSetupLinkBusy] = useState(false);
@@ -986,8 +998,6 @@ function ElectronicAuthorizationContractV2({
   useEffect(() => {
     setDocumentPropertyAddress("");
   }, [customer?.id]);
-  const [documentSigningUrl, setDocumentSigningUrl] = useState("");
-  const [documentAction, setDocumentAction] = useState("");
   const [documentErr, setDocumentErr] = useState("");
   const [creatingDocument, setCreatingDocument] = useState(false);
   const [auditContractId, setAuditContractId] = useState("");
@@ -1068,8 +1078,7 @@ function ElectronicAuthorizationContractV2({
   const createContract = async () => {
     if (!canCreateContract || creatingContract) return;
     setCreatingContract(true);
-    setContractErr("");
-    setContractAction("");
+    setAnswer({});
     try {
       const result = await adminFetch(
         `/admin/contracts/customer/${customer.id}/autopay-authorization`,
@@ -1083,33 +1092,31 @@ function ElectronicAuthorizationContractV2({
           }),
         },
       );
-      setSigningUrl(result.signingUrl || result.contract?.signingUrl || "");
-      setContractAction(
-        "Signing link created. The template remains off until you send this manually or wire an automation.",
-      );
+      setAnswer({
+        url: result.signingUrl || result.contract?.signingUrl || "",
+        action: "Signing link created. The template remains off until you send this manually or wire an automation.",
+      });
       await onRefresh?.();
     } catch (err) {
-      setContractErr(err.message || "Could not create contract link");
+      setAnswer({ err: err.message || "Could not create contract link" });
     } finally {
       setCreatingContract(false);
     }
   };
 
-  const regenerateLink = async (contract) => {
+  const regenerateLink = async (contract, card) => {
     if (!contract?.id || creatingContract) return;
     setCreatingContract(true);
-    setContractErr("");
-    setContractAction("");
+    setAnswer({ card });
     try {
       const result = await adminFetch(
         `/admin/contracts/${contract.id}/share-link`,
         { method: "POST" },
       );
-      setSigningUrl(result.signingUrl || result.contract?.signingUrl || "");
-      setContractAction("New signing link created.");
+      setAnswer({ card, url: result.signingUrl || result.contract?.signingUrl || "", action: "New signing link created." });
       await onRefresh?.();
     } catch (err) {
-      setContractErr(err.message || "Could not create signing link");
+      setAnswer({ card, err: err.message || "Could not create signing link" });
     } finally {
       setCreatingContract(false);
     }
@@ -1125,8 +1132,7 @@ function ElectronicAuthorizationContractV2({
     );
     if (!ok) return;
     setCreatingContract(true);
-    setContractErr("");
-    setContractAction("");
+    setAnswer({ card: contract.id });
     try {
       const result = await adminFetch(
         `/admin/contracts/${contract.id}/cancel`,
@@ -1138,17 +1144,17 @@ function ElectronicAuthorizationContractV2({
           }),
         },
       );
-      setSigningUrl("");
-      setContractAction(
-        revokeAutopay
+      setAnswer({
+        card: contract.id,
+        action: revokeAutopay
           ? result.autopayRevoked
             ? "Contract cancelled and future autopay authorization revoked."
             : "Contract cancelled. Current AutoPay was not changed."
           : "Signing request cancelled.",
-      );
+      });
       await onRefresh?.();
     } catch (err) {
-      setContractErr(err.message || "Could not cancel contract");
+      setAnswer({ card: contract.id, err: err.message || "Could not cancel contract" });
     } finally {
       setCreatingContract(false);
     }
@@ -1157,37 +1163,36 @@ function ElectronicAuthorizationContractV2({
   const markRenewalNoticeSent = async (contract) => {
     if (!contract?.id) return;
     setCreatingContract(true);
-    setContractErr("");
-    setContractAction("");
+    setAnswer({ card: contract.id });
     try {
       await adminFetch(`/admin/contracts/${contract.id}/renewal-notice`, {
         method: "POST",
       });
-      setContractAction("Renewal notice marked as sent for this contract.");
+      setAnswer({ card: contract.id, action: "Renewal notice marked as sent for this contract." });
       await onRefresh?.();
     } catch (err) {
-      setContractErr(err.message || "Could not mark renewal notice");
+      setAnswer({ card: contract.id, err: err.message || "Could not mark renewal notice" });
     } finally {
       setCreatingContract(false);
     }
   };
 
-  const copySigningUrl = async () => {
-    if (!signingUrl) return;
+  // Never claim "copied" when the clipboard is missing or refuses.
+  const copyAnswerLink = async () => {
+    let action = "Link copied.";
     try {
-      await navigator.clipboard?.writeText(signingUrl);
-      setContractAction("Signing link copied.");
+      await navigator.clipboard.writeText(answer.url);
     } catch {
-      setContractAction("Signing link is ready.");
+      action = "Could not copy. Select the link above and copy it.";
     }
+    setAnswer((prev) => ({ ...prev, action }));
   };
 
   const deliverDocumentContract = async (contract, channel, action = "send") => {
     if (!contract?.id || !canDeliverDocumentContract(contract)) return;
     const actionKey = `${contract.id}:${channel}:${action}`;
     setContractDeliveryActionKey(actionKey);
-    setContractErr("");
-    setContractAction("");
+    setAnswer({ card: contract.id });
     try {
       const endpoint =
         action === "reminder"
@@ -1201,19 +1206,19 @@ function ElectronicAuthorizationContractV2({
         throw new Error(result?.error || "Delivery failed");
       }
       const label = channel === "email" ? "Email" : "SMS";
-      setSigningUrl(result.signingUrl || result.contract?.signingUrl || "");
-      setDocumentSigningUrl(result.signingUrl || result.contract?.signingUrl || "");
-      setContractAction(
-        action === "reminder"
+      setAnswer({
+        card: contract.id,
+        url: result.signingUrl || result.contract?.signingUrl || "",
+        action: action === "reminder"
           ? `${label} reminder sent with a fresh document link.`
           : `${label} sent with a fresh document link.`,
-      );
+      });
       await onRefresh?.();
       if (auditContractId === contract.id) {
         await loadContractAudit(contract);
       }
     } catch (err) {
-      setContractErr(err.message || "Could not deliver document request");
+      setAnswer({ card: contract.id, err: err.message || "Could not deliver document request" });
     } finally {
       setContractDeliveryActionKey("");
     }
@@ -1225,9 +1230,7 @@ function ElectronicAuthorizationContractV2({
   const createDocumentLink = async () => {
     if (!canCreateDocument || !selectedDocumentTemplate?.templateKey) return;
     setCreatingDocument(true);
-    setDocumentErr("");
-    setDocumentAction("");
-    setDocumentSigningUrl("");
+    setAnswer({ card: "document" });
     try {
       const result = await adminFetch(
         `/admin/document-templates/${encodeURIComponent(selectedDocumentTemplate.templateKey)}/contracts`,
@@ -1243,23 +1246,12 @@ function ElectronicAuthorizationContractV2({
           }),
         },
       );
-      setDocumentSigningUrl(result.signingUrl || result.contract?.signingUrl || "");
-      setDocumentAction("Document link created.");
+      setAnswer({ card: "document", url: result.signingUrl || result.contract?.signingUrl || "", action: "Document link created." });
       await onRefresh?.();
     } catch (err) {
-      setDocumentErr(err.message || "Could not create document link");
+      setAnswer({ card: "document", err: err.message || "Could not create document link" });
     } finally {
       setCreatingDocument(false);
-    }
-  };
-
-  const copyDocumentSigningUrl = async () => {
-    if (!documentSigningUrl) return;
-    try {
-      await navigator.clipboard?.writeText(documentSigningUrl);
-      setDocumentAction("Document link copied.");
-    } catch {
-      setDocumentAction("Document link is ready.");
     }
   };
 
@@ -1317,12 +1309,7 @@ function ElectronicAuthorizationContractV2({
                         {contractDeliverySteps(contract).filter((step) => step.done).map((step) => (
                           <span
                             key={step.key}
-                            className={cn(
-                              "h-5 px-1.5 inline-flex items-center rounded-xs border-hairline text-ui-caption ui-label",
-                              step.done
-                                ? "bg-zinc-50 border-zinc-200 text-zinc-900"
-                                : "bg-zinc-50 border-zinc-200 text-ink-secondary",
-                            )}
+                            className="h-5 px-1.5 inline-flex items-center rounded-xs border-hairline text-ui-caption ui-label bg-zinc-50 border-zinc-200 text-zinc-900"
                             title={step.at ? fmtDate(step.at) : ""}
                           >
                             {step.label}{step.at ? ` · ${fmtDate(step.at)}` : " · Date not recorded"}
@@ -1383,7 +1370,7 @@ function ElectronicAuthorizationContractV2({
                           <Button
                             size="sm"
                             variant="secondary"
-                            onClick={() => regenerateLink(contract)}
+                            onClick={() => regenerateLink(contract, contract.id)}
                             disabled={creatingContract}
                           >
                             {" "}
@@ -1404,7 +1391,7 @@ function ElectronicAuthorizationContractV2({
                               Notice
                             </Button>
                           )}
-                        {contract.status !== "cancelled" && (
+                        {!["cancelled", "voided"].includes(contract.status) && (
                           <Button
                             size="sm"
                             variant="danger"
@@ -1418,6 +1405,7 @@ function ElectronicAuthorizationContractV2({
                         )}
                       </div>{" "}
                     </div>
+                    {answer.card === contract.id && <ContractAnswer {...answer} onCopy={copyAnswerLink} />}
                 </article>
               ))}
             </div>{" "}
@@ -1607,6 +1595,7 @@ function ElectronicAuthorizationContractV2({
               </div>{" "}
               <Select
                 value={selectedPaymentMethodId}
+                disabled={!!activeContract}
                 onChange={(e) =>
                   updateContractForm("paymentMethodId", e.target.value)
                 }
@@ -1629,6 +1618,7 @@ function ElectronicAuthorizationContractV2({
               </div>{" "}
               <Input
                 value={contractForm.serviceName}
+                disabled={!!activeContract}
                 onChange={(e) =>
                   updateContractForm("serviceName", e.target.value)
                 }
@@ -1643,6 +1633,7 @@ function ElectronicAuthorizationContractV2({
               <Input
                 type="date"
                 value={contractForm.renewalDate}
+                disabled={!!activeContract}
                 onChange={(e) =>
                   updateContractForm("renewalDate", e.target.value)
                 }
@@ -1657,6 +1648,7 @@ function ElectronicAuthorizationContractV2({
               <Input
                 type="date"
                 value={contractForm.cancellationDeadline}
+                disabled={!!activeContract}
                 onChange={(e) =>
                   updateContractForm("cancellationDeadline", e.target.value)
                 }
@@ -1667,22 +1659,10 @@ function ElectronicAuthorizationContractV2({
           <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3">
             {" "}
             <div className="ui-label text-ink-secondary mb-2">Signing Link</div>
-            {signingUrl ? (
-              <div className="space-y-2">
-                {" "}
-                <div className="break-all text-ui-label text-zinc-900 leading-5">
-                  {signingUrl}
-                </div>{" "}
-                <Button size="sm" variant="secondary" onClick={copySigningUrl}>
-                  {" "}
-                  <Copy size={13} className="mr-1" />
-                  Copy
-                </Button>{" "}
-              </div>
-            ) : (
-              <div className="text-ui-label text-ink-secondary leading-5">
-                Create a link to send manually. SMS templates are seeded but
-                inactive, so this will not send automatically.
+            {answer.card ? null : <ContractAnswer {...answer} onCopy={copyAnswerLink} />}
+            {activeContract && (
+              <div className="mt-2 text-ui-caption text-ink-secondary">
+                An unsigned request is open. Cancel it in Contract history to change these details.
               </div>
             )}
             {!canCreateContract && (
@@ -1690,12 +1670,6 @@ function ElectronicAuthorizationContractV2({
                 Add a saved payment method before creating an authorization
                 contract.
               </div>
-            )}
-            {contractAction && (
-              <div className="mt-2 text-ui-caption text-zinc-900">{contractAction}</div>
-            )}
-            {contractErr && (
-              <div className="mt-2 text-ui-caption text-alert-fg">{contractErr}</div>
             )}
           </div>{" "}
         </div>{" "}
@@ -1806,20 +1780,7 @@ function ElectronicAuthorizationContractV2({
                 ? `${selectedDocumentTemplate.name} will be rendered with this customer's name, address, and the values entered here.`
                 : "Select an active template to create a document link."}
             </div>
-            {documentSigningUrl && (
-              <div className="mt-3 space-y-2">
-                <div className="break-all text-ui-label text-zinc-900 leading-5">
-                  {documentSigningUrl}
-                </div>
-                <Button size="sm" variant="secondary" onClick={copyDocumentSigningUrl}>
-                  <Copy size={13} className="mr-1" />
-                  Copy
-                </Button>
-              </div>
-            )}
-            {documentAction && (
-              <div className="mt-2 text-ui-caption text-zinc-900">{documentAction}</div>
-            )}
+            {answer.card === "document" && <ContractAnswer {...answer} onCopy={copyAnswerLink} />}
             {documentErr && (
               <div className="mt-2 text-ui-caption text-alert-fg">{documentErr}</div>
             )}
@@ -3298,7 +3259,7 @@ const SAVED_REFRESH_FAILED_MESSAGE = "The change was saved. Refresh this record 
 // stamps, the schedule sheet's prediction — reads this instead of inferring
 // from tier/rate field combinations, so a customer can never sit in two
 // lanes at once. Named export for component tests/harnesses.
-export function BillingLanePanelV2({ customerId, billingMode, tier, monthlyRate, canEdit, onSaved }) {
+function BillingLanePanelV2({ customerId, billingMode, billingLane, canEdit, onSaved }) {
   const [mode, setMode] = useState(billingMode || "");
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
@@ -3306,8 +3267,7 @@ export function BillingLanePanelV2({ customerId, billingMode, tier, monthlyRate,
   useEffect(() => {
     setMode(billingMode || "");
   }, [customerId, billingMode]);
-  const inferred =
-    tier && parseFloat(monthlyRate || 0) > 0 ? "Monthly membership" : "Per visit";
+  const inferred = billingLane === "monthly_membership" ? "Monthly membership" : "Per visit";
   const save = async (next) => {
     setSaving(true);
     setErr("");
@@ -3401,6 +3361,7 @@ function AdminAutopayPanelV2({
   canCharge = false,
   collectionHold = null,
   onRateChanged,
+  onCharged,
 }) {
   const [state, setState] = useState(null);
   const [loadError, setLoadError] = useState(false);
@@ -3507,6 +3468,7 @@ function AdminAutopayPanelV2({
         setMsg("Payment status is not confirmed. Check payment history before trying again.");
       }
       load();
+      onCharged();
     } catch (e) {
       setErr(e.message || "Charge failed");
       // Nothing was charged. Re-read the profile so the button and the next
@@ -3636,10 +3598,7 @@ function AdminAutopayPanelV2({
                 key={ev.id}
                 className="text-ui-caption text-ink-secondary py-0.5 flex justify-between gap-2"
               >
-                {" "}
-                <span className="u-nums text-zinc-900">
-                  {ev.event_type}
-                </span>{" "}
+                <span className="u-nums text-zinc-900">{ev.event_type}</span>{" "}
                 <span>
                   {ev.amount_cents != null
                     ? `$${(ev.amount_cents / 100).toFixed(2)}`
@@ -4552,7 +4511,7 @@ function AnnualPrepayDepositBanner({ depositCreditError, depositCredit, applyCre
   );
 }
 
-export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = [], annualPrepayTerms = [], onClose, onSaved, allowChargeInPerson = false, onChargeInPerson }) {
+export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = [], annualPrepayTerms = [], onClose, onSaved }) {
   const density = useUiDensity();
   const initialStart = defaultAnnualPrepayStart(activeTerm);
   const serviceOptions = deriveAnnualPrepayServiceOptions(customer, activeTerm, prepaidPlans, annualPrepayTerms);
@@ -4764,62 +4723,12 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
             : {}),
       });
       // Advisory warnings (the promised first visit overlaps another job) —
-      // blocking on purpose, and BEFORE the delivery check: the invoice and
-      // term are already minted either way, and onSaved closes this modal.
+      // blocking on purpose: the invoice and term are already minted, sent or
+      // not, and onSaved closes this modal and reports a failed delivery.
       if (Array.isArray(result?.warnings) && result.warnings.length) window.alert(result.warnings.join("\n\n"));
-      if (result?.delivery && result.delivery.ok === false) {
-        const reason = result.delivery.error || result.delivery.sms?.error || result.delivery.email?.error || "delivery failed";
-        setError(`Invoice created, but delivery failed: ${reason}. Open Invoices to resend.`);
-        setSaving(false);
-        return;
-      }
       await onSaved?.(result);
     } catch (err) {
       setError(err.message || "Annual prepay invoice failed");
-      setSaving(false);
-    }
-  };
-
-  // Charge in person (Tap to Pay): mint the prepay invoice WITHOUT sending or
-  // creating the term (chargeInPerson), then hand it to the caller's payment sheet.
-  // The term is created + activated by the payment webhook, so an aborted charge
-  // leaves no orphan term. Only offered when the caller opts in (completion screen).
-  const handleChargeInPerson = async () => {
-    if (submitDisabled) return;
-    setSaving(true);
-    setError("");
-    try {
-      const result = await mintAnnualPrepay({
-          amount: Number(amount),
-          serviceType: serviceType.trim(),
-          visitCount: Number.parseInt(visitCount, 10),
-          coverageCadence,
-          termStart,
-          termEnd,
-          dueDate,
-          ...(firstVisitDate ? { firstVisitDate } : {}),
-          ...(firstVisitDate && firstVisitWindowStart ? { firstVisitWindowStart } : {}),
-          note: note.trim() || undefined,
-          // Same visible-banner gate + estimate echo as the send path — never
-          // apply a credit the operator didn't see.
-          applyDepositCredit: !!(depositCredit && !depositCredit.payerBilled && applyCredit),
-          ...(depositCredit && !depositCredit.payerBilled && applyCredit
-            ? { depositCreditEstimateId: depositCredit.estimateId, depositCreditAmount: depositCredit.amount }
-            : {}),
-          chargeInPerson: true,
-      });
-      // Same advisory-overlap surfacing as the send path (blocking: the
-      // modal closes / hands off to the payment sheet right after).
-      if (Array.isArray(result?.warnings) && result.warnings.length) window.alert(result.warnings.join("\n\n"));
-      // Credit covered the whole invoice — it's already settled server-side,
-      // so there's nothing for the payment sheet to collect.
-      if (result?.settledByDepositCredit) {
-        await onSaved?.(result);
-        return;
-      }
-      onChargeInPerson?.(result.invoice);
-    } catch (err) {
-      setError(err.message || "Couldn't start the charge");
       setSaving(false);
     }
   };
@@ -5007,11 +4916,6 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
           <Button variant="secondary" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          {allowChargeInPerson && (
-            <Button variant="secondary" onClick={handleChargeInPerson} disabled={submitDisabled}>
-              {saving ? "Working…" : "Charge in person"}
-            </Button>
-          )}
           <Button onClick={handleSubmit} disabled={submitDisabled}>
             {saving ? "Sending..." : "Create & send invoice"}
           </Button>
@@ -6520,7 +6424,7 @@ function CustomerProfileBilling({
   setCancelSignupOpen,
   setCancelPlanOpen,
   onRefresh,
-  onRefreshFailed,
+  reloadCustomer,
 }) {
   return (
     <div className="c360-billing-content">
@@ -6581,8 +6485,7 @@ function CustomerProfileBilling({
       <BillingLanePanelV2
         customerId={c.id}
         billingMode={c.billingMode}
-        tier={c.tier}
-        monthlyRate={c.monthlyRate}
+        billingLane={c.billingLane}
         canEdit={isAdmin}
         onSaved={onRefresh}
       />{" "}
@@ -6592,17 +6495,14 @@ function CustomerProfileBilling({
         customerName={`${c.firstName} ${c.lastName}`}
         canCharge={isAdmin}
         collectionHold={collectionHold}
-        onRateChanged={onRefresh}
+        onRateChanged={reloadCustomer}
+        onCharged={onRefresh}
       />{" "}
       <AccountCreditPanelV2
         customerId={c.id}
         customerName={`${c.firstName} ${c.lastName}`}
         canEdit={isAdmin}
-        onChanged={() => {
-          // The credit is already saved; a failed refresh only means the
-          // surrounding record is stale, never that the credit failed.
-          Promise.resolve(onRefresh?.()).catch(() => onRefreshFailed?.());
-        }}
+        onChanged={onRefresh}
       />{" "}
       {isAdmin && (
         <AnnualPrepayPanelV2
@@ -6736,7 +6636,7 @@ function CustomerProfileBilling({
             >
               {" "}
               <span className="text-zinc-900">
-                {cd.card_brand} ending {cd.last_four}
+                {paymentMethodLabel(cd)}
               </span>
               {cd.exp_month && (
                 <span className="u-nums text-ink-secondary">
@@ -9647,6 +9547,9 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
     setNewPayerError,
     newPayerNotice,
   } = payer;
+  // The list holds the first 100 active payers. Without its own row, a payer
+  // outside it would read as "Customer pays".
+  const unlisted = c.payerId && !payers.some((p) => String(p.id) === String(c.payerId));
   return (
     <div className="px-3 py-3 mb-3 bg-zinc-50 border-hairline border-zinc-200 rounded-sm">
       <div className="text-ui-caption ui-label text-ink-tertiary mb-1">
@@ -9664,6 +9567,7 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
           className="h-9 px-3 text-ui-body bg-white border-hairline border-zinc-300 rounded-sm min-w-[16rem] disabled:bg-zinc-100"
         >
           <option value="">Customer pays (self)</option>
+          {unlisted && <option value={String(c.payerId)}>Assigned payer (not in this list)</option>}
           {payers.map((p) => (
             <option key={p.id} value={String(p.id)}>
               {p.display_name}
@@ -9701,9 +9605,7 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
           ].map((field) => (
             <div key={field.key}>
               <label
-                className={
-                  field.key === "apEmail" ? "block mb-1" : "block mb-2"
-                }
+                className={field.key === "apEmail" ? "block mb-1" : "block mb-2"}
               >
                 <span className="ui-label text-ink-tertiary block mb-1">
                   {field.label}
@@ -10462,15 +10364,22 @@ function CustomerProfileStyles() {
   );
 }
 function CustomerProfileActionError({ error }) {
+  // The button that was tapped can be far down the record.
+  const ref = useRef(null);
+  useEffect(() => {
+    if (error) ref.current?.scrollIntoView?.({ block: "center" });
+  }, [error]);
   return (
-    error && (
-      <ActionFeedback
-        error
-        className="mb-4 px-3 py-2 text-14 text-alert-fg bg-red-50 border-hairline border-red-200 rounded-sm"
-      >
-        {error}
-      </ActionFeedback>
-    )
+    <div ref={ref}>
+      {error && (
+        <ActionFeedback
+          error
+          className="mb-4 px-3 py-2 text-14 text-alert-fg bg-red-50 border-hairline border-red-200 rounded-sm"
+        >
+          {error}
+        </ActionFeedback>
+      )}
+    </div>
   );
 }
 
@@ -10733,17 +10642,27 @@ function useCustomerProfileRecord({ customerId, customerIdRef, isAdmin, lastMuta
     return () => profileAbortRef.current?.abort();
   }, [profileReloadKey, reloadCustomer]);
 
+  // The re-read after work the server has already done. It never rejects: a
+  // failed read is told as "saved, refresh to see it", not as a failed save.
+  // `problem` is anything about that work the office must still act on.
+  const refreshAfterSave = useCallback(async (problem = "") => {
+    setProfileActionErr(problem);
+    try {
+      await reloadCustomer();
+    } catch {
+      if (customerIdRef.current === customerId) setProfileActionErr(problem || SAVED_REFRESH_FAILED_MESSAGE);
+    }
+  }, [customerId, customerIdRef, reloadCustomer]);
+
   // An Intelligence Bar write against this customer refreshes the open record.
   useEffect(() => {
-    if (lastMutation?.customer_id !== customerId) return;
-    void reloadCustomer().catch(() => {
-      if (customerIdRef.current === customerId) setProfileActionErr(SAVED_REFRESH_FAILED_MESSAGE);
-    });
-  }, [lastMutation, customerId, customerIdRef, reloadCustomer]);
+    if (lastMutation?.customer_id === customerId) void refreshAfterSave();
+  }, [lastMutation, customerId, refreshAfterSave]);
 
   return {
     profileReloadKey,
     reloadCustomer,
+    refreshAfterSave,
     setProfileActionErr,
     loading:
       loading ||
@@ -10854,7 +10773,7 @@ function useCustomerBillingPause({
 function useCustomerPayer({
   setProfileActionErr,
   customerId,
-  reloadCustomer,
+  refreshAfterSave,
   isAdmin,
 }) {
   const [payers, setPayers] = useState([]);
@@ -10893,7 +10812,7 @@ function useCustomerPayer({
         method: "PUT",
         body: JSON.stringify({ payerId: payerId || "" }),
       });
-      await reloadCustomer();
+      await refreshAfterSave();
     } catch (err) {
       setProfileActionErr(err.message || "Bill-To failed to save");
     } finally {
@@ -11095,6 +11014,8 @@ function useCustomerRecipientPreferences({
       return;
     }
     if (preferenceWriteRef.current) return;
+    if (recipientPrefsDraft.billingContactName.trim() && !recipientPrefsDraft.billingEmail.trim())
+      return setRecipientPrefsErr("Add the billing recipient email. A name alone is not saved.");
     preferenceWriteRef.current = true;
     const seq = ++preferenceWriteSeqRef.current;
     const forCustomerId = customerId;
@@ -11148,10 +11069,8 @@ function useCustomerRecipientPreferences({
       .some((email) => email.toLowerCase() !== (c.email || "").toLowerCase());
 
   const recipientPrefsDirty =
-    recipientPrefsDraft.billingContactName !==
-      (data?.notificationPrefs?.billing_contact_name || "") ||
-    recipientPrefsDraft.billingEmail !==
-      (data?.notificationPrefs?.billing_email || "");
+    recipientPrefsDraft.billingContactName !== (notificationPrefs.billing_contact_name || "") ||
+    recipientPrefsDraft.billingEmail !== (notificationPrefs.billing_email || "");
 
   return {
     recipientRoutesDiffer,
@@ -11430,7 +11349,7 @@ function useCustomerProfileNavigation({
   onSelectCustomer,
   loading,
   data,
-  reloadCustomer,
+  refreshAfterSave,
   customerId,
   onDraftActiveChange,
 }) {
@@ -11509,9 +11428,7 @@ function useCustomerProfileNavigation({
   const dialogRef = useModalFocus(
     !embedded && !loading && !!data?.customer,
     () => {
-      if (subModalOpen) return;
-      if (!guardNavigateAway()) return;
-      onClose();
+      if (!subModalOpen) guardedClose();
     },
   );
   useEffect(() => {
@@ -11555,11 +11472,15 @@ function useCustomerProfileNavigation({
       }
     });
   };
-  const handleAnnualPrepaySaved = async () => {
-    await reloadCustomer();
+  // The prepay exists now. Both forms close before the re-read, so a slow or
+  // failed read cannot leave one open to be submitted again.
+  const handleAnnualPrepaySaved = async (result) => {
     setAnnualPrepayOpen(false);
     setAnnualPrepayInvoiceOpen(false);
     requestTabChange("billing");
+    const delivery = result?.delivery;
+    const reason = delivery?.error || delivery?.sms?.error || delivery?.email?.error || "no reason given";
+    await refreshAfterSave(delivery?.ok === false ? `Invoice created, but delivery failed: ${reason}. Open Invoices to resend.` : "");
   };
   useEffect(() => {
     setMenuOpen(false);
@@ -11877,6 +11798,7 @@ export default function Customer360ProfileV2({
   const {
     profileReloadKey,
     reloadCustomer,
+    refreshAfterSave,
     setProfileActionErr,
     loading,
     data,
@@ -11903,7 +11825,7 @@ export default function Customer360ProfileV2({
   const payer = useCustomerPayer({
     setProfileActionErr,
     customerId,
-    reloadCustomer,
+    refreshAfterSave,
     isAdmin,
   });
   const {
@@ -11983,7 +11905,7 @@ export default function Customer360ProfileV2({
     onSelectCustomer,
     loading,
     data,
-    reloadCustomer,
+    refreshAfterSave,
     customerId,
     onDraftActiveChange,
   });
@@ -12005,8 +11927,6 @@ export default function Customer360ProfileV2({
   const timeline = history.items;
   const timelineMissingSources = history.meta.missingSources || [];
   const timelineError = Boolean(history.error);
-  const timelineRetrying = history.loading;
-  const retryTimeline = history.retry;
   const {
     composerProps,
     commsChannel,
@@ -12237,8 +12157,8 @@ export default function Customer360ProfileV2({
         setRemovePaymentMethod={setRemovePaymentMethod}
         setCancelSignupOpen={setCancelSignupOpen}
         setCancelPlanOpen={setCancelPlanOpen}
-        onRefresh={reloadCustomer}
-        onRefreshFailed={() => setProfileActionErr(SAVED_REFRESH_FAILED_MESSAGE)}
+        onRefresh={refreshAfterSave}
+        reloadCustomer={reloadCustomer}
       />
     ),
     services: (
@@ -12276,7 +12196,7 @@ export default function Customer360ProfileV2({
     contracts: (
       <>
         <CustomerDocumentsSection customer={c} adminOnly={isAdmin} />
-        <ElectronicAuthorizationContractV2 customer={c} consents={paymentMethodConsents} cards={cards} contracts={contracts} onRefresh={reloadCustomer} />
+        <ElectronicAuthorizationContractV2 customer={c} consents={paymentMethodConsents} cards={cards} contracts={contracts} onRefresh={refreshAfterSave} />
       </>
     ),
     activity: (
@@ -12288,8 +12208,8 @@ export default function Customer360ProfileV2({
         search={timelineSearch}
         onSearch={setTimelineSearch}
         error={timelineError}
-        retrying={timelineRetrying}
-        onRetry={retryTimeline}
+        retrying={history.loading}
+        onRetry={history.retry}
         loading={history.loading || historySearch !== timelineSearch.trim()}
         hasMore={history.hasMore}
         onLoadOlder={history.loadOlder}
@@ -12304,8 +12224,8 @@ export default function Customer360ProfileV2({
         filteredTimeline={timeline}
         setTimelineFilter={setTimelineFilter}
         timelineFilter={timelineFilter}
-        retryTimeline={retryTimeline}
-        timelineRetrying={timelineRetrying}
+        retryTimeline={history.retry}
+        timelineRetrying={history.loading}
         timelineHasMore={history.hasMore}
         loadOlderTimeline={history.loadOlder}
       />
