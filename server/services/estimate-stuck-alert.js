@@ -533,46 +533,28 @@ function parseEstData(raw) {
   }
 }
 
-function sanitizeProposalLine(li) {
-  if (!li || typeof li !== 'object') return null;
-  if (li.unitPrice != null || li.unit_price != null || li.price != null) return li;
-  const fallback = [li.amount, li.total, li.annual, li.monthly, li.perVisit].map(Number).find((v) => Number.isFinite(v) && v > 0);
-  return fallback ? { ...li, unitPrice: fallback } : li;
+function lineHasPositiveAmount(line) {
+  if (!line || typeof line !== 'object') return false;
+  return [line.amount, line.price, line.total, line.annual, line.monthly, line.perVisit, line.unitPrice]
+    .some((v) => Number(v) > 0);
 }
 
-function sanitizeProposalForTotals(proposal) {
-  const buildings = Array.isArray(proposal.buildings)
-    ? proposal.buildings.filter((b) => b && typeof b === 'object').map((b) => ({
-      ...b,
-      lineItems: Array.isArray(b.lineItems) ? b.lineItems.map(sanitizeProposalLine).filter(Boolean) : [],
-    }))
-    : [];
-  return {
-    ...proposal,
-    buildings,
-    programs: Array.isArray(proposal.programs) ? proposal.programs.filter((p) => p && typeof p === 'object') : [],
-    correctiveWork: Array.isArray(proposal.correctiveWork) ? proposal.correctiveWork.filter((w) => w && typeof w === 'object') : [],
-  };
+function hasCommercialProposalPrice(row) {
+  const proposal = parseEstData(row?.estimate_data)?.proposal;
+  if (!proposal || typeof proposal !== 'object') return false;
+  const buildingLines = (Array.isArray(proposal.buildings) ? proposal.buildings : [])
+    .flatMap((b) => (Array.isArray(b?.lineItems) ? b.lineItems : []));
+  const programLines = Array.isArray(proposal.programs) ? proposal.programs : [];
+  const corrective = Array.isArray(proposal.correctiveWork) ? proposal.correctiveWork : [];
+  return [...buildingLines, ...programLines, ...corrective].some(lineHasPositiveAmount);
 }
 
-function commercialProposalTotal(row) {
-  const data = parseEstData(row?.estimate_data);
-  const proposal = data?.proposal;
-  if (!proposal || typeof proposal !== 'object' || proposal.enabled === false) return 0;
-  try {
-    const { normalizeProposal, computeProposalTotals } = require('./estimate-proposal');
-    const cleanRow = { ...row, estimate_data: { ...data, proposal: sanitizeProposalForTotals(proposal) } };
-    return Number(computeProposalTotals(normalizeProposal(cleanRow))?.firstYearTotal || 0);
-  } catch {
-    return 0;
-  }
+function hasStoredTotal(row) {
+  return Number(row?.annual_total || 0) > 0 || Number(row?.onetime_total || 0) > 0 || Number(row?.monthly_total || 0) > 0;
 }
 
 function draftHasPrice(row) {
-  if (Number(row?.annual_total || 0) > 0 || Number(row?.onetime_total || 0) > 0 || Number(row?.monthly_total || 0) > 0) {
-    return true;
-  }
-  return commercialProposalTotal(row) > 0;
+  return hasStoredTotal(row) || hasCommercialProposalPrice(row);
 }
 
 function toActionableDraft(row, nowMs) {
@@ -587,8 +569,6 @@ function toActionableDraft(row, nowMs) {
     annualTotal: Number(row.annual_total || 0),
     oneTimeTotal: Number(row.onetime_total || 0),
     monthlyTotal: Number(row.monthly_total || 0),
-    showOneTimeOption: Boolean(row.show_one_time_option),
-    proposalTotal: commercialProposalTotal(row),
   };
 }
 
@@ -638,7 +618,7 @@ function filterActionableUnsentDrafts(rawDrafts, deliveredRows, now, bookedByCus
   const nowMs = now.getTime();
   const sentByKey = buildSentByOwnerMap(enrichSupersededDeliveryRows(deliveredRows));
   const sorted = [...(rawDrafts || [])]
-    .filter((row) => !pricedOnly || draftHasPrice(row))
+    .filter((row) => !pricedOnly || hasStoredTotal(row))
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   const kept = [];
   for (const row of sorted) {
@@ -737,7 +717,7 @@ async function loadActionableUnsentDrafts({ now = new Date(), conn = db, lookbac
     .select(
       'id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email',
       'property_id', 'address', 'estimate_data',
-      'service_interest', 'monthly_total', 'annual_total', 'onetime_total', 'show_one_time_option', 'created_at', 'expires_at', 'source',
+      'service_interest', 'monthly_total', 'annual_total', 'onetime_total', 'created_at', 'expires_at', 'source',
       conn.raw("(SELECT ss.status FROM scheduled_services ss WHERE ss.id::text = COALESCE(estimates.estimate_data ->> 'scheduled_service_id', estimates.estimate_data -> 'assessment_exception' ->> 'scheduled_service_id') LIMIT 1) AS assessment_visit_status"),
     );
 
