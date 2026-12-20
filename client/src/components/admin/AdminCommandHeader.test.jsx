@@ -49,7 +49,6 @@ describe("AdminCommandHeader heading hierarchy", () => {
     ["Services", "Services"],
     ["Recovery", "Billing recovery"],
     ["Social", "Social media"],
-    ["Gate codes", "Neighborhood gate codes"],
     ["Matching", "Price match"],
   ])("keeps %s accessible without an empty header row", (phoneTitle, title) => {
     const { container } = render(

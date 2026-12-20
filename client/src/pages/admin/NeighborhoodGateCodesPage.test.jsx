@@ -8,7 +8,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const { rawAdminFetch } = vi.hoisted(() => ({ rawAdminFetch: vi.fn() }));
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: rawAdminFetch }));
 
-import NeighborhoodGateCodesPage from "./NeighborhoodGateCodesPage";
+import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import GateCodesTab from "./NeighborhoodGateCodesPage";
+
+// The page is a Schedule tab: the Schedule page hands it the header to draw.
+const NeighborhoodGateCodesPage = () => (
+  <GateCodesTab renderHubHeader={(gateCodes) => <AdminCommandHeader title="Schedule" {...gateCodes} />} />
+);
 
 function response(body, { ok = true, status = 200 } = {}) {
   return Promise.resolve({ ok, status, json: async () => body });

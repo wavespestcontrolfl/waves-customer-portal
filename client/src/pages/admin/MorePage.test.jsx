@@ -77,7 +77,7 @@ describe("MorePage — the compact phone Menu", () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Sales', exact: true }));
     expect(screen.getByRole('link', { name: 'Contracts', exact: true })).toHaveAttribute('href', '/admin/contracts');
-    expect(screen.getByRole('link', { name: 'Gate codes', exact: true })).toHaveAttribute('href', '/admin/customers/gate-codes');
+    expect(screen.queryByRole('link', { name: 'Gate codes', exact: true })).not.toBeInTheDocument();
   });
 
   it("shows plain group headings with no descriptions, keeps Recruiting in Team with tree connectors, and leaves Settings unselected on Menu", () => {
