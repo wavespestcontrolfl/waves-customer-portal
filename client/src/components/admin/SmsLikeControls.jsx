@@ -54,9 +54,10 @@ export function OfficeLikeButton({ messageId, customerName, onLiked }) {
 }
 
 // The like on a Messages list row, beside Done (owner 2026-12-20): texts the
-// thumbs-up without opening the thread. onLiked(thread, messageId, officeLike)
-// runs after the send; a refusal goes to onError and the button stays.
-export function SmsThreadRowLikeButton({ thread, displayName, onLiked, onError }) {
+// thumbs-up without opening the thread, then marks the thread Done (onDone)
+// and reports the like (onLiked). A refusal goes to onError: the button
+// stays and the thread is not marked Done.
+export function SmsThreadRowLikeButton({ thread, displayName, onDone, onLiked, onError }) {
   const [sending, setSending] = useState(false);
   const role = useOutletContext()?.user?.role || storedStaffRole();
   const messageId = likeableMessageId(thread.messages);
@@ -67,7 +68,8 @@ export function SmsThreadRowLikeButton({ thread, displayName, onLiked, onError }
     onError("");
     try {
       const result = await sendOfficeLike(messageId);
-      await onLiked(thread, messageId, result?.officeLike || null);
+      await onDone(thread, "done");
+      onLiked(messageId, result?.officeLike || null);
     } catch (err) {
       onError(err?.message || "The like was not sent.");
     } finally {
