@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -148,7 +149,7 @@ export default function ToolHealthPage() {
             : `Failed to load: ${err}`}
         </ActionFeedback>
       )}
-      {!data && !err ? (
+      {!err && (!data || loadedHours !== hours) ? (
         <ActionFeedback className="min-h-20">Loading tool health...</ActionFeedback>
       ) : data ? (
         <ToolHealthContent
@@ -219,7 +220,7 @@ function ToolHealthContent({ data, stale, staleWindow, adminUser, expanded, setE
   const liveCircuitOpen = Boolean(liveCircuitBreakers?.anyOpen);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 [overflow-wrap:anywhere]">
       <Card className={!stale && overallStatus === "critical" ? "border-alert-fg" : undefined}>
         <CardHeader className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle>Overall status</CardTitle>
@@ -236,7 +237,7 @@ function ToolHealthContent({ data, stale, staleWindow, adminUser, expanded, setE
         <CardBody>
           <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
             <Metric label="Total calls" value={summary.total.toLocaleString()} />
-            <Metric label="Success rate" value={pct(1 - summary.errorRate)} />
+            <Metric label="Success rate" value={summary.total === 0 ? "—" : pct(1 - summary.errorRate)} />
             <Metric label="Failures" value={summary.failed.toLocaleString()} alert={summary.failed > 0} />
             <Metric
               label={liveCircuitOpen ? "Circuit trips (open now)" : "Circuit trips"}
@@ -433,7 +434,7 @@ function ContextCard({ context, panelId, isOpen, onToggle }) {
         >
           <ExpandIcon size={18} strokeWidth={1.8} aria-hidden className="shrink-0" />
           <span className="min-w-0 flex-1">
-            <span className="block break-words text-ui-body font-medium text-zinc-900">
+            <span className="block text-ui-body font-medium text-zinc-900">
               {context.context}
             </span>
             <span className="mt-1 block text-ui-caption font-normal text-ink-secondary u-nums">
@@ -495,20 +496,20 @@ function RecentErrorRow({ err }) {
       </span>
       <span className="min-w-0">
         <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-medium text-zinc-900">{err.toolName}</span>
+          <span className="min-w-0 font-medium text-zinc-900">{err.toolName}</span>
           {err.circuitOpen && (
             <Badge tone="alert" title="Circuit breaker is open" className="shrink-0">
               Open
             </Badge>
           )}
         </span>
-        <span className="block truncate text-ui-caption text-ink-secondary">
+        <span className="block text-ui-caption text-ink-secondary">
           {err.context || err.source}
         </span>
       </span>
       <span
         className={cn(
-          "whitespace-pre-wrap break-words text-ui-body text-zinc-700",
+          "min-w-0 whitespace-pre-wrap text-ui-body text-zinc-700",
           canExpand && !open && "max-h-11 overflow-hidden",
         )}
       >
