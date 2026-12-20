@@ -7,6 +7,7 @@
  */
 
 const db = require('../../models/db');
+const { NOT_A_DRAFT_SQL } = require('../email/label-sql');
 const logger = require('../logger');
 const MODELS = require('../../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('../llm/anthropic-wire');
@@ -452,7 +453,7 @@ async function draftEmailReply(emailId, threadId, fromName, instructions, custom
     if (emailId) {
       email = await db('emails').where('id', emailId).first();
     } else if (threadId) {
-      email = await db('emails').where('gmail_thread_id', threadId).orderBy('received_at', 'desc').first();
+      email = await db('emails').where('gmail_thread_id', threadId).whereRaw(NOT_A_DRAFT_SQL).orderBy('received_at', 'desc').first();
     } else if (fromName) {
       email = await scopeEmailCandidates(db('emails'), customerIds).whereILike('from_name', `%${fromName}%`).orderBy('received_at', 'desc').first();
     }
@@ -460,7 +461,7 @@ async function draftEmailReply(emailId, threadId, fromName, instructions, custom
 
     // Load thread context
     const thread = await db('emails')
-      .where('gmail_thread_id', email.gmail_thread_id)
+      .where('gmail_thread_id', email.gmail_thread_id).whereRaw(NOT_A_DRAFT_SQL)
       .orderBy('received_at', 'asc')
       .select('id', 'from_name', 'from_address', 'subject', 'body_text', 'received_at', 'customer_id');
     const targetFailure = await emailReadTargetFailure([email, ...thread], customerIds);

@@ -11,6 +11,7 @@ const { unblockSender, manualBlockSender } = require('../services/email/spam-blo
 const { sendEmailMessage } = require('../services/email/send-message');
 const { applyListSearch } = require('../services/list-search-sql');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
+const { hasLabelSql, NOT_A_DRAFT_SQL } = require('../services/email/label-sql');
 const logger = require('../services/logger');
 const { publicPortalUrl } = require('../utils/portal-url');
 const { parseETDateTime, etParts, etDateString, etWallClockOccurrences } = require('../utils/datetime-et');
@@ -44,10 +45,6 @@ function applyBusinessBillingFilter(query) {
 // Spam Hold: mail held for the 8 PM sweep, and mail whose hold or release did not
 // finish. Staff must be able to find both.
 const SPAM_HOLD_ACTIONS = ['spam_quarantined', 'spam_quarantine_ambiguous', 'spam_reclass_retry'];
-// Gmail's own labels say what a message is. A draft is stored like any other message, but nobody
-// sent it: shown in a conversation it reads as an answer the customer never got.
-const hasLabelSql = (...labels) => `jsonb_exists_any(COALESCE(label_ids, '[]'::jsonb), ARRAY[${labels.map((label) => `'${label}'`).join(', ')}])`;
-const NOT_A_DRAFT_SQL = `NOT ${hasLabelSql('DRAFT')}`;
 // Sent, spam and trashed mail is archived too. The Archived list shows only what was put away;
 // a search there still finds the rest.
 const PUT_AWAY_SQL = `NOT ${hasLabelSql('SENT', 'SPAM', 'TRASH')}`;

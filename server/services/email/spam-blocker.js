@@ -3,7 +3,7 @@ const psl = require('psl');
 const db = require('../../models/db');
 const logger = require('../logger');
 const { PUBLIC_PORTAL_DOMAINS } = require('../bid-desk/detector');
-const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
+const { WAVES_OWNED_EMAIL_DOMAINS } = require('../../utils/internal-email-recipients');
 
 const SHARED_EMAIL_DOMAINS = new Set([
   'gmail.com',
@@ -37,6 +37,7 @@ const SHARED_EMAIL_DOMAINS = new Set([
 ]);
 
 const OPERATIONAL_EMAIL_DOMAINS = new Set([
+  ...WAVES_OWNED_EMAIL_DOMAINS,
   'google.com',
   'googleapis.com',
   'googleusercontent.com',
@@ -396,7 +397,7 @@ function validateManualBlockScope({ email_address, domain, reason } = {}) {
   if (blockEmail && !MANUAL_EMAIL_RE.test(blockEmail)) return { error: 'Invalid email address' };
   if (blockDomain && !MANUAL_DOMAIN_RE.test(blockDomain)) return { error: 'Invalid domain' };
   // A rule on our own address would trash the notices we send ourselves.
-  if (isInternalEmailRecipient(blockEmail)) return { error: 'This is our own address. It cannot be blocked.' };
+  if (WAVES_OWNED_EMAIL_DOMAINS.includes(domainFromAddress(blockEmail))) return { error: 'This is our own address. It cannot be blocked.' };
   if (blockDomain && isProtectedDomain(blockDomain)) {
     return { error: 'Protected domains cannot be blocked domain-wide. Block a specific sender address instead.' };
   }

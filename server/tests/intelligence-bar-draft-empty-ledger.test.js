@@ -64,6 +64,20 @@ describe('draft_email_reply (email-tools.js)', () => {
     expect(ledgerCallRejected).toHaveBeenCalledWith(expect.anything(), 'invalid_output');
   });
 
+  test('the AI never reads a Gmail draft nobody sent as part of the conversation', async () => {
+    const reads = [];
+    db.__rows = (q) => {
+      if (!q.sql.includes('from "emails"')) return [];
+      reads.push(q.sql);
+      return [EMAIL];
+    };
+    mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'Thanks.' }] });
+    await draftEmailReply(null, 'thread-1', null, null, []);
+    const byThread = reads.filter((sql) => sql.includes('"gmail_thread_id" = '));
+    expect(byThread).toHaveLength(2);
+    byThread.forEach((sql) => expect(sql).toContain("NOT jsonb_exists_any(COALESCE(label_ids, '[]'::jsonb), ARRAY['DRAFT'])"));
+  });
+
   test('a usable answer is not flagged', async () => {
     wire();
     mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'Thanks for reaching out — we will follow up shortly.' }] });
