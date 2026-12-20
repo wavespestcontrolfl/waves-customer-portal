@@ -508,7 +508,8 @@ describe('MobileDispatchList drive legs', () => {
     expect(within(tickerPrimary).getByText('2 left')).toBeInTheDocument();
     expect(screen.queryByText(/Today|Tomorrow|July/)).toBeNull();
     // Owner 2026-11-02: the chance shows on every stop, under 40% too, and
-    // each window keeps its minutes.
+    // each window keeps its minutes. The done stop is folded: open it.
+    fireEvent.click(screen.getByRole('button', { name: /Sample One/, expanded: false }));
     const low = screen.getByText('· 20% rain', { exact: false });
     expect(low).not.toHaveClass('font-bold');
     expect(low.parentElement).toHaveTextContent(/^8:00–9:00 AM · 20% rain$/);
@@ -691,6 +692,37 @@ describe('MobileDispatchList card button labels', () => {
 });
 
 describe('MobileDispatchList completed visits', () => {
+  it('folds a done visit to one line and opens the full stop on tap', () => {
+    render(
+      <MobileDispatchList
+        mode="day"
+        date="2026-07-15"
+        services={[{ ...SERVICE, status: 'completed', customerName: 'Sample Done', address: '1 Sample Way' }]}
+        technicians={[]}
+      />,
+    );
+    expect(screen.queryByText('1 Sample Way')).toBeNull();
+    expect(screen.queryByRole('link', { name: /map/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Sample Done/, expanded: false }));
+    expect(screen.getByText('1 Sample Way')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Sample Done/, expanded: true }));
+    expect(screen.queryByText('1 Sample Way')).toBeNull();
+  });
+
+  it('keeps a done visit that owes its closeout at full size', () => {
+    render(
+      <MobileDispatchList
+        mode="day"
+        date="2026-07-15"
+        services={[{ ...SERVICE, status: 'completed', customerName: 'Sample Owed', address: '2 Sample Way' }]}
+        technicians={[]}
+        owesCompletion={() => true}
+      />,
+    );
+    expect(screen.getByText('2 Sample Way')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Sample Owed/, expanded: false })).toBeNull();
+  });
+
   it('drops the red at once when the last at-risk visit at the stop is completed', () => {
     render(
       <MobileDispatchList
@@ -777,7 +809,8 @@ describe('MobileDispatchList booked window display (no guessed planned arrival t
       />,
     );
     expect(screen.getByText('7:00–10:00 AM')).toBeInTheDocument();
-    expect(screen.getByText('8:00–9:00 AM')).toBeInTheDocument();
+    // The done stop is folded to one line that carries its start time.
+    expect(screen.getByText('8:00 AM')).toBeInTheDocument();
     expect(screen.getByText('9:00–10:00 AM')).toBeInTheDocument();
     expect(screen.queryByText(/~7:54 AM/)).not.toBeInTheDocument();
     expect(screen.queryByText(/~9:50 AM/)).not.toBeInTheDocument();
