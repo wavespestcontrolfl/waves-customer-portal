@@ -263,7 +263,7 @@ describe("Email draft and navigation preservation", () => {
       await waitFor(() => expect(latestInbox().get("category")).toBe(category));
       expect(latestInbox().get("page")).toBe("1");
     }
-    fireEvent.change(screen.getByPlaceholderText("Search emails..."), { target: { value: "fixture & notes" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search emails" }), { target: { value: "fixture & notes" } });
     fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
     await waitFor(() => expect(Object.fromEntries(latestInbox())).toEqual({ page: "1", limit: "50", is_archived: "true", search: "fixture & notes" }));
   });
@@ -342,7 +342,7 @@ describe("Email draft and navigation preservation", () => {
     expect(window.location.hash).toBe("#tab=email");
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Reply", exact: true })).not.toBeInTheDocument());
     await waitFor(() => expect(document.activeElement).toBe(mode === "remount"
-      ? screen.getByPlaceholderText("Search emails...")
+      ? screen.getByRole("searchbox", { name: "Search emails" })
       : screen.getByRole("button", { name: (name) => name.startsWith("Open email:") && name.includes((mode === "single" ? a : b).subject) })));
     view.unmount();
     window.history.back();
@@ -357,7 +357,7 @@ describe("Email draft and navigation preservation", () => {
     await waitFor(() => expect(window.location.search).toBe("?tag=fixture"));
     expect(window.location.pathname).toBe("/admin/communications");
     expect(window.history.state.idx).toBe(1);
-    await waitFor(() => expect(screen.getByPlaceholderText("Search emails...")).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("searchbox", { name: "Search emails" })).toHaveFocus());
   });
 
   it("restores focus to the opened row when browser Back closes the conversation", async () => {

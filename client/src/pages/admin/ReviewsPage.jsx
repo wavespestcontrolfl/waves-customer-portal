@@ -14,6 +14,8 @@ import {
   Star,
   UserCheck,
 } from "lucide-react";
+import MobileListFilters from "../../components/admin/MobileListFilters";
+import useIsMobile from "../../hooks/useIsMobile";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
   Badge,
@@ -1008,9 +1010,33 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
 }
 
 // --- Select input ---
-function ReviewSelect({ value, onChange, options }) {
+function ReviewFilters({ search, onSearch, onUnpin, filters }) {
+  const mobile = useIsMobile();
+  const changeSearch = (value) => { onUnpin(); onSearch(value); };
+  const controls = filters.map(({ label, value, options, set }) => (
+    <ReviewSelect key={label} label={label} value={value} options={options}
+      onChange={(next) => { onUnpin(); set(next); }} />
+  ));
+  if (!mobile) return (
+    <>
+      {controls}
+      <SearchInput aria-label="Search reviews" value={search}
+        onChange={(event) => changeSearch(event.target.value)} className="flex-[1_1_180px] min-w-[160px]" />
+    </>
+  );
+  return (
+    <MobileListFilters searchLabel="Search reviews" search={search} onSearchChange={changeSearch}
+      className="w-full" activeFilterCount={filters.filter(({ value }) => value !== "all").length}
+      onClearFilters={() => { onUnpin(); filters.forEach(({ set }) => set("all")); }}>
+      {controls}
+    </MobileListFilters>
+  );
+}
+
+function ReviewSelect({ value, onChange, options, label }) {
   return (
     <UiSelect
+      aria-label={label}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       className="w-full sm:!w-auto sm:min-w-[170px] bg-white border-hairline border-zinc-200 rounded-md text-zinc-900 text-ui-body cursor-pointer"
@@ -2641,38 +2667,14 @@ export default function ReviewsPage() {
               {/* Filter bar */}
               <Card className="mb-5 flex flex-wrap items-center gap-3 rounded-md border border-hairline border-zinc-200 bg-white p-3">
                 {" "}
-                <ReviewSelect
-                  value={filterLocation}
-                  onChange={(v) => {
-                    setPinnedReviewId(null);
-                    setFilterLocation(v);
-                  }}
-                  options={locationOptions}
-                />{" "}
-                <ReviewSelect
-                  value={filterRating}
-                  onChange={(v) => {
-                    setPinnedReviewId(null);
-                    setFilterRating(v);
-                  }}
-                  options={ratingOptions}
-                />{" "}
-                <ReviewSelect
-                  value={filterResponded}
-                  onChange={(v) => {
-                    setPinnedReviewId(null);
-                    setFilterResponded(v);
-                  }}
-                  options={respondedOptions}
-                />{" "}
-                <SearchInput aria-label="Search reviews"
-                  value={search}
-                  onChange={(e) => {
-                    setPinnedReviewId(null);
-                    setSearch(e.target.value);
-                  }}
-                  className="flex-[1_1_180px] min-w-[160px]"
-                />{" "}
+                <ReviewFilters
+                  search={search} onSearch={setSearch} onUnpin={() => setPinnedReviewId(null)}
+                  filters={[
+                    { label: "Location", value: filterLocation, set: setFilterLocation, options: locationOptions },
+                    { label: "Rating", value: filterRating, set: setFilterRating, options: ratingOptions },
+                    { label: "Reply status", value: filterResponded, set: setFilterResponded, options: respondedOptions },
+                  ]}
+                />
                 <span className="text-ui-body text-ink-secondary" role="status">
                   {loading
                     ? "Updating..."
