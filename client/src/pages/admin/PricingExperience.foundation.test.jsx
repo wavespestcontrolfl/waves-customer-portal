@@ -66,7 +66,7 @@ describe("Pricing admin new UI foundation", () => {
     fireEvent.blur(screen.getByRole("spinbutton", { name: "" }));
     await waitFor(() => {
       const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/pricing-config/global_labor_rate" && options?.method === "PUT");
-      expect(JSON.parse(call[1].body)).toEqual({ data: { value: 42, enabled: true } });
+      expect(JSON.parse(call[1].body)).toEqual({ data: { value: 42, enabled: true }, expected: { value: 35, enabled: true } });
     });
   });
 

@@ -12211,6 +12211,24 @@
       "status": "unmapped"
     },
     {
+      "id": "1db9a21d8f902d5b7a1a09ed",
+      "module": "PricingLogicPanel.jsx",
+      "ui": {
+        "file": "client/src/components/admin/PricingLogicPanel.jsx",
+        "line": 378,
+        "handler": "usePriceSettings"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/pricing-config",
+        "resolution": "literal_or_template"
+      },
+      "baselineFingerprint": "bJl9qgY_duvtHBGF0BPOwvPpac3Rud_uBm3aw-owLIQ",
+      "status": "unmapped",
+      "relocatedFrom": "48fc9e92af0a5a7e099b3269",
+      "relocationReview": "Unchanged settings GET moved from PricingLogicPanel into its usePriceSettings hook, so reads and saves run in order. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
+    },
+    {
       "id": "4922556ba726861af954d4da",
       "module": "MixSafetySection.jsx",
       "ui": {
@@ -33651,7 +33669,7 @@
       "module": "PricingLogicPanel.jsx",
       "ui": {
         "file": "client/src/components/admin/PricingLogicPanel.jsx",
-        "line": 258,
+        "line": 399,
         "handler": "saveData"
       },
       "operation": {
@@ -33660,10 +33678,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Qo9AffLaBMRYdaKSgKAsatZDtqFa13Os5HB-RhcqVhw",
+      "reviewedFingerprint": "MFmiCqoTFnyJ9vJfJBDjb8ztD9Vu56HETvRCOS6U4RY",
       "exception": {
-        "review": "PR #4418 admin pricing configuration shared-UI refresh, 2026-09-11: relocation reviewed in-session against server/routes/admin-pricing-config.js",
-        "reason": "The config-data PUT moved from two sibling handlers (handlePathUpdate and handleRawSave) into one saveData() they both call; the census identity carries the enclosing handler name, so the id moved while the request did not. Endpoint, method, request body and effect are unchanged. Intelligence Bar parity remains unsupported and unverified."
+        "review": "Admin audit program, Pricing lane (owner 2026-12-19): the save also names the values it started from; client/src/components/admin/PricingLogicPanel.saves.test.jsx and server/tests/admin-pricing-config-authz.test.js",
+        "reason": "Same endpoint, method and effect. The body gains `expected`, the values the screen started from, and the server refuses a save built on an older copy. Editing a price setting stays a manual step in Admin; Intelligence Bar parity remains unsupported and no tool may write pricing_config."
       }
     },
     {
