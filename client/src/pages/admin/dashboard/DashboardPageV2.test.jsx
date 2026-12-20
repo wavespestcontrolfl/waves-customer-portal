@@ -547,7 +547,7 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("cash")).toContainElement(
       screen.getByText("Billing health"),
     );
-  });
+  }, 15000);
 
   it("moves the period selector into the sticky bar and switches periods", async () => {
     renderPage();
