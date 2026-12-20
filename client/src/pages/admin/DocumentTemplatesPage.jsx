@@ -1,8 +1,8 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Plus, X } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import { ActionFeedback, Badge, Button, Card, SearchInput, UiSurface, cn } from "../../components/ui";
-import { AdminMobileAction } from "../../components/admin/AdminMobileActionSlot";
+import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 import ContractSendPanel from "./ContractSendPanel";
@@ -521,23 +521,16 @@ export default function DocumentTemplatesPage({ mobileActionTarget }) {
                 </Button>
               )}
             </div>
-            <AdminMobileAction
-              target={mobileDetailOpen ? null : mobileActionTarget}
-              label="New Contract"
+            <SectionCreateButton
+              target={mobileActionTarget}
+              type="button"
+              variant="primary"
+              size="sm"
               onClick={startNew}
+              className="min-h-[44px] shrink-0 gap-1 px-3"
             >
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                onClick={startNew}
-                aria-label="New template"
-                className="min-h-[44px] shrink-0 px-3"
-              >
-                <Plus size={16} className="mr-1" />
-                New
-              </Button>
-            </AdminMobileAction>
+              New Contract
+            </SectionCreateButton>
           </div>
 
           <Card className="min-w-0 overflow-hidden">

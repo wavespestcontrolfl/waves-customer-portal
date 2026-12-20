@@ -123,7 +123,6 @@ async function main() {
         assert.ok(createBox.y + createBox.height <= navBox.y, 'New Contract must sit above the tabs on a phone');
         await create.click();
         await page.getByLabel('Name', { exact: true }).waitFor();
-        assert.equal(await create.count(), 0, 'Create action hides while the editor is open');
         await page.reload({ waitUntil: 'domcontentloaded' });
         await page.getByRole('button', { name: 'Example agreement', exact: true }).waitFor();
       }
