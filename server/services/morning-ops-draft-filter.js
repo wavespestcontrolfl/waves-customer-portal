@@ -12,13 +12,22 @@ const normEmail = (raw) => String(raw || '').trim().toLowerCase() || null;
 const tsMs = (raw) => { const ms = raw instanceof Date ? raw.getTime() : Date.parse(String(raw || '')); return Number.isFinite(ms) ? ms : null; };
 const serviceKeySet = (lines = []) => new Set(lines.map((l) => String(l.serviceKey || '').trim().toLowerCase()).filter(Boolean));
 
-function serviceFamily(hint) {
+function serviceFamily(hint, serviceKey = '') {
+  const key = String(serviceKey || '').trim().toLowerCase();
   const s = String(hint || '').toLowerCase();
+  if (key === 'lawn_inspection' || /\bwaves assessment\b/.test(s)) return null;
   if (/termite|wdo|boracare|borate|preslab|pre_slab|foam/.test(s)) return 'termite';
   if (/rodent|rat|mice|exclusion/.test(s)) return 'rodent';
   if (/lawn|turf|sod|shrub|tree|palm|ornamental/.test(s)) return 'lawn';
   if (/mosquito/.test(s)) return 'mosquito';
   return /pest|roach|ant|flea|bed_bug/.test(s) ? 'pest' : null;
+}
+
+function linkedVisitIdFromDraft(draft) {
+  const raw = draft?.estimate_data;
+  const data = typeof raw === 'string' ? (() => { try { return JSON.parse(raw); } catch { return {}; } })() : (raw || {});
+  const id = data?.scheduled_service_id || data?.scheduledServiceId || null;
+  return id && /^[0-9a-f-]{36}$/i.test(String(id)) ? String(id) : null;
 }
 
 function customerAddrFromVisit(v) {
@@ -27,7 +36,8 @@ function customerAddrFromVisit(v) {
 }
 
 function draftMatchesVisitProperty(draft, visit) {
-  return Boolean((draft.property_id || normalizedEstimatePropertyKey(draft.address)?.street) && propertyMatches(visit, draft, customerAddrFromVisit(visit)));
+  if (draft.property_id && visit.property_id) return String(draft.property_id) === String(visit.property_id);
+  return Boolean(normalizedEstimatePropertyKey(draft.address)?.street && propertyMatches(visit, draft, customerAddrFromVisit(visit)));
 }
 
 function draftMatchesSiblingProperty(draft, sib) {
@@ -46,31 +56,37 @@ function sameContact(draft, sib) {
 }
 
 function matchesLinkedVisit(draft, visit, todayEt) {
-  if (!visit.source_estimate_id || String(visit.source_estimate_id) !== String(draft.id)) return false;
+  const draftVisitId = linkedVisitIdFromDraft(draft);
+  const linked = (visit.source_estimate_id && String(visit.source_estimate_id) === String(draft.id))
+    || (draftVisitId && String(visit.id) === draftVisitId);
+  if (!linked) return false;
   return visit.status === 'completed' || Boolean(visit.is_upcoming_consultation && String(visit.scheduled_date || '').slice(0, 10) >= todayEt);
 }
 
 function consultationCoversDraft(draft, draftKeys, visit) {
   if (!visit.is_upcoming_consultation || !CONSULT_RE.test(String(visit.service_type || ''))) return false;
-  const cFam = serviceFamily(`${visit.service_key_snapshot || ''} ${visit.service_key || ''} ${visit.service_type || ''}`);
-  return Boolean(cFam && draftKeys.size && [...draftKeys].every((k) => serviceFamily(k) === cFam));
+  const cFam = serviceFamily(`${visit.service_key_snapshot || ''} ${visit.service_key || ''} ${visit.service_type || ''}`, visit.service_key_snapshot || visit.service_key);
+  return Boolean(cFam && draftKeys.size && [...draftKeys].every((k) => serviceFamily(k, k) === cFam));
+}
+
+function allDraftLinesMapped(draftLines) {
+  return draftLines.length > 0 && draftLines.every((l) => Boolean(String(l.serviceKey || '').trim()));
 }
 
 function visitsCoverDraft(draft, draftLines, draftKeys, visits, todayEt) {
   if (visits.some((v) => matchesLinkedVisit(draft, v, todayEt))) return true;
   const dMs = draft.customer_id ? tsMs(draft.created_at) : null;
-  if (dMs == null) return false;
+  if (dMs == null || !allDraftLinesMapped(draftLines)) return false;
   const propVisits = visits.filter((v) => String(v.customer_id) === String(draft.customer_id) && draftMatchesVisitProperty(draft, v));
   if (propVisits.some((v) => (tsMs(v.created_at) ?? -Infinity) >= dMs - WEEK_MS && consultationCoversDraft(draft, draftKeys, v))) return true;
-  if (!draftLines.length || !draftKeys.size) return false;
   const completed = propVisits
     .filter((v) => v.status === 'completed' && v.is_recurring !== true && (tsMs(v.created_at) ?? -Infinity) >= dMs - HOUR_MS)
     .map((v) => ({ ...v, service_key_snapshot: v.service_key_snapshot || v.service_key || null }));
   return completed.length > 0 && draftLines.every((line) => completed.some((v) => matchServiceLine(v, [line]).status === 'matched'));
 }
 
-function isSiblingSuppressingDraft(draft, draftKeys, sib, sibKeys) {
-  if (String(sib.id) === String(draft.id) || !sameContact(draft, sib)) return false;
+function isSiblingSuppressingDraft(draft, draftLines, draftKeys, sib, sibKeys) {
+  if (!allDraftLinesMapped(draftLines) || String(sib.id) === String(draft.id) || !sameContact(draft, sib)) return false;
   const dMs = tsMs(draft.created_at);
   const sMs = tsMs(sib.created_at);
   if (dMs == null || sMs == null || sMs < dMs - HOUR_MS) return false;
@@ -86,7 +102,7 @@ function filterActionableDraftRows({ drafts = [], visits = [], siblings = [], se
     const draftLines = scheduleLinesFromEstimate(draft, serviceIndex, { includeSourceLines: false });
     const draftKeys = serviceKeySet(draftLines);
     return !visitsCoverDraft(draft, draftLines, draftKeys, visits, todayEt)
-      && !sibEntries.some(({ sib, keys }) => isSiblingSuppressingDraft(draft, draftKeys, sib, keys));
+      && !sibEntries.some(({ sib, keys }) => isSiblingSuppressingDraft(draft, draftLines, draftKeys, sib, keys));
   });
 }
 
@@ -102,6 +118,7 @@ async function loadActionableUnsentDrafts(conn, { cutoff24h, todayEt, consultReg
   if (!drafts.length) return [];
   const custIds = [...new Set(drafts.map((d) => d.customer_id).filter(Boolean))];
   const draftIds = drafts.map((d) => d.id);
+  const linkedVisitIds = [...new Set(drafts.map((d) => linkedVisitIdFromDraft(d)).filter(Boolean))];
   const phones = [...new Set(drafts.map((d) => normPhone10(d.customer_phone)).filter(Boolean))];
   const emails = [...new Set(drafts.map((d) => normEmail(d.customer_email)).filter(Boolean))];
   const minCreated = new Date(Math.min(...drafts.map((d) => tsMs(d.created_at) ?? Date.now())));
@@ -114,9 +131,9 @@ async function loadActionableUnsentDrafts(conn, { cutoff24h, todayEt, consultReg
              c.address_line1 AS cust_address_line1, c.address_line2 AS cust_address_line2, c.city AS cust_city, c.zip AS cust_zip,
              (ss.scheduled_date >= ?::date AND COALESCE(ss.status, 'pending') NOT IN ('cancelled','canceled','completed','skipped','no_show','rescheduled') AND COALESCE(ss.service_type, '') ~* ?) AS is_upcoming_consultation
       FROM scheduled_services ss LEFT JOIN services svc ON svc.id = ss.service_id LEFT JOIN customers c ON c.id = ss.customer_id
-      WHERE (ss.source_estimate_id = ANY(?::uuid[]) OR ss.customer_id = ANY(?::uuid[]))
+      WHERE (ss.id = ANY(?::uuid[]) OR ss.source_estimate_id = ANY(?::uuid[]) OR ss.customer_id = ANY(?::uuid[]))
         AND (ss.status = 'completed' OR (ss.scheduled_date >= ?::date AND COALESCE(ss.status, 'pending') NOT IN ('cancelled','canceled','completed','skipped','no_show','rescheduled') AND COALESCE(ss.service_type, '') ~* ?))
-    `, [todayEt, consultRegex, draftIds, custIds, todayEt, consultRegex]),
+    `, [todayEt, consultRegex, linkedVisitIds, draftIds, custIds, todayEt, consultRegex]),
     conn.raw(`
       SELECT id, customer_id, property_id, address, customer_phone, customer_email, created_at, estimate_data
       FROM estimates

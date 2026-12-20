@@ -224,6 +224,7 @@ async function loadOwnerExceptionBrief(conn, nowDate = new Date(), opts = {}) {
   // 3. Overdue real Waves promises (shared effectiveDueSql + staleAiRowSql + due/snooze lookback)
   const promiseRes = await conn.raw(`
     SELECT cc.id, cc.call_log_id, cc.kind, cc.created_at,
+           (${dueExpr}) AS effective_due_at,
            COALESCE(cl.customer_id, cc.email_customer_id, sl.customer_id) AS resolved_customer_id,
            c.first_name, c.last_name,
            NULLIF(TRIM(COALESCE(cl.ai_extraction_enriched #>> '{caller,name_full}', '')), '') AS extracted_caller_name

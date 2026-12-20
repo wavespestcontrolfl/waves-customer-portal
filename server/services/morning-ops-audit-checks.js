@@ -517,7 +517,7 @@ function mapBriefHoldsAndPromises(brief) {
       key: `overdue-promise:${p.id}`,
       bucket: 'office',
       title: `Overdue Waves promise: ${displayPersonName(p)}`,
-      detail: `${label} past due${shortETDateTag(p.created_at)}${more}`,
+      detail: `${label} past due${shortETDateTag(p.effective_due_at || p.created_at)}${more}`,
       dollarImpact: 0,
       urgent48h: true,
       link: '/admin/communications',
