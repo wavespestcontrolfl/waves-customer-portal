@@ -173,7 +173,7 @@ export default function DashboardJumpNav({
         onSectionChange={jumpTo}
         ariaLabel="Dashboard sections"
         navGridClassName="grid-cols-5"
-        variant="workspace"
+        variant="workspace" hideSectionPicker
         sticky={false}
         className="mb-2 md:mb-2 md:bg-transparent md:pb-0"
       />

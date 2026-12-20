@@ -174,7 +174,11 @@ test('field staff view uses compact Staff documents header and hides the admin h
   expect(screen.queryByText(/Waves Pest Control policies, working procedures/i)).not.toBeInTheDocument();
   expect(screen.queryByLabelText(/In force at/i)).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /History filter/i })).not.toBeInTheDocument();
-  expect(await screen.findByText('Vehicle Policy')).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: /Vehicle Policy/ })).toHaveClass('tf-docs-row');
+  expect(screen.getByRole('searchbox', { name: 'Search documents' })).toHaveClass('tf-input');
+  fireEvent.change(screen.getByLabelText('Document type'), { target: { value: 'form' } });
+  expect(screen.getByText('No issued documents are available for this view.')).toBeInTheDocument();
+  expect(screen.queryByText('Vehicle Policy')).not.toBeInTheDocument();
 });
 
 test('admin manage view tucks the In force at picker behind a collapsible History filter toggle', async () => {
@@ -185,7 +189,9 @@ test('admin manage view tucks the In force at picker behind a collapsible Histor
     return Promise.resolve({ documents: [] });
   });
   render(<MemoryRouter initialEntries={['/']}><Library manage /></MemoryRouter>);
+  expect(screen.getByRole('searchbox', { name: 'Search documents' })).not.toHaveClass('tf-input');
   const toggle = await screen.findByRole('button', { name: 'History filter' });
+  expect(screen.getByTestId('staff-document-library').querySelector('[class*="tf-"]')).toBeNull();
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByLabelText(/In force at/i)).not.toBeInTheDocument();
 

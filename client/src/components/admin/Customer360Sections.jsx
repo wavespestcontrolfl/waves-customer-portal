@@ -15,8 +15,10 @@ export const CUSTOMER_360_SECTIONS = [
 export const CUSTOMER_WORKSPACE_SECTIONS = [
   { key: "overview", label: "Summary" },
   { key: "comms", label: "Activity" },
-  { key: "billing", label: "Billing" },
-  { key: "property", label: "Details" },
+  { key: "billing", label: "Billing", officeOnly: true },
+  { key: "property", label: "Property" },
+  { key: "contacts", label: "Contacts" },
+  { key: "contracts", label: "Documents", officeOnly: true },
 ];
 
 export default function Customer360Sections({ active, onChange, contentId, sections }) {

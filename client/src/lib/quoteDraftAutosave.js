@@ -223,8 +223,10 @@ export function useQuoteDraftAutosave({
   linkedLead = null,
   setLinkedLead,
   pickedContactRef,
-  resetBlankForm,
   pendingAutoLookupRef,
+  // False for a quote that starts with given values: it must not open the
+  // unsent draft on top of them, nor replace that draft before an edit.
+  restoreSaved = true,
   debounceMs = 200,
 }) {
   const scope = useMemo(() => quoteDraftStaffScope(), []);
@@ -243,14 +245,14 @@ export function useQuoteDraftAutosave({
   enabledRef.current = enabled;
   const ownsDraftSlotRef = useRef(ownsDraftSlot);
   ownsDraftSlotRef.current = ownsDraftSlot;
-  const suppressedRef = useRef(false);
+  const suppressedRef = useRef(!restoreSaved);
   const pendingRef = useRef(null);
   const timerRef = useRef(null);
 
   useEffect(() => {
     if (hydratedRef.current) return;
     hydratedRef.current = true;
-    if (!enabled) return;
+    if (!enabled || !restoreSaved) return;
     const saved = loadQuoteDraft(scope);
     if (!saved) return;
     if (saved.form.address && pendingAutoLookupRef) {
@@ -263,7 +265,7 @@ export function useQuoteDraftAutosave({
     if (lead) setLinkedLead?.(lead);
     setForm((current) => ({ ...current, ...saved.form }));
     setRestoredAt(saved.savedAt);
-  }, [enabled, pendingAutoLookupRef, pickedContactRef, scope, setForm, setLinkedLead]);
+  }, [enabled, pendingAutoLookupRef, pickedContactRef, restoreSaved, scope, setForm, setLinkedLead]);
 
   useEffect(() => {
     if (!hydratedRef.current || !enabled) {
@@ -293,7 +295,7 @@ export function useQuoteDraftAutosave({
 
   // Flush pending edits on unmount (e.g. switching Pipeline tabs inside the
   // debounce window) as well as on document hide/pagehide, while respecting
-  // explicit clearSavedDraft/discardSavedDraft calls and live session logout.
+  // explicit clearSavedDraft calls and live session logout.
   useEffect(() => {
     const flushPending = () => {
       if (enabledRef.current && pendingRef.current) {
@@ -332,15 +334,7 @@ export function useQuoteDraftAutosave({
     setRestoredAt(null);
   }, [scope]);
 
-  const discardSavedDraft = useCallback(() => {
-    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
-      if (!window.confirm('Discard this restored quote draft?')) return;
-    }
-    clearSavedDraft();
-    resetBlankForm?.();
-  }, [clearSavedDraft, resetBlankForm]);
-
-  return { restoredAt, clearSavedDraft, discardSavedDraft };
+  return { restoredAt, clearSavedDraft };
 }
 
 export function useAutoPropertyLookup({

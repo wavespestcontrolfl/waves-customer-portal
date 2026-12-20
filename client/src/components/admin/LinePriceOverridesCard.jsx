@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Button, Field, Input } from "../ui";
 import { fmtInt } from "../../lib/estimateEngine";
 import {
@@ -126,7 +126,10 @@ export default function LinePriceOverridesCard({ estimate, appliedOverrides, gen
   const [drafts, setDrafts] = useState(() => seedLinePriceDrafts(appliedOverrides, lines, raiseMode));
   const [opened, setOpened] = useState(false);
   const [error, setError] = useState(null);
+  const firstDraw = useRef(true);
   useEffect(() => {
+    // The first draw already starts from these values. Resetting here closed a card that was opened at once.
+    if (firstDraw.current) { firstDraw.current = false; return; }
     setDrafts(seedLinePriceDrafts(appliedOverrides, lines, raiseMode));
     setOpened(false);
     setError(null);

@@ -20,7 +20,6 @@ function installFetch() {
     const path = String(url);
     if (failing.some((part) => path.includes(part))) return Promise.resolve({ ok: false, status: 503, json: async () => ({}) });
     if (path.includes('/inventory/vendors')) return Promise.resolve(reply({ vendors: [VENDOR] }));
-    if (path.includes('/inventory/scrape-jobs')) return Promise.resolve(reply({ jobs: [] }));
     if (path.includes('/inventory/service-usage')) return Promise.resolve(reply({ services: [] }));
     if (path.includes('/inventory?')) return Promise.resolve(reply({ products: [], categories: [], total: 0 }));
     return Promise.resolve(reply({}));
@@ -48,7 +47,6 @@ afterEach(() => {
 it.each([
   ['tab=vendors', '/inventory/vendors', 'vendors', 'Loading vendors...'],
   ['tab=protocols', '/inventory/service-usage', 'protocols', 'Loading protocols...'],
-  ['tab=scrape', '/inventory/scrape-jobs', 'scrape data', 'Loading scrape data...'],
   // Same class, follow-up: these three showed a failed read as an empty list.
   ['tab=registry', '/inventory?limit=500', 'the registry', 'Loading...'],
   ['tab=approvals', '/inventory/approvals', 'approvals', 'Loading approvals...'],

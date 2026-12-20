@@ -120,4 +120,14 @@ describe("CashRunwayCard", () => {
     expect(screen.getByText("$11,200")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Open cash forecast/ })).toHaveAttribute("href", "/admin/banking?tab=forecast");
   });
+
+  it("says that the card total is partial when a card is missing from it", () => {
+    render(
+      <MemoryRouter>
+        <CashRunwayCard data={{ opening: { bank_usd: 18400, partial: true, card_owed_usd: 2150, card_partial: true }, lowest: {} }} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("$2,150")).toBeInTheDocument();
+    expect(screen.getByText("partial card feed")).toBeInTheDocument();
+  });
 });

@@ -2,7 +2,7 @@
 // Keeps SmsTab's phone-keyed SMS composer & polling untouched while surfacing incoming
 // Portal requests/messages/chats (admin-only) and Facebook Messenger threads inside SMS.
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Badge, Button, Card, UiSurface } from "../../components/ui";
+import { Badge, Card, UiSurface } from "../../components/ui";
 import { formatETDateTime } from "../../lib/timezone";
 import {
   CHANNEL_SUMMARIES, fetchPortalInbox, fetchUnansweredMessengerPreview,
@@ -200,28 +200,19 @@ export function useUnifiedSmsChannels({ isAdminRole, activeTab, location, naviga
   };
 }
 
-export function ChannelIntroBar({ text, onBack = null }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="m-0 text-14 text-ink-secondary">{text}</p>
-      {onBack && <Button type="button" density="comfortable" variant="secondary" onClick={onBack}>Back to all messages</Button>}
-    </div>
-  );
-}
-
 export function SmsUnifiedChannelPanel({ active, isAdminRole, unified, routeHash, PortalInboxTab, MessengerTab }) {
   if (!active) return null;
   if (unified.effectiveChannel === "portal" && isAdminRole) {
     return (
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading portal inbox…</div>}>
-        <PortalInboxTab key={unified.portalFocusKey || "portal-channel"} initialReplyKey={unified.portalFocusKey} onBack={() => unified.selectChannel("all")} onCount={unified.countSetters.portal} onMutate={unified.bumpRefresh} />
+        <PortalInboxTab key={unified.portalFocusKey || "portal-channel"} initialReplyKey={unified.portalFocusKey} onCount={unified.countSetters.portal} onMutate={unified.bumpRefresh} />
       </Suspense>
     );
   }
   if (unified.effectiveChannel === "messenger") {
     return (
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading Messenger…</div>}>
-        <MessengerTab key="messenger-channel" initialThreadId={unified.messengerThreadId} onBack={() => unified.selectChannel("all")} onCount={unified.countSetters.messenger} onMutate={unified.bumpRefresh} routeHash={routeHash} />
+        <MessengerTab key="messenger-channel" initialThreadId={unified.messengerThreadId} onCount={unified.countSetters.messenger} onMutate={unified.bumpRefresh} routeHash={routeHash} />
       </Suspense>
     );
   }

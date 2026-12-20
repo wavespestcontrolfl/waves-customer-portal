@@ -1,5 +1,7 @@
 const defaultDb = require('../models/db');
 const { documentRequiresSignature } = require('./contracts');
+const { frozenPropertyAddress, isNonCustomerContract, isThirdPartyContract } = require('../config/contract-third-party');
+const { normalizeLeadAddress, splitStreetLineUnit, unitLineValueKey } = require('../utils/address-normalizer');
 
 const TERMINAL_STATUSES = new Set(['signed', 'cancelled', 'voided']);
 const STAFF_OPEN_STATUSES = new Set(['draft', 'sent', 'viewed', 'expired']);
@@ -94,15 +96,18 @@ function explicitVisitLinkVerdict(row = {}, { visitId = null, sourceEstimateId =
   return 'none';
 }
 
-function matchesVisitAgreement(row, scope, { visitId = null, sourceEstimateId = null, now = new Date() } = {}) {
-  if (!row || row.contract_type !== 'document_template') return false;
-  if (!documentRequiresSignature(row)) return false;
-  const linkVerdict = explicitVisitLinkVerdict(row, { visitId, sourceEstimateId });
-  if (linkVerdict === 'match') return true;
+function familyAllowsVisit(rowFamily, visitFamily, allowGeneric) {
+  if (!visitFamily || visitFamily === 'other') return allowGeneric;
+  return rowFamily === visitFamily || (allowGeneric && rowFamily === 'other');
+}
+
+function matchesVisitAgreement(row, scope, opts) {
+  if (!row || row.contract_type !== 'document_template' || !documentRequiresSignature(row)) return false;
+  const linkVerdict = explicitVisitLinkVerdict(row, opts);
   if (linkVerdict === 'mismatch') return false;
-  if (!isRecentEnough(row, now)) return false;
-  if (!scope?.family || scope.family === 'other') return false;
-  return contractFamily(row) === scope.family;
+  const isLinked = linkVerdict === 'match';
+  if (!isLinked && !isRecentEnough(row, opts?.now)) return false;
+  return familyAllowsVisit(contractFamily(row), scope?.family, isLinked);
 }
 
 function serializePendingContract(row, now = new Date()) {
@@ -131,7 +136,8 @@ async function fetchCustomerDocumentContracts(customerId, db = defaultDb) {
     .where('cc.contract_type', 'document_template')
     .select(
       'cc.id', 'cc.customer_id', 'cc.contract_type', 'cc.title', 'cc.status',
-      'cc.service_name', 'cc.recipient_email', 'cc.shared_at', 'cc.share_token_expires_at',
+      'cc.service_name', 'cc.recipient_email', 'cc.recipient_type', 'cc.signing_authority_attested',
+      'cc.shared_at', 'cc.share_token_expires_at',
       'cc.signed_at', 'cc.created_at', 'cc.updated_at', 'cc.document_template_key',
       'cc.document_variables_snapshot', 'cc.requires_signature_snapshot',
       'dt.requires_signature as document_template_requires_signature',
@@ -140,6 +146,75 @@ async function fetchCustomerDocumentContracts(customerId, db = defaultDb) {
     )
     .orderBy('cc.created_at', 'desc')
     .limit(50);
+}
+
+function normalizeAddressRecord(input) {
+  if (!input) return null;
+  const parsed = typeof input === 'string'
+    ? normalizeLeadAddress({ raw: input })
+    : normalizeLeadAddress(input);
+  if (!parsed.line1 || parsed.unitConflict) return null;
+  let street = parsed.line1;
+  let unitRaw = parsed.line2 || '';
+  if (!unitRaw) {
+    const peeled = splitStreetLineUnit(street);
+    if (peeled?.unit) {
+      street = peeled.street;
+      unitRaw = peeled.unit;
+    }
+  }
+  if (!clean(street)) return null;
+  return {
+    line1: clean(street).toLowerCase(),
+    unit: unitLineValueKey(unitRaw),
+    city: parsed.city.toLowerCase(),
+    state: parsed.state.toLowerCase(),
+    zip: parsed.zip,
+  };
+}
+
+function visitAddressInput(visit = {}) {
+  const raw = firstNonEmpty([
+    visit.service_address,
+    visit.serviceAddress,
+    visit.property_address,
+    visit.propertyAddress,
+    visit.address,
+  ]);
+  if (raw) {
+    return {
+      raw,
+      line2: visit.service_address_line2 || visit.property_address_line2 || visit.address_line2 || '',
+    };
+  }
+  const candidates = [
+    [visit.service_address_line1, visit.service_address_line2, visit.service_address_city, visit.service_address_state, visit.service_address_zip],
+    [visit.property_address_line1, visit.property_address_line2, visit.property_city, visit.property_state, visit.property_zip],
+    [visit.address_line1, visit.address_line2, visit.city, visit.state, visit.zip],
+    !visit.property_id
+      ? [visit.customer_address_line1, visit.customer_address_line2, visit.customer_city, visit.customer_state, visit.customer_zip]
+      : [],
+  ];
+  const hit = candidates.find(([line1]) => clean(line1));
+  if (!hit) return null;
+  const [line1, line2, city, state, zip] = hit;
+  return { line1, line2, city, state, zip };
+}
+
+function addressesMatchExactly(a, b) {
+  if (!a || !b || a.line1 !== b.line1 || a.unit !== b.unit) return false;
+  if (a.zip && b.zip) return a.zip === b.zip;
+  if (a.city && b.city) return a.city === b.city && (!a.state || !b.state || a.state === b.state);
+  return !a.zip && !b.zip && !a.city && !b.city;
+}
+
+function isSignedAgreementSatisfied(row, visit = {}) {
+  if (clean(row.status).toLowerCase() !== 'signed') return false;
+  if (!isThirdPartyContract(row)) return !isNonCustomerContract(row);
+  if (row.signing_authority_attested !== true) return false;
+  const contractAddr = normalizeAddressRecord(frozenPropertyAddress(row, null, ''));
+  const targetAddr = normalizeAddressRecord(visitAddressInput(visit));
+  return addressesMatchExactly(contractAddr, targetAddr);
 }
 
 async function hasLegacySignedAgreementDoc(customerId, family, db = defaultDb) {
@@ -170,9 +245,12 @@ async function loadVisitAgreementStatus(visit = {}, { db = defaultDb, completion
     now,
   }));
 
-  const signedMatches = matching.filter((row) => clean(row.status).toLowerCase() === 'signed');
+  const signedMatches = matching.filter((row) => isSignedAgreementSatisfied(row, visit, {
+    visitId: visit.id,
+    sourceEstimateId: visit.source_estimate_id || visit.sourceEstimateId,
+  }));
   const openMatches = matching
-    .filter((row) => STAFF_OPEN_STATUSES.has(clean(row.status).toLowerCase()))
+    .filter((row) => !isNonCustomerContract(row) && STAFF_OPEN_STATUSES.has(clean(row.status).toLowerCase()))
     .map((row) => serializePendingContract(row, now));
 
   if (openMatches.length > 0) {
@@ -209,8 +287,16 @@ async function resendVisitAgreementEmail(options) {
   if (!svc) return { ok: false, status: 404, error: 'Service not found' };
   const contract = await db('customer_contracts')
     .where({ id: cid, customer_id: svc.customer_id, contract_type: 'document_template' })
-    .first('id', 'status', 'recipient_email');
+    .first('id', 'status', 'recipient_email', 'recipient_type');
   if (!contract) return { ok: false, status: 404, error: 'Agreement not found for this visit' };
+  if (isNonCustomerContract(contract)) {
+    return {
+      ok: false,
+      status: 422,
+      code: 'THIRD_PARTY_RESEND_UNSUPPORTED',
+      error: 'Non-customer agreements must be managed from the Contracts page.',
+    };
+  }
   if (TERMINAL_STATUSES.has(clean(contract.status).toLowerCase())) {
     return { ok: false, status: 409, error: 'This agreement is no longer awaiting a signature.' };
   }

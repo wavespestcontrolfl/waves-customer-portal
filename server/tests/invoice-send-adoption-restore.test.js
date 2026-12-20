@@ -1348,6 +1348,12 @@ describe('a text-only bar send (round 13)', () => {
     expect(invoices.state().send_claim_token).toBeTruthy();
   });
 
+  test('what became of the payer\'s text reaches the office with the email result', async () => {
+    const payerText = { ok: false, error: 'Recipient is suppressed' };
+    sendInvoiceEmail.mockResolvedValueOnce({ ok: true, payerText });
+    await expect(InvoiceService.sendViaSMSAndEmail('inv-1', { operatorInitiated: true })).resolves.toMatchObject({ email: { ok: true, payerText } });
+  });
+
   test('an email that fails is handed back, never rescued by a text; the page send passes no email pins', async () => {
     sendInvoiceEmail.mockResolvedValueOnce({ ok: false, code: 'email_content_changed', deliveryOutcome: 'not_sent' });
     const result = await InvoiceService.sendViaSMSAndEmail('inv-1', {

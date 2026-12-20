@@ -1,10 +1,10 @@
+// admin-ui-standard: v1
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import { MessagesSquare, AlertTriangle, ExternalLink } from "lucide-react";
-import { Badge, Button, Card, CardBody, Textarea } from "../../components/ui";
+import { ExternalLink } from "lucide-react";
+import { ActionFeedback, Badge, Button, buttonStyles, Card, CardBody, Textarea } from "../../components/ui";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { uuid } from "../../utils/ibSession";
 import { formatETDateTime } from "../../lib/timezone";
-import { ChannelIntroBar } from "./SmsUnifiedChannelsBar";
 import { fetchMessengerThreads, messengerThreadFromHash, resolveMessengerThreadId } from "../../lib/unified-inbox-channels";
 
 // Communications -> Messenger tab. The Facebook page's
@@ -33,7 +33,7 @@ function ThreadRow({ thread, selected, onOpen }) {
       onClick={() => onOpen(thread.id)}
       aria-current={selected ? "true" : undefined}
       data-testid={`messenger-thread-${thread.id}`}
-      className={`w-full text-left px-4 py-3 border-b border-zinc-200 last:border-b-0 hover:bg-zinc-50 ${selected ? "bg-zinc-100" : ""}`}
+      className={`w-full text-left px-4 py-3 border-b border-zinc-200 last:border-b-0 hover:bg-zinc-50 ${selected ? "bg-[var(--surface-active)]" : ""}`}
     >
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-14 font-medium text-zinc-900">{thread.name}</span>
@@ -51,13 +51,13 @@ function MessageBubble({ message }) {
   const hasUnviewableMedia = message.body === "[Photo]" || message.body === "[Attachment]";
   return (
     <div className={`flex ${mine ? "justify-end" : "justify-start"}`} data-testid={`messenger-message-${message.id}`}>
-      <div className={`max-w-[85%] rounded-md px-3 py-2 ${mine ? "bg-zinc-900 text-white" : "bg-zinc-100 text-zinc-900"}`}>
+      <div className={`max-w-[85%] rounded-md px-3 py-2 border-hairline text-ink-primary ${mine ? "bg-[color:var(--waves-ice)] border-[color:var(--waves-ice-border)]" : "bg-zinc-50 border-zinc-200"}`}>
         <div className="text-14 whitespace-pre-wrap break-words">{message.body}</div>
         {hasUnviewableMedia && (
-          <div className={`text-14 mt-1 ${mine ? "text-zinc-300" : "text-ink-secondary"}`} data-testid={`messenger-media-note-${message.id}`}>
+          <div className="text-14 mt-1 text-ink-secondary" data-testid={`messenger-media-note-${message.id}`}>
             Attachments cannot be previewed here.{" "}
             <a
-              className={`inline-flex items-center gap-1 font-medium underline ${mine ? "text-white" : "text-zinc-900"}`}
+              className="inline-flex items-center gap-1 font-medium underline text-ink-primary"
               href={FACEBOOK_INBOX_URL}
               target="_blank"
               rel="noopener noreferrer"
@@ -66,7 +66,7 @@ function MessageBubble({ message }) {
             </a>
           </div>
         )}
-        <div className={`text-14 mt-1 ${mine ? "text-zinc-300" : "text-ink-tertiary"}`}>
+        <div className="text-14 mt-1 text-ink-secondary">
           {mine ? (message.author?.name ? `${message.author.name} · ` : "Page · ") : ""}{formatWhen(message.createdAt)}
         </div>
       </div>
@@ -74,11 +74,9 @@ function MessageBubble({ message }) {
   );
 }
 
-// threadId: the thread whose detail is on screen (never the one just clicked).
-// ready: false while the clicked thread is still loading, so a draft written for
-// one thread cannot be sent to another.
-function ReplyBox({ threadId, canReply, ready, onSend }) {
-  const [text, setText] = useState("");
+// threadId: the thread whose detail is on screen. text: its unsent words, kept by the tab
+// while staff read another thread or go back to the list.
+function ReplyBox({ threadId, canReply, text = "", setText, onSend }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   // A ref guards a double click before the busy state renders.
@@ -91,7 +89,7 @@ function ReplyBox({ threadId, canReply, ready, onSend }) {
       <div className="mt-4 pt-4 border-t border-zinc-200 space-y-2" data-testid="messenger-outside-window">
         <p className="text-14 text-zinc-900">{WINDOW_NOTE}</p>
         <a
-          className="inline-flex items-center gap-1 text-14 font-medium text-zinc-900 underline"
+          className={buttonStyles({ density: "comfortable", className: "w-full no-underline sm:w-auto" })}
           href={FACEBOOK_INBOX_URL}
           target="_blank"
           rel="noopener noreferrer"
@@ -104,7 +102,7 @@ function ReplyBox({ threadId, canReply, ready, onSend }) {
 
   const trimmed = text.trim();
   const send = async () => {
-    if (!ready || !trimmed || inFlight.current) return;
+    if (!trimmed || inFlight.current) return;
     inFlight.current = true;
     if (requestRef.current?.text !== trimmed || requestRef.current?.threadId !== threadId) {
       requestRef.current = { id: uuid(), text: trimmed, threadId };
@@ -136,23 +134,40 @@ function ReplyBox({ threadId, canReply, ready, onSend }) {
         value={text}
         maxLength={REPLY_MAX}
         onChange={(e) => setText(e.target.value)}
-        disabled={sending || !ready}
+        disabled={sending}
         aria-label="Reply on Facebook"
-        placeholder="Write a reply"
+        placeholder="Reply on Facebook"
       />
-      <div className="flex flex-wrap items-center gap-3">
-        <Button type="button" density="comfortable" variant="primary" disabled={sending || !ready || !trimmed} onClick={send}>
-          {sending ? "Sending…" : "Send"}
-        </Button>
-        <span className="text-14 text-ink-secondary">
-          {!ready ? "Loading the thread you picked. Wait for it to open." : sending ? "Sending to Facebook. Wait for it to finish." : !trimmed ? "Type a reply to send it." : "Sends on Facebook as the page."}
-        </span>
-      </div>
-      {error && (
-        <div role="alert" className="flex items-center gap-2 text-14 text-alert-fg">
-          <AlertTriangle size={14} strokeWidth={1.75} aria-hidden /> {error}
-        </div>
+      <Button type="button" density="comfortable" variant="primary" className="w-full sm:w-auto" disabled={sending || !trimmed} onClick={send}>
+        {sending ? "Sending…" : "Send"}
+      </Button>
+      {error && <ActionFeedback error>{error}</ActionFeedback>}
+    </div>
+  );
+}
+
+// Opens on the newest message, with the reply box under it.
+function OpenThread({ detail, text, setText, onSend }) {
+  const { thread, messages, hasOlder } = detail;
+  const listRef = useRef(null);
+  const newestId = messages[messages.length - 1]?.id;
+  useEffect(() => {
+    const list = listRef.current;
+    list.scrollTop = list.scrollHeight;
+    list.nextElementSibling.scrollIntoView?.({ block: "nearest" });
+  }, [newestId]);
+  return (
+    <div data-testid="messenger-detail">
+      <div className="text-16 font-semibold text-zinc-900 mb-3">{thread.name}</div>
+      {hasOlder && (
+        <p className="text-14 text-ink-secondary mb-2" data-testid="messenger-has-older">Showing the latest 500 messages.</p>
       )}
+      <div ref={listRef} className="space-y-2 md:max-h-[50vh] md:overflow-y-auto">
+        {messages.map((m) => <MessageBubble key={m.id} message={m} />)}
+      </div>
+      <div className="scroll-mb-36">
+        <ReplyBox threadId={thread.id} canReply={thread.canReply} text={text} setText={setText} onSend={onSend} />
+      </div>
     </div>
   );
 }
@@ -160,7 +175,7 @@ function ReplyBox({ threadId, canReply, ready, onSend }) {
 // onCount(n): how many threads wait for an answer, so the tab label follows
 // the list as replies go out. onMutate: refreshes cross-tab badges after replies/reads.
 // routeHash: the page's router hash, so a link to another thread opens it while the tab is already showing.
-export default function MessengerTabV2({ onCount, onMutate, routeHash, initialThreadId, onBack }) {
+export default function MessengerTabV2({ onCount, onMutate, routeHash, initialThreadId }) {
   // list: the loaded threads, whether older ones exist, and the server's count of threads
   // waiting for an answer (the whole inbox, not just the loaded page).
   const [list, setList] = useState(null);
@@ -169,11 +184,11 @@ export default function MessengerTabV2({ onCount, onMutate, routeHash, initialTh
   const [selectedId, setSelectedId] = useState(() => resolveMessengerThreadId(routeHash, initialThreadId));
   const [detail, setDetail] = useState(null);
   const [detailError, setDetailError] = useState("");
+  const [drafts, setDrafts] = useState({});
   const listSeq = useRef(0);
   const olderLoaded = useRef(false);
   // An older page in flight: refreshes wait, so the first page cannot shift under its cursor.
   const olderInFlight = useRef(false);
-  const threads = list ? list.items : null;
 
   // Reloads the newest page. When older pages were loaded, they stay below the fresh page.
   const loadThreads = useCallback(() => {
@@ -325,67 +340,60 @@ export default function MessengerTabV2({ onCount, onMutate, routeHash, initialTh
     onMutate?.();
   };
 
-  const displayed = detail?.thread?.id || null;
+  // A reply on its way keeps its thread on screen, so staff always read its result.
+  const pickThread = (id) => { if (!sending.current) openThread(id); };
+  // On a phone the list and the thread take turns; Back shows the list again.
+  const closeThread = () => {
+    if (sending.current) return;
+    picked.current = null;
+    setSelectedId(null);
+    setDetail(null);
+    setDetailError("");
+  };
+  // Never the previous thread while the picked one loads, so no reply can go to the wrong person.
+  const shown = detail?.thread.id === selectedId ? detail : null;
 
   return (
-    <div className="p-4 md:p-6 space-y-4">
-      <ChannelIntroBar text="Messages sent to the Waves Pest Control Facebook page. New ones appear within a few minutes." onBack={onBack} />
-      {loadError && (
-        <div role="alert" className="flex items-center justify-between gap-2 text-14 text-alert-fg bg-alert-bg border-hairline border-alert-fg/30 rounded-md px-3 py-2">
-          <span className="flex items-center gap-2"><AlertTriangle size={14} strokeWidth={1.75} aria-hidden /> {loadError}</span>
-          <Button type="button" density="comfortable" variant="secondary" onClick={loadThreads}>Retry</Button>
-        </div>
-      )}
+    <div className="space-y-4">
+      {loadError && <ActionFeedback error onRetry={loadThreads}>{loadError}</ActionFeedback>}
       <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <Card>
-          <CardBody className="p-0">
-            {!threads && !loadError ? (
+        <Card className={`overflow-hidden ${selectedId ? "hidden md:block" : ""}`}>
+          <div>
+            {!list && !loadError ? (
               <div className="p-8 text-center text-ink-tertiary text-14">Loading&hellip;</div>
-            ) : threads && threads.length === 0 ? (
-              <div className="p-10 text-center">
-                <MessagesSquare size={28} strokeWidth={1.5} className="mx-auto text-ink-disabled mb-2" aria-hidden />
-                <div className="text-14 text-ink-secondary">No Facebook messages yet.</div>
-              </div>
-            ) : threads ? (
+            ) : list && list.items.length === 0 ? (
+              <div className="p-8 text-center text-14 text-ink-secondary">No Facebook messages yet.</div>
+            ) : list ? (
               <div>
-                {threads.map((t) => (
-                  <ThreadRow key={t.id} thread={t} selected={t.id === selectedId} onOpen={openThread} />
+                {list.items.map((t) => (
+                  <ThreadRow key={t.id} thread={t} selected={t.id === selectedId} onOpen={pickThread} />
                 ))}
                 {list.hasMore && (
                   <div className="p-3 border-t border-zinc-200">
-                    <Button type="button" density="comfortable" variant="secondary" disabled={loadingOlder} onClick={showOlder}>
+                    <Button type="button" density="comfortable" variant="ghost" className="w-full" disabled={loadingOlder} onClick={showOlder}>
                       {loadingOlder ? "Loading…" : "Show older"}
                     </Button>
                   </div>
                 )}
               </div>
             ) : null}
-          </CardBody>
+          </div>
         </Card>
-        <Card>
+        <Card className={selectedId ? undefined : "hidden md:block"}>
           <CardBody>
-            {detailError && (
-              <div role="alert" className="flex items-center justify-between gap-2 text-14 text-alert-fg">
-                <span className="flex items-center gap-2"><AlertTriangle size={14} strokeWidth={1.75} aria-hidden /> {detailError}</span>
-                {selectedId && (
-                  <Button type="button" density="comfortable" variant="secondary" onClick={() => openThread(selectedId)}>Retry</Button>
-                )}
-              </div>
+            <Button type="button" density="comfortable" variant="ghost" className="mb-2 md:hidden" onClick={closeThread}>Back</Button>
+            {detailError && <ActionFeedback error onRetry={() => openThread(selectedId)}>{detailError}</ActionFeedback>}
+            {!shown && !detailError && (
+              <div className="p-8 text-center text-ink-secondary text-14">{selectedId ? "Loading…" : "Pick a thread to read it."}</div>
             )}
-            {!detail && !detailError && (
-              <div className="p-8 text-center text-ink-tertiary text-14">Pick a thread to read it.</div>
-            )}
-            {detail && (
-              <div data-testid="messenger-detail">
-                <div className="text-14 font-medium text-zinc-900 mb-3">{detail.thread.name}</div>
-                <div className="space-y-2 max-h-[50vh] overflow-y-auto">
-                  {detail.messages.map((m) => <MessageBubble key={m.id} message={m} />)}
-                </div>
-                {detail.hasOlder && (
-                  <p className="text-14 text-ink-secondary mt-2" data-testid="messenger-has-older">Showing the latest 500 messages.</p>
-                )}
-                <ReplyBox key={detail.thread.id} threadId={detail.thread.id} canReply={detail.thread.canReply} ready={displayed === selectedId} onSend={send} />
-              </div>
+            {shown && (
+              <OpenThread
+                key={selectedId}
+                detail={shown}
+                text={drafts[selectedId]}
+                setText={(value) => setDrafts((prev) => ({ ...prev, [selectedId]: value }))}
+                onSend={send}
+              />
             )}
           </CardBody>
         </Card>

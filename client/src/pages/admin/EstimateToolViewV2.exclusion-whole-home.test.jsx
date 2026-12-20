@@ -131,12 +131,10 @@ describe("Saved whole-home picks and new estimates", () => {
   it("a new estimate resets the seal scope and the checklist", () => {
     expect(exclusionScopeReset()).toEqual({ exclSealScope: "spot", exclusionChecklist: [] });
     expect(exclusionScopeReset().exclusionChecklist).not.toBe(exclusionScopeReset().exclusionChecklist);
-    // clearedPropertyFields (a new address or customer, and Next estimate through it) applies it.
+    // clearedPropertyFields (a new address or customer) applies it. "Next estimate" is a fresh builder (property-lifecycle test).
     const source = fs.readFileSync("src/pages/admin/EstimateToolViewV2.jsx", "utf8");
     const cleared = source.slice(source.indexOf("function clearedPropertyFields()"));
     expect(cleared.slice(0, cleared.indexOf("const [form, setForm]"))).toContain("...exclusionScopeReset()");
-    const nextEstimate = source.slice(source.indexOf("function nextEstimate()"));
-    expect(nextEstimate.slice(0, nextEstimate.indexOf("fleaOfferKey"))).toContain("...clearedPropertyFields()");
   });
 
   it("GATE_EXCLUSION_PRICING_V2 defaults fresh residential quotes to Whole home first while keeping Spot 1-tap selectable", async () => {

@@ -8,6 +8,7 @@ const { noStore } = require('../middleware/no-store');
 router.use(noStore);
 const { logAutopay } = require('../services/autopay-log');
 const { documentRequiresSignature, hashContractToken, serializeContract } = require('../services/contracts');
+const { frozenCustomerName, isLegacyUnverifiedContract, isThirdPartyContract } = require('../config/contract-third-party');
 const logger = require('../services/logger');
 const PaymentLifecycleEmail = require('../services/payment-lifecycle-email');
 // Termite annual plan sign-before-pay (slice 3a) — see the /sign handler
@@ -40,7 +41,43 @@ function publicContract(row) {
   const source = row.document_variables_snapshot?.estimate?.source;
   const fromEstimate = FROM_ESTIMATE_SOURCES.has(source)
     || source === require('../services/commercial-proposal-agreement').SNAPSHOT_SOURCE;
-  return { ...serializeContract(row, { includeAudit: false }), ...(fromEstimate ? { fromEstimate: true } : {}) };
+  const thirdParty = isThirdPartyContract(row);
+  const customerDisplayName = thirdParty ? (frozenCustomerName(row, null, '') || null) : null;
+  return {
+    ...serializeContract(row, { includeAudit: false }),
+    ...(fromEstimate ? { fromEstimate: true } : {}),
+    ...(customerDisplayName ? { customerDisplayName } : {}),
+  };
+}
+
+function validateContractSigningConsent(contract, {
+  isAutopayAuthorization,
+  agreeAuthorization,
+  agreeDocumentTerms,
+  req,
+  now,
+}) {
+  if (isAutopayAuthorization) {
+    if (!agreeAuthorization) return { error: { status: 400, body: { error: 'Payment authorization agreement is required.' } } };
+    return { fields: {}, meta: {} };
+  }
+  if (!agreeDocumentTerms) return { error: { status: 400, body: { error: 'Document agreement is required.' } } };
+  if (!documentRequiresSignature(contract)) return { error: { status: 400, body: { error: 'This document does not require a signature.' } } };
+  return thirdPartySignUpdate(contract, req, now);
+}
+
+function thirdPartySignUpdate(contract, req, now) {
+  if (isLegacyUnverifiedContract(contract)) {
+    return { error: { status: 409, body: { error: 'This document link must be reissued by Waves before signing.', code: 'LEGACY_RECIPIENT_UNVERIFIED' } } };
+  }
+  if (!isThirdPartyContract(contract)) return { fields: {}, meta: {} };
+  if (req.body?.agreeSigningAuthority !== true) {
+    return { error: { status: 400, body: { error: 'Confirmation of signing authority is required.' } } };
+  }
+  return {
+    fields: { signing_authority_attested: true, signing_authority_attested_at: now },
+    meta: { recipientType: 'third_party', recipientRole: contract.recipient_role || null, agreeSigningAuthority: true },
+  };
 }
 
 const publicLimiter = rateLimit({
@@ -110,7 +147,7 @@ async function insertEvent(trx, contract, eventType, req, metadata = {}) {
     contract_id: contract.id,
     customer_id: contract.customer_id,
     event_type: eventType,
-    actor_type: 'customer',
+    actor_type: isThirdPartyContract(contract) ? 'third_party' : 'customer',
     ip: req.ip || null,
     user_agent: req.get('user-agent') || null,
     metadata: JSON.stringify(metadata),
@@ -124,6 +161,9 @@ function isExpired(contract) {
 // Why a token read cannot be shown ({ status, body }), or null when it can.
 function unavailableLink(contract) {
   if (!contract) return { status: 404, body: { error: 'Contract not found' } };
+  if (isLegacyUnverifiedContract(contract)) {
+    return { status: 409, body: { error: 'This document link must be reissued by Waves before signing.', code: 'LEGACY_RECIPIENT_UNVERIFIED' } };
+  }
   if (isExpired(contract)) return { status: 410, body: { error: 'Contract link expired' } };
   if (contract.status === 'signed') return { status: 410, body: { error: 'Contract has already been signed', status: contract.status } };
   if (['cancelled', 'voided'].includes(contract.status)) {
@@ -284,18 +324,8 @@ router.post('/:token/sign', drawnSignatureLimiter, async (req, res, next) => {
 
       const contract = await contractQuery(trx).where('cc.id', locked.id).first();
       const isAutopayAuthorization = contract.contract_type === 'autopay_authorization';
-      if (isAutopayAuthorization && !agreeAuthorization) {
-        response = { status: 400, body: { error: 'Payment authorization agreement is required.' } };
-        return;
-      }
-      if (!isAutopayAuthorization && !agreeDocumentTerms) {
-        response = { status: 400, body: { error: 'Document agreement is required.' } };
-        return;
-      }
-      if (!isAutopayAuthorization && !documentRequiresSignature(contract)) {
-        response = { status: 400, body: { error: 'This document does not require a signature.' } };
-        return;
-      }
+      const thirdPartySign = validateContractSigningConsent(contract, { isAutopayAuthorization, agreeAuthorization, agreeDocumentTerms, req, now });
+      if (thirdPartySign.error) { response = thirdPartySign.error; return; }
       if (isAutopayAuthorization && (!contract.payment_method_id || !contract.stripe_payment_method_id)) {
         response = { status: 409, body: { error: 'The selected payment method is no longer available for AutoPay.' } };
         return;
@@ -329,6 +359,7 @@ router.post('/:token/sign', drawnSignatureLimiter, async (req, res, next) => {
           ...(signatureImage ? { signature_image: signatureImage } : {}),
           signer_ip: req.ip || null,
           signer_user_agent: req.get('user-agent') || null,
+          ...thirdPartySign.fields,
           share_token_hash: null,
           share_token_expires_at: null,
           updated_at: now,
@@ -345,6 +376,7 @@ router.post('/:token/sign', drawnSignatureLimiter, async (req, res, next) => {
         agreeElectronic,
         agreementType: isAutopayAuthorization ? 'autopay_authorization' : 'document_terms',
         ...(isAutopayAuthorization ? { agreeAuthorization } : { agreeDocumentTerms }),
+        ...thirdPartySign.meta,
       });
 
       if (isAutopayAuthorization && contract.payment_method_id) {

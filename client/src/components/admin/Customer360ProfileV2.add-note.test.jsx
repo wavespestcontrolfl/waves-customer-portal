@@ -86,7 +86,7 @@ describe.each([
   it.each(['admin', 'technician'])('offers %s no Add note action, with each ⋯ menu open', async (role) => {
     await mount(role, props);
     expect(screen.queryByText(/add note/i)).toBeNull();
-    for (const label of ['More', 'More customer actions']) {
+    for (const label of ['More']) {
       const button = moreButton(label);
       if (!button) continue;
       fireEvent.click(button);

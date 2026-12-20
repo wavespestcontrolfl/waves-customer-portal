@@ -4,6 +4,8 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const featureGates = require('../config/feature-gates');
+const { isLegacyUnverifiedContract, isThirdPartyContract } = require('../config/contract-third-party');
 const { logAutopay } = require('../services/autopay-log');
 const {
   deliverDocumentRequest,
@@ -127,7 +129,10 @@ router.get('/requests', async (req, res, next) => {
       limit: req.query.limit,
       page: req.query.page,
     });
-    res.json(result);
+    res.json({
+      ...result,
+      thirdPartyEnabled: featureGates.contractThirdPartySendLive?.() === true,
+    });
   } catch (err) { next(err); }
 });
 
@@ -407,6 +412,23 @@ const shareLinkWritableStatuses = (contract) => (contract.contract_type === 'doc
 // Mint a fresh signing link for a live contract — the Contracts page's
 // deliberate action (the route below). The raw token is never stored (hash
 // only), so every mint ROTATES the previous link. Returns { signingUrl,
+function shareLinkGateError(contract) {
+  if (isLegacyUnverifiedContract(contract)) {
+    return {
+      status: 409,
+      code: 'LEGACY_RECIPIENT_UNVERIFIED',
+      message: 'This older document request has an unverified alternate recipient. Create a fresh request in Contracts.',
+    };
+  }
+  if (!isThirdPartyContract(contract)) return null;
+  if (featureGates.contractThirdPartySendLive?.() === true) return null;
+  return {
+    status: 403,
+    code: 'THIRD_PARTY_SEND_DISABLED',
+    message: 'Third-party contract sending is currently disabled.',
+  };
+}
+
 // expiresAt, contract } or { error: { status, message } }.
 async function createShareLink(contractId, req) {
   const token = mintContractToken();
@@ -437,6 +459,11 @@ async function createShareLink(contractId, req) {
     }
     if (SHARE_LINK_TERMINAL_STATUSES.includes(contract.status)) {
       error = { status: 400, message: `Cannot create a signing link for a ${contract.status} contract.` };
+      return;
+    }
+    const gateError = shareLinkGateError(contract);
+    if (gateError) {
+      error = gateError;
       return;
     }
     // The public sign handler's eligibility, read from the locked rows (the
@@ -634,7 +661,12 @@ async function recordPreparedShareLinkSends(activations, req, result = {}) {
 router.post('/:id/share-link', async (req, res, next) => {
   try {
     const result = await createShareLink(req.params.id, req);
-    if (result.error) return res.status(result.error.status).json({ error: result.error.message });
+    if (result.error) {
+      return res.status(result.error.status).json({
+        error: result.error.message,
+        ...(result.error.code ? { code: result.error.code } : {}),
+      });
+    }
     const { contract, signingUrl } = result;
     res.json({ contract: serializeContract(contract, { signingUrl }), signingUrl });
   } catch (err) { next(err); }

@@ -4,7 +4,7 @@
 // outdoor stops, kept indoor/dry stops, pre-split reminders-off Office Call
 // List, and per-stop Pick-Link eligibility for today or tomorrow ($0 Maps).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../ui';
+import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Select } from '../ui';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -81,22 +81,22 @@ function BatchControls({ targetDate, todayDate, tomorrowDate, setTargetDate, blo
       </div>
       <div>
         <label className="block text-xs font-medium text-zinc-600 mb-1">Block</label>
-        <select aria-label="Block" disabled={disabled} value={block} onChange={(e) => setBlock(e.target.value)} className="w-full min-h-11 px-2 py-1.5 text-16 rounded border border-zinc-300 bg-white disabled:opacity-50">
+        <Select aria-label="Block" disabled={disabled} value={block} onChange={(e) => setBlock(e.target.value)} density="comfortable">
           {BLOCK_PRESETS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
-        </select>
+        </Select>
       </div>
       <div>
         <label className="block text-xs font-medium text-zinc-600 mb-1">Technician</label>
-        <select aria-label="Technician" disabled={disabled} value={techId} onChange={(e) => setTechId(e.target.value)} className="w-full min-h-11 px-2 py-1.5 text-16 rounded border border-zinc-300 bg-white disabled:opacity-50">
+        <Select aria-label="Technician" disabled={disabled} value={techId} onChange={(e) => setTechId(e.target.value)} density="comfortable">
           <option value="all">All technicians</option>
           {technicians.map((t) => <option key={t.id} value={t.id}>{t.name || t.first_name || t.id}</option>)}
-        </select>
+        </Select>
       </div>
       <div>
         <label className="block text-xs font-medium text-zinc-600 mb-1">Reason</label>
-        <select aria-label="Reason" disabled={disabled} value={reasonCode} onChange={(e) => setReasonCode(e.target.value)} className="w-full min-h-11 px-2 py-1.5 text-16 rounded border border-zinc-300 bg-white disabled:opacity-50">
+        <Select aria-label="Reason" disabled={disabled} value={reasonCode} onChange={(e) => setReasonCode(e.target.value)} density="comfortable">
           {WEATHER_REASONS.map((r) => <option key={r.code} value={r.code}>{r.label}</option>)}
-        </select>
+        </Select>
       </div>
     </div>
   );

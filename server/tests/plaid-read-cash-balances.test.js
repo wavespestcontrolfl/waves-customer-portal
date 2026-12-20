@@ -99,21 +99,35 @@ describe('readCashBalances', () => {
     plaid.getAccounts.mockResolvedValue({ accounts: [{ account_id: 'acc-1', type: 'depository', balances: { available: 75, current: 80 } }] });
     const out = await plaidSync.readCashBalances();
     expect(out.accounts.map(a => [a.mask, a.available])).toEqual([['1111', 75]]);
-    expect(out.unavailable).toEqual([{ institution_name: 'Synthetic Bank', reason: 'needs_confirmation' }]);
+    expect(out.unavailable).toEqual([{ institution_name: 'Synthetic Bank', reason: 'needs_confirmation', may_hold_card: false }]);
   });
 
   test('login_required skips the Plaid call', async () => {
     mockState.items = [item({ status: 'login_required' })];
     const out = await plaidSync.readCashBalances();
     expect(plaid.getAccounts).not.toHaveBeenCalled();
-    expect(out).toEqual({ accounts: [], cards: [], unavailable: [{ institution_name: 'Synthetic Bank', reason: 'login_required' }] });
+    expect(out).toEqual({ accounts: [], cards: [], unavailable: [{ institution_name: 'Synthetic Bank', reason: 'login_required', may_hold_card: false }] });
+  });
+
+  test.each([
+    ['only a checking account', [{}], false],
+    ['a checking account and a credit card', [{}, { account_id: 'acc-card', plaid_type: 'credit' }], true],
+    ['an account without a type', [{ plaid_type: null }], true],
+    ['a credit card that is switched off', [{}, { account_id: 'acc-card', plaid_type: 'credit', enabled: false }], false],
+  ])('a failed connection with %s says whether a card can be missing from the total', async (_name, accounts, mayHoldCard) => {
+    mockState.accounts = accounts.map(stored);
+    for (const [over, reason] of [[{ status: 'login_required' }, 'login_required'], [{ access_token_enc: 'enc-unknown' }, 'token_unreadable'], [{}, 'error']]) {
+      mockState.items = [item(over)];
+      plaid.getAccounts.mockRejectedValue(new Error('synthetic Plaid failure'));
+      expect((await plaidSync.readCashBalances()).unavailable).toEqual([{ institution_name: 'Synthetic Bank', reason, may_hold_card: mayHoldCard }]);
+    }
   });
 
   test('an unreadable token is token_unreadable and Plaid is not called', async () => {
     mockState.items = [item({ access_token_enc: 'enc-unknown' })];
     const out = await plaidSync.readCashBalances();
     expect(plaid.getAccounts).not.toHaveBeenCalled();
-    expect(out.unavailable).toEqual([{ institution_name: 'Synthetic Bank', reason: 'token_unreadable' }]);
+    expect(out.unavailable).toEqual([{ institution_name: 'Synthetic Bank', reason: 'token_unreadable', may_hold_card: false }]);
   });
 
   test('matches by account_id; disabled and unknown accounts are ignored', async () => {
@@ -123,6 +137,7 @@ describe('readCashBalances', () => {
       stored({ account_id: 'acc-off', mask: '2222', enabled: false }),
       stored({ account_id: 'acc-card', mask: '3333', name: 'Synthetic Card', account_label: 'Synthetic Card', account_type: 'card', plaid_type: 'credit' }),
       stored({ account_id: 'acc-missing', mask: '4444' }),
+      stored({ account_id: 'acc-card-as-bank', mask: '6666', plaid_type: 'credit' }), // a card, whatever the import setting says
       stored({ plaid_item_id: 'other-item', account_id: 'acc-other', mask: '5555' }),
     ];
     plaid.getAccounts.mockResolvedValue({
@@ -137,7 +152,10 @@ describe('readCashBalances', () => {
     expect(plaid.getAccounts).toHaveBeenCalledTimes(1);
     expect(plaid.getAccounts).toHaveBeenCalledWith('access-token-1');
     // acc-missing is enabled but the bank no longer lists it: named, not silently dropped.
-    expect(out.unavailable).toEqual([{ institution_name: 'Synthetic Bank', reason: 'not_shared', mask: '4444', account_type: 'bank' }]);
+    expect(out.unavailable).toEqual([
+      { institution_name: 'Synthetic Bank', reason: 'not_shared', mask: '4444', account_type: 'bank', may_hold_card: false },
+      { institution_name: 'Synthetic Bank', reason: 'not_shared', mask: '6666', account_type: 'bank', may_hold_card: true },
+    ]);
     expect(out.accounts).toEqual([{
       name: 'Synthetic Checking', mask: '1111', account_label: 'Synthetic Checking', account_type: 'bank',
       available: 100.5, current: 120, currency: 'USD', balance_as_of: '2026-11-05T13:00:00Z',
@@ -184,7 +202,7 @@ describe('readCashBalances', () => {
       .mockRejectedValueOnce(Object.assign(new Error('boom'), { errorCode: 'INTERNAL_SERVER_ERROR' }))
       .mockResolvedValueOnce({ accounts: [{ account_id: 'acc-2', balances: { available: 5, current: 5 } }] });
     const out = await plaidSync.readCashBalances();
-    expect(out.unavailable).toEqual([{ institution_name: 'Synthetic Bank', reason: 'error' }]);
+    expect(out.unavailable).toEqual([expect.objectContaining({ institution_name: 'Synthetic Bank', reason: 'error' })]);
     expect(out.accounts.map(a => a.mask)).toEqual(['6666']);
   });
 
@@ -192,7 +210,7 @@ describe('readCashBalances', () => {
     mockState.items = [item()];
     plaid.getAccounts.mockRejectedValue(Object.assign(new Error('login'), { errorCode: 'ITEM_LOGIN_REQUIRED' }));
     const out = await plaidSync.readCashBalances();
-    expect(out.unavailable).toEqual([{ institution_name: 'Synthetic Bank', reason: 'login_required' }]);
+    expect(out.unavailable).toEqual([expect.objectContaining({ institution_name: 'Synthetic Bank', reason: 'login_required' })]);
   });
 
   test('never calls the paid balance read and never writes', async () => {

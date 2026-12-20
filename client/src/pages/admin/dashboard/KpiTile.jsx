@@ -13,10 +13,6 @@ import { resolveTargetDef } from "./kpi-targets";
 // so. Mirrors capital-allocation's MIN_CONFIDENT_CUSTOMERS small-N fade.
 const MIN_CONFIDENT_N = 5;
 
-export function pct(n) {
-  return n == null ? "—" : `${n}%`;
-}
-
 // Signed display for net-momentum tiles: explicit + on gains, a true minus
 // glyph on losses, bare 0 at flat. Magnitude is formatted by `fmt`.
 export function signed(n, fmt) {

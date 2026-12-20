@@ -7,7 +7,15 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../middleware/staff-call-recording-privacy', () => ({ installStaffCallRecordingPrivacy: () => {} }));
-jest.mock('../services/referral-engine', () => ({ getSettings: async () => ({ referrer_reward_cents: 0, referee_discount_cents: 0 }) }));
+// As in the real engine: getSettings() stands in default amounts for a failed read, getLiveSettings() throws.
+jest.mock('../services/referral-engine', () => ({
+  getSettings: async () => ({ referrer_reward_cents: 0, referee_discount_cents: 0 }),
+  getLiveSettings: async () => {
+    if (mockFailedTable === 'referral_program_settings') throw new Error('referral_program_settings is down');
+    return { referrer_reward_cents: 0, referee_discount_cents: 0 };
+  },
+  referralAcquisitionCost: async () => 0,
+}));
 
 const mockGates = { techOpenTimeLive: jest.fn(), techCostRatesLive: jest.fn() };
 jest.mock('../config/feature-gates', () => ({
@@ -29,12 +37,13 @@ const ROWS = {
   customers: { count: '10' },
   'job_costs as jc': { labor: '5000', materials: '1000', drive: '3000' },
 };
+let mockFailedTable = null;
 jest.mock('../models/db', () => {
   const dbFn = jest.fn((table) => {
     const c = {};
-    for (const m of ['where', 'whereNull', 'whereNotNull', 'whereIn', 'join', 'orderBy', 'modify', 'select', 'sum', 'count', 'countDistinct', 'limit']) c[m] = () => c;
-    c.first = () => Promise.resolve(ROWS[table] || null);
-    c.then = (resolve, reject) => Promise.resolve(table === 'ad_service_attribution' ? [{ n: 0 }] : []).then(resolve, reject);
+    for (const m of ['where', 'whereNull', 'whereNotNull', 'whereIn', 'join', 'orderBy', 'modify', 'select', 'sum', 'count', 'countDistinct', 'distinct', 'limit']) c[m] = () => c;
+    c.first = () => (table === mockFailedTable ? Promise.reject(new Error(`${table} is down`)) : Promise.resolve(ROWS[table] || null));
+    c.then = (resolve, reject) => (table === mockFailedTable ? Promise.reject(new Error(`${table} is down`)) : Promise.resolve([])).then(resolve, reject);
     return c;
   });
   dbFn.raw = (s) => s;
@@ -52,6 +61,7 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json());
   app.use('/api/admin/dashboard', router);
+  app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
   await new Promise((resolve) => { server = app.listen(0, resolve); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -71,6 +81,7 @@ const TODAY_KEYS = ['revenue', 'cogs', 'gross_profit', 'marketing', 'contributio
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockFailedTable = null;
   at('2026-10-15T16:00:00Z'); // 12:00 ET on the 15th: the month's finished days are 10-01 to 10-14
   mockGates.techOpenTimeLive.mockReturnValue(true);
   mockGates.techCostRatesLive.mockReturnValue(true);
@@ -113,12 +124,18 @@ describe('ebitda-bridge route and open time', () => {
     expect(body.contribution).toBe(11000);
   });
 
-  test('a failed open time read leaves the bridge as it was', async () => {
-    mockComputeOpenTime.mockRejectedValue(Object.assign(new Error('boom'), { code: 'XX000' }));
+  test.each([
+    'ad_performance_daily', 'channel_fixed_costs', 'ad_service_attribution', 'referral_program_settings', 'company_financials', 'customers', 'job_costs as jc',
+  ])('a failed %s read fails the card instead of showing a higher profit', async (table) => {
+    mockFailedTable = table;
     const { status, body } = await bridge();
-    expect(status).toBe(200);
-    expect(body.rows.map((r) => r.key)).toEqual(TODAY_KEYS);
-    expect(body).not.toHaveProperty('openTime');
+    expect(status).toBe(500);
+    expect(body).not.toHaveProperty('ebitda');
+  });
+
+  test('a failed open time read fails the card too', async () => {
+    mockComputeOpenTime.mockRejectedValue(Object.assign(new Error('boom'), { code: 'XX000' }));
+    expect((await bridge()).status).toBe(500);
   });
 
   test('on the first of the month there is no finished day: nothing computed, no row', async () => {

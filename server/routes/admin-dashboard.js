@@ -114,8 +114,6 @@ const { isCallOriginLead } = require('../services/lead-source-evidence');
 function startOfMonth(d = new Date()) { return etMonthStart(d); }
 function startOfLastMonth() { return etMonthStart(new Date(), -1); }
 function endOfLastMonth() { return etMonthEnd(new Date(), -1); }
-function mondayThisWeek() { return etWeekStart(); }
-function sundayThisWeek() { return etDateString(addETDays(parseETDateTime(etWeekStart() + 'T12:00'), 6)); }
 function addDaysET(dateStr, days) {
   return etDateString(addETDays(parseETDateTime(`${dateStr}T12:00`), days));
 }
@@ -253,23 +251,10 @@ router.get('/', dashboardCache, async (req, res, next) => {
     const som = startOfMonth();
     const solm = startOfLastMonth();
     const eolm = minDateStr(addDaysET(solm, inclusiveDayCount(som, today) - 1), endOfLastMonth());
-    const monW = mondayThisWeek();
-    const sunW = sundayThisWeek();
-
-    // ONE pending-prepay set shared by the headline breakdown and the tier
-    // rows, so revenueByTier sums to the same response's MRR tile even
-    // across a transient lookup failure (Codex #3669 r4/r8).
-    // A FAILED lookup (null) flows through: computeMrrBreakdown and
-    // tierBreakdown each degrade it to their own fail-soft read — this is a
-    // read surface, and the snapshot writer (not this route) is what must
-    // refuse to persist on a failed lookup (r14).
-    const { pendingPrepayIds } = require('../services/mrr-snapshot');
-    const pendingIds = await pendingPrepayIds(db);
 
     const [
       revMTD, revLastMonth, activeCustomers, newThisMonth,
-      estimatesPending, servicesWeek, avgResponse, mrrBreakdown, oneTimeMonth,
-      todaysSchedule, recentActivity, tierRevenue, reviewStats, recurringPlans, dailyRevenue,
+      mrrBreakdown, reviewStats, recurringPlans, dailyRevenue,
     ] = await Promise.all([
       paidRevenueTotal(som, today),
       paidRevenueTotal(solm, eolm),
@@ -285,33 +270,7 @@ router.get('/', dashboardCache, async (req, res, next) => {
       db('customers').where({ active: true }).whereNull('deleted_at').modify(whereRealCustomer).modify(whereNotInternalTestCustomer, 'customers.id')
         .whereRaw(`${CONVERSION_DATE_SQL} >= ?`, [som]).whereRaw(`${CONVERSION_DATE_SQL} <= ?`, [today])
         .count('* as count').first(),
-      // archived_at: the conversion-guard sweep archives converted customers'
-      // estimates WITHOUT changing status, so status alone over-counts.
-      db('estimates').whereIn('status', ['sent', 'viewed']).whereNull('archived_at').where('expires_at', '>', db.raw('NOW()')).count('* as count').first(),
-      db('scheduled_services').where('scheduled_date', '>=', monW).where('scheduled_date', '<=', sunW).select(
-        db.raw("COUNT(*) as total"),
-        db.raw("COUNT(*) FILTER (WHERE status = 'completed') as completed")
-      ).first(),
-      db('estimates').where({ status: 'accepted' }).whereNotNull('accepted_at').whereNotNull('sent_at').where('accepted_at', '>=', som)
-        .select(db.raw("AVG(EXTRACT(EPOCH FROM (accepted_at - sent_at)) / 3600) as avg_hrs")).first(),
-      computeMrrBreakdown(db, today, pendingIds),
-      db('payments').where({ status: 'paid' }).where('payment_date', '>=', som).where('description', 'not ilike', '%monthly%').where('description', 'not ilike', '%waveguard%').sum('amount as total').first(),
-      // Today's schedule
-      db('scheduled_services')
-        .where({ 'scheduled_services.scheduled_date': today })
-        .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
-        .leftJoin('technicians', 'scheduled_services.technician_id', 'technicians.id')
-        .select('scheduled_services.id', 'scheduled_services.service_type', 'scheduled_services.window_start', 'scheduled_services.window_end', 'scheduled_services.status', 'scheduled_services.customer_confirmed',
-          'customers.first_name', 'customers.last_name', 'customers.address_line1', 'customers.city',
-          'technicians.name as tech_name')
-        .orderBy('scheduled_services.window_start'),
-      // Recent activity
-      db('activity_log').orderBy('created_at', 'desc').limit(15),
-      // Tier revenue — the shared breakdown population (monthly lane ∪
-      // payment-pending prepay, internal excluded), so revenueByTier
-      // reconciles to the headline MRR in the same response (Codex #3669
-      // r8): the raw sum counted every rate-bearing row, monthly or not.
-      require('../services/mrr-snapshot').tierBreakdown(db, pendingIds),
+      computeMrrBreakdown(db, today),
       // Google reviews — use Places API totals from _stats rows, fallback to actual review count
       (async () => {
         try {
@@ -395,7 +354,7 @@ router.get('/', dashboardCache, async (req, res, next) => {
             ).first();
         } catch (err) {
           logger.error(`[admin-dashboard] google_reviews query failed: ${err.message}`);
-          return { total: 0, avg_rating: '0', unresponded: 0 };
+          return null; // the tile says unavailable, never "0 reviews"
         }
       })(),
       computeRecurringPlans(db),
@@ -406,24 +365,15 @@ router.get('/', dashboardCache, async (req, res, next) => {
     const revLMVal = parseFloat(revLastMonth || 0);
     const revChange = revLMVal > 0 ? Math.round((revMTDVal - revLMVal) / revLMVal * 100) : null;
 
-    function safeParseJSON(v) {
-      if (v == null || typeof v !== 'string') return v ?? null;
-      try { return JSON.parse(v); } catch { return null; }
-    }
-
     res.json({
       kpis: {
         revenueMTD: revMTDVal,
-        revenueLastMonth: revLMVal,
         revenueChangePercent: revChange,
         activeCustomers: parseInt(activeCustomers?.count || 0),
         newCustomersThisMonth: parseInt(newThisMonth?.count || 0),
-        estimatesPending: parseInt(estimatesPending?.count || 0),
-        servicesThisWeek: { total: parseInt(servicesWeek?.total || 0), completed: parseInt(servicesWeek?.completed || 0) },
-        avgResponseTimeHours: (Number(avgResponse?.avg_hrs) || 0).toFixed(1),
         // No reviews/rating data → null (UI shows "—"), never a fabricated 4.9.
         googleReviewRating: parseFloat(reviewStats?.avg_rating) || null,
-        googleReviewCount: parseInt(reviewStats?.total || 0) || 0,
+        googleReviewCount: reviewStats ? parseInt(reviewStats.total, 10) || 0 : null,
         googleUnresponded: parseInt(reviewStats?.unresponded || 0),
       },
       // `mrr` stays the full run-rate for backward compat; `mrrBreakdown`
@@ -434,27 +384,7 @@ router.get('/', dashboardCache, async (req, res, next) => {
       // { customers, monthly }: every WaveGuard plan member at its monthly
       // average, whatever the billing lane — the recurring base MRR leaves out.
       recurringPlans,
-      oneTimeThisMonth: parseFloat(oneTimeMonth?.total || 0),
       revenueChart: { daily: dailyRevenue.map(d => ({ date: d.date, total: parseFloat(d.total || 0) })) },
-      todaysSchedule: todaysSchedule.map(s => ({
-        id: s.id, customerName: `${s.first_name} ${s.last_name}`,
-        address: `${s.address_line1}, ${s.city}`,
-        serviceType: s.service_type, windowStart: s.window_start, windowEnd: s.window_end,
-        technicianName: s.tech_name, status: s.customer_confirmed ? 'confirmed' : s.status,
-      })),
-      recentActivity: recentActivity.map(a => ({
-        id: a.id, action: a.action, description: a.description,
-        // service_contact_* metadata carries full contact name/phone/email
-        // for the customer-scoped People panel — the global feed gets the
-        // already-masked description only.
-        metadata: String(a.action || '').startsWith('service_contact_')
-          ? null
-          : safeParseJSON(a.metadata),
-        createdAt: a.created_at,
-      })),
-      revenueByTier: tierRevenue.map(t => ({
-        tier: t.tier, count: t.count, revenue: t.mrr,
-      })),
     });
   } catch (err) { next(err); }
 });
@@ -563,41 +493,7 @@ async function queryCoreArMetrics() {
     return { arDays: ar.avg_days_open, arOpen: ar.total_outstanding, arOverdue: ar.overdue_count };
   } catch (err) {
     logger.error(`[admin-dashboard] AR metrics failed: ${err.message}`);
-    return { arDays: null, arOpen: 0, arOverdue: 0 };
-  }
-}
-
-// Estimate-deposit money — deposits live in their own ledger
-// (estimate_deposits), never as payments/invoices rows, so none of the
-// AR/billing queries above can see them. onHand = received rows' unapplied
-// remainder (amount − credited − refunded, the pendingDepositCredit
-// formula); collectedPeriod = gross deposit money that arrived in the
-// window (received_at is only stamped on real Stripe success, so a bare
-// window filter excludes pending/failed rows). null (not zeros) on a read
-// failure so the tile can show unavailable rather than a real-looking $0.
-async function queryCoreDepositKpis(start, endDate) {
-  try {
-    const [ledger] = await db('estimate_deposits').select(
-      db.raw("COALESCE(SUM(GREATEST(amount - COALESCE(credited_amount, 0) - COALESCE(refunded_amount, 0), 0)) FILTER (WHERE status = 'received'), 0) as on_hand"),
-      db.raw("COUNT(*) FILTER (WHERE status = 'received' AND amount - COALESCE(credited_amount, 0) - COALESCE(refunded_amount, 0) > 0) as on_hand_count"),
-    );
-    const [window] = await db('estimate_deposits')
-      .modify((qb) => applyETTimestampWindow(qb, 'received_at', start, endDate))
-      // Collected = CASH that arrived in the window: face value + the
-      // card surcharge captured with it (amount stays face-only by
-      // design — it is the credit authority; the fee rides
-      // card_surcharge). on_hand above deliberately stays face-based:
-      // the fee is never creditable to an invoice.
-      .select(db.raw('COALESCE(SUM(amount + COALESCE(card_surcharge, 0)), 0) as collected'), db.raw('COUNT(*) as n'));
-    return {
-      onHand: parseFloat(ledger.on_hand),
-      onHandCount: parseInt(ledger.on_hand_count, 10),
-      collectedPeriod: parseFloat(window.collected),
-      collectedPeriodCount: parseInt(window.n, 10),
-    };
-  } catch (err) {
-    logger.error(`[admin-dashboard] deposit kpis failed: ${err.message}`);
-    return null;
+    return { arDays: null, arOpen: null, arOverdue: null };
   }
 }
 
@@ -684,7 +580,7 @@ async function queryCoreAutopayCoverage() {
     return { autopayPct, autopayCount, customerBase };
   } catch (err) {
     logger.error(`[admin-dashboard] autopay coverage failed: ${err.message}`);
-    return { autopayPct: null, autopayCount: 0, customerBase: 0 };
+    return { autopayPct: null, autopayCount: null, customerBase: null };
   }
 }
 
@@ -696,7 +592,8 @@ const PLAN_RATE_SQL = 'COALESCE(NULLIF(monthly_rate, 0), churn_mrr, 0)';
 // Cohort = converted before start, not deleted before start, and still active or churned/dormant on/after start.
 async function queryCoreRetention(start) {
   try {
-    const departedInWindow = `pipeline_stage_changed_at >= ${ET_MIDNIGHT_TS}`;
+    // The day a customer left, as recurring-plans-bridge.js reads it: a later move to dormant is not a second loss.
+    const departedInWindow = "COALESCE(churned_at, (pipeline_stage_changed_at AT TIME ZONE 'America/New_York')::date) >= ?";
     const cohort = () => db('customers')
       .modify(whereNotInternalTestCustomer, 'customers.id')
       .whereRaw(`${CONVERSION_DATE_SQL} < ?`, [start])
@@ -708,7 +605,7 @@ async function queryCoreRetention(start) {
           this.where('active', true).whereIn('pipeline_stage', CUSTOMER_STAGES);
         })
           .orWhere(function leftDuringWindow() {
-            this.whereIn('pipeline_stage', ['churned', 'dormant']).whereRaw(departedInWindow, [etDayStart(start)]);
+            this.whereIn('pipeline_stage', ['churned', 'dormant']).whereRaw(departedInWindow, [start]);
           });
       });
 
@@ -726,7 +623,7 @@ async function queryCoreRetention(start) {
     return { retentionPct, lost, lostMRR, retentionOk: true };
   } catch (err) {
     logger.error(`[admin-dashboard] retention failed: ${err.message}`);
-    return { retentionPct: null, lost: 0, lostMRR: 0, retentionOk: false };
+    return { retentionPct: null, lost: null, lostMRR: null, retentionOk: false };
   }
 }
 
@@ -738,11 +635,17 @@ async function queryCoreMomentum(start, endDate, lost, lostMRR) {
       .modify(whereNotInternalTestCustomer, 'customers.id')
       .whereRaw(`${CONVERSION_DATE_SQL} >= ?`, [start]).whereRaw(`${CONVERSION_DATE_SQL} <= ?`, [endDate])
       .select(db.raw('COUNT(*) as c'), db.raw('COALESCE(SUM(monthly_rate), 0) as mrr')).first();
+    // A plan that started and ended inside the window is a gain and a loss, as on the recurring plans card beside this tile.
+    const endedRow = await db('customers').modify(whereNotInternalTestCustomer, 'customers.id')
+      .whereIn('pipeline_stage', ['churned', 'dormant'])
+      .whereRaw(`${CONVERSION_DATE_SQL} >= ?`, [start]).whereRaw(`${CONVERSION_DATE_SQL} <= ?`, [endDate])
+      .select(db.raw(`COALESCE(SUM(${PLAN_RATE_SQL}), 0) as mrr`)).first();
+    const endedMRR = parseFloat(endedRow?.mrr || 0);
     const newCount = parseInt(newRow?.c || 0);
     const newMRR = parseFloat(newRow?.mrr || 0);
     return {
       customers: { new: newCount, lost, net: newCount - lost },
-      mrr: { new: newMRR, churned: lostMRR, net: Math.round((newMRR - lostMRR) * 100) / 100 },
+      mrr: { new: newMRR + endedMRR, churned: lostMRR + endedMRR, net: Math.round((newMRR - lostMRR) * 100) / 100 },
     };
   } catch (err) {
     logger.error(`[admin-dashboard] net momentum failed: ${err.message}`);
@@ -809,7 +712,7 @@ async function queryCoreLeaderboard(start, endDate) {
     return callbackSourceTechLive() ? await applyCallbackSourceTechCredit(leaderboard, start, endDate) : leaderboard;
   } catch (err) {
     logger.error(`[admin-dashboard] leaderboard failed: ${err.message}`);
-    return [];
+    return null;
   }
 }
 
@@ -991,8 +894,8 @@ async function computeCoreKpis(period = 'mtd', range = null) {
     const { autopayPct, autopayCount, customerBase } = autopayState;
     const { retentionPct, lost, momentum } = retentionMomentumState;
 
-    // Run the 4 independent tail KPI queries concurrently under the shared 4-slot pool.
-    const [membershipsSold, callBookingState, deposits, staleDrafts] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
+    // Run the 3 independent tail KPI queries concurrently under the shared 4-slot pool.
+    const [membershipsSold, callBookingState, staleDrafts] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
       // Memberships sold — new WaveGuard members whose member_since (a DATE)
       // lands in the period window. 'none'/'None'/'One-Time'/'Commercial' are
       // non-membership classifications (Bronze/Silver/Gold/Platinum are the real
@@ -1034,10 +937,9 @@ async function computeCoreKpis(period = 'mtd', range = null) {
           return { inboundCalls, callToBooking };
         } catch (err) {
           logger.error(`[admin-dashboard] call-to-booking query failed: ${err.message}`);
-          return { inboundCalls: 0, callToBooking: null };
+          return { inboundCalls: null, callToBooking: null };
         }
       },
-      () => queryCoreDepositKpis(start, endDate),
       () => queryStaleDraftsSummary(),
     ]);
     const { inboundCalls, callToBooking } = callBookingState;
@@ -1061,11 +963,6 @@ async function computeCoreKpis(period = 'mtd', range = null) {
       financial: {
         revPerJob,
         rpmh,
-        // grossMargin kept for V1 backwards compat = the aggregate margin
-        // (the accurate one; the field keeps its old "Weighted" name). V2
-        // reads grossMarginWeighted + grossMarginAvg explicitly so it can show
-        // both.
-        grossMargin: grossMarginWeighted ?? grossMarginAvg,
         grossMarginWeighted,
         grossMarginAvg,
         activeTechs: numTechs,
@@ -1091,7 +988,6 @@ async function computeCoreKpis(period = 'mtd', range = null) {
         autopayScope: 'recurring_plans',
       },
       retention: { pct: retentionPct, lost },
-      deposits,
       momentum,
       leaderboard,
     };
@@ -1267,16 +1163,11 @@ router.get('/buyer-view', dashboardCache, async (req, res, next) => {
 const safeFloat = (v) => parseFloat(v) || 0;
 
 async function queryEbitdaOverhead() {
-  const finRow = await db('company_financials').orderBy('effective_date', 'desc').first().catch(() => null);
+  const finRow = await db('company_financials').orderBy('effective_date', 'desc').first();
   if (!finRow) return null;
-  let activeCustomers = 0;
-  try {
-    const c = await db('customers').where({ active: true }).whereNull('deleted_at')
-      .modify(whereRealCustomer).count('* as count').first();
-    activeCustomers = parseInt(c?.count || 0, 10);
-  } catch (err) {
-    logger.error(`[admin-dashboard] ebitda-bridge customer count failed: ${err.message}`);
-  }
+  const c = await db('customers').where({ active: true }).whereNull('deleted_at')
+    .modify(whereRealCustomer).count('* as count').first();
+  const activeCustomers = parseInt(c?.count || 0, 10);
   const ovhKeys = ['ovh_office_payroll', 'ovh_rent', 'ovh_insurance', 'ovh_software', 'ovh_vehicle_fixed', 'ovh_other_ga'];
   const hasEntered = finRow.overhead_entered_at != null && ovhKeys.some((k) => finRow[k] != null);
   return hasEntered
@@ -1304,38 +1195,28 @@ async function queryEbitdaOverhead() {
 }
 
 async function queryEbitdaReferralRewards(monthStart) {
-  try {
-    let perConversion = 50;
-    try {
-      const s = await require('../services/referral-engine').getSettings();
-      perConversion = ((Number(s?.referrer_reward_cents) || 0) + (Number(s?.referee_discount_cents) || 0)) / 100;
-    } catch { /* settings unreadable — keep the default */ }
-    const ids = (await db('ad_service_attribution')
-      .where({ lead_source: 'referral', funnel_stage: 'completed' })
-      .where('lead_date', '>=', monthStart)
-      .distinct('customer_id')).map((r) => r.customer_id).filter(Boolean);
-    return await require('../services/referral-engine').referralAcquisitionCost(db, ids, perConversion);
-  } catch {
-    return 0;
-  }
+  const { getLiveSettings, getSettings, referralAcquisitionCost } = require('../services/referral-engine');
+  // getSettings() answers a failed read with default amounts; only a missing row may use them.
+  const settings = await getLiveSettings() || await getSettings();
+  const perConversion = (safeFloat(settings?.referrer_reward_cents) + safeFloat(settings?.referee_discount_cents)) / 100;
+  const ids = (await db('ad_service_attribution')
+    .where({ lead_source: 'referral', funnel_stage: 'completed' })
+    .where('lead_date', '>=', monthStart)
+    .distinct('customer_id')).map((r) => r.customer_id).filter(Boolean);
+  return referralAcquisitionCost(db, ids, perConversion);
 }
 
 async function queryEbitdaOpenTime(now, monthStart, today) {
   if (!openTimeBridgeLive()) return null;
-  try {
-    const yesterday = etDateString(addETDays(now, -1));
-    if (yesterday < monthStart) return null;
-    const { computeOpenTime } = require('../services/open-time');
-    const ot = await computeOpenTime(db, { from: monthStart, to: yesterday, today });
-    return {
-      amount: Math.round(ot.totals.openCostCents) / 100,
-      days: ot.totals.days,
-      openMinutes: ot.totals.openMinutes,
-    };
-  } catch (err) {
-    logger.error(`[admin-dashboard] ebitda-bridge open time failed (${err.code || err.name})`);
-    return null;
-  }
+  const yesterday = etDateString(addETDays(now, -1));
+  if (yesterday < monthStart) return null;
+  const { computeOpenTime } = require('../services/open-time');
+  const ot = await computeOpenTime(db, { from: monthStart, to: yesterday, today });
+  return {
+    amount: Math.round(ot.totals.openCostCents) / 100,
+    days: ot.totals.days,
+    openMinutes: ot.totals.openMinutes,
+  };
 }
 
 router.get('/ebitda-bridge', dashboardCache, async (req, res, next) => {
@@ -1348,49 +1229,40 @@ router.get('/ebitda-bridge', dashboardCache, async (req, res, next) => {
     const daysInMonth = Number(etMonthEnd(now).slice(8, 10));
     const monthFraction = elapsedDays / daysInMonth;
 
-    const [fin, adSpend, fixedCosts, referralRewards, overhead, cogsSplit, vehicleFixedInCogs, openTime] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
+    // No fallback on any read here: a cost that cannot be read must fail the card, never raise the profit.
+    const [fin, adSpend, fixedCosts, referralRewards, overhead, cogs, vehicleFixed, openTime] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
       () => db('service_records').modify(whereNotInternalTestCustomer, 'service_records.customer_id')
         .where('service_date', '>=', monthStart).where('service_date', '<=', today).whereNotNull('revenue')
         .select(db.raw('SUM(revenue) as rev'), db.raw('COALESCE(SUM(gross_profit), 0) as gp'), db.raw('SUM(revenue) FILTER (WHERE gross_margin_pct IS NULL) as uncosted'), db.raw('COUNT(*) as jobs')).first(),
-      async () => { try { const r = await db('ad_performance_daily').where('date', '>=', monthStart).sum({ c: 'cost' }).first(); return parseFloat(r?.c) || 0; } catch { return 0; } },
-      async () => { try { const r = await db('channel_fixed_costs').sum({ c: 'monthly_amount' }).first(); return (parseFloat(r?.c) || 0) * monthFraction; } catch { return 0; } },
+      () => db('ad_performance_daily').where('date', '>=', monthStart).sum({ c: 'cost' }).first(),
+      () => db('channel_fixed_costs').sum({ c: 'monthly_amount' }).first(),
       () => queryEbitdaReferralRewards(monthStart),
       () => queryEbitdaOverhead(),
-      async () => {
-        try {
-          const jc = await db('job_costs as jc').join('scheduled_services as ss', 'ss.id', 'jc.scheduled_service_id')
-            .modify(whereNotInternalTestCustomer, 'ss.customer_id')
-            .where('ss.status', 'completed').where('jc.service_date', '>=', monthStart).where('jc.service_date', '<=', today)
-            .select(db.raw('COALESCE(SUM(jc.labor_cost), 0) as labor'), db.raw('COALESCE(SUM(jc.products_cost), 0) as materials'), db.raw('COALESCE(SUM(COALESCE(jc.drive_cost, 0) + COALESCE(jc.equipment_cost, 0)), 0) as drive')).first();
-          return { labor: parseFloat(jc?.labor) || 0, materials: parseFloat(jc?.materials) || 0, drive: parseFloat(jc?.drive) || 0 };
-        } catch { return null; }
-      },
-      async () => {
-        try {
-          const v = await db('service_records').modify(whereNotInternalTestCustomer, 'service_records.customer_id')
-            .where('service_date', '>=', monthStart).where('service_date', '<=', today).whereNotNull('revenue').sum({ v: 'vehicle_fixed_cost' }).first();
-          return Number(v.v);
-        } catch { return 0; }
-      },
+      () => db('job_costs as jc').join('scheduled_services as ss', 'ss.id', 'jc.scheduled_service_id')
+        .modify(whereNotInternalTestCustomer, 'ss.customer_id')
+        .where('ss.status', 'completed').where('jc.service_date', '>=', monthStart).where('jc.service_date', '<=', today)
+        .select(db.raw('SUM(jc.labor_cost) as labor'), db.raw('SUM(jc.products_cost) as materials'), db.raw('SUM(COALESCE(jc.drive_cost, 0) + COALESCE(jc.equipment_cost, 0)) as drive')).first(),
+      () => db('service_records').modify(whereNotInternalTestCustomer, 'service_records.customer_id')
+        .where('service_date', '>=', monthStart).where('service_date', '<=', today).whereNotNull('revenue').sum({ v: 'vehicle_fixed_cost' }).first(),
       () => queryEbitdaOpenTime(now, monthStart, today),
     ]);
 
     const bridge = buildEbitdaBridge({
-      revenue: parseFloat(fin?.rev) || 0,
-      grossProfit: parseFloat(fin?.gp) || 0,
-      marketing: { adSpend, fixedCosts, referralRewards },
+      revenue: safeFloat(fin.rev),
+      grossProfit: safeFloat(fin.gp),
+      marketing: { adSpend: safeFloat(adSpend.c), fixedCosts: safeFloat(fixedCosts.c) * monthFraction, referralRewards },
       overhead,
-      cogsSplit,
+      cogsSplit: { labor: safeFloat(cogs.labor), materials: safeFloat(cogs.materials), drive: safeFloat(cogs.drive) },
       monthFraction,
-      allocated: { vehicle: vehicleFixedInCogs },
+      allocated: { vehicle: safeFloat(vehicleFixed.v) },
       ...(openTime ? { openTime: openTime.amount } : {}),
     });
     res.json({
       ...bridge,
       ...(openTime ? { openTime } : {}),
       period: { from: monthStart, to: today, label: 'Month to date', elapsedDays, daysInMonth },
-      jobs: parseInt(fin?.jobs || 0, 10),
-      uncostedRevenue: Math.round((parseFloat(fin?.uncosted) || 0) * 100) / 100,
+      jobs: safeFloat(fin.jobs),
+      uncostedRevenue: Math.round(safeFloat(fin.uncosted) * 100) / 100,
     });
   } catch (err) { next(err); }
 });
@@ -1433,39 +1305,33 @@ router.get('/retention-cohort', dashboardCache, async (req, res, next) => {
     // First day of the oldest cohort month, to bound the scan on the conversion date.
     const rangeStart = `${String(Math.floor(firstIdx / 12)).padStart(4, '0')}-${String((firstIdx % 12) + 1).padStart(2, '0')}-01`;
 
-    let rows = [];
-    try {
-      const qb = db('customers')
-        .whereRaw(`${CONVERSION_DATE_SQL} >= ?`, [rangeStart])
-        // Converted at some point → currently a customer stage, or churned/dormant
-        // (a former customer). Pure leads (new_lead/contacted/lost/…) are excluded,
-        // mirroring the retention KPI's cohort.
-        .whereIn('pipeline_stage', [...CUSTOMER_STAGES, 'churned', 'dormant']);
-      if (INTERNAL_TEST_CUSTOMERS.length) {
-        qb.whereNotIn(
-          db.raw("LOWER(COALESCE(first_name, '') || ' ' || COALESCE(last_name, ''))"),
-          INTERNAL_TEST_CUSTOMERS,
-        );
-      }
-      // Keep the three exit signals separate so the departure month can be picked
-      // by CAUSE in JS — a flat COALESCE would grab a stale pre-exit stage change.
-      rows = await qb.select(
-        'id',
-        db.raw(`to_char(${CONVERSION_DATE_SQL}, 'YYYY-MM') as cohort_month`),
-        'active',
-        'deleted_at',
-        'pipeline_stage',
-        'monthly_rate',
-        'billing_mode',
-        'waveguard_tier',
-        db.raw("to_char(churned_at, 'YYYY-MM') as churned_month"),
-        db.raw("to_char((pipeline_stage_changed_at AT TIME ZONE 'America/New_York')::date, 'YYYY-MM') as stage_changed_month"),
-        db.raw("to_char((deleted_at AT TIME ZONE 'America/New_York')::date, 'YYYY-MM') as deleted_month"),
+    const qb = db('customers')
+      .whereRaw(`${CONVERSION_DATE_SQL} >= ?`, [rangeStart])
+      // Converted at some point → currently a customer stage, or churned/dormant
+      // (a former customer). Pure leads (new_lead/contacted/lost/…) are excluded,
+      // mirroring the retention KPI's cohort.
+      .whereIn('pipeline_stage', [...CUSTOMER_STAGES, 'churned', 'dormant']);
+    if (INTERNAL_TEST_CUSTOMERS.length) {
+      qb.whereNotIn(
+        db.raw("LOWER(COALESCE(first_name, '') || ' ' || COALESCE(last_name, ''))"),
+        INTERNAL_TEST_CUSTOMERS,
       );
-    } catch (err) {
-      logger.error(`[admin-dashboard] /retention-cohort query failed: ${err.message}`);
-      return res.json({ cohorts: [], maxOffset: 0, months });
     }
+    // Keep the three exit signals separate so the departure month can be picked
+    // by CAUSE in JS — a flat COALESCE would grab a stale pre-exit stage change.
+    const rows = await qb.select(
+      'id',
+      db.raw(`to_char(${CONVERSION_DATE_SQL}, 'YYYY-MM') as cohort_month`),
+      'active',
+      'deleted_at',
+      'pipeline_stage',
+      'monthly_rate',
+      'billing_mode',
+      'waveguard_tier',
+      db.raw("to_char(churned_at, 'YYYY-MM') as churned_month"),
+      db.raw("to_char((pipeline_stage_changed_at AT TIME ZONE 'America/New_York')::date, 'YYYY-MM') as stage_changed_month"),
+      db.raw("to_char((deleted_at AT TIME ZONE 'America/New_York')::date, 'YYYY-MM') as deleted_month"),
+    );
 
     // Per-customer monthly rate history (forward-only). Used for point-in-time NRR;
     // absent rows fall back to the member's current monthly_rate. Guarded so an
@@ -1660,15 +1526,6 @@ router.get('/review-trend', dashboardCache, async (req, res, next) => {
     logger.error(`[admin-dashboard] /review-trend failed: ${err.message}`);
     next(err);
   }
-});
-
-// GET /api/admin/dashboard/lead-source — customer acquisition by source (YTD)
-router.get('/lead-source', dashboardCache, async (req, res, next) => {
-  try {
-    const result = await executeDashboardTool('get_customer_acquisition', {}).catch(ibError('get_customer_acquisition'));
-    if (result?.error) return res.status(500).json({ error: result.error });
-    res.json(result);
-  } catch (err) { next(err); }
 });
 
 // GET /api/admin/dashboard/service-mix — completed service mix by category (period-driven, defaults to MTD)
@@ -2590,11 +2447,13 @@ router.get('/cash-runway', requireFullAccess, cacheRoute(600), async (_req, res,
     const { loadForecastInput } = require('../services/cash-forecast/load');
     const { computeForecast } = require('../services/cash-forecast/engine');
     const forecast = computeForecast(await loadForecastInput());
+    // A card the forecast could not read is not in its total. $0 with a card missing means "not known", never "owes nothing".
+    const cardPartial = forecast.missing.some((gap) => gap.may_hold_card || ['balance_unavailable', 'card_balance_unavailable', 'card_not_in_feed'].includes(gap.kind));
     res.json({
       fetched_at: new Date().toISOString(),
       today: forecast.today,
       window_end: forecast.window_end,
-      opening: forecast.opening,
+      opening: { ...forecast.opening, card_partial: cardPartial, card_owed_usd: forecast.opening.card_owed_usd || (cardPartial ? null : 0) },
       expected_available: forecast.expected_available,
       lowest: forecast.lowest,
     });

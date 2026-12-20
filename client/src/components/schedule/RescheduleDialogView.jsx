@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import {
   ActionFeedback,
   Badge,
@@ -143,9 +144,9 @@ export default function RescheduleDialogView({
                 </p>
               </div>
               <RescheduleSlotPreview service={service} notificationType={notificationType} customerAskedTime={customerAskedTime} seriesConfirm={seriesConfirm} idPrefix="reschedule-series-confirm" label="Outgoing series text preview" />
-              <div className="ui-record-actions mt-3">
+              <div className="grid grid-cols-2 gap-2 mt-3 sm:flex">
                 <Button onClick={confirmSeriesMove} disabled={isMoveDisabled(timePromise, sending)}>{sending ? "Moving…" : "Move visit + later visits"}</Button>
-                <Button variant="secondary" onClick={clearSeriesConfirm} disabled={sending}>Back</Button>
+                <Button variant="ghost" onClick={clearSeriesConfirm} disabled={sending}>Back</Button>
               </div>
             </CardBody></Card>
           )}
@@ -153,7 +154,7 @@ export default function RescheduleDialogView({
           {loading ? <ActionFeedback>Finding best dates...</ActionFeedback> : optionsError ? (
             <div role="alert" className="space-y-2">
               <p className="text-ui-body">Could not load suggested dates. You can try again, or pick a custom date and time below.</p>
-              {onRetryOptions && <Button variant="secondary" onClick={onRetryOptions}>Try again</Button>}
+              {onRetryOptions && <Button className="w-full sm:w-auto" onClick={onRetryOptions}>Try again</Button>}
             </div>
           ) : options.length === 0 ? (
             <p className="text-ui-body text-ink-secondary">No suggested dates on route. Pick a custom date and time below.</p>
@@ -226,7 +227,7 @@ export default function RescheduleDialogView({
             )}
           </div>
         </DialogBody>
-        <DialogFooter><Button variant="secondary" onClick={onClose}>Cancel</Button></DialogFooter>
+        <DialogFooter className="max-md:portrait:pb-[140px]"><Button variant="ghost" onClick={onClose}>Cancel</Button></DialogFooter>
       </Dialog>
     </UiSurface>
   );
