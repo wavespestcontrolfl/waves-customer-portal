@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { useConfirmDialog } from "../../../components/ui/ConfirmDialog";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   File as FileIcon,
@@ -117,6 +119,7 @@ export function DocumentsTab({
   initialShowUpload = false,
   onRevealUpload,
 }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
   const isMobile = useIsMobile(640);
   const [docs, setDocs] = useState([]);
   const [techs, setTechs] = useState([]);
@@ -264,7 +267,8 @@ export function DocumentsTab({
   };
 
   const handleDelete = async (doc) => {
-    if (!confirm(`Archive "${doc.title}"? You can restore it from Show archived.`)) return;
+    const question = `Archive "${doc.title}"? You can restore it from Show archived.`;
+    if (!(await confirm(question, { confirmLabel: "Archive document" }))) return;
     try {
       await adminFetch(`/admin/timetracking/documents/${doc.id}`, {
         method: "DELETE",
@@ -343,7 +347,7 @@ export function DocumentsTab({
 
   return (
     <div>
-      {" "}
+      {confirmDialog}
       <DocumentsHeader
         docsArchived={docsArchived}
         showArchived={showArchived}
@@ -971,15 +975,7 @@ export function DocumentsTab({
                     </button>{" "}
                     <button
                       onClick={() => handleDelete(doc)}
-                      style={{
-                        padding: "5px 12px",
-                        background: "transparent",
-                        border: `1px solid ${D.border}`,
-                        borderRadius: 6,
-                        color: D.red,
-                        fontSize: 14,
-                        cursor: "pointer",
-                      }}
+                      style={sBtn("transparent", D.muted)}
                     >
                       Archive
                     </button>

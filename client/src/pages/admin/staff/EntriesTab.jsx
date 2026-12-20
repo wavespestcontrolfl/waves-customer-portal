@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { useConfirmDialog } from "../../../components/ui/ConfirmDialog";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import useIsMobile from "../../../hooks/useIsMobile";
@@ -30,6 +32,7 @@ function EntriesAddAction({ mobileActionTarget, onAdd }) {
 }
 
 export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = null }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [entries, setEntries] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -87,7 +90,7 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
 
   const handleVoid = useCallback(
     async (id) => {
-      if (!window.confirm("Void this entry?")) return;
+      if (!(await confirm("Void this entry?", { confirmLabel: "Void entry" }))) return;
       try {
         await adminFetch(`/admin/timetracking/entries/${id}`, {
           method: "DELETE",
@@ -101,7 +104,7 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
         showToast(`Void failed: ${e.data?.error || e.message}`);
       }
     },
-    [load],
+    [confirm, load],
   );
 
   // Returns the server's refusal (an approved or paid week, an entry changed
@@ -148,6 +151,7 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
 
   return (
     <div>
+      {confirmDialog}
       <EntriesAddAction mobileActionTarget={mobileActionTarget} onAdd={() => setAddOpen(true)} />
       {/* Filters */}
       <div
@@ -159,9 +163,7 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
           alignItems: "flex-end",
         }}
       >
-        {" "}
         <div style={{ minWidth: 120 }}>
-          {" "}
           <label
             style={{
               fontSize: 14,

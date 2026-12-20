@@ -128,11 +128,11 @@ describe("entries the server refuses to change", () => {
 
   it("shows the server's reason for a refused void", async () => {
     stub({ del: () => json({ error: REFUSAL }, 409) });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const showToast = vi.fn();
     render(<EntriesTab showToast={showToast} />);
 
     fireEvent.click(within(await entryRow()).getByRole("button", { name: "Void" }));
+    fireEvent.click(screen.getByRole("button", { name: "Void entry" }));
     await waitFor(() => expect(showToast).toHaveBeenCalledWith(`Void failed: ${REFUSAL}`));
     expect(showToast).not.toHaveBeenCalledWith("Entry voided");
   });
