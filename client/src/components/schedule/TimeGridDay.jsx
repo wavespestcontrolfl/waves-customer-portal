@@ -455,22 +455,23 @@ function WeekStrip({ date, onDateChange }) {
       style={{ borderBottom: '1px solid #E4E4E7' }}
     >
       {days.map((d) => {
-        const isSel = isSameISODate(d.iso, date);
+        const isSel = Boolean(isSameISODate(d.iso, date));
         const isToday = isSameISODate(d.iso, todayIso);
         return (
           <button
             key={d.iso}
             type="button"
+            aria-pressed={isSel}
             onClick={() => onDateChange?.(d.iso)}
             className={cn(
-              'flex-1 flex flex-col items-center justify-center py-2 text-zinc-900 u-focus-ring',
-              isSel ? 'bg-zinc-900 text-white' : 'hover:bg-zinc-50',
+              'flex-1 flex flex-col items-center justify-center py-2 u-focus-ring',
+              isSel ? 'waves-pill-selected' : 'text-zinc-900 hover:bg-zinc-50',
             )}
             style={{ minWidth: 40 }}
           >
             <span className={cn(
               'text-14 uppercase tracking-label',
-              isSel ? 'text-zinc-300' : 'text-ink-tertiary',
+              !isSel && 'text-ink-tertiary',
             )}>{d.dow}</span>
             <span className={cn(
               'u-nums text-14',
