@@ -29,6 +29,10 @@ import { attachedVisitInvoice } from './visitInvoice';
 // again, and a refused text is sent again with the same words. A text whose
 // send got no definite answer is never sent again from here.
 
+// Texts over 1,600 characters are refused (sms-guard). The cap leaves room for the review line, so a
+// text this box accepts is never refused for length after the visit has closed.
+const MAX_TEXT_CHARS = 1400;
+
 function carriesMoney(service) {
   return !!attachedVisitInvoice(service) || Number(service.prepaidAmount ?? service.checkoutPrepaidCredit) > 0;
 }
@@ -159,11 +163,11 @@ export default function NoTreatmentOption({ service, disabled = false, canAddRev
         <DialogBody>
           <div className="relative">
             <Field label="Text to customer">
-              <Textarea rows={4} value={text} disabled={locked} onChange={(e) => setText(e.target.value)} style={{ paddingRight: 56 }} />
+              <Textarea rows={4} value={text} disabled={locked} maxLength={MAX_TEXT_CHARS} onChange={(e) => setText(e.target.value)} style={{ paddingRight: 56 }} />
             </Field>
             <span className="absolute bottom-3 right-3">
               <DictationButton
-                onAppend={(words) => setText((prev) => `${prev}${prev ? ' ' : ''}${words}`)}
+                onAppend={(words) => setText((prev) => `${prev}${prev ? ' ' : ''}${words}`.slice(0, MAX_TEXT_CHARS))}
                 size={36}
                 title="Talk your text"
                 disabled={locked}

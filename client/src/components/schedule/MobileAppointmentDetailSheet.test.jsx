@@ -416,6 +416,8 @@ describe('mobile access to appointment availability', () => {
     try {
       openNoTreatment(null, onDone);
       // Nothing is sent by opening the step, and there is no default wording to send.
+      // The box stops short of the 1,600-character text limit, leaving room for the review line.
+      expect(screen.getByLabelText('Text to customer').maxLength).toBe(1400);
       expect(screen.getByLabelText('Text to customer').value).toBe('');
       expect(screen.getByRole('button', { name: 'Complete visit' }).disabled).toBe(true);
       fireEvent.change(screen.getByLabelText('Text to customer'), { target: { value: ' Fleas are gone, so no treatment today. ' } });
