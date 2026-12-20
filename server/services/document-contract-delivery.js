@@ -699,20 +699,24 @@ function emailPayload(args) {
 async function sendEmailDelivery({ contract, customer, recipient, signingUrl, action }) {
   const payload = emailPayload({ contract, customer, signingUrl, action });
   if (sendgrid.isConfigured()) {
-    const result = await sendgrid.sendOne({
-      to: recipient,
-      fromEmail: 'contact@wavespestcontrol.com',
-      fromName: 'Waves Pest Control',
-      replyTo: 'contact@wavespestcontrol.com',
-      subject: payload.subject,
-      html: payload.html,
-      text: payload.text,
-      categories: ['document_request', action === 'reminder' ? 'document_reminder' : 'document_send'],
-      asmGroupId: sendgrid.serviceGroupId(),
-    });
-    return { ok: true, provider: 'sendgrid', providerMessageId: result.messageId || null };
+    try {
+      const result = await sendgrid.sendOne({
+        to: recipient,
+        fromEmail: 'contact@wavespestcontrol.com',
+        fromName: 'Waves Pest Control',
+        replyTo: 'contact@wavespestcontrol.com',
+        subject: payload.subject,
+        html: payload.html,
+        text: payload.text,
+        categories: ['document_request', action === 'reminder' ? 'document_reminder' : 'document_send'],
+        asmGroupId: sendgrid.serviceGroupId(),
+        suppressErrorLog: true,
+      });
+      return { ok: true, provider: 'sendgrid', providerMessageId: result.messageId || null };
+    } catch (err) {
+      throw deliveryError(`Email delivery failed (status ${err.status || 'unknown'}).`, 422, 'EMAIL_DELIVERY_FAILED');
+    }
   }
-
   const fallback = await EmailService.send({
     to: recipient,
     subject: payload.subject,
@@ -721,7 +725,7 @@ async function sendEmailDelivery({ contract, customer, recipient, signingUrl, ac
     ctaUrl: signingUrl,
     ctaLabel: requiresSignature(contract) ? 'Review and sign' : 'View document',
   });
-  if (!fallback.ok) throw deliveryError(fallback.error || 'Email could not be sent.', 422, 'EMAIL_DELIVERY_FAILED');
+  if (!fallback.ok) throw deliveryError('Email could not be sent.', 422, 'EMAIL_DELIVERY_FAILED');
   return { ok: true, provider: 'smtp_fallback', providerMessageId: null };
 }
 

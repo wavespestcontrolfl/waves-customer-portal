@@ -164,8 +164,9 @@ function contractSummaryLines(contract, isAutopay) {
       contract.cancellationDeadline ? `Cancel by ${fmtDate(contract.cancellationDeadline)}` : null,
     ];
   }
+  const rolePrefix = contract.requiresSignature === false ? 'Sent to' : 'Signing as';
   const roleLine = contract.recipientType === 'third_party'
-    ? `Signing as ${thirdPartyRoleText(contract.recipientRole)}${contract.customerDisplayName ? ` on behalf of ${contract.customerDisplayName}` : ''}`
+    ? `${rolePrefix} ${thirdPartyRoleText(contract.recipientRole)}${contract.customerDisplayName ? ` on behalf of ${contract.customerDisplayName}` : ''}`
     : null;
   return [
     contract.recipientName,

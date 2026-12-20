@@ -470,6 +470,16 @@ router.post('/:key/issue-preview', async (req, res, next) => {
   }
 });
 
+const MANUAL_LINKAGE_KEYS = [
+  'estimate',
+  'estimate_id',
+  'source_estimate_id',
+  'visit',
+  'visit_id',
+  'service_id',
+  'scheduled_service_id',
+];
+
 function sanitizeManualValues(rawValues) {
   if (rawValues == null) return {};
   if (typeof rawValues !== 'object' || Array.isArray(rawValues)) {
@@ -478,7 +488,7 @@ function sanitizeManualValues(rawValues) {
     throw err;
   }
   const copy = { ...rawValues };
-  delete copy.estimate;
+  for (const key of MANUAL_LINKAGE_KEYS) delete copy[key];
   return copy;
 }
 

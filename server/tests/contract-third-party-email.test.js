@@ -805,6 +805,40 @@ describe('Contact fan-out, public signing attestation, contact redaction, and PD
     expect(propNoCustomerFallback.status).toBe('missing');
     expect(propNoCustomerFallback.signedCount).toBe(0);
 
+    // Spoofed estimate_id/visit_id cannot let Bora-Care satisfy a Termite visit or bypass property address check.
+    const crossFamilySigned = makeThirdPartyContract({
+      status: 'signed',
+      signing_authority_attested: true,
+      document_variables_snapshot: {
+        estimate_id: 'est-termite-1',
+        visit_id: 'svc-termite-1',
+        customer: { name: 'Pat Homeowner', address: '999 Rental Way, Sarasota, FL 34236' },
+      },
+    });
+    const wrongFamily = await pendingVisitAgreement.loadVisitAgreementStatus(
+      { id: 'svc-termite-1', customer_id: 'cust-1', source_estimate_id: 'est-termite-1', service_type: 'Subterranean Termite Protection', service_address: '999 Rental Way, Sarasota, FL 34236' },
+      { db: makeVisitDb([crossFamilySigned]) },
+    );
+    expect(wrongFamily.status).toBe('missing');
+    expect(wrongFamily.signedCount).toBe(0);
+
+    const wrongAddrLinked = await pendingVisitAgreement.loadVisitAgreementStatus(
+      { id: 'svc-termite-1', customer_id: 'cust-1', source_estimate_id: 'est-termite-1', service_type: 'Bora-Care Wood Treatment', service_address: '500 Other Rd, Bradenton, FL 34205' },
+      { db: makeVisitDb([crossFamilySigned]) },
+    );
+    expect(wrongAddrLinked.status).toBe('missing');
+    expect(wrongAddrLinked.signedCount).toBe(0);
+
+    // SendGrid failures pass suppressErrorLog and never echo recipient email addresses into error strings.
+    process.env.GATE_CONTRACT_THIRD_PARTY_SEND = 'true';
+    dbState.contractRow = makeThirdPartyContract({ recipient_email: 'secret.pm@example.test' });
+    mockSendOne.mockRejectedValueOnce(Object.assign(new Error('Rejected secret.pm@example.test'), { status: 400 }));
+    const failedSend = await delivery.deliverDocumentRequestChannels('tp-contract-1', {}, { channels: ['email'], action: 'send' });
+    expect(failedSend.ok).toBe(false);
+    expect(mockSendOne).toHaveBeenLastCalledWith(expect.objectContaining({ suppressErrorLog: true }));
+    expect(failedSend.deliveries[0].error).not.toContain('secret.pm@example.test');
+    expect(failedSend.deliveries[0].error).toContain('status 400');
+
     const resend = await pendingVisitAgreement.resendVisitAgreementEmail({
       serviceId: 'svc-1',
       contractId: 'tp-contract-1',

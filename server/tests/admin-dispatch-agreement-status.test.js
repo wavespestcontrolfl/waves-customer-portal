@@ -80,6 +80,7 @@ describe('GET /admin/dispatch/:serviceId/agreement-status (third-party property 
       property_id: 'prop-rental',
       service_address_line1: null,
       property_address_line1: '999 Rental Way',
+      property_address_line2: '#2',
       property_city: 'Sarasota',
       property_state: 'FL',
       property_zip: '34236',
@@ -97,9 +98,9 @@ describe('GET /admin/dispatch/:serviceId/agreement-status (third-party property 
       document_template_document_type: 'service_agreement',
       requires_signature_snapshot: true,
       document_variables_snapshot: {
-        customer: { name: 'Pat Homeowner', address: '999 Rental Way, Sarasota, FL 34236' },
+        customer: { name: 'Pat Homeowner', address: '999 Rental Way, Apt 2, Sarasota, FL 34236' },
       },
-      created_at: '2026-12-19T12:00:00Z',
+      created_at: new Date().toISOString(),
     }];
 
     mockDbCurrent = (table) => {
@@ -147,5 +148,34 @@ describe('GET /admin/dispatch/:serviceId/agreement-status (third-party property 
     const otherRes = await invokeAgreementStatus('svc-2');
     expect(otherRes.statusCode).toBe(200);
     expect(otherRes.body).toMatchObject({ status: 'missing', requiresAgreement: true, signedCount: 0 });
+
+    // Different unit at the same street address must NOT match, nor may an incomplete street fragment.
+    svcRow = {
+      ...svcRow,
+      id: 'svc-3',
+      property_id: 'prop-unit-3',
+      property_address_line1: '999 Rental Way',
+      property_address_line2: 'Apt 3',
+      property_city: 'Sarasota',
+      property_state: 'FL',
+      property_zip: '34236',
+    };
+    const otherUnitRes = await invokeAgreementStatus('svc-3');
+    expect(otherUnitRes.statusCode).toBe(200);
+    expect(otherUnitRes.body).toMatchObject({ status: 'missing', requiresAgreement: true, signedCount: 0 });
+
+    svcRow = {
+      ...svcRow,
+      id: 'svc-4',
+      property_id: 'prop-partial',
+      property_address_line1: '999 Rental',
+      property_address_line2: null,
+      property_city: 'Sarasota',
+      property_state: 'FL',
+      property_zip: '34236',
+    };
+    const partialRes = await invokeAgreementStatus('svc-4');
+    expect(partialRes.statusCode).toBe(200);
+    expect(partialRes.body).toMatchObject({ status: 'missing', requiresAgreement: true, signedCount: 0 });
   });
 });

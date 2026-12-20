@@ -392,4 +392,16 @@ describe('ContractSignPage third-party signing authority attestation', () => {
       agreeSigningAuthority: true,
     });
   });
+
+  it('uses recipient wording instead of "Signing as" for view-only third-party outlines', async () => {
+    const viewOnly = { ...THIRD_PARTY_CONTRACT, requiresSignature: false, title: 'Bora-Care Treatment Outline' };
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ contract: viewOnly })));
+    const { findByText, queryByText } = render(
+      <MemoryRouter initialEntries={[`/contract/${viewOnly.token}`]}>
+        <Routes><Route path="/contract/:token" element={<ContractSignPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    await findByText('Sent to Property manager on behalf of Synthetic Customer');
+    expect(queryByText(/Signing as/)).toBeNull();
+  });
 });
