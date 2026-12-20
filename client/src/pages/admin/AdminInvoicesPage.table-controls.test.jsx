@@ -167,6 +167,21 @@ describe("invoice list paging", () => {
     fireEvent.click(linked);
     await waitFor(() => expect(screen.queryByText("#INV-deep")).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Send 0" })).toBeDisabled();
+    // Nor is it ticked again when a later page brings it back.
+    listResponse = () => json({ invoices: [invoice("deep")], total: 125, page: 2 });
+    fireEvent.click(loadMore());
+    expect(await screen.findByLabelText("Select invoice INV-deep")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Send 0" })).toBeDisabled();
+  });
+
+  it("counts an invoice opened from a link among the rows to pick", async () => {
+    listResponse = () => json({ invoices: [invoice(1, "paid")], total: 125, page: 1 });
+    await openPage("/admin/invoices?invoice=invoice-deep");
+    await screen.findByRole("button", { name: /Customer deep.*INV-deep/ });
+    section("Select");
+    fireEvent.click(screen.getByRole("checkbox", { name: "All 1" }));
+    expect(screen.getByLabelText("Select invoice INV-deep")).toBeChecked();
+    expect(screen.getByRole("button", { name: "Send 1" })).toBeEnabled();
   });
 
   it("reads each section by its own name and puts a search on top of it", async () => {

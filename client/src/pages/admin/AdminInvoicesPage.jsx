@@ -86,7 +86,7 @@ import ChemicalReviewHoldBanner, {
 //   the next morning.
 // - alert-fg discipline: spec reserves red for overdue / failed /
 //   refund-error. Watch for decorative misuse.
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { cleanSearchInput } from "@search-query";
 import {
   ServicePickerSubtitle,
@@ -2176,9 +2176,26 @@ function InvoiceList({
     "canceled",
     "cancelled",
   ]);
+  // An invoice opened from a link is a row like any other until it is closed.
+  const rows = useMemo(
+    () =>
+      deepLinkedInvoice &&
+      !invoices.some((inv) => String(inv.id) === String(deepLinkedInvoice.id))
+        ? [deepLinkedInvoice, ...invoices]
+        : invoices,
+    [deepLinkedInvoice, invoices],
+  );
+  // Only ticked rows on screen go out, and a row that leaves the list loses its tick.
+  const picked = rows.filter((inv) => selected.has(inv.id));
+  useEffect(() => {
+    setSelected((prev) => {
+      const here = rows.filter((inv) => prev.has(inv.id));
+      return here.length === prev.size ? prev : new Set(here.map((inv) => inv.id));
+    });
+  }, [rows]);
   const sendableInvoices = receiptMode
-    ? invoices.filter((i) => i.status === "paid" && !i.receipt_sent_at)
-    : invoices.filter((i) => isBatchSendSelectableInvoice(i, invoiceSendableStatuses));
+    ? rows.filter((i) => i.status === "paid" && !i.receipt_sent_at)
+    : rows.filter((i) => isBatchSendSelectableInvoice(i, invoiceSendableStatuses));
   const firstIds = sendableInvoices.slice(0, BATCH_SEND_MAX).map((i) => i.id);
   const pickCount = firstIds.length;
   const selectAllSendable = () => {
@@ -2361,13 +2378,6 @@ function InvoiceList({
       tone: "strong",
     };
   };
-  const rows =
-    deepLinkedInvoice &&
-    !invoices.some((inv) => String(inv.id) === String(deepLinkedInvoice.id))
-      ? [deepLinkedInvoice, ...invoices]
-      : invoices;
-  // Only ticked rows on screen go out. One opened from a link counts until it is closed.
-  const picked = rows.filter((inv) => selected.has(inv.id));
 
   // Group by day — date header matches "Saturday, April 18, 2026"
   const groups = [];
