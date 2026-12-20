@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, MapPin } from "lucide-react";
 import { adminFetch } from "../../utils/admin-fetch";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
-import { Badge, Button, Card, CardBody, UiSurface, cn } from "../ui";
+import { Badge, Button, Card, CardBody, UiSurface, cn, useConfirmDialog } from "../ui";
 import CustomerGeocodeReviewForm, { canRevokePin, hasCompletePin } from "./CustomerGeocodeReviewForm";
 
 const PAGE_SIZE = 25;
@@ -167,6 +167,7 @@ function PinSuggestion({ suggestion, disabled, busy, onUse, onDismiss }) {
 }
 
 function ReviewActions({ record, disabled, saving, onEdit, onResolve }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
   const retryAvailable = record.review?.status === "provider_unavailable" && !hasCompletePin(record.customer);
   return (
     <div className="flex flex-wrap gap-2 mt-2">
@@ -177,14 +178,15 @@ function ReviewActions({ record, disabled, saving, onEdit, onResolve }) {
           variant="secondary"
           disabled={disabled}
           loading={saving}
-          onClick={() => {
-            if (!window.confirm("Revoke this verified location? This clears the customer's, primary property's, and any matching future visit's routing coordinates until it is reviewed again.")) return;
+          onClick={async () => {
+            if (!(await confirm("This clears the customer's, primary property's, and any matching future visit's routing coordinates until it is reviewed again.", { title: "Revoke this verified location?", confirmLabel: "Revoke verification" }))) return;
             onResolve({ revision: record.revision, action: "revoke" });
           }}
         >
           Revoke verification
         </Button>
       )}
+      {confirmDialog}
     </div>
   );
 }

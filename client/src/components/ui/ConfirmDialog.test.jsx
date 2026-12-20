@@ -55,6 +55,22 @@ describe('useConfirmDialog', () => {
     await expect(left).resolves.toBe(false);
   });
 
+  it('names the way out when the action is itself a "Cancel ..."', async () => {
+    const { ask } = setup();
+    const answer = ask('Cancel this request?', { confirmLabel: 'Cancel request', cancelLabel: 'Keep it' });
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    await expect(answer).resolves.toBe(false);
+  });
+
+  it('shows one button for a message that only needs an OK', async () => {
+    const { ask } = setup();
+    const read = ask('The visit was moved.', { confirmLabel: 'OK', cancelLabel: null });
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    await expect(read).resolves.toBe(true);
+  });
+
   it('asks for text when an input is named, and answers null on cancel', async () => {
     const { ask } = setup();
     const typed = ask('Send anyway?', { input: 'Override reason', confirmLabel: 'Continue' });
