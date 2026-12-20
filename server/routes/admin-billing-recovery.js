@@ -299,14 +299,13 @@ function visitForPrepayCoverage(row) {
   };
 }
 
-// Does a live annual prepay cover this visit? A stamped visit is checked as
-// strictly as Bill checks it: a stamp that cannot be verified is added to
-// `unchecked`, so it never reads as an ended prepay.
+// Does a live annual prepay cover this visit? As strict as Bill's own check: a
+// visit whose coverage cannot be verified is added to `unchecked`, so it never
+// lists as safe to bill or reads as an ended prepay.
 async function annualPrepayCovers(r, unchecked) {
-  const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
-  const throwOnError = r.prepaid_method === AnnualPrepayRenewals.ANNUAL_PREPAY_PREPAID_METHOD;
+  const { annualPrepayCoversVisit } = require('../services/annual-prepay-renewals');
   try {
-    return await AnnualPrepayRenewals.annualPrepayCoversVisit(visitForPrepayCoverage(r), db, { throwOnError });
+    return await annualPrepayCoversVisit(visitForPrepayCoverage(r), db, { throwOnError: true });
   } catch (err) {
     logger.warn(`[billing-recovery] annual prepay of visit ${r.scheduled_service_id} could not be verified: ${err.message}`);
     unchecked.add(String(r.scheduled_service_id));

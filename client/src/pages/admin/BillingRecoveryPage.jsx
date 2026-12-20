@@ -127,9 +127,11 @@ function ActionLink({ busy, children, ...link }) {
 
 const isStatusOnly = (visit) => visit.leak_kind === "completed_no_service_record";
 // The server refuses Create draft and Mark free on a part-paid visit: only an
-// invoice made by hand applies the payment.
+// invoice made by hand applies the payment, unless a prepay bill covers the visit.
 const isPartPaid = (visit) => !!visit.review_reasons?.includes("partial_prepay");
-// No draft until the prepay check works: a prepay bill may already cover the visit.
+const needsHandInvoice = (visit) => isPartPaid(visit) && !visit.prepay_invoice_number;
+// Nothing that makes an invoice until the prepay check works: a prepay bill may
+// already cover the visit.
 const isPrepayUnchecked = (visit) => !!visit.review_reasons?.includes("prepay_unchecked");
 
 function ReviewTags({ visit }) {
@@ -140,17 +142,18 @@ function ReviewTags({ visit }) {
 }
 
 function BillAction({ visit, busy, billing, onBill, onCheckAgain }) {
+  if (isPrepayUnchecked(visit)) return (
+    <Button variant="secondary" className="money-visit-primary-action" disabled={busy} onClick={onCheckAgain}>Check again</Button>
+  );
   if (isStatusOnly(visit)) return (
     <ActionLink busy={busy} href={completionDeepLink(visit)} title="Opens this visit's completion on the dispatch day — completing it mints the service record and invoice">
       Open completion
     </ActionLink>
   );
-  if (isPrepayUnchecked(visit)) return (
-    <Button variant="secondary" className="money-visit-primary-action" disabled={busy} onClick={onCheckAgain}>Check again</Button>
-  );
-  if (isPartPaid(visit)) return (
+  if (needsHandInvoice(visit)) return (
     <ActionLink busy={busy} href={`/admin/invoices?customerId=${encodeURIComponent(visit.customer_id)}`}>Open invoices</ActionLink>
   );
+  if (isPartPaid(visit)) return null;
   return (
             <Button
               variant="secondary"
@@ -196,7 +199,7 @@ function VisitRow({ visit, busy, billing, error, onBill, onCheckAgain, onFree, o
             Prepay bill {visit.prepay_invoice_number} covers this visit — mark it billed elsewhere on that bill, do not bill it again
           </div>
         )}
-        {isPartPaid(visit) && (
+        {needsHandInvoice(visit) && (
           <div className="text-ui-caption text-alert-fg mt-1">
             {formatMoney(visit.prepaid)} is already paid — bill this visit in Invoices so the payment is applied
           </div>

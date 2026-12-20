@@ -509,12 +509,13 @@ describe('admin billing-recovery routes', () => {
       row('rodent', { billing_mode: 'per_application', prepaid_amount: '40.00', service_type: 'Rodent Trap Service' }),
       // Bill ignores a stale annual stamp, so this visit is not "part paid": it can still be billed here
       row('ended', { prepaid_amount: '40.00', prepaid_method: 'annual_prepay_invoice' }),
-      // a stamp whose term cannot be read: only the strict check tells it from an ended one
+      // coverage that cannot be read: neither an ended prepay nor a safe one-click leak
       row('unverified', { prepaid_amount: '40.00', prepaid_method: 'annual_prepay_invoice' }),
+      row('unread', {}),
     ];
     const covers = jest.spyOn(require('../services/annual-prepay-renewals'), 'annualPrepayCoversVisit')
       .mockImplementation(async (visit, conn, { throwOnError } = {}) => {
-        if (visit.id === 'unverified' && throwOnError) throw new Error('coverage unverifiable');
+        if (visit.id.startsWith('un') && throwOnError) throw new Error('coverage unverifiable');
         return false;
       });
     db.mockImplementation((arg) => {
@@ -533,6 +534,7 @@ describe('admin billing-recovery routes', () => {
         rodent: ['partial_prepay', 'per_application', 'service_type'],
         ended: ['ended_prepay'],
         unverified: ['prepay_unchecked'],
+        unread: ['prepay_unchecked'],
       });
     });
     covers.mockRestore();
@@ -1293,7 +1295,7 @@ describe('B-44: PAF/prepay exclusion on listUninvoicedLeaks and prepay guard on 
         paf_held_term_id: 'term-paf-1',
         recurring_parent_id: 'ss-root-1',
         property_id: 'prop-1',
-      }), db, { throwOnError: false });
+      }), db, { throwOnError: true });
       const allIds = [...out.leaks, ...out.needs_review].map((l) => l.scheduled_service_id);
       expect(allIds).toEqual(['ss-open-2']);
     } finally {

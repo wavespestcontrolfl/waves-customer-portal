@@ -154,17 +154,22 @@ describe("BillingRecoveryPage create draft step", () => {
     expect(await screen.findByText("Draft invoice created. Review and send it from Invoices.")).toBeInTheDocument();
   });
 
-  it("offers no draft while the prepay check has failed, and checks again from the row", async () => {
-    const fetchMock = mockReads({ review: [reviewVisit({ review_reasons: ["prepay_unchecked"] })] });
+  it("offers nothing that makes an invoice while the prepay check has failed, and checks again from the row", async () => {
+    const unchecked = { review_reasons: ["prepay_unchecked"] };
+    const fetchMock = mockReads({ review: [
+      reviewVisit(unchecked),
+      reviewVisit({ ...unchecked, scheduled_service_id: "visit-3", customer: "Status Customer", leak_kind: "completed_no_service_record", billable: false }),
+    ] });
     renderPage();
     const table = () => within(screen.getByRole("table", { name: "Needs review visits" }));
-    await screen.findByText("Prepay check failed");
+    expect(await screen.findAllByText("Prepay check failed")).toHaveLength(2);
     expect(table().queryByRole("button", { name: "Create draft" })).not.toBeInTheDocument();
+    expect(table().queryByRole("link", { name: "Open completion" })).not.toBeInTheDocument();
     const answer = fetchMock.getMockImplementation();
     fetchMock.mockImplementation(async (url, options) => (String(url).includes("/leaks?")
       ? response({ ...payloads.leaks, leaks: [], needs_review: [reviewVisit({ review_reasons: ["monthly"], monthly_rate: 55 })] })
       : answer(url, options)));
-    fireEvent.click(table().getByRole("button", { name: "Check again" }));
+    fireEvent.click(table().getAllByRole("button", { name: "Check again" })[0]);
     await waitFor(() => expect(table().getByRole("button", { name: "Create draft" })).toBeEnabled());
     expect(screen.queryByText("Prepay check failed")).not.toBeInTheDocument();
     expect(posts(fetchMock)).toHaveLength(0);
@@ -179,6 +184,16 @@ describe("BillingRecoveryPage create draft step", () => {
     expect(row.getByRole("link", { name: "Open invoices" })).toHaveAttribute("href", "/admin/invoices?customerId=customer-2");
     expect(row.getByText(/\$50\.00 is already paid/)).toBeInTheDocument();
     expect(row.getByRole("button", { name: "Billed elsewhere" })).toBeEnabled();
+  });
+
+  it("sends a part-paid visit on a prepay bill to Billed elsewhere only", async () => {
+    mockReads({ review: [reviewVisit({ review_reasons: ["prepay_bill", "partial_prepay"], prepay_invoice_number: "WPC-TEST-0701", prepaid: 50 })] });
+    renderPage();
+    const row = within(await screen.findByRole("table", { name: "Needs review visits" }));
+    expect(row.getByText(/Prepay bill WPC-TEST-0701 covers this visit/)).toBeInTheDocument();
+    expect(row.queryByText(/is already paid/)).not.toBeInTheDocument();
+    expect(row.queryByRole("link", { name: "Open invoices" })).not.toBeInTheDocument();
+    expect(row.getAllByRole("button").map((button) => button.textContent)).toEqual(["Billed elsewhere"]);
   });
 
   it("shows a refused draft in the row that was tapped", async () => {
