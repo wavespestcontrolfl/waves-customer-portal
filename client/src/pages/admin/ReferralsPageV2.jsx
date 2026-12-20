@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { createPortal } from "react-dom";
 import {
   BarChart3,
+  Search,
   DollarSign,
   Gift,
   LayoutDashboard,
@@ -17,23 +18,40 @@ import useModalFocus from "../../hooks/useModalFocus";
 import { formatETDate } from "../../lib/timezone";
 
 const API = import.meta.env.VITE_API_URL || "/api";
-// V2 token pass: legacy color names remain to preserve the inline-style
-// architecture, but non-alert uses fold into the zinc ramp.
 const D = {
-  bg: "#F4F4F5",
-  card: "#FFFFFF",
-  border: "#E4E4E7",
-  teal: "#18181B",
-  green: "#3F3F46",
-  amber: "#52525B",
-  red: "#A32D2D",
-  alertDot: "#C8312F",
-  text: "#27272A",
-  muted: "#71717A",
-  white: "#FFFFFF",
-  purple: "#18181B",
-  heading: "#09090B",
-  inputBorder: "#D4D4D8",
+  bg: "var(--surface-page, #f3f7fa)",
+  card: "var(--surface-primary, #ffffff)",
+  border: "var(--border-default, #d7e4ef)",
+  teal: "var(--waves-ocean, #065a8c)",
+  green: "var(--waves-ring-quality, #047857)",
+  amber: "var(--waves-ring-reports, #b45309)",
+  red: "var(--waves-ring-alert, #c8312f)",
+  redBg: "var(--waves-tint-alert-bg, #fef2f2)",
+  redBorder: "var(--waves-tint-alert-border, #fecaca)",
+  alertDot: "var(--waves-ring-alert, #c8312f)",
+  text: "var(--text-primary, #1b2c5b)",
+  muted: "var(--text-secondary, #475569)",
+  white: "var(--surface-primary, #ffffff)",
+  purple: "var(--waves-ocean, #065a8c)",
+  heading: "var(--waves-navy, #1b2c5b)",
+  inputBorder: "var(--border-strong, #bfd2e2)",
+  gold: "var(--waves-gold, #ffd700)",
+  goldBorder: "var(--waves-gold-border, #e0bd00)",
+  goldInk: "var(--waves-gold-ink, #04395e)",
+  ice: "var(--waves-ice, #e3f5fd)",
+  iceBorder: "var(--waves-ice-border, #b8e3fa)",
+};
+const selectedChoice = {
+  border: `1px solid ${D.iceBorder}`,
+  background: D.ice,
+  color: D.teal,
+  fontWeight: 600,
+};
+const unselectedChoice = {
+  border: `1px solid ${D.inputBorder}`,
+  background: D.card,
+  color: D.muted,
+  fontWeight: 500,
 };
 const MONO = "'JetBrains Mono', monospace";
 
@@ -68,9 +86,9 @@ const fd = (d) => "$" + parseFloat(d || 0).toFixed(2);
 // Zinc ramp — the label carries the milestone, not a colour.
 const MILESTONE_COLORS = {
   none: D.muted,
-  advocate: "#52525B",
-  ambassador: "#3F3F46",
-  champion: "#18181B",
+  advocate: D.muted,
+  ambassador: D.text,
+  champion: D.heading,
 };
 const MILESTONE_LABELS = {
   none: "--",
@@ -85,7 +103,7 @@ function Stat({ label, value, sub }) {
       style={{
         background: D.card,
         border: `1px solid ${D.border}`,
-        borderRadius: 12,
+        borderRadius: 14,
         padding: "16px 20px",
         flex: "1 1 0",
         minWidth: 130,
@@ -143,7 +161,7 @@ function Badge({ status }) {
       : state === "active"
         ? D.heading
         : state === "queued"
-          ? "#52525B"
+          ? D.text
           : D.muted;
   const filled = state === "active" || state === "alert";
   const dotColor = state === "alert" ? D.alertDot : color;
@@ -222,39 +240,60 @@ const tdSt = {
 const tdR = { ...tdSt, textAlign: "right", fontFamily: MONO };
 const inputSt = {
   width: "100%",
+  minHeight: 44,
   padding: "8px 12px",
-  background: D.bg,
-  border: `1px solid ${D.border}`,
-  borderRadius: 8,
-  color: D.heading,
-  fontSize: 14,
+  background: D.card,
+  border: `1px solid ${D.inputBorder}`,
+  borderRadius: 10,
+  color: D.text,
+  fontSize: 16,
   outline: "none",
   boxSizing: "border-box",
 };
+function ReferralSearch({ className = "", ...props }) {
+  return (
+    <span className={`relative block min-w-0 ${className}`}>
+      <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary" />
+      <input {...props} type="search" enterKeyHint="search" autoComplete="off" style={{ ...inputSt, paddingLeft: 40, minHeight: 44, fontSize: 16 }} />
+    </span>
+  );
+}
+
 const btnPrimary = {
-  padding: "8px 18px",
-  borderRadius: 8,
-  border: "none",
-  background: D.teal,
-  color: "#fff",
+  padding: "10px 18px",
+  minHeight: 44,
+  borderRadius: 10,
+  border: `1px solid ${D.goldBorder}`,
+  background: D.gold,
+  color: D.goldInk,
   fontSize: 14,
-  fontWeight: 500,
-  textTransform: "uppercase",
-  letterSpacing: "0.06em",
+  fontWeight: 600,
   cursor: "pointer",
 };
-const btnSmall = (background, color = "#fff") => ({
-  padding: "3px 10px",
-  borderRadius: 4,
-  border: "none",
-  background,
-  color,
+const btnQuiet = {
+  padding: "8px 14px",
+  minHeight: 44,
+  borderRadius: 10,
+  border: "1px solid transparent",
+  background: "transparent",
+  color: D.muted,
   fontSize: 14,
   fontWeight: 500,
-  textTransform: "uppercase",
-  letterSpacing: "0.06em",
   cursor: "pointer",
-});
+};
+const btnSmall = (background, color = D.goldInk) => {
+  const isAction = background === D.teal || background === D.green || background === D.gold;
+  return {
+    padding: "6px 12px", minHeight: 44,
+    borderRadius: 10,
+    border: `1px solid ${isAction ? D.goldBorder : "transparent"}`,
+    background: isAction ? D.gold : "transparent",
+    color: isAction ? D.goldInk : color,
+    fontSize: 14,
+    fontWeight: isAction ? 600 : 500,
+    cursor: "pointer",
+  };
+};
 
 // 44px mobile touch target (CLAUDE.md). Spread into a button's style; desktop
 // density is unchanged because it returns nothing off mobile.
@@ -273,9 +312,9 @@ const touch = (isMobile) =>
 // flash banner clears in 3 s and sits behind the full-screen mobile dialogs).
 const errorSt = {
   padding: "8px 12px",
-  borderRadius: 8,
-  background: `${D.red}22`,
-  border: `1px solid ${D.red}`,
+  borderRadius: 10,
+  background: D.redBg,
+  border: `1px solid ${D.redBorder}`,
   color: D.red,
   fontSize: 14,
   marginTop: 10,
@@ -312,7 +351,7 @@ const resultBtnSt = (isMobile, padding) => ({
   padding,
   background: "none",
   border: "none",
-  borderBottom: `1px solid ${D.border}33`,
+  borderBottom: `1px solid ${D.border}`,
   borderRadius: 0,
   textAlign: "left",
   font: "inherit",
@@ -504,7 +543,7 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
       <button
         onClick={() => setChosen(c)}
         disabled={busy}
-        style={{ ...btnSmall(D.card, D.heading), ...touch(isMobile) }}
+        style={{ ...btnSmall(D.card, D.teal), ...selectedChoice, ...touch(isMobile) }}
       >
         Choose
       </button>
@@ -572,13 +611,7 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
             <button
               onClick={() => setChosen(null)}
               disabled={busy}
-              style={{
-                ...btnPrimary,
-                background: D.card,
-                color: D.heading,
-                border: `1px solid ${D.border}`,
-                ...touch(isMobile),
-              }}
+              style={{ ...btnQuiet, ...touch(isMobile) }}
             >
               Cancel
             </button>
@@ -608,11 +641,10 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
               )}
             </div>
           )}
-          <input
-            placeholder="Find the referrer by name or phone"
+          <ReferralSearch
+            aria-label="Search referrers"
             value={search}
             onChange={(e) => runSearch(e.target.value)}
-            style={inputSt}
           />
           {results.map((c) =>
             pickRow({
@@ -645,7 +677,7 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
               <button
                 onClick={() => setDismissing(true)}
                 disabled={busy}
-                style={{ ...btnSmall(D.card, D.muted), ...touch(isMobile) }}
+                style={{ ...btnQuiet, ...touch(isMobile) }}
               >
                 Not a referral
               </button>
@@ -739,7 +771,7 @@ function ThankYouNotes({ flash }) {
     <div
       style={{
         background: D.card,
-        borderRadius: 12,
+        borderRadius: 14,
         padding: 20,
         border: `1px solid ${D.border}`,
         display: "flex",
@@ -794,7 +826,7 @@ function ThankYouNotes({ flash }) {
           <button
             onClick={() => markWritten(note)}
             disabled={!idle}
-            style={{ ...btnSmall(D.card, D.heading), ...touch(isMobile) }}
+            style={{ ...btnSmall(D.gold), ...touch(isMobile) }}
           >
             {busyId === note.referralId ? "Saving..." : "Mark written"}
           </button>
@@ -840,19 +872,16 @@ function ErrorRow({ what, onRetry }) {
         gap: 12,
         flexWrap: "wrap",
         padding: "10px 14px",
-        borderRadius: 6,
-        background: `${D.red}22`,
-        border: `1px solid ${D.red}`,
+        borderRadius: 10,
+        background: D.redBg,
+        border: `1px solid ${D.redBorder}`,
         color: D.red,
         fontSize: 14,
       }}
     >
       <span>Could not load {what}. This is not an empty list.</span>
       {onRetry && (
-        <button
-          onClick={onRetry}
-          style={{ ...btnSmall(D.card, D.red), border: `1px solid ${D.red}` }}
-        >
+        <button onClick={onRetry} style={btnSmall(D.gold)}>
           Retry
         </button>
       )}
@@ -1278,9 +1307,9 @@ export default function ReferralsPageV2() {
         <div
           style={{
             padding: "8px 14px",
-            borderRadius: 6,
-            background: msg.includes("Error") ? `${D.red}22` : D.bg,
-            border: `1px solid ${msg.includes("Error") ? D.red : D.border}`,
+            borderRadius: 10,
+            background: msg.includes("Error") ? D.redBg : D.bg,
+            border: `1px solid ${msg.includes("Error") ? D.redBorder : D.border}`,
             color: msg.includes("Error") ? D.red : D.heading,
             fontSize: 14,
             marginBottom: 16,
@@ -1334,7 +1363,7 @@ export default function ReferralsPageV2() {
                 flex: 1,
                 minWidth: 300,
                 background: D.card,
-                borderRadius: 12,
+                borderRadius: 14,
                 padding: 20,
                 border: `1px solid ${D.border}`,
               }}
@@ -1372,7 +1401,7 @@ export default function ReferralsPageV2() {
                       justifyContent: "space-between",
                       alignItems: "center",
                       padding: "8px 0",
-                      borderBottom: `1px solid ${D.border}33`,
+                      borderBottom: `1px solid ${D.border}`,
                     }}
                   >
                     {" "}
@@ -1406,7 +1435,7 @@ export default function ReferralsPageV2() {
                 flex: 1,
                 minWidth: 300,
                 background: D.card,
-                borderRadius: 12,
+                borderRadius: 14,
                 padding: 20,
                 border: `1px solid ${D.border}`,
               }}
@@ -1442,7 +1471,7 @@ export default function ReferralsPageV2() {
                       justifyContent: "space-between",
                       alignItems: "center",
                       padding: "8px 0",
-                      borderBottom: `1px solid ${D.border}33`,
+                      borderBottom: `1px solid ${D.border}`,
                     }}
                   >
                     {" "}
@@ -1496,7 +1525,7 @@ export default function ReferralsPageV2() {
             <div
               style={{
                 background: D.card,
-                borderRadius: 12,
+                borderRadius: 14,
                 padding: 20,
                 border: `1px solid ${D.border}`,
                 display: "flex",
@@ -1528,7 +1557,7 @@ export default function ReferralsPageV2() {
           <div
             style={{
               background: D.card,
-              borderRadius: 12,
+              borderRadius: 14,
               padding: 20,
               border: `1px solid ${D.border}`,
             }}
@@ -1617,7 +1646,7 @@ export default function ReferralsPageV2() {
           <div
             style={{
               background: D.card,
-              borderRadius: 12,
+              borderRadius: 14,
               padding: 20,
               border: `1px solid ${D.border}`,
             }}
@@ -1736,11 +1765,7 @@ export default function ReferralsPageV2() {
                                 onClick={() =>
                                   handleStatusChange(r.id, "rejected")
                                 }
-                                style={{
-                                  ...btnSmall(D.card, D.red),
-                                  border: `1px solid ${D.red}`,
-                                  ...touch(isMobile),
-                                }}
+                                style={{ ...btnQuiet, ...touch(isMobile) }}
                               >
                                 Reject
                               </button>
@@ -1762,11 +1787,11 @@ export default function ReferralsPageV2() {
           {" "}
           <div style={{ display: "flex", gap: 8 }}>
             {" "}
-            <input
-              placeholder="Search promoters..."
+            <ReferralSearch
+              aria-label="Search promoters"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              style={{ ...inputSt, maxWidth: 300 }}
+              className="max-w-[300px] flex-1"
             />{" "}
             <button onClick={() => setEnrollModal(true)} style={btnPrimary}>
               Enroll Customer
@@ -1785,7 +1810,7 @@ export default function ReferralsPageV2() {
           <div
             style={{
               background: D.card,
-              borderRadius: 12,
+              borderRadius: 14,
               padding: 20,
               border: `1px solid ${D.border}`,
               overflowX: "auto",
@@ -1826,19 +1851,7 @@ export default function ReferralsPageV2() {
                       {p.referral_link ? (
                         <button
                           onClick={() => copyLink(p.referral_link)}
-                          style={{
-                            background: "none",
-                            border: `1px solid ${D.teal}33`,
-                            color: D.teal,
-                            fontSize: 14,
-                            fontWeight: 500,
-                            padding: "2px 8px",
-                            borderRadius: 4,
-                            cursor: "pointer",
-                            textTransform: "uppercase",
-                            letterSpacing: "0.06em",
-                            ...touch(isMobile),
-                          }}
+                          style={{ ...btnSmall(D.gold), ...touch(isMobile) }}
                         >
                           Copy Link
                         </button>
@@ -1906,7 +1919,7 @@ export default function ReferralsPageV2() {
         <div
           style={{
             background: D.card,
-            borderRadius: 12,
+            borderRadius: 14,
             padding: 20,
             border: `1px solid ${D.border}`,
           }}
@@ -2177,22 +2190,14 @@ export default function ReferralsPageV2() {
                   </button>
                 )}
                 {isEditing && (
-                  <button
-                    onClick={handleSaveSettings}
-                    style={{ ...btnPrimary, background: D.green }}
-                  >
+                  <button onClick={handleSaveSettings} style={btnPrimary}>
                     Save
                   </button>
                 )}
                 {isEditing && (
                   <button
                     onClick={() => setSettingsEditing(null)}
-                    style={{
-                      ...btnPrimary,
-                      background: "transparent",
-                      border: `1px solid ${D.border}`,
-                      color: D.muted,
-                    }}
+                    style={btnQuiet}
                   >
                     Cancel
                   </button>
@@ -2203,7 +2208,7 @@ export default function ReferralsPageV2() {
                   key={section.section}
                   style={{
                     background: D.card,
-                    borderRadius: 12,
+                    borderRadius: 14,
                     padding: 20,
                     border: `1px solid ${D.border}`,
                   }}
@@ -2241,6 +2246,7 @@ export default function ReferralsPageV2() {
                           <button
                             type="button"
                             aria-label={`${f.label}: ${s[f.key] ? "Enabled" : "Disabled"}`}
+                            aria-pressed={Boolean(s[f.key])}
                             onClick={() => isEditing && upd(f.key, !s[f.key])}
                             disabled={!isEditing}
                             style={{
@@ -2249,15 +2255,10 @@ export default function ReferralsPageV2() {
                               alignItems: "center",
                               gap: 6,
                               padding: "6px 14px",
-                              borderRadius: 6,
-                              border: `1px solid ${D.border}`,
-                              background: D.bg,
-                              color: s[f.key] ? D.heading : D.muted,
+                              borderRadius: 10,
                               fontSize: 14,
-                              fontWeight: 500,
+                              ...(s[f.key] ? selectedChoice : unselectedChoice),
                               cursor: isEditing ? "pointer" : "default",
-                              textTransform: "uppercase",
-                              letterSpacing: "0.06em",
                             }}
                           >
                             <span
@@ -2268,7 +2269,7 @@ export default function ReferralsPageV2() {
                                 flex: "0 0 5px",
                                 borderRadius: "50%",
                                 boxSizing: "border-box",
-                                background: s[f.key] ? D.heading : "transparent",
+                                background: s[f.key] ? D.teal : "transparent",
                                 border: s[f.key]
                                   ? "none"
                                   : `1px solid ${D.muted}`,
@@ -2332,7 +2333,7 @@ export default function ReferralsPageV2() {
               <div
                 style={{
                   background: D.card,
-                  borderRadius: 12,
+                  borderRadius: 14,
                   padding: 20,
                   border: `1px solid ${D.border}`,
                 }}
@@ -2379,7 +2380,7 @@ export default function ReferralsPageV2() {
               <div
                 style={{
                   background: D.card,
-                  borderRadius: 12,
+                  borderRadius: 14,
                   padding: 20,
                   border: `1px solid ${D.border}`,
                 }}
@@ -2424,7 +2425,7 @@ export default function ReferralsPageV2() {
               <div
                 style={{
                   background: D.card,
-                  borderRadius: 12,
+                  borderRadius: 14,
                   padding: 20,
                   border: `1px solid ${D.border}`,
                 }}
@@ -2502,6 +2503,7 @@ export default function ReferralsPageV2() {
       {/* CONVERT MODAL */}
       {convertModal && createPortal(
         <div
+          className="ui-dialog"
           style={{
             position: "fixed",
             inset: 0,
@@ -2521,7 +2523,7 @@ export default function ReferralsPageV2() {
             aria-labelledby={convertTitleId}
             style={{
               background: D.card,
-              borderRadius: 16,
+              borderRadius: 14,
               padding: 28,
               width: 420,
               border: `1px solid ${D.border}`,
@@ -2562,19 +2564,12 @@ export default function ReferralsPageV2() {
               {" "}
               <div>
                 {" "}
-                <label
-                  htmlFor="ref-convert-customer"
-                  style={{ display: "block", fontSize: 14, color: D.muted, marginBottom: 4 }}
-                >
-                  Customer Search
-                </label>{" "}
-                <input
+                <ReferralSearch
                   id="ref-convert-customer"
+                  aria-label="Customer Search"
                   autoFocus
-                  placeholder="Search customer name or phone..."
                   value={custSearch}
                   onChange={(e) => searchCustomers(e.target.value)}
-                  style={inputSt}
                 />
                 {custResults.length > 0 && (
                   <div
@@ -2669,7 +2664,6 @@ export default function ReferralsPageV2() {
                   disabled={convertPending}
                   style={{
                     ...btnPrimary,
-                    background: D.green,
                     flex: 1,
                     ...touch(isMobile),
                     ...(convertPending ? { opacity: 0.6, cursor: "default" } : {}),
@@ -2680,13 +2674,7 @@ export default function ReferralsPageV2() {
                 <button
                   onClick={closeConvert}
                   disabled={convertPending}
-                  style={{
-                    ...btnPrimary,
-                    background: "transparent",
-                    border: `1px solid ${D.border}`,
-                    color: D.muted,
-                    ...touch(isMobile),
-                  }}
+                  style={{ ...btnQuiet, ...touch(isMobile) }}
                 >
                   Cancel
                 </button>{" "}
@@ -2699,6 +2687,7 @@ export default function ReferralsPageV2() {
       {/* ENROLL MODAL */}
       {enrollModal && createPortal(
         <div
+          className="ui-dialog"
           style={{
             position: "fixed",
             inset: 0,
@@ -2718,7 +2707,7 @@ export default function ReferralsPageV2() {
             aria-labelledby={enrollTitleId}
             style={{
               background: D.card,
-              borderRadius: 16,
+              borderRadius: 14,
               padding: 28,
               width: 400,
               border: `1px solid ${D.border}`,
@@ -2752,13 +2741,12 @@ export default function ReferralsPageV2() {
             >
               Enroll Customer as Promoter
             </div>{" "}
-            <input
+            <ReferralSearch
               aria-label="Search customers to enroll"
               autoFocus
-              placeholder="Search customer name or phone..."
               value={custSearch}
               onChange={(e) => searchCustomers(e.target.value)}
-              style={{ ...inputSt, marginBottom: 8 }}
+              className="mb-2"
             />
             {custResults.length > 0 && (
               <div
@@ -2800,15 +2788,7 @@ export default function ReferralsPageV2() {
             <button
               onClick={closeEnroll}
               disabled={enrollPending}
-              style={{
-                ...btnPrimary,
-                background: "transparent",
-                border: `1px solid ${D.border}`,
-                color: D.muted,
-                marginTop: 12,
-                width: "100%",
-                ...touch(isMobile),
-              }}
+              style={{ ...btnQuiet, marginTop: 12, width: "100%", ...touch(isMobile) }}
             >
               Cancel
             </button>{" "}
