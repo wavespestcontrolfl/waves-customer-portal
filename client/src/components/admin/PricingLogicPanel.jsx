@@ -76,25 +76,23 @@ const serviceFromParam = (param) => SERVICE_LABELS[param] ? param : SERVICE_OF_Q
 const matchesSearch = (text, query) => matchesAllCatalogTokens(tokenizeCatalogText(text), tokenizeCatalogText(query.replace(/[$,]/g, "").replace(/([a-z])([A-Z])/g, "$1 $2")));
 
 // The rows of the three price lists. `category` is the service that shows a row, and `text`
-// is what search reads in it.
+// is what search reads in it: a share such as 0.15 also as "15%".
+const rowText = (...words) => {
+  const text = words.join(" ");
+  return [text, ...(text.match(/\b0\.\d+/g) || []).map((share) => `${Number((share * 100).toFixed(2))}%`)].join(" ");
+};
 const LAWN_NAMES = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia" };
 const settingRows = (data) => (data.configs || []).filter((config) => SERVICE_LABELS[config.category]).map((config) => ({
-  ...config, id: config.config_key, text: [config.name, config.config_key, config.description, SERVICE_LABELS[config.category], JSON.stringify(config.data)].join(" "),
+  ...config, id: config.config_key, text: rowText(config.name, config.config_key, config.description, SERVICE_LABELS[config.category], JSON.stringify(config.data)),
 }));
 const lawnRows = (data) => Object.entries(data.tracks || {}).flatMap(([track, cells]) => [...new Set(cells.map((cell) => cell.sqft_bracket))].sort((a, b) => a - b).map((sqft) => {
   const prices = Object.fromEntries(cells.filter((cell) => cell.sqft_bracket === sqft).map((cell) => [cell.tier, cell.monthly_price]));
   return { id: `${track} ${sqft}`, category: "lawn", track, sqft, prices, text: `Lawn monthly price brackets table ${LAWN_NAMES[track] || track} ${sqft} square feet applications per year ${JSON.stringify(prices)}` };
 }));
 const ruleRows = (data) => (data.rules || []).map((rule) => ({
-  ...rule, id: rule.service_key, category: "waveguard",
-  text: ["WaveGuard service discount rules tier qualifier max discount percent exclude flat credit min tier", rule.service_key, rule.max_discount_pct, rule.max_discount_pct == null ? "" : `${Math.round(rule.max_discount_pct * 100)}%`, rule.flat_credit, rule.flat_credit_min_tier, rule.notes].join(" "),
+  ...rule, id: `rule ${rule.service_key}`, category: "waveguard",
+  text: rowText("WaveGuard service discount rules tier qualifier max discount percent exclude flat credit min tier", rule.service_key, rule.max_discount_pct, rule.flat_credit, rule.flat_credit_min_tier, rule.notes),
 }));
-// A row keeps its words from before a save, so one found by its old price does not vanish
-// when that price changes.
-const keepWords = (rows, before = []) => rows.map((row) => {
-  const known = before.find(({ id }) => id === row.id)?.text || "";
-  return { ...row, text: known.includes(row.text) ? known : `${row.text} ${known}` };
-});
 
 const formatDate = (value, includeSeconds = false) => value ? new Date(value).toLocaleString(undefined, {
   year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
@@ -319,17 +317,21 @@ function ServiceList({ onOpen }) {
 // What the open service or the search shows of the three lists. A search needs all of them, so
 // a list that could not be read is named instead of "No prices match."
 function PriceLists({ lists, service, inView, onRetry, locked, save, onSave, drafts, onDraft }) {
+  // The rows on the page when a save starts stay until the next search or service (the `key`
+  // of this list), so a row found by its old price does not vanish when that price changes.
+  const [kept, setKept] = useState([]);
   if (!lists) return <ActionFeedback className="min-h-20">Loading prices...</ActionFeedback>;
   const failures = [["prices", lists.settings], ["lawn brackets", lists.lawn, "lawn"], ["discount rules", lists.rules, "waveguard"]]
     .filter(([, list, owner]) => list.error && (!service || !owner || owner === service));
-  const [settings, lawn, rules] = [lists.settings, lists.lawn, lists.rules].map((list) => list.rows.filter(inView));
-  const found = settings.length + lawn.length + rules.length;
+  const [settings, lawn, rules] = [lists.settings, lists.lawn, lists.rules].map((list) => list.rows.filter((row) => inView(row) || kept.includes(row.id)));
+  const shown = [...settings, ...lawn, ...rules].map((row) => row.id);
+  const keep = (send) => (...change) => { setKept(shown); return send(...change); };
   return <>
     {failures.map(([name, list]) => <ActionFeedback key={name} error onRetry={onRetry}>Could not load {name}: {list.error}</ActionFeedback>)}
-    {(lawn.length > 0 || (service === "lawn" && !lists.lawn.error)) && <LawnBracketsTab rows={lawn} save={save} locked={locked} />}
-    {(rules.length > 0 || (service === "waveguard" && !lists.rules.error)) && <DiscountRulesTab rows={rules} save={save} locked={locked} />}
-    <div className="space-y-3">{settings.map((config) => <ConfigCard key={config.id} config={config} locked={locked} onSave={onSave} draft={drafts[config.id]} onDraft={(draft) => onDraft(config.id, draft)} only={found === 1} />)}</div>
-    {found === 0 && failures.length === 0 && <p className="py-8 text-center text-ink-secondary">{service ? "No prices saved for this service." : "No prices match."}</p>}
+    {(lawn.length > 0 || (service === "lawn" && !lists.lawn.error)) && <LawnBracketsTab rows={lawn} save={keep(save)} locked={locked} />}
+    {(rules.length > 0 || (service === "waveguard" && !lists.rules.error)) && <DiscountRulesTab rows={rules} save={keep(save)} locked={locked} />}
+    <div className="space-y-3">{settings.map((config) => <ConfigCard key={config.id} config={config} locked={locked} onSave={keep(onSave)} draft={drafts[config.id]} onDraft={(draft) => onDraft(config.id, draft)} only={shown.length === 1} />)}</div>
+    {shown.length === 0 && failures.length === 0 && <p className="py-8 text-center text-ink-secondary">{service ? "No prices saved for this service." : "No prices match."}</p>}
   </>;
 }
 
@@ -374,11 +376,7 @@ function usePriceSettings({ read, save }) {
       list(af("/admin/pricing-config/lawn-brackets"), lawnRows),
       list(af("/admin/pricing-config/discount-rules"), ruleRows),
     ]);
-    setLists((before) => ({
-      settings: { ...settings, rows: keepWords(settings.rows, before?.settings.rows) },
-      lawn: { ...lawn, rows: keepWords(lawn.rows, before?.lawn.rows) },
-      rules: { ...rules, rows: keepWords(rules.rows, before?.rules.rows) },
-    }));
+    setLists({ settings, lawn, rules });
   }, []);
   const loadLists = useCallback(() => read(readLists), [read, readLists]);
   const saveThenRead = (key, name, task) => save(key, name, async () => { await task(); await readLists(); });
@@ -436,6 +434,6 @@ export default function PricingLogicPanel({ open = true, lastRequest }) {
     <SearchInput value={query} onChange={(event) => setQuery(event.target.value)} />
     {!searching && !service && <ServiceList onOpen={openService} />}
     {!searching && service && <ServiceHeading label={SERVICE_LABELS[service]} onBack={() => openService(null)} />}
-    {(searching || service) && <PriceLists lists={lists} service={searching ? null : service} inView={inView} onRetry={loadLists} locked={locked} save={saveThenRead} onSave={saveData} drafts={drafts} onDraft={(key, draft) => setDrafts((all) => ({ ...all, [key]: draft }))} />}
+    {(searching || service) && <PriceLists key={searching ? `search ${query}` : service} lists={lists} service={searching ? null : service} inView={inView} onRetry={loadLists} locked={locked} save={saveThenRead} onSave={saveData} drafts={drafts} onDraft={(key, draft) => setDrafts((all) => ({ ...all, [key]: draft }))} />}
   </div>}</>;
 }

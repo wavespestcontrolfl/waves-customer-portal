@@ -103,6 +103,7 @@ describe("Prices search", () => {
     ["pre slab", ["Pre-Slab Termiticide Treatment"]],
     ["margin divisor", ["Pre-Slab Termiticide Treatment"]],
     ["marginDivisor", ["Pre-Slab Termiticide Treatment"]],
+    ["35.0%", ["Pre-Slab Termiticide Treatment"]],
     ["labor & fees", ["Loaded Labor Rate"]],
     ["fee bait", ["Bait Setup Fee"]],
   ])("finds %s in every service by name, field or amount", async (text, expected) => {

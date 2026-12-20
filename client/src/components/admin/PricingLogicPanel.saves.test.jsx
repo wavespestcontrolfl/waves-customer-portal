@@ -337,7 +337,7 @@ describe("a save seen from another list", () => {
 });
 
 describe("lawn prices and discount rules", () => {
-  it("keeps a row on the page that a search found by its old price", async () => {
+  it("keeps a row that a search found by its old price, until the next search", async () => {
     show();
     search("70");
     await screen.findByRole("table", { name: "Monthly lawn price brackets" });
@@ -347,6 +347,10 @@ describe("lawn prices and discount rules", () => {
     await waitFor(() => expect(saves).toHaveLength(1));
     await unlocked();
     expect(prices().map((button) => button.textContent)).toEqual(["75", "90"]);
+    search("75");
+    expect(prices()).toHaveLength(2);
+    search("70");
+    expect(screen.getByText("No prices match.")).toBeInTheDocument();
   });
 
   it("shows the stored lawn prices after a save, and a box cannot open before that", async () => {
