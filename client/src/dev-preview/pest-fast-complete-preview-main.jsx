@@ -74,6 +74,8 @@ const EXACT_PREVIEW_ROUTES = {
     composerTechName: 'Adam',
     composerClosing: 'Share how it went:',
     composerServiceDate: '2026-12-18',
+    composerServiceId: 'svc-preview',
+    composerCustomer: { id: 'cust-preview', firstName: 'Ronni', lastName: 'Sample' },
     pendingFollowups: [],
     composerPestChips: [
       { key: 'mud_daubers', label: 'Mud daubers', middle: 'Glad we handled those mud daubers for you.' },
@@ -100,6 +102,7 @@ async function request(path, options = {}) {
   if (EXACT_PREVIEW_ROUTES[bare]) return EXACT_PREVIEW_ROUTES[bare];
   if (bare.endsWith('/lawn-fast/context')) return lawnContext();
   if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, reportFlow: true, service: PEST_VISIT, products: CATALOG, contact: { phone: '+19415550100', email: 'jordan.sample@example.com' }, oneTap: true, stockAdvisory: true, wrapUp: true, followupBooking: true };
+  if (bare.endsWith('/followup-visit-line')) return { visitId: 'visit-preview', line: 'Your re-service is set for Mon, Dec 28, arriving between 8:00 AM and 10:00 AM.', date: '2026-12-28', noun: 're-service' };
   if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
   if (bare.endsWith('/tech-tips')) return { available: true, groups: [{ tips: [{ id: 'light_warm_bulbs', label: 'Warm porch bulbs', copy: 'A warm 2700K bulb draws far fewer insects to the door.' }, { id: 'mulch_back', label: 'Pull mulch back', copy: 'Keep mulch a few inches off the slab.' }] }], more: [] };
   if (bare.endsWith('/promises')) return { available: false, promises: [] };
