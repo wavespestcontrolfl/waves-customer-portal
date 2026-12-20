@@ -8,7 +8,7 @@ import {
   clearCachedProjectsList, getAdminReadCacheContext, readCachedProjectsList,
   readCachedProjectTypes, writeCachedProjectsList, writeCachedProjectTypes,
 } from "../../lib/projectsReadCache";
-import { isOverdueWdoDraft, reportDay, reportMatches, reportSearchTokens } from "../../lib/reportSearch";
+import { isOverdueWdoDraft, reportDay, reportMatches, reportSearchTokens, wdoDraftOverdueAt } from "../../lib/reportSearch";
 import { registerLeaveGuard } from "../../lib/navigation-guard";
 import CreateProjectModal from "../../components/tech/CreateProjectModal";
 import { IssueWarrantyAction } from "../../components/admin/IssueWarrantyDialog";
@@ -22,6 +22,9 @@ import {
   willAutoCloseBeforeSend,
   reportOnlyConfirmHeadline,
   finishAfterProjectSend,
+  invoiceDeliveryNote,
+  isDeliveryEmailUncertain,
+  sendMayHaveGoneOut,
 } from "../../lib/projectAutoClose";
 import {
   INTERNAL_FINDING_KEYS,
@@ -29,6 +32,7 @@ import {
   redactInspectionFeeCues,
   redactSpecificAmounts,
   resolveFeeValuesForScrub,
+  wdoSectionTwoIssueClient,
 } from "../../lib/wdoReportFields";
 import ProjectFindingFieldInput, {
   hasCatalogBackedProjectFields,
@@ -323,15 +327,17 @@ function closeoutFollowupLabel(followup = {}) {
   return "Follow-up alert will be created";
 }
 
-function deliverySummary(channels = {}) {
-  const entries = Object.entries(channels);
-  if (!entries.length) return "";
-  return entries
-    .map(
-      ([name, result]) =>
-        `${name.toUpperCase()}: ${result?.ok ? "sent" : result?.error || "failed"}`,
-    )
-    .join(" · ");
+// The ways a report goes out. The server keeps bookkeeping entries beside them in the same record.
+const CHANNEL_LABELS = { email: "Email", sms: "Text", payer_email: "Payer email", billing_email: "Billing copy", report_copies: "Report copies" };
+
+function deliveryResults(channels) {
+  return Object.entries(CHANNEL_LABELS)
+    .filter(([key]) => channels?.[key])
+    .map(([key, label]) => ({ key, label, ok: channels[key].ok, outcome: channels[key].ok ? "sent" : channels[key].error || "failed" }));
+}
+
+function deliverySummary(channels) {
+  return deliveryResults(channels).map(({ label, outcome }) => `${label}: ${outcome}`).join(" · ");
 }
 
 // Per-application completeness checks for the pre-treatment certificate.
@@ -423,13 +429,32 @@ function isClockTime(value) {
   return Boolean(match) && Number(match[1]) < 24 && Number(match[2]) < 60;
 }
 
-function evaluateProjectReadiness({
+// Filled in by the property lookup, so on their own they are not an inspection.
+const WDO_AUTOFILL_KEYS = new Set(["requested_by", "report_sent_to", "notice_location", "property_address", "structures_inspected"]);
+
+function wdoTreatmentChecks(findings) {
+  if (String(findings?.treated_at_inspection || "").trim().toLowerCase() !== "yes") return [];
+  const method = String(findings.treatment_method || "").trim().toLowerCase();
+  return [
+    { label: "Treatment method", ok: hasMeaningfulValue(method) && method !== "not applicable" },
+    { label: "Organism treated", ok: hasMeaningfulValue(findings.organism_treated) },
+    { label: "Pesticide used", ok: hasMeaningfulValue(findings.pesticide_used) },
+    { label: "Treatment notice location", ok: hasMeaningfulValue(findings.treatment_notice_location) },
+    ...(method.includes("spot")
+      ? [{ label: "Spot treatment location / description", ok: hasMeaningfulValue(findings.spot_treatment_location) }]
+      : []),
+  ];
+}
+
+// Exported for the test that holds it to the server's evaluateProjectSendReadiness.
+export function evaluateProjectReadiness({
   project,
   typeCfg,
-  findings,
+  findings: given,
   recommendations,
   projectDate,
 }) {
+  const findings = given || {};
   const isCertificate = project?.project_type === CERTIFICATE_TYPE;
   const required = [
     { label: isCertificate ? "Treatment date" : "Inspection date", ok: hasMeaningfulValue(projectDate) },
@@ -442,23 +467,19 @@ function evaluateProjectReadiness({
     },
     {
       label: "Findings captured",
-      ok: Object.values(findings || {}).some(hasMeaningfulValue),
+      ok: Object.entries(findings).some(
+        ([key, value]) => hasMeaningfulValue(value) && !(project?.project_type === WDO_TYPE && WDO_AUTOFILL_KEYS.has(key)),
+      ),
     },
   ];
   if (project?.project_type === WDO_TYPE) {
+    const sectionTwoIssue = wdoSectionTwoIssueClient(findings);
     required.push(
-      {
-        label: "Property inspected",
-        ok: hasMeaningfulValue(findings?.property_address),
-      },
-      {
-        label: "FDACS finding selected",
-        ok: hasMeaningfulValue(findings?.wdo_finding),
-      },
-      {
-        label: "Visible/access scope",
-        ok: hasMeaningfulValue(findings?.inspection_scope),
-      },
+      { label: "Property inspected", ok: hasMeaningfulValue(findings.property_address) },
+      // The server refuses a blank or contradictory Section 2, and no reason overrides it.
+      { label: sectionTwoIssue || "FDACS finding selected", ok: !sectionTwoIssue, hard: true },
+      { label: "Visible/access scope", ok: hasMeaningfulValue(findings.inspection_scope) },
+      ...wdoTreatmentChecks(findings),
     );
   }
   // Termite Phase-3 compliance content — mirrors the server's
@@ -521,7 +542,7 @@ function evaluateProjectReadiness({
           hasMeaningfulValue(findings?.treatment_date) ||
           hasMeaningfulValue(projectDate),
       },
-      ...certApplicationChecks(findings || {}),
+      ...certApplicationChecks(findings),
       // Each additional application carries its own product record, so each
       // must be as complete as the primary before the certificate can send.
       ...meaningfulApplicationRows(findings).flatMap((row, index) =>
@@ -543,7 +564,8 @@ function evaluateProjectReadiness({
     );
   }
 
-  const text = [recommendations, ...Object.values(findings || {})]
+  // The Section 2 answer says "WDO" by itself ("No visible signs of WDO observed"), so it is not read here.
+  const text = [recommendations, ...Object.entries(findings).map(([key, value]) => key !== "wdo_finding" && value)]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
@@ -1477,13 +1499,26 @@ export default function ProjectsPage() {
 }
 
 function ReportList({ reports, query, onQuery, typesRegistry, selectedId, onSelect }) {
+  const [asOf, setAsOf] = useState(Date.now);
   const rows = useMemo(
     () => reports.map((report) => {
-      const display = getReportDisplay(report, typesRegistry);
+      const display = getReportDisplay(report, typesRegistry, asOf);
       return { report, display, tokens: reportSearchTokens(report, display) };
     }),
-    [reports, typesRegistry],
+    [reports, typesRegistry, asOf],
   );
+
+  // Wake only when the next draft becomes overdue. The badge, warning and search share one clock.
+  useEffect(() => {
+    let next = Infinity;
+    for (const { report, display } of rows) {
+      if (!display.overdue) next = Math.min(next, wdoDraftOverdueAt(report));
+    }
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(() => setAsOf(Date.now()), Math.min(next - Date.now(), 86_400_000));
+    return () => clearTimeout(timer);
+  }, [rows]);
+
   const shown = rows.filter(({ tokens }) => reportMatches(tokens, query));
   const overdueCount = rows.filter(({ display }) => display.overdue).length;
   const showsOverdue = query === "overdue";
@@ -1522,7 +1557,7 @@ function reportStatus(report, overdue) {
   return STATUS_STYLES[report.status] || STATUS_STYLES.draft;
 }
 
-function getReportDisplay(report, typesRegistry) {
+function getReportDisplay(report, typesRegistry, asOf) {
   const fullTypeLabel = typesRegistry?.[report.project_type]?.label || "";
   const typeLabel = TYPE_LABELS[report.project_type] || fullTypeLabel || "Report";
   const rawTitle = String(report.title || "").trim();
@@ -1530,7 +1565,7 @@ function getReportDisplay(report, typesRegistry) {
   const photoLabel = report.photo_count > 0
     ? `${report.photo_count} ${report.photo_count === 1 ? "photo" : "photos"}`
     : "";
-  const overdue = isOverdueWdoDraft(report);
+  const overdue = isOverdueWdoDraft(report, asOf);
   const status = reportStatus(report, overdue);
   return { statusLabel: status.label, statusTone: status.tone, overdue, typeLabel, fullTypeLabel, title, photoLabel };
 }
@@ -1738,9 +1773,9 @@ export function ProjectDetail({
     !!project?.wdo_signature?.signed &&
     !!project?.wdo_signature?.content_stale;
   const wdoSendBlocked = wdoNeedsSignature || wdoSignatureStale;
-  const wdoSendBlockedTitle = wdoNeedsSignature
-    ? "Capture the licensee signature first"
-    : "Report changed after signing — the licensee must clear & re-sign first";
+  const wdoSendBlockedReason = wdoNeedsSignature
+    ? "The licensee must sign before this report can be sent."
+    : "The report changed after it was signed. The licensee must sign it again before it can be sent.";
 
   useEffect(() => {
     if (!typeCfg?.findingsFields || !hasCatalogBackedProjectFields(typeCfg.findingsFields) || productCatalog.length) return;
@@ -1755,42 +1790,35 @@ export function ProjectDetail({
     markDirty();
   }
 
-  async function saveDirtyProjectEdits(fallbackMessage) {
+  // Saves the editor's fields and returns what the server now holds, so that whatever follows is
+  // judged on the saved report.
+  async function saveFields(fallbackMessage, recommendations = editRecs) {
     const savedRevision = editRevisionRef.current;
-    if (!dirty) return savedRevision;
-    const saveRes = await adminFetch(`/admin/projects/${projectId}`, {
+    const r = await adminFetch(`/admin/projects/${projectId}`, {
       method: "PUT",
       body: {
         title: editTitle || null,
         project_date: editProjectDate || null,
         findings: editFindings,
-        recommendations: editRecs || null,
+        recommendations: recommendations || null,
       },
     });
-    await readJsonResponse(saveRes, fallbackMessage);
+    await readJsonResponse(r, fallbackMessage);
     if (editRevisionRef.current === savedRevision) setDirty(false);
-    await load({ background: true, hydrateRevision: savedRevision });
-    return savedRevision;
+    const fresh = await load({ background: true, hydrateRevision: savedRevision });
+    return { savedRevision, saved: fresh || data };
+  }
+
+  async function saveDirtyProjectEdits(fallbackMessage) {
+    return dirty ? saveFields(fallbackMessage) : { savedRevision: editRevisionRef.current, saved: data };
   }
 
   async function saveEdits() {
-    const savedRevision = editRevisionRef.current;
     setSaving(true);
     setError("");
     setNotice("");
     try {
-      const r = await adminFetch(`/admin/projects/${projectId}`, {
-        method: "PUT",
-        body: {
-          title: editTitle || null,
-          project_date: editProjectDate || null,
-          findings: editFindings,
-          recommendations: editRecs || null,
-        },
-      });
-      await readJsonResponse(r, "Could not save project changes");
-      if (editRevisionRef.current === savedRevision) setDirty(false);
-      await load({ background: true, hydrateRevision: savedRevision });
+      await saveFields("Could not save project changes");
       onChanged?.();
       setNotice("Changes saved.");
     } catch (e) {
@@ -1800,61 +1828,68 @@ export function ProjectDetail({
     }
   }
 
-  async function handleSend() {
+  // The checks both sends run first. Returns { overrideReason }, or null when the send stops here.
+  async function readyToSend() {
     if (!canAdminActions) {
       setError("Admin access required to send project reports.");
-      return;
+      return null;
     }
-    if (blockedByUnsavedCaption()) return;
-    const readiness = evaluateProjectReadiness({
-      project: { ...project, title: editTitle },
-      typeCfg,
-      findings: editFindings,
-      recommendations: editRecs,
-      projectDate: editProjectDate,
-    });
-    // Non-overridable compliance blockers (mirrors the server's hardMissing
-    // 422): stop here instead of walking the admin into the override prompt
-    // and a dead-end rejection (Codex P3 r4).
+    if (blockedByUnsavedCaption()) return null;
+    // Non-overridable compliance blockers (the server's hardMissing 422): stop here instead of
+    // walking the admin into the override prompt and a dead-end rejection (Codex P3 r4).
     if (readiness.hardMissing.length) {
       setError(
         `Required compliance fields must be completed before this report can send: ${readiness.hardMissing
           .map((item) => item.label)
           .join("; ")}`,
       );
+      return null;
+    }
+    const lines = [
+      ...readiness.missing.map((item) => `Missing: ${item.label}`),
+      ...readiness.quality.map((item) => `Review: ${item}`),
+    ];
+    if (
+      lines.length &&
+      !(await confirmAsk(
+        `This report has items to review before sending:\n\n${lines.join("\n")}\n\nSend anyway?`,
+        { confirmLabel: "Send anyway" },
+      ))
+    )
+      return null;
+    if (!readiness.missing.length) return { overrideReason: "" };
+    const overrideReason = await confirmAsk(
+      "Enter the admin override reason for sending this incomplete report:",
+      { input: "Override reason", confirmLabel: "Continue" },
+    );
+    return overrideReason ? { overrideReason } : null;
+  }
+
+  // A send with no clean answer may have reached the customer, so the report is read again first:
+  // its status and history say what happened.
+  async function showSendFailure(e, posted, fallbackMessage) {
+    if (!posted || !sendMayHaveGoneOut(e)) {
+      setError(e.message || fallbackMessage);
       return;
     }
-    if (readiness.missing.length || readiness.quality.length) {
-      const lines = [
-        ...readiness.missing.map((item) => `Missing: ${item.label}`),
-        ...readiness.quality.map((item) => `Review: ${item}`),
-      ];
-      if (
-        !(await confirmAsk(
-          `This report has items to review before sending:\n\n${lines.join("\n")}\n\nSend anyway?`,
-          { confirmLabel: "Send anyway" },
-        ))
-      )
-        return;
-    }
-    let overrideReason = "";
-    if (readiness.missing.length) {
-      overrideReason =
-        (await confirmAsk(
-          "Enter the admin override reason for sending this incomplete report:",
-          { input: "Override reason", confirmLabel: "Continue" },
-        )) || "";
-      if (!overrideReason) return;
-    }
+    await load({ preserveEdits: true, background: true });
+    setError("The send did not finish, so the customer may already have the report. Check the status and history before sending again.");
+  }
+
+  async function handleSend() {
+    const ready = await readyToSend();
+    if (!ready) return;
+    const { overrideReason } = ready;
     setSaving(true);
     setError("");
     setNotice("");
+    let posted = false;
     try {
       // Persist any dirty edits (including an AI-drafted Recommendations block)
       // BEFORE the routing preview — the "Report sent to" third-party copies
       // are parsed from the saved findings, so an unsaved edit would preview
       // (and then send) against stale routing.
-      const savedRevision = await saveDirtyProjectEdits("Could not save project before sending");
+      const { savedRevision, saved } = await saveDirtyProjectEdits("Could not save project before sending");
       // dry_run routing preview: the report-only send was the one blind path —
       // the operator never saw who the FDACS "Report sent to" copies go to
       // (or that a typo'd address silently drops one).
@@ -1877,15 +1912,14 @@ export function ProjectDetail({
       ]
         .filter(Boolean)
         .join("\n");
-      const confirmedAutoClose = project.status !== "sent" && willAutoCloseBeforeSend({ project, closeoutPreview, willResolveBilling: false });
+      const confirmedAutoClose = saved.project.status !== "sent" && willAutoCloseBeforeSend({ ...saved, willResolveBilling: false });
       const actionLabel =
-        reportOnlyConfirmHeadline({ project, closeoutPreview }) +
+        reportOnlyConfirmHeadline(saved) +
         heldSendNote(pv) +
-        (routingLines ? `\n\n${routingLines}` : "");
-      if (!(await confirmAsk(actionLabel, { confirmLabel: "Send" }))) {
-        setSaving(false);
-        return;
-      }
+        unclearSendNote(saved.project) +
+        `\n\n${routingLines}`;
+      if (!(await confirmAsk(actionLabel, { confirmLabel: "Send" }))) return;
+      posted = true;
       const r = await adminFetch(`/admin/projects/${projectId}/send`, {
         method: "POST",
         body: {
@@ -1893,22 +1927,27 @@ export function ProjectDetail({
           // A held report's early release: if payment released it meanwhile, the server sends no second copy.
           expected_hold: pv.releases_payment_hold ? "held" : "none",
           // The dialog said "Send", not "Resend": a report sent meanwhile is not sent a second time.
-          expected_sent: project.status === "sent",
+          expected_sent: saved.project.status === "sent",
         },
       });
       const d = await readJsonResponse(r, "Could not send report");
-      if (d.report_url) setSentLink(`${window.location.origin}${d.report_url}`);
-      setDelivery(d.channels || null);
-      const outcome = await finishAfterProjectSend({ mode: "send_report", holdReport: false, confirmedAutoClose, d, project, closeoutPreview, loadProjectDetail: () => load({ background: true, hydrateRevision: savedRevision }), postCloseProject: () => closeHeldProjectAfterSend(projectId), readJsonResponse, deliverySummary, sendWithInvoiceNotice });
-      if (outcome.error) setError(outcome.error);
-      else setNotice(outcome.notice);
-      onChanged?.(outcome.visitCompleted ? { visitCompleted: true } : undefined);
-      await load({ background: true, hydrateRevision: savedRevision });
+      await finishSend({ mode: "send_report", holdReport: false, confirmedAutoClose, d, saved, savedRevision });
     } catch (e) {
-      setError(e.message || "Could not send report");
+      await showSendFailure(e, posted, "Could not send report");
     } finally {
       setSaving(false);
     }
+  }
+
+  async function finishSend({ mode, holdReport, confirmedAutoClose, d, saved, savedRevision }) {
+    if (d.report_url) setSentLink(`${window.location.origin}${d.report_url}`);
+    setDelivery(d.channels || null);
+    const reload = () => load({ background: true, hydrateRevision: savedRevision });
+    const outcome = await finishAfterProjectSend({ mode, holdReport, confirmedAutoClose, d, project: saved.project, closeoutPreview: saved.closeoutPreview, loadProjectDetail: reload, postCloseProject: () => closeHeldProjectAfterSend(projectId), readJsonResponse, deliverySummary, sendWithInvoiceNotice });
+    if (outcome.error) setError(outcome.error);
+    else setNotice(outcome.notice);
+    onChanged?.(outcome.visitCompleted ? { visitCompleted: true } : undefined);
+    await reload();
   }
 
   // Send and PDF render from SAVED captions, so an open caption draft would be
@@ -1954,45 +1993,15 @@ export function ProjectDetail({
 
   // holdReport: send the invoice and pay link now, and send the report by itself once the invoice is paid.
   async function handleSendWithInvoice({ holdReport = false } = {}) {
-    if (!canAdminActions) {
-      setError("Admin access required to send project reports.");
-      return;
-    }
-    if (blockedByUnsavedCaption()) return;
-    const readiness = evaluateProjectReadiness({
-      project: { ...project, title: editTitle },
-      typeCfg,
-      findings: editFindings,
-      recommendations: editRecs,
-      projectDate: editProjectDate,
-    });
-    // Non-overridable compliance blockers (mirrors the server's hardMissing
-    // 422): stop here instead of walking the admin into the override prompt
-    // and a dead-end rejection (Codex P3 r4).
-    if (readiness.hardMissing.length) {
-      setError(
-        `Required compliance fields must be completed before this report can send: ${readiness.hardMissing
-          .map((item) => item.label)
-          .join("; ")}`,
-      );
-      return;
-    }
-    let overrideReason = "";
-    if (readiness.missing.length) {
-      const lines = readiness.missing.map((item) => `Missing: ${item.label}`);
-      if (!(await confirmAsk(`This report has items to review before sending:\n\n${lines.join("\n")}\n\nSend anyway?`, { confirmLabel: "Send anyway" }))) return;
-      overrideReason =
-        (await confirmAsk(
-          "Enter the admin override reason for sending this incomplete report:",
-          { input: "Override reason", confirmLabel: "Continue" },
-        )) || "";
-      if (!overrideReason) return;
-    }
+    const ready = await readyToSend();
+    if (!ready) return;
+    const { overrideReason } = ready;
     setSaving(true);
     setError("");
     setNotice("");
+    let posted = false;
     try {
-      const savedRevision = await saveDirtyProjectEdits("Could not save project before sending");
+      const { savedRevision, saved } = await saveDirtyProjectEdits("Could not save project before sending");
       // dry_run first so the operator can confirm the invoice amount.
       const pv = await fetchSendWithInvoicePreview({ projectId, holdReport, overrideReason });
       const inv = pv.invoice || {};
@@ -2012,11 +2021,10 @@ export function ProjectDetail({
       const routing = pv.email_routing || {};
       if (holdReport && routing.recipient_refused) {
         setError("This invoice cannot be emailed: there is no billing email address that accepts email. Add one, or send the report with the invoice.");
-        setSaving(false);
         return;
       }
       const routingLines = [
-        routing.recipient ? `Email to: ${routing.recipient}` : null,
+        routing.recipient ? `${routing.payer_billed ? "Report" : "Email"} to: ${routing.recipient}` : null,
         routing.recipient_refused ? "No invoice email: there is no billing email address that accepts email." : null,
         routing.billing_copy ? `Billing copy (same email): ${routing.billing_copy}` : null,
         routing.report_copies?.length
@@ -2025,18 +2033,12 @@ export function ProjectDetail({
       ]
         .filter(Boolean)
         .join("\n");
-      const willAutoClose = willAutoCloseBeforeSend({
-        project,
-        closeoutPreview,
-        willResolveBilling: true,
-      });
+      const willAutoClose = willAutoCloseBeforeSend({ ...saved, willResolveBilling: true });
       const confirmMessage = sendWithInvoiceConfirmMessage({
         holdReport, willAutoClose, verb, invoiceLabel, amount, reportNoun, emailContents, routing, routingLines, release: pv.report_hold_release,
-      });
-      if (!(await confirmAsk(confirmMessage, { confirmLabel: verb }))) {
-        setSaving(false);
-        return;
-      }
+      }) + unclearSendNote(saved.project);
+      if (!(await confirmAsk(confirmMessage, { confirmLabel: verb }))) return;
+      posted = true;
       const r = await adminFetch(`/admin/projects/${projectId}/send-with-invoice`, {
         method: "POST",
         body: {
@@ -2048,15 +2050,9 @@ export function ProjectDetail({
         },
       });
       const d = await readJsonResponse(r, "Could not send report + invoice");
-      if (d.report_url) setSentLink(`${window.location.origin}${d.report_url}`);
-      setDelivery(d.channels || null);
-      const outcome = await finishAfterProjectSend({ mode: holdReport ? "hold_report" : "send_with_invoice", holdReport, confirmedAutoClose: willAutoClose, d, project, closeoutPreview, loadProjectDetail: () => load({ background: true, hydrateRevision: savedRevision }), postCloseProject: () => closeHeldProjectAfterSend(projectId), readJsonResponse, deliverySummary, sendWithInvoiceNotice });
-      if (outcome.error) setError(outcome.error);
-      else setNotice(outcome.notice);
-      onChanged?.(outcome.visitCompleted ? { visitCompleted: true } : undefined);
-      await load({ background: true, hydrateRevision: savedRevision });
+      await finishSend({ mode: holdReport ? "hold_report" : "send_with_invoice", holdReport, confirmedAutoClose: willAutoClose, d, saved, savedRevision });
     } catch (e) {
-      setError(e.message || "Could not send report + invoice");
+      await showSendFailure(e, posted, "Could not send report + invoice");
     } finally {
       setSaving(false);
     }
@@ -2076,7 +2072,7 @@ export function ProjectDetail({
     setError("");
     setNotice("");
     try {
-      const savedRevision = await saveDirtyProjectEdits("Could not save project before sending prep guide");
+      const { savedRevision } = await saveDirtyProjectEdits("Could not save project before sending prep guide");
       const r = await adminFetch(`/admin/projects/${projectId}/send-prep-guide`, {
         method: "POST",
       });
@@ -2101,7 +2097,7 @@ export function ProjectDetail({
     setError("");
     setNotice("");
     try {
-      const savedRevision = await saveDirtyProjectEdits("Could not save project before sending portal invite");
+      const { savedRevision } = await saveDirtyProjectEdits("Could not save project before sending portal invite");
       const r = await adminFetch(`/admin/projects/${projectId}/send-portal-invite`, {
         method: "POST",
       });
@@ -2431,6 +2427,10 @@ export function ProjectDetail({
   const status = STATUS_STYLES[project.status] || STATUS_STYLES.draft;
   const idPrefix = `project-${projectId}`;
   const isOfficialTermiteDocument = OFFICIAL_TERMITE_DOCUMENT_TYPES.has(project.project_type);
+  const sendOffered = canAdminActions && (project.status !== "closed" || project.report_hold_status === "held");
+  const blockedReason = dictationPending
+    ? "Finish dictating first. The words are still being typed in."
+    : sendOffered && wdoSendBlocked ? wdoSendBlockedReason : "";
   const fieldInputId = (key) => `${idPrefix}-finding-${key}`;
   const readiness = evaluateProjectReadiness({
     project: { ...project, title: editTitle },
@@ -3118,6 +3118,9 @@ export function ProjectDetail({
           alignItems: "center",
         }}
       >
+        {blockedReason && (
+          <p className="m-0 w-full text-14 text-alert-fg">{blockedReason}</p>
+        )}
         {canAdminActions && !isOfficialTermiteDocument && (
           <button
             type="button"
@@ -3186,33 +3189,17 @@ export function ProjectDetail({
         >
           {saving ? "Saving…" : "Save changes"}
         </button>
-        {canAdminActions &&
-          project.status === "sent" &&
-          project.status !== "closed" && (
-            <button
-              type="button"
-              onClick={handleSend}
-              disabled={actionsBlocked || wdoSendBlocked}
-              style={{ ...btnPrimary, opacity: actionsBlocked || wdoSendBlocked ? 0.5 : 1 }}
-              title={wdoSendBlocked ? wdoSendBlockedTitle : undefined}
-            >
-              Resend report
-            </button>
-          )}
-        {canAdminActions &&
-          project.status !== "sent" &&
-          project.status !== "closed" && (
-            <button
-              type="button"
-              onClick={handleSend}
-              disabled={actionsBlocked || wdoSendBlocked}
-              style={{ ...(project.report_payment_hold_available ? btnSecondary : btnPrimary), opacity: actionsBlocked || wdoSendBlocked ? 0.5 : 1 }}
-              title={wdoSendBlocked ? wdoSendBlockedTitle : undefined}
-            >
-              Send report
-            </button>
-          )}
-        <HeldReleaseButton canAdminActions={canAdminActions} project={project} actionsBlocked={actionsBlocked} wdoSendBlocked={wdoSendBlocked} blockedTitle={wdoSendBlockedTitle} onClick={handleSend} />
+        {canAdminActions && project.status !== "closed" && (
+          <button
+            type="button"
+            onClick={handleSend}
+            disabled={actionsBlocked || wdoSendBlocked}
+            style={{ ...(project.status !== "sent" && project.report_payment_hold_available ? btnSecondary : btnPrimary), opacity: actionsBlocked || wdoSendBlocked ? 0.5 : 1 }}
+          >
+            {project.status === "sent" ? "Resend report" : "Send report"}
+          </button>
+        )}
+        <HeldReleaseButton canAdminActions={canAdminActions} project={project} actionsBlocked={actionsBlocked} wdoSendBlocked={wdoSendBlocked} onClick={handleSend} />
         {canAdminActions &&
           (project.project_type === WDO_TYPE ||
             project.project_type === CERTIFICATE_TYPE ||
@@ -3225,11 +3212,6 @@ export function ProjectDetail({
               onClick={() => handleSendWithInvoice()}
               disabled={actionsBlocked || wdoSendBlocked}
               style={{ ...(project.report_payment_hold_available ? btnSecondary : btnPrimary), opacity: actionsBlocked || wdoSendBlocked ? 0.5 : 1 }}
-              title={
-                wdoSendBlocked
-                  ? wdoSendBlockedTitle
-                  : "Send the report and an invoice together via email + text"
-              }
             >
               Send report + invoice
             </button>
@@ -3239,7 +3221,6 @@ export function ProjectDetail({
           project={project}
           actionsBlocked={actionsBlocked}
           wdoSendBlocked={wdoSendBlocked}
-          blockedTitle={wdoSendBlockedTitle}
           onClick={() => handleSendWithInvoice({ holdReport: true })}
         />
         <HoldUnavailableNote canAdminActions={canAdminActions} project={project} />
@@ -3710,7 +3691,7 @@ function ReportHoldBanner({ project }) {
 
 // A held report keeps its manual release after the project closes (the closed status stays). Only this button
 // shows on a closed project.
-function HeldReleaseButton({ canAdminActions, project, actionsBlocked, wdoSendBlocked, blockedTitle, onClick }) {
+function HeldReleaseButton({ canAdminActions, project, actionsBlocked, wdoSendBlocked, onClick }) {
   const blocked = actionsBlocked || wdoSendBlocked;
   if (!canAdminActions || project.status !== "closed" || project.report_hold_status !== "held") return null;
   return (
@@ -3719,7 +3700,6 @@ function HeldReleaseButton({ canAdminActions, project, actionsBlocked, wdoSendBl
       onClick={onClick}
       disabled={blocked}
       style={{ ...btnPrimary, opacity: blocked ? 0.5 : 1 }}
-      title={blocked ? blockedTitle : "Send the held report now, without waiting for payment"}
     >
       Send report now
     </button>
@@ -3729,7 +3709,7 @@ function HeldReleaseButton({ canAdminActions, project, actionsBlocked, wdoSendBl
 // "Invoice now, report after payment": shown only while the server offers the hold.
 // Styled as the primary action on an unclosed eligible WDO so rushed clicks do not
 // send the report unpaid.
-function HoldInvoiceButton({ canAdminActions, project, actionsBlocked, wdoSendBlocked, blockedTitle, onClick }) {
+function HoldInvoiceButton({ canAdminActions, project, actionsBlocked, wdoSendBlocked, onClick }) {
   const blocked = actionsBlocked || wdoSendBlocked;
   if (!canAdminActions || project.status === "closed" || !project.report_payment_hold_available) return null;
   return (
@@ -3738,7 +3718,6 @@ function HoldInvoiceButton({ canAdminActions, project, actionsBlocked, wdoSendBl
       onClick={onClick}
       disabled={blocked}
       style={{ ...btnPrimary, opacity: blocked ? 0.5 : 1 }}
-      title={blocked ? blockedTitle : "Send the invoice and pay link now; the report is sent by itself once the invoice is paid"}
     >
       Invoice now, report after payment
     </button>
@@ -3772,6 +3751,13 @@ function heldSendNote(preview) {
     : "";
 }
 
+// The last delivery left the email's outcome open, so one more send can be a second copy.
+function unclearSendNote(project) {
+  return isDeliveryEmailUncertain({ channels: project.delivery_channels })
+    ? "\n\nThe outcome of the last email is unknown. The customer may get this report twice."
+    : "";
+}
+
 function sendWithInvoiceConfirmMessage({ holdReport, willAutoClose = false, verb, invoiceLabel, amount, reportNoun, emailContents, routing, routingLines, release }) {
   if (holdReport) {
     const headline = willAutoClose
@@ -3790,11 +3776,10 @@ function sendWithInvoiceConfirmMessage({ holdReport, willAutoClose = false, verb
   const headline = willAutoClose
     ? `${verb} invoice${invoiceLabel} for ${amount} together with the ${reportNoun}, and finish this service?`
     : `${verb} invoice${invoiceLabel} for ${amount} together with the ${reportNoun}?`;
-  return (
-    `${headline}\n\n` +
-    `The customer gets one email (${emailContents}) and one text (report + pay links).` +
-    (routingLines ? `\n\n${routingLines}` : "")
-  );
+  const delivery = routing.payer_billed
+    ? invoiceDeliveryNote({ email_routing: routing }, reportNoun)
+    : `The customer gets one email (${emailContents}) and one text (report + pay links).`;
+  return `${headline}\n\n${delivery}${routingLines ? `\n\n${routingLines}` : ""}`;
 }
 
 // The preview the operator confirms. A held send bills an invoice that already exists, so a brand-new WDO gets its draft
@@ -3853,9 +3838,8 @@ function Alert({ tone = "success", children }) {
 }
 
 function DeliveryPanel({ channels, status }) {
-  // Delivery results only: the report hold keeps a send count beside them (a number, not a channel).
-  const entries = Object.entries(channels || {}).filter(([, result]) => result && typeof result === "object");
-  if (!entries.length) return null;
+  const results = deliveryResults(channels);
+  if (!results.length) return null;
   return (
     <div
       style={{
@@ -3877,9 +3861,9 @@ function DeliveryPanel({ channels, status }) {
         Delivery status{status ? `: ${String(status).replace(/_/g, " ")}` : ""}
       </div>{" "}
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {entries.map(([channel, result]) => (
+        {results.map(({ key, label, ok, outcome }) => (
           <div
-            key={channel}
+            key={key}
             style={{
               display: "flex",
               justifyContent: "space-between",
@@ -3892,18 +3876,17 @@ function DeliveryPanel({ channels, status }) {
               style={{
                 color: "var(--text-primary)",
                 fontWeight: 500,
-                textTransform: "uppercase",
               }}
             >
-              {channel}
+              {label}
             </span>{" "}
             <span
-              className={result?.ok ? "text-green-700" : "text-red-800"}
+              className={ok ? "text-green-700" : "text-red-800"}
               style={{
                 textAlign: "right",
               }}
             >
-              {result?.ok ? "Sent" : result?.error || "Failed"}
+              {ok ? "Sent" : outcome}
             </span>{" "}
           </div>
         ))}

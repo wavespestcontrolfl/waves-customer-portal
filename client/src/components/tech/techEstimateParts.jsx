@@ -1,33 +1,38 @@
-// Pieces shared by the technician estimate screens (TechEstimateSheet, TechMyEstimates). The field dialogs
-// keep FieldLeadModal's look: inline styles, ink on white, red only for a genuine error.
+// Shared by the technician estimate sheet, saved estimates and their controls.
 
-export const INK = '#1c1917';
-export const MUTED = '#57534e';
-export const LINE = '#d6d3d1';
+export const INK = 'var(--tf-ink, #1b2c5b)';
+const BODY = 'var(--tf-body, #111827)';
+export const MUTED = 'var(--tf-muted, #334155)';
+export const LINE = 'var(--tf-line-strong, #bfd2e2)';
 
 export const s = {
-  label: { display: 'block', fontSize: 14, fontWeight: 500, color: MUTED, marginBottom: 6 },
+  label: { display: 'block', fontSize: 14, fontWeight: 600, color: INK, marginBottom: 6 },
   input: {
-    width: '100%', padding: '10px 12px', borderRadius: 4, border: `1px solid ${LINE}`, fontSize: 16,
-    color: INK, marginBottom: 10, background: '#fff', boxSizing: 'border-box', minHeight: 44,
+    width: '100%', padding: '10px 12px', borderRadius: 10, border: `1px solid ${LINE}`, fontSize: 16,
+    color: BODY, marginBottom: 10, background: 'var(--tf-surface, #ffffff)', boxSizing: 'border-box', minHeight: 48,
   },
-  card: { background: '#fafaf9', border: '0.5px solid #e7e5e4', borderRadius: 6, padding: 14, marginBottom: 16, color: INK },
+  card: {
+    background: 'var(--tfx-bg, #f3f7fa)', border: '1px solid var(--tf-line, #d7e4ef)', borderRadius: 14,
+    padding: 14, marginBottom: 14, color: BODY, overflowWrap: 'anywhere',
+  },
   primary: {
-    width: '100%', minHeight: 48, padding: 12, borderRadius: 4, border: 'none', background: INK, color: '#fff',
-    fontSize: 16, fontWeight: 500, cursor: 'pointer', marginBottom: 10,
+    width: '100%', minHeight: 48, padding: '10px 14px', borderRadius: 10, border: '1px solid var(--tf-gold-border, #e0bd00)',
+    background: 'var(--tf-gold, #ffd700)', color: 'var(--tf-gold-ink, #04395e)', fontSize: 16, fontWeight: 700,
+    cursor: 'pointer', marginBottom: 10, boxSizing: 'border-box',
   },
   secondary: {
-    width: '100%', minHeight: 44, padding: 10, borderRadius: 4, border: `1px solid ${LINE}`, background: '#fff',
-    color: INK, fontSize: 14, fontWeight: 500, cursor: 'pointer', marginBottom: 10,
+    width: '100%', minHeight: 48, padding: '10px 14px', borderRadius: 10, border: `1px solid ${LINE}`,
+    background: 'var(--tf-surface, #ffffff)', color: INK, fontSize: 14, fontWeight: 600, cursor: 'pointer',
+    marginBottom: 10, boxSizing: 'border-box',
   },
   small: {
-    minHeight: 44, minWidth: 44, padding: '0 12px', borderRadius: 4, border: `1px solid ${LINE}`, background: '#fff',
-    color: INK, fontSize: 14, fontWeight: 500, cursor: 'pointer',
+    minHeight: 48, minWidth: 48, padding: '0 12px', borderRadius: 10, border: `1px solid ${LINE}`,
+    background: 'var(--tf-surface, #ffffff)', color: INK, fontSize: 14, fontWeight: 600, cursor: 'pointer', flexShrink: 0,
   },
-  row: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, padding: '6px 0', fontSize: 14, color: INK },
-  muted: { fontSize: 14, color: MUTED, margin: '4px 0 0' },
-  notice: { padding: '10px 12px', margin: '0 0 14px', borderRadius: 6, background: '#fef3c7', color: '#854d0e', fontSize: 14 },
-  error: { padding: '10px 12px', margin: '0 0 14px', borderRadius: 6, background: '#fcebeb', color: '#a32d2d', fontSize: 14 },
+  row: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, padding: '6px 0', fontSize: 14, color: BODY, flexWrap: 'wrap' },
+  muted: { fontSize: 14, color: MUTED, margin: '4px 0 0', overflowWrap: 'anywhere' },
+  notice: { padding: '10px 12px', margin: '0 0 14px', borderRadius: 10, background: 'var(--tfx-amber-tint, #fef3c7)', color: 'var(--tfx-amber, #78350f)', fontSize: 14, fontWeight: 600, overflowWrap: 'anywhere' },
+  error: { padding: '10px 12px', margin: '0 0 14px', borderRadius: 10, background: 'var(--tfx-red-bg, #fee2e2)', color: 'var(--tfx-red, #991b1b)', fontSize: 14, fontWeight: 600, overflowWrap: 'anywhere' },
 };
 
 // "$45.00 a month · $540.00 a year", leaving out a total that is zero.
@@ -49,17 +54,17 @@ export function LineList({ lines }) {
     <div>
       {(lines || []).map((line, i) => (
         <div key={`${line.label}-${i}`} style={s.row}>
-          <span>
+          <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
             {line.label}
             {line.priceRaised === true && Number(line.priceRaiseAmount) > 0 && (
-              <span style={{ display: 'block', fontSize: 12, color: MUTED }}>
+              <span style={{ display: 'block', fontSize: 14, color: MUTED }}>
                 {line.oneTime !== undefined
                   ? `Raised +${money(line.priceRaiseAmount)}`
                   : `List raised +${money(line.priceRaiseAmount)} / visit`}
               </span>
             )}
           </span>
-          <span style={{ textAlign: 'right', flexShrink: 0 }}>
+          <span style={{ textAlign: 'right', maxWidth: '100%', marginLeft: 'auto' }}>
             {line.oneTime !== undefined ? (
               `${money(line.oneTime)} one time`
             ) : (
@@ -80,10 +85,10 @@ export function LineList({ lines }) {
 
 export function Totals({ quote }) {
   return (
-    <div style={{ borderTop: `0.5px solid ${LINE}`, marginTop: 6, paddingTop: 6 }}>
-      <div style={s.row}><span>Monthly total</span><strong>{money(quote.monthlyTotal)}</strong></div>
-      <div style={s.row}><span>Yearly total</span><strong>{money(quote.annualTotal)}</strong></div>
-      <div style={s.row}><span>One-time total</span><strong>{money(quote.oneTimeTotal)}</strong></div>
+    <div style={{ borderTop: '1px solid var(--tf-line, #d7e4ef)', marginTop: 8, paddingTop: 8 }}>
+      <div style={s.row}><span>Monthly total</span><strong style={{ color: INK }}>{money(quote.monthlyTotal)}</strong></div>
+      <div style={s.row}><span>Yearly total</span><strong style={{ color: INK }}>{money(quote.annualTotal)}</strong></div>
+      <div style={s.row}><span>One-time total</span><strong style={{ color: INK }}>{money(quote.oneTimeTotal)}</strong></div>
     </div>
   );
 }

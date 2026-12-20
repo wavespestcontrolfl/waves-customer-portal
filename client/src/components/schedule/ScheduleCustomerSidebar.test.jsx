@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
+import ScheduleSaveNotice, { clearScheduleSaveNotices } from './ScheduleSaveNotice';
 import { adminFetch } from '../../lib/adminFetch';
 import { confirmCardHoldFeeChoice } from '../../lib/cardHoldCancel';
 
@@ -212,6 +213,18 @@ describe('ScheduleCustomerSidebar office-only actions by role', () => {
     expect(screen.getByRole('link', { name: 'View messages' }).getAttribute('href')).toContain('customerId=c1');
   });
 
+  it('opens rescheduling directly and keeps closed visits out of the action row', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+    const reschedule = vi.fn();
+    const props = { onClose: vi.fn(), onReschedule: reschedule };
+    const view = render(<ScheduleCustomerSidebar service={service} {...props} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Reschedule appointment' }));
+    expect(reschedule).toHaveBeenCalledWith(service);
+    view.rerender(<ScheduleCustomerSidebar service={{ ...service, status: 'completed' }} {...props} />);
+    expect(screen.queryByRole('button', { name: 'Reschedule appointment' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel appointment' })).toBeNull();
+  });
+
   it('an admin still sees Book next, Edit, Take payment, and Payment on file', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     render(<ScheduleCustomerSidebar service={service} onClose={() => {}} />);
@@ -243,7 +256,6 @@ describe('ScheduleCustomerSidebar skip this visit', () => {
       : profileFetch(path, options)));
     render(<ScheduleCustomerSidebar service={recurring} onClose={() => {}} onCancel={onCancel} />);
     await waitFor(() => expect(screen.getByText('Visit 0')).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: 'More appointment actions' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel appointment' }));
   }
   const previewAsked = () => adminFetch.mock.calls.some(([path]) => path === PREVIEW_PATH);
@@ -278,7 +290,7 @@ describe('ScheduleCustomerSidebar skip this visit', () => {
 
   it('the office note is saved with the skip, and a refusal shows the server sentence and keeps the window open', async () => {
     adminFetch.mockClear();
-    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    render(<ScheduleSaveNotice />);
     const onCancel = vi.fn();
     await openCancelWindow({ role: 'admin' }, { skip: eligible }, onCancel);
     const button = await screen.findByRole('button', { name: 'Skip this visit' });
@@ -287,11 +299,11 @@ describe('ScheduleCustomerSidebar skip this visit', () => {
     // The profile and the preview are read by now, so the next request is the skip itself: the server refuses it.
     adminFetch.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ error: refusal, code: 'skip_has_money_or_links' }) });
     fireEvent.click(button);
-    await waitFor(() => expect(alert).toHaveBeenCalledWith(`Failed to skip visit: ${refusal}`));
+    expect(await screen.findByText(`Failed to skip visit: ${refusal}`)).toBeTruthy();
     expect(puts()[0][1].body).toEqual({ status: 'skipped', notes: 'Skipped from appointment sidebar\nNote: away until April' });
     expect(onCancel).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Skip this visit' })).toBeTruthy();
-    alert.mockRestore();
+    clearScheduleSaveNotices();
   });
 
   it('a paid visit shows the sentence to move it, and no skip button', async () => {

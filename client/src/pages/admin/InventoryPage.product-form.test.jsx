@@ -11,14 +11,16 @@ import { ProductsTab } from './InventoryPage';
 const response = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
 
 let product;
+let total;
 let write;
 beforeEach(() => {
+  total = 1;
   product = { id: 'product-1', name: 'Synthetic product', inventoryOnHand: 10, inventoryUnit: 'fl_oz', lowStockThreshold: 2 };
   write = async () => response({ success: true });
   localStorage.setItem('waves_admin_token', 'test-token');
   vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
     if (opts.method) return write();
-    if (String(url).includes('/admin/inventory?')) return response({ products: [product], total: 1 });
+    if (String(url).includes('/admin/inventory?')) return response({ products: [product], total });
     if (String(url).endsWith('/vendors')) return response({ vendors: [] });
     if (String(url).endsWith('/label-pipeline')) return response({ enabled: false });
     throw new Error(`Unexpected request: ${url}`);
@@ -112,4 +114,12 @@ describe('editing a product in the list', () => {
     tap('Save product');
     await waitFor(() => expect(sent('PUT')).toEqual([{ lowStockThreshold: '3' }]));
   });
+});
+
+it('a long list turns pages with the shared pager', async () => {
+  total = 120;
+  await openList();
+  expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+  tap('Next page');
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => /[?&]page=2(&|$)/.test(String(url)))).toBe(true));
 });

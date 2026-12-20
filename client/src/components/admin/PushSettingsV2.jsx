@@ -307,7 +307,6 @@ export default function PushSettingsV2() {
             {" "}
             {prefs.some((p) => p.ownerOnly) && (
               <Button
-                variant="secondary"
                 size="sm"
                 disabled={controlsDisabled}
                 onClick={() => {
@@ -318,7 +317,7 @@ export default function PushSettingsV2() {
                 Quiet owner preset
               </Button>
             )}{" "}
-            <Button variant="secondary" size="sm" onClick={test}>
+            <Button size="sm" onClick={test}>
               Send test
             </Button>{" "}
             <Button
@@ -358,7 +357,7 @@ export default function PushSettingsV2() {
             </div>{" "}
           </div>{" "}
           <Button
-            variant={pushOn ? "danger" : "primary"}
+            variant={pushOn ? "ghost" : "primary"}
             size="sm"
             onClick={togglePush}
             disabled={busy}
@@ -390,7 +389,7 @@ export default function PushSettingsV2() {
         {prefsFailed && (
           <div role="alert" className="p-3 mb-4 bg-alert-bg border-hairline border-alert-fg rounded-md text-14 text-alert-fg">
             <p className="mb-2">Notification preferences couldn&apos;t be loaded. Try again before saving.</p>
-            <Button variant="secondary" size="sm" onClick={() => loadPreferences({ clearError: true })}>Try again</Button>
+            <Button size="sm" onClick={() => loadPreferences({ clearError: true })}>Try again</Button>
           </div>
         )}
 

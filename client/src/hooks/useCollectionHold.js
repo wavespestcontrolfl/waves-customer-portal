@@ -171,5 +171,6 @@ export function useCollectionHold(customerId, isAdmin) {
     }
   }, [dispute, customerId]);
 
-  return { status, holds, dispute, releasing, releaseErr, releaseNote, release, reload: load };
+  // showsNotice: the result of a release outlives the hold itself.
+  return { status, holds, dispute, releasing, releaseErr, releaseNote, showsNotice: Boolean(dispute || releaseErr || releaseNote), release, reload: load };
 }

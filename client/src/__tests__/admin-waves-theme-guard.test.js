@@ -19,9 +19,12 @@ const MIGRATED_ADMIN_FILES = [
   'components/admin/AccessCodePanels.jsx',
   'components/admin/CommunityGatesPanel.jsx',
   'components/admin/LeadFollowUpPanel.jsx',
+  'components/schedule/OpenTimesBox.jsx',
   'components/techRewards/Scoreboard.jsx',
   'components/techRewards/TechLeanScoreboardCards.jsx',
   'pages/admin/NeighborhoodGateCodesPage.jsx',
+  'pages/admin/PhotoAssessmentDetailSheet.jsx',
+  'pages/admin/PhotoAssessmentsPage.jsx',
 ];
 
 const readSrc = (rel) => readFileSync(resolve(SRC_ROOT, rel), 'utf8');

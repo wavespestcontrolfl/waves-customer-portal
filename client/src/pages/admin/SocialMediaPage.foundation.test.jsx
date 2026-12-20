@@ -175,7 +175,7 @@ describe("Social media workspace foundation", () => {
   it("deep-links leaf tabs and restores them with browser history", async () => {
     renderPage(["/admin/social-media?tab=history&source=audit#evidence"]);
     expect(screen.getByRole("button", { name: "History", pressed: true })).toHaveClass(
-      "ui-btn-secondary",
+      "ui-btn-primary",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Studio" }));

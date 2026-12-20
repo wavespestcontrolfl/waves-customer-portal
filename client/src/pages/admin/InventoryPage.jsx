@@ -28,6 +28,7 @@ import "./inventoryCompact.css";
 import {
   ConfirmDeleteDialog,
   CountTab,
+  DetailSection,
   InventorySectionHeader,
   LoadRetry,
   ProductsSearchToolbar,
@@ -58,6 +59,8 @@ import {
   Field,
   cn,
 } from "../../components/ui";
+import useIsMobile from "../../hooks/useIsMobile";
+import { formatETDate } from "../../lib/timezone";
 function safeExternalHref(value) {
   try {
     const url = new URL(String(value || ""));
@@ -2365,6 +2368,7 @@ export function ProductsTab({
   const [search, setSearch] = useState(initialSearch);
   // The list waits for a pause in typing: one request per search, not per letter.
   const [query, setQuery] = useState(initialSearch);
+  const stacked = useIsMobile(1280); // the width where inventoryCompact.css turns the table into rows
   useEffect(() => {
     const timer = setTimeout(() => setQuery(search), 250);
     return () => clearTimeout(timer);
@@ -2463,8 +2467,10 @@ export function ProductsTab({
       });
       showToast("Price saved");
       reload();
+      return true;
     } catch (e) {
       showToast(`Failed: ${e.message}`);
+      return false;
     }
   };
   const deleteProduct = async (product) => {
@@ -2571,7 +2577,7 @@ export function ProductsTab({
       )}
       <div className="inv-products-table-wrap">
         {" "}
-        <Table className="w-full inv-products-table">
+        <Table overflow={stacked ? "visible" : "auto"} className="w-full inv-products-table">
           <THead>
             <TR>
               {[
@@ -2584,8 +2590,7 @@ export function ProductsTab({
                 // Prices, vendor and the priced flag are the owner's: the
                 // server sends a technician none of them (owner 2026-10-03,
                 // audit A17 / C27), so the columns go too.
-                ...(canAuthor ? ["Best Price", "Unit Cost", "Vendor", "Status"] : []),
-                "",
+                ...(canAuthor ? ["Best Price", "Unit Cost", "Vendor", "Status", ""] : []),
               ].map((h) => (
                 <TH key={h}>{h}</TH>
               ))}
@@ -2647,41 +2652,18 @@ export function ProductsTab({
                       </TD>
                     </>
                   )}
-                  <TD className="inv-cell-actions min-w-[128px]">
-                    {" "}
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="flex flex-wrap gap-[4px]"
-                    >
-                      {canAuthor && (
-                          <>
-                            {" "}
-                            <Button
-                              onClick={(e) => startEdit(p, e)}
-                              title="Edit"
-                              variant="secondary"
-                            >
-                              Edit
-                            </Button>
-                            <Button
-                              onClick={() => setDeleting(p)}
-                              variant="secondary"
-                            >
-                              Delete
-                            </Button>
-                          </>
-                        )}
-                      {isExpanded && (
-                        <Button type="button" variant="secondary" className="inv-mobile-close-btn" onClick={() => setExpanded(null)}>
-                          Close
-                        </Button>
-                      )}
-                    </div>{" "}
-                  </TD>
+                  {canAuthor && (
+                    <TD className="inv-cell-actions min-w-[128px]">
+                      <div onClick={(e) => e.stopPropagation()} className="grid grid-cols-2 gap-2 xl:flex xl:gap-1">
+                        <Button variant="ghost" onClick={() => setDeleting(p)}>Delete</Button>
+                        <Button variant="primary" onClick={(e) => startEdit(p, e)}>Edit</Button>
+                      </div>
+                    </TD>
+                  )}
                 </TR>,
                 isExpanded && (
                   <TR key={`${p.id}-exp`} className="inv-expanded-row">
-                    <TD colSpan={canAuthor ? 11 : 7}>
+                    <TD colSpan={canAuthor ? 11 : 6}>
                       {" "}
                       <ExpandedProduct
                         product={p}
@@ -2692,7 +2674,8 @@ export function ProductsTab({
                         onSave={savePrice}
                         onInventoryChanged={reload}
                         showToast={showToast}
-                      />{" "}
+                        onClose={() => setExpanded(null)}
+                      />
                     </TD>
                   </TR>
                 ),
@@ -2717,34 +2700,8 @@ export function ProductsTab({
         </Card>
       )}
       {totalProducts > PER_PAGE && (
-        <div className="flex justify-between items-center">
-          {" "}
-          <div className="text-ui-body text-ink-secondary">
-            Showing {(page - 1) * PER_PAGE + 1}–
-            {Math.min(page * PER_PAGE, totalProducts)} of {totalProducts}{" "}
-            products
-          </div>{" "}
-          <div className="flex gap-[6px]">
-            {" "}
-            <Button
-              disabled={page <= 1}
-              onClick={() => setPage((p) => p - 1)}
-              variant="secondary"
-            >
-              ← Prev
-            </Button>{" "}
-            <span className="text-ui-body text-zinc-900">
-              {page} / {Math.ceil(totalProducts / PER_PAGE)}
-            </span>{" "}
-            <Button
-              disabled={page >= Math.ceil(totalProducts / PER_PAGE)}
-              onClick={() => setPage((p) => p + 1)}
-              variant="secondary"
-            >
-              Next →
-            </Button>{" "}
-          </div>{" "}
-        </div>
+        <TablePagination label="Products" page={page} totalPages={Math.ceil(totalProducts / PER_PAGE)} total={totalProducts}
+          pageSize={PER_PAGE} itemLabel="products" onPageChange={setPage} />
       )}
     </div>
   );
@@ -3343,6 +3300,24 @@ const COMPLETION_SERVICE_LINES = [
   },
 ];
 
+// One tap picks a line. null = the whole-list choice ("All" or "Not tagged").
+function ServiceLineChoices({ name, wholeLabel, lines, onChange }) {
+  const picked = lines || [];
+  return (
+    <div role="group" aria-label={name} className="grid grid-cols-2 gap-x-3 md:flex md:flex-wrap md:gap-x-5">
+      <Checkbox label={wholeLabel} checked={!lines} onChange={(e) => onChange(e.target.checked ? null : [])} />
+      {COMPLETION_SERVICE_LINES.map(({ id, label }) => (
+        <Checkbox
+          key={id}
+          label={label}
+          checked={picked.includes(id)}
+          onChange={(e) => onChange(e.target.checked ? [...picked, id] : picked.filter((x) => x !== id))}
+        />
+      ))}
+    </div>
+  );
+}
+
 // Auto-reorder + per-visit consumable authoring for one product: its own
 // form state and save path (PUT /admin/inventory/:id).
 function AutoReorderEditor({
@@ -3390,145 +3365,49 @@ function AutoReorderEditor({
       setAutoSaving(false);
     }
   };
+  const unit = product.inventoryUnit ? ` (${unitText(product.inventoryUnit)})` : "";
+  const picked = vendors.find((v) => String(v.id) === String(autoForm.autoReorderVendorId));
+  const isStickerMule = Number(picked?.code) === 25 || /sticker\s*mule/i.test(String(picked?.name || ""));
+  const set = (field) => (e) => setAutoForm((f) => ({ ...f, [field]: e.target.value }));
   return (
-    <div className="mb-[12px]">
-      <div className="text-ui-body text-ink-secondary mb-[6px]">
-        Auto-reorder
+    <DetailSection title="Auto-reorder">
+      <Checkbox
+        label="Reorder when low"
+        checked={!!autoForm.autoReorderEnabled}
+        onChange={(e) => setAutoForm((f) => ({ ...f, autoReorderEnabled: e.target.checked }))}
+      />
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Reorder from" className="col-span-full">
+          <Select value={autoForm.autoReorderVendorId} onChange={set("autoReorderVendorId")}>
+            <option value="">No vendor</option>
+            {vendors.map((v) => (
+              <option key={v.id} value={v.id}>{v.name}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label={`Reorder amount${unit}`}>
+          <Input type="number" inputMode="decimal" step="0.0001" min="0" value={autoForm.reorderQuantity} onChange={set("reorderQuantity")} />
+        </Field>
+        <Field label={`Used per visit${unit}`}>
+          <Input type="number" inputMode="decimal" step="0.0001" min="0" value={autoForm.perCompletionUsage} onChange={set("perCompletionUsage")} />
+        </Field>
       </div>
-      <div className="flex gap-[8px] items-center flex-wrap text-ui-body">
-        <Checkbox
-          label="Reorder when low"
-          checked={!!autoForm.autoReorderEnabled}
-          onChange={(e) =>
-            setAutoForm((f) => ({
-              ...f,
-              autoReorderEnabled: e.target.checked,
-            }))
-          }
-        />
-        <Select
-          value={autoForm.autoReorderVendorId}
-          onChange={(e) =>
-            setAutoForm((f) => ({
-              ...f,
-              autoReorderVendorId: e.target.value,
-            }))
-          }
-          className="w-[160px]"
-        >
-          <option value="">No vendor</option>
-          {vendors.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.name}
-            </option>
-          ))}
-        </Select>
-        <Input
-          type="number"
-          step="0.0001"
-          min="0"
-          placeholder="Reorder qty"
-          title="Quantity to request when stock reaches the low-stock threshold"
-          value={autoForm.reorderQuantity}
-          onChange={(e) =>
-            setAutoForm((f) => ({
-              ...f,
-              reorderQuantity: e.target.value,
-            }))
-          }
-          className="w-[100px]"
-        />
-
-        <Input
-          type="number"
-          step="0.0001"
-          min="0"
-          placeholder="Used per visit"
-          title="Units consumed by every completed visit (yard-sign kit items); blank = not a per-visit consumable"
-          value={autoForm.perCompletionUsage}
-          onChange={(e) =>
-            setAutoForm((f) => ({
-              ...f,
-              perCompletionUsage: e.target.value,
-            }))
-          }
-          className="w-[110px]"
-        />
-
-        <Button
-          type="button"
-          onClick={saveAutoReorder}
-          disabled={autoSaving}
-          variant="primary"
-        >
-          {autoSaving ? "Saving…" : "Save"}
+      <div className="ui-label">Used on</div>
+      <ServiceLineChoices
+        name="Used on"
+        wholeLabel="All"
+        lines={autoForm.perCompletionServiceLines}
+        onChange={(lines) => setAutoForm((f) => ({ ...f, perCompletionServiceLines: lines }))}
+      />
+      <Button onClick={saveAutoReorder} disabled={autoSaving} variant="primary" className="w-full md:w-auto">
+        {autoSaving ? "Saving…" : "Save auto-reorder"}
+      </Button>
+      {isStickerMule && (
+        <Button variant="ghost" className="w-full md:w-auto" onClick={() => navigate({ search: "?tab=restock" })}>
+          Open Sticker Mule limits
         </Button>
-      </div>
-      <div
-        title="Which completed visits consume this item. All = every service line."
-        className="flex gap-[10px] items-center flex-wrap text-ui-body mt-[6px]"
-      >
-        <span className="text-ink-secondary">Used on:</span>
-        <Checkbox
-          label="All"
-          checked={autoForm.perCompletionServiceLines == null}
-          onChange={(e) =>
-            setAutoForm((f) => ({
-              ...f,
-              perCompletionServiceLines: e.target.checked ? null : [],
-            }))
-          }
-        />
-        {COMPLETION_SERVICE_LINES.map((line) => {
-          const scoped = Array.isArray(autoForm.perCompletionServiceLines);
-          const on =
-            scoped && autoForm.perCompletionServiceLines.includes(line.id);
-          return (
-            <Checkbox
-              key={line.id}
-              label={line.label}
-              disabled={!scoped}
-              checked={on}
-              onChange={(e) =>
-                setAutoForm((f) => {
-                  const cur = Array.isArray(f.perCompletionServiceLines)
-                    ? f.perCompletionServiceLines
-                    : [];
-                  return {
-                    ...f,
-                    perCompletionServiceLines: e.target.checked
-                      ? [...new Set([...cur, line.id])]
-                      : cur.filter((x) => x !== line.id),
-                  };
-                })
-              }
-            />
-          );
-        })}
-      </div>
-      {(() => {
-        const picked = vendors.find(
-          (v) => String(v.id) === String(autoForm.autoReorderVendorId),
-        );
-        const isStickerMule =
-          Number(picked?.code) === 25 ||
-          /sticker\s*mule/i.test(String(picked?.name || ""));
-        if (!isStickerMule) return null;
-        return (
-          <div className="mt-[6px] text-ui-caption text-ink-secondary">
-            Sticker Mule auto-reorder switch and spending limits are managed on the{" "}
-            <button
-              type="button"
-              className="underline text-zinc-900 bg-transparent border-0 p-0 cursor-pointer"
-              onClick={() => navigate({ search: "?tab=restock" })}
-            >
-              Restock tab
-            </button>
-            .
-          </div>
-        );
-      })()}
-    </div>
+      )}
+    </DetailSection>
   );
 }
 // Which service lines apply this product (products_catalog.service_lines).
@@ -3539,7 +3418,6 @@ function ServiceLinesEditor({ product, showToast, onInventoryChanged }) {
     Array.isArray(product.serviceLines) ? product.serviceLines : null,
   );
   const [saving, setSaving] = useState(false);
-  const tagged = Array.isArray(lines);
   const saveServiceLines = async () => {
     setSaving(true);
     try {
@@ -3556,40 +3434,12 @@ function ServiceLinesEditor({ product, showToast, onInventoryChanged }) {
     }
   };
   return (
-    <div className="mb-[12px]">
-      <div className="text-ui-body text-ink-secondary mb-[6px]">
-        Service lines
-      </div>
-      <div
-        title="Which service lines apply this product. The tech lawn sheet lists Lawn products only; Not tagged = the sheets go by the category."
-        className="flex gap-[10px] items-center flex-wrap text-ui-body"
-      >
-        <span className="text-ink-secondary">Applied on:</span>
-        <Checkbox
-          label="Not tagged"
-          checked={!tagged}
-          onChange={(e) => setLines(e.target.checked ? null : [])}
-        />
-        {COMPLETION_SERVICE_LINES.map((line) => (
-          <Checkbox
-            key={line.id}
-            label={line.label}
-            disabled={!tagged}
-            checked={tagged && lines.includes(line.id)}
-            onChange={(e) =>
-              setLines((cur) =>
-                e.target.checked
-                  ? [...new Set([...(cur || []), line.id])]
-                  : (cur || []).filter((x) => x !== line.id),
-              )
-            }
-          />
-        ))}
-        <Button type="button" onClick={saveServiceLines} disabled={saving} variant="primary">
-          {saving ? "Saving…" : "Save"}
-        </Button>
-      </div>
-    </div>
+    <DetailSection title="Service lines">
+      <ServiceLineChoices name="Service lines" wholeLabel="Not tagged" lines={lines} onChange={setLines} />
+      <Button onClick={saveServiceLines} disabled={saving} variant="primary" className="w-full md:w-auto">
+        {saving ? "Saving…" : "Save service lines"}
+      </Button>
+    </DetailSection>
   );
 }
 // Whether the Bid kit product list prints this product under "Products proposed for bid work" (products_catalog.bid_list), for a
@@ -3605,7 +3455,7 @@ function BidListEditor({ product, showToast, onInventoryChanged }) {
         method: "PUT",
         body: JSON.stringify({ bidList: onList }),
       });
-      showToast?.("Bid kit product list setting saved");
+      showToast?.("Saved. Sign off the bid kit product list again.");
       onInventoryChanged?.();
     } catch (e) {
       showToast?.(`Failed: ${e.message}`);
@@ -3614,26 +3464,105 @@ function BidListEditor({ product, showToast, onInventoryChanged }) {
     }
   };
   return (
-    <div className="mb-[12px]">
-      <div className="text-ui-body text-ink-secondary mb-[6px]">
-        Bid kit product list
-      </div>
-      <div className="flex gap-[10px] items-center flex-wrap text-ui-body">
-        <Checkbox
-          label="Show on the Bid kit product list (bid work)"
-          checked={onList}
-          onChange={(e) => setOnList(e.target.checked)}
-        />
-        <Button type="button" onClick={saveBidList} disabled={saving} variant="primary">
-          {saving ? "Saving…" : "Save"}
-        </Button>
-      </div>
-      <div className="text-ui-body text-ink-secondary mt-[4px]">
-        Adds this product under &apos;Products proposed for bid work&apos;. You sign off the list again after a change.
-      </div>
+    <DetailSection title="Bid kit product list">
+      <Checkbox
+        label="Show on the Bid kit product list (bid work)"
+        checked={onList}
+        onChange={(e) => setOnList(e.target.checked)}
+      />
+      <Button onClick={saveBidList} disabled={saving} variant="primary" className="w-full md:w-auto">
+        {saving ? "Saving…" : "Save bid list"}
+      </Button>
+    </DetailSection>
+  );
+}
+function AddPriceForm({ vendors, onSave }) {
+  const choices = vendors.filter((v) => v.active);
+  const [vendorId, setVendorId] = useState("");
+  const [price, setPrice] = useState("");
+  const [qty, setQty] = useState("");
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    // A refused price stays in the form, to be fixed and sent again.
+    if (await onSave(vendorId || choices[0]?.id, price, qty)) {
+      setPrice("");
+      setQty("");
+    }
+    setSaving(false);
+  };
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <Field label="Vendor" className="col-span-full">
+        <Select value={vendorId || choices[0]?.id} onChange={(e) => setVendorId(e.target.value)} disabled={saving}>
+          {choices.map((v) => (
+            <option key={v.id} value={v.id}>{v.name}</option>
+          ))}
+        </Select>
+      </Field>
+      <Field label="Price">
+        <Input value={price} onChange={(e) => setPrice(e.target.value)} type="number" inputMode="decimal" step="0.01" min="0" disabled={saving} />
+      </Field>
+      <Field label="Quantity">
+        <Input value={qty} onChange={(e) => setQty(e.target.value)} placeholder="e.g. 32 oz" disabled={saving} />
+      </Field>
+      <Button onClick={save} disabled={saving || !(Number(price) > 0)} variant="primary" className="col-span-full">
+        Add Price
+      </Button>
     </div>
   );
 }
+function VendorPriceRow({ vp }) {
+  const unitCost =
+    formatUnitPriceList(vp.unitPrices) ||
+    (vp.normalizedUnitPrice != null && vp.normalizedUnit && formatUnitCost(vp.normalizedUnitPrice, vp.normalizedUnit));
+  const href = safeExternalHref(vp.url);
+  return (
+    <li className="inv-line">
+      <span className="font-medium">{vp.vendorName}{vp.isBest && <span className="text-[var(--waves-ocean)]"> · Best</span>}</span>
+      <span className="u-nums font-medium">{formatMoney(vp.price)}</span>
+      <span className="inv-line-meta u-nums">
+        {[
+          vp.quantity,
+          unitCost,
+          vp.sourceType && String(vp.sourceType).replace(/_/g, " "),
+          vp.availability,
+          vp.branchLocation,
+          vp.confidenceScore != null && `${Math.round(vp.confidenceScore * 100)}% conf`,
+          vp.lastChecked && formatETDate(vp.lastChecked),
+        ].filter(Boolean).join(" · ")}
+      </span>
+      {href && (
+        <a href={href} target="_blank" rel="noopener noreferrer" className="col-span-full inline-flex min-h-11 items-center justify-self-start text-zinc-900 underline underline-offset-2">
+          Open vendor page
+        </a>
+      )}
+    </li>
+  );
+}
+
+function ProductFacts({ product }) {
+  const unit = unitText(product.inventoryUnit);
+  const facts = [
+    ["Formulation", product.formulation],
+    ["Size (oz)", product.unitSizeOz],
+    ["SKU", product.sku],
+    ["Stock", product.inventoryOnHand != null ? `${product.inventoryOnHand} ${unit}` : "not set"],
+    ["Low at", product.lowStockThreshold != null && `${product.lowStockThreshold} ${unit}`],
+  ];
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-1 pb-3 text-ui-body">
+      {facts.filter(([, value]) => value).map(([label, value]) => (
+        <span key={label} className="text-ink-secondary">
+          {label}: <span className="text-zinc-900">{value}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+// Everything below the facts is authored by the owner only: the server refuses a
+// technician's write and sends them no prices (owner 2026-10-03, "narrow").
 function ExpandedProduct({
   labelPipelineEnabled,
   labelRatesEnabled,
@@ -3643,221 +3572,38 @@ function ExpandedProduct({
   onSave,
   onInventoryChanged,
   showToast,
+  onClose,
 }) {
   usePublishIntelligenceBarPageData({ product_id: product.id });
-  const [vendorId, setVendorId] = useState(vendors[0]?.id || "");
-  const [price, setPrice] = useState("");
-  const [qty, setQty] = useState("");
+  const shared = { product, showToast, onInventoryChanged };
+  // Back to the row that was opened, so a long detail does not leave the reader lost.
+  const close = (event) => {
+    const row = event.currentTarget.closest("tr")?.previousElementSibling;
+    onClose();
+    row?.querySelector("button")?.focus();
+  };
   return (
-    <div className="p-[12px]">
-      {" "}
-      <div className="flex gap-[16px] mb-[12px] flex-wrap text-ui-body">
-        {product.formulation && (
-          <span className="text-ink-secondary">
-            Formulation:{" "}
-            <span className="text-zinc-900">{product.formulation}</span>
-          </span>
-        )}
-        {product.unitSizeOz && (
-          <span className="text-ink-secondary">
-            Size (oz):{" "}
-            <span className="text-zinc-900">{product.unitSizeOz}</span>
-          </span>
-        )}
-        {product.sku && (
-          <span className="text-ink-secondary">
-            SKU: <span className="text-zinc-900">{product.sku}</span>
-          </span>
-        )}
-        <span className="text-ink-secondary">
-          Stock:{" "}
-          <span>
-            {product.inventoryOnHand != null
-              ? <>{product.inventoryOnHand} {unitText(product.inventoryUnit)}</>
-              : "not set"}
-          </span>
-        </span>
-        {product.lowStockThreshold != null && (
-          <span className="text-ink-secondary">
-            Low at:{" "}
-            <span className="text-zinc-900">
-              {product.lowStockThreshold} {unitText(product.inventoryUnit)}
-            </span>
-          </span>
-        )}
-      </div>
-      {/* Authoring only: PUT /admin/inventory/:id is requireAdmin, so a
-           technician would only ever see a 403 here. */}
+    <div className="p-3">
+      <ProductFacts product={product} />
       {canAuthor && (
-        <ServiceLinesEditor
-          product={product}
-          showToast={showToast}
-          onInventoryChanged={onInventoryChanged}
-        />
-      )}
-      {canAuthor && (
-        <BidListEditor
-          key={`bid-${product.id}-${product.bidList === true}`}
-          product={product}
-          showToast={showToast}
-          onInventoryChanged={onInventoryChanged}
-        />
-      )}
-      {canAuthor && (
-        <AutoReorderEditor
-          product={product}
-          vendors={vendors}
-          showToast={showToast}
-          onInventoryChanged={onInventoryChanged}
-        />
-      )}
-      {canAuthor && labelPipelineEnabled && (
-        <ProductLabelReview key={product.id} product={product} />
-      )}
-      {canAuthor && labelRatesEnabled && (
-        <ProductLabelReview
-          key={`rates-${product.id}`}
-          product={product}
-          kind="rates"
-        />
-      )}
-      {/* Vendor prices are owner-only (owner 2026-10-03, "narrow"); the
-           server already sends a technician none. */}
-      {canAuthor && product.vendorPricing.length > 0 && (
-        <div className="mb-[12px]">
-          {" "}
-          <div className="text-ui-body text-ink-secondary mb-[6px]">
-            Vendor Prices
-          </div>{" "}
-          <div className="grid gap-[4px]">
-            {product.vendorPricing.map((vp, i) => (
-              <div
-                key={i}
-                className="flex flex-wrap items-center gap-[12px] text-ui-body"
-              >
-                {" "}
-                <span className="text-zinc-900 font-medium min-w-[140px]">
-                  {vp.vendorName}
-                </span>{" "}
-                <span className="u-nums">${vp.price.toFixed(2)}</span>
-                {vp.quantity && (
-                  <span className="text-ink-secondary u-nums">{vp.quantity}</span>
-                )}
-                {(() => {
-                  const unitLabel =
-                    formatUnitPriceList(vp.unitPrices) ||
-                    (vp.normalizedUnitPrice != null && vp.normalizedUnit
-                      ? formatUnitCost(
-                          vp.normalizedUnitPrice,
-                          vp.normalizedUnit,
-                        )
-                      : null);
-                  return unitLabel ? (
-                    <span className="text-ink-secondary text-ui-body">
-                      {unitLabel}
-                    </span>
-                  ) : null;
-                })()}
-                {vp.sourceType && (
-                  <Badge tone="neutral">
-                    {String(vp.sourceType).replace(/_/g, " ")}
-                  </Badge>
-                )}
-                {vp.availability && (
-                  <span className="text-ink-secondary text-ui-body">
-                    {vp.availability}
-                  </span>
-                )}
-                {vp.branchLocation && (
-                  <span className="text-ink-secondary text-ui-body">
-                    {vp.branchLocation}
-                  </span>
-                )}
-                {vp.confidenceScore != null && (
-                  <span className="text-ink-secondary text-ui-body">
-                    {Math.round(vp.confidenceScore * 100)}% conf
-                  </span>
-                )}
-                {vp.isBest && <Badge tone="neutral">Best</Badge>}
-                {vp.url && (
-                  <a
-                    href={vp.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-zinc-900 text-ui-body underline underline-offset-2"
-                  >
-                    Open
-                  </a>
-                )}
-                {vp.lastChecked && (
-                  <span className="text-ink-secondary text-ui-body">
-                    {new Date(vp.lastChecked).toLocaleDateString()}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>{" "}
+        <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
+          <ProductStockPanel {...shared} />
+          <DetailSection title="Vendor prices">
+            {product.vendorPricing.length > 0 && (
+              <ul className="m-0 list-none p-0">
+                {product.vendorPricing.map((vp, i) => <VendorPriceRow key={i} vp={vp} />)}
+              </ul>
+            )}
+            <AddPriceForm vendors={vendors} onSave={(...values) => onSave(product.id, ...values)} />
+          </DetailSection>
+          <AutoReorderEditor {...shared} vendors={vendors} />
+          <ServiceLinesEditor {...shared} />
+          <BidListEditor key={`bid-${product.id}-${product.bidList === true}`} {...shared} />
+          {labelPipelineEnabled && <ProductLabelReview product={product} />}
+          {labelRatesEnabled && <ProductLabelReview product={product} kind="rates" />}
         </div>
       )}
-      {/* Prices and stock are authored by the owner only (PUT .../pricing and
-          POST .../adjust are admin-only): a technician reads them. */}
-      {canAuthor && (
-        <div className="flex flex-wrap gap-[8px] items-end">
-          {" "}
-          <Field label="Vendor">
-            <Select
-              value={vendorId}
-              onChange={(e) => setVendorId(e.target.value)}
-              className="w-[160px]"
-            >
-              {vendors
-                .filter((v) => v.active)
-                .map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name}
-                  </option>
-                ))}
-            </Select>
-          </Field>{" "}
-          <Field label="Price">
-            <Input
-              value={price}
-              onChange={(e) => setPrice(e.target.value)}
-              type="number"
-              step="0.01"
-              placeholder="0.00"
-              className="w-[100px]"
-            />
-          </Field>{" "}
-          <Field label="Quantity">
-            <Input
-              value={qty}
-              onChange={(e) => setQty(e.target.value)}
-              placeholder="e.g. 32 oz"
-              className="w-[120px]"
-            />
-          </Field>{" "}
-          <Button
-            onClick={() => {
-              if (price) {
-                onSave(product.id, vendorId, price, qty);
-                setPrice("");
-                setQty("");
-              }
-            }}
-            variant="primary"
-          >
-            Add Price
-          </Button>{" "}
-        </div>
-      )}{" "}
-      {canAuthor && (
-        <ProductStockPanel
-          product={product}
-          showToast={showToast}
-          onInventoryChanged={onInventoryChanged}
-        />
-      )}
+      <Button variant="ghost" className="w-full xl:hidden" onClick={close}>Close</Button>
     </div>
   );
 }

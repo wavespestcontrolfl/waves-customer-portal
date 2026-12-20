@@ -28,7 +28,7 @@ import {
   Card,
   CardBody,
   Select,
-  Input,
+  SearchInput,
   Table,
   THead,
   TR,
@@ -304,7 +304,6 @@ function QuickActions({ onSelectTab }) {
               onSelectTab("subscribers");
             }}
             className="inline-block mt-3"
-            variant="secondary"
           >
             Go to subscribers →
           </Button>{" "}
@@ -564,7 +563,6 @@ function DashboardView({
               type="button"
               onClick={() => onSelectTab("history")}
               className=""
-              variant="secondary"
             >
               View all →
             </Button>
@@ -868,7 +866,7 @@ function EventInboxView() {
           type="button"
           onClick={() => setSourcesOpen(!sourcesOpen)}
           className="w-full text-left"
-          variant="secondary"
+          variant="ghost"
         >
           <span className="text-ui-body font-medium text-ink-primary">
             Event Sources ({sources.length})
@@ -921,7 +919,6 @@ function EventInboxView() {
               onClick={() => setStatusFilter(s)}
               className="rounded-sm"
               aria-pressed={statusFilter === s}
-              variant={statusFilter === s ? "primary" : "secondary"}
             >
               {s}
               {counts[s] != null ? ` (${counts[s]})` : ""}
@@ -970,12 +967,10 @@ function EventInboxView() {
               Search
             </label>
             <div className="flex gap-1">
-              <Input
-                type="text"
+              <SearchInput
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && doSearch()}
-                placeholder="Search event titles..."
                 className="flex-1"
                 aria-label="Search"
               />
@@ -984,7 +979,6 @@ function EventInboxView() {
                 onClick={doSearch}
                 aria-label="Search"
                 className=""
-                variant="secondary"
               >
                 <Search size={13} strokeWidth={1.75} aria-hidden />
               </Button>
@@ -1042,7 +1036,7 @@ function EventInboxView() {
       {loadError && (
         <div className="flex items-center justify-between gap-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-alert-fg">
           <span>{loadError}</span>
-          <Button type="button" onClick={() => fetchEvents()} variant="secondary">
+          <Button type="button" onClick={() => fetchEvents()}>
             Retry
           </Button>
         </div>
@@ -1185,7 +1179,6 @@ function EventInboxView() {
                             }
                             className=""
                             title="Approve"
-                            variant="secondary"
                             aria-label="Approve"
                           >
                             <Check size={13} strokeWidth={2} />
@@ -1202,7 +1195,7 @@ function EventInboxView() {
                           }
                           className=""
                           title="Reject"
-                          variant="secondary"
+                          variant="ghost"
                           aria-label="Reject"
                         >
                           <X size={13} strokeWidth={2} />
@@ -1218,7 +1211,6 @@ function EventInboxView() {
                           }
                           className=""
                           title="Feature"
-                          variant="secondary"
                           aria-label="Feature"
                         >
                           <Star size={13} strokeWidth={2} />
@@ -1420,7 +1412,6 @@ export default function NewsletterPage() {
                   key={leafKey}
                   type="button"
                   onClick={() => setTab(leafKey)}
-                  variant={active ? "primary" : "secondary"}
                   aria-pressed={active}
                 >
                   {LeafIcon && (

@@ -79,6 +79,9 @@ describe('inventory product detail', () => {
     await screen.findByText(/Stock:/);
     expect(screen.queryByRole('button', { name: 'Add Price' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Apply Adjustment' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    const table = screen.getByRole('table');
+    expect(table.tBodies[0].rows[0].cells).toHaveLength(table.tHead.rows[0].cells.length);
   });
 
   // Owner 2026-10-03, "narrow": vendors, vendor prices and stock movements
@@ -88,7 +91,7 @@ describe('inventory product detail', () => {
     mount(`tab=products&search=Synthetic&productId=${productId}`, 'technician');
     await screen.findByText(/Stock:/);
     expect(screen.queryByText('Synthetic Vendor')).not.toBeInTheDocument();
-    expect(screen.queryByText('Vendor Prices')).not.toBeInTheDocument();
+    expect(screen.queryByText('Vendor prices')).not.toBeInTheDocument();
     expect(screen.queryByText('Movement History')).not.toBeInTheDocument();
     const urls = fetch.mock.calls.map(([url]) => String(url));
     expect(urls.some((u) => u.includes('/inventory?'))).toBe(true);

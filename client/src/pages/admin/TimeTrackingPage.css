@@ -1,27 +1,30 @@
 html.admin-app {
-  --staff-bg: #F4F4F5;
-  --staff-card: #FFFFFF;
-  --staff-subtle: #F1F5F9;
-  --staff-border: #E4E4E7;
-  --staff-input: #FFFFFF;
-  --staff-input-border: #D4D4D8;
-  --staff-accent: #18181B;
-  --staff-on-solid: #FFFFFF;
-  --staff-text: #27272A;
-  --staff-heading: #09090B;
-  --staff-muted: #71717A;
-  --staff-green: #15803D;
-  --staff-green-bg: #DCFCE7;
-  --staff-amber: #A16207;
-  --staff-amber-bg: #FEF3C7;
-  --staff-amber-ink: #78350F;
-  --staff-red: #991B1B;
-  --staff-red-bg: #FEF2F2;
-  --staff-zinc-strong: #3F3F46;
-  --staff-zinc-mid: #52525B;
-  --staff-doc-icon-bg: #F1F7FA;
-  --staff-doc-icon-border: #D5DEE5;
-  --staff-doc-icon-fg: #04395E;
+  --staff-action: var(--waves-gold);
+  --staff-action-border: var(--waves-gold-border);
+  --staff-action-ink: var(--waves-gold-ink);
+  --staff-bg: #f3f7fa;
+  --staff-card: #ffffff;
+  --staff-subtle: #edf5fb;
+  --staff-border: #d7e4ef;
+  --staff-input: #ffffff;
+  --staff-input-border: #bfd2e2;
+  --staff-accent: #065a8c;
+  --staff-on-solid: #ffffff;
+  --staff-text: #1b2c5b;
+  --staff-heading: #1b2c5b;
+  --staff-muted: #475569;
+  --staff-green: #047857;
+  --staff-green-bg: #ecfdf5;
+  --staff-amber: #b45309;
+  --staff-amber-bg: #fffbeb;
+  --staff-amber-ink: #92400e;
+  --staff-red: #c8312f;
+  --staff-red-bg: #fef2f2;
+  --staff-zinc-strong: #475569;
+  --staff-zinc-mid: #64748b;
+  --staff-doc-icon-bg: #e3f5fd;
+  --staff-doc-icon-border: #b8e3fa;
+  --staff-doc-icon-fg: #065a8c;
 }
 
 @media not print {
@@ -32,22 +35,22 @@ html.admin-app {
     --staff-border: #2c313a;
     --staff-input: #14171a;
     --staff-input-border: #3d4450;
-    --staff-accent: #e2ecf8;
+    --staff-accent: #7dd3fc;
     --staff-on-solid: #111315;
-    --staff-text: #d1d6de;
-    --staff-heading: #f4f5f6;
-    --staff-muted: #9aa2af;
-    --staff-green: #4ade80;
-    --staff-green-bg: rgba(74, 222, 128, 0.16);
+    --staff-text: #f4f5f6;
+    --staff-heading: #e2ecf8;
+    --staff-muted: #b4bac4;
+    --staff-green: #34d399;
+    --staff-green-bg: rgba(16, 185, 129, 0.16);
     --staff-amber: #fbbf24;
-    --staff-amber-bg: rgba(251, 191, 36, 0.16);
+    --staff-amber-bg: rgba(245, 158, 11, 0.16);
     --staff-amber-ink: #fde68a;
     --staff-red: #f87171;
-    --staff-red-bg: rgba(248, 113, 113, 0.16);
-    --staff-zinc-strong: #d1d6de;
-    --staff-zinc-mid: #b4bac4;
-    --staff-doc-icon-bg: rgba(56, 189, 248, 0.16);
-    --staff-doc-icon-border: rgba(125, 211, 252, 0.32);
+    --staff-red-bg: rgba(248, 113, 113, 0.14);
+    --staff-zinc-strong: #b4bac4;
+    --staff-zinc-mid: #9aa2af;
+    --staff-doc-icon-bg: rgba(56, 189, 248, 0.18);
+    --staff-doc-icon-border: rgba(125, 211, 252, 0.35);
     --staff-doc-icon-fg: #7dd3fc;
   }
 }
@@ -62,7 +65,7 @@ html.admin-app {
    are never overridden by !important element rules. */
 .staff-legacy button {
   min-height: 44px;
-  border-radius: 4px;
+  border-radius: 10px;
   font-size: 14px !important;
   line-height: 1.3;
 }
@@ -71,7 +74,7 @@ html.admin-app {
 .staff-legacy select,
 .staff-legacy textarea {
   min-height: 44px;
-  border-radius: 4px;
+  border-radius: 10px;
   font-size: 16px !important;
 }
 
