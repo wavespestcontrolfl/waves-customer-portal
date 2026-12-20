@@ -330,6 +330,20 @@ describe("CustomerSmsPanel", () => {
     expect(sessionStorage.getItem("c360:sms-draft:staff-a:cust-a")).toBeNull();
   });
 
+  it("on a phone Return adds a line and sends nothing; only the button sends", async () => {
+    mobileState.isMobile = true;
+    adminFetch.mockImplementation(async (path) => (path.includes("/comms") ? { comms: [] } : { sent: true }));
+    render(<CustomerSmsPanel customer={CUSTOMER_A} open onClose={vi.fn()} />);
+    const box = await screen.findByLabelText(/Message to Avery Sample/);
+    fireEvent.change(box, { target: { value: "Hello" } });
+    const sends = () => adminFetch.mock.calls.filter(([p]) => p === "/admin/communications/sms");
+    // fireEvent answers true when nothing stopped the key: the box adds its own line.
+    expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(true);
+    expect(sends()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+    await waitFor(() => expect(sends()).toHaveLength(1));
+  });
+
   it("links to the full conversation in the inbox and closes on Escape", async () => {
     adminFetch.mockImplementation(async (path) => (path.includes("/comms") ? thread() : {}));
     const onClose = vi.fn();

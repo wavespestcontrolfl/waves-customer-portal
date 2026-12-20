@@ -276,7 +276,7 @@ export default function PropertyLookupResult({ profile, form, meta, refreshing, 
         </div>
       )}
       <div className="mt-3">
-        <Button variant="secondary" size="md" onClick={onRefresh} disabled={refreshing}>
+        <Button size="md" onClick={onRefresh} disabled={refreshing}>
           {refreshing ? "Refreshing records…" : "Refresh property records"}
         </Button>
       </div>

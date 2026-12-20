@@ -1,5 +1,6 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from "react";
-import { ActionFeedback, Button } from "../ui";
+import { ActionFeedback, Button, SearchInput, useConfirmDialog } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
 
 // "Same family" link between customer profiles (owner 2026-11-04). Staff group
@@ -7,9 +8,6 @@ import { adminFetch } from "../../utils/admin-fetch";
 // GET/POST/DELETE /admin/customers/:id/multi-home-family are requireAdmin, so
 // the parent panel mounts this only for an admin; a technician sees nothing.
 // Linking sends nothing and changes no price.
-
-const inputCls =
-  "w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring";
 
 function customerName(c) {
   return [c.firstName, c.lastName].filter(Boolean).join(" ") || c.companyName || "Unnamed customer";
@@ -27,39 +25,32 @@ function pickerBadges(c) {
 function LinkPicker({ query, onQuery, searchFailed, results, picked, onPick, busy, onCancel, onLink }) {
   return (
     <div className="mt-2 flex flex-col gap-2">
-      <label className="flex flex-col gap-1 text-ui-label text-zinc-900">
-        Search customers
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => onQuery(e.target.value)}
-          placeholder="Name, phone or email"
-          className={inputCls}
-        />
-      </label>
-      {searchFailed && <div className="text-ui-label text-alert-fg">The search did not load. Type again to retry.</div>}
+      <div className="text-14 text-ink-secondary">
+        Profiles linked here count as one family for the 10% Multi-Home Discount. Linking sends nothing and changes no price.
+      </div>
+      <SearchInput aria-label="Search customers" value={query} onChange={(e) => onQuery(e.target.value)} />
+      {searchFailed && <div className="text-14 text-alert-fg">The search did not load. Type again to retry.</div>}
       {Array.isArray(results) && results.length === 0 && (
-        <div className="text-ui-label text-ink-secondary">No customer matches.</div>
+        <div className="text-14 text-ink-secondary">No customer matches.</div>
       )}
       {Array.isArray(results) && results.length > 0 && (
         <ul className="flex flex-col gap-1 list-none m-0 p-0">
           {results.map((c) => (
             <li key={c.id}>
-              <button
-                type="button"
+              <Button
                 aria-pressed={picked?.id === c.id}
                 onClick={() => onPick(c)}
-                className={`w-full text-left border border-hairline border-solid rounded-sm px-3 py-1.5 text-ui-label ${picked?.id === c.id ? "border-zinc-900 bg-zinc-50" : "border-zinc-200 bg-white"}`}
+                className="w-full !justify-start text-left"
               >
                 {customerName(c)}{c.address ? ` · ${c.address}` : ""}{pickerBadges(c)}
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
       )}
-      <div className="flex gap-2 justify-end">
-        <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={onCancel}>Cancel</Button>
-        <Button type="button" size="sm" disabled={!picked || busy} onClick={onLink}>{busy ? "Linking…" : "Link"}</Button>
+      <div className="grid grid-cols-2 gap-2">
+        <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={onCancel}>Cancel</Button>
+        <Button type="button" variant="primary" className="w-full" disabled={!picked || busy} onClick={onLink}>{busy ? "Linking…" : "Link"}</Button>
       </div>
     </div>
   );
@@ -68,29 +59,16 @@ function LinkPicker({ query, onQuery, searchFailed, results, picked, onPick, bus
 function FamilyMemberRow({ member }) {
   return (
     <div className="py-2" data-testid="same-family-member">
-      <div className="text-ui-body text-zinc-900 break-words">
+      <div className="text-14 text-zinc-900 break-words">
         <a href={`/admin/customers/${encodeURIComponent(member.id)}`} className="underline decoration-zinc-300 hover:decoration-zinc-900 text-zinc-900">
           {member.name}
         </a>
       </div>
-      {member.address && <div className="text-ui-label text-ink-secondary break-words">{member.address}</div>}
-      {!member.active && <div className="text-ui-label text-ink-secondary">Inactive profile (does not count until active)</div>}
+      {member.address && <div className="text-14 text-ink-secondary break-words">{member.address}</div>}
+      {!member.active && <div className="text-14 text-ink-secondary">Inactive profile (does not count until active)</div>}
       {member.active && member.qualifies === false && (
-        <div className="text-ui-label text-ink-secondary">Not in an active customer stage (does not count toward the 10% discount)</div>
+        <div className="text-14 text-ink-secondary">Not in an active customer stage (does not count toward the 10% discount)</div>
       )}
-    </div>
-  );
-}
-
-function UnlinkControl({ busy, confirmingUnlink, onAskUnlink, onKeep, onUnlink }) {
-  if (!confirmingUnlink) {
-    return <Button size="sm" variant="secondary" disabled={busy} onClick={onAskUnlink}>Unlink</Button>;
-  }
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="text-ui-label text-zinc-900">Remove this profile from the family?</span>
-      <Button size="sm" variant="secondary" disabled={busy} onClick={onKeep}>Keep link</Button>
-      <Button size="sm" disabled={busy} onClick={onUnlink}>{busy ? "Removing…" : "Unlink"}</Button>
     </div>
   );
 }
@@ -98,19 +76,19 @@ function UnlinkControl({ busy, confirmingUnlink, onAskUnlink, onKeep, onUnlink }
 // Who is in this profile's family, and the Unlink control. A profile can be in
 // a family with no other member on file (after a merge or a delete); it still
 // gets Unlink so staff can clear it.
-function FamilyMembers({ familyId, others, linking, ...unlinkProps }) {
+function FamilyMembers({ familyId, others, linking, busy, onUnlink }) {
   if (!familyId) {
-    return linking ? null : <div className="text-ui-label text-ink-secondary">Not linked to another profile.</div>;
+    return linking ? null : <div className="text-14 text-ink-secondary">Not linked to another profile.</div>;
   }
   return (
-    <div className="divide-y divide-zinc-200/60">
+    <div className="divide-y divide-zinc-200">
       {others.length === 0 && (
-        <div className="py-2 text-ui-label text-ink-secondary" data-testid="same-family-alone">
+        <div className="py-2 text-14 text-ink-secondary" data-testid="same-family-alone">
           In a family, but no other profile in it is still on file (merged or deleted). Unlink to clear it, then link again.
         </div>
       )}
       {others.map((m) => <FamilyMemberRow key={m.id} member={m} />)}
-      <div className="py-2"><UnlinkControl {...unlinkProps} /></div>
+      <div className="py-2"><Button variant="ghost" disabled={busy} onClick={onUnlink}>{busy ? "Working…" : "Unlink"}</Button></div>
     </div>
   );
 }
@@ -122,7 +100,7 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
   const [loadErr, setLoadErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [actionErr, setActionErr] = useState("");
-  const [confirmingUnlink, setConfirmingUnlink] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [linking, setLinking] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState(null);
@@ -136,7 +114,6 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
     setLoading(true);
     setLoadErr("");
     setActionErr("");
-    setConfirmingUnlink(false);
     setLinking(false);
     adminFetch(`/admin/customers/${customerId}/multi-home-family`)
       .then((d) => {
@@ -207,14 +184,13 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
   };
 
   const unlink = async () => {
-    if (busy) return;
+    if (busy || !(await confirm("Remove this profile from the family?", { title: "Unlink profile", confirmLabel: "Unlink profile" }))) return;
     setBusy(true);
     setActionErr("");
     try {
       const d = await adminFetch(`/admin/customers/${customerId}/multi-home-family`, { method: "DELETE" });
       setMembers(Array.isArray(d?.members) ? d.members : []);
       setFamilyId(d?.familyId || null);
-      setConfirmingUnlink(false);
     } catch (err) {
       setActionErr(err.message || "Could not remove the family link");
     } finally {
@@ -224,19 +200,15 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
 
   return (
     <div className="mt-4 pt-3 border-t border-hairline border-zinc-200" data-testid="same-family-section">
-      <div className="flex items-center justify-between gap-2 mb-2">
-        <div className="ui-label text-ink-secondary">Same family</div>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-2">
+        <div className="text-16 font-semibold text-ink-primary">Same family</div>
         {!linking && !loading && !loadErr && (
-          <Button variant="secondary" size="sm" disabled={busy} onClick={() => { setLinking(true); setActionErr(""); }}>
+          <Button variant="primary" className="w-full sm:w-auto" disabled={busy} onClick={() => { setLinking(true); setActionErr(""); }}>
             Link a profile
           </Button>
         )}
       </div>
-      <div className="text-ui-label text-ink-secondary mb-3">
-        Profiles linked here count as one family for the 10% Multi-Home Discount. Linking sends nothing and changes no price.
-      </div>
-
-      {loading && <div className="text-ui-label text-ink-secondary">Loading…</div>}
+      {loading && <div className="text-14 text-ink-secondary">Loading…</div>}
       {loadErr && <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>{loadErr}</ActionFeedback>}
 
       {!loading && !loadErr && (
@@ -245,9 +217,6 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
           others={others}
           linking={linking}
           busy={busy}
-          confirmingUnlink={confirmingUnlink}
-          onAskUnlink={() => { setConfirmingUnlink(true); setActionErr(""); }}
-          onKeep={() => setConfirmingUnlink(false)}
           onUnlink={unlink}
         />
       )}
@@ -267,8 +236,9 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
       )}
 
       {actionErr && (
-        <div className="mt-2 px-2 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label" role="alert">{actionErr}</div>
+        <div className="mt-2 px-2 py-2 bg-alert-bg text-alert-fg rounded-xs text-14" role="alert">{actionErr}</div>
       )}
+      {confirmDialog}
     </div>
   );
 }

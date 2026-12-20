@@ -14,7 +14,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Input,
+  SearchInput,
   Select,
   Textarea,
 } from "../../../components/ui";
@@ -204,20 +204,19 @@ function KnowledgeEntryDetail({
         <CardFooter className="ui-record-actions flex-wrap">
           <Button onClick={() => { setEditing(true); setEditContent(selected.content); }}>Edit</Button>
           <Button
-            variant="secondary"
             aria-pressed={Boolean(selected.visible_to_techs)}
             loading={busy(`tech:${selected.id}`)}
             onClick={() => onToggleTech(selected)}
           >
             {selected.visible_to_techs ? "Hide from techs" : "Visible to techs"}
           </Button>
-          <Button variant="secondary" loading={busy(`verify:${selected.id}`)} onClick={() => onVerify(selected.id)}>
+          <Button loading={busy(`verify:${selected.id}`)} onClick={() => onVerify(selected.id)}>
             Verify
           </Button>
-          <Button variant="secondary" loading={busy(`flag:${selected.id}`)} onClick={() => onFlag(selected.id)}>
+          <Button loading={busy(`flag:${selected.id}`)} onClick={() => onFlag(selected.id)}>
             Flag
           </Button>
-          <Button variant="danger" onClick={(event) => onDelete(event, selected)}>
+          <Button variant="ghost" onClick={(event) => onDelete(event, selected)}>
             Delete
           </Button>
         </CardFooter>
@@ -279,7 +278,7 @@ function BrowseToolbar({ view, isMobile, onSwitchView, onOpenCreate }) {
           ))}
         </Select>
         {onOpenCreate && (
-          <Button variant="secondary" density="touch" className="shrink-0" onClick={onOpenCreate}>
+          <Button density="touch" className="shrink-0" onClick={onOpenCreate}>
             <Plus size={16} aria-hidden className="mr-1.5" />
             New article
           </Button>
@@ -293,7 +292,6 @@ function BrowseToolbar({ view, isMobile, onSwitchView, onOpenCreate }) {
         {ARTICLE_VIEWS.map((item) => (
           <Button
             key={item.key}
-            variant={view === item.key ? "primary" : "secondary"}
             aria-pressed={view === item.key}
             onClick={() => onSwitchView(item.key)}
           >
@@ -302,7 +300,7 @@ function BrowseToolbar({ view, isMobile, onSwitchView, onOpenCreate }) {
         ))}
       </div>
       {onOpenCreate && (
-        <Button variant="secondary" onClick={onOpenCreate}>
+        <Button onClick={onOpenCreate}>
           <Plus size={16} aria-hidden className="mr-1.5" />
           New article
         </Button>
@@ -315,13 +313,12 @@ function BrowseFilters({ isMobile, view, searchQuery, setSearchQuery, filterCate
   const controlDensity = isMobile ? "touch" : undefined;
   return (
     <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,180px)_minmax(0,160px)]">
-      <Input
+      <SearchInput
         aria-label="Search knowledge base"
         density={controlDensity}
         className="col-span-2 md:col-span-1"
         value={searchQuery}
         onChange={(event) => setSearchQuery(event.target.value)}
-        placeholder="Search knowledge base..."
       />
       <Select
         aria-label="Category"
@@ -390,14 +387,14 @@ function BrowsePagination({ page, total, loading, hidden, onPageChange }) {
       </span>
       <div className="flex items-center gap-2">
         <Button
-          variant="secondary"
+          variant="ghost"
           disabled={loading || page <= 1}
           onClick={() => onPageChange(page - 1)}
         >
           Previous
         </Button>
         <Button
-          variant="secondary"
+          variant="ghost"
           disabled={loading || page >= totalPages}
           onClick={() => onPageChange(page + 1)}
         >
@@ -718,7 +715,7 @@ function DeleteEntryDialog({ entry, busy, error, onClose, onConfirm }) {
       )}
       <DialogFooter>
         <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
-        <Button variant="danger" loading={busy} onClick={onConfirm}>Delete</Button>
+        <Button loading={busy} onClick={onConfirm}>Delete</Button>
       </DialogFooter>
     </Dialog>
   );

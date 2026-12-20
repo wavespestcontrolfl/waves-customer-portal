@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { showScheduleSaveNotice } from './ScheduleSaveNotice';
+vi.mock('./ScheduleSaveNotice', () => ({ showScheduleSaveNotice: vi.fn() }));
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -171,7 +173,7 @@ describe('TimeGridDays committed move followed by a failed week read', () => {
   const unavailable = { ok: false, status: 503, statusText: 'Unavailable', text: async () => 'refresh temporarily unavailable' };
 
   it('keeps the moved result, says it moved, and retries only the refresh', async () => {
-    vi.stubGlobal('alert', vi.fn());
+    showScheduleSaveNotice.mockClear();
     let gets = 0;
     let posts = 0;
     fetch.mockImplementation(async (url, opts = {}) => {
@@ -194,7 +196,7 @@ describe('TimeGridDays committed move followed by a failed week read', () => {
 
     // The move committed: no failure alert, confirmation closed, parent told.
     expect(posts).toBe(1);
-    expect(alert).not.toHaveBeenCalled();
+    expect(showScheduleSaveNotice).not.toHaveBeenCalled();
     expect(modal.props.open).toBe(false);
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('status')).toHaveTextContent('Moved. Could not refresh the schedule.');
@@ -262,7 +264,7 @@ describe('TimeGridDays committed move followed by a failed week read', () => {
   });
 
   it('still reports a real move failure and reverts when the POST itself fails', async () => {
-    vi.stubGlobal('alert', vi.fn());
+    showScheduleSaveNotice.mockClear();
     fetch.mockImplementation(async (url, opts = {}) => {
       if (opts.method === 'POST') return { ok: false, status: 500, statusText: 'Boom', text: async () => 'move refused' };
       return response(payload([[service], []]));
@@ -275,7 +277,7 @@ describe('TimeGridDays committed move followed by a failed week read', () => {
       over: { data: { current: { date: '2026-11-03', slotMin: 600 } } },
     }));
     await act(async () => { await modal.props.onConfirm({ notificationType: 'none', scope: 'this_only' }); });
-    expect(alert).toHaveBeenCalledWith(expect.stringContaining('Reschedule failed'));
+    expect(showScheduleSaveNotice).toHaveBeenCalledWith(expect.stringContaining('Reschedule failed'));
     expect(modal.props.open).toBe(false);
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();

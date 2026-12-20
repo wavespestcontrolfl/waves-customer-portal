@@ -148,8 +148,6 @@ export default function GrowthSection({
     <DashboardSection
       id="growth"
       title="Growth"
-      caption="Is the business growing?"
-      about="Top of the funnel to closed revenue: how much estimated work you're capturing, revenue vs the same days last month, lead-to-booked conversion, and where customers actually come from. The ad-dollars card banding is 12-month gross-profit LTV against all-in acquisition cost — 3:1 is the floor; cut what's below it, feed what's far above it."
     >
       {(!data?.kpis || loadError) && <ActionFeedback error={!!loadError} onRetry={loadError ? onRetry : undefined} className="mb-4">
         {loadError

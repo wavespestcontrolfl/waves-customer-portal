@@ -1,18 +1,20 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import ProductLabelReview from './ProductLabelReview';
 import { UiSurface } from '../ui';
 const product = { id: 'fixture-product', name: 'Synthetic product', formulation: 'Liquid', epaRegNumber: 'TEST-100' };
 const draft = { id: 'candidate-1', source: { productName: 'Synthetic product', registration: 'TEST-100', url: 'https://example.test/label.pdf' }, facts: Object.fromEntries(['minTempF','maxTempF','maxWindMph','rainFreeHours'].map(key => [key, { status: 'not_stated' }])) };
 let failWrite;
+let answer;
 beforeEach(() => {
   failWrite = false;
+  answer = { review: { draft } };
   vi.stubGlobal('fetch', vi.fn(async (url, options) => {
     if (options.method === 'POST' && failWrite) return { ok: false, json: async () => ({ error: 'Synthetic review failed' }) };
-    return { ok: true, json: async () => options.method === 'POST' ? {} : ({ review: { draft } }) };
+    return { ok: true, json: async () => options.method === 'POST' ? {} : answer };
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -47,6 +49,22 @@ describe('ProductLabelReview decisions', () => {
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(JSON.parse(posts()[0][1].body)).toEqual({ candidateId: 'candidate-1', decision: 'reject' });
   });
+  it('revoking an approved review asks first, and Cancel sends nothing', async () => {
+    answer = { review: { active: { ...draft, id: 'review-1', status: 'approved', reviewedAt: '2026-12-01T15:00:00.000Z' } }, activeCurrent: true };
+    mount();
+    const revoke = await screen.findByRole('button', { name: 'Revoke weather review', hidden: true });
+    fireEvent.click(revoke);
+    const first = await screen.findByRole('dialog');
+    expect(first).toHaveTextContent('The Job Card stops using these weather facts until a new review is approved.');
+    fireEvent.click(within(first).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(posts()).toHaveLength(0);
+    fireEvent.click(revoke);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Revoke weather review' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0][0]).toBe('/api/admin/inventory/fixture-product/label-review/revoke');
+    expect(JSON.parse(posts()[0][1].body)).toEqual({ reviewId: 'review-1' });
+  });
 });
 
 // The rate review is the same component on its own route, with rate lines
@@ -69,7 +87,7 @@ describe('ProductLabelReview rates', () => {
     mountRates();
     expect(await screen.findByText('Synthetic label: 1/3 to 2/3 fl oz per 1,000 board feet.')).toBeInTheDocument();
     expect(screen.getByText('Ants, spiders · Coarse spray')).toBeInTheDocument();
-    expect(screen.getAllByText('LABEL PASSAGE')).toHaveLength(2);
+    expect(screen.getAllByText('Label passage')).toHaveLength(2);
     expect(screen.getByRole('link', { name: 'Source page 4' })).toHaveAttribute('href', 'https://example.test/label.pdf#page=4');
     expect(fetch.mock.calls[0][0]).toBe('/api/admin/inventory/fixture-product/label-rate-review');
   });

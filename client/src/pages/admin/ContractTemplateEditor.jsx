@@ -128,7 +128,7 @@ function TemplateVersionCard({ newMode, activeVersion, versionDraft, variableLis
               {activeVersion ? `Version ${activeVersion.versionNumber}` : newMode ? "Draft version" : "No active version"}
             </div>
           </div>
-          <Button type="button" size="sm" variant="secondary" onClick={runPreview} disabled={saving} className="min-h-[44px]">
+          <Button type="button" size="sm" onClick={runPreview} disabled={saving} className="min-h-[44px]">
             <Eye size={14} className="mr-1.5" />
             Preview
           </Button>
@@ -276,7 +276,7 @@ function BulkSendGuideCard({ bulk }) {
             <div className="mt-1 text-ui-body text-zinc-900">Preview audience and send</div>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" variant="secondary" onClick={bulk.runPreview} disabled={bulk.busy} className="min-h-[44px]">
+            <Button type="button" size="sm" onClick={bulk.runPreview} disabled={bulk.busy} className="min-h-[44px]">
               <Eye size={14} className="mr-1.5" />
               Preview
             </Button>
@@ -370,7 +370,7 @@ export default function ContractTemplateEditor({
           {newMode ? "Back to templates" : "Back to send"}
         </Button>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="secondary" onClick={saveTemplate} disabled={saving} className="min-h-[44px]">
+          <Button type="button" size="sm" onClick={saveTemplate} disabled={saving} className="min-h-[44px]">
             <Save size={14} className="mr-1.5" />
             Save metadata
           </Button>
@@ -413,7 +413,7 @@ export default function ContractTemplateEditor({
           Send {templateDraft.name} to {numberLabel(bulk.sendableCount)} customer{bulk.sendableCount === 1 ? "" : "s"}?
         </DialogBody>
         <DialogFooter>
-          <Button variant="secondary" onClick={() => bulk.setConfirmOpen(false)}>Cancel</Button>
+          <Button variant="ghost" onClick={() => bulk.setConfirmOpen(false)}>Cancel</Button>
           <Button onClick={bulk.sendBatch} disabled={bulk.busy}>Send batch</Button>
         </DialogFooter>
       </Dialog>
