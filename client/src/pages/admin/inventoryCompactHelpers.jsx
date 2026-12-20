@@ -1,6 +1,41 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Plus, Search, X } from "lucide-react";
-import { Button, Input, Select, cn } from "../../components/ui";
+import {
+  ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input, Select, cn,
+} from "../../components/ui";
+
+const API_BASE = import.meta.env.VITE_API_URL || "/api";
+export function adminFetch(path, options = {}) {
+  return fetch(`${API_BASE}${path}`, {
+    headers: {
+      Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
+      "Content-Type": "application/json",
+    },
+    ...options,
+  }).then((r) => {
+    if (!r.ok) {
+      // A refusal (4xx) carries the server's own reason; a server fault says only its
+      // status. Callers branch on status, code and details, never on the message.
+      return r.json().catch(() => null).then((body) => {
+        const reason = r.status < 500 && typeof body?.error === "string" ? body.error : "";
+        throw Object.assign(new Error(reason || `HTTP ${r.status}`), { status: r.status, code: body?.code, details: body });
+      });
+    }
+    return r.json();
+  });
+}
+
+// A read that failed: the error and Retry, never "Loading..." forever.
+export function LoadRetry({ what, error, onRetry }) {
+  return (
+    <ActionFeedback error>
+      Failed to load {what}: {error}{" "}
+      <Button type="button" onClick={onRetry} variant="primary" className="ml-[8px]">
+        Retry
+      </Button>
+    </ActionFeedback>
+  );
+}
 
 const formatStatCount = (value) => (value == null ? "—" : String(value));
 const formatStockText = (p) =>
@@ -95,8 +130,15 @@ export function InventorySectionHeader({ visibleTabs, tab, leafLabel, onSelectTa
       <div className="inv-header-top">
         <h1 className="inv-header-title sr-only md:not-sr-only">Inventory</h1>
         {tab === "products" && isAdminRole && (
-          <Button type="button" variant="primary" onClick={onAddProduct} className="inv-add-btn">
-            <Plus size={15} aria-hidden="true" /> Add Product
+          <Button
+            type="button"
+            density="comfortable"
+            variant="primary"
+            onClick={onAddProduct}
+            className="ui-command-action inv-add-btn"
+          >
+            <Plus size={15} strokeWidth={1.9} aria-hidden="true" />
+            <span>Add Product</span>
           </Button>
         )}
       </div>
@@ -244,5 +286,41 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
       </div>
       <ExtraCountsStrip open={countsOpen} items={extra} onSelect={openTabShortcut} />
     </>
+  );
+}
+
+// A delete names what it removes, and a refusal (the product still has
+// records) is shown here, where the decision is being made.
+export function ConfirmDeleteDialog({ title, action, onCancel, onConfirm, children }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const confirm = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await onConfirm();
+    } catch (e) {
+      setError(e?.message || "Request failed");
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open size="sm" onClose={busy ? undefined : onCancel}>
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+      </DialogHeader>
+      <DialogBody>
+        <div className="text-ui-body">{children}</div>
+        {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
+      </DialogBody>
+      <DialogFooter>
+        <div className="grid w-full grid-cols-2 gap-2">
+          <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={onCancel}>Cancel</Button>
+          <Button type="button" variant="primary" className="w-full" disabled={busy} onClick={confirm}>
+            {busy ? "Deleting…" : action}
+          </Button>
+        </div>
+      </DialogFooter>
+    </Dialog>
   );
 }

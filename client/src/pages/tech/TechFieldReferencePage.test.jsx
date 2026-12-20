@@ -125,6 +125,7 @@ const GLANCE_PEST = {
 function referenceFetchImpl(refPayload = SAMPLE_PAYLOAD) {
   return async (url) => {
     const target = String(url);
+    if (target.includes('/api/admin/protocols/programs?services=1')) return { ok: true, json: async () => ({ services: [{ id: 'svc-pest', name: 'Pest service', category: 'pest_control', programKey: 'pest', available: true }] }) };
     if (target.endsWith('/api/admin/protocols/programs')) return { ok: true, json: async () => GLANCE_CATALOG };
     if (target.includes('/api/admin/protocols/programs?program=pest')) return { ok: true, json: async () => ({ program: GLANCE_PEST, viewerRole: 'technician' }) };
     return { ok: true, json: async () => refPayload };
@@ -431,5 +432,20 @@ describe('TechFieldReferencePage', () => {
 
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByText(/Stale approved pair/i)).not.toBeInTheDocument();
+  });
+
+  it('deduplicates protocols already shown in the primary ProtocolGlancePanel from More results', async () => {
+    const withDuplicate = {
+      ...SAMPLE_PAYLOAD,
+      protocols: [
+        ...SAMPLE_PAYLOAD.protocols,
+        { id: 'pest', title: 'Pest Control Protocol', category: 'pest', visits: [] },
+      ],
+    };
+    fetch.mockImplementation(referenceFetchImpl(withDuplicate));
+    renderPage();
+    expect(await screen.findByText('Area Add-On Treatments')).toBeInTheDocument();
+    const moreResults = screen.getByRole('region', { name: 'More results' });
+    expect(within(moreResults).queryByText('Pest Control Protocol')).not.toBeInTheDocument();
   });
 });

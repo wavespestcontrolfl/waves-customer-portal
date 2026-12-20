@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProtocolGlancePanel from "./ProtocolGlancePanel";
@@ -466,10 +466,11 @@ describe("ProtocolGlancePanel", () => {
   it("uses semantic Waves/dark-safe classes on ProtocolGlancePanel, ProtocolSopSheet portal, and protocol-glance.css", async () => {
     const dir = path.dirname(fileURLToPath(import.meta.url));
     const panelSrc = fs.readFileSync(path.join(dir, "ProtocolGlancePanel.jsx"), "utf8");
+    const barSrc = fs.readFileSync(path.join(dir, "ProtocolIntelligenceBar.jsx"), "utf8");
     const sopSrc = fs.readFileSync(path.join(dir, "ProtocolSopSheet.jsx"), "utf8");
     const cssSrc = fs.readFileSync(path.join(dir, "protocol-glance.css"), "utf8");
 
-    for (const src of [panelSrc, sopSrc]) {
+    for (const src of [panelSrc, barSrc, sopSrc]) {
       expect(src).not.toMatch(/\b(?:bg|text|border|accent)-\[#[0-9a-fA-F]{3,8}\]/);
       expect(src).not.toMatch(/color:\s*["']#[0-9a-fA-F]{3,8}["']/);
       expect(src).not.toMatch(/\bdark:/);
@@ -493,5 +494,95 @@ describe("ProtocolGlancePanel", () => {
     const dialog = await screen.findByRole("dialog", { name: "General pest visit Full SOP" });
     expect(dialog.querySelector(".protocol-sop-sheet.tech-field-portal")).not.toBeNull();
     unmount();
+  });
+
+  const library = [
+    { id: "one", name: "Monthly Mosquito", serviceKey: "mosquito_monthly", category: "mosquito", available: true, programKey: "mosquito" },
+    { id: "two", name: "One-time Mosquito", serviceKey: "mosquito_one_time", category: "mosquito", available: true, programKey: "mosquito" },
+    { id: "seasonal", name: "Seasonal Mosquito", serviceKey: "mosquito_seasonal", category: "mosquito", available: true },
+    { id: "lawn", name: "Monthly Lawn Care", serviceKey: "lawn_care_monthly", category: "lawn_care", available: true },
+    { id: "other", name: "Unpublished", category: "specialty", available: false },
+  ];
+  const details = {
+    available: true, primaryLines: ["Example monthly step"], safetyRules: ["Example warning"],
+    products: [
+      { product: "Training A", labelUrl: "https://example.test/a.pdf", sdsUrl: "https://example.test/a-sds.pdf",
+        directions: [{ page: 3, quote: "Approved example passage", url: "https://example.test/a.pdf#page=3", useSite: "Training site" }] },
+      { product: "Training B", epa: "123-456", directions: [] },
+    ],
+  };
+  function mountLibrary(second = details) {
+    fetch.mockImplementation(async url => {
+      const q = new URL(url, "http://localhost").searchParams;
+      if (q.has("services")) return { ok: true, json: async () => ({ services: library }) };
+      if (q.has("pdf")) return { ok: true, headers: new Headers({ "Content-Disposition": 'attachment; filename="one-time.pdf"', "Content-Type": "application/pdf" }), blob: async () => new Blob(["%PDF-"]) };
+      return { ok: true, json: async () => ["two", "lawn"].includes(q.get("serviceId")) ? second : details };
+    });
+    render(<ProtocolGlancePanel searchParams={new URLSearchParams("serviceKey=mosquito_monthly&month=Apr")} />);
+  }
+
+  it("answers from the selected publication, with label pages, explicit gaps and no AI requests", async () => {
+    mountLibrary();
+    fireEvent.click(await screen.findByRole("button", { name: "Mix rate" }));
+    expect(await screen.findByText("Approved example passage")).toBeVisible();
+    expect(screen.getByText(/Rate not verified/)).toBeVisible();
+    expect(screen.getByRole("link", { name: /Page 3/ })).toHaveAttribute("href", "https://example.test/a.pdf#page=3");
+    expect(screen.getByRole("link", { name: "Safety sheet" })).toHaveAttribute("href", "https://example.test/a-sds.pdf");
+    fireEvent.click(screen.getByRole("button", { name: "This month" }));
+    expect(screen.getByText("Example monthly step")).toBeVisible();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "safety" } });
+    fireEvent.click(screen.getByText("Ask"));
+    expect(screen.getByText("Example warning")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Label" }));
+    expect(screen.getByRole("link", { name: "EPA label (PPLS)" })).toHaveAttribute("href", expect.stringContaining("123-456"));
+    fireEvent.click(screen.getByRole("button", { name: "Unpublished" }));
+    expect(screen.queryByText("Training A")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Download Unpublished/ })).toBeNull();
+    expect(fetch.mock.calls.every(([url]) => url.startsWith("/api/admin/protocols/programs?"))).toBe(true);
+  });
+
+  it("preserves lawn grades and product names while withholding unverified amounts", async () => {
+    mountLibrary({ ...details, service: { isLawn: true }, products: [{ product: "Example 4" }],
+      primaryLines: ["Example 4 — 999 units", "Example 0-0-28", "Example 0-0-28 at 888 units"] });
+    fireEvent.click(await screen.findByRole("button", { name: "Monthly Lawn Care" }));
+    fireEvent.click(screen.getByRole("button", { name: "This month" }));
+    expect(await screen.findByText("Example 4")).toBeVisible();
+    expect(screen.getByText("Example 0-0-28")).toBeVisible();
+    expect(screen.queryByText(/999|888/)).toBeNull();
+  });
+
+  it("selects a named seasonal service before interpreting a seasonal question", async () => {
+    mountLibrary();
+    const field = await screen.findByRole("searchbox");
+    await screen.findByRole("heading", { name: "Monthly Mosquito" });
+    fireEvent.change(field, { target: { value: "Seasonal Mosquito" } });
+    fireEvent.click(screen.getByText("Ask"));
+    expect(screen.getByRole("heading", { name: "Seasonal Mosquito" })).toBeVisible();
+    expect(screen.queryByText("Example monthly step")).toBeNull();
+  });
+
+  it("clears answers when switching services even if a previous response arrives late", async () => {
+    let finish;
+    mountLibrary(new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(await screen.findByRole("button", { name: "One-time Mosquito" }));
+    fireEvent.click(screen.getByRole("button", { name: "Safety" }));
+    expect(screen.queryByText("Example warning")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Monthly Mosquito" }));
+    finish({ ...details, safetyRules: ["Stale warning"] });
+    fireEvent.click(screen.getByRole("button", { name: "Safety" }));
+    expect(await screen.findByText("Example warning")).toBeVisible();
+    expect(screen.queryByText("Stale warning")).toBeNull();
+  });
+
+  it("downloads a sibling service by exact identity without changing the answer context", async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.stubGlobal("URL", class extends URL { static createObjectURL() { return "blob:example"; } static revokeObjectURL() {} });
+    try {
+      mountLibrary();
+      fireEvent.click(await screen.findByRole("button", { name: "Download One-time Mosquito SOP" }));
+      await waitFor(() => expect(click).toHaveBeenCalled());
+      expect(fetch.mock.calls.find(([url]) => url.includes("pdf=1"))[0]).toContain("serviceId=two");
+      expect(screen.getByRole("heading", { name: "Monthly Mosquito" })).toBeVisible();
+    } finally { click.mockRestore(); }
   });
 });

@@ -32,24 +32,10 @@ import React, { useState } from 'react';
 import { Card, Button, cn } from '../ui';
 import { formatETTime, formatETDate } from '../../lib/timezone';
 
-const SEVERITY_TONE = {
-  info: 'neutral',
-  warn: 'neutral',     // V2 Badge tones don't include amber; use neutral + custom dot below
-  critical: 'alert',
-};
-
-const SEVERITY_BORDER = {
-  info: 'border-l-zinc-400',
-  warn: 'border-l-waves-gold',
-  critical: 'border-l-alert-fg',
-};
-
-const SEVERITY_LABEL = { info: 'Info', warn: 'Warning', critical: 'Critical' };
-
-const SEVERITY_LABEL_COLOR = {
-  info: 'text-zinc-600',
-  warn: 'text-ink-primary',
-  critical: 'text-alert-fg',
+const SEVERITY = {
+  info: { label: 'Info', border: 'border-l-zinc-400', color: 'text-zinc-600' },
+  warn: { label: 'Warning', border: 'border-l-waves-gold', color: 'text-ink-primary' },
+  critical: { label: 'Critical', border: 'border-l-alert-fg', color: 'text-alert-fg' },
 };
 
 function timeAgo(dateStr) {
@@ -173,7 +159,7 @@ function GenericBody({ alert }) {
         )}
       </div>
       {alert.payload && Object.keys(alert.payload).length > 0 && (
-        <dl className="mt-1 text-14 text-ink-secondary">
+        <dl className="mt-1 text-12 text-ink-secondary">
           {Object.entries(alert.payload).map(([k, v]) => (
             <div key={k} className="flex gap-2">
               <dt className="text-ink-tertiary">{k}:</dt>
@@ -201,7 +187,7 @@ function RouteQualityBody({ alert }) {
       {issues.map(issue => <p key={issue}>{issue}</p>)}
       {departure && <p className="text-ink-secondary">Timing assumes departure from base at {departure} ET. This is a forecast.</p>}
       {date && (
-        <a className="inline-block text-ink-primary underline underline-offset-2" href={`/admin/dispatch?tab=schedule&date=${encodeURIComponent(date)}`}>
+        <a className="inline-flex min-h-11 items-center text-ink-primary underline underline-offset-2" href={`/admin/dispatch?tab=schedule&date=${encodeURIComponent(date)}`}>
           Review this day
         </a>
       )}
@@ -408,75 +394,83 @@ const TYPE_RENDERERS = {
 };
 
 // Header label for types that get a plain-English sentence instead of the
-// default type-slug treatment (text-14, not text-14 label case).
+// default uppercase type-slug treatment (text-14, not text-11 label case).
 const PRETTY_HEADER_LABEL = {
   [NOT_CLOSED_OUT_TYPE]: 'Visit not closed out',
   schedule_route_quality: 'Route needs review',
   tech_out_overflow: 'Needs a decision',
 };
 
-function AlertCardFooter({
-  alert,
-  isNotClosedOut,
-  showOpenJob,
-  showOpenCloseout,
-  canDecide,
-  resolving,
-  deciding,
-  resolveError,
-  onOpenJob,
-  onOpenCloseout,
-  onDecide,
-  onResolve,
-}) {
-  if (!onResolve && !showOpenJob && !showOpenCloseout && !canDecide) return null;
-  const primaryDecision = alert.payload?.miss_confirmed
-    ? { action: 'done', label: 'Done' }
-    : { action: 'confirm_miss', label: 'This was a miss' };
+function buildAlertCardButtons({
+  alert, isNotClosedOut, showOpenJob, showOpenCloseout, canDecide,
+  resolving, deciding, onOpenJob, onOpenCloseout, onDecide, onResolve,
+}, btnClass) {
+  const buttons = [];
+  if (showOpenCloseout) {
+    buttons.push(
+      <Button key="closeout" variant="primary" className={btnClass} onClick={() => onOpenCloseout(alert)}>
+        Open closeout
+      </Button>,
+    );
+  }
+  if (showOpenJob) {
+    buttons.push(
+      <Button key="job" variant="primary" className={btnClass} onClick={() => onOpenJob(alert.job_id)}>
+        Open job
+      </Button>,
+    );
+  }
+  if (canDecide) {
+    const primaryDecision = alert.payload?.miss_confirmed
+      ? { action: 'done', label: 'Done' }
+      : { action: 'confirm_miss', label: 'This was a miss' };
+    buttons.push(
+      <Button key="primary-decision" variant="primary" className={btnClass} onClick={() => onDecide(primaryDecision.action)} disabled={!!deciding}>
+        {deciding === primaryDecision.action ? 'Saving…' : primaryDecision.label}
+      </Button>,
+      <Button key="dismiss" variant="ghost" className={btnClass} onClick={() => onDecide('dismiss')} disabled={!!deciding}>
+        {deciding === 'dismiss' ? 'Saving…' : 'Not a miss'}
+      </Button>,
+    );
+  }
+  if (onResolve && !isNotClosedOut) {
+    buttons.push(
+      <Button key="resolve" variant="primary" className={btnClass} onClick={onResolve} disabled={resolving}>
+        {resolving ? 'Resolving…' : 'Resolve'}
+      </Button>,
+    );
+  }
+  return buttons;
+}
+
+function AlertCardFooter(props) {
+  const { resolveError } = props;
+  const count = Number(Boolean(props.showOpenCloseout))
+    + Number(Boolean(props.showOpenJob))
+    + (props.canDecide ? 2 : 0)
+    + Number(Boolean(props.onResolve && !props.isNotClosedOut));
+  if (!count) return null;
+
+  const btnClass = count <= 2
+    ? 'w-full min-w-0 h-auto min-h-11 whitespace-normal px-2 sm:w-auto'
+    : 'w-auto shrink-0 min-h-11 whitespace-nowrap';
+  const buttons = buildAlertCardButtons(props, btnClass);
+  const layoutClass = count === 2
+    ? 'grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end'
+    : count >= 3
+      ? 'u-scroll-strip flex items-center gap-2 overflow-x-auto pb-1 sm:justify-end'
+      : 'flex items-center justify-end gap-2';
 
   return (
-    <div className="mt-2 flex flex-wrap items-stretch gap-2 [&>button]:min-h-11 [&>button]:flex-1 [&>button]:h-auto [&>button]:whitespace-normal">
-      {resolveError && <span className="basis-full text-14 text-alert-fg">{resolveError}</span>}
-      {showOpenCloseout && (
-        <Button density="comfortable" variant="primary" className="min-w-full" onClick={() => onOpenCloseout(alert)}>
-          Open closeout
-        </Button>
-      )}
-      {showOpenJob && (
-        <Button density="comfortable" variant="primary" onClick={() => onOpenJob(alert.job_id)}>
-          Open job
-        </Button>
-      )}
-      {canDecide && (
-        <>
-          <Button
-            density="comfortable"
-            variant="primary"
-            onClick={() => onDecide(primaryDecision.action)}
-            disabled={!!deciding}
-          >
-            {deciding === primaryDecision.action ? 'Saving…' : primaryDecision.label}
-          </Button>
-          <Button
-            density="comfortable"
-            variant="primary"
-            onClick={() => onDecide('dismiss')}
-            disabled={!!deciding}
-          >
-            {deciding === 'dismiss' ? 'Saving…' : 'Not a miss'}
-          </Button>
-        </>
-      )}
-      {onResolve && !isNotClosedOut && (
-        <Button density="comfortable" variant="primary" onClick={onResolve} disabled={resolving}>
-          {resolving ? 'Resolving…' : 'Resolve'}
-        </Button>
-      )}
+    <div className="mt-3 space-y-1.5">
+      {resolveError && <div className="text-14 text-alert-fg">{resolveError}</div>}
+      <div className={layoutClass}>{buttons}</div>
     </div>
   );
 }
 
 export default function AlertCard({ alert, onResolve, onOpenJob, onOpenCloseout, onDecide }) {
+  const severity = SEVERITY[alert.severity] || { ...SEVERITY.info, label: alert.severity };
   const tracking = alert.payload?.source === 'no_show_detector';
   const Body = tracking ? TrackingBody : (TYPE_RENDERERS[alert.type] || GenericBody);
   const [resolving, setResolving] = useState(false);
@@ -521,24 +515,24 @@ export default function AlertCard({ alert, onResolve, onOpenJob, onOpenCloseout,
     <Card
       className={cn(
         'border-l-4 p-3 mb-2',
-        SEVERITY_BORDER[alert.severity] || SEVERITY_BORDER.info
+        severity.border
       )}
     >
-      <div className="flex items-center justify-between mb-1.5">
+      <div className="flex items-center justify-between gap-2 mb-1.5">
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={cn(
-              'text-14 font-medium',
-              SEVERITY_LABEL_COLOR[alert.severity] || SEVERITY_LABEL_COLOR.info
+              'text-14 font-bold',
+              severity.color
             )}
           >
-            {SEVERITY_LABEL[alert.severity] || alert.severity}
+            {severity.label}
           </span>
-          <span className={cn('font-medium text-ink-tertiary truncate', PRETTY_HEADER_LABEL[alert.type] ? 'text-14' : 'text-14 tracking-label')}>
+          <span className="text-14 font-bold text-ink-secondary break-words">
             {PRETTY_HEADER_LABEL[alert.type] || (tracking ? 'Missing tracking' : alert.type)}
           </span>
         </div>
-        <span className="text-14 text-ink-tertiary flex-shrink-0">
+        <span className="text-14 text-ink-secondary flex-shrink-0 u-nums">
           {timeAgo(alert.created_at)}
         </span>
       </div>

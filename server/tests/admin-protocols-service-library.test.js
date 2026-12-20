@@ -1,0 +1,203 @@
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../middleware/admin-auth', () => ({
+  adminAuthenticate: jest.fn(),
+  requireAdmin: jest.fn(),
+  requireTechOrAdmin: jest.fn(),
+}));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const db = require('../models/db');
+const router = require('../routes/admin-protocols');
+
+const handler = router.stack.find(
+  (layer) => layer.route?.path === '/programs' && layer.route.methods.get,
+).route.stack[0].handle;
+
+const SVC_MOSQ_BARRIER = {
+  id: '11111111-1111-4111-8111-111111111111',
+  service_key: 'mosquito_barrier',
+  name: 'Mosquito Barrier Treatment',
+  short_name: 'Mosquito Barrier',
+  category: 'mosquito',
+  subcategory: null,
+  sort_order: 10,
+};
+const SVC_MOSQ_STATION = {
+  id: '22222222-2222-4222-8222-222222222222',
+  service_key: 'mosquito_station_service',
+  name: 'Mosquito Station Service',
+  short_name: 'Mosquito Station',
+  category: 'mosquito',
+  subcategory: null,
+  sort_order: 20,
+};
+const SVC_UNAVAILABLE = {
+  id: '33333333-3333-4333-8333-333333333333',
+  service_key: 'unknown_unconfigured_item',
+  name: 'Mystery Unconfigured Visit',
+  short_name: null,
+  category: 'pest_control',
+  subcategory: null,
+  sort_order: 30,
+};
+const SVC_WDO = {
+  id: '44444444-4444-4444-8444-444444444444',
+  service_key: 'wdo_inspection',
+  name: 'WDO Inspection',
+  short_name: 'WDO',
+  category: 'inspection',
+  subcategory: null,
+  sort_order: 40,
+};
+
+function stubDb(serviceRows, catalogRows = []) {
+  db.mockImplementation((table) => {
+    if (table === 'services') {
+      return {
+        where: (cond) => {
+          const filtered = serviceRows.filter((r) => {
+            if (cond.id && r.id !== cond.id) return false;
+            return true;
+          });
+          return {
+            select: () => ({ orderBy: async () => filtered }),
+            first: async () => filtered[0] || null,
+          };
+        },
+      };
+    }
+    if (table === 'products_catalog') {
+      return {
+        where: () => ({ select: async () => catalogRows }),
+      };
+    }
+    return {};
+  });
+}
+
+async function callPrograms(query, techRole = 'technician') {
+  const headers = {};
+  const res = {
+    statusCode: 200,
+    headers,
+    setHeader: jest.fn((k, v) => { headers[k] = v; }),
+    status: jest.fn(),
+    json: jest.fn(),
+    send: jest.fn(),
+  };
+  res.status.mockImplementation((code) => {
+    res.statusCode = code;
+    return res;
+  });
+  const next = jest.fn();
+  await handler({ query, techRole }, res, next);
+  expect(next).not.toHaveBeenCalled();
+  return res;
+}
+
+describe('GET /api/admin/protocols/programs service-library and PDF endpoints', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('services=1 returns minimal staff projection with separate same-category services, no prices, and explicit unavailable status without defaulting to Pest', async () => {
+    stubDb([SVC_MOSQ_BARRIER, SVC_MOSQ_STATION, SVC_UNAVAILABLE, SVC_WDO]);
+    const res = await callPrograms({ services: '1', month: 'Apr' }, 'technician');
+
+    expect(res.statusCode).toBe(200);
+    const body = res.json.mock.calls[0][0];
+    expect(body.viewerRole).toBe('technician');
+    expect(body.services).toHaveLength(4);
+
+    const barrier = body.services.find((s) => s.id === SVC_MOSQ_BARRIER.id);
+    const station = body.services.find((s) => s.id === SVC_MOSQ_STATION.id);
+    const unknown = body.services.find((s) => s.id === SVC_UNAVAILABLE.id);
+    const wdo = body.services.find((s) => s.id === SVC_WDO.id);
+
+    expect(barrier.available).toBe(true);
+    expect(station.available).toBe(true);
+    expect(barrier.pdfUrl).toContain(SVC_MOSQ_BARRIER.id);
+    expect(station.pdfUrl).toContain(SVC_MOSQ_STATION.id);
+    expect(barrier.pdfUrl).not.toBe(station.pdfUrl);
+
+    // Unknown pest_control service never defaults to Pest and exposes unavailable status
+    expect(unknown.available).toBe(false);
+    expect(unknown.programKey).toBeNull();
+    expect(unknown.pdfUrl).toBeNull();
+    expect(unknown.unavailableReason).toMatch(/No treatment protocol/i);
+
+    // Inspection procedure-only service resolves through canonical job-card helper
+    expect(wdo.available).toBe(true);
+    expect(wdo.procedureOnly).toBe(true);
+
+    // No pricing fields anywhere in the projection
+    const raw = JSON.stringify(body);
+    expect(raw).not.toMatch(/base_price|price_range|typical_materials_cost|\$\d/);
+  });
+
+  test('pdf=1&serviceId=<uuid> returns a valid PDF for an available service and rejects unavailable or invalid ids', async () => {
+    stubDb(
+      [SVC_MOSQ_BARRIER, SVC_UNAVAILABLE],
+      [{
+        name: 'LESCO Crosscheck Plus',
+        epa_reg_number: '10404-120',
+        label_url: 'https://example.test/crosscheck-label.pdf',
+        sds_url: 'https://example.test/crosscheck-sds.pdf',
+      }],
+    );
+
+    const pdfRes = await callPrograms({ pdf: '1', serviceId: SVC_MOSQ_BARRIER.id }, 'technician');
+    expect(pdfRes.statusCode).toBe(200);
+    expect(pdfRes.headers['Content-Type']).toBe('application/pdf');
+    expect(pdfRes.headers['Content-Disposition']).toContain('waves-sop-mosquito-barrier');
+    expect(pdfRes.headers['X-SOP-Service-Id']).toBe(SVC_MOSQ_BARRIER.id);
+    const buf = pdfRes.send.mock.calls[0][0];
+    expect(Buffer.isBuffer(buf)).toBe(true);
+    expect(buf.slice(0, 5).toString('utf8')).toBe('%PDF-');
+
+    const unavailRes = await callPrograms({ pdf: '1', serviceId: SVC_UNAVAILABLE.id }, 'technician');
+    expect(unavailRes.statusCode).toBe(404);
+    expect(unavailRes.json.mock.calls[0][0].error).toMatch(/No treatment protocol/i);
+
+    const badIdRes = await callPrograms({ pdf: '1', serviceId: 'not-a-uuid' }, 'technician');
+    expect(badIdRes.statusCode).toBe(400);
+  });
+});
+
+describe('service identity and label evidence', () => {
+  test('a station visit cannot be printed as a barrier treatment, even with a valid sibling stage', async () => {
+    stubDb([SVC_MOSQ_BARRIER, SVC_MOSQ_STATION]);
+    const request = { serviceId: SVC_MOSQ_BARRIER.id, pdf: '1', visit: '5' };
+    expect((await callPrograms(request)).statusCode).toBe(404);
+    expect((await callPrograms({ ...request, visit: ['1'] })).statusCode).toBe(400);
+    const station = await callPrograms({ serviceId: SVC_MOSQ_STATION.id });
+    expect(station.json.mock.calls[0][0].service.visitNumber).toBe(5);
+    expect(station.json.mock.calls[0][0].revision).toMatch(/^[0-9a-f]{10}$/);
+    expect(station.json.mock.calls[0][0].generatedDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(station.headers['Cache-Control']).toContain('no-store');
+  });
+
+  test('selects the actual month and rejects an unknown service in a configured category', async () => {
+    const tree = { ...SVC_MOSQ_BARRIER, category: 'tree_shrub', service_key: 'tree_shrub_program', name: 'Tree & Shrub' };
+    stubDb([tree, { ...SVC_MOSQ_STATION, service_key: 'unknown_new_service' }]);
+    for (const month of ['Jan', 'Jul', 'Dec']) {
+      const { services } = (await callPrograms({ services: '1', month })).json.mock.calls[0][0];
+      expect(services[0].month).toBe(month);
+      expect(services[1].available).toBe(false);
+    }
+  });
+
+  test('withholds rates for unreviewed, duplicate or mismatched products and rejects script URLs', async () => {
+    const match = { name: 'Tekko Pro IGR', epa_reg_number: '53883-335', label_url: 'https://example.test/label.pdf',
+      sds_url: 'javascript:alert(1)', default_rate: 9876, base_price: 200 };
+    for (const rows of [[match], [match, match], [{ ...match, epa_reg_number: '123-999' }]]) {
+      stubDb([SVC_MOSQ_BARRIER], rows);
+      const res = await callPrograms({ serviceId: SVC_MOSQ_BARRIER.id });
+      const data = res.json.mock.calls[0][0];
+      const product = data.products.find(p => p.product === match.name);
+      expect(product.directions).toEqual([]);
+      expect(product.labelUrl).toBe(rows[0] === match && rows.length === 1 ? match.label_url : null);
+      expect(JSON.stringify(data)).not.toMatch(/javascript:|9876|base_price|material_cost|labor_cost|\$\d/);
+    }
+  });
+});

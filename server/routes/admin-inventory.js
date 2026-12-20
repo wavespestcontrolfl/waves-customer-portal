@@ -2878,6 +2878,9 @@ router.get('/service-usage', async (req, res, next) => {
         id: u.id, productId: u.product_id, productName: u.product_name,
         usageAmount: u.usage_amount, usageUnit: u.usage_unit,
         usagePer1000sf: u.usage_per_1000sf, isPrimary: u.is_primary,
+        // The edit form saves this back; left out, every edit erased the notes
+        // and the [usage:...] costing tags in them (product-costing.js).
+        notes: u.notes || null,
         bestPrice: u.best_price, bestVendor: u.best_vendor,
         costSource: costLine.source || 'missing',
         costWarning: costLine.warning || null,
@@ -2895,15 +2898,19 @@ router.get('/service-usage', async (req, res, next) => {
 // =========================================================================
 router.post('/service-usage', async (req, res, next) => {
   try {
-    const { serviceType, productId, usageAmount, usageUnit, usagePer1000sf, isPrimary } = req.body;
+    const { serviceType, productId, usageAmount, usageUnit, usagePer1000sf, isPrimary, notes } = req.body;
     if (!serviceType || !productId) return res.status(400).json({ error: 'serviceType and productId required' });
     await db('service_product_usage').insert({
       service_type: serviceType, product_id: productId,
-      usage_amount: usageAmount, usage_unit: usageUnit,
-      usage_per_1000sf: usagePer1000sf, is_primary: isPrimary || false,
+      usage_amount: nonNegativeOrNull(usageAmount, 'Amount'), usage_unit: usageUnit,
+      usage_per_1000sf: nonNegativeOrNull(usagePer1000sf, 'Per 1000 sf'), is_primary: isPrimary || false,
+      notes: notes || null,
     });
     res.json({ success: true });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
 });
 
 // =========================================================================
@@ -3959,16 +3966,52 @@ router.post('/', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// DELETE /:id — delete a product
+// Records a product delete would drop (stock movements, restock requests and
+// usage lines cascade) or leave without a product (the rest are set to null).
+// The opening count written with a new product is not history, so a product
+// added by mistake can still go. The server sets that source on create only;
+// the reason beside it can be typed by anyone who adjusts stock.
+const isNotOpeningStock = (q) => q.whereRaw("COALESCE(metadata->>'source', '') <> 'admin_product_create'");
+const PRODUCT_RECORDS = [
+  ['product_inventory_movements', 'stock movements', isNotOpeningStock],
+  ['service_products', 'service records'],
+  ['lawn_protocol_product_actuals', 'service records'],
+  ['property_nutrient_ledger', 'service records'],
+  ['service_product_usage', 'product usage lines'],
+  ['lawn_protocol_products', 'lawn protocols'],
+  ['service_outline_packet_products', 'service outlines'],
+  ['product_restock_requests', 'restock requests'],
+  ['purchase_receipt_lines', 'purchase receipts'],
+];
+async function productRecordLabels(trx, productId) {
+  const labels = new Set();
+  for (const [table, label, only = () => {}] of PRODUCT_RECORDS) {
+    if (await trx(table).where({ product_id: productId }).modify(only).first('id')) labels.add(label);
+  }
+  return [...labels];
+}
+
+// DELETE /:id — delete a product that has no records yet. Its vendor prices
+// go with it (the foreign key cascades), in the one transaction.
 router.delete('/:id', async (req, res, next) => {
   try {
-    const product = await db('products_catalog').where({ id: req.params.id }).first();
-    if (!product) return res.status(404).json({ error: 'Product not found' });
-
-    await db('vendor_pricing').where({ product_id: req.params.id }).del().catch(() => {});
-    await db('products_catalog').where({ id: req.params.id }).del();
+    const refusal = await db.transaction(async (trx) => {
+      const product = await trx('products_catalog').where({ id: req.params.id }).forUpdate().first('id', 'name');
+      if (!product) return { status: 404, error: 'Product not found' };
+      const labels = await productRecordLabels(trx, product.id);
+      if (labels.length) {
+        return { status: 409, error: `${product.name} has ${new Intl.ListFormat('en').format(labels)}. Deleting it would lose them, so it was not deleted.` };
+      }
+      await trx('products_catalog').where({ id: product.id }).del();
+      return null;
+    });
+    if (refusal) return res.status(refusal.status).json({ error: refusal.error });
     res.json({ success: true });
-  } catch (err) { next(err); }
+  } catch (err) {
+    // A record table that blocks the delete itself (label limits, application history).
+    if (err.code === '23503') return res.status(409).json({ error: 'Other saved records use this product, so it was not deleted.' });
+    next(err);
+  }
 });
 
 // =========================================================================
@@ -3977,19 +4020,22 @@ router.delete('/:id', async (req, res, next) => {
 // =========================================================================
 router.put('/service-usage/:id', async (req, res, next) => {
   try {
-    const { serviceType, productId, usageAmount, usageUnit, usagePer1000sf, isPrimary, notes } = req.body;
+    const { productId, usageAmount, usageUnit, usagePer1000sf, isPrimary, notes } = req.body;
     const upd = { updated_at: new Date() };
-    if (serviceType !== undefined) upd.service_type = serviceType;
     if (productId !== undefined) upd.product_id = productId;
-    if (usageAmount !== undefined) upd.usage_amount = usageAmount;
+    if (usageAmount !== undefined) upd.usage_amount = nonNegativeOrNull(usageAmount, 'Amount');
     if (usageUnit !== undefined) upd.usage_unit = usageUnit;
-    if (usagePer1000sf !== undefined) upd.usage_per_1000sf = usagePer1000sf;
+    if (usagePer1000sf !== undefined) upd.usage_per_1000sf = nonNegativeOrNull(usagePer1000sf, 'Per 1000 sf');
     if (isPrimary !== undefined) upd.is_primary = isPrimary;
     if (notes !== undefined) upd.notes = notes;
 
-    await db('service_product_usage').where({ id: req.params.id }).update(upd);
+    const saved = await db('service_product_usage').where({ id: req.params.id }).update(upd);
+    if (!saved) return res.status(404).json({ error: 'This product usage line was removed. Reload the tab.' });
     res.json({ success: true });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
 });
 
 // =========================================================================

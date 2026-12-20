@@ -29,6 +29,7 @@ import {
   Checkbox,
   UiSurface,
 } from "../../components/ui";
+import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // Mirrors the server QUIZ_TOKEN_PATTERN (newsletter-quiz.js) — matches
 // {{quiz}}, {{quiz:id}}, {{quiz-text}}, {{quiz-text:id}}. Used to detect
@@ -889,7 +890,7 @@ function subscriberQuery(filter, q, offset) {
   qs.set("offset", String(offset));
   return qs;
 }
-export function SubscribersView() {
+export function SubscribersView({ mobileActionTarget }) {
   const [subs, setSubs] = useState([]);
   const [counts, setCounts] = useState({});
   const [filter, setFilter] = useState("active");
@@ -1166,23 +1167,15 @@ export function SubscribersView() {
               />
               Export CSV
             </Button>{" "}
-            <Button
+            <SectionCreateButton target={mobileActionTarget} icon={UserPlus} className="gap-2"
               onClick={(event) => {
                 event.currentTarget.focus({ preventScroll: true });
                 setAddError("");
                 setAddOpen(true);
               }}
-              variant="secondary"
             >
-              {" "}
-              <UserPlus
-                size={14}
-                strokeWidth={1.75}
-                className="mr-2"
-                aria-hidden
-              />
               Add Subscriber
-            </Button>{" "}
+            </SectionCreateButton>{" "}
           </div>{" "}
         </div>{" "}
         <div className="p-4 border-b border-hairline border-zinc-100 flex items-center gap-2 flex-wrap">
