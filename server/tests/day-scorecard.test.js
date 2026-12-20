@@ -10,7 +10,7 @@ const { getScheduleQualityMeasurements } = require('../services/scheduling/day-q
 const { getRoutePerformance, getSavedDayPlans } = require('../services/scheduling/route-performance');
 const { applyAssignable } = require('../services/technician-eligibility');
 const {
-  routeScorecardEnabled, validDateRange, physicalStopCount, getDayScorecard,
+  validDateRange, physicalStopCount, getDayScorecard,
 } = require('../services/scheduling/day-scorecard');
 
 const TECHS = [{ id: 'tech1', name: 'Tech One' }];
@@ -53,15 +53,6 @@ beforeEach(() => {
   applyAssignable.mockImplementation(() => ({ select: async () => TECHS }));
   // No saved pre-service plan for today unless a test says otherwise.
   getSavedDayPlans.mockResolvedValue(new Map());
-  delete process.env.GATE_ROUTE_SCORECARD;
-});
-
-describe('routeScorecardEnabled', () => {
-  test('reads GATE_ROUTE_SCORECARD at call time', () => {
-    expect(routeScorecardEnabled()).toBe(false);
-    process.env.GATE_ROUTE_SCORECARD = 'true';
-    expect(routeScorecardEnabled()).toBe(true);
-  });
 });
 
 describe('validDateRange', () => {

@@ -1,5 +1,5 @@
 /**
- * Admin-only per-technician-day drive-vs-stops scorecard (GATE_ROUTE_SCORECARD).
+ * Per-technician-day drive-vs-stops scorecard helper (used by bi-tech-scorecard.js).
  *
  * Pure composition over the two existing read-only reporters — no writes, no
  * geocoding, no traffic calls, and never a call into
@@ -26,7 +26,6 @@
 const { validate: isUuid } = require('uuid');
 const { etDateString, addETDays, validCalendarDate, etCalendarDayOf } = require('../../utils/datetime-et');
 const { etDateDiffDays } = require('../recurring-appointment-seeder');
-const { gateEnvValue } = require('../../config/feature-gates');
 const { getScheduleQualityMeasurements, physicalStopCount, coVisitOnSiteMinutes } = require('./day-quality');
 const { getRoutePerformance, getSavedDayPlans, physicalVisitCount } = require('./route-performance');
 const { applyAssignable } = require('../technician-eligibility');
@@ -50,10 +49,6 @@ const NOT_COMPLETED_OUTCOMES = new Set(['missing_visit', 'day_or_technician_chan
 // departureMinutes: the Settings time when on), so stops/hour divides by the
 // day the measurement actually simulated.
 const DEPARTURE_MINUTES = 8 * 60;
-
-function routeScorecardEnabled() {
-  return gateEnvValue('GATE_ROUTE_SCORECARD');
-}
 
 function validDateRange(from, to) {
   return Boolean(validCalendarDate(from) && validCalendarDate(to) && to >= from && etDateDiffDays(from, to) <= MAX_RANGE_DAYS);
@@ -531,4 +526,4 @@ async function getDayScorecard(input = {}, conn = require('../../models/db'), no
   };
 }
 
-module.exports = { routeScorecardEnabled, validDateRange, physicalStopCount, getDayScorecard };
+module.exports = { validDateRange, physicalStopCount, getDayScorecard };
