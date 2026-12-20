@@ -106,6 +106,20 @@ function openVisitDialog(event, open, visit) {
   open(visit);
 }
 
+// Completing the visit makes its invoice, so this link waits like the buttons do.
+function CompletionLink({ visit, busy }) {
+  if (busy) return <Button variant="secondary" className="money-visit-primary-action" disabled>Open completion</Button>;
+  return (
+            <a
+              href={completionDeepLink(visit)}
+              className={cn(buttonStyles({ variant: "secondary", density: "comfortable" }), "money-visit-primary-action")}
+              title="Opens this visit's completion on the dispatch day — completing it mints the service record and invoice"
+            >
+              Open completion
+            </a>
+  );
+}
+
 function VisitRow({ visit, busy, billing, onBill, onFree, onElsewhere }) {
   const statusOnly = visit.leak_kind === "completed_no_service_record";
   const ago = daysSince(visit.completed_at);
@@ -141,15 +155,7 @@ function VisitRow({ visit, busy, billing, onBill, onFree, onElsewhere }) {
       <td className="money-visit-price">{visit.price == null ? "—" : formatMoney(visit.price)}</td>
       <td className="money-visit-actions-cell">
         <div className="money-visit-actions">
-          {statusOnly ? (
-            <a
-              href={completionDeepLink(visit)}
-              className={cn(buttonStyles({ variant: "secondary", density: "comfortable" }), "money-visit-primary-action")}
-              title="Opens this visit's completion on the dispatch day — completing it mints the service record and invoice"
-            >
-              Open completion
-            </a>
-          ) : (
+          {statusOnly ? <CompletionLink visit={visit} busy={busy} /> : (
             <Button
               variant="secondary"
               className="money-visit-primary-action"

@@ -190,17 +190,23 @@ describe("BillingRecoveryPage section reads", () => {
     const refresh = deferred();
     const fetchMock = mockReads();
     const answer = fetchMock.getMockImplementation();
+    // Completing a status-only visit makes its invoice, so its link counts as an action too.
+    const statusOnly = { ...payloads.leaks.leaks[0], scheduled_service_id: "visit-status-only", customer: "Status Customer", leak_kind: "completed_no_service_record", billable: false };
     let leakCalls = 0;
     fetchMock.mockImplementation(async (url, options) => {
-      if (String(url).includes("/leaks?") && ++leakCalls === 2) return refresh.promise;
-      return answer(url, options);
+      if (!String(url).includes("/leaks?")) return answer(url, options);
+      return ++leakCalls === 2 ? refresh.promise : response({ ...payloads.leaks, leaks: [...payloads.leaks.leaks, statusOnly] });
     });
     renderPage();
-    fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
+    expect(await screen.findByRole("link", { name: "Open completion" })).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Create draft" })[0]);
     await waitFor(() => expect(leakCalls).toBe(2));
     expect(screen.getByText("Queue Customer")).toBeInTheDocument();
     expect(screen.getByText("Review Customer")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Mark free" })[0]).toBeDisabled();
+    for (const name of ["Create draft", "Billed elsewhere", "Mark free", "Open completion"]) {
+      for (const button of screen.getAllByRole("button", { name })) expect(button).toBeDisabled();
+    }
+    expect(screen.queryByRole("link", { name: "Open completion" })).not.toBeInTheDocument();
     await act(async () => { refresh.resolve(response({ ...payloads.leaks, leaks: [] })); await refresh.promise; });
     await waitFor(() => expect(screen.queryByText("Queue Customer")).not.toBeInTheDocument());
     expect(screen.getByText("Review Customer")).toBeInTheDocument();
