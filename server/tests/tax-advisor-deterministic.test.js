@@ -194,6 +194,7 @@ describe('TaxAdvisor deterministic Sunday run', () => {
       ytdDeductibleExpenses: 2400,
       expenseCount: 12,
     });
+    expect(report.executive_summary).toContain('2 upcoming filing deadlines shown');
     expect(report.executive_summary).toContain('$10,000.00');
     expect(report.executive_summary).toContain('$700.50');
 
@@ -323,6 +324,9 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     mockTotals.mockResolvedValue({ total: 250.29, wages: 230, employerTaxes: 20.29, checks: 2 });
     const taxes = await executeTaxTool('get_expenses', { category: 'employer taxes' });
     expect(taxes.finalized_payroll).toMatchObject({ total: 20.29, deductible: 20.29 });
+    mockTotals.mockResolvedValue({ total: 280.29, employeeBenefits: 30, checks: 2 });
+    const benefits = await executeTaxTool('get_expenses', { category: 'benefits' });
+    expect(benefits.finalized_payroll).toMatchObject({ total: 30, deductible: 30 });
     mockTotals.mockClear();
     await executeTaxTool('get_expenses', { vendor: 'Auto shop' });
     expect(mockTotals).not.toHaveBeenCalled();

@@ -187,10 +187,10 @@ async function getTaxDashboard(yearInput) {
       db.raw('COALESCE(SUM(current_book_value), 0) as book_value'),
       db.raw('COALESCE(SUM(accumulated_depreciation), 0) as depreciation'),
       db.raw("COUNT(*) FILTER (WHERE current_book_value <= 0) as fully_depreciated"),
-    ).first().catch(() => ({ count: 0, total_cost: 0, book_value: 0, depreciation: 0, fully_depreciated: 0 })),
+    ).first().catch(() => { gaps.push('equipment'); return null; }),
 
     db('tax_filing_calendar').where('due_date', '>=', today).whereNotIn('status', ['filed', 'paid', 'skipped'])
-      .orderBy('due_date').limit(5).catch(() => []),
+      .orderBy('due_date').limit(5).catch(() => { gaps.push('filing deadlines'); return null; }),
 
     loadAdvisorAlerts('new'),
     db('tax_advisor_reports').orderBy('report_date', 'desc').orderBy('created_at', 'desc').first(),
@@ -201,12 +201,12 @@ async function getTaxDashboard(yearInput) {
     tax_collected_ytd: snapshot.ytdTaxCollected,
     ytd_revenue: snapshot.ytdRevenue,
     expenses: { total: snapshot.ytdExpenses, deductible: snapshot.ytdDeductibleExpenses, count: snapshot.expenseCount },
-    equipment: {
+    equipment: equipment && {
       count: parseInt(equipment.count), total_cost: parseFloat(equipment.total_cost),
       book_value: parseFloat(equipment.book_value), depreciation: parseFloat(equipment.depreciation),
       fully_depreciated: parseInt(equipment.fully_depreciated || 0),
     },
-    upcoming_deadlines: deadlines.map(d => ({
+    upcoming_deadlines: deadlines && deadlines.map(d => ({
       type: d.filing_type, title: d.title, due_date: d.due_date, status: d.status,
       amount_due: d.amount_due ? parseFloat(d.amount_due) : null,
       days_until: daysUntil(d.due_date),
@@ -225,7 +225,7 @@ async function matchingPayroll({ vendor, category }, from, through) {
     ['employer taxes', 'employerTaxes'], ['payroll taxes', 'employerTaxes'],
     ['employee benefits', 'employeeBenefits'], ['retirement contributions', 'retirementContributions'],
   ]);
-  const field = components.get(key);
+  const field = components.get(key) || [...components].find(([label, value]) => value !== 'total' && label.includes(key))?.[1];
   if (!field) return null;
   const payroll = await payRunTotals(db, from, through), total = payroll[field];
   return { category: field === 'total' ? WAGE_CATEGORY : key, total, deductible: total, count: payroll.checks };

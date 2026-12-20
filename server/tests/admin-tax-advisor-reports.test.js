@@ -35,8 +35,12 @@ const mockDb = jest.fn((table) => {
     count: jest.fn(() => b),
     groupBy: jest.fn(() => b),
     orderBy: jest.fn(() => b),
-    limit: jest.fn(async () => (table === 'tax_advisor_reports' ? state.reports : [])),
+    limit: jest.fn(async () => {
+      if (state.offline.has(table)) throw new Error('unavailable');
+      return table === 'tax_advisor_reports' ? state.reports : [];
+    }),
     first: jest.fn(async () => {
+      if (state.offline.has(table)) throw new Error('unavailable');
       if (table === 'tax_advisor_reports') return state.dashboardLatest;
       if (table === 'expenses') return { total: 0, deductible: 0, count: 0 };
       if (table === 'equipment_register') return { count: 0, total_cost: 0, book_value: 0, total_depreciation: 0 };
@@ -110,6 +114,7 @@ beforeEach(() => {
   state.reports = [];
   state.alerts = [];
   state.filings = [];
+  state.offline = new Set();
   state.dashboardLatest = null;
   mockGenerateWeeklyReport.mockReset();
 });
@@ -377,4 +382,12 @@ test('a calendar alert leaves pending counts when its filing closes, without los
   state.filings = null;
   const res = await fetch(`${baseUrl}/admin/tax/dashboard`);
   expect(res.status).toBe(500);
+});
+
+test('the Intelligence Bar marks missing calendar and equipment reads without inventing zero totals', async () => {
+  const { executeTaxTool } = require('../services/intelligence-bar/tax-tools');
+  state.offline = new Set(['tax_filing_calendar', 'equipment_register']);
+  const dashboard = await executeTaxTool('get_tax_dashboard', {});
+  expect(dashboard).toMatchObject({ equipment: null, upcoming_deadlines: null, ytd_revenue: 405 });
+  expect(dashboard.unavailable_sections.sort()).toEqual(['equipment', 'filing deadlines']);
 });
