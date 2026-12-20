@@ -244,6 +244,28 @@ postgres('payroll commission ledger', () => {
       expect(await trx('commission_sales').where({ technician_id: tech })).toHaveLength(2);
     });
 
+    it('preserves verified pilot rates and holds annual or unverified sales after the gate closes', async () => {
+      const tech = await readyTech('Paused seller', { hire_date: '2026-08-01' });
+      const cust = await customer();
+      await activate();
+      for (let i = 0; i < 5; i += 1) {
+        await verifyCommissionPlan(trx, { ...terms, estimateId: await estimate(cust, tech, sold), isAnnualPrepay: i === 0 });
+      }
+      await estimate(cust, tech, sold);
+      delete process.env.GATE_DYNAMIC_SALES_LADDER;
+      expect((await snapshot(tech)).gateEnabled).toBe(false);
+      await sync();
+      expect(await trx('commission_sales').where({ technician_id: tech }).orderBy('rate_bps').pluck('rate_bps'))
+        .toEqual([1000, 1000, 1000, 1300]);
+    });
+
+    it('compares canonical administrator identities when refusing self-approval', async () => {
+      const tech = await readyTech('Test admin', { role: 'admin', hire_date: '2026-08-01' });
+      const estimateId = await estimate(await customer(), tech, sold);
+      await expect(verifyCommissionPlan(trx, { ...terms, actorId: tech.toUpperCase(), estimateId }))
+        .rejects.toThrow(/own sale/);
+    });
+
     it('locks 10/13/16/20 at acceptance, honors caps, and updates verified progress without rewriting history', async () => {
       await activate();
       const tech = await readyTech('Test seller', { hire_date: '2026-08-01' });

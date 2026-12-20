@@ -122,12 +122,12 @@ async function recordSale(trx, { input, sale, tech, identity, day, patch }) {
 // Trusted office import, one transaction per verification. Replays cannot change a lock.
 async function verifyCommissionPlan(trx, input) {
   const { estimateId, actorId, evidenceRef } = input;
-  if (!/^[a-z0-9_.-]{3,96}$/i.test(typeof evidenceRef === 'string' ? evidenceRef : '')
-    || !await trx('technicians').where({ id: actorId, role: 'admin', active: true }).first('id')) {
+  const admin = await trx('technicians').where({ id: actorId, role: 'admin', active: true }).first('id');
+  if (!admin || !/^[a-z0-9_.-]{3,96}$/i.test(typeof evidenceRef === 'string' ? evidenceRef : '')) {
     throw new Error('Active administrator and evidence reference required');
   }
   const sale = await readSale(trx, estimateId);
-  if (sale.technician_id === actorId) throw new Error('Cannot approve your own sale');
+  if (sale.technician_id === admin.id) throw new Error('Cannot approve your own sale');
   const day = etDateString(sale.sale_at);
   const tech = await trx('technicians').where({ id: sale.technician_id, employment_type: 'w2' })
     .forUpdate().first('id', trx.raw("to_char(hire_date, 'YYYY-MM-DD') as hire"));
@@ -144,7 +144,7 @@ async function verifyCommissionPlan(trx, input) {
   const result = existing ? await updateMilestones(trx, existing, patch)
     : await recordSale(trx, { input, sale, tech, identity, day, patch });
   await recordAuditEvent({
-    actor_type: 'admin', actor_id: actorId, action: existing ? 'commission.milestone' : 'commission.verified',
+    actor_type: 'admin', actor_id: admin.id, action: existing ? 'commission.milestone' : 'commission.verified',
     resource_type: 'estimate', resource_id: estimateId, critical: true, trx,
     metadata: { evidenceRef, source: sale.sold_by_source, ...patch, ...result },
   });

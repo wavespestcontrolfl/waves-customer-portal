@@ -45,9 +45,8 @@ function dynamicLadderLive() {
   return typeof dynamicSalesLadderLive === 'function' && dynamicSalesLadderLive() === true;
 }
 
-// Flipping the gate cannot reprice sales accepted before written activation.
+// Payroll must keep the written interval even while new awards are paused.
 async function readSalesPilotStart(conn) {
-  if (!dynamicLadderLive()) return null;
   const row = await conn('system_settings').where({ key: 'tech_rewards.sales_pilot' }).first('value');
   let policy = row?.value;
   if (typeof policy === 'string') {
@@ -322,7 +321,7 @@ async function readTechnicianLadderSnapshot(technicianId, { asOfDate = etDateStr
     ? { prepayAwaitingVisit2Cents: null, pendingRefundOffsetCents: null, shadowDeltaVsFlat10Cents: null, prepaySummaryLiveOnly: true }
     : { ...summarizePrepayRows(rows, asOfDate), prepaySummaryLiveOnly: false };
 
-  const start = await readSalesPilotStart(conn);
+  const start = dynamicLadderLive() ? await readSalesPilotStart(conn) : null;
   return {
     gateEnabled: Boolean(start && asOfDate >= start && asOfDate <= PILOT_END_DATE),
     pilotEndDate: PILOT_END_DATE,
