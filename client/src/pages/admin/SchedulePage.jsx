@@ -236,7 +236,7 @@ import { askedTimeMoveFields } from "../../components/schedule/dayOnlyPromise";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import useDictationPending from "../../hooks/dictationPending";
 import { Check, Mic, MicOff } from "lucide-react";
-import { InlineSearchIcon } from "../../components/InlineSearchIcon";
+import { InlineSearchInput } from "../../components/InlineSearchInput";
 import ProjectFindingFieldInput from "../../components/tech/ProjectFindingFieldInput";
 import TechTreatmentZoneModal from "../../components/tech/TechTreatmentZoneModal";
 import EstimateProvenanceCard from "../../components/schedule/EstimateProvenanceCard";
@@ -7570,26 +7570,23 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
             ))}
           </div>
         )}
-        <span style={{ position: "relative", display: "block" }}>
-          <InlineSearchIcon />
-          <input
-            value={q}
-            onChange={(e) => { setQ(e.target.value); setPicked(null); }}
-            aria-label="Search a product to mix"
-            inputMode="search"
-            style={{
-              width: "100%",
-              boxSizing: "border-box",
-              minHeight: 44,
-              padding: "0 12px 0 40px",
-              borderRadius: 2,
-              border: `1px solid ${D.inputBorder}`,
-              background: D.input,
-              color: D.text,
-              fontSize: 14,
-            }}
-          />
-        </span>
+        <InlineSearchInput
+          value={q}
+          onChange={(e) => { setQ(e.target.value); setPicked(null); }}
+          aria-label="Search a product to mix"
+          inputMode="search"
+          style={{
+            width: "100%",
+            boxSizing: "border-box",
+            minHeight: 44,
+            padding: "0 12px",
+            borderRadius: 2,
+            border: `1px solid ${D.inputBorder}`,
+            background: D.input,
+            color: D.text,
+            fontSize: 14,
+          }}
+        />
         {!picked && results.length > 0 && (
           <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, overflow: "hidden" }}>
             {results.map((r) => (
@@ -21446,16 +21443,13 @@ export function CompletionPanel({
               ) : (
                 <>
                   {" "}
-                  <span style={{ position: "relative", display: "block" }}>
-                    <InlineSearchIcon />
-                    <input
-                      type="text"
-                      value={productSearch}
-                      onChange={(e) => setProductSearch(e.target.value)}
-                      aria-label="Search products"
-                      style={{ ...mInput, paddingLeft: 40 }}
-                    />
-                  </span>
+                  <InlineSearchInput
+                    type="text"
+                    value={productSearch}
+                    onChange={(e) => setProductSearch(e.target.value)}
+                    aria-label="Search products"
+                    style={mInput}
+                  />
                   {productSearch && filteredProducts.length > 0 && (
                     <div
                       style={{
@@ -23912,16 +23906,13 @@ export function CompletionPanel({
           ) : (
             <>
               {" "}
-              <span style={{ position: "relative", display: "block" }}>
-                <InlineSearchIcon />
-                <input
-                  type="text"
-                  value={productSearch}
-                  onChange={(e) => setProductSearch(e.target.value)}
-                  aria-label="Search products"
-                  style={{ ...inputStyle, paddingLeft: 40 }}
-                />
-              </span>
+              <InlineSearchInput
+                type="text"
+                value={productSearch}
+                onChange={(e) => setProductSearch(e.target.value)}
+                aria-label="Search products"
+                style={inputStyle}
+              />
               {productSearch && filteredProducts.length > 0 && (
                 <div
                   style={{

@@ -688,13 +688,9 @@ export default function LawnProtocolCommandCenterPage({ embedded = false, onSeco
                               <div className="mt-2 flex gap-2">
                                 <span className="relative block min-w-0 flex-1">
                                   <Search aria-hidden size={14} strokeWidth={1.8} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-ink-tertiary" />
-                                  <input
-                                    value={productSearch[product.id] || ""}
-                                    onChange={(e) => setProductSearch((prev) => ({ ...prev, [product.id]: e.target.value }))}
-                                    aria-label="Search catalog product"
-                                    disabled={!canEditProtocol}
-                                    className="w-full rounded-sm border border-zinc-300 py-1.5 pl-7 pr-2 text-12 text-zinc-900"
-                                  />
+                                  <input value={productSearch[product.id] || ""} onChange={(e) => setProductSearch((prev) => ({ ...prev, [product.id]: e.target.value }))}
+                                    aria-label="Search catalog product" disabled={!canEditProtocol}
+                                    className="w-full rounded-sm border border-zinc-300 py-1.5 pl-7 pr-2 text-12 text-zinc-900" />
                                 </span>
                                 <button
                                   type="button"

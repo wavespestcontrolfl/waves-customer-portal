@@ -58,7 +58,7 @@ import { cleanSearchInput } from '@search-query';
 import { rankDiscounts } from '../../lib/catalog-search';
 import ServiceSearchResults from './ServiceSearchResults';
 import { AppointmentSearchInput } from './AppointmentSearchInput';
-import { InlineSearchIcon } from '../InlineSearchIcon';
+import { InlineSearchInput } from '../InlineSearchInput';
 import { formatETDate, formatETTime } from '../../lib/timezone';
 import InPersonCardSheet from './InPersonCardSheet';
 import { CreateTimePromiseSection, createSaveBlocked, canSubmitWithTimePromise } from './TimePromiseChoice';
@@ -7047,21 +7047,18 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setLineDiscountOpenIdx((current) => (current === idx ? null : current)); }}
                   >
                     {serviceFieldLabel('Discount')}
-                    <span style={{ position: 'relative', display: 'block' }}>
-                    {lineDiscountPresets.length > 0 && <InlineSearchIcon />}
-                    <input
+                    <InlineSearchInput
+                      icon={lineDiscountPresets.length > 0}
                       value={lineDiscountQueries[svc.lineId || idx] || ''}
                       onChange={(e) => {
                         setLineDiscountQueries((prev) => ({ ...prev, [svc.lineId || idx]: e.target.value }));
                         if (lineDiscountPresets.length > 0) setLineDiscountOpenIdx(idx);
                       }}
                       onFocus={() => { if (lineDiscountPresets.length > 0) setLineDiscountOpenIdx(idx); }}
-                      aria-label={`Search discounts${svc.name ? ` for ${svc.name}` : ''}`}
-                      placeholder={lineDiscountPresets.length === 0 ? 'No invoice discounts are available' : undefined}
+                      aria-label={`Search discounts${svc.name ? ` for ${svc.name}` : ''}`} placeholder={lineDiscountPresets.length === 0 ? 'No invoice discounts are available' : undefined}
                       disabled={lineDiscountPresets.length === 0}
-                      style={{ ...inputStyle, fontSize: isMobile ? 15 : 12, minHeight: isMobile ? 42 : 36, padding: isMobile ? '10px 12px' : '8px 10px', ...(lineDiscountPresets.length === 0 ? { opacity: 0.65 } : { paddingLeft: 40 }) }}
+                      style={{ ...inputStyle, fontSize: isMobile ? 15 : 12, minHeight: isMobile ? 42 : 36, padding: isMobile ? '10px 12px' : '8px 10px', opacity: lineDiscountPresets.length === 0 ? 0.65 : 1 }}
                     />
-                    </span>
                     {lineDiscountOpenIdx === idx && (
                       <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: D.card, border: `1px solid ${D.border}`, borderRadius: 8, zIndex: 18, maxHeight: 220, overflow: 'auto', marginTop: 4, boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}>
                         {matchingLineDiscounts(idx).length === 0 ? (
