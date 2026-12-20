@@ -18,6 +18,7 @@ import {
   Input,
   Select,
   UiSurface,
+  SearchInput,
 } from "../ui";
 import { SERVICE_CATEGORIES, SERVICE_CATEGORY_LABELS as CATEGORY_LABELS } from "../../constants/serviceCategories";
 import { changedFields } from "../../lib/formChanges";
@@ -76,15 +77,12 @@ function saveButtonLabel(saving, isNew) {
   return isNew ? "Create" : "Save";
 }
 
-function SearchBar({ value, onChange, placeholder }) {
+function SearchBar({ value, onChange, label }) {
   return (
-    <Input
-      type="search"
-      inputMode="search"
+    <SearchInput
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      placeholder={placeholder}
-      aria-label={placeholder}
+      aria-label={label}
       className="mb-3"
     />
   );
@@ -201,7 +199,7 @@ function DiscountsView({ onBack, onSecondaryNav }) {
       <SearchBar
         value={query}
         onChange={setQuery}
-        placeholder="Search discounts"
+        label="Search discounts"
       />
       {creating && (
         <div className="mb-3">
@@ -540,7 +538,7 @@ function AllServicesView({ onSecondaryNav }) {
       <SearchBar
         value={query}
         onChange={setQuery}
-        placeholder="Search All Services"
+        label="Search All Services"
       />
       <CategoryFilter services={services} value={shownCategory} onChange={setCategory} />
       <div className="mb-3 grid grid-cols-4 gap-2" role="group" aria-label="Service status">

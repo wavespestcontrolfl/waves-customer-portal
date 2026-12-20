@@ -145,7 +145,7 @@ it("drops the previous person's suggested reply as soon as the recipient changes
 });
 
 const searchFor = async (text) => {
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: text } });
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: text } });
   await tick();
 };
 const whole = () => [

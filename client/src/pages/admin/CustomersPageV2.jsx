@@ -1063,7 +1063,7 @@ function PhoneDirectoryControls({
       <div className="flex items-center gap-2">
         <label className="c360-search-field min-w-0 flex-1">
           <Search size={18} aria-hidden />
-          <Input type="search" aria-label="Customers search" placeholder="Search"
+          <Input type="search" aria-label="Customers search"
             value={search} onChange={(event) => onSearchChange(event.target.value)} />
         </label>
         {filterButton}
@@ -1149,7 +1149,6 @@ function CustomerDirectoryToolbar({
             aria-label="Search customers"
             value={search}
             onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="Search customers..."
             className="pl-10"
           />
         </label>

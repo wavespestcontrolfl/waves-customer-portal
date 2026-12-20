@@ -44,7 +44,7 @@ describe("call source history", () => {
     expect(screen.getByRole("link", { name: "Open linked lead · won" })).toHaveAttribute("href", "/admin/leads?lead=lead-1");
     expect(screen.getByText("9:00 PM")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sort by received, descending" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Search calls by name or phone" }), { target: { value: "missing" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search calls by name or phone" }), { target: { value: "missing" } });
     expect(await screen.findByText("No calls found.")).toBeInTheDocument();
     expect(screen.getByText("inbound calls", { exact: true })).toHaveTextContent("267 inbound calls");
     expect(writes).toEqual([]);
@@ -251,7 +251,7 @@ describe("CallLogTabV2 synced transcript", () => {
 
     // The search debounce issues a second /ai/admin/calls request — which
     // now rejects. The synced view must not survive on stale data.
-    fireEvent.change(screen.getByPlaceholderText(/Search calls/i), { target: { value: "jane" } });
+    fireEvent.change(screen.getByLabelText("Search calls by name or phone"), { target: { value: "jane" } });
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: /Speaker/ })).not.toBeInTheDocument();
     });
@@ -353,7 +353,7 @@ describe("CallLogTabV2 call history load failure", () => {
     await screen.findByRole("button", { name: "Create Lead" });
 
     callsUp = false;
-    fireEvent.change(screen.getByPlaceholderText(/Search calls/), { target: { value: "941" } });
+    fireEvent.change(screen.getByLabelText("Search calls by name or phone"), { target: { value: "941" } });
     expect(await screen.findByText("Call history could not refresh. The list below may be out of date.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create Lead" })).toBeInTheDocument();
     expect(screen.queryByText("Call history could not load.")).not.toBeInTheDocument();

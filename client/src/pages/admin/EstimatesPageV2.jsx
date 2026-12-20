@@ -84,7 +84,7 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
-  Input,
+  SearchInput,
   Select,
   TablePagination,
   TableToolbar,
@@ -2867,21 +2867,11 @@ function EstimatePipelineViewV2({
           />
           <div hidden={tableControlsEnabled} className="mb-3 relative">
             {" "}
-            <Input
-              type="search"
+            <SearchInput
               value={search}
               onChange={(ev) => setSearch(ev.target.value)}
-              placeholder="Search by customer name, address, phone, email, or #ref"
               aria-label="Search estimates"
-              className="w-full pl-10 pr-10"
             />{" "}
-            <span
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none"
-              aria-hidden
-            >
-              {" "}
-              <SlidersHorizontal size={16} strokeWidth={1.75} />{" "}
-            </span>
             {search && (
               <Button
                 type="button"
@@ -5039,14 +5029,10 @@ function EstimatesMobileListView({
       </EstimateTableControls>
       <div hidden={tableControlsEnabled} className="mb-3">
         {" "}
-        <Input
-          type="search"
-          inputMode="search"
+        <SearchInput
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search by customer name or reference"
           aria-label="Search estimates"
-          className="block w-full text-14 h-12"
         />{" "}
         <div className="mt-3 flex items-center gap-2 md:flex-wrap u-mobile-slider">
           {" "}

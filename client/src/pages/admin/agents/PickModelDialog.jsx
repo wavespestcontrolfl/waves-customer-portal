@@ -139,7 +139,7 @@ export default function PickModelDialog({ target, catalog, onClose, onPick }) {
           {catalogOnly ? "Filter" : "Search"} {target.accepts.providers.map((p) => PROVIDER_LABEL[p] || p).join(" and ")}
           <span className="relative block">
             <Search size={14} strokeWidth={2} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary" />
-            <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="fable 5.1, opus 5, gemini 3.8…" className="pl-8" />
+            <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} className="pl-8" />
           </span>
         </label>
         {problem && (

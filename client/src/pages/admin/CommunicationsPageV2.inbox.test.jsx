@@ -150,7 +150,7 @@ it("does not replace a newer search with a delayed previous result", async () =>
   loadLog = (url) => url.searchParams.get("search") === "old"
     ? new Promise((resolve) => { resolveOld = resolve; })
     : response({ messages: [inbound("new", "Current search result")], page: 1 });
-  const search = screen.getByPlaceholderText("Search all SMS by name, phone, or message text…");
+  const search = screen.getByLabelText("Search texts by name, phone, or message");
   fireEvent.change(search, { target: { value: "old" } }); await tick();
   fireEvent.change(search, { target: { value: "new" } }); await tick();
   await act(async () => resolveOld(response({ messages: [inbound("old", "Stale result")], page: 1 })));
@@ -326,7 +326,7 @@ it("keeps an open pending thread when a newer peer pushes it beyond the loaded p
   };
   setup(); await tick();
   fireEvent.change(screen.getByRole("combobox", { name: "Filter conversations" }), { target: { value: "unanswered" } }); await tick();
-  fireEvent.change(screen.getByPlaceholderText("Search all SMS by name, phone, or message text…"), { target: { value: "selected" } }); await tick();
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: "selected" } }); await tick();
   fireEvent.click(screen.getByText("Selected pending question"));
 
   shifted = true;
@@ -409,7 +409,7 @@ it("restarts an unanswered search at page one after paginating another query", a
   fireEvent.change(screen.getByRole("combobox", { name: "Filter conversations" }), { target: { value: "unanswered" } }); await tick();
   fireEvent.click(screen.getByRole("button", { name: /Load older/ })); await tick();
 
-  fireEvent.change(screen.getByPlaceholderText("Search all SMS by name, phone, or message text…"), { target: { value: "gate" } });
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: "gate" } });
   await tick();
 
   const searched = logRequests()
@@ -1262,9 +1262,9 @@ it("Mark all read reads every text up to the newest loaded one, and only shows o
     { ...inbound("b", "Another request", "+19415550101"), isRead: false, createdAt: "2024-07-02T09:30:00Z" },
   ];
   setup(); await tick();
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "gate" } });
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: "gate" } });
   expect(screen.queryByRole("button", { name: "Mark all read" })).not.toBeInTheDocument();
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: "" } });
   await tick();
 
   fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
@@ -1336,14 +1336,14 @@ it("Mark all read stays on the whole list when the loaded rows are all read (old
 it("Mark all read waits for the whole list to load after a search is cleared, so its cutoff never comes from search results", async () => {
   messages = [{ ...inbound("a", "Please check the gate"), isRead: false }];
   setup(); await tick();
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "gate" } });
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: "gate" } });
   await tick();
   let release;
   const okFetch = fetch.getMockImplementation();
   fetch.mockImplementation(async (url, init) => (String(url).includes("/communications/log?") && !String(url).includes("search=")
     ? new Promise((resolve) => { release = () => resolve(okFetch(url, init)); })
     : okFetch(url, init)));
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: "" } });
   await tick();
   expect(release).toBeDefined();
   expect(screen.queryByRole("button", { name: "Mark all read" })).not.toBeInTheDocument();
