@@ -2184,8 +2184,7 @@ export function AdvisorTab() {
         const rpt = await adminFetch("/admin/tax/advisor/reports");
         setReports(rpt.reports || []);
         if (rpt.reports?.length) setSelectedReport(rpt.reports[0]);
-        const alt = await adminFetch(`/admin/tax/advisor/alerts?status=${alertFilter}`);
-        applyAlerts(alt);
+        alertsRead.retry();
       } catch (e) {
         setActionError("Failed: " + e.message);
       }
