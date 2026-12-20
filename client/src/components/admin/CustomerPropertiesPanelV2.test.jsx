@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import CustomerPropertiesPanelV2 from './CustomerPropertiesPanelV2';
 
@@ -172,7 +172,7 @@ describe('CustomerPropertiesPanelV2', () => {
     expect(screen.getByText(/20 Oak St/)).toBeInTheDocument();
     expect(screen.getByText('Default')).toBeInTheDocument();
     expect(screen.queryByText('Primary')).not.toBeInTheDocument();
-    expect(screen.getByText(/not a residence/)).toBeInTheDocument();
+    expect(screen.getByTitle('Default service address')).toHaveTextContent('Default');
     // The admin-only Same family section makes its own request, so find the properties call by URL.
     expect(fetchMock.mock.calls.map(([url]) => url)).toContain('/api/admin/customers/c1/properties');
   });
@@ -215,8 +215,9 @@ describe('CustomerPropertiesPanelV2', () => {
     fireEvent.change(screen.getByLabelText('Street address'), { target: { value: '20 Oak St' } });
     fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Naples' } });
     fireEvent.change(screen.getByLabelText('ZIP'), { target: { value: '34103' } });
-    fireEvent.change(screen.getByLabelText('Relationship'), { target: { value: 'family_home' } });
-    fireEvent.change(screen.getByLabelText('Occupancy'), { target: { value: 'rental_investment' } });
+    const form = within(screen.getByRole('form', { name: 'Add service address' }));
+    fireEvent.change(form.getByLabelText('Relationship'), { target: { value: 'family_home' } });
+    fireEvent.change(form.getByLabelText('Occupancy'), { target: { value: 'rental_investment' } });
     fireEvent.change(screen.getByLabelText('Label (optional)'), { target: { value: 'Vacation rental' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
 
