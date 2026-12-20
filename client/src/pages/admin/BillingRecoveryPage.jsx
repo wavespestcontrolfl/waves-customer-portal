@@ -23,9 +23,8 @@
  * The server enforces that guard too; this page never auto-bills. (Paused
  * autopay accounts DO appear in the at-risk MRR list — that's the point.)
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { Banknote } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
 import {
   MoneyHeader,
   MoneyHelpNote,
@@ -34,11 +33,11 @@ import {
 } from "../../components/admin/MoneyLayout";
 import {
   Button, Badge, Select, Textarea,
-  TablePagination, TableToolbar, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter,
+  Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter,
   ActionFeedback, Field, Input, UiSurface, buttonStyles, cn,
 } from "../../components/ui";
-
-const API_BASE = import.meta.env.VITE_API_URL || "/api";
+import { adminFetch } from "../../utils/admin-fetch";
+import { useRecoveryRead } from "./billing-recovery/useRecoveryRead";
 
 // Preset reasons for an intentionally-$0 visit (Adam-locked no-cost taxonomy).
 export const FREE_REASONS = [
@@ -89,24 +88,6 @@ export function formatETDate(dateStr) {
   return d.toLocaleDateString("en-US", { timeZone: "America/New_York" });
 }
 
-async function adminFetch(path, options = {}) {
-  const r = await fetch(`${API_BASE}${path}`, {
-    headers: {
-      Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-      "Content-Type": "application/json",
-    },
-    ...options,
-  });
-  if (!r.ok) {
-    let message = `HTTP ${r.status}`;
-    try { const d = await r.clone().json(); message = d.error || d.message || message; } catch { /* noop */ }
-    const err = new Error(message);
-    err.status = r.status;
-    throw err;
-  }
-  return r.json();
-}
-
 // Status-only completions (no service_records row) can't be billed here —
 // the completion flow must mint the record first. Same deep link the tech
 // home uses: DispatchPageV2 consumes ?completeService= once and opens
@@ -120,21 +101,23 @@ export function completionDeepLink(visit) {
   return `/admin/dispatch?${params.toString()}`;
 }
 
-const VISIT_PAGE_SIZE = 25;
-
-function visitSearchText(visit) {
-  return [
-    visit.customer,
-    visit.service_type,
-    visit.voided_invoice_number,
-    visit.billed_elsewhere_invoice_number,
-    visit.prepay_invoice_number,
-  ].filter(Boolean).join(" ").toLocaleLowerCase();
-}
-
 function openVisitDialog(event, open, visit) {
   event.currentTarget.focus({ preventScroll: true });
   open(visit);
+}
+
+// Completing the visit makes its invoice, so this link waits like the buttons do.
+function CompletionLink({ visit, busy }) {
+  if (busy) return <Button variant="secondary" className="money-visit-primary-action" disabled>Open completion</Button>;
+  return (
+            <a
+              href={completionDeepLink(visit)}
+              className={cn(buttonStyles({ variant: "secondary", density: "comfortable" }), "money-visit-primary-action")}
+              title="Opens this visit's completion on the dispatch day — completing it mints the service record and invoice"
+            >
+              Open completion
+            </a>
+  );
 }
 
 function VisitRow({ visit, busy, billing, onBill, onFree, onElsewhere }) {
@@ -172,15 +155,7 @@ function VisitRow({ visit, busy, billing, onBill, onFree, onElsewhere }) {
       <td className="money-visit-price">{visit.price == null ? "—" : formatMoney(visit.price)}</td>
       <td className="money-visit-actions-cell">
         <div className="money-visit-actions">
-          {statusOnly ? (
-            <a
-              href={completionDeepLink(visit)}
-              className={cn(buttonStyles({ variant: "secondary", density: "comfortable" }), "money-visit-primary-action")}
-              title="Opens this visit's completion on the dispatch day — completing it mints the service record and invoice"
-            >
-              Open completion
-            </a>
-          ) : (
+          {statusOnly ? <CompletionLink visit={visit} busy={busy} /> : (
             <Button
               variant="secondary"
               className="money-visit-primary-action"
@@ -218,63 +193,19 @@ function VisitRow({ visit, busy, billing, onBill, onFree, onElsewhere }) {
   );
 }
 
-function VisitTable({ label, visits, controlsEnabled, busyId, freeFor, elsewhereFor, confirmBill, onBill, onFree, onElsewhere }) {
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
-  const shown = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase();
-    return query ? visits.filter((visit) => visitSearchText(visit).includes(query)) : visits;
-  }, [search, visits]);
-  const totalPages = Math.max(1, Math.ceil(shown.length / VISIT_PAGE_SIZE));
-  const displayed = controlsEnabled
-    ? shown.slice((page - 1) * VISIT_PAGE_SIZE, page * VISIT_PAGE_SIZE)
-    : visits;
-
-  useEffect(() => {
-    if (!controlsEnabled) return;
-    setPage((current) => Math.min(Math.max(1, current), totalPages));
-  }, [controlsEnabled, totalPages]);
-
+// `stale`: the rows may already be handled. Billing waits for a finished, good read.
+function VisitTable({ label, visits, stale, busyId, freeFor, elsewhereFor, confirmBill, onBill, onFree, onElsewhere }) {
   return (
-    <>
-      {controlsEnabled && (
-        <div className="money-card-section-pad grid gap-2">
-          <TableToolbar label={label} search={search}
-            onSearchChange={(value) => { setSearch(value); setPage(1); }}
-            searchPlaceholder="Search customer, service, or invoice"
-            onReset={() => { setSearch(""); setPage(1); }} canReset={Boolean(search)} />
-          <p className="text-ui-caption text-ink-secondary">Search and page counts apply only to this queue.</p>
-        </div>
-      )}
-      {displayed.length ? (
-        <table className="money-visit-table" aria-label={label}>
-          <thead className="sr-only"><tr><th>Customer &amp; visit</th><th>Price</th><th>Action</th></tr></thead>
-          <tbody>{displayed.map((visit) => (
-            <VisitRow key={visit.scheduled_service_id} visit={visit} busy={!!busyId}
-              billing={busyId === visit.scheduled_service_id && !freeFor && !elsewhereFor}
-              onBill={(selected) => onBill(selected, confirmBill ? { confirm: true } : undefined)}
-              onFree={onFree} onElsewhere={onElsewhere} />
-          ))}</tbody>
-        </table>
-      ) : (
-        <div className="money-card-section-pad">
-          <ActionFeedback className="justify-center py-4 text-center">No visits match these controls.</ActionFeedback>
-        </div>
-      )}
-      {controlsEnabled && (
-        <div className="money-card-section-pad">
-          <TablePagination label={label} page={page} totalPages={totalPages}
-            total={shown.length} pageSize={VISIT_PAGE_SIZE} onPageChange={setPage} itemLabel="visits" />
-        </div>
-      )}
-    </>
+    <table className="money-visit-table" aria-label={label}>
+      <thead className="sr-only"><tr><th>Customer &amp; visit</th><th>Price</th><th>Action</th></tr></thead>
+      <tbody>{visits.map((visit) => (
+        <VisitRow key={visit.scheduled_service_id} visit={visit} busy={!!busyId || stale}
+          billing={busyId === visit.scheduled_service_id && !freeFor && !elsewhereFor}
+          onBill={(selected) => onBill(selected, confirmBill ? { confirm: true } : undefined)}
+          onFree={onFree} onElsewhere={onElsewhere} />
+      ))}</tbody>
+    </table>
   );
-}
-
-function EmptyFeedback({ feedbackEnabled, children, className }) {
-  return feedbackEnabled
-    ? <ActionFeedback className={className}>{children}</ActionFeedback>
-    : <div className={cn("text-ui-body text-ink-secondary", className)}>{children}</div>;
 }
 
 function countLabel(count, noun) {
@@ -282,68 +213,64 @@ function countLabel(count, noun) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-function VisitQueues({ feedbackEnabled, controlsEnabled, loading, error, onRetry, data, busyId, freeFor, elsewhereFor, onBill, onFree, onElsewhere }) {
-  const leakCount = data?.leaks?.length || 0;
-  const reviewCount = data?.needs_review?.length || 0;
+// Loading and failed look the same in every section. Rows stay on screen through
+// a refresh, so a failed refresh says they may be old.
+function SectionRead({ read, name, children }) {
   return (
     <>
-      {feedbackEnabled && loading && <ActionFeedback className="mb-4 min-h-20">Loading uninvoiced visits and review queue…</ActionFeedback>}
-      {feedbackEnabled && error && (
-        <ActionFeedback error onRetry={onRetry} className="mb-4">
-          Uninvoiced visits and Needs review couldn't be loaded. Other billing recovery sections are still available.
-        </ActionFeedback>
+      {read.error && (
+        <div className="money-card-section-pad">
+          <ActionFeedback error onRetry={read.load}>
+            {read.data ? `${name} couldn't be refreshed. This list may be out of date.` : `${name} couldn't be loaded.`}
+          </ActionFeedback>
+        </div>
       )}
-      {data && (
-        <>
-          <MoneySectionCard
-            title="Uninvoiced visits"
-            right={countLabel(leakCount, "visit")}
-          >
-            {leakCount ? (
-              <VisitTable label="Uninvoiced visits" visits={data.leaks} controlsEnabled={controlsEnabled}
-                busyId={busyId} freeFor={freeFor} elsewhereFor={elsewhereFor}
-                onBill={onBill} onFree={onFree} onElsewhere={onElsewhere} />
-            ) : (
-              <div className="money-row">
-                <EmptyFeedback feedbackEnabled={feedbackEnabled} className="w-full">No uninvoiced visits in this window.</EmptyFeedback>
-              </div>
-            )}
-          </MoneySectionCard>
-          {reviewCount > 0 && (
-            <MoneySectionCard
-              title="Needs review"
-              right={countLabel(reviewCount, "visit")}
-            >
-              <div className="money-warn">
-                Check monthly and per-application visits for automatic charges. Bill partial prepayments manually to apply the credit.
-              </div>
-              <VisitTable label="Needs review visits" visits={data.needs_review} controlsEnabled={controlsEnabled}
-                busyId={busyId} freeFor={freeFor} elsewhereFor={elsewhereFor} confirmBill
-                onBill={onBill} onFree={onFree} onElsewhere={onElsewhere} />
-            </MoneySectionCard>
-          )}
-        </>
+      {read.loading && !read.data && (
+        <div className="money-card-section-pad"><ActionFeedback>Loading…</ActionFeedback></div>
+      )}
+      {read.data && children}
+    </>
+  );
+}
+
+function EmptyRow({ read, children }) {
+  return read.current && <div className="money-row"><ActionFeedback className="w-full">{children}</ActionFeedback></div>;
+}
+
+function VisitQueues({ read, ...rowProps }) {
+  const leaks = read.data?.leaks || [];
+  const review = read.data?.needs_review || [];
+  return (
+    <>
+      <MoneySectionCard
+        title="Uninvoiced visits"
+        right={read.current ? countLabel(leaks.length, "visit") : undefined}
+      >
+        <SectionRead read={read} name="Visits">
+          {leaks.length
+            ? <VisitTable label="Uninvoiced visits" visits={leaks} stale={!read.current} {...rowProps} />
+            : <EmptyRow read={read}>No uninvoiced visits in this window.</EmptyRow>}
+        </SectionRead>
+      </MoneySectionCard>
+      {review.length > 0 && (
+        <MoneySectionCard
+          title="Needs review"
+          right={read.current ? countLabel(review.length, "visit") : undefined}
+        >
+          <div className="money-warn">
+            Check monthly and per-application visits for automatic charges. Bill partial prepayments manually to apply the credit.
+          </div>
+          <VisitTable label="Needs review visits" visits={review} stale={!read.current} confirmBill {...rowProps} />
+        </MoneySectionCard>
       )}
     </>
   );
 }
 
-function UnsentDraftsSection({ feedbackEnabled, loading, error, onRetry, unsentDrafts }) {
-  const drafts = unsentDrafts?.drafts || [];
+function UnsentDraftsSection({ read }) {
+  const drafts = read.data?.drafts || [];
   let body;
-  if (loading) body = (
-    <div className="money-card-section-pad">
-      {feedbackEnabled
-        ? <ActionFeedback className="min-h-20">Loading unsent draft invoices…</ActionFeedback>
-        : <div role="status" className="text-ui-body text-ink-secondary py-2">Loading…</div>}
-    </div>
-  );
-  else if (error) body = (
-    <div className="money-card-section-pad">
-      <ActionFeedback error onRetry={onRetry}>Unsent draft invoices couldn't be loaded. Other billing recovery sections are still available.</ActionFeedback>
-    </div>
-  );
-  else if (drafts.length) body = (
+  if (drafts.length) body = (
     <>
       <div className="money-card-section-pad text-ink-secondary">
         Review drafts in Invoices. If a visit is marked free, resolve the conflict before sending.
@@ -373,36 +300,22 @@ function UnsentDraftsSection({ feedbackEnabled, loading, error, onRetry, unsentD
       ))}
     </>
   );
-  else body = (
-    <div className="money-row">
-      <EmptyFeedback feedbackEnabled={feedbackEnabled} className="w-full">No unsent drafts.</EmptyFeedback>
-    </div>
-  );
+  else body = <EmptyRow read={read}>No unsent drafts older than 24 hours.</EmptyRow>;
 
   return (
     <MoneySectionCard
       title="Unsent drafts"
-      right={drafts.length ? `${countLabel(drafts.length, "draft")} · ${formatMoney(unsentDrafts.summary?.total)}` : undefined}
+      right={read.current && drafts.length ? `${countLabel(drafts.length, "draft")} · ${formatMoney(read.data.summary?.total)}` : undefined}
     >
-      {body}
+      <SectionRead read={read} name="Unsent drafts">{body}</SectionRead>
     </MoneySectionCard>
   );
 }
 
-function AgingSection({ feedbackEnabled, loading, error, onRetry, aging }) {
-  const buckets = aging?.aging || {};
-  let body;
-  if (feedbackEnabled && loading) body = (
-    <div className="money-card-section-pad">
-      <ActionFeedback className="min-h-20">Loading accounts receivable aging…</ActionFeedback>
-    </div>
-  );
-  else if (feedbackEnabled && error) body = (
-    <div className="money-card-section-pad">
-      <ActionFeedback error onRetry={onRetry}>Accounts receivable aging couldn't be loaded. Visit recovery and at-risk MRR are still available.</ActionFeedback>
-    </div>
-  );
-  else body = (
+function AgingSection({ read }) {
+  const aging = read.data;
+  const buckets = (read.current && aging.aging) || {};
+  const body = (
     <>
       {[
         ["Current", buckets.current, false],
@@ -431,28 +344,21 @@ function AgingSection({ feedbackEnabled, loading, error, onRetry, aging }) {
           </div>
         ))
       ) : (
-        <div className="money-row">
-          <EmptyFeedback feedbackEnabled={feedbackEnabled} className="w-full">No outstanding balances.</EmptyFeedback>
-        </div>
+        <EmptyRow read={read}>No outstanding balances.</EmptyRow>
       )}
     </>
   );
-  return <MoneySectionCard title="Invoice aging">{body}</MoneySectionCard>;
+  return (
+    <MoneySectionCard title="Invoice aging">
+      <SectionRead read={read} name="Invoice aging">{body}</SectionRead>
+    </MoneySectionCard>
+  );
 }
 
-function AtRiskSection({ feedbackEnabled, loading, error, onRetry, atRiskMrr }) {
+function AtRiskSection({ read }) {
+  const atRiskMrr = read.data;
   let body;
-  if (feedbackEnabled && loading) body = (
-    <div className="money-card-section-pad">
-      <ActionFeedback className="min-h-20">Loading at-risk MRR accounts…</ActionFeedback>
-    </div>
-  );
-  else if (feedbackEnabled && error) body = (
-    <div className="money-card-section-pad">
-      <ActionFeedback error onRetry={onRetry}>At-risk MRR accounts couldn't be loaded. Visit recovery and AR aging are still available.</ActionFeedback>
-    </div>
-  );
-  else if (atRiskMrr?.accounts?.length) body = atRiskMrr.accounts.map((account) => (
+  if (atRiskMrr?.accounts?.length) body = atRiskMrr.accounts.map((account) => (
     <div key={account.id} className="money-row">
       <div className="money-row-main">
         <a
@@ -469,23 +375,14 @@ function AtRiskSection({ feedbackEnabled, loading, error, onRetry, atRiskMrr }) 
       <strong className="money-row-value">{account.monthlyRate == null ? "—" : `${formatMoney(account.monthlyRate)}/mo`}</strong>
     </div>
   ));
-  else if (atRiskMrr) body = (
-    <div className="money-row">
-      <EmptyFeedback feedbackEnabled={feedbackEnabled} className="w-full">No accounts at risk.</EmptyFeedback>
-    </div>
-  );
-  else body = (
-    <div className="money-card-section-pad">
-      <ActionFeedback error onRetry={onRetry}>At-risk accounts couldn't be loaded — refresh to retry.</ActionFeedback>
-    </div>
-  );
+  else body = <EmptyRow read={read}>No accounts at risk.</EmptyRow>;
 
   return (
     <MoneySectionCard
       title="Monthly revenue at risk"
-      right={atRiskMrr ? `${formatMoney(atRiskMrr.atRisk)}/mo · ${countLabel(atRiskMrr.count, "account")}` : undefined}
+      right={read.current ? `${formatMoney(atRiskMrr.atRisk)}/mo · ${countLabel(atRiskMrr.count, "account")}` : undefined}
     >
-      {body}
+      <SectionRead read={read} name="Accounts at risk">{body}</SectionRead>
     </MoneySectionCard>
   );
 }
@@ -522,24 +419,11 @@ function RecoverySummary({ summary, aging }) {
 }
 
 export default function BillingRecoveryPage() {
-  const [searchParams] = useSearchParams();
-  const feedbackEnabled = searchParams.get("feedback") === "1";
-  const tableControlsEnabled = searchParams.get("tableControls") === "1";
-  const [days, setDays] = useState(90);
-  const [data, setData] = useState(null);
-  const [aging, setAging] = useState(null);
-  const [atRiskMrr, setAtRiskMrr] = useState(null);
-  const [unsentDrafts, setUnsentDrafts] = useState(null);
-  const [draftsLoading, setDraftsLoading] = useState(true);
-  const [draftsError, setDraftsError] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [leaksLoading, setLeaksLoading] = useState(true);
-  const [agingLoading, setAgingLoading] = useState(true);
-  const [atRiskLoading, setAtRiskLoading] = useState(true);
-  const [leaksError, setLeaksError] = useState(null);
-  const [agingError, setAgingError] = useState(null);
-  const [atRiskError, setAtRiskError] = useState(null);
+  const [scope, setScope] = useState({ days: 90 });
+  const leaks = useRecoveryRead(() => adminFetch(`/admin/billing-recovery/leaks?days=${scope.days}`), scope);
+  const drafts = useRecoveryRead(() => adminFetch(`/admin/billing-recovery/unsent-drafts?days=${scope.days}`), scope);
+  const aging = useRecoveryRead(() => adminFetch(`/admin/billing-recovery/aging`));
+  const atRisk = useRecoveryRead(() => adminFetch(`/admin/billing-recovery/at-risk-mrr`));
   const [busyId, setBusyId] = useState(null);
   const busyRef = useRef(false);
   const [actionError, setActionError] = useState(null);
@@ -552,130 +436,14 @@ export default function BillingRecoveryPage() {
   const [elsewhereInvoice, setElsewhereInvoice] = useState("");
   const [elsewhereNote, setElsewhereNote] = useState("");
   const [elsewhereError, setElsewhereError] = useState(null);
-  const readScopeRef = useRef({ days, feedbackEnabled, version: 0 });
-  const priorScope = readScopeRef.current;
-  if (priorScope.days !== days || priorScope.feedbackEnabled !== feedbackEnabled) {
-    readScopeRef.current = { days, feedbackEnabled, version: priorScope.version + 1 };
-  }
-  const readRequestsRef = useRef({ legacy: 0, leaks: 0, aging: 0, atRisk: 0, drafts: 0 });
-  const isCurrentRead = useCallback((source, requestId, scopeVersion) => (
-    readRequestsRef.current[source] === requestId && readScopeRef.current.version === scopeVersion
-  ), []);
 
-  const loadLegacy = useCallback(async () => {
-    const scope = readScopeRef.current;
-    if (scope.feedbackEnabled) return;
-    const requestId = ++readRequestsRef.current.legacy;
-    setActionError(null);
-    setLoading(true);
-    setError(null);
-    try {
-      const [leaks, ar, riskMrr] = await Promise.all([
-        adminFetch(`/admin/billing-recovery/leaks?days=${scope.days}`),
-        adminFetch(`/admin/billing-recovery/aging`),
-        adminFetch(`/admin/billing-recovery/at-risk-mrr`).catch(() => null),
-      ]);
-      if (!isCurrentRead("legacy", requestId, scope.version)) return;
-      setData(leaks);
-      setAging(ar);
-      setAtRiskMrr(riskMrr);
-    } catch (e) {
-      if (!isCurrentRead("legacy", requestId, scope.version)) return;
-      setError(e.message || "Failed to load");
-    } finally {
-      if (isCurrentRead("legacy", requestId, scope.version)) setLoading(false);
-    }
-  }, [isCurrentRead]);
+  const refreshAll = useCallback(
+    () => Promise.all([leaks.load(), drafts.load(), aging.load(), atRisk.load()]),
+    [leaks.load, drafts.load, aging.load, atRisk.load],
+  );
 
-  const loadLeaks = useCallback(async () => {
-    const scope = readScopeRef.current;
-    if (!scope.feedbackEnabled) return;
-    const requestId = ++readRequestsRef.current.leaks;
-    setLeaksLoading(true);
-    setLeaksError(null);
-    setData(null);
-    try {
-      const result = await adminFetch(`/admin/billing-recovery/leaks?days=${scope.days}`);
-      if (isCurrentRead("leaks", requestId, scope.version)) setData(result);
-    } catch (e) {
-      if (isCurrentRead("leaks", requestId, scope.version)) setLeaksError(e.message || "Failed to load uninvoiced visits");
-    } finally {
-      if (isCurrentRead("leaks", requestId, scope.version)) setLeaksLoading(false);
-    }
-  }, [isCurrentRead]);
-
-  const loadAging = useCallback(async () => {
-    const scope = readScopeRef.current;
-    if (!scope.feedbackEnabled) return;
-    const requestId = ++readRequestsRef.current.aging;
-    setAgingLoading(true);
-    setAgingError(null);
-    setAging(null);
-    try {
-      const result = await adminFetch(`/admin/billing-recovery/aging`);
-      if (isCurrentRead("aging", requestId, scope.version)) setAging(result);
-    } catch (e) {
-      if (isCurrentRead("aging", requestId, scope.version)) setAgingError(e.message || "Failed to load AR aging");
-    } finally {
-      if (isCurrentRead("aging", requestId, scope.version)) setAgingLoading(false);
-    }
-  }, [isCurrentRead]);
-
-  const loadAtRisk = useCallback(async () => {
-    const scope = readScopeRef.current;
-    if (!scope.feedbackEnabled) return;
-    const requestId = ++readRequestsRef.current.atRisk;
-    setAtRiskLoading(true);
-    setAtRiskError(null);
-    setAtRiskMrr(null);
-    try {
-      const result = await adminFetch(`/admin/billing-recovery/at-risk-mrr`);
-      if (isCurrentRead("atRisk", requestId, scope.version)) setAtRiskMrr(result);
-    } catch (e) {
-      if (isCurrentRead("atRisk", requestId, scope.version)) setAtRiskError(e.message || "Failed to load at-risk MRR accounts");
-    } finally {
-      if (isCurrentRead("atRisk", requestId, scope.version)) setAtRiskLoading(false);
-    }
-  }, [isCurrentRead]);
-
-  // Read-only and independent of the visit queues in both modes, so a failed
-  // draft read never blanks the leak list.
-  const loadDrafts = useCallback(async () => {
-    const scope = readScopeRef.current;
-    const requestId = ++readRequestsRef.current.drafts;
-    setDraftsLoading(true);
-    setDraftsError(null);
-    setUnsentDrafts(null);
-    try {
-      const result = await adminFetch(`/admin/billing-recovery/unsent-drafts?days=${scope.days}`);
-      if (isCurrentRead("drafts", requestId, scope.version)) setUnsentDrafts(result);
-    } catch (e) {
-      if (isCurrentRead("drafts", requestId, scope.version)) setDraftsError(e.message || "Failed to load unsent draft invoices");
-    } finally {
-      if (isCurrentRead("drafts", requestId, scope.version)) setDraftsLoading(false);
-    }
-  }, [isCurrentRead]);
-
-  const refreshAll = useCallback(async () => {
-    if (!readScopeRef.current.feedbackEnabled) {
-      await Promise.all([loadLegacy(), loadDrafts()]);
-      return;
-    }
-    await Promise.all([loadLeaks(), loadAging(), loadAtRisk(), loadDrafts()]);
-  }, [loadAging, loadAtRisk, loadDrafts, loadLeaks, loadLegacy]);
-
-  useEffect(() => { void loadDrafts(); }, [days, feedbackEnabled, loadDrafts]);
-
-  useEffect(() => {
-    if (feedbackEnabled) {
-      void loadLeaks();
-      void loadAging();
-      void loadAtRisk();
-    } else {
-      void loadLegacy();
-    }
-  }, [days, feedbackEnabled, loadAging, loadAtRisk, loadLeaks, loadLegacy]);
-
+  // A write the server turned away for an expired session or a rate limit never
+  // reached the route, so the shared helper may send it again.
   const bill = useCallback(async (visit, { confirm } = {}) => {
     if (busyRef.current) return;
     const confirmMsg = visit.billing_mode === "per_application"
@@ -690,7 +458,7 @@ export default function BillingRecoveryPage() {
     setActionNotice(null);
     try {
       await adminFetch(`/admin/billing-recovery/${visit.scheduled_service_id}/bill`, { method: "POST", body: "{}" });
-      if (readScopeRef.current.feedbackEnabled) setActionNotice("Draft invoice created. Review and send it from Invoices.");
+      setActionNotice("Draft invoice created. Review and send it from Invoices.");
       await refreshAll();
     } catch (e) {
       setActionError(e.message || "Could not create invoice");
@@ -714,7 +482,7 @@ export default function BillingRecoveryPage() {
       setFreeFor(null);
       setFreeNote("");
       setFreeReason(FREE_REASONS[0]);
-      if (readScopeRef.current.feedbackEnabled) setActionNotice("Visit marked intentionally free. No invoice was created.");
+      setActionNotice("Visit marked intentionally free. No invoice was created.");
       await refreshAll();
     } catch (e) {
       setFreeError(e.message || "Could not record disposition");
@@ -739,7 +507,7 @@ export default function BillingRecoveryPage() {
       setElsewhereFor(null);
       setElsewhereInvoice("");
       setElsewhereNote("");
-      if (readScopeRef.current.feedbackEnabled) setActionNotice("Covering invoice recorded. The visit was removed from recovery.");
+      setActionNotice("Covering invoice recorded. The visit was removed from recovery.");
       await refreshAll();
     } catch (e) {
       setElsewhereError(e.message || "Could not record the covering invoice");
@@ -749,8 +517,6 @@ export default function BillingRecoveryPage() {
     }
   }, [elsewhereFor, elsewhereInvoice, elsewhereNote, refreshAll]);
 
-  const summary = feedbackEnabled || (!loading && !error) ? data?.summary : null;
-  const visibleAging = feedbackEnabled || (!loading && !error) ? aging : null;
   const showFree = (visit) => {
     setActionError(null);
     setActionNotice(null);
@@ -779,7 +545,7 @@ export default function BillingRecoveryPage() {
         right={
           <label>
             <span className="sr-only">Visit window</span>
-            <Select className="money-window-select" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            <Select className="money-window-select" value={scope.days} onChange={(e) => { setActionError(null); setScope({ days: Number(e.target.value) }); }}>
               <option value={30}>Visits · 30 days</option>
               <option value={60}>Visits · 60 days</option>
               <option value={90}>Visits · 90 days</option>
@@ -789,34 +555,20 @@ export default function BillingRecoveryPage() {
         }
       />
 
-      {!feedbackEnabled && error && (
-        <ActionFeedback error onRetry={loadLegacy} className="mb-4">{error}</ActionFeedback>
-      )}
       {actionError && <ActionFeedback error className="mb-4">{actionError}</ActionFeedback>}
-      {feedbackEnabled && actionNotice && <ActionFeedback className="mb-4">{actionNotice}</ActionFeedback>}
+      {actionNotice && <ActionFeedback className="mb-4">{actionNotice}</ActionFeedback>}
 
-      <RecoverySummary summary={summary} aging={visibleAging} />
+      <RecoverySummary summary={leaks.current ? leaks.data.summary : null} aging={aging.current ? aging.data : null} />
 
       <MoneyHelpNote>
         The date filter covers visits and drafts. Open invoices include all dates. Monthly autopay bills separately.
       </MoneyHelpNote>
 
-      {!feedbackEnabled && loading ? (
-        <div role="status" className="text-ui-body text-ink-secondary min-h-[240px] py-10 text-center">Loading…</div>
-      ) : !feedbackEnabled && error ? null : (
-        <>
-          <VisitQueues feedbackEnabled={feedbackEnabled} loading={leaksLoading} error={leaksError}
-            controlsEnabled={tableControlsEnabled} onRetry={loadLeaks} data={data}
-            busyId={busyId} freeFor={freeFor} elsewhereFor={elsewhereFor}
-            onBill={bill} onFree={showFree} onElsewhere={showElsewhere} />
-          <UnsentDraftsSection feedbackEnabled={feedbackEnabled} loading={draftsLoading} error={draftsError}
-            onRetry={loadDrafts} unsentDrafts={unsentDrafts} />
-          <AgingSection feedbackEnabled={feedbackEnabled} loading={agingLoading} error={agingError}
-            onRetry={loadAging} aging={aging} />
-          <AtRiskSection feedbackEnabled={feedbackEnabled} loading={atRiskLoading} error={atRiskError}
-            onRetry={feedbackEnabled ? loadAtRisk : loadLegacy} atRiskMrr={atRiskMrr} />
-        </>
-      )}
+      <VisitQueues read={leaks} busyId={busyId} freeFor={freeFor} elsewhereFor={elsewhereFor}
+        onBill={bill} onFree={showFree} onElsewhere={showElsewhere} />
+      <UnsentDraftsSection read={drafts} />
+      <AgingSection read={aging} />
+      <AtRiskSection read={atRisk} />
 
       <Dialog open={!!freeFor} onClose={closeFree} size="sm">
         <DialogHeader><DialogTitle>Mark visit as intentionally free</DialogTitle></DialogHeader>

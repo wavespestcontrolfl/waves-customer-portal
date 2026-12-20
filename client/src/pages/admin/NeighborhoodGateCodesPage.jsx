@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { KeyRound } from "lucide-react";
+import { KeyRound, Search } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
-  ActionFeedback, Badge, Button, Card, CardBody, Checkbox, Field, Input, Select, Textarea, UiSurface,
+  ActionFeedback, Badge, Button, Card, CardBody, Checkbox,
+  Field, Input, Select, Textarea, UiSurface,
 } from "../../components/ui";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 import { FoundCodeCard } from "../../components/admin/AccessCodePanels";
 import CommunityGatesPanel from "../../components/admin/CommunityGatesPanel";
+import { NeighborhoodPicker, NewGateCodeDialog, SEARCH_DEBOUNCE_MS, plural } from "./GateCodePicker";
 
 const PAGE_SIZE = 100;
-const SEARCH_DEBOUNCE_MS = 250;
 
 const ACCESS_TYPES = [
   { value: "keypad", label: "Keypad code" },
@@ -121,9 +122,9 @@ function EntryForm({ initial, submitLabel, busy, error, onSubmit, onCancel, idPr
         />
       )}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" size="sm" disabled={busy}>{submitLabel}</Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+        <Button type="submit" className="w-full sm:w-auto" disabled={busy}>{submitLabel}</Button>
+        <Button variant="ghost" className="w-full sm:w-auto" disabled={busy} onClick={onCancel}>Cancel</Button>
       </div>
     </form>
   );
@@ -191,10 +192,10 @@ function EntryRow({ entry, busyKey, editing, formError, onAction, onEdit, onCanc
         )}
       </div>
       {!retired && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => onAction(entry, "confirm")}>Confirm</Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => onEdit(entry)}>Edit</Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => onAction(entry, "retire")}>Retire</Button>
+        <div className="flex shrink-0 items-center gap-2 u-mobile-slider md:flex-wrap">
+          <Button disabled={busy} onClick={() => onAction(entry, "confirm")}>Confirm</Button>
+          <Button variant="ghost" disabled={busy} onClick={() => onEdit(entry)}>Edit</Button>
+          <Button variant="ghost" disabled={busy} onClick={() => onAction(entry, "retire")}>Retire</Button>
         </div>
       )}
     </div>
@@ -208,10 +209,6 @@ const FOUND_PAGE_SIZE = 50;
 function FoundInMessages({ items, total, loading, error, onRetry, onMore, onSave, onDismiss, onLink, onSearch }) {
   return (
     <div>
-      <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-ink-secondary">
-        Access codes sent in a text, from a customer or not. Save one to make it usable on the customer&apos;s page,
-        or dismiss it. A code from a number with no customer needs a customer first. Nothing here is saved until you decide.
-      </div>
       {error && <ActionFeedback error onRetry={onRetry} className="mb-3">{error}</ActionFeedback>}
       {loading && !items.length && (
         <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Loading codes…</div>
@@ -219,7 +216,7 @@ function FoundInMessages({ items, total, loading, error, onRetry, onMore, onSave
       {!loading && !error && items.length === 0 && (
         <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">No codes are waiting.</div>
       )}
-      <div className="grid gap-3">
+      <div className="grid gap-3 [&_button]:min-h-11 max-sm:[&>div>div:last-child]:grid max-sm:[&>div>div:last-child]:grid-cols-2 max-sm:[&>div>div:last-child>button]:w-full">
         {items.map((row) => (
           <FoundCodeCard
             key={`${row.id}:${row.updatedAt || ""}`}
@@ -239,7 +236,7 @@ function FoundInMessages({ items, total, loading, error, onRetry, onMore, onSave
       </div>
       {items.length > 0 && items.length < total && (
         <div className="mt-3 text-center">
-          <Button variant="secondary" disabled={loading} onClick={onMore}>Show more ({total - items.length} left)</Button>
+          <Button disabled={loading} onClick={onMore}>Show more ({total - items.length} left)</Button>
         </div>
       )}
     </div>
@@ -247,8 +244,6 @@ function FoundInMessages({ items, total, loading, error, onRetry, onMore, onSave
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 // What a merge moves, from its dry run, in the words the office reads.
 function mergeSummary(source, target, preview) {
@@ -330,7 +325,6 @@ function MergeIntoPanel({ neighborhood, initialTarget = null, busy, error, onSea
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={`A neighborhood in ${neighborhood.county || "the same county"}`}
               autoComplete="off"
               disabled={busy}
             />
@@ -338,7 +332,7 @@ function MergeIntoPanel({ neighborhood, initialTarget = null, busy, error, onSea
           {results.length > 0 && (
             <div className="grid gap-1">
               {results.map((n) => (
-                <Button key={n.id} size="sm" variant="secondary" className="justify-start" disabled={busy} onClick={() => pick(n)}>
+                <Button key={n.id} variant="ghost" className="h-auto w-full justify-start border-hairline border-zinc-200 whitespace-normal text-left" disabled={busy} onClick={() => pick(n)}>
                   {`${n.name} · ${plural(n.propertyCount || 0, "property", "properties")}`}
                 </Button>
               ))}
@@ -351,9 +345,9 @@ function MergeIntoPanel({ neighborhood, initialTarget = null, busy, error, onSea
       )}
       {(localError || error) && <ActionFeedback error>{localError || error}</ActionFeedback>}
       <div className="flex flex-wrap gap-2">
-        {picked && <Button size="sm" disabled={busy || !preview} onClick={() => onMerge(picked)}>Merge</Button>}
-        {picked && <Button size="sm" variant="ghost" disabled={busy} onClick={unpick}>Pick another</Button>}
-        <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+        {picked && <Button disabled={busy || !preview} onClick={() => onMerge(picked)}>Merge</Button>}
+        {picked && <Button variant="ghost" disabled={busy} onClick={unpick}>Pick another</Button>}
+        <Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
       </div>
     </div>
   );
@@ -388,11 +382,6 @@ function SuggestedMerges({ items, failed, onRetry, hidden, reviewing, disabled, 
     <div className="mb-3 grid gap-2 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-3">
       <div className="text-ui-body font-medium text-zinc-900">{items.length ? `Possible duplicates (${items.length})` : "Possible duplicates"}</div>
       {failed && <HelperListFailed rows={items.length} onRetry={onRetry} />}
-      {items.length > 0 && (
-        <div className="text-ui-body text-ink-secondary">
-          These names read as one community. Merge when they share a gate; otherwise mark them Not the same.
-        </div>
-      )}
       {shown.map((s) => {
         const key = pairKey(s);
         return (
@@ -400,9 +389,9 @@ function SuggestedMerges({ items, failed, onRetry, hidden, reviewing, disabled, 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="min-w-0 break-words text-ui-body text-zinc-900">{`${side(s.source)} → ${side(s.target)}`}</span>
               {reviewing !== key && (
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="secondary" disabled={disabled} onClick={() => onReview(key)}>Review merge</Button>
-                  <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onDismiss(s)}>Not the same</Button>
+                <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
+                  <Button className="w-full sm:w-auto" disabled={disabled} onClick={() => onReview(key)}>Review merge</Button>
+                  <Button variant="ghost" className="w-full sm:w-auto" disabled={disabled} onClick={() => onDismiss(s)}>Not the same</Button>
                 </div>
               )}
             </div>
@@ -413,7 +402,7 @@ function SuggestedMerges({ items, failed, onRetry, hidden, reviewing, disabled, 
       })}
       {items.length > SUGGESTIONS_SHOWN && (
         <div>
-          <Button size="sm" variant="ghost" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all (${items.length})`}</Button>
+          <Button variant="ghost" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all (${items.length})`}</Button>
         </div>
       )}
     </div>
@@ -431,46 +420,63 @@ function unplacedReason(h) {
   return parts.join(" ");
 }
 
-// Homes the directory cannot place (owner ruling 2026-10-26): no neighborhood,
-// so no shared gate code reaches them. A person links each one; nothing links
-// by itself. Empty while the switch is off (the page clears the list). A
-// refused Link shows in the home's own row, beside its button, not under the
-// directory filters a phone screen away.
-function UnplacedHomes({ items, failed, onRetry, hidden, disabled, rowError, onLink }) {
-  const [all, setAll] = useState(false);
-  if (hidden || (!items.length && !failed)) return null;
-  const shown = all ? items : items.slice(0, SUGGESTIONS_SHOWN);
+function matchesUnplaced(home, term) {
+  if (!term) return true;
+  const hay = [home.customerName, home.address, home.zip, home.countyLot?.community, home.countyLot?.county].filter(Boolean).join(" ").toLowerCase();
+  return hay.includes(term.toLowerCase());
+}
+
+// Homes the directory cannot place (owner ruling 2026-10-26): a person always
+// confirms or picks the neighborhood; nothing auto-links uncertain homes.
+function UnplacedHomes({ items, failed, onRetry, disabled, rowError, onLink, onLinkPicked, onSearchNeighborhoods, query }) {
+  const [pickingId, setPickingId] = useState("");
+  const shown = items.filter((h) => matchesUnplaced(h, query));
   return (
-    <div className="mb-3 grid gap-2 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-3">
-      <div className="text-ui-body font-medium text-zinc-900">{items.length ? `Homes not placed (${items.length})` : "Homes not placed"}</div>
+    <div className="grid gap-3">
       {failed && <HelperListFailed rows={items.length} onRetry={onRetry} />}
-      {items.length > 0 && (
-        <div className="text-ui-body text-ink-secondary">
-          These homes have no neighborhood, so no shared gate code reaches them. Check the county's community, then link the home.
-        </div>
+      {!failed && items.length === 0 && (
+        <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">No homes need placement.</div>
       )}
-      {shown.map((h) => (
-        <div key={h.propertyId} className="grid gap-1 rounded-sm border-hairline border-zinc-200 px-3 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="min-w-0 break-words text-ui-body text-zinc-900">
-              <Link className="underline underline-offset-2 hover:no-underline u-focus-ring" to={`/admin/customers?customerId=${encodeURIComponent(h.customerId)}`}>
-                {h.customerName || "Customer"}
-              </Link>
-              {h.address ? ` · ${h.address}` : ""}
-            </span>
-            {h.countyLot?.community && (
-              <Button size="sm" variant="secondary" disabled={disabled} onClick={() => onLink(h)}>{`Link to ${h.countyLot.community}`}</Button>
-            )}
-          </div>
-          {rowError?.key === h.propertyId && <ActionFeedback error>{rowError.message}</ActionFeedback>}
-          <div className="text-ui-body text-ink-secondary">{unplacedReason(h)}</div>
-        </div>
-      ))}
-      {items.length > SUGGESTIONS_SHOWN && (
-        <div>
-          <Button size="sm" variant="ghost" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all (${items.length})`}</Button>
-        </div>
+      {!failed && items.length > 0 && shown.length === 0 && (
+        <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">No unplaced homes match.</div>
       )}
+      {shown.map((h) => {
+        const picking = pickingId === h.propertyId;
+        return (
+          <Card key={h.propertyId}>
+            <CardBody className="grid gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="min-w-0 break-words text-ui-body text-zinc-900">
+                  <Link className="underline underline-offset-2 hover:no-underline u-focus-ring" to={`/admin/customers?customerId=${encodeURIComponent(h.customerId)}`}>
+                    {h.customerName || "Customer"}
+                  </Link>
+                  {h.address ? ` · ${h.address}` : ""}
+                </span>
+                <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
+                  {h.countyLot?.community && (
+                    <Button className="w-full sm:w-auto" disabled={disabled} onClick={() => onLink(h)}>{`Link to ${h.countyLot.community}`}</Button>
+                  )}
+                  <Button variant="ghost" className={h.countyLot?.community ? "w-full sm:w-auto" : "col-span-2 w-full sm:w-auto"} disabled={disabled} onClick={() => setPickingId(picking ? "" : h.propertyId)}>
+                    {picking ? "Cancel" : "Pick neighborhood"}
+                  </Button>
+                </div>
+              </div>
+              {rowError?.key === h.propertyId && <ActionFeedback error>{rowError.message}</ActionFeedback>}
+              <div className="text-ui-body text-ink-secondary">{unplacedReason(h)}</div>
+              {picking && (
+                <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3">
+                  <NeighborhoodPicker
+                    idPrefix={`place-${h.propertyId}`}
+                    onSearch={onSearchNeighborhoods}
+                    onPick={(n) => { setPickingId(""); onLinkPicked(h, n); }}
+                    busy={disabled}
+                  />
+                </div>
+              )}
+            </CardBody>
+          </Card>
+        );
+      })}
     </div>
   );
 }
@@ -485,31 +491,93 @@ function MergedIn({ merges, disabled, onUndo }) {
       {merges.map((m) => (
         <span key={m.mergeId} className="inline-flex items-center gap-1">
           <span>{m.name}</span>
-          <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onUndo(m)}>Undo merge</Button>
+          <Button variant="ghost" disabled={disabled} onClick={() => onUndo(m)}>Undo merge</Button>
         </span>
       ))}
     </div>
   );
 }
 
-const REQUESTED_VIEWS = { found: "found", gates: "gates" };
+const REQUESTED_VIEWS = { found: "found", gates: "gates", unplaced: "unplaced", needs_confirm: "needs_confirm" };
+const SEARCH_TABS = new Set(["neighborhoods", "needs_confirm", "unplaced"]);
 
-function ViewTabs({ showFound, tab, onChange, foundTotal }) {
-  const tabs = [["neighborhoods", "Neighborhoods"], ["gates", "Entrances & exits"]];
-  if (showFound) tabs.push(["found", `Found in messages (${foundTotal})`]);
+function readGateCodeParams(searchParams) {
+  const rawOnly = searchParams.get("neighborhood") || "";
+  return {
+    onlyNeighborhood: UUID_RE.test(rawOnly) ? rawOnly : "",
+    requestedView: REQUESTED_VIEWS[searchParams.get("view")] || "",
+  };
+}
+
+function gateCodeSections({ onlyNeighborhood, unplaced, unplacedFailed, tab, found }) {
+  const showUnplacedTab = !onlyNeighborhood && (unplaced.length > 0 || unplacedFailed || tab === "unplaced");
+  return [
+    { key: "neighborhoods", label: "Neighborhoods" },
+    ...(!onlyNeighborhood ? [{ key: "needs_confirm", label: "Needs confirm" }] : []),
+    ...(showUnplacedTab ? [{ key: "unplaced", label: unplaced.length ? `Homes not placed (${unplaced.length})` : "Homes not placed" }] : []),
+    { key: "gates", label: "Entrances & exits" },
+    ...(found.available ? [{ key: "found", label: `Found in messages (${found.total})` }] : []),
+  ];
+}
+
+function deriveGateCodesView({ onlyNeighborhood, tab, unplaced, unplacedFailed, found, query }) {
+  const activeTab = onlyNeighborhood && tab === "needs_confirm" ? "neighborhoods" : tab;
+  const filter = activeTab === "needs_confirm" ? "needs_confirm" : "all";
+  const matchingUnplacedCount = query && !onlyNeighborhood && activeTab === "neighborhoods"
+    ? unplaced.filter((h) => matchesUnplaced(h, query)).length
+    : 0;
+  return {
+    activeTab,
+    filter,
+    sections: gateCodeSections({ onlyNeighborhood, unplaced, unplacedFailed, tab: activeTab, found }),
+    showSearch: !onlyNeighborhood && SEARCH_TABS.has(activeTab),
+    matchingUnplacedCount,
+    hideSuggestions: Boolean(onlyNeighborhood) || activeTab === "needs_confirm",
+  };
+}
+
+function GateCodesHeader({ sections, activeTab, onTabChange, busy, onNew, showSearch, search, onSearchChange, toast }) {
   return (
-    <div className="mb-3 flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Gate codes view">
-      {tabs.map(([key, label]) => (
-        <Button key={key} size="sm" variant={tab === key ? "primary" : "secondary"} aria-pressed={tab === key} onClick={() => onChange(key)}>
-          {label}
-        </Button>
-      ))}
-    </div>
+    <>
+      <AdminCommandHeader
+        variant="workspace"
+        title="Neighborhood gate codes"
+        icon={KeyRound}
+        sections={sections}
+        activeKey={activeTab}
+        onSectionChange={onTabChange}
+        ariaLabel="Gate codes view"
+        actions={[{ label: "+ New gate code", onClick: onNew, disabled: busy }]}
+      />
+      {showSearch && (
+        <div className="ui-field mb-3">
+          <label className="ui-label" htmlFor="gate-code-search">
+            Search people, addresses or neighborhoods
+          </label>
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-secondary"
+              size={16}
+              aria-hidden="true"
+            />
+            <Input
+              id="gate-code-search"
+              type="search"
+              className="pl-9"
+              value={search}
+              onChange={(event) => onSearchChange(event.target.value)}
+            />
+          </div>
+        </div>
+      )}
+      {toast && <ActionFeedback className="mb-3">{toast}</ActionFeedback>}
+    </>
   );
 }
 
-function GateCodesTabBody({ tab, found, onRetry, onMore, onSave, onDismiss, onLink, onSearch, children }) {
+function GateCodesTabBody({ tab, found, unplacedProps, onRetry, onMore, onSave, onDismiss, onLink, onSearch, children }) {
   if (tab === "gates") return <CommunityGatesPanel />;
+  if (tab === "unplaced") return <UnplacedHomes {...unplacedProps} />;
   if (tab === "found") {
     return (
       <FoundInMessages
@@ -524,11 +592,9 @@ function GateCodesTabBody({ tab, found, onRetry, onMore, onSave, onDismiss, onLi
 export default function NeighborhoodGateCodesPage() {
   // A link (a conflict bell, a customer's neighborhood) can open one neighborhood.
   const [searchParams, setSearchParams] = useSearchParams();
-  const rawOnly = searchParams.get("neighborhood") || "";
-  const onlyNeighborhood = UUID_RE.test(rawOnly) ? rawOnly : "";
+  const { onlyNeighborhood, requestedView } = readGateCodeParams(searchParams);
   const [neighborhoods, setNeighborhoods] = useState([]);
   const [total, setTotal] = useState(0);
-  const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
@@ -538,6 +604,7 @@ export default function NeighborhoodGateCodesPage() {
   const [busyKey, setBusyKey] = useState("");
   const [editingId, setEditingId] = useState("");
   const [addingTo, setAddingTo] = useState("");
+  const [creatingNew, setCreatingNew] = useState(false);
   const [mergingFrom, setMergingFrom] = useState("");
   const [suggestions, setSuggestions] = useState([]);
   const [suggestionsFailed, setSuggestionsFailed] = useState(false);
@@ -551,7 +618,6 @@ export default function NeighborhoodGateCodesPage() {
   // "Found in messages": codes customers texted, waiting for the office. The
   // tab exists only when the access codes section answers (404 = off). The
   // found-codes bell links here with ?view=found, which opens that view.
-  const requestedView = REQUESTED_VIEWS[searchParams.get("view")] || "";
   const [tab, setTab] = useState(requestedView || "neighborhoods");
   const [found, setFound] = useState({ available: false, items: [], total: 0, loading: requestedView === "found", error: "" });
   const foundSeq = useRef(0);
@@ -594,6 +660,9 @@ export default function NeighborhoodGateCodesPage() {
     return () => clearTimeout(t);
   }, [search]);
 
+  const {
+    activeTab, filter, sections, showSearch, matchingUnplacedCount, hideSuggestions,
+  } = deriveGateCodesView({ onlyNeighborhood, tab, unplaced, unplacedFailed, found, query });
   const readSeq = useRef(0);
   // What the rows on screen were loaded for. A first page for a different
   // view (search, filter or linked neighborhood) drops the old rows at once,
@@ -651,7 +720,7 @@ export default function NeighborhoodGateCodesPage() {
   const loadRef = useRef(load);
   loadRef.current = load;
 
-  const closeForms = () => { setEditingId(""); setAddingTo(""); setMergingFrom(""); setReviewing(""); setFormError(""); };
+  const closeForms = () => { setEditingId(""); setAddingTo(""); setCreatingNew(false); setMergingFrom(""); setReviewing(""); setFormError(""); };
 
   // The two help lists beside the directory. A failed read keeps the rows
   // already shown and marks the list failed, so its panel says so with Try
@@ -732,7 +801,7 @@ export default function NeighborhoodGateCodesPage() {
     onError: setFormError,
   });
 
-  // The merge picker's search: every active neighborhood, empty ones included.
+  // The merge and new-entry picker's search: every active neighborhood, empty ones included.
   const searchNeighborhoods = useCallback(async (term) => {
     const data = await api(`/admin/neighborhood-access?q=${encodeURIComponent(term)}&limit=8&picker=1`);
     return data.neighborhoods || [];
@@ -774,29 +843,63 @@ export default function NeighborhoodGateCodesPage() {
   });
   // The office pick on the county's community (the Customer 360 picker's own
   // route): it finds that community under any spelling, or adds it.
-  const onLinkUnplaced = (h) => {
-    const { community, county } = h.countyLot;
-    if (!window.confirm(`Link ${h.address || "this home"} to ${community}? That neighborhood's gate codes will show at this home.`)) return;
+  const linkHome = (h, name, body) => {
+    if (!window.confirm(`Link ${h.address || "this home"} to ${name}? That neighborhood's gate codes will show at this home.`)) return;
     mutate({
       key: `${h.propertyId}:link`,
       path: `/admin/neighborhood-access/properties/${h.propertyId}/neighborhood`,
       method: "PUT",
-      body: { create: { name: community, county } },
-      successText: `Linked ${h.address || "the home"} to ${community}`,
+      body,
+      successText: `Linked ${h.address || "the home"} to ${name}`,
       onError: (message) => setRowError({ key: h.propertyId, message }),
     });
   };
+  const onLinkUnplaced = (h) => linkHome(h, h.countyLot.community, { create: { name: h.countyLot.community, county: h.countyLot.county } });
+  const onLinkPickedNeighborhood = (h, target) => linkHome(h, target.name, { neighborhoodId: target.id });
 
   const showEmpty = !loading && !readError && neighborhoods.length === 0;
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
-      <AdminCommandHeader variant="workspace" title="Neighborhood gate codes" icon={KeyRound} />
+      <GateCodesHeader
+        sections={sections}
+        activeTab={activeTab}
+        onTabChange={setTab}
+        busy={busyKey !== ""}
+        onNew={() => { closeForms(); setCreatingNew(true); }}
+        showSearch={showSearch}
+        search={search}
+        onSearchChange={setSearch}
+        toast={toast}
+      />
 
-      <ViewTabs showFound={found.available} tab={tab} onChange={setTab} foundTotal={found.total} />
+      <NewGateCodeDialog
+        open={creatingNew}
+        initialNeighborhood={onlyNeighborhood ? neighborhoods[0] : null}
+        busy={busyKey.endsWith(":add")}
+        onSearch={searchNeighborhoods}
+        onClose={closeForms}
+        renderForm={(picked) => (
+          <EntryForm
+            idPrefix={`new-${picked.id}`}
+            initial={BLANK_FORM}
+            showUnconfirmed
+            submitLabel="Save entry"
+            busy={busyKey.endsWith(":add")}
+            error={formError}
+            onSubmit={(body) => onAdd(picked, body)}
+            onCancel={closeForms}
+          />
+        )}
+      />
 
       <GateCodesTabBody
-        tab={tab} found={found}
+        tab={activeTab} found={found}
+        unplacedProps={{
+          items: unplaced, failed: unplacedFailed, onRetry: loadUnplaced, disabled: busyKey !== "",
+          rowError, onLink: onLinkUnplaced, onLinkPicked: onLinkPickedNeighborhood,
+          onSearchNeighborhoods: searchNeighborhoods, query,
+        }}
         onRetry={() => loadFound()}
         onMore={() => loadFound({ offset: found.items.length })}
         onSave={(row, body) => foundDecision(`/${row.id}/accept`, body)}
@@ -805,29 +908,18 @@ export default function NeighborhoodGateCodesPage() {
         onSearch={searchCustomers}
       >
       <>
-
-      <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-ink-secondary">
-        Shared access for each neighborhood: gate codes and gate instructions every stop there can
-        use. A neighborhood with more than one gate can have a confirmed entry for each. Staff only:
-        customers never see these. Confirm an entry after you have seen it work; one nobody has
-        confirmed in 6 months shows as Stale.
-      </div>
-
-          <UnplacedHomes
-            items={unplaced}
-            failed={unplacedFailed}
-            onRetry={loadUnplaced}
-            hidden={Boolean(onlyNeighborhood)}
-            disabled={busyKey !== ""}
-            rowError={rowError}
-            onLink={onLinkUnplaced}
-          />
+          {matchingUnplacedCount > 0 && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-ink-secondary">
+              <span>{`${plural(matchingUnplacedCount, "unplaced home", "unplaced homes")} matched`}</span>
+              <Button variant="ghost" onClick={() => setTab("unplaced")}>Review</Button>
+            </div>
+          )}
 
           <SuggestedMerges
             items={suggestions}
             failed={suggestionsFailed}
             onRetry={loadSuggestions}
-            hidden={Boolean(onlyNeighborhood)}
+            hidden={hideSuggestions}
             reviewing={reviewing}
             disabled={busyKey !== ""}
             rowError={rowError}
@@ -847,43 +939,11 @@ export default function NeighborhoodGateCodesPage() {
             )}
           />
 
-          <div className="mb-3 flex flex-wrap items-end gap-3">
-            <div className="min-w-0 basis-full md:basis-80">
-              <Field id="gate-code-search" label="Search neighborhoods">
-                <Input
-                  type="search"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Neighborhood or subdivision"
-                />
-              </Field>
-            </div>
-            <div className="flex items-center gap-2 u-mobile-slider" role="group" aria-label="Filter">
-              <Button
-                size="sm"
-                variant={filter === "all" ? "primary" : "secondary"}
-                aria-pressed={filter === "all"}
-                onClick={() => setFilter("all")}
-              >
-                All
-              </Button>
-              <Button
-                size="sm"
-                variant={filter === "needs_confirm" ? "primary" : "secondary"}
-                aria-pressed={filter === "needs_confirm"}
-                onClick={() => setFilter("needs_confirm")}
-              >
-                Needs confirm
-              </Button>
-            </div>
-          </div>
-
           {onlyNeighborhood && (
             <div className="mb-3 flex flex-wrap items-center gap-2 text-ui-body text-ink-secondary">
               <span>Showing one neighborhood</span>
               <span aria-hidden="true">·</span>
               <Button
-                size="sm"
                 variant="ghost"
                 onClick={() => setSearchParams((prev) => { const next = new URLSearchParams(prev); next.delete("neighborhood"); return next; })}
               >
@@ -894,7 +954,6 @@ export default function NeighborhoodGateCodesPage() {
 
           {readError && <ActionFeedback error onRetry={() => load()} className="mb-3">{readError}</ActionFeedback>}
           {actionError && <ActionFeedback error className="mb-3">{actionError}</ActionFeedback>}
-          {toast && <ActionFeedback className="mb-3">{toast}</ActionFeedback>}
 
           {loading && !neighborhoods.length && (
             <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Loading gate codes…</div>
@@ -919,7 +978,6 @@ export default function NeighborhoodGateCodesPage() {
                     <div className="flex flex-wrap gap-2">
                       {mergingFrom !== n.id && (
                         <Button
-                          size="sm"
                           variant="ghost"
                           disabled={busyKey !== ""}
                           onClick={() => { closeForms(); setMergingFrom(n.id); }}
@@ -929,8 +987,6 @@ export default function NeighborhoodGateCodesPage() {
                       )}
                       {addingTo !== n.id && (
                         <Button
-                          size="sm"
-                          variant="secondary"
                           disabled={busyKey !== ""}
                           onClick={() => { closeForms(); setAddingTo(n.id); }}
                         >
@@ -990,7 +1046,7 @@ export default function NeighborhoodGateCodesPage() {
 
           {neighborhoods.length > 0 && neighborhoods.length < total && (
             <div className="mt-3 text-center">
-              <Button variant="secondary" disabled={loading} onClick={() => load({ offset: neighborhoods.length })}>
+              <Button disabled={loading} onClick={() => load({ offset: neighborhoods.length })}>
                 Show more ({total - neighborhoods.length} left)
               </Button>
             </div>

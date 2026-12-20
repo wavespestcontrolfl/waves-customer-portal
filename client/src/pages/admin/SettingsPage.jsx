@@ -236,23 +236,6 @@ function trackSettingsTab(leafKey) {
   });
 }
 
-function PhoneSettingsPicker({ groups, active, onSelect }) {
-  return (
-    <div className="mb-4 md:hidden">
-      <Select aria-label="Go to setting" className="w-full min-h-11 text-16" value={active}
-        onChange={(event) => onSelect(event.target.value)}>
-        {groups.map((group) => (
-          <optgroup key={group.key} label={group.label}>
-            {group.tabs.map((key) => (
-              <option key={key} value={key}>{SETTINGS_LEAF_META[key].label}</option>
-            ))}
-          </optgroup>
-        ))}
-      </Select>
-    </div>
-  );
-}
-
 const SETTINGS_PANELS = {
   "link-library": LinkLibraryTab,
   "integrations": IntegrationsTab,
@@ -388,9 +371,7 @@ export default function SettingsPage() {
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary staff-settings">
-      <PhoneSettingsPicker groups={visibleGroups} active={shownTab} onSelect={selectTab} />
-      <AdminCommandHeader
-        className="hidden md:block"
+      <AdminCommandHeader hideSectionPicker
         variant="workspace"
         title="Settings"
         icon={SettingsIcon}

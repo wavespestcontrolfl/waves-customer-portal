@@ -148,6 +148,16 @@ const detail = {
               role: "admin",
               name: "Fixture operator",
             };
+          else if (url.pathname === "/api/admin/reviews/praise-cards")
+            body = { cards: [] };
+          else if (url.pathname === "/api/admin/communications/name-check" && req.method() === "POST")
+            body = { fixes: [] };
+          else if (url.pathname === "/api/admin/misting-records/customers/customer-a/records")
+            body = {};
+          else if (url.pathname === "/api/admin/customers/customer-a/contact-access")
+            body = { enabled: false, contacts: [] };
+          else if (url.pathname === "/api/admin/customers/customer-a/reminder-contacts")
+            body = { reminderContacts: [] };
           else if (url.pathname === "/api/admin/notifications/unread-count")
             body = { count: 0 };
           else if (url.pathname === "/api/admin/communications/link-library")
@@ -292,7 +302,10 @@ const detail = {
         await waitForFonts(page);
         await page.screenshot({ path: `${output}/${device}-directory.png` });
         if (device === "mobile") {
-          const opener = page.getByRole("button", { name: /add customer/i });
+          const opener = page.getByRole("button", { name: "New Customer", exact: true });
+          const bounds = await opener.boundingBox();
+          assert.equal(bounds.width, width - 32, "New Customer spans the phone toolbar");
+          assert.equal(bounds.height, 44, "New Customer stays on one line");
           await opener.click();
           const form = page.getByRole("dialog", { name: "New customer" });
           await form.getByLabel("First name", { exact: true }).fill("Avery");
@@ -539,10 +552,10 @@ const detail = {
         .flatMap((item) => item.writes)
         .every(
           (write) =>
-            write.path === "/api/admin/communications/messages/read" &&
+            ["/api/admin/communications/messages/read", "/api/admin/communications/name-check"].includes(write.path) &&
             write.method === "POST",
         ),
-      "Only synthetic read acknowledgments are expected",
+      "Only synthetic read acknowledgments and greeting checks are expected",
     );
     outcome.passed = true;
     console.log(JSON.stringify(report));
