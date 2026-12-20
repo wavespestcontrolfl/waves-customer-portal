@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Plus, Search, X } from "lucide-react";
 import {
-  ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input, Select, cn,
+  ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input, cn,
 } from "../../components/ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -45,7 +45,10 @@ const isOpenOrUnknown = (value) => value == null || value > 0;
 export function ProductNameButton({ product, expanded, canAuthor }) {
   return (
     <button type="button" aria-label={product.name} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
-      <span className="inv-row-name">{product.name}</span>
+      <span className="inv-row-name">
+        {product.name}
+        {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
+      </span>
       <span className="inv-row-meta">
         {[product.category, product.containerSize].filter(Boolean).join(" · ") || "—"}
         {canAuthor && product.needsPricing && <span className="inv-meta-warn"> · Needs price</span>}
@@ -225,15 +228,15 @@ function ExtraCountsStrip({ open, items, onSelect }) {
   );
 }
 
-export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilterChange, catFilter, onCatFilterChange, categories, stats, canAuthor, onSelectTab }) {
+export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilterChange, stats, canAuthor, onSelectTab }) {
   const [countsOpen, setCountsOpen] = useState(false);
   const start = useRef(null);
   useLayoutEffect(() => {
     start.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
-  }, [search, filter, catFilter, countsOpen]);
+  }, [search, filter, countsOpen]);
   const [all, low, ...pricing] = productFilters(stats?.products || {}, canAuthor);
   const { inline, extra } = statRows(stats, canAuthor, true);
-  const hasActiveFilter = filter !== "all" || Boolean(catFilter) || Boolean(search);
+  const hasActiveFilter = filter !== "all" || Boolean(search);
   const renderTab = ({ key, label, value, alert }) => (
     <CountTab key={key} label={label} value={value} showCount={Boolean(stats)} active={filter === key}
       alert={alert} onClick={() => onFilterChange?.(filter === key ? "all" : key)} />
@@ -244,7 +247,6 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
   };
   const resetAll = () => {
     onFilterChange?.("all");
-    onCatFilterChange("");
     onSearchChange("");
   };
 
@@ -252,20 +254,14 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
     <>
       <div ref={start} aria-hidden="true" className="md:scroll-mt-3" />
       <div className="inv-search-sticky">
-        <div className="inv-search-controls">
-          <div className="inv-search-field">
-            <Search size={16} aria-hidden="true" className="inv-search-icon" />
-            <Input type="search" aria-label="Search" value={search} onChange={(e) => onSearchChange(e.target.value)} className="inv-search-input" />
-            {search && (
-              <Button type="button" variant="ghost" aria-label="Clear search" onClick={() => onSearchChange("")} className="inv-search-clear">
-                <X size={16} aria-hidden="true" />
-              </Button>
-            )}
-          </div>
-          <Select aria-label="Product category" value={catFilter} onChange={(e) => onCatFilterChange(e.target.value)} className="inv-category-select">
-            <option value="">All Categories</option>
-            {categories.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.count})</option>)}
-          </Select>
+        <div className="inv-search-field">
+          <Search size={16} aria-hidden="true" className="inv-search-icon" />
+          <Input type="search" aria-label="Search" value={search} onChange={(e) => onSearchChange(e.target.value)} className="inv-search-input" />
+          {search && (
+            <Button type="button" variant="ghost" aria-label="Clear search" onClick={() => onSearchChange("")} className="inv-search-clear">
+              <X size={16} aria-hidden="true" />
+            </Button>
+          )}
         </div>
         <div className="inv-tabs-row u-scroll-strip">
           {renderTab({ ...all, label: "All" })}
