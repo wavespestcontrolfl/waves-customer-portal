@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useConfirmDialog } from "../../../components/ui/ConfirmDialog";
+import { withStaffConfirmation } from "./withStaffConfirmation";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { formatETTime, formatETDate, formatETDateTime } from "../../../lib/timezone";
 import { addStaffCalendarDays as addDays, staffMondayET as getMonday } from "../../../lib/staffTimeDate";
@@ -20,7 +20,7 @@ function mondayFromParam(value) {
   return date.getUTCDay() === 1 && addDays(value, 0) === value ? value : null;
 }
 
-export function ApprovalsTab({ showToast, weekStartParam = null }) {
+function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
   const lastMonday = useMemo(() => {
     return addDays(getMonday(new Date()), -7);
   }, []);
@@ -46,7 +46,6 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
   expandedRef.current = expanded;
   const weekStartRef = useRef(weekStart);
   weekStartRef.current = weekStart;
-  const [confirm, confirmDialog] = useConfirmDialog();
   // A week link or refresh can replace the reviewed rows while the dialog is open.
   const askForWeek = async (message, options) => {
     const request = loadRequestRef.current;
@@ -295,7 +294,6 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
 
   return (
     <div>
-      {confirmDialog}
       {/* Week nav + actions */}
       <div
         style={{
@@ -816,6 +814,9 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
     </div>
   );
 }
+
+const ConfirmedApprovalsTab = withStaffConfirmation(ApprovalsTab);
+export { ConfirmedApprovalsTab as ApprovalsTab };
 
 function Stat({ label, value, warn }) {
   return (

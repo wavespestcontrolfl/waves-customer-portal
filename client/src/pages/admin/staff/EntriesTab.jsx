@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useConfirmDialog } from "../../../components/ui/ConfirmDialog";
+import { withStaffConfirmation } from "./withStaffConfirmation";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import useIsMobile from "../../../hooks/useIsMobile";
@@ -31,8 +31,7 @@ function EntriesAddAction({ mobileActionTarget, onAdd }) {
   );
 }
 
-export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = null }) {
-  const [confirm, confirmDialog] = useConfirmDialog();
+function EntriesTab({ confirm, showToast, onOpenApprovals, mobileActionTarget = null }) {
   const [entries, setEntries] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -151,7 +150,6 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
 
   return (
     <div>
-      {confirmDialog}
       <EntriesAddAction mobileActionTarget={mobileActionTarget} onAdd={() => setAddOpen(true)} />
       {/* Filters */}
       <div
@@ -494,6 +492,9 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
     </div>
   );
 }
+
+const ConfirmedEntriesTab = withStaffConfirmation(EntriesTab);
+export { ConfirmedEntriesTab as EntriesTab };
 
 // A shift the technician never clocked: the admin enters the Eastern date and
 // start / end times; they are converted to instants here (the server takes

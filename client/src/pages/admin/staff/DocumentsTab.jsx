@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useConfirmDialog } from "../../../components/ui/ConfirmDialog";
+import { withStaffConfirmation } from "./withStaffConfirmation";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   File as FileIcon,
@@ -113,13 +113,13 @@ function EmptyUploadAction({ mobileActionTarget, showArchived, onClick }) {
   );
 }
 
-export function DocumentsTab({
+function DocumentsTab({
+  confirm,
   showToast,
   mobileActionTarget,
   initialShowUpload = false,
   onRevealUpload,
 }) {
-  const [confirm, confirmDialog] = useConfirmDialog();
   const isMobile = useIsMobile(640);
   const [docs, setDocs] = useState([]);
   const [techs, setTechs] = useState([]);
@@ -347,7 +347,6 @@ export function DocumentsTab({
 
   return (
     <div>
-      {confirmDialog}
       <DocumentsHeader
         docsArchived={docsArchived}
         showArchived={showArchived}
@@ -998,3 +997,6 @@ export function DocumentsTab({
     </div>
   );
 }
+
+const ConfirmedDocumentsTab = withStaffConfirmation(DocumentsTab);
+export { ConfirmedDocumentsTab as DocumentsTab };
