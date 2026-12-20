@@ -2234,6 +2234,7 @@ export default function ReferralsPageV2() {
                           <button
                             type="button"
                             aria-label={`${f.label}: ${s[f.key] ? "Enabled" : "Disabled"}`}
+                            aria-pressed={Boolean(s[f.key])}
                             onClick={() => isEditing && upd(f.key, !s[f.key])}
                             disabled={!isEditing}
                             style={{
@@ -2243,11 +2244,20 @@ export default function ReferralsPageV2() {
                               gap: 6,
                               padding: "6px 14px",
                               borderRadius: 10,
-                              border: `1px solid ${s[f.key] ? D.iceBorder : D.inputBorder}`,
-                              background: s[f.key] ? D.ice : D.card,
-                              color: s[f.key] ? D.teal : D.muted,
                               fontSize: 14,
-                              fontWeight: s[f.key] ? 600 : 500,
+                              ...(s[f.key]
+                                ? {
+                                    border: `1px solid ${D.iceBorder}`,
+                                    background: D.ice,
+                                    color: D.teal,
+                                    fontWeight: 600,
+                                  }
+                                : {
+                                    border: `1px solid ${D.inputBorder}`,
+                                    background: D.card,
+                                    color: D.muted,
+                                    fontWeight: 500,
+                                  }),
                               cursor: isEditing ? "pointer" : "default",
                             }}
                           >
