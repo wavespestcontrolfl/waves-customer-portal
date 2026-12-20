@@ -709,6 +709,24 @@ describe('MobileDispatchList completed visits', () => {
     expect(screen.queryByText('1 Sample Way')).toBeNull();
   });
 
+  it('opens the stop menu on a long-press of a folded done visit, without unfolding it', () => {
+    vi.useFakeTimers();
+    try {
+      const onOpenStopMenu = vi.fn();
+      const service = { ...SERVICE, status: 'completed', customerName: 'Sample Done', address: '1 Sample Way' };
+      render(<MobileDispatchList mode="day" date="2026-07-15" services={[service]} technicians={[]} onOpenStopMenu={onOpenStopMenu} />);
+      const line = screen.getByRole('button', { name: /Sample Done/, expanded: false });
+      fireEvent.pointerDown(line, { clientX: 10, clientY: 10 });
+      act(() => { vi.advanceTimersByTime(500); });
+      fireEvent.pointerUp(line);
+      fireEvent.click(line);
+      expect(onOpenStopMenu).toHaveBeenCalledWith(service);
+      expect(screen.queryByText('1 Sample Way')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps a done visit that owes its closeout at full size', () => {
     render(
       <MobileDispatchList

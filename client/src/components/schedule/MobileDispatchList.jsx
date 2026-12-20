@@ -533,24 +533,54 @@ function AppointmentRowBadges({ service, done, owesCompletion }) {
   );
 }
 
-// A finished visit folds to one line so the work still ahead sits closer
-// (owner 2026-12-20); tapping the line opens and closes the full stop.
-function DoneVisitToggle({ service, displayName, open, onToggle, children }) {
+// The tappable stop: its details, the readiness strip and the action row.
+// `heading` sits inside the tap target; `press` carries the long-press.
+function StopBody({ heading, press, padding, ...props }) {
+  const { service, inlineVisit, compact, onEdit, onProtocol } = props;
   return (
-    <button
-      type="button" onClick={onToggle} aria-expanded={open}
-      className="flex items-center w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring"
-      style={{ minHeight: 48, padding: '6px 14px', gap: 8 }}
-    >
-      <span className="phone-visit-name font-bold text-16 text-ink-tertiary truncate min-w-0">{displayName}</span>
-      <span className="flex items-center shrink-0" style={{ gap: 6 }}>{children}</span>
-      <span className="ml-auto shrink-0 u-nums text-ink-secondary" style={{ fontSize: 14 }}>{formatTimeWindow(service.windowStart) || '—'}</span>
-      <ChevronDown size={18} aria-hidden className="shrink-0 text-ink-secondary" style={open ? { transform: 'rotate(180deg)' } : undefined} />
-    </button>
+    <div style={{ padding }}>
+      <button
+        type="button"
+        onClick={press.tap((event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          onEdit?.(service);
+        })}
+        {...press.pressProps}
+        className="phone-visit-info block w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring select-none"
+        style={{ WebkitTouchCallout: 'none' }}
+      >
+        {heading}
+        <VisitDetails service={service} compact={compact} inlineVisit={inlineVisit} />
+      </button>
+      <DispatchReadinessStrip readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} className="mt-2" />
+      <StopActionSlider {...props} />
+    </div>
   );
 }
 
-function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians = [], canAssign = true, onOpenStopMenu, onRefresh }) {
+// A finished visit folds to one line so the work still ahead sits closer
+// (owner 2026-12-20); tapping the line opens and closes the full stop.
+function DoneVisitFold({ displayName, badges, press, ...props }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button" onClick={press.tap(() => setOpen((v) => !v))} aria-expanded={open} {...press.pressProps}
+        className="flex items-center w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring select-none"
+        style={{ minHeight: 48, padding: '6px 14px', gap: 8, WebkitTouchCallout: 'none' }}
+      >
+        <span className="phone-visit-name font-bold text-16 text-ink-tertiary truncate min-w-0">{displayName}</span>
+        <span className="flex items-center shrink-0" style={{ gap: 6 }}>{badges}</span>
+        <span className="ml-auto shrink-0 u-nums text-ink-secondary" style={{ fontSize: 14 }}>{formatTimeWindow(props.service.windowStart) || '—'}</span>
+        <ChevronDown size={18} aria-hidden className="shrink-0 text-ink-secondary" style={open ? { transform: 'rotate(180deg)' } : undefined} />
+      </button>
+      {open && <StopBody {...props} press={press} padding="0 14px 12px" />}
+    </>
+  );
+}
+
+function AppointmentRow(props) {
+  const { service, inlineVisit, compact, owesCompletion, onOpenStopMenu } = props;
   const name = String(service.customerName || '').trim();
   const customerMissing = !name;
   const needsAttention =
@@ -565,10 +595,10 @@ function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, o
   const displayName = customerMissing ? 'Unassigned' : name;
   // A finished visit reads quieter than the work still ahead (owner
   // 2026-10-05, idea 6): grey name and a "Done" tag. Badges and buttons
-  // (Closeout owed, Audit) keep full strength.
+  // (Closeout owed, Audit) keep full strength, and a visit that still owes
+  // its closeout stays unfolded.
   const done = service.status === 'completed';
-  const [open, setOpen] = useState(false);
-  const folds = done && !inlineVisit && !owesCompletion?.(service);
+  const folds = done && !owesCompletion?.(service);
   // Long-press opens the stop menu like ⋯ (owner 2026-12-03); a 10 px move, a scroll or a cancelled pointer drops it.
   const longPress = useRef({ timer: null, x: 0, y: 0, triggered: false, onScroll: null });
   const endLongPress = useCallback(() => {
@@ -598,6 +628,15 @@ function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, o
     const press = longPress.current;
     if (press.timer && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) endLongPress();
   }, [endLongPress]);
+  const press = {
+    // The tap that ends a long-press is not a tap.
+    tap: (onTap) => (event) => { if (!longPress.current.triggered) onTap(event); },
+    pressProps: {
+      onPointerDown: handlePointerDown, onPointerMove: handlePointerMove, onPointerUp: endLongPress,
+      onPointerCancel: endLongPress, onPointerLeave: endLongPress, onContextMenu: (e) => e.preventDefault(),
+    },
+  };
+  const badges = <AppointmentRowBadges service={service} done={done} owesCompletion={owesCompletion} />;
 
   return (
     <div
@@ -609,43 +648,17 @@ function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, o
         style={{ width: 4, background: accent, borderRadius: 2, flexShrink: 0 }}
       />
       <div className="flex-1 min-w-0">
-        {folds && (
-          <DoneVisitToggle service={service} displayName={displayName} open={open} onToggle={() => setOpen((v) => !v)}>
-            <AppointmentRowBadges service={service} done={done} owesCompletion={owesCompletion} />
-          </DoneVisitToggle>
-        )}
-        {(!folds || open) && (
-        <div style={{ padding: folds ? '0 14px 12px' : compact ? '10px' : '12px 14px' }}>
-        <button
-          type="button"
-          onClick={(event) => {
-            if (longPress.current.triggered) return;
-            event.currentTarget.focus({ preventScroll: true });
-            onEdit?.(service);
-          }}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={endLongPress}
-          onPointerCancel={endLongPress}
-          onPointerLeave={endLongPress}
-          onContextMenu={(e) => e.preventDefault()}
-          className="phone-visit-info block w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring select-none"
-          style={{ WebkitTouchCallout: 'none' }}
-        >
-          {!folds && (
-            <VisitHeading service={service} displayName={displayName} done={done} compact={compact} inlineVisit={inlineVisit}>
-              <AppointmentRowBadges service={service} done={done} owesCompletion={owesCompletion} />
-            </VisitHeading>
-          )}
-          <VisitDetails service={service} compact={compact} inlineVisit={inlineVisit} />
-        </button>
-        <DispatchReadinessStrip readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} className="mt-2" />
-        <StopActionSlider
-          service={service} inlineVisit={inlineVisit} compact={compact} onEdit={onEdit} onReschedule={onReschedule}
-          onEnRoute={onEnRoute} onProtocol={onProtocol} onViewAudit={onViewAudit} onMessage={onMessage}
-          technicians={technicians} canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
-        />
-        </div>
+        {folds ? (
+          <DoneVisitFold {...props} press={press} displayName={displayName} badges={badges} />
+        ) : (
+          <StopBody
+            {...props} press={press} padding={compact ? '10px' : '12px 14px'}
+            heading={(
+              <VisitHeading service={service} displayName={displayName} done={done} compact={compact} inlineVisit={inlineVisit}>
+                {badges}
+              </VisitHeading>
+            )}
+          />
         )}
       </div>
     </div>
