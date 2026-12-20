@@ -396,9 +396,13 @@ test('the Intelligence Bar marks missing calendar and equipment reads without in
 test('the tax tool counts a calendar date at UTC midnight as the same calendar day', async () => {
   jest.useFakeTimers().setSystemTime(new Date('2026-12-20T15:00:00Z'));
   try {
-    state.filings = [{ due_date: new Date('2026-12-20T00:00:00Z') }];
+    state.filings = [{ due_date: new Date('2026-12-20T00:00:00Z'), title: 'Test', status: 'upcoming' }];
     const { executeTaxTool } = require('../services/intelligence-bar/tax-tools');
     const dashboard = await executeTaxTool('get_tax_dashboard', {});
     expect(dashboard.upcoming_deadlines[0].days_until).toBe(0);
+    const deadlines = await executeTaxTool('get_filing_deadlines', {});
+    expect(deadlines).toMatchObject({
+      filings: [{ days_until: 0, overdue: false }], overdue_count: 0, next_due: { days: 0 },
+    });
   } finally { jest.useRealTimers(); }
 });
