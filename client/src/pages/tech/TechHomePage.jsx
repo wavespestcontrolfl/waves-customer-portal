@@ -155,17 +155,6 @@ export function JobCardOverlay({ service, onClose }) {
   return <Suspense fallback={null}><ProtocolPanel service={service} onClose={onClose} /></Suspense>;
 }
 
-// The Waves Admin field palette (tech-field.css values) for the inline-styled
-// timecard card, Quick Move sheet and project picker below.
-const FIELD = {
-  bg: '#fafaf9',
-  card: '#ffffff',
-  border: '#d6d3d1',
-  ink: '#1c1917',
-  text: '#1c1917',
-  muted: '#57534e',
-};
-
 const API = import.meta.env.VITE_API_URL || '';
 // What the lawn sheet says in place of its form when the catalog read fails.
 const LAWN_CATALOG_ERROR = 'Could not load the product list. Close this, check your signal, then tap Report again.';
@@ -1799,74 +1788,34 @@ function ProjectServicePicker({ services, recoveryServiceIds, onClose, onSelect 
   const fieldPortalClass = useFieldPortalClass();
   return createPortal(
     <div
-      className={fieldPortalClass || undefined}
+      className={`${fieldPortalClass} tf-picker-backdrop`}
       role="dialog"
       aria-modal="true"
-      style={{
-        position: 'fixed', inset: 0, zIndex: 200, background: 'rgba(0,0,0,0.6)',
-        display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
-        overflowY: 'auto', boxSizing: 'border-box',
-        padding: 'calc(16px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px))',
-      }}
+      aria-labelledby="tf-picker-title"
       onClick={(e) => { if (e.target === e.currentTarget) onClose?.(); }}
     >
-      <div style={{
-        width: '100%', maxWidth: 460,
-        background: FIELD.card, border: `1px solid ${FIELD.border}`,
-        borderRadius: 6, padding: 14, boxSizing: 'border-box',
-      }}>
-        <div style={{
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          marginBottom: 12,
-        }}>
+      <div className="tech-field tf-card tf-picker-panel">
+        <div className="tf-sheet-head">
           <div>
-            <div style={{
-              fontSize: 16, fontWeight: 500, color: FIELD.text,
-            }}>
-              Select service
-            </div>
-            <div style={{ fontSize: 14, color: FIELD.muted, marginTop: 2 }}>
-              Link the report to the visit it documents.
-            </div>
+            <h2 id="tf-picker-title" className="tf-sheet-title">Select service</h2>
+            <div className="tf-muted tf-sheet-sub">Link the report to the visit it documents.</div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            style={{
-              background: 'transparent', border: 'none', color: FIELD.muted,
-              fontSize: 24, cursor: 'pointer', padding: '4px 10px',
-            }}
-          >×</button>
+          <button type="button" onClick={onClose} aria-label="Close" className="tf-button tf-close-btn">×</button>
         </div>
         {services.length === 0 ? (
-          <div style={{
-            padding: 16, border: `1px solid ${FIELD.border}`, borderRadius: 4,
-            color: FIELD.muted, fontSize: 14,
-          }}>
-            No services scheduled today.
-          </div>
+          <div className="tf-picker-empty">No services scheduled today.</div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="tf-sheet-options">
             {services.map((service) => {
               const status = service.status || 'pending';
               return (
-                <button
-                  key={service.id}
-                  type="button"
-                  onClick={() => onSelect(service)}
-                  style={{
-                    textAlign: 'left', padding: '10px 12px', borderRadius: 4,
-                    border: `1px solid ${FIELD.border}`, background: FIELD.bg,
-                    color: FIELD.text, cursor: 'pointer',
-                  }}
-                >
-                  <div style={{ fontSize: 14, fontWeight: 500 }}>
+                <button key={service.id} type="button" onClick={() => onSelect(service)} className="tf-picker-item">
+                  <div className="tf-picker-name">
                     {service.fastCompletionRecoveryOnly
                       ? [service.customerName, savedAtLabel(service.savedAt)].filter(Boolean).join(' · ')
                       : service.customer_name || service.customerName || 'Customer'}
                   </div>
-                  <div style={{ fontSize: 14, color: FIELD.muted, marginTop: 3 }}>
+                  <div className="tf-muted tf-picker-meta">
                     {service.fastCompletionRecoveryOnly ? `saved on this device · ${service.serviceType}` : status.replace(/_/g, ' ')}
                     {serviceWindowLabel(service) ? ` · ${serviceWindowLabel(service)}` : ''}
                     {recoveryServiceIds?.has(String(service.id)) ? ' · saved completion on this device' : ''}
@@ -1924,11 +1873,6 @@ function AlertSettings() {
     </div>
   );
 }
-
-const SIGNOFF_FEEDBACK_TONE = {
-  error: { background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B' },
-  ok: { background: '#ECFDF5', border: '1px solid #A7F3D0', color: '#065F46' },
-};
 
 function isValidSignoffName(value) {
   const cleaned = String(value || '').replace(/\s+/g, ' ').trim();
@@ -2014,11 +1958,7 @@ export function TimecardSignoffCard({ techName }) {
     if (weekly.status === 'approved' || !weekly.tech_signed_at) return null;
     const signedAs = weekly.tech_signature ? ` as "${weekly.tech_signature}"` : '';
     return (
-      <div style={{
-        background: '#ECFDF5', border: '1px solid #A7F3D0', borderLeft: '4px solid #065F46', borderRadius: 8,
-        padding: 12, margin: '20px 0',
-        fontSize: 14, color: '#065F46', fontWeight: 500,
-      }}>
+      <div className="tf-card tf-signoff-done">
         Last week signed{signedAs} — awaiting admin approval.
       </div>
     );
@@ -2030,7 +1970,6 @@ export function TimecardSignoffCard({ techName }) {
   const summary = summarizeSignoffWeek(weekly, weekStart);
   const canSign = isValidSignoffName(signature);
   const disabled = submitting || !canSign;
-  const feedbackTone = feedback ? SIGNOFF_FEEDBACK_TONE[feedback.isError ? 'error' : 'ok'] : null;
 
   const handleSign = async () => {
     if (!canSign) {
@@ -2062,55 +2001,36 @@ export function TimecardSignoffCard({ techName }) {
   };
 
   return (
-    <div style={{
-      background: FIELD.card, borderRadius: 8, border: '1px solid #D5DEE5', borderLeft: '4px solid #009CDE',
-      padding: 16, margin: '20px 0',
-    }}>
-      <div style={{ fontSize: 14, fontWeight: 700, color: '#04395E', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.6 }}>
-        Sign Last Week's Timecard
-      </div>
-      <div style={{ fontSize: 14, color: FIELD.muted, marginBottom: 10 }}>
-        Week of {summary.weekLabel} — review and attest these hours.
-      </div>
-      <div style={{ display: 'flex', gap: 16, marginBottom: 12, fontSize: 14, color: FIELD.text }}>
-        <div><strong style={{ color: '#04395E' }}>{summary.hours}h</strong> <span style={{ color: FIELD.muted }}>{summary.hoursLabel}</span></div>
+    <div className="tf-card tf-card-main tf-signoff-card">
+      <h3 className="tf-sheet-title">Sign Last Week's Timecard</h3>
+      <div className="tf-muted tf-sheet-sub">Week of {summary.weekLabel} — review and attest these hours.</div>
+      <div className="tf-signoff-stats">
+        <div><strong>{summary.hours}h</strong> <span>{summary.hoursLabel}</span></div>
         {summary.hasUnpaidLunch && (
-          <div><span style={{ color: FIELD.muted }}>Unpaid lunch</span> <strong style={{ color: '#04395E' }}>{summary.unpaidLunchHrs}h</strong></div>
+          <div><span>Unpaid lunch</span> <strong>{summary.unpaidLunchHrs}h</strong></div>
         )}
-        <div><strong style={{ color: '#04395E' }}>{summary.otHrs}h</strong> <span style={{ color: FIELD.muted }}>OT</span></div>
-        <div><strong style={{ color: '#04395E' }}>{summary.jobCount}</strong> <span style={{ color: FIELD.muted }}>jobs</span></div>
+        <div><strong>{summary.otHrs}h</strong> <span>OT</span></div>
+        <div><strong>{summary.jobCount}</strong> <span>jobs</span></div>
       </div>
-      <div style={{ fontSize: 14, fontWeight: 600, color: '#04395E', marginBottom: 4 }}>Type your full name (first and last) to sign:</div>
+      <label htmlFor="tf-timecard-signature" className="tf-signoff-label">Type your full name (first and last) to sign:</label>
       <input
+        id="tf-timecard-signature"
         value={signature}
         onChange={(e) => setSignature(e.target.value)}
         placeholder={techName ? `e.g. ${techName}` : 'Your full name'}
         autoComplete="name"
-        style={{
-          width: '100%', boxSizing: 'border-box', minHeight: 44,
-          padding: '10px 12px', fontSize: 15,
-          background: FIELD.card, color: FIELD.text,
-          border: '1px solid #D5DEE5', borderRadius: 8,
-          marginBottom: 10,
-        }}
+        className="tf-input tf-signoff-input"
       />
       <button
         onClick={handleSign}
         disabled={disabled}
-        style={{
-          width: '100%', minHeight: 44, padding: '10px', fontSize: 14, fontWeight: 600,
-          background: '#04395E', color: '#fff', border: 'none', borderRadius: 8,
-          cursor: submitting ? 'wait' : disabled ? 'not-allowed' : 'pointer',
-          opacity: disabled ? 0.6 : 1,
-        }}
+        className="tf-button tf-primary tf-sheet-submit"
+        style={submitting ? { cursor: 'wait' } : undefined}
       >
         {submitting ? 'Signing…' : 'Sign Timecard'}
       </button>
       {feedback && (
-        <div style={{
-          marginTop: 10, fontSize: 14, padding: '8px 10px', borderRadius: 6,
-          ...feedbackTone,
-        }}>{feedback.message}</div>
+        <div className={`tf-alert tf-signoff-feedback ${feedback.isError ? 'tf-error' : 'tf-signoff-ok'}`}>{feedback.message}</div>
       )}
     </div>
   );
@@ -2167,16 +2087,12 @@ function PickRow({ first, pick, active, onClick }) {
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
-      style={{
-        textAlign: 'left', padding: '11px 13px', borderRadius: 6, fontSize: 14,
-        border: `1px solid ${active ? FIELD.ink : FIELD.border}`,
-        background: active ? 'rgba(28, 25, 23, .06)' : 'transparent', color: FIELD.text,
-        cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 2,
-      }}
+      className="tf-qm-slot tf-qm-pick"
     >
-      <span style={{ fontWeight: 500 }}>{`📅 Let ${first} pick a day`}</span>
-      <span style={{ color: FIELD.muted }}>{`Texts ${first} 6 route-fit times · pick by ${pick.pickByLabel}`}</span>
+      <span className="tf-qm-slot-main">{`📅 Let ${first} pick a day`}</span>
+      <span className="tf-qm-slot-sub">{`Texts ${first} 6 route-fit times · pick by ${pick.pickByLabel}`}</span>
     </button>
   );
 }
@@ -2185,12 +2101,8 @@ function PickRow({ first, pick, active, onClick }) {
 function PickPreview({ first, pick, reason }) {
   return (
     <>
-      <div style={{ fontSize: 14, fontWeight: 500, color: FIELD.muted, marginBottom: 6 }}>{`${first.toUpperCase()} GETS THIS TEXT`}</div>
-      <div style={{
-        background: '#f5f5f4', border: '0.5px solid #e7e5e4', borderRadius: 6, padding: '10px 12px',
-        fontSize: 14, color: FIELD.text, whiteSpace: 'pre-line', marginBottom: 16,
-      }}
-      >
+      <div className="tf-qm-label">{`${first.toUpperCase()} GETS THIS TEXT`}</div>
+      <div className="tf-qm-preview" style={{ whiteSpace: 'pre-line' }}>
         {pick.previewByReason?.[reason]}
       </div>
     </>
@@ -2203,10 +2115,7 @@ function PickSwap({ label, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      style={{
-        alignSelf: 'flex-start', background: 'transparent', border: 'none', padding: 0, marginBottom: 16,
-        fontSize: 14, color: FIELD.muted, textDecoration: 'underline', cursor: 'pointer',
-      }}
+      className="tf-qm-swap"
     >
       {label}
     </button>
@@ -2480,82 +2389,43 @@ function RainOutSheet({ service, initialReason, stopName, onClose, onDone }) {
     }
   };
 
-  const chip = (active) => ({
-    padding: '7px 12px', borderRadius: 4, fontSize: 14, fontWeight: 500,
-    border: `1px solid ${active ? FIELD.ink : FIELD.border}`,
-    background: active ? 'rgba(28, 25, 23, .06)' : 'transparent',
-    color: active ? FIELD.ink : FIELD.text, cursor: 'pointer',
-  });
+  const activeReasonRef = useRef(null);
+  useLayoutEffect(() => {
+    activeReasonRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+  }, [reason, options]);
 
   return createPortal(
     <div
-      className={fieldPortalClass}
+      className={`${fieldPortalClass} tf-qm-backdrop`}
       role="dialog"
       aria-modal="true"
+      aria-labelledby="tf-qm-title"
       onClick={onClose}
-      style={{
-        position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 1000,
-        display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
-        boxSizing: 'border-box',
-        paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))',
-        paddingLeft: 'env(safe-area-inset-left, 0px)',
-        paddingRight: 'env(safe-area-inset-right, 0px)',
-      }}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          background: FIELD.card, borderRadius: '6px 6px 0 0', width: '100%',
-          maxWidth: 560, boxSizing: 'border-box', maxHeight: 'min(85vh, 100%)', overflowY: 'auto', padding: 20, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))',
-          border: `1px solid ${FIELD.border}`, borderBottom: 'none',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 4 }}>
-          <div style={{ fontSize: 17, fontWeight: 500, color: FIELD.text }}>
-            ⛈️ Quick Move Appointment
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close" style={{
-            background: 'transparent', border: 'none', color: FIELD.muted, fontSize: 24, cursor: 'pointer', padding: '0 6px',
-          }}>×</button>
+      <div className="tech-field tf-qm-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="tf-sheet-head">
+          <h2 id="tf-qm-title" className="tf-sheet-title">⛈️ Quick Move Appointment</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="tf-button tf-close-btn">×</button>
         </div>
-        <div style={{ fontSize: 14, color: FIELD.muted, marginBottom: 14 }}>
-          {customerNameOf(service) || 'Customer'}
-          {options?.today?.rainChance != null && ` · today ${options.today.rainChance}% rain`}
+        <div className="tf-qm-meta">
+          <span className="tf-qm-customer">{customerNameOf(service) || 'Customer'}</span>
+          {options?.today?.rainChance != null && <span className="tf-tag">{`today ${options.today.rainChance}% rain`}</span>}
         </div>
 
-        {error && (
-          <div style={{
-            marginBottom: 12, fontSize: 14, padding: '8px 10px', borderRadius: 4,
-            background: '#fcebeb', border: '1px solid #a32d2d', color: '#a32d2d',
-          }}>
-            {error}
-          </div>
-        )}
+        {error && <div className="tf-alert tf-error tf-qm-alert">{error}</div>}
 
         {routeLoadError && (
-          <div style={{
-            marginBottom: 12, fontSize: 14, padding: '8px 10px', borderRadius: 4,
-            background: '#fcebeb', border: '1px solid #a32d2d', color: '#a32d2d',
-          }}>
+          <div className="tf-alert tf-error tf-qm-alert">
             {`Could not refresh the rest of the route for this reason (${routeLoadError}). This stop alone still works.`}
             {' '}
-            <button type="button" onClick={() => setRouteRetry((n) => n + 1)} style={{ font: 'inherit', fontWeight: 600, color: 'inherit', textDecoration: 'underline', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}>
-              Retry
-            </button>
+            <button type="button" onClick={() => setRouteRetry((n) => n + 1)} className="tf-qm-inline-btn">Retry</button>
           </div>
         )}
 
         {attention && (
-          <div
-            role="alert"
-            data-testid="quick-move-result"
-            style={{
-              marginBottom: 12, fontSize: 14, padding: '8px 10px', borderRadius: 4,
-              background: 'rgba(133, 77, 14, .1)', border: '1px solid #854d0e', color: '#854d0e',
-            }}
-          >
+          <div role="alert" data-testid="quick-move-result" className="tf-alert tf-qm-attention">
             <div>{attention.message}</div>
-            <ul style={{ margin: 0, paddingLeft: 18 }}>
+            <ul className="tf-bullet-list">
               {attention.followUps.map((stop) => (
                 <li key={stop.id} style={{ marginTop: 8 }}>
                   <strong style={{ fontWeight: 500 }}>{stop.name}</strong>
@@ -2564,73 +2434,60 @@ function RainOutSheet({ service, initialReason, stopName, onClose, onDone }) {
                 </li>
               ))}
             </ul>
-            <button
-              type="button"
-              onClick={onClose}
-              style={{
-                marginTop: 10, padding: '8px 14px', borderRadius: 4, fontSize: 14, fontWeight: 500,
-                border: '1px solid #854d0e', background: 'transparent', color: '#854d0e', cursor: 'pointer',
-              }}
-            >
-              Done
-            </button>
+            <button type="button" onClick={onClose} className="tf-button tf-qm-done-btn">Done</button>
           </div>
         )}
 
         {!options && !error && (
-          <div style={{ color: FIELD.muted, fontSize: 14, padding: 20, textAlign: 'center' }}>Loading options…</div>
+          <div className="tf-muted tf-qm-loading">Loading options…</div>
         )}
 
         {options && (
           <>
-            <div style={{ fontSize: 14, fontWeight: 500, color: FIELD.muted, marginBottom: 6 }}>REASON</div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
-              {(options.extraReasonsEnabled ? [...RAIN_REASONS, ...EXTRA_REASONS] : RAIN_REASONS).map((r) => (
-                <button key={r.code} type="button" onClick={() => pickReason(r.code)} style={chip(reason === r.code)}>
-                  {r.label}
-                </button>
-              ))}
+            <div className="tf-qm-label">REASON</div>
+            <div className="tf-mix-tabs-wrap tf-qm-reasons-wrap">
+              <div className="tf-mix-tabs" role="group" aria-label="Reason">
+                {(options.extraReasonsEnabled ? [...RAIN_REASONS, ...EXTRA_REASONS] : RAIN_REASONS).map((r) => (
+                  <button
+                    key={r.code}
+                    type="button"
+                    ref={reason === r.code ? activeReasonRef : null}
+                    aria-pressed={reason === r.code}
+                    onClick={() => pickReason(r.code)}
+                    className="tf-chip tf-mix-tab"
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div style={{ fontSize: 14, fontWeight: 500, color: FIELD.muted, marginBottom: 6 }}>MOVE TO</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
+            <div className="tf-qm-label">MOVE TO</div>
+            <div className="tf-sheet-options">
               {visibleOptions.length === 0 && !pickShown && (
-                <div style={{ fontSize: 14, color: FIELD.muted }}>No slots available — call dispatch.</div>
+                <div className="tf-muted">No slots available — call dispatch.</div>
               )}
               {visibleOptions.map((opt) => {
                 const key = keyOf(opt);
                 const active = key === selectedKey;
                 return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setSelectedKey(key)}
-                    style={{
-                      textAlign: 'left', padding: '11px 13px', borderRadius: 6, fontSize: 14,
-                      border: `1px solid ${active ? FIELD.ink : FIELD.border}`,
-                      background: active ? 'rgba(28, 25, 23, .06)' : 'transparent', color: FIELD.text,
-                      cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                    }}
-                  >
-                    <span>
+                  <button key={key} type="button" aria-pressed={active} onClick={() => setSelectedKey(key)} className="tf-qm-slot">
+                    <span className="tf-qm-slot-main">
                       {opt.kind === 'same_day' ? '⏱️ ' : '📅 '}{opt.display}
                       {opt.driveMinutes != null && (
-                        <span style={{ color: FIELD.muted, fontSize: 14 }}>{` · +${opt.driveMinutes} min drive`}</span>
+                        <span className="tf-qm-slot-sub">{` · +${opt.driveMinutes} min drive`}</span>
                       )}
                       {opt.kind === 'same_day' && !EXTRA_REASON_CODES.has(reason) && (
-                        <span style={{ color: FIELD.muted, fontSize: 14 }}> — storm may pass</span>
+                        <span className="tf-qm-slot-sub"> — storm may pass</span>
                       )}
                     </span>
                     {(conflictsFor(opt).length > 0 || opt.rainChance != null) && (
-                      <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
+                      <span className="tf-qm-slot-badges">
                         {conflictsFor(opt).length > 0 && (
-                          <span style={{ fontSize: 14, fontWeight: 500, color: '#854d0e' }}>overlaps</span>
+                          <span className="tf-qm-badge tf-qm-badge--warn">overlaps</span>
                         )}
                         {opt.rainChance != null && (
-                          <span style={{
-                            fontSize: 14, fontWeight: 500,
-                            color: opt.rainChance >= 50 ? '#854d0e' : '#1c1917',
-                          }}>
+                          <span className={`tf-qm-badge${opt.rainChance >= 50 ? ' tf-qm-badge--warn' : ''}`}>
                             {opt.rainChance}% 🌧{opt.rainScope === 'day' ? ' day' : ''}
                           </span>
                         )}
@@ -2645,7 +2502,7 @@ function RainOutSheet({ service, initialReason, stopName, onClose, onDone }) {
             </div>
 
             {pickOnly && (
-              <div style={{ fontSize: 14, color: FIELD.muted, marginBottom: 16 }}>Moving this visit to a set time needs the office.</div>
+              <div className="tf-muted tf-qm-reasons-wrap">Moving this visit to a set time needs the office.</div>
             )}
             {!!pick && !pickOnly && (
               <PickSwap label={pickSwapped ? `Let ${first} pick instead` : 'Pick a day myself instead'} onClick={swapPick} />
@@ -2654,10 +2511,7 @@ function RainOutSheet({ service, initialReason, stopName, onClose, onDone }) {
             {/* Overlap disclaimer — warn-only: Move stays enabled, the
                 server's locked occupancy check rejects real overlaps. */}
             {selectedConflicts.length > 0 && (
-              <div style={{
-                fontSize: 14, padding: '8px 10px', borderRadius: 4, marginTop: -8, marginBottom: 16,
-                background: 'rgba(133, 77, 14, .1)', border: '1px solid #854d0e', color: '#854d0e',
-              }}>
+              <div className="tf-alert tf-qm-warn">
                 {`⚠️ This time overlaps ${conflictLabel(selectedConflicts[0])}`}
                 {selectedConflicts.length > 1 && ` and ${selectedConflicts.length - 1} more`}
                 {' — the schedule will block this move. Pick a different time.'}
@@ -2668,20 +2522,17 @@ function RainOutSheet({ service, initialReason, stopName, onClose, onDone }) {
               own
               rows={shiftRowsOf(selected)}
               formatTime={fmtHHMM}
-              style={{
-                fontSize: 14, padding: '8px 10px', borderRadius: 4, marginTop: -8, marginBottom: 16,
-                background: 'rgba(133, 77, 14, .1)', border: '1px solid #854d0e', color: '#854d0e',
-              }}
+              style={{ margin: '0 0 14px', padding: '10px 12px', borderRadius: 10, fontSize: 14, fontWeight: 600, background: 'var(--tfx-amber-tint)', border: '1px solid var(--tfx-amber)', color: 'var(--tfx-amber)' }}
             />
 
             {!pickSelected && options.remainingRouteCount > 0 && !SINGLE_STOP_REASONS.has(reason) && (
               <>
-                <div style={{ fontSize: 14, fontWeight: 500, color: FIELD.muted, marginBottom: 6 }}>APPLY TO</div>
-                <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-                  <button type="button" onClick={() => setScope('job')} style={chip(scope === 'job')}>
+                <div className="tf-qm-label">APPLY TO</div>
+                <div className="tf-qm-scope">
+                  <button type="button" aria-pressed={scope === 'job'} onClick={() => setScope('job')} className="tf-chip tf-qm-scope-btn">
                     This stop only
                   </button>
-                  <button type="button" onClick={() => setScope('route')} style={chip(scope === 'route')}>
+                  <button type="button" aria-pressed={scope === 'route'} onClick={() => setScope('route')} className="tf-chip tf-qm-scope-btn">
                     Rest of route ({routeStale ? '…' : `${options.remainingRouteCount + 1} stops`})
                   </button>
                 </div>
@@ -2691,7 +2542,7 @@ function RainOutSheet({ service, initialReason, stopName, onClose, onDone }) {
             {pickSelected && <PickPreview first={first} pick={pick} reason={reason} />}
 
             {!pickSelected && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, color: FIELD.text, marginBottom: 16, cursor: 'pointer' }}>
+              <label className="tf-qm-check">
                 <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
                 Text customer{scope === 'route' ? 's' : ''} (includes reschedule + local forecast links)
               </label>
@@ -2701,11 +2552,8 @@ function RainOutSheet({ service, initialReason, stopName, onClose, onDone }) {
               type="button"
               onClick={handleCommit}
               disabled={moveLocked}
-              style={{
-                width: '100%', padding: '13px 0', borderRadius: 6, border: 'none',
-                background: FIELD.ink, color: '#fff', fontSize: 15, fontWeight: 500,
-                cursor: busy ? 'wait' : 'pointer', opacity: moveLocked ? 0.6 : 1,
-              }}
+              className="tf-button tf-primary tf-sheet-submit"
+              style={busy ? { cursor: 'wait' } : undefined}
             >
               {pickSelected
                 ? (busy ? 'Sending…' : committed ? 'Sent' : `Text ${first} to pick a day`)

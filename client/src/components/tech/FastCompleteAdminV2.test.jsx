@@ -94,6 +94,7 @@ describe('Complete Service Waves Admin V2 scoping and guardrails', () => {
       </AdminPortalShellContext.Provider>,
     );
     expect(document.querySelector('.tech-tz-modal-root')?.classList.contains('admin-shell-v2')).toBe(true);
+    expect(document.querySelector('.tech-field-portal.tech-treatment-zone')).toBeNull();
     cleanup();
 
     render(
@@ -106,6 +107,7 @@ describe('Complete Service Waves Admin V2 scoping and guardrails', () => {
     const root = document.querySelector('.tech-tz-modal-root');
     expect(root?.classList.contains('admin-shell-v2')).toBe(false);
     expect(root?.classList.contains('tech-field-portal')).toBe(true);
+    expect(root.querySelector('[role="dialog"].tech-field-portal.tech-treatment-zone')).not.toBeNull();
   });
 
   test('TodayShell resets AdminPortalShellContext to empty string so /admin/today stays isolated', () => {

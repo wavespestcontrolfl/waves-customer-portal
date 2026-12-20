@@ -45,6 +45,7 @@ import {
   Input,
   Select,
   Table,
+  TablePagination,
   TBody,
   TD,
   TH,
@@ -267,6 +268,9 @@ const PLAIN_TABS = {
   margins: MarginsTab,
   scrape: ScrapeTab,
 };
+// The tab this role may open; anything else opens Products.
+const allowedTab = (tab, isAdminRole) =>
+  ALL_LEAF_TABS.includes(tab) && (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(tab)) ? tab : "products";
 export default function InventoryPage() {
   const { lastMutation } = useIntelligenceBarActions();
   const inventoryRefresh =
@@ -284,20 +288,11 @@ export default function InventoryPage() {
       (t) => !HIDDEN_INVENTORY_TABS.has(t) && (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(t)),
     ),
   })).filter((g) => g.tabs.length > 0);
-  const requestedTab = searchParams.get("tab");
-  const tab =
-    ALL_LEAF_TABS.includes(requestedTab) &&
-    (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(requestedTab))
-      ? requestedTab
-      : "products";
+  const tab = allowedTab(searchParams.get("tab"), isAdminRole);
 
   const setTab = useCallback(
     (nextTab) => {
-      const normalizedTab =
-        ALL_LEAF_TABS.includes(nextTab) &&
-        (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(nextTab))
-          ? nextTab
-          : "products";
+      const normalizedTab = allowedTab(nextTab, isAdminRole);
       if (normalizedTab === tab) return;
       const next = new URLSearchParams(searchParams);
       next.set("tab", normalizedTab);
@@ -377,6 +372,7 @@ export default function InventoryPage() {
       )}
       {tab === "products" ? (
         <ProductsTab
+          key={`${searchParams.get("search")}|${searchParams.get("productId")}`}
           refreshId={inventoryRefresh}
           onUpdate={loadStats}
           initialSearch={searchParams.get("search") || ""}
@@ -2369,6 +2365,7 @@ function UnitReviewTab({ showToast }) {
 // ══════════════════════════════════════════════════════════════
 // PRODUCTS TAB — with inline editing
 // ══════════════════════════════════════════════════════════════
+const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", low_stock: "&stock=low" };
 export function ProductsTab({
   refreshId,
   onUpdate,
@@ -2404,9 +2401,13 @@ export function ProductsTab({
     };
   }, [canAuthor]);
   const [products, setProducts] = useState([]);
-  const [categories, setCategories] = useState([]);
   const [search, setSearch] = useState(initialSearch);
-  const [catFilter, setCatFilter] = useState("");
+  // The list waits for a pause in typing: one request per search, not per letter.
+  const [query, setQuery] = useState(initialSearch);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(search), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [expanded, setExpanded] = useState(initialProductId);
@@ -2432,33 +2433,18 @@ export function ProductsTab({
   const PER_PAGE = 50;
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
-    const needsPricingParam =
-      filter === "needs_price"
-        ? "&needsPricing=true"
-        : filter === "priced"
-          ? "&needsPricing=false"
-          : "";
-    const stockParam = filter === "low_stock" ? "&stock=low" : "";
     try {
-      const [pData, vData] = await Promise.all([
-        adminFetch(
-          `/admin/inventory?search=${encodeURIComponent(search)}&category=${encodeURIComponent(catFilter)}&limit=${PER_PAGE}&page=${page}${needsPricingParam}${stockParam}`,
-        ),
-        // Vendors are owner-only (owner 2026-10-03, "narrow": vendor data is
-        // off a technician's list), so a technician never sends the request.
-        // The empty list just hides the per-vendor affordances they can't use.
-        canAuthor
-          ? adminFetch("/admin/inventory/vendors").catch(() => ({
-              vendors: [],
-            }))
-          : Promise.resolve({ vendors: [] }),
-      ]);
+      const linked = initialProductId && !query ? `&productId=${encodeURIComponent(initialProductId)}` : "";
+      const pData = await adminFetch(
+        `/admin/inventory?search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}${LIST_FILTERS[filter] || ""}${linked}`,
+      );
       if (sequence !== loadSequence.current) return;
-      setProducts(pData.products || []);
-      setCategories(pData.categories || []);
+      const rows = pData.products || [];
+      setProducts(rows);
       setTotalProducts(pData.total || 0);
-      setVendors(vData.vendors || []);
       setLoadError(null);
+      // The last row of the last page is gone: step back instead of showing an empty page.
+      if (!rows.length && page > 1) setPage(page - 1);
     } catch (e) {
       if (sequence !== loadSequence.current) return;
       // The products request had no catch, so a non-2xx left
@@ -2467,7 +2453,7 @@ export function ProductsTab({
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [search, catFilter, page, filter, canAuthor]);
+  }, [query, page, filter, initialProductId]);
   useEffect(() => {
     let current = true;
     void load().catch(() => {
@@ -2478,6 +2464,13 @@ export function ProductsTab({
       loadSequence.current += 1;
     };
   }, [load, refreshId]);
+  // Vendors are owner-only (owner 2026-10-03, "narrow": vendor data is off a
+  // technician's list), so a technician never sends the request. They do not
+  // change with the search, so one read per visit is enough.
+  useEffect(() => {
+    if (!canAuthor) return;
+    adminFetch("/admin/inventory/vendors").then((data) => setVendors(data.vendors || [])).catch(() => {});
+  }, [canAuthor, refreshId]);
   // After a write: the list, and the header counts it may have moved.
   const reload = () => {
     load();
@@ -2590,9 +2583,6 @@ export function ProductsTab({
         onSearchChange={changeCriteria(setSearch)}
         filter={filter}
         onFilterChange={changeCriteria(onFilterChange)}
-        catFilter={catFilter}
-        onCatFilterChange={changeCriteria(setCatFilter)}
-        categories={categories}
         stats={stats}
         canAuthor={canAuthor}
         onSelectTab={onSelectTab}
@@ -4834,12 +4824,14 @@ function ApprovalsTab({ showToast, onUpdate }) {
         setTotal(count);
         setLoadError(null);
         setLoading(false);
+        setDeciding(false);
       })
       // A failed read is a failure, not "No pending approvals".
       .catch((e) => {
         if (sequence !== loadSequence.current) return;
         setLoadError(e?.message || "Request failed");
         setLoading(false);
+        setDeciding(false);
       });
   };
   // A decision re-reads through the effect, so a POST that finishes after
@@ -4862,7 +4854,11 @@ function ApprovalsTab({ showToast, onUpdate }) {
     setPage(next);
   };
   const lastPage = Math.max(1, Math.ceil(total / APPROVALS_PER_PAGE));
+  // Held from a decision until the list after it is on screen: rows move up,
+  // so a second tap could land on another product.
+  const [deciding, setDeciding] = useState(false);
   const handleAction = async (id, action) => {
+    setDeciding(true);
     try {
       await adminFetch(`/admin/inventory/approvals/${id}/${action}`, {
         method: "POST",
@@ -4872,10 +4868,12 @@ function ApprovalsTab({ showToast, onUpdate }) {
       onUpdate();
     } catch (e) {
       showToast(`Failed: ${e.message}`);
+      setDeciding(false);
     }
   };
   const handleBulk = async (action) => {
     const generation = pageGeneration.current;
+    setDeciding(true);
     try {
       // Partial failures are real (codex GH r3 P2): the endpoint returns
       // 200 with per-id processed/skipped/failed — report them instead of
@@ -4906,6 +4904,7 @@ function ApprovalsTab({ showToast, onUpdate }) {
       onUpdate();
     } catch (e) {
       showToast(`Failed: ${e.message}`);
+      setDeciding(false);
     }
   };
   const toggleSel = (id) =>
@@ -4920,24 +4919,15 @@ function ApprovalsTab({ showToast, onUpdate }) {
   return (
     <div>
       {selected.size > 0 && (
-        <Card className="flex gap-[8px] items-center mb-[12px] p-3">
-          {" "}
-          <span className="text-ui-body font-medium text-zinc-900">
-            {selected.size} selected
-          </span>{" "}
-          <Button onClick={() => handleBulk("approve")} variant="primary">
-            Approve All
-          </Button>{" "}
-          <Button onClick={() => handleBulk("reject")} variant="danger">
-            Reject All
-          </Button>{" "}
-          <Button onClick={() => setSelected(new Set())} variant="secondary">
-            Clear
-          </Button>{" "}
+        <Card className="mb-3 grid grid-cols-2 items-center gap-2 p-3">
+          <span className="text-ui-body font-medium text-zinc-900">{selected.size} selected</span>
+          <Button variant="ghost" className="w-full" onClick={() => setSelected(new Set())}>Clear</Button>
+          <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleBulk("reject")}>Reject selected</Button>
+          <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleBulk("approve")}>Approve selected</Button>
         </Card>
       )}
       {approvals.length === 0 ? (
-        <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
+        <Card className="mb-3 p-4 text-ui-body text-ink-secondary">
           No pending approvals
         </Card>
       ) : (
@@ -4949,94 +4939,46 @@ function ApprovalsTab({ showToast, onUpdate }) {
                 ? (((a.new_price - a.old_price) / a.old_price) * 100).toFixed(1)
                 : null);
             const isUp = pct > 0;
+            const source = safeExternalHref(a.source_url);
             return (
-              <Card
-                key={a.id}
-                className="p-5 mb-3 mb-[0px] flex items-center gap-[12px]"
-              >
-                {" "}
-                <Checkbox
-                  aria-label={`Select ${a.product_name} from ${a.vendor_name}`}
-                  checked={selected.has(a.id)}
-                  onChange={() => toggleSel(a.id)}
-                />{" "}
-                <div className="flex-[1]">
-                  {" "}
-                  <div className="text-ui-body font-medium text-zinc-900">
-                    {a.product_name}
-                  </div>{" "}
-                  <div className="text-ui-body text-ink-secondary">
-                    {a.vendor_name} · {a.category}
+              <Card key={a.id} className="grid gap-3 p-4">
+                <div className="flex items-start gap-3 text-ui-body text-zinc-900">
+                  <Checkbox
+                    aria-label={`Select ${a.product_name} from ${a.vendor_name}`}
+                    checked={selected.has(a.id)}
+                    onChange={() => toggleSel(a.id)}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium">{a.product_name}</div>
+                    <div className="text-ink-secondary">{a.vendor_name} · {a.category}</div>
+                    {a.notes && <div>{a.notes}</div>}
+                    {source && (
+                      <a href={source} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-2">
+                        Price page ↗
+                      </a>
+                    )}
                   </div>
-                  {a.notes && (
-                    <div className="text-ui-body text-zinc-900 mt-[2px]">
-                      {a.notes}
-                    </div>
-                  )}
-                </div>{" "}
-                <div className="text-center min-w-[80px]">
-                  {a.old_price && (
-                    <div className="text-ui-body text-ink-secondary line-through">
-                      ${parseFloat(a.old_price).toFixed(2)}
-                    </div>
-                  )}
-                  <div className="text-ui-body font-medium text-zinc-900">
-                    ${parseFloat(a.new_price).toFixed(2)}
-                  </div>{" "}
+                  <div className="text-right u-nums">
+                    {Number(a.old_price) > 0 && (
+                      <div className="text-ink-secondary line-through">${parseFloat(a.old_price).toFixed(2)}</div>
+                    )}
+                    <div className="font-semibold">${parseFloat(a.new_price).toFixed(2)}</div>
+                    {a.new_quantity && <div className="text-ink-secondary">{a.new_quantity}</div>}
+                    {pct !== null && <Badge tone={isUp ? "warn" : "neutral"}>{isUp ? "+" : ""}{pct}%</Badge>}
+                  </div>
                 </div>
-                {pct !== null && (
-                  <Badge tone={isUp ? "strong" : "neutral"}>
-                    {isUp ? "+" : ""}
-                    {pct}%
-                  </Badge>
-                )}
-                <div className="flex gap-[4px]">
-                  {" "}
-                  <Button
-                    onClick={() => handleAction(a.id, "approve")}
-                    variant="primary"
-                  >
-                    Approve
-                  </Button>{" "}
-                  <Button
-                    onClick={() => handleAction(a.id, "reject")}
-                    variant="danger"
-                  >
-                    Reject
-                  </Button>{" "}
-                </div>{" "}
+                <div className="grid grid-cols-2 gap-2">
+                  <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleAction(a.id, "reject")}>Reject</Button>
+                  <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleAction(a.id, "approve")}>Approve</Button>
+                </div>
               </Card>
             );
           })}
         </div>
       )}
       {total > APPROVALS_PER_PAGE && (
-        <div className="flex justify-between items-center mt-[12px]">
-          <div className="text-ui-body text-ink-secondary">
-            Showing {(page - 1) * APPROVALS_PER_PAGE + 1}–
-            {(page - 1) * APPROVALS_PER_PAGE + approvals.length} of {total}{" "}
-            pending
-          </div>
-          <div className="flex gap-[6px]">
-            <Button
-              disabled={page <= 1}
-              onClick={() => goToPage(page - 1)}
-              variant="secondary"
-            >
-              ← Prev
-            </Button>
-            <span className="text-ui-body text-zinc-900">
-              {page} / {lastPage}
-            </span>
-            <Button
-              disabled={page >= lastPage}
-              onClick={() => goToPage(page + 1)}
-              variant="secondary"
-            >
-              Next →
-            </Button>
-          </div>
-        </div>
+        <TablePagination label="Approval pages" page={page} totalPages={lastPage} total={total} pageSize={APPROVALS_PER_PAGE}
+          itemLabel="pending" onPageChange={goToPage} />
       )}
     </div>
   );
