@@ -106,6 +106,8 @@ jest.setTimeout(30000);
   test('Archived lists mail that was put away, and a search there finds sent mail too', async () => {
     expect(await list({ is_archived: 'true' })).toEqual(['hold', 'hold-unfinished', 'html-put-away', 'put-away', 'put-away-auto']);
     expect(await list({ is_archived: 'true', search: 'palmetto' })).toEqual(['sent']);
+    // Spaces alone are no search, so sent, spam and trashed mail stays out.
+    expect(await list({ is_archived: 'true', search: ' \u200b ' })).toEqual(await list({ is_archived: 'true' }));
   });
 
   // Reading the HTML of the whole archive takes far too long; old HTML-only mail is found by people, subject and first words.

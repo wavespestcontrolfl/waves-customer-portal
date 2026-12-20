@@ -8,6 +8,7 @@ describe("autoActionNote", () => {
     // Released from Spam Hold, but the step after it failed: no "Lead created" or "Flagged urgent" yet.
     for (const classification of ["lead_inquiry", "complaint", "spam", "other"]) {
       expect(autoActionNote({ classification, auto_action: "spam_reclass_retry" })).toEqual({ text: "Release did not finish", needsReview: true });
+      expect(autoActionNote({ classification, auto_action: "spam_trashed_manual" })).toEqual({ text: "Trashed", needsReview: false });
     }
   });
   it("says Expense logged only for an invoice linked to an expense", () => {

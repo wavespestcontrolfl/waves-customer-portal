@@ -10,6 +10,7 @@ const { mergePreservedDigestMeta } = require('../services/email/regulatory-email
 const { unblockSender, manualBlockSender } = require('../services/email/spam-blocker');
 const { sendEmailMessage } = require('../services/email/send-message');
 const { applyListSearch } = require('../services/list-search-sql');
+const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const logger = require('../services/logger');
 const { publicPortalUrl } = require('../utils/portal-url');
 const { parseETDateTime, etParts, etDateString, etWallClockOccurrences } = require('../utils/datetime-et');
@@ -216,7 +217,8 @@ router.post('/sync', async (req, res) => {
 // GET /inbox — list emails with filters
 router.get('/inbox', async (req, res) => {
   try {
-    const { category, is_read, is_archived, search, page = 1, limit = 50 } = req.query;
+    const { category, is_read, is_archived, page = 1, limit = 50 } = req.query;
+    const search = cleanSearchInput(req.query.search);
     const parsedLimit = Math.min(Math.max(parseInt(limit) || 50, 1), MAX_PAGE_LIMIT);
     const parsedPage = Math.max(parseInt(page) || 1, 1);
     const offset = (parsedPage - 1) * parsedLimit;
