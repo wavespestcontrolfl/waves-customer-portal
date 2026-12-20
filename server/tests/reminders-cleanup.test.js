@@ -13,11 +13,13 @@ describe('TaxAdvisor syncReportAlerts deduplication', () => {
       if (table !== 'tax_advisor_alerts') throw new Error(`Unexpected table ${table}`);
       const filters = [];
       const builder = {
-        whereIn(col, vals) { filters.push((r) => vals.includes(r[col])); return builder; },
+        leftJoin() { return builder; },
+        whereIn(col, vals) { filters.push((r) => vals.includes(r[col.split('.').pop()])); return builder; },
         where(cond) { filters.push((r) => Object.entries(cond).every(([k, v]) => r[k] === v)); return builder; },
         orderBy() { return builder; },
-        select() {
-          return Promise.resolve(rows.filter((r) => filters.every((f) => f(r))));
+        select() { return builder; },
+        then(resolve, reject) {
+          return Promise.resolve(rows.filter((r) => filters.every((f) => f(r)))).then(resolve, reject);
         },
         update(patch) {
           let count = 0;

@@ -9,6 +9,7 @@ import WorkdayOverview from "../WorkdayOverview";
 import BuyerViewRow from "../BuyerViewRow";
 import OpsScoreboardCard from "../OpsScoreboardCard";
 import WeeklyBiCard from "../WeeklyBiCard";
+import AdvisorPrioritiesCard from "../AdvisorPrioritiesCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import Verdict from "../Verdict";
 import { completionVerdict } from "../scorecard-metrics";
@@ -189,6 +190,13 @@ export default function TodaySection({
         onRetry={onRetry}
       />
       <WorkdayOverview today={today} kpis={kpis} errors={errors} />
+      <AdvisorPrioritiesCard
+        data={weeklyBi?.advisorPriorities ?? null}
+        feedLoaded={weeklyBi != null}
+        error={errors.weeklyBi}
+        pending={pending.weeklyBi}
+        onRetry={onRetry}
+      />
       <FillOpenHoursPanel />
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <TodayCompletionCard today={today} errors={errors} pending={pending} onRetry={onRetry} />

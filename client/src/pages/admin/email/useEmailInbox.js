@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { downloadPdfBlob as downloadBlob } from "../../../components/staffDocuments/common";
 import { adminFetch } from "./emailApi";
 import useEmailResource from "./useEmailResource";
 
@@ -36,6 +37,15 @@ function parseBlockTarget(override, blockInput) {
   };
 }
 
+// The phone shows one share sheet at a time, and two files of one name would take one place there.
+// Files go in the order they arrive: a download that hangs must not hold up the next one or a retry.
+let lastSave = Promise.resolve();
+function saveInTurn(blob, filename) {
+  const saved = lastSave.then(() => downloadBlob(blob, filename));
+  lastSave = saved.catch(() => {});
+  return saved;
+}
+
 export default function useEmailInbox(active, clearDraftResult) {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
@@ -58,7 +68,12 @@ export default function useEmailInbox(active, clearDraftResult) {
   const [blockInput, setBlockInput] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [selectedEmail, setSelectedEmail] = useState(null);
-  const [thread, setThread] = useState([]);
+  const [syncedThread, setThread] = useState([]);
+  // Gmail has an accepted reply at once; the thread gets it with the next mail sync.
+  const [sentReplies, setSentReplies] = useState([]);
+  const thread = useMemo(() => [...syncedThread, ...sentReplies.filter((reply) =>
+    syncedThread.some((message) => message.gmail_thread_id === reply.gmail_thread_id)
+    && !syncedThread.some((message) => message.gmail_id === reply.gmail_id))], [syncedThread, sentReplies]);
   const selectedIdRef = useRef(null);
   const messageSequenceRef = useRef(0);
   const threadSequenceRef = useRef(0);
@@ -66,7 +81,10 @@ export default function useEmailInbox(active, clearDraftResult) {
   const [messageState, setMessageState] = useState({ loading: false, error: false });
   const [selectionRetry, setSelectionRetry] = useState(0);
   const selectionRetryRef = useRef(0);
-  const [actionFeedback, setActionFeedback] = useState(null);
+  const [searchParams] = useSearchParams();
+  // Google sends staff back here with the result of Connect Gmail in the address.
+  const [actionFeedback, setActionFeedback] = useState(searchParams.get("gmailOAuth") === "error"
+    ? { error: true, message: "Gmail was not connected. Try again." } : null);
   const [pendingAction, setPendingAction] = useState(null);
   const pendingActionRef = useRef(null);
   const beginAction = (key) => {
@@ -93,7 +111,6 @@ export default function useEmailInbox(active, clearDraftResult) {
     [],
   );
   const isSelected = useCallback((id) => selectedIdRef.current === id, []);
-  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const selectMessageId = (id, replace = false) => {
     const location = window.location;
@@ -241,7 +258,8 @@ export default function useEmailInbox(active, clearDraftResult) {
     };
   }, [active, status?.connected, searchParams, selectionRetry]);
 
-  const loadThread = async (email) => {
+  const loadThread = async (email, sentReply = null) => {
+    if (sentReply) setSentReplies((sent) => [...sent, sentReply]);
     // A completed send/read for an earlier email must not supersede the
     // current conversation's request or leave its loading state unresolved.
     if (!isSelected(email.id)) return;
@@ -315,6 +333,7 @@ export default function useEmailInbox(active, clearDraftResult) {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       patchEmail(email.id, { is_starred: data.is_starred });
+      loadStats();
       setActionFeedback({ message: data.is_starred ? "Email starred." : "Star removed." });
     } catch {
       setActionFeedback({ error: true, message: "Could not update the star. Try again." });
@@ -474,27 +493,18 @@ export default function useEmailInbox(active, clearDraftResult) {
   // attachment supersedes an older pending request, whose late rejection
   // would otherwise overwrite a successful newer download's blank feedback.
   const attachmentSequenceRef = useRef(0);
-  const handleDownloadAttachment = async (event, msg, att) => {
-    event.preventDefault();
+  const handleDownloadAttachment = async (msg, att) => {
     clearFeedback("attachment");
     const request = ++attachmentSequenceRef.current;
     try {
       const r = await adminFetch(
-        `/api/admin/email/message/${msg.id}/attachment/${att.gmail_attachment_id}`,
+        `/api/admin/email/message/${msg.id}/attachment/${encodeURIComponent(att.gmail_attachment_id)}`,
         {
           skipContentType: true,
         },
       );
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const blob = await r.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = att.filename || "attachment";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      await saveInTurn(await r.blob(), att.filename || "attachment");
     } catch {
       if (request !== attachmentSequenceRef.current) return;
       setActionFeedback({ error: true, message: "Could not download the attachment. Try again.", source: "attachment" });

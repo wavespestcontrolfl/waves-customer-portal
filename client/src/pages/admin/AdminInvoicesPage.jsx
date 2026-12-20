@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import {
   ActionFeedback,
   Badge,
@@ -6,16 +7,17 @@ import {
   Checkbox,
   Dialog,
   DialogBody,
+  DialogFooter,
   DialogTitle,
   Field,
   Input,
+  SearchInput,
   Select,
-  TablePagination,
-  TableToolbar,
   Textarea,
   UiSurface,
   buttonStyles,
   cn,
+  useConfirmDialog,
 } from "../../components/ui";
 import ChemicalReviewHoldBanner, {
   chemicalReviewTimelineEvent,
@@ -93,19 +95,19 @@ import {
 import InvoiceAddressDialog from "../../components/admin/InvoiceAddressDialog";
 import CheckDepositsSection from "../../components/admin/CheckDepositsSection";
 import { Link, useSearchParams } from "react-router-dom";
-import { registerLeaveGuard } from "../../lib/navigation-guard";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import {
   Banknote,
-  ExternalLink,
   FileText,
   ListChecks,
   Loader2,
-  Paperclip,
   Plus,
   Sparkles,
   Trash2,
   Upload,
 } from "lucide-react";
+import { formatPhone } from "../../lib/formatPhone";
+import { fmtMoney } from "../../lib/money";
 import { launchTapToPay } from "../../lib/tapToPay";
 import { useFeatureFlag } from "../../hooks/useFeatureFlag";
 import {
@@ -136,30 +138,16 @@ import {
 import { sendWithNoticedAmountConfirm } from "../../lib/noticedRenewalAmount";
 import useDictationPending from "../../hooks/dictationPending";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
-const DEFAULT_INVOICE_PAGE_SIZE = 100;
-const INVOICE_PAGE_SIZE_OPTIONS = [25, 50, 100];
-const INVOICE_STATUS_FILTERS = [
+const INVOICE_PAGE_SIZE = 100;
+const INVOICE_SECTIONS = [
   { key: "all", label: "All" },
   { key: "overdue", label: "Overdue" },
   { key: "unpaid", label: "Unpaid" },
+  { key: "draft", label: "Drafts" },
+  { key: "needs_receipt", label: "Needs receipt" },
   { key: "paid", label: "Paid" },
   { key: "prepaid", label: "Prepaid" },
-  { key: "needs_receipt", label: "Needs receipt" },
-  { key: "draft", label: "Draft" },
   { key: "archived", label: "Archived" },
-];
-const INVOICE_DATE_FILTERS = [
-  { key: "all", label: "All" },
-  { key: "today", label: "Today" },
-  { key: "7d", label: "Last 7 days" },
-  { key: "30d", label: "Last 30 days" },
-  { key: "month", label: "This month" },
-];
-const INVOICE_SORT_OPTIONS = [
-  { key: "newest", label: "Newest" },
-  { key: "oldest", label: "Oldest" },
-  { key: "amount_high", label: "Amount ↓" },
-  { key: "amount_low", label: "Amount ↑" },
 ];
 // V2 token pass: teal/blue/purple fold to zinc-900. Semantic green/amber/red preserved.
 // STATUS_COLORS folds cleanly — sent/viewed were both #0A7EC2 in V1, stay identical post-fold.
@@ -275,21 +263,34 @@ function annualPrepayInvoiceLabel(inv = {}) {
   return `Annual prepay ${status.replace(/_/g, " ")}`;
 }
 // Icon and accessible name retain their space while the caller is pending.
+// Safari does not focus a button it is tapped on, and a popup gives focus back to what opened it.
+const focusOnTap = (event) => event.currentTarget.focus({ preventScroll: true });
+function TapButton({ className, ...rest }) {
+  return <Button onClickCapture={focusOnTap} className={cn("min-w-11", className)} {...rest} />;
+}
+// A note. With `max` it stops there and says so.
+function NoteField({ label = "Note (optional)", value, onChange, max, rows = 2, disabled }) {
+  return (
+    <Field label={label} help={value.length >= max && `${max} characters is the limit.`} className="min-w-0">
+      <Textarea
+        value={value}
+        onChange={(e) => onChange(e.target.value.slice(0, max))}
+        rows={rows}
+        className="resize-y"
+        disabled={disabled}
+      />
+    </Field>
+  );
+}
 function AiWriteButton({ loading, disabled, onClick, title }) {
   return (
-    <Button
+    <TapButton
       type="button"
       onClick={onClick}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       title={title}
       aria-label={title}
-      variant={"secondary"}
-      onClickCapture={(event) =>
-        event.currentTarget.focus({
-          preventScroll: true,
-        })
-      }
       className="ui-icon-action"
     >
       {loading ? (
@@ -302,7 +303,7 @@ function AiWriteButton({ loading, disabled, onClick, title }) {
       ) : (
         <Sparkles size={20} strokeWidth={2.2} aria-hidden />
       )}
-    </Button>
+    </TapButton>
   );
 }
 
@@ -324,7 +325,7 @@ const ATTACHMENT_ACCEPT = ".jpg,.jpeg,.png,.gif,.tif,.tiff,.bmp,.pdf";
 const ATTACHMENT_ALLOWED_TYPE_LABEL = "JPG, PNG, GIF, TIFF, BMP, and PDF";
 export const ATTACHMENT_HELP_TEXT = `Attach up to ${ATTACHMENT_MAX_COUNT} files totaling ${ATTACHMENT_MAX_MB} MB. Supported file types: ${ATTACHMENT_ALLOWED_TYPE_LABEL}.`;
 export const ATTACHMENT_VISIBILITY_TEXT =
-  "Customers can view these files from the invoice/payment link. They are not sent as separate email attachments.";
+  "Customers see these files on the invoice/payment link, not as email attachments.";
 const ATTACHMENT_ALLOWED_TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -404,16 +405,6 @@ async function uploadInvoiceAttachments(invoiceId, files) {
     fd,
   );
   return result.attachments || [];
-}
-// Date presets are Eastern-calendar ranges: [from, to] are inclusive
-// YYYY-MM-DD strings (the server compares `from <= date <= to`), and `to` is
-// today in ET so an invoice dated in the future never lands in a past period.
-function datePeriodRange(period, now = new Date()) {
-  if (!["today", "7d", "30d", "month"].includes(period)) return null;
-  const to = etDateString(now);
-  if (period === "today") return { from: to, to };
-  if (period === "month") return { from: `${to.slice(0, 8)}01`, to };
-  return { from: etDateString(addETDays(now, period === "7d" ? -7 : -30)), to };
 }
 function dateOnlyAtNoon(dateOnly) {
   return new Date(`${dateOnly}T12:00:00Z`);
@@ -712,7 +703,7 @@ export function discountRowCaption({ item, serviceLineItems, discountRowById, pe
     discountRowOriginLabel(item, persistedClientIds),
     !item?.discount_for ? discountRowScopeLabel(item, serviceLineItems, discountRowById, persistedClientIds) : null,
     item?.custom_discount_amount == null && cap != null && Number(cap) > 0
-      ? `capped at $${Number(cap).toFixed(2)}`
+      ? `capped at ${fmtMoney(cap)}`
       : null,
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : null;
@@ -1089,62 +1080,54 @@ export function invoiceCreatedSendFailedToast(
   return `${label} created but not ${action} — ${err?.message || "send failed"}. ${recovery}`;
 }
 export function buildInvoiceListParams({
-  limit = 100,
   pageNo = 1,
-  sort = "newest",
-  filter = "all",
+  section = "all",
   query = "",
-  datePeriod = "all",
   customerFilterId = "",
 } = {}) {
   const params = new URLSearchParams({
-    limit: String(limit),
+    limit: String(INVOICE_PAGE_SIZE),
     page: String(pageNo),
-    sort,
   });
-  if (filter === "archived") params.set("archived", "only");
-  else if (filter !== "all") params.set("status", filter);
+  if (section === "archived") params.set("archived", "only");
+  else if (section !== "all") params.set("status", section);
   const term = query.trim();
   if (term) params.set("search", term);
   if (customerFilterId) params.set("customerId", customerFilterId);
-  const range = datePeriodRange(datePeriod);
-  if (range) {
-    params.set("from", range.from);
-    params.set("to", range.to);
-  }
   return params;
 }
 // One wording for every way out of a create/edit form with unsaved work.
-const confirmDiscardBuilder = () =>
-  window.confirm("Discard your unsaved invoice changes?");
+const DISCARD_WORK = "Discard your unsaved invoice changes?";
 
-function invoiceHeaderActions({ tab, builderPending, builderDirty, setEditInvoice, setTab, openCheckModal }) {
+function invoiceHeaderActions({ tab, builderPending, builderDirty, confirm, setEditInvoice, setTab, openCheckModal }) {
   if (tab === "create") {
     return [{
       label: "Invoice list",
       icon: ListChecks,
-      variant: "secondary",
+      variant: "ghost",
       disabled: builderPending,
-      onClick: () => {
-        if (builderPending || (builderDirty && !confirmDiscardBuilder())) return;
+      onClick: async () => {
+        if (builderPending || (builderDirty && !(await confirm(DISCARD_WORK, { confirmLabel: "Discard" })))) return;
         setEditInvoice(null);
         setTab("list");
       },
     }];
   }
-  const actions = getAdminUser()?.role === "admin"
-    ? [{ label: "Record check", icon: Banknote, variant: "secondary", onClick: openCheckModal }]
-    : [];
-  actions.push({ label: "Create invoice", icon: Plus, variant: "primary", disabled: builderPending, onClick: () => { if (!builderPending) setTab("create"); } });
+  const actions = [{ label: "Create invoice", icon: Plus, disabled: builderPending, onClick: () => { if (!builderPending) setTab("create"); } }];
+  if (getAdminUser()?.role === "admin") actions.push({ label: "Record check", icon: Banknote, onClick: openCheckModal });
   return actions;
 }
 
+const invoiceFormTitle = (editInvoice) =>
+  editInvoice ? `Edit ${editInvoice.invoice_number || "invoice"}` : "New invoice";
+
 export default function AdminInvoicesPage() {
   const [tab, setTab] = useState("list");
+  const [section, setSection] = useState("all");
   const [stats, setStats] = useState(null);
-  const [statsLoading, setStatsLoading] = useState(true);
   const [statsError, setStatsError] = useState(false);
   const [builderPending, setBuilderPending] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
   // True while the open create/edit form holds work that is not saved yet.
   const [builderDirty, setBuilderDirty] = useState(false);
   const statsRequestRef = useRef(0);
@@ -1169,14 +1152,12 @@ export default function AdminInvoicesPage() {
   const [checkModalOpen, setCheckModalOpen] = useState(false);
   const loadStats = useCallback(async () => {
     const request = ++statsRequestRef.current;
-    setStatsLoading(true);
     setStatsError(false);
     setStats(null);
     const s = await adminFetch("/admin/invoices/stats").catch(() => null);
     if (request !== statsRequestRef.current) return;
     setStats(s);
     setStatsError(!s);
-    setStatsLoading(false);
   }, []);
   const handleInvoiceRefresh = useCallback(() => { loadStats(); setNoticesRefreshKey((k) => k + 1); }, [loadStats]);
   const handleZelleRefresh = useCallback(() => { loadStats(); setListRefreshKey((k) => k + 1); }, [loadStats]);
@@ -1195,87 +1176,30 @@ export default function AdminInvoicesPage() {
     toastTimerRef.current = setTimeout(() => setToast(""), tone === "error" ? 8000 : 3500);
   };
   useEffect(() => () => clearTimeout(toastTimerRef.current), []);
-  // While the form holds unsaved work, every way off this page asks first,
-  // like the header's "Invoice list" button: a same-tab link (sidebar, tab
-  // bar, page finder), browser Back/Forward, sign-out and app alert taps (the
-  // shared registry in lib/navigation-guard.js), and a reload or tab close.
-  // Same capture-phase link and history pattern as EstimateToolViewV2. Another
-  // URL of this page keeps the form mounted, so it never asks; a link to
-  // another site gets only the browser's own leave prompt.
-  useEffect(() => {
-    if (!builderDirty) return undefined;
-    const pagePath = window.location.pathname;
-    const beforeUnload = (event) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    const guardLink = (event) => {
-      const link = event.target.closest?.("a[href]");
-      if (!link || link.target === "_blank" || link.hasAttribute("download")) return;
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      if (link.origin !== window.location.origin || link.pathname === pagePath) return;
-      if (confirmDiscardBuilder()) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    // BrowserRouter stamps an index on each history entry, so a declined
-    // Back/Forward steps back to this entry before the router's own popstate
-    // listener can unmount the form.
-    let entryIndex = window.history.state?.idx;
-    let restoring = false;
-    const guardHistory = (event) => {
-      if (restoring) {
-        restoring = false;
-        event.stopImmediatePropagation();
-        return;
-      }
-      const nextIndex = event.state?.idx;
-      if (!Number.isInteger(entryIndex) || !Number.isInteger(nextIndex) || entryIndex === nextIndex) return;
-      // The browser has already moved to the popped-to URL here.
-      if (window.location.pathname === pagePath || confirmDiscardBuilder()) {
-        entryIndex = nextIndex;
-        return;
-      }
-      event.stopImmediatePropagation();
-      restoring = true;
-      window.history.go(entryIndex - nextIndex);
-    };
-    window.addEventListener("beforeunload", beforeUnload);
-    window.addEventListener("popstate", guardHistory, true);
-    document.addEventListener("click", guardLink, true);
-    const unregister = registerLeaveGuard(confirmDiscardBuilder);
-    return () => {
-      window.removeEventListener("beforeunload", beforeUnload);
-      window.removeEventListener("popstate", guardHistory, true);
-      document.removeEventListener("click", guardLink, true);
-      unregister();
-    };
-  }, [builderDirty]);
+  // Another URL of this page keeps the form mounted, so only leaving the page asks.
+  useUnsavedLeaveGuard(builderDirty, DISCARD_WORK, { samePageKeepsWork: true });
   return (
     <UiSurface
       density="comfortable"
       className="mx-auto max-w-[1300px] text-ui-body text-zinc-900 u-nums"
     >
-      {" "}
+      {confirmDialog}
       <AdminCommandHeader
-        title="Invoices"
+        title={tab === "create" ? invoiceFormTitle(editInvoice) : "Invoices"}
         icon={FileText}
-        actions={invoiceHeaderActions({ tab, builderPending, builderDirty, setEditInvoice, setTab, openCheckModal: () => setCheckModalOpen(true) })}
-        variant="workspace"
+        actions={invoiceHeaderActions({ tab, builderPending, builderDirty, confirm, setEditInvoice, setTab, openCheckModal: () => setCheckModalOpen(true) })}
+        sections={tab === "list" ? INVOICE_SECTIONS : []}
+        activeKey={section}
+        onSectionChange={setSection}
+        ariaLabel="Invoice sections"
       />
-      {tab === "list" && (statsLoading || statsError) && (
-        <ActionFeedback
-          error={statsError}
-          onRetry={statsError ? loadStats : undefined}
-          className="mb-5 min-h-11"
-        >
-          {statsError
-            ? "Invoice totals could not be loaded."
-            : "Loading invoice totals…"}
+      {tab === "list" && statsError && !isMobile && (
+        <ActionFeedback error onRetry={loadStats} className="mb-5 min-h-11">
+          Invoice totals could not be loaded.
         </ActionFeedback>
       )}
       {tab === "list" && (
-        <ZelleNoticesCard showToast={showToast} refreshKey={noticesRefreshKey} onRefresh={handleZelleRefresh} isMobile={isMobile} />
+        <ZelleNoticesCard showToast={showToast} refreshKey={noticesRefreshKey} onRefresh={handleZelleRefresh} />
       )}
       {tab === "list" && (
         <CheckDepositsSection
@@ -1291,6 +1215,7 @@ export default function AdminInvoicesPage() {
       )}
       {tab === "list" && (
         <InvoiceList
+          section={section}
           showToast={showToast}
           onRefresh={handleInvoiceRefresh}
           refreshKey={listRefreshKey}
@@ -1399,7 +1324,7 @@ function shortCandidateDate(serviceDate) {
 }
 export function noticeCandidateLabel(c = {}) {
   const due = Number.isFinite(Number(c.amount_due_cents))
-    ? `$${(Number(c.amount_due_cents) / 100).toFixed(2)}`
+    ? fmtMoney(Number(c.amount_due_cents) / 100)
     : "";
   const when = shortCandidateDate(c.service_date);
   const flags = [
@@ -1456,7 +1381,7 @@ export function noticeEmailTag(n = {}) {
   return ` · email …${String(n.email_id).slice(-6)}`;
 }
 const STALE_EMPTY_REASON_OVERRIDES = new Set(["name_mismatch", "multiple_matches"]);
-const formatUsdCents = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
+const formatUsdCents = (cents) => fmtMoney(Number(cents) / 100);
 
 export function noticeEffectiveReasonLabel(n = {}, liveCandidates = []) {
   const reason = n.park_reason;
@@ -1550,9 +1475,10 @@ export function noticeApplyReceiptNote(receipt) {
 function noticeAmount(n) {
   return n?.amount_cents == null
     ? "—"
-    : `$${(n.amount_cents / 100).toFixed(2)}`;
+    : fmtMoney(n.amount_cents / 100);
 }
-function ZelleNoticesCard({ showToast, onRefresh, isMobile, refreshKey = 0 }) {
+function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0 }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
   const busyRef = useRef(false);
   const loadRequestRef = useRef(0);
   const [notices, setNotices] = useState([]);
@@ -1595,7 +1521,7 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile, refreshKey = 0 }) {
     // dropdown context, recorded from the invoice itself.
     if (!picked?.exact_amount || pending) return;
     const label = picked.invoice_number;
-    if (!window.confirm(noticeApplyConfirmMessage(n, picked))) return;
+    if (!(await confirm(noticeApplyConfirmMessage(n, picked), { confirmLabel: "Apply" }))) return;
     busyRef.current = true;
     setBusy({ id: n.id, action: "apply" });
     try {
@@ -1632,9 +1558,10 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile, refreshKey = 0 }) {
     if (busyRef.current) return;
     if (pending) return;
     if (
-      !window.confirm(
+      !(await confirm(
         `Ignore this Zelle notice (${noticeAmount(n)} from ${n.payer_name || "unknown payer"})? It will not be recorded.`,
-      )
+        { confirmLabel: "Ignore" },
+      ))
     )
       return;
     busyRef.current = true;
@@ -1659,29 +1586,10 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile, refreshKey = 0 }) {
     }
   };
   return (
-    <Card
-      style={{
-        borderColor: "#52525B",
-      }}
-      data-testid="zelle-notices-card"
-      className="p-4 mb-5"
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "baseline",
-          justifyContent: "space-between",
-          gap: 12,
-          marginBottom: 12,
-          flexWrap: "wrap",
-        }}
-      >
-        <div className="text-ui-field font-medium text-zinc-900">
-          Zelle payments to review{notices.length ? ` (${notices.length})` : ""}
-        </div>
-        <div className="text-ui-body text-ink-secondary">
-          Zelle payments the portal could not match to one invoice on its own.
-        </div>
+    <Card data-testid="zelle-notices-card" className="mb-4 p-4">
+      {confirmDialog}
+      <div className="mb-3 text-ui-field font-medium text-zinc-900">
+        Zelle payments to review{notices.length ? ` (${notices.length})` : ""}
       </div>
       {error && (
         <div
@@ -1704,16 +1612,7 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile, refreshKey = 0 }) {
         return (
           <div
             key={n.id}
-            style={{
-              display: "grid",
-              gridTemplateColumns: isMobile
-                ? "1fr"
-                : "minmax(0, 1.4fr) minmax(0, 1.6fr) auto",
-              gap: 12,
-              alignItems: "center",
-              padding: "12px 0",
-              borderTop: "1px solid #E4E4E7",
-            }}
+            className="grid items-center gap-3 border-0 border-t border-solid border-zinc-200 py-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1.6fr)_auto]"
           >
             <div
               style={{
@@ -1778,49 +1677,22 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile, refreshKey = 0 }) {
               )}
               {selectionHint && <div style={{ marginTop: 4 }} className="text-ui-body text-ink-secondary">{selectionHint}</div>}
             </div>
-            <div
-              style={{
-                display: "flex",
-                gap: 8,
-                justifyContent: isMobile ? "stretch" : "flex-end",
-              }}
-            >
-              <Button
-                type="button"
-                style={{
-                  flex: isMobile ? 1 : undefined,
-                }}
-                disabled={!selectedExact || pending}
-                onClick={() => apply(n)}
-                variant="secondary"
-                loading={busy?.id === n.id && busy.action === "apply"}
-                onClickCapture={(event) =>
-                  event.currentTarget.focus({
-                    preventScroll: true,
-                  })
-                }
-                className="min-w-11"
-              >
-                Apply &amp; send receipt
-              </Button>
-              <Button
-                type="button"
-                style={{
-                  flex: isMobile ? 1 : undefined,
-                }}
+            <div className="grid grid-cols-2 gap-2">
+              <TapButton
                 disabled={pending}
                 onClick={() => ignore(n)}
                 loading={busy?.id === n.id && busy.action === "ignore"}
-                variant={"secondary"}
-                onClickCapture={(event) =>
-                  event.currentTarget.focus({
-                    preventScroll: true,
-                  })
-                }
-                className="min-w-11"
+                variant="ghost"
               >
                 Ignore
-              </Button>
+              </TapButton>
+              <TapButton
+                disabled={!selectedExact || pending}
+                onClick={() => apply(n)}
+                loading={busy?.id === n.id && busy.action === "apply"}
+              >
+                Apply &amp; send receipt
+              </TapButton>
             </div>
           </div>
         );
@@ -1829,67 +1701,23 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile, refreshKey = 0 }) {
   );
 }
 
-// ── Filter pill with dropdown ──
-function InvoiceFilter({ label, value, options, onChange, disabled }) {
-  return (
-    <Field label={label} className="min-w-[140px] flex-1">
-      <Select
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        disabled={disabled}
-      >
-        {options.map((option) => (
-          <option key={option.key} value={option.key}>
-            {option.label}
-          </option>
-        ))}
-      </Select>
-    </Field>
-  );
-}
-
 // The server refuses a bigger batch, of invoices or of receipts.
 const BATCH_SEND_MAX = 25;
 
-function SelectSendableButton({ count, receiptMode, disabled, onClick }) {
-  if (count === 0) return null;
-  return (
-    <Button
-      onClick={onClick}
-      disabled={disabled}
-      variant="secondary"
-      onClickCapture={(event) =>
-        event.currentTarget.focus({ preventScroll: true })
-      }
-      className="min-w-11"
-    >
-      {receiptMode
-        ? `Select ${Math.min(count, BATCH_SEND_MAX)} to receipt`
-        : `Select sendable (${Math.min(count, BATCH_SEND_MAX)})`}
-    </Button>
-  );
-}
-
-// ── Invoice List (mirrors attached UI) ──
 function InvoiceSummaryStats({ stats, isMobile }) {
   if (!stats || isMobile) return null;
+  const { onHand, onHandCount } = stats.deposits || {};
   return (
-    <span style={{ marginLeft: "auto" }} className="text-ui-body text-ink-secondary">
+    <span className="self-center whitespace-nowrap text-ui-body text-ink-secondary">
       {stats.paid} paid · {stats.outstanding} outstanding · {stats.overdue} overdue
-      {Number(stats.deposits?.onHand) > 0 && (
-        <>
-          {" · "}
-          <span className="text-ink-secondary">
-            ${Number(stats.deposits.onHand).toFixed(2)} deposits on hand
-            {stats.deposits.onHandCount > 1 ? ` (${stats.deposits.onHandCount})` : ""}
-          </span>
-        </>
-      )}
+      {Number(onHand) > 0 &&
+        ` · ${fmtMoney(onHand)} deposits on hand${onHandCount > 1 ? ` (${onHandCount})` : ""}`}
     </span>
   );
 }
 
 function InvoiceList({
+  section,
   showToast,
   onRefresh,
   refreshKey = 0,
@@ -1906,7 +1734,6 @@ function InvoiceList({
   const [searchParams, setSearchParams] = useSearchParams();
   const customerFilterId =
     searchParams.get("customer") || searchParams.get("customerId") || "";
-  const tableControlsEnabled = searchParams.get("tableControls") === "1";
   // POST /admin/invoices/:id/charge-card is requireAdmin on the server
   // (off-session saved-card charges are admin-only); the charge action only
   // renders for admin-role users, failing closed on missing/unknown role.
@@ -1915,11 +1742,7 @@ function InvoiceList({
   const [invoices, setInvoices] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(DEFAULT_INVOICE_PAGE_SIZE);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [filter, setFilter] = useState("all");
-  const [datePeriod, setDatePeriod] = useState("all");
-  const [sort, setSort] = useState("newest");
   const [query, setQuery] = useState("");
   // The list fetch follows the search box by 300 ms (the customer search in
   // CreateInvoice already does) and only the newest response paints, so fast
@@ -1940,6 +1763,9 @@ function InvoiceList({
   // inflated the length and hid Load More before the real pages were
   // exhausted. Rendered rows merge it; pagination math never sees it.
   const [deepLinkedInvoice, setDeepLinkedInvoice] = useState(null);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  // "Select" shows the checkboxes; nothing can be picked before that.
+  const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState(new Set());
   useEffect(() => {
     if (query === debouncedQuery) return undefined;
@@ -1976,18 +1802,10 @@ function InvoiceList({
   const [applyCreditInvoice, setApplyCreditInvoice] = useState(null);
   const [cardOnFileInvoice, setCardOnFileInvoice] = useState(null);
   const sendReceiptEnabled = useFeatureFlag("ff_invoice_send_receipt", true);
-  const requestPageSize = tableControlsEnabled
-    ? pageSize
-    : DEFAULT_INVOICE_PAGE_SIZE;
   // While a typed search has not loaded yet, the rows on screen are the old
   // ones: nothing may be picked or sent from them.
   const listControlsDisabled =
     batchSending || listLoading || query !== debouncedQuery;
-  const resetListPage = () => {
-    listReqIdRef.current += 1;
-    setPage(1);
-    setSelected(new Set());
-  };
   const handleQueryChange = (value) => {
     setQuery(value);
     setSelected(new Set());
@@ -1995,17 +1813,14 @@ function InvoiceList({
   const load = useCallback(
     async ({ append = false, pageNo = 1 } = {}) => {
       const params = buildInvoiceListParams({
-        limit: requestPageSize,
         pageNo,
-        sort,
-        filter,
+        section,
         query: debouncedQuery,
-        datePeriod,
         customerFilterId,
       });
 
       // Only a replacement load takes a new id; an append rides on the
-      // current one, so it can never invalidate a filter/sort/date reload
+      // current one, so it can never invalidate a section or search reload
       // and is itself discarded if such a reload started meanwhile.
       const reqId = append ? listReqIdRef.current : ++listReqIdRef.current;
       setMoreError(false);
@@ -2016,26 +1831,11 @@ function InvoiceList({
         // Replacement rows cannot retain a now-hidden selection.
         setSelected(new Set());
       }
-      let data = await adminFetch(`/admin/invoices?${params}`).catch(
+      const data = await adminFetch(`/admin/invoices?${params}`).catch(
         () => null,
       );
       // A newer request has been issued since — let it paint instead.
       if (reqId !== listReqIdRef.current) return;
-      if (data && tableControlsEnabled) {
-        const responseTotal = Number(data.total);
-        const lastPage = Math.max(
-          1,
-          Math.ceil(responseTotal / requestPageSize),
-        );
-        if (pageNo > lastPage) {
-          params.set("page", String(lastPage));
-          data = await adminFetch(`/admin/invoices?${params}`).catch(
-            () => null,
-          );
-          if (reqId !== listReqIdRef.current) return;
-          pageNo = lastPage;
-        }
-      }
       if (!append) {
         replacementLoadingRef.current = false;
         setListLoading(false);
@@ -2071,15 +1871,7 @@ function InvoiceList({
       setPartialPaymentsEnabled(data.partialPaymentsEnabled === true);
       if (!append) setSelected(new Set());
     },
-    [
-      customerFilterId,
-      datePeriod,
-      debouncedQuery,
-      filter,
-      requestPageSize,
-      sort,
-      tableControlsEnabled,
-    ],
+    [customerFilterId, debouncedQuery, section],
   );
   useEffect(() => {
     load();
@@ -2151,7 +1943,6 @@ function InvoiceList({
     // The URL effect owns expansion, including deferred route updates and Back.
   };
   const clearCustomerFilter = () => {
-    resetListPage();
     const next = new URLSearchParams(searchParams);
     next.delete("customer");
     next.delete("customerId");
@@ -2208,7 +1999,7 @@ function InvoiceList({
   const [rowActionBusy, setRowActionBusy] = useState(null);
   const handleVoid = async (id) => {
     if (rowActionBusyRef.current) return;
-    if (!confirm("Void this invoice?")) return;
+    if (!(await confirm("Void this invoice?", { confirmLabel: "Void" }))) return;
     rowActionBusyRef.current = true;
     setRowActionBusy(id);
     try {
@@ -2228,9 +2019,10 @@ function InvoiceList({
   const handleUnvoid = async (id) => {
     if (rowActionBusyRef.current) return;
     if (
-      !confirm(
+      !(await confirm(
         "Restore this voided invoice to a draft? It becomes editable and collectible again.",
-      )
+        { confirmLabel: "Restore" },
+      ))
     )
       return;
     rowActionBusyRef.current = true;
@@ -2253,9 +2045,10 @@ function InvoiceList({
     if (reversingIdRef.current) return;
     if (reversingId) return;
     if (
-      !confirm(
+      !(await confirm(
         "Reverse this prepaid invoice? The applied account credit is returned to the customer and the invoice reopens for collection.",
-      )
+        { confirmLabel: "Reverse prepaid" },
+      ))
     )
       return;
     reversingIdRef.current = true;
@@ -2265,7 +2058,7 @@ function InvoiceList({
         method: "POST",
       });
       showToast(
-        `Prepaid reversed · $${Number(res.restored).toFixed(2)} credit restored`,
+        `Prepaid reversed · ${fmtMoney(res.restored)} credit restored`,
       );
       reload();
       onRefresh();
@@ -2279,9 +2072,10 @@ function InvoiceList({
   const handleCancelPaymentPlan = async (id, planId) => {
     if (cancellingPlanInvoiceIdRef.current) return;
     if (
-      !confirm(
+      !(await confirm(
         "Cancel this payment plan? The invoice reopens for normal collection and editing.",
-      )
+        { confirmLabel: "Cancel the plan" },
+      ))
     )
       return;
     cancellingPlanInvoiceIdRef.current = true;
@@ -2317,9 +2111,9 @@ function InvoiceList({
   const handleArchive = async (id) => {
     if (rowActionBusyRef.current) return;
     if (
-      !confirm(
-        "Archive this voided invoice? It stays accessible under the Archived filter.",
-      )
+      !(await confirm("Archive this voided invoice? It moves to the Archived section.", {
+        confirmLabel: "Archive",
+      }))
     )
       return;
     rowActionBusyRef.current = true;
@@ -2363,9 +2157,9 @@ function InvoiceList({
     else next.add(id);
     setSelected(next);
   };
-  // Under the Needs-receipt filter the selection target flips from
+  // In the Needs receipt section the selection target flips from
   // "invoices we can send" to "paid invoices that still owe a receipt".
-  const receiptMode = filter === "needs_receipt";
+  const receiptMode = section === "needs_receipt";
   const invoiceSendableStatuses = new Set([
     "draft",
     "scheduled",
@@ -2382,16 +2176,22 @@ function InvoiceList({
     "canceled",
     "cancelled",
   ]);
+  // Only the section's own rows can be ticked. An invoice opened from a link is not one of them: its open row has a Send button.
   const sendableInvoices = receiptMode
     ? invoices.filter((i) => i.status === "paid" && !i.receipt_sent_at)
     : invoices.filter((i) => isBatchSendSelectableInvoice(i, invoiceSendableStatuses));
+  const sendableIds = new Set(sendableInvoices.map((i) => i.id));
+  const firstIds = sendableInvoices.slice(0, BATCH_SEND_MAX).map((i) => i.id);
+  const pickCount = firstIds.length;
   const selectAllSendable = () => {
     if (replacementLoadingRef.current) return;
-    setSelected(
-      new Set(sendableInvoices.slice(0, BATCH_SEND_MAX).map((i) => i.id)),
-    );
+    setSelected(new Set(firstIds));
   };
-  const clearSelection = () => setSelected(new Set());
+  const picking = selecting && pickCount > 0;
+  const stopSelecting = () => {
+    setSelecting(false);
+    setSelected(new Set());
+  };
   const handleBatchSend = async () => {
     if (batchSendingRef.current || replacementLoadingRef.current) return;
     const ids = Array.from(selected);
@@ -2401,15 +2201,16 @@ function InvoiceList({
       showToast(`Pick at most ${BATCH_SEND_MAX} ${noun}s per batch`, "error");
       return;
     }
-    // Rows on screen, so one opened from a link counts too. A paid row is picked for its receipt.
-    const resendIds = rows
+    // A paid row is picked for its receipt.
+    const resendIds = invoices
       .filter((i) => selected.has(i.id) && i.status !== "paid" && !isFirstDeliveryRow(i))
       .map((i) => i.id);
     if (
-      !confirm(
+      !(await confirm(
         `Send ${ids.length} ${noun}${ids.length === 1 ? "" : "s"} via SMS + email?` +
           (resendIds.length ? `\n\n${resendIds.length} already went out and will be sent again.` : ""),
-      )
+        { confirmLabel: `Send ${ids.length}` },
+      ))
     )
       return;
     batchSendingRef.current = true;
@@ -2427,7 +2228,7 @@ function InvoiceList({
         batchSendToast(result, noun),
         result.failed_count || result.held_count ? "error" : "ok",
       );
-      clearSelection();
+      stopSelecting();
       reload();
       onRefresh();
     } catch (err) {
@@ -2494,14 +2295,13 @@ function InvoiceList({
       return {
         key: inv.status === "cancelled" ? "canceled" : inv.status,
         label: terminalLabel,
-        color: "#52525B",
       };
     }
     if (isInvoiceChemicalReviewHold(inv)) {
       return {
         key: "chemical_review_hold",
         label: "Review hold",
-        color: "#C8312F",
+        tone: "alert",
       };
     }
     if (inv.status === "scheduled") {
@@ -2512,7 +2312,7 @@ function InvoiceList({
         return {
           key: "send_review",
           label: "Needs review",
-          color: "#C8312F",
+          tone: "alert",
         };
       // The send cron stops retrying after 5 attempts — without this the
       // invoice would sit as "Scheduled" forever with no visible signal.
@@ -2520,25 +2320,22 @@ function InvoiceList({
         return {
           key: "send_failed",
           label: "Send failed",
-          color: "#C8312F",
+          tone: "alert",
         };
       return {
         key: "scheduled",
         label: "Scheduled",
-        color: "#52525B",
       };
     }
     if (inv.status === "sending")
       return {
         key: "sending",
         label: "Sending",
-        color: "#52525B",
       };
     if (inv.status === "draft")
       return {
         key: "draft",
         label: "Draft",
-        color: "#52525B",
       };
     // ET wall-clock, like the server's list filter — the old browser-local
     // check flipped rows a day early/late for anyone outside ET.
@@ -2546,24 +2343,24 @@ function InvoiceList({
       return {
         key: "overdue",
         label: "Overdue",
-        color: "#C8312F",
+        tone: "alert",
       };
     if (inv.status === "overdue")
       return {
         key: "overdue",
         label: "Overdue",
-        color: "#C8312F",
+        tone: "alert",
       };
     if (inv.status === "viewed")
       return {
         key: "viewed",
         label: "Viewed",
-        color: "#18181B",
+        tone: "strong",
       };
     return {
       key: "sent",
       label: "Sent",
-      color: "#18181B",
+      tone: "strong",
     };
   };
   const rows =
@@ -2597,189 +2394,66 @@ function InvoiceList({
     }
     groupMap.get(key).items.push(inv);
   }
-  const canResetTableControls = [
-    Boolean(query),
-    filter !== "all",
-    datePeriod !== "all",
-    sort !== "newest",
-    Boolean(customerFilterId),
-  ].includes(true);
   return (
     <div>
-      <div hidden={!tableControlsEnabled}>
-        <fieldset
+      {confirmDialog}
+      <div className="mb-4 flex gap-2">
+        <SearchInput
+          className="flex-1"
+          id="admin-invoice-search"
+          name="admin_invoice_search"
+          value={query}
           disabled={batchSending}
-          className="m-0 min-w-0 border-0 p-0 pb-4"
-        >
-          <TableToolbar
-            label="Invoices"
-            search={query}
-            onSearchChange={handleQueryChange}
-            searchPlaceholder="Search invoices"
-            onReset={() => {
-              setQuery("");
-              // Clear committed search immediately, not after its debounce.
-              setDebouncedQuery("");
-              setFilter("all");
-              setDatePeriod("all");
-              setSort("newest");
-              resetListPage();
-              setListReloadKey((key) => key + 1);
-              if (customerFilterId) clearCustomerFilter();
-            }}
-            canReset={canResetTableControls}
-          >
-            <InvoiceFilter
-              label="Status"
-              value={filter}
-              onChange={(value) => {
-                setFilter(value);
-                resetListPage();
-              }}
-              options={INVOICE_STATUS_FILTERS}
-            />
-            <InvoiceFilter
-              label="Date"
-              value={datePeriod}
-              onChange={(value) => {
-                setDatePeriod(value);
-                resetListPage();
-              }}
-              options={INVOICE_DATE_FILTERS}
-            />
-            <InvoiceFilter
-              label="Sort"
-              value={sort}
-              onChange={(value) => {
-                setSort(value);
-                resetListPage();
-              }}
-              options={INVOICE_SORT_OPTIONS}
-            />
-            <SelectSendableButton
-              count={sendableInvoices.length}
-              receiptMode={receiptMode}
-              disabled={listControlsDisabled}
-              onClick={selectAllSendable}
-            />
-          </TableToolbar>
-        </fieldset>
-        <div className="mt-3 flex">
-          <InvoiceSummaryStats stats={stats} isMobile={isMobile} />
+          onChange={(event) => handleQueryChange(event.target.value)}
+        />
+        <InvoiceSummaryStats stats={stats} isMobile={isMobile} />
+        {/* Nothing is ticked at first: whatever is ticked gets a text and an email. */}
+        {!picking && pickCount > 0 && (
+          <TapButton onClick={() => setSelecting(true)} disabled={listControlsDisabled}>
+            Select
+          </TapButton>
+        )}
+      </div>
+      {picking && (
+        <div className="sticky top-[calc(52px+env(safe-area-inset-top,0px))] z-10 mb-4 grid gap-2 rounded-md border-hairline border-zinc-200 bg-white px-4 py-3 md:top-[136px] md:max-w-md">
+          <Checkbox
+            id="invoice-select-all"
+            checked={firstIds.every((id) => selected.has(id))}
+            onChange={(event) =>
+              event.target.checked ? selectAllSendable() : setSelected(new Set())
+            }
+            disabled={listControlsDisabled}
+            label={sendableInvoices.length > pickCount ? `First ${pickCount}` : `All ${pickCount}`}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <TapButton onClick={stopSelecting} disabled={batchSending} variant="ghost">
+              Cancel
+            </TapButton>
+            <TapButton
+              onClick={handleBatchSend}
+              disabled={listControlsDisabled || selected.size === 0}
+              loading={batchSending}
+            >
+              {receiptMode
+                ? `Send ${selected.size} receipt${selected.size === 1 ? "" : "s"}`
+                : `Send ${selected.size}`}
+            </TapButton>
+          </div>
         </div>
-      </div>
-      {/* Search */}
-      <div
-        hidden={tableControlsEnabled}
-        style={{
-          padding: "4px 0 12px",
-        }}
-      >
-        {" "}
-        <div
-          style={{
-            position: "relative",
-          }}
-        >
-          {" "}
-          <Field className="min-w-0" label="Search invoices">
-            <Input
-              id="admin-invoice-search"
-              name="admin_invoice_search"
-              value={query}
-              disabled={batchSending}
-              onChange={(event) => handleQueryChange(event.target.value)}
-              placeholder="Search"
-              style={{
-                width: "100%",
-                boxSizing: "border-box",
-              }}
-            />
-          </Field>{" "}
-        </div>{" "}
-      </div>
+      )}
       {customerFilterId && (
-        <div
-          style={{
-            margin: isMobile ? "0 16px 12px" : "0 0 12px",
-            padding: "10px 12px",
-            border: "1px solid #E4E4E7",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 12,
-          }}
-          className="rounded-md bg-white text-ui-body"
-        >
-          <span>Customer invoices only</span>
-          <Button
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-md border-hairline border-zinc-200 bg-white pl-4 text-ui-body">
+          <span>One customer's invoices</span>
+          <TapButton
             type="button"
             onClick={clearCustomerFilter}
             disabled={batchSending}
-            aria-label="Clear customer invoice filter"
-            variant={"secondary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
+            variant="ghost"
           >
             Show all
-          </Button>
+          </TapButton>
         </div>
       )}
-      {/* The visibility wrapper must not carry display:flex, which overrides hidden. */}
-      <div hidden={tableControlsEnabled}>
-      <div
-        style={{
-          display: "flex",
-          gap: 10,
-          padding: "4px 0 16px",
-          alignItems: "flex-end",
-          flexWrap: "wrap",
-        }}
-      >
-        {" "}
-        <InvoiceFilter
-          label="Filter"
-          disabled={batchSending}
-          value={filter}
-          onChange={(value) => {
-            setFilter(value);
-            resetListPage();
-          }}
-          options={INVOICE_STATUS_FILTERS}
-        />{" "}
-        <InvoiceFilter
-          label="Date"
-          disabled={batchSending}
-          value={datePeriod}
-          onChange={(value) => {
-            setDatePeriod(value);
-            resetListPage();
-          }}
-          options={INVOICE_DATE_FILTERS}
-        />{" "}
-        <InvoiceFilter
-          label="Sort"
-          disabled={batchSending}
-          value={sort}
-          onChange={(value) => {
-            setSort(value);
-            resetListPage();
-          }}
-          options={INVOICE_SORT_OPTIONS}
-        />
-        <SelectSendableButton
-          count={sendableInvoices.length}
-          receiptMode={receiptMode}
-          disabled={listControlsDisabled}
-          onClick={selectAllSendable}
-        />
-        <InvoiceSummaryStats stats={stats} isMobile={isMobile} />
-      </div>
-      </div>
       {/* List */}
       {deepLinkError && (
         <ActionFeedback
@@ -2789,9 +2463,6 @@ function InvoiceList({
         >
           {deepLinkError}
         </ActionFeedback>
-      )}
-      {listLoading && rows.length > 0 && (
-        <ActionFeedback className="mb-4">Refreshing invoices…</ActionFeedback>
       )}
       {listError && rows.length > 0 && (
         <ActionFeedback error onRetry={reload} className="mb-4">
@@ -2812,41 +2483,22 @@ function InvoiceList({
           {listError ? (
             <>
               <div role="alert">Could not load invoices</div>
-              <Button
+              <TapButton
                 type="button"
                 onClick={reload}
                 style={{ marginTop: 12 }}
-                variant={"secondary"}
-                onClickCapture={(event) =>
-                  event.currentTarget.focus({
-                    preventScroll: true,
-                  })
-                }
-                className="min-w-11"
               >
-                Retry
-              </Button>
+                Try again
+              </TapButton>
             </>
           ) : listLoading ? (
             "Loading invoices…"
           ) : (
             <>
-              <div>
-                {query || filter !== "all" || datePeriod !== "all"
-                  ? "No invoices match"
-                  : "No invoices yet. Create an invoice to get started."}
-              </div>
-              {(query || filter !== "all" || datePeriod !== "all") && (
-                <Button
-                  variant="secondary"
-                  className="mt-3"
-                  onClick={() => {
-                    setQuery("");
-                    setFilter("all");
-                    setDatePeriod("all");
-                  }}
-                >
-                  Clear filters
+              <div>{query ? "No invoices match" : "No invoices here"}</div>
+              {query && (
+                <Button className="mt-3" onClick={() => handleQueryChange("")}>
+                  Clear search
                 </Button>
               )}
             </>
@@ -2854,39 +2506,23 @@ function InvoiceList({
         </div>
       ) : (
         <div
-          style={{
-            borderTop: "1px solid #E4E4E7",
-            borderBottom: "1px solid #E4E4E7",
-          }}
-          className="bg-white"
+          aria-busy={listLoading}
+          className={cn(
+            "overflow-hidden rounded-md border-hairline border-zinc-200 bg-white transition-opacity",
+            listLoading && "opacity-60",
+          )}
         >
           {groups.map((g) => (
             <div key={g.key}>
-              {" "}
-              <div
-                style={{
-                  padding: isMobile ? "16px 16px 10px" : "16px 18px 10px",
-                  borderBottom: "1px solid #E4E4E7",
-                }}
-                className="text-ui-field font-medium text-zinc-900"
-              >
+              <div className="border-0 border-b border-solid border-zinc-200 px-4 pb-2 pt-4 text-ui-field font-medium text-zinc-900">
                 {g.label}
               </div>
               {g.items.map((inv) => {
-                // Every row reserves the checkbox column once any sibling can
-                // select, so names line up regardless of status.
-                const anyRowSelectable = g.items.some((row) =>
-                  receiptMode
-                    ? row.status === "paid" && !row.receipt_sent_at
-                    : isBatchSendSelectableInvoice(row, invoiceSendableStatuses),
-                );
                 const lineItems =
                   typeof inv.line_items === "string"
                     ? JSON.parse(inv.line_items)
                     : inv.line_items || [];
-                const canSelect = receiptMode
-                  ? inv.status === "paid" && !inv.receipt_sent_at
-                  : isBatchSendSelectableInvoice(inv, invoiceSendableStatuses);
+                const canSelect = sendableIds.has(inv.id);
                 const isSelected = selected.has(inv.id);
                 const display = getDisplayStatus(inv);
                 const isOpen = expanded === inv.id;
@@ -2902,156 +2538,69 @@ function InvoiceList({
                 return (
                   <div
                     key={inv.id}
-                    style={{
-                      borderBottom: "1px solid #E4E4E7",
-                    }}
+                    className="border-0 border-b border-solid border-zinc-200 last:border-b-0"
                   >
-                    {" "}
-                    <div className="flex items-center gap-3 px-4 py-3">
-                      {canSelect ? (
-                        <Checkbox
-                          id={`invoice-row-select-${inv.id}`}
-                          disabled={listControlsDisabled}
-                          name="invoice_row_select"
-                          checked={isSelected}
-                          onChange={() => toggleSelect(inv.id)}
-                          onClick={(e) => e.stopPropagation()}
-                          aria-label={`Select invoice ${inv.invoice_number}`}
-                          label={
-                            <span className="sr-only">
-                              Select invoice {inv.invoice_number}
-                            </span>
-                          }
-                        />
-                      ) : anyRowSelectable ? (
-                        <span
-                          aria-hidden
-                          style={{
-                            width: 18,
-                            height: 18,
-                            flexShrink: 0,
-                          }}
-                        />
-                      ) : null}
-                      <Button
+                    <div className="flex items-center">
+                      {picking && (
+                        <label className="-mr-3 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center">
+                          <Checkbox
+                            id={`invoice-row-select-${inv.id}`}
+                            disabled={
+                              listControlsDisabled || !canSelect || (!isSelected && selected.size >= BATCH_SEND_MAX)
+                            }
+                            name="invoice_row_select"
+                            checked={isSelected}
+                            onChange={() => toggleSelect(inv.id)}
+                            aria-label={`Select invoice ${inv.invoice_number}`}
+                          />
+                        </label>
+                      )}
+                      <TapButton
                         onClick={() => toggleExpanded(inv.id)}
-                        onClickCapture={(event) =>
-                          event.currentTarget.focus({
-                            preventScroll: true,
-                          })
-                        }
                         variant="ghost"
                         className="min-w-0 flex-1 justify-start text-left whitespace-normal"
                         aria-expanded={isOpen}
                         aria-controls={`invoice-detail-${inv.id}`}
                       >
-                        <div
-                          style={{
-                            flex: 1,
-                            minWidth: 0,
-                          }}
-                        >
-                          {" "}
-                          <div
-                            style={{
-                              lineHeight: 1.25,
-                              whiteSpace: "nowrap",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                            }}
-                            className="text-ui-field font-medium text-zinc-900"
-                          >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-ui-field font-medium text-zinc-900">
                             {inv.first_name} {inv.last_name}
-                          </div>{" "}
-                          <div
-                            style={{
-                              marginTop: 4,
-                            }}
-                            className="text-ui-body text-ink-secondary"
-                          >
+                          </div>
+                          <div className="mt-1 text-ui-body text-ink-secondary">
                             #{inv.invoice_number}
-                          </div>{" "}
-                          {isMobile &&
-                            isAdminUser &&
-                            invoicePaidSoFar(inv) > 0 && (
-                              <div
-                                data-testid="invoice-row-part-payment"
-                                style={{
-                                  marginTop: 4,
-                                }}
-                                className="text-ui-body text-ink-secondary"
-                              >
-                                Paid so far ${invoicePaidSoFar(inv).toFixed(2)}{" "}
-                                · ${invoiceStillOwed(inv).toFixed(2)} owed
-                              </div>
-                            )}
-                        </div>{" "}
-                        <div
-                          style={{
-                            textAlign: "right",
-                          }}
-                        >
-                          {" "}
-                          <div className="text-ui-field font-medium text-zinc-900">
-                            ${parseFloat(inv.total).toFixed(2)}
-                          </div>{" "}
-                          {!isMobile &&
-                            isAdminUser &&
-                            invoicePaidSoFar(inv) > 0 && (
+                          </div>
+                          {isAdminUser && invoicePaidSoFar(inv) > 0 && (
                             <div
                               data-testid="invoice-row-part-payment"
-                              style={{
-                                marginTop: 4,
-                              }}
-                              className="text-ui-body text-ink-secondary"
+                              className="mt-1 text-ui-body text-ink-secondary"
                             >
-                              Paid so far ${invoicePaidSoFar(inv).toFixed(2)} · $
-                              {invoiceStillOwed(inv).toFixed(2)} owed
+                              Paid so far {fmtMoney(invoicePaidSoFar(inv))} ·{" "}
+                              {fmtMoney(invoiceStillOwed(inv))} owed
                             </div>
-                          )}{" "}
-                          <div
-                            style={{
-                              color: display.color,
-                              marginTop: 4,
-                            }}
-                            className="text-ui-body font-medium"
-                          >
+                          )}
+                        </div>
+                        <div className="text-right">
+                          <div className="text-ui-field font-medium text-zinc-900">
+                            {fmtMoney(inv.total)}
+                          </div>
+                          <div className={cn("mt-1 text-ui-body font-medium", TONE_CLASS[display.tone] || "text-ink-secondary")}>
                             {display.label}
-                          </div>{" "}
-                        </div>{" "}
+                          </div>
+                        </div>
                         <span
                           aria-hidden
-                          style={{
-                            marginLeft: 4,
-                            transform: isOpen ? "rotate(90deg)" : "none",
-                            transition: "transform .15s",
-                          }}
-                          className="text-ink-secondary text-18"
+                          className={cn("text-18 text-ink-secondary transition-transform", isOpen && "rotate-90")}
                         >
                           ›
-                        </span>{" "}
-                      </Button>
+                        </span>
+                      </TapButton>
                     </div>
                     {isOpen && (
                       <div
                         id={`invoice-detail-${inv.id}`}
-                        style={{
-                          padding: isMobile ? "0 16px 18px" : "0 18px 18px",
-                          borderTop: "1px solid #E4E4E7",
-                        }}
-                        className="bg-zinc-50"
+                        className="border-0 border-t border-solid border-zinc-200 bg-zinc-50 pb-4"
                       >
-                        {" "}
-                        <div
-                          style={{
-                            display: "flex",
-                            flexWrap: "wrap",
-                            gap: 12,
-                            padding: "14px 0",
-                          }}
-                          className="text-ui-body text-ink-secondary"
-                        >
-                          {" "}
+                        <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-ui-body text-ink-secondary">
                           <span>
                             {inv.title ||
                               lineItems[0]?.description ||
@@ -3072,7 +2621,7 @@ function InvoiceList({
                           )}
                           {depositApplied > 0 && (
                             <Badge className="max-w-full whitespace-normal">
-                              ${depositApplied.toFixed(2)} deposit applied
+                              {fmtMoney(depositApplied)} deposit applied
                             </Badge>
                           )}
                           {cardOnFile && canCollect && (
@@ -3083,238 +2632,75 @@ function InvoiceList({
                           )}
                           {inv.active_payment_plan && (
                             <Badge className="max-w-full whitespace-normal">
-                              Plan $
-                              {Number(
-                                inv.active_payment_plan.payment_amount || 0,
-                              ).toFixed(2)}{" "}
+                              Plan{" "}
+                              {fmtMoney(inv.active_payment_plan.payment_amount || 0)}{" "}
                               {inv.active_payment_plan.payment_frequency}
                             </Badge>
                           )}
-                        </div>{" "}
-                        <InvoiceTimeline invoice={inv} canCollect={canCollect} isAdmin={isAdminUser} onReleased={reload} showToast={showToast} />{" "}
-                        {/* Mounted only for the expanded row so attachment fetches stay lazy. */}
-                        <InvoiceAttachmentsPanel
-                          invoiceId={inv.id}
-                          showToast={showToast}
-                          isMobile={isMobile}
-                        />
+                        </div>
                         <div
-                          style={{
-                            display: "flex",
-                            gap: 8,
-                            flexWrap: "wrap",
-                          }}
+                          role="group"
+                          aria-label="Invoice actions"
+                          className="u-mobile-slider mb-3 flex gap-2 px-4 md:flex-wrap"
                         >
                           {payerActions.canSendInitial && (
-                            <Button
-                              onClick={() => handleSend(inv)}
-                              title="Send invoice via SMS + email"
-                              variant={"secondary"}
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
-                            >
-                              Send
-                            </Button>
+                            <TapButton onClick={() => handleSend(inv)}>Send</TapButton>
                           )}
-                          {(inv.status === "draft" ||
-                            inv.status === "scheduled" ||
-                            inv.status === "sent" ||
-                            inv.status === "viewed" ||
-                            inv.status === "overdue") &&
+                          {payerActions.canResend && (
+                            <TapButton onClick={() => handleSend(inv)}>Resend</TapButton>
+                          )}
+                          {sendReceiptEnabled && inv.status === "paid" && (
+                            <TapButton onClick={() => setReceiptModalInvoice(inv)}>
+                              {inv.receipt_sent_at ? "Resend receipt" : "Send receipt"}
+                            </TapButton>
+                          )}
+                          {invoiceSendableStatuses.has(inv.status) &&
                             !inv.stripe_payment_intent_id &&
                             !inv.active_payment_plan &&
                             !inv.annual_prepay_term_id && (
-                              <Button
-                                onClick={() => onEdit?.(inv)}
-                                title={
-                                  inv.status === "draft" ||
-                                  inv.status === "scheduled"
-                                    ? "Edit line items, notes, and due date before sending"
-                                    : "Edit line items, notes, and due date — resend after saving so the customer sees the new version"
-                                }
-                                variant={"secondary"}
-                                onClickCapture={(event) =>
-                                  event.currentTarget.focus({
-                                    preventScroll: true,
-                                  })
-                                }
-                                className="min-w-11"
-                              >
-                                Edit
-                              </Button>
+                              <TapButton onClick={() => onEdit?.(inv)}>Edit</TapButton>
                             )}
-                          {payerActions.canResend && (
-                            <Button
-                              onClick={() => handleSend(inv)}
-                              title="Resend invoice via SMS + email"
-                              variant={"secondary"}
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
-                            >
-                              Resend
-                            </Button>
-                          )}
                           {payerActions.copyPayLink && (
-                            <Button
-                              onClick={() => handleCopyPayLink(inv)}
-                              variant={"secondary"}
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
-                            >
-                              Copy link
-                            </Button>
-                          )}
-                          {payerActions.tapToPay && (
-                            <Button
-                              onClick={() => handleTapToPay(inv)}
-                              disabled={tapToPayInvoiceId !== null}
-                              loading={tapToPayInvoiceId === inv.id}
-                              title="Open Waves Tech app to tap customer's card/phone"
-                              variant={"secondary"}
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
-                            >
-                              Charge in person
-                            </Button>
+                            <TapButton onClick={() => handleCopyPayLink(inv)}>Copy link</TapButton>
                           )}
                           {/* Payer-billed invoices collect from the payer's AP
                               inbox — the saved card belongs to the homeowner,
                               so the charge endpoint rejects them. */}
                           {payerActions.chargeSavedCard && (
-                              <Button
-                                onClick={() => setCardOnFileInvoice(inv)}
-                                title="Charge the customer's saved card or bank on file — collects now, no send needed"
-                                variant={"secondary"}
-                                onClickCapture={(event) =>
-                                  event.currentTarget.focus({
-                                    preventScroll: true,
-                                  })
-                                }
-                                className="min-w-11"
-                              >
-                                Charge card on file
-                              </Button>
-                            )}
+                            <TapButton onClick={() => setCardOnFileInvoice(inv)}>
+                              Charge card on file
+                            </TapButton>
+                          )}
+                          {payerActions.tapToPay && (
+                            <TapButton
+                              onClick={() => handleTapToPay(inv)}
+                              disabled={tapToPayInvoiceId !== null}
+                              loading={tapToPayInvoiceId === inv.id}
+                            >
+                              Charge in person
+                            </TapButton>
+                          )}
                           {payerActions.statementLink && (
                             <Link
                               to={`/admin/payers?payer=${encodeURIComponent(inv.payer_id)}`}
-                              title="Billed on the payer's monthly statement — record the payment there"
-                              style={{
-                                textDecoration: "none",
-                                display: "inline-flex",
-                                alignItems: "center",
-                              }}
-                              className={cn(
-                                buttonStyles({
-                                  variant: "secondary",
-                                  density: "comfortable",
-                                }),
-                              )}
+                              className={buttonStyles({ density: "comfortable" })}
                             >
                               Record payment on the payer statement
                             </Link>
                           )}
                           {payerActions.addPayment && (
-                            <Button
-                              onClick={() => setPaymentModalInvoice(inv)}
-                              title="Record cash, check, Zelle, Venmo, or PayPal payment and close the invoice"
-                              variant={"secondary"}
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
-                            >
-                              Add payment
-                            </Button>
+                            <TapButton onClick={() => setPaymentModalInvoice(inv)}>Add payment</TapButton>
                           )}
                           {payerActions.applyCredit && (
-                            <Button
-                              onClick={() => setApplyCreditInvoice(inv)}
-                              title="Apply the customer's account credit — covers the invoice and marks it prepaid"
-                              variant={"secondary"}
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
-                            >
-                              Apply credit
-                            </Button>
+                            <TapButton onClick={() => setApplyCreditInvoice(inv)}>Apply credit</TapButton>
                           )}
-                          {payerActions.paymentPlan &&
-                            !inv.active_payment_plan && (
-                            <Button
-                              onClick={() => setPaymentPlanModalInvoice(inv)}
-                              title="Create a payment plan and send the confirmation email"
-                              variant={"secondary"}
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
-                            >
-                              Payment plan
-                            </Button>
-                          )}
-                          {isAdminUser && inv.active_payment_plan && (
-                            <Button
-                              onClick={() =>
-                                handleCancelPaymentPlan(
-                                  inv.id,
-                                  inv.active_payment_plan.id,
-                                )
-                              }
-                              disabled={cancellingPlanInvoiceId === inv.id}
-                              title="Cancel the active payment plan — the invoice reopens for normal collection and editing"
-                              variant={"secondary"}
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
-                            >
-                              {cancellingPlanInvoiceId === inv.id
-                                ? "Cancelling…"
-                                : "Cancel plan"}
-                            </Button>
+                          {payerActions.paymentPlan && !inv.active_payment_plan && (
+                            <TapButton onClick={() => setPaymentPlanModalInvoice(inv)}>Payment plan</TapButton>
                           )}
                           {inv.status !== "void" && (
-                            <Button
-                              onClick={() => setAnnualPrepayModalInvoice(inv)}
-                              title="Flag this invoice as a full-year prepayment — adds the coverage banner to the customer's invoice"
-                              variant={"secondary"}
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
-                            >
-                              {inv.annual_prepay_term_id
-                                ? "Annual prepay ✓"
-                                : "Annual prepay"}
-                            </Button>
+                            <TapButton onClick={() => setAnnualPrepayModalInvoice(inv)}>
+                              {inv.annual_prepay_term_id ? "Annual prepay ✓" : "Annual prepay"}
+                            </TapButton>
                           )}
                           {inv.status !== "void" && inv.token && (
                             <a
@@ -3325,164 +2711,87 @@ function InvoiceList({
                               }
                               target="_blank"
                               rel="noopener noreferrer"
-                              style={{
-                                textDecoration: "none",
-                                display: "inline-flex",
-                                alignItems: "center",
-                              }}
-                              title={
-                                inv.status === "paid"
-                                  ? "Download the receipt PDF"
-                                  : "Download the invoice PDF"
-                              }
-                              className={cn(
-                                buttonStyles({
-                                  variant: "secondary",
-                                  density: "comfortable",
-                                }),
-                              )}
+                              className={buttonStyles({ density: "comfortable" })}
                             >
                               Download PDF
                             </a>
                           )}
-                          {canCollect && (
-                            <Button
-                              onClick={() => handleVoid(inv.id)}
-                              disabled={rowActionBusy === inv.id}
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
-                              variant="danger"
-                            >
-                              Void
-                            </Button>
-                          )}
-                          {inv.status === "prepaid" && (
-                            <Button
-                              onClick={() => handleReversePrepaid(inv.id)}
-                              disabled={reversingId !== null}
-                              title="Return the applied account credit to the customer and reopen this invoice"
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
-                              variant="danger"
-                            >
-                              Reverse prepaid
-                            </Button>
-                          )}
-                          {isAdminUser && undoPaymentEnabled && offersUndoPayment(inv) && (
-                            <Button
-                              onClick={() => setUndoPaymentInvoice(inv)}
-                              title="Reverse this payment if it was recorded today and no receipt or reminder has gone out"
-                              variant="secondary"
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
-                            >
-                              Undo payment
-                            </Button>
+                          {isAdminUser && inv.status !== "void" && (
+                            <TapButton onClick={() => setAddressModalInvoice(inv)}>Edit address</TapButton>
                           )}
                           {isAdminUser && inv.status === "void" && (
-                            <Button
+                            <TapButton
                               onClick={() => handleUnvoid(inv.id)}
                               disabled={rowActionBusy === inv.id}
-                              title="Restore this voided invoice to an editable draft"
-                              variant={"secondary"}
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
                             >
                               Unvoid
-                            </Button>
-                          )}
-                          {inv.status === "void" && !inv.archived_at && (
-                            <Button
-                              onClick={() => handleArchive(inv.id)}
-                              disabled={rowActionBusy === inv.id}
-                              title="Tuck this voided invoice out of the default list"
-                              variant={"secondary"}
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
-                            >
-                              Archive
-                            </Button>
+                            </TapButton>
                           )}
                           {inv.archived_at && (
-                            <Button
+                            <TapButton
                               onClick={() => handleUnarchive(inv.id)}
                               disabled={rowActionBusy === inv.id}
-                              title="Restore to the default list"
-                              variant={"secondary"}
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
                             >
                               Unarchive
-                            </Button>
+                            </TapButton>
                           )}
-                          {sendReceiptEnabled && inv.status === "paid" && (
-                            <Button
-                              onClick={() => setReceiptModalInvoice(inv)}
-                              title={
-                                inv.receipt_sent_at
-                                  ? "Resend receipt + log another touch"
-                                  : "Email + SMS the receipt and close the service"
-                              }
-                              variant={"secondary"}
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
+                          {/* What takes something back comes last, and asks first. */}
+                          {isAdminUser && inv.active_payment_plan && (
+                            <TapButton
+                              onClick={() => handleCancelPaymentPlan(inv.id, inv.active_payment_plan.id)}
+                              disabled={cancellingPlanInvoiceId === inv.id}
+                              variant="ghost"
                             >
-                              {inv.receipt_sent_at
-                                ? "Resend receipt"
-                                : "Send receipt"}
-                            </Button>
+                              {cancellingPlanInvoiceId === inv.id ? "Cancelling…" : "Cancel plan"}
+                            </TapButton>
                           )}
-                          {isAdminUser && inv.status !== "void" && (
-                            <Button
-                              onClick={() => setAddressModalInvoice(inv)}
-                              title="Correct the address printed on this invoice and its receipt"
-                              variant={"secondary"}
-                              onClickCapture={(event) =>
-                                event.currentTarget.focus({
-                                  preventScroll: true,
-                                })
-                              }
-                              className="min-w-11"
+                          {isAdminUser && undoPaymentEnabled && offersUndoPayment(inv) && (
+                            <TapButton onClick={() => setUndoPaymentInvoice(inv)} variant="ghost">
+                              Undo payment
+                            </TapButton>
+                          )}
+                          {inv.status === "prepaid" && (
+                            <TapButton
+                              onClick={() => handleReversePrepaid(inv.id)}
+                              disabled={reversingId !== null}
+                              variant="ghost"
                             >
-                              Edit address
-                            </Button>
+                              Reverse prepaid
+                            </TapButton>
+                          )}
+                          {canCollect && (
+                            <TapButton
+                              onClick={() => handleVoid(inv.id)}
+                              disabled={rowActionBusy === inv.id}
+                              variant="ghost"
+                            >
+                              Void
+                            </TapButton>
+                          )}
+                          {inv.status === "void" && !inv.archived_at && (
+                            <TapButton
+                              onClick={() => handleArchive(inv.id)}
+                              disabled={rowActionBusy === inv.id}
+                              variant="ghost"
+                            >
+                              Archive
+                            </TapButton>
                           )}
                         </div>
+                        <div className="px-4">
+                        <InvoiceTimeline invoice={inv} canCollect={canCollect} isAdmin={isAdminUser} onReleased={reload} showToast={showToast} />
+                        {/* Mounted only for the expanded row so attachment fetches stay lazy. */}
+                        <InvoiceAttachmentsPanel
+                          invoiceId={inv.id}
+                          showToast={showToast}
+                        />
                         {canCollect && inv.status !== "draft" && (
                           <FollowupPanel
                             invoiceId={inv.id}
                             showToast={showToast}
-                            isMobile={isMobile}
                           />
                         )}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -3493,46 +2802,17 @@ function InvoiceList({
         </div>
       )}
 
-      <div hidden={!tableControlsEnabled}>
-        <TablePagination
-          label="Invoices"
-          page={page}
-          totalPages={Math.ceil(total / pageSize)}
-          total={total}
-          pageSize={pageSize}
-          pageSizeOptions={INVOICE_PAGE_SIZE_OPTIONS}
-          disabled={listControlsDisabled}
-          itemLabel="invoices"
-          onPageChange={(nextPage) => {
-            setSelected(new Set());
-            setPage(nextPage);
-            load({ pageNo: nextPage });
-          }}
-          onPageSizeChange={(nextPageSize) => {
-            setPageSize(nextPageSize);
-            resetListPage();
-          }}
-        />
-      </div>
       {moreError && (
         <ActionFeedback
           error
           className="mt-4"
-          hidden={tableControlsEnabled}
         >
           Could not load more invoices. Use Load more to retry.
         </ActionFeedback>
       )}
       {invoices.length < total && (
-        <div
-          hidden={tableControlsEnabled}
-          style={{
-            padding: isMobile ? "18px 16px" : "18px 0",
-            textAlign: "center",
-          }}
-        >
-          {" "}
-          <Button
+        <div className="py-4 text-center">
+          <TapButton
             onClick={async () => {
               setLoadingMore(true);
               try {
@@ -3545,71 +2825,10 @@ function InvoiceList({
               }
             }}
             disabled={loadingMore || listLoading || batchSending}
-            variant={"secondary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
             loading={loadingMore}
           >
             {`Load more (${invoices.length} of ${total})`}
-          </Button>{" "}
-        </div>
-      )}
-
-      {selected.size > 0 && (
-        <div
-          style={{
-            position: "fixed",
-            width: "max-content",
-            bottom: isMobile
-              ? "calc(72px + env(safe-area-inset-bottom, 0px))"
-              : 20,
-            left: "50%",
-            transform: "translateX(-50%)",
-            padding: "12px 20px",
-            display: "flex",
-            alignItems: "center",
-            gap: 14,
-            zIndex: 50,
-          }}
-          className="bg-zinc-900 text-white rounded-md max-w-[calc(100%-2rem)] flex-wrap justify-center"
-        >
-          {" "}
-          <span className="font-medium text-ui-body">
-            {selected.size} selected
-          </span>{" "}
-          <Button
-            onClick={handleBatchSend}
-            disabled={listControlsDisabled}
-            variant={"secondary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
-            loading={batchSending}
-          >
-            {receiptMode
-              ? `Send ${selected.size} receipt${selected.size === 1 ? "" : "s"}`
-              : `Send ${selected.size}`}
-          </Button>{" "}
-          <Button
-            onClick={clearSelection}
-            disabled={batchSending}
-            variant={"secondary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
-          >
-            Clear
-          </Button>{" "}
+          </TapButton>{" "}
         </div>
       )}
 
@@ -3645,7 +2864,6 @@ function InvoiceList({
       {receiptModalInvoice && (
         <SendReceiptModal
           invoice={receiptModalInvoice}
-          isMobile={isMobile}
           onClose={() => setReceiptModalInvoice(null)}
           onSent={() => {
             setReceiptModalInvoice(null);
@@ -3665,7 +2883,6 @@ function InvoiceList({
         <RecordPaymentModal
           invoice={paymentModalInvoice}
           partialPaymentsEnabled={partialPaymentsEnabled}
-          isMobile={isMobile}
           onClose={() => setPaymentModalInvoice(null)}
           onRecorded={(msg, tone) => {
             setPaymentModalInvoice(null);
@@ -3708,7 +2925,6 @@ function InvoiceList({
       {annualPrepayModalInvoice && (
         <AnnualPrepayModal
           invoice={annualPrepayModalInvoice}
-          isMobile={isMobile}
           onClose={() => setAnnualPrepayModalInvoice(null)}
           onSaved={(msg) => {
             setAnnualPrepayModalInvoice(null);
@@ -3723,7 +2939,6 @@ function InvoiceList({
       {applyCreditInvoice && (
         <ApplyCreditModal
           invoice={applyCreditInvoice}
-          isMobile={isMobile}
           onClose={() => setApplyCreditInvoice(null)}
           onApplied={(msg) => {
             setApplyCreditInvoice(null);
@@ -3762,7 +2977,7 @@ function InvoiceList({
                   r.brand.slice(1).toLowerCase()
                 : "Card";
               showToast(
-                `Charged $${Number(r?.amount || 0).toFixed(2)} to ${brand}${r?.last4 ? ` •${r.last4}` : ""} on file`,
+                `Charged ${fmtMoney(r?.amount || 0)} to ${brand}${r?.last4 ? ` •${r.last4}` : ""} on file`,
               );
             }
             reload();
@@ -3795,8 +3010,7 @@ function buildInvoiceTimeline(inv) {
       at: inv.updated_at || inv.created_at,
       label: "Send interrupted — needs review",
       detail: inv.scheduled_send_error,
-      color: "#C8312F",
-      emphasis: true,
+      tone: "alert",
     });
   } else if (inv.status === "scheduled" && inv.scheduled_send_at) {
     const attempts = Number(inv.scheduled_send_attempts) || 0;
@@ -3810,8 +3024,7 @@ function buildInvoiceTimeline(inv) {
           ? `Scheduled to send (${attempts} failed attempt${attempts === 1 ? "" : "s"})`
           : "Scheduled to send",
       detail: inv.scheduled_send_error || null,
-      color: exhausted ? "#C8312F" : "#52525B",
-      emphasis: Boolean(exhausted),
+      tone: exhausted ? "alert" : undefined,
     });
   }
   if (inv.sent_at || inv.sms_sent_at) {
@@ -3820,7 +3033,7 @@ function buildInvoiceTimeline(inv) {
       at: inv.sent_at || inv.sms_sent_at,
       label: "Invoice sent",
       detail: "SMS + email",
-      color: "#18181B",
+      tone: "strong",
     });
   }
   if (inv.viewed_at) {
@@ -3830,7 +3043,7 @@ function buildInvoiceTimeline(inv) {
       at: inv.viewed_at,
       label: "Customer opened the invoice",
       detail: count > 1 ? `${count} total views` : null,
-      color: "#18181B",
+      tone: "strong",
     });
   }
   const reminderCount = Number(inv.sms_reminder_count) || 0;
@@ -3842,7 +3055,6 @@ function buildInvoiceTimeline(inv) {
         reminderCount === 1
           ? "Reminder sent"
           : `Reminder sent (${reminderCount} total)`,
-      color: "#52525B",
     });
   }
   if (inv.paid_at) {
@@ -3868,10 +3080,8 @@ function buildInvoiceTimeline(inv) {
     events.push({
       kind: "paid",
       at: inv.paid_at,
-      label: `Paid $${parseFloat(inv.total).toFixed(2)}`,
+      label: `Paid ${fmtMoney(inv.total)}`,
       detail: method || null,
-      color: "#52525B",
-      emphasis: true,
     });
   }
   if (inv.receipt_sent_at) {
@@ -3880,7 +3090,6 @@ function buildInvoiceTimeline(inv) {
       at: inv.receipt_sent_at,
       label: "Receipt sent",
       detail: inv.receipt_memo ? `“${inv.receipt_memo}”` : null,
-      color: "#52525B",
     });
   }
   if (inv.status === "void") {
@@ -3888,7 +3097,6 @@ function buildInvoiceTimeline(inv) {
       kind: "void",
       at: inv.updated_at,
       label: "Voided",
-      color: "#52525B",
     });
   }
   if (inv.archived_at) {
@@ -3896,7 +3104,6 @@ function buildInvoiceTimeline(inv) {
       kind: "archived",
       at: inv.archived_at,
       label: "Archived",
-      color: "#52525B",
     });
   }
   return events.sort((a, b) => new Date(b.at) - new Date(a.at));
@@ -3925,65 +3132,45 @@ export function formatTimelineWhen(iso, now = new Date()) {
         year: "numeric",
       });
 }
+// How loud a status or timeline entry reads. No tone = grey.
+const TONE_CLASS = { alert: "text-alert-fg", strong: "text-zinc-900" };
+function RowPanel({ title, aside, children }) {
+  return (
+    <section className="border-0 border-t border-solid border-zinc-200 py-3">
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <h3 className="m-0 text-ui-body font-medium text-ink-secondary">{title}</h3>
+        {aside}
+      </div>
+      {children}
+    </section>
+  );
+}
 function InvoiceTimeline({ invoice, canCollect, isAdmin, onReleased, showToast }) {
   const events = buildInvoiceTimeline(invoice);
   return (
     <>
       <ChemicalReviewHoldBanner invoice={invoice} canCollect={canCollect} isAdmin={isAdmin} onReleased={onReleased} showToast={showToast} />
       {events.length > 0 && (
-        <div style={{ margin: "4px 0 16px", paddingTop: 12 }} className="border-0 border-t border-solid border-zinc-200">
-      <div style={{ marginBottom: 12 }} className="text-ui-body font-medium text-ink-secondary">
-        Activity
-      </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {events.map((e, i) => (
-          <div key={`${e.kind}-${i}`} style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
-            <div style={{ width: 8, height: 8, marginTop: 6, flexShrink: 0 }} className={cn("rounded-full", e.color === "#C8312F" ? "bg-alert-fg" : e.color === "#18181B" ? "bg-zinc-900" : "bg-zinc-500")} />
-            <div
-              style={{
-                flex: 1,
-                minWidth: 0,
-              }}
-            >
-              {" "}
-              <div
-                style={{
-                  lineHeight: 1.3,
-                }}
-                className={cn("text-ui-body", "text-zinc-900", "font-medium")}
-              >
-                {e.label}
-              </div>
-              {e.detail && (
-                <div
-                  style={{
-                    marginTop: 2,
-                    lineHeight: 1.35,
-                    wordBreak: "break-word",
-                  }}
-                  className="text-ui-body text-ink-secondary"
-                >
-                  {e.detail}
+        <RowPanel title="Activity">
+          <div className="grid gap-3">
+            {events.map((e, i) => (
+              <div key={`${e.kind}-${i}`} className="flex items-start gap-3">
+                <span aria-hidden className={cn("mt-2 h-2 w-2 shrink-0 rounded-full bg-current", TONE_CLASS[e.tone] || "text-zinc-500")} />
+                <div className="min-w-0 flex-1 text-ui-body text-ink-secondary">
+                  <div className="font-medium text-zinc-900">{e.label}</div>
+                  {e.detail && <div className="break-words">{e.detail}</div>}
+                  <div>{formatTimelineWhen(e.at)}</div>
                 </div>
-              )}
-              <div
-                style={{
-                  marginTop: 2,
-                }}
-                className="text-ui-body text-ink-secondary"
-              >
-                {formatTimelineWhen(e.at)}
-              </div>{" "}
-            </div>{" "}
+              </div>
+            ))}
           </div>
-        ))}
-      </div>{" "}
-    </div>
+        </RowPanel>
       )}
     </>
   );
 }
-function InvoiceAttachmentsPanel({ invoiceId, showToast, isMobile }) {
+function InvoiceAttachmentsPanel({ invoiceId, showToast }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
   const uploadingRef = useRef(false);
   const deletingIdRef = useRef(false);
   const [attachments, setAttachments] = useState([]);
@@ -4051,7 +3238,7 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast, isMobile }) {
   };
   const deleteAttachment = async (attachment) => {
     if (deletingIdRef.current) return;
-    if (!confirm(`Remove ${attachment.file_name}?`)) return;
+    if (!(await confirm(`Remove ${attachment.file_name}?`, { confirmLabel: "Remove" }))) return;
     deletingIdRef.current = true;
     setDeletingId(attachment.id);
     try {
@@ -4078,220 +3265,70 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast, isMobile }) {
       </ActionFeedback>
     );
   return (
-    <div
-      style={{
-        margin: "4px 0 16px",
-        paddingTop: 12,
-      }}
-      className="border-0 border-t border-solid border-zinc-200"
-    >
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "flex-start",
-          gap: 10,
-          marginBottom: 10,
-          flexWrap: "wrap",
-        }}
-      >
-        <div
-          style={{
-            minWidth: 0,
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              marginBottom: 4,
-            }}
-            className="text-ui-body font-medium text-ink-secondary"
-          >
-            <Paperclip size={13} strokeWidth={2.2} />
-            Attachments
-          </div>
-          <div
-            id={helpId}
-            style={{
-              lineHeight: 1.4,
-            }}
-            className="text-ui-body text-ink-secondary"
-          >
-            {ATTACHMENT_HELP_TEXT}
-            <br />
-            {ATTACHMENT_VISIBILITY_TEXT}
-          </div>
-        </div>
-        <input
-          id={`invoice-attachments-${invoiceId}`}
-          name="invoice_attachments"
-          ref={fileRef}
-          type="file"
-          multiple
-          accept={ATTACHMENT_ACCEPT}
-          onChange={handleFiles}
-          aria-describedby={`${helpId} ${statusId}`}
-          style={{
-            display: "none",
-          }}
-        />
-        <Button
-          type="button"
+    <RowPanel
+      title="Attachments"
+      aside={
+        <TapButton
           onClick={() => fileRef.current?.click()}
           disabled={!canAdd || uploading}
           aria-describedby={`${helpId} ${statusId}`}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-          }}
-          variant={"secondary"}
-          onClickCapture={(event) =>
-            event.currentTarget.focus({
-              preventScroll: true,
-            })
-          }
-          className="min-w-11"
           loading={uploading}
         >
           <Upload size={14} strokeWidth={2.2} />
-          {"Add files"}
-        </Button>
+          Add files
+        </TapButton>
+      }
+    >
+      {confirmDialog}
+      <div id={helpId} className="text-ui-body text-ink-secondary">
+        {ATTACHMENT_VISIBILITY_TEXT}
       </div>
-
-      {loading ? (
-        <div
-          id={statusId}
-          role="status"
-          aria-live="polite"
-          className="text-ui-body text-ink-secondary"
-        >
-          Loading attachments...
-        </div>
-      ) : attachments.length === 0 ? (
-        <div
-          id={statusId}
-          role="status"
-          aria-live="polite"
-          className="text-ui-body text-ink-secondary"
-        >
-          No files attached.
-        </div>
-      ) : (
-        <div
-          style={{
-            display: "grid",
-            gap: 8,
-          }}
-        >
+      <input
+        id={`invoice-attachments-${invoiceId}`}
+        name="invoice_attachments"
+        ref={fileRef}
+        type="file"
+        multiple
+        accept={ATTACHMENT_ACCEPT}
+        onChange={handleFiles}
+        aria-describedby={`${helpId} ${statusId}`}
+        className="hidden"
+      />
+      {attachments.length > 0 && (
+        <div className="mt-2 grid gap-2">
           {attachments.map((attachment) => (
             <div
               key={attachment.id}
-              style={{
-                display: "grid",
-                gridTemplateColumns: "minmax(0, 1fr) auto auto",
-                alignItems: "center",
-                gap: 8,
-                padding: "9px 10px",
-                border: "1px solid #E4E4E7",
-              }}
-              className="rounded-md bg-white"
+              className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center rounded-md border border-solid border-zinc-200 bg-white"
             >
-              <Button
-                type="button"
+              <TapButton
                 onClick={() => openAttachment(attachment)}
-                variant={"secondary"}
-                onClickCapture={(event) =>
-                  event.currentTarget.focus({
-                    preventScroll: true,
-                  })
-                }
-                className="flex min-w-11 items-center gap-2 text-left"
+                aria-label={`Open ${attachment.file_name}`}
+                variant="ghost"
+                className="min-w-0 !justify-start text-left"
               >
-                <FileText size={15} strokeWidth={2.1} />
-                <span
-                  style={{
-                    minWidth: 0,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                  className="text-ui-body font-medium"
-                >
-                  {attachment.file_name}
-                </span>
-              </Button>
-              <span
-                style={{
-                  whiteSpace: "nowrap",
-                }}
-                className="text-ui-body text-ink-secondary"
-              >
+                <FileText size={15} strokeWidth={2.1} className="shrink-0" />
+                <span className="truncate">{attachment.file_name}</span>
+              </TapButton>
+              <span className="whitespace-nowrap text-ui-body text-ink-secondary">
                 {formatFileSize(attachment.file_size_bytes)}
               </span>
-              <div
-                style={{
-                  display: "flex",
-                  gap: 4,
-                }}
+              <TapButton
+                onClick={() => deleteAttachment(attachment)}
+                disabled={deletingId === attachment.id}
+                aria-label={`Remove ${attachment.file_name}`}
+                variant="ghost"
               >
-                <Button
-                  type="button"
-                  onClick={() => openAttachment(attachment)}
-                  aria-label={`Open ${attachment.file_name}`}
-                  style={{
-                    width: 32,
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                  variant={"secondary"}
-                  onClickCapture={(event) =>
-                    event.currentTarget.focus({
-                      preventScroll: true,
-                    })
-                  }
-                  className="min-w-11"
-                >
-                  <ExternalLink size={15} strokeWidth={2.2} />
-                </Button>
-                <Button
-                  type="button"
-                  onClick={() => deleteAttachment(attachment)}
-                  disabled={deletingId === attachment.id}
-                  aria-label={`Remove ${attachment.file_name}`}
-                  style={{
-                    width: 32,
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                  onClickCapture={(event) =>
-                    event.currentTarget.focus({
-                      preventScroll: true,
-                    })
-                  }
-                  className="min-w-11"
-                  variant="danger"
-                >
-                  <Trash2 size={15} strokeWidth={2.2} />
-                </Button>
-              </div>
+                <Trash2 size={15} strokeWidth={2.2} />
+              </TapButton>
             </div>
           ))}
-          <div
-            id={statusId}
-            role="status"
-            aria-live="polite"
-            className="text-ui-body text-ink-secondary"
-          >
-            {invoiceAttachmentLimitLabel(attachments)}
-          </div>
         </div>
       )}
-    </div>
+      <div id={statusId} role="status" aria-live="polite" className="mt-2 text-ui-body text-ink-secondary">
+        {loading ? "Loading attachments…" : attachments.length > 0 && invoiceAttachmentLimitLabel(attachments)}
+      </div>
+    </RowPanel>
   );
 }
 function contactRoleLabel(role) {
@@ -4313,7 +3350,7 @@ function DeliveryRow({ label, value, detail, missing }) {
         gap: 12,
         alignItems: "start",
         padding: "12px 0",
-        borderBottom: "1px solid #E4E4E7",
+        borderBottom: "1px solid var(--border-default)",
       }}
     >
       <div className="text-ui-body font-medium text-ink-secondary">{label}</div>
@@ -4486,8 +3523,7 @@ function SendInvoiceModal({
           }}
           className="text-ui-body text-ink-secondary"
         >
-          Invoice #{invoice.invoice_number} · $
-          {parseFloat(invoice.total).toFixed(2)} · {customerName}
+          Invoice #{invoice.invoice_number} · {fmtMoney(invoice.total)} · {customerName}
         </div>
         {loading ? (
           <div
@@ -4496,13 +3532,13 @@ function SendInvoiceModal({
             }}
             className="text-ui-body text-ink-secondary"
           >
-            Loading recipients...
+            Loading recipients…
           </div>
         ) : loadError ? (
           <div
             style={{
               padding: "12px 14px",
-              border: "1px solid #C8312F",
+              border: "1px solid var(--waves-ring-alert)",
               lineHeight: 1.45,
             }}
             className="rounded-md text-alert-fg text-ui-body"
@@ -4514,18 +3550,18 @@ function SendInvoiceModal({
           <>
             <div
               style={{
-                borderTop: "1px solid #E4E4E7",
+                borderTop: "1px solid var(--border-default)",
               }}
             >
               {!recipients?.payerBilled && (
                 <DeliveryRow
                   label="SMS pay link"
-                  value={smsPhone || "No phone on file, so no text goes out"}
+                  value={formatPhone(smsPhone) || "No phone on file, so no text goes out"}
                   missing={!smsPhone}
                 />
               )}
               {payerSmsPhone && (
-                <DeliveryRow label="SMS pay link" value={payerSmsPhone} detail="Goes to the payer once the email is accepted" />
+                <DeliveryRow label="SMS pay link" value={formatPhone(payerSmsPhone)} detail="Goes to the payer once the email is accepted" />
               )}
               <DeliveryRow
                 label="Invoice email"
@@ -4567,10 +3603,6 @@ function SendInvoiceModal({
                   setUseOverride(e.target.checked);
                   if (!e.target.checked) setSaveAsDefault(false);
                 }}
-                style={{
-                  width: 16,
-                  accentColor: "#18181B",
-                }}
                 disabled={sending}
               />
               Send invoice email to someone else
@@ -4593,7 +3625,6 @@ function SendInvoiceModal({
                       autoComplete="name"
                       value={recipientName}
                       onChange={(e) => setRecipientName(e.target.value)}
-                      placeholder="Accounts payable"
                       disabled={sending}
                     />
                   </Field>
@@ -4607,13 +3638,7 @@ function SendInvoiceModal({
                       autoComplete="email"
                       value={recipientEmail}
                       onChange={(e) => setRecipientEmail(e.target.value)}
-                      placeholder="billing@example.com"
-                      style={{
-                        borderColor:
-                          overrideEmail && !isEmailLike(overrideEmail)
-                            ? "#C8312F"
-                            : "#E4E4E7",
-                      }}
+                      aria-invalid={Boolean(overrideEmail && !isEmailLike(overrideEmail)) || undefined}
                       disabled={sending}
                     />
                   </Field>
@@ -4639,8 +3664,6 @@ function SendInvoiceModal({
                   checked={saveAsDefault}
                   onChange={(e) => setSaveAsDefault(e.target.checked)}
                   style={{
-                    width: 16,
-                    accentColor: "#18181B",
                     marginTop: 2,
                   }}
                   disabled={sending}
@@ -4653,7 +3676,7 @@ function SendInvoiceModal({
 
             {ccOffered && (
               <div style={{ marginTop: 12 }}>
-                <Field label={<>CC (optional)</>} className="min-w-0">
+                <Field label="CC this time (optional)" className="min-w-0">
                   <Input
                     id={`invoice-cc-email-${invoice.id}`}
                     name="invoice_cc_email"
@@ -4661,60 +3684,30 @@ function SendInvoiceModal({
                     autoComplete="email"
                     value={ccInput}
                     onChange={(e) => setCcInput(e.target.value)}
-                    placeholder="manager@example.com"
-                    style={{
-                      borderColor: ccValid ? "#E4E4E7" : "#C8312F",
-                    }}
+                    aria-invalid={!ccValid || undefined}
                     disabled={sending}
                   />
                 </Field>
-                <div
-                  style={{ marginTop: 4 }}
-                  className="text-ui-caption text-ink-secondary"
-                >
-                  Gets a copy of the same email and PDF for this send only.
-                </div>
               </div>
             )}
           </>
         )}
-        <div
-          style={{
-            display: "flex",
-            gap: 8,
-            justifyContent: "flex-end",
-            marginTop: 22,
-          }}
-        >
-          <Button
+        </DialogBody><DialogFooter>
+          <TapButton
             onClick={onClose}
             disabled={sending}
-            variant={"secondary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
+            variant="ghost"
           >
             Cancel
-          </Button>
-          <Button
+          </TapButton>
+          <TapButton
             onClick={send}
             disabled={!canSend}
-            variant={"primary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
             loading={sending}
           >
             {"Send invoice"}
-          </Button>
-        </div>
-      </DialogBody>
+          </TapButton>
+        </DialogFooter>
     </Dialog>
   );
 }
@@ -4804,7 +3797,6 @@ export function paymentRecordedToast(receipt, requested) {
 // invoice row as receipt_memo for audit) — not a customer preference.
 function SendReceiptModal({
   invoice,
-  isMobile,
   onClose,
   onSent,
   onPartial,
@@ -4859,6 +3851,8 @@ function SendReceiptModal({
     : invoice.phone || "";
   const hasEmail = !!receiptEmail;
   const hasPhone = !!receiptPhone;
+  const emailReady = hasEmail && !recipientsLoading;
+  const emailOn = sendEmail && hasEmail;
   const anyChannel = sendEmail || sendSms;
   const handleSend = async () => {
     if (sendingRef.current) return;
@@ -4902,7 +3896,7 @@ function SendReceiptModal({
   return (
     <Dialog open={true} onClose={sending ? undefined : onClose} layer={400}>
       <DialogBody className="space-y-4 text-ui-body text-zinc-900">
-        <DialogTitle>Send receipt & close</DialogTitle>
+        <DialogTitle>Send receipt</DialogTitle>
         {actionError && <ActionFeedback error>{actionError}</ActionFeedback>}
         <div
           style={{
@@ -4910,38 +3904,16 @@ function SendReceiptModal({
           }}
           className="text-ui-body text-ink-secondary"
         >
-          Invoice #{invoice.invoice_number} · $
-          {parseFloat(invoice.total).toFixed(2)} · {invoice.first_name}{" "}
-          {invoice.last_name}
+          Invoice #{invoice.invoice_number} · {fmtMoney(invoice.total)} ·{" "}
+          {invoice.first_name} {invoice.last_name}
         </div>
-        <Field label={<>Optional memo</>} className="min-w-0">
-          <Textarea
-            value={memo}
-            onChange={(e) => setMemo(e.target.value.slice(0, 400))}
-            placeholder="e.g. Left a spare trap in the garage — rebait in 2 weeks."
-            rows={3}
-            style={{
-              resize: "vertical",
-            }}
-            disabled={sending}
-          />
-        </Field>
-        <div
-          style={{
-            textAlign: "right",
-            marginTop: 4,
-            marginBottom: 18,
-          }}
-          className="text-ui-body text-ink-secondary"
-        >
-          {memo.length}/400
-        </div>
+        <NoteField label="Note in the email (optional)" value={memo} onChange={setMemo} max={400} rows={3} disabled={sending || !emailOn} />
         {recipientLookupError && (
           <div
             style={{
               marginBottom: 12,
               padding: "10px 12px",
-              border: "1px solid #52525B",
+              border: "1px solid var(--border-strong)",
               lineHeight: 1.45,
             }}
             className="bg-zinc-100 rounded-md text-ui-body text-zinc-900"
@@ -4964,21 +3936,16 @@ function SendReceiptModal({
               display: "flex",
               alignItems: "center",
               gap: 10,
-              cursor:
-                hasEmail && !recipientsLoading ? "pointer" : "not-allowed",
-              opacity: hasEmail && !recipientsLoading ? 1 : 0.5,
+              cursor: emailReady ? "pointer" : "not-allowed",
+              opacity: emailReady ? 1 : 0.5,
             }}
             className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
           >
             {" "}
             <Checkbox
-              checked={sendEmail && hasEmail}
+              checked={emailOn}
               onChange={(e) => setSendEmail(e.target.checked)}
-              style={{
-                width: 16,
-                accentColor: "#18181B",
-              }}
-              disabled={sending || !hasEmail || recipientsLoading}
+              disabled={sending || !emailReady}
             />{" "}
             <span className="text-ui-body text-zinc-900">
               Email{" "}
@@ -4989,14 +3956,7 @@ function SendReceiptModal({
                   · {receiptEmail} · {contactRoleLabel(receiptEmailRole)}
                 </span>
               ) : (
-                <span
-                  style={{
-                    fontStyle: "italic",
-                  }}
-                  className="text-ink-secondary"
-                >
-                  · no email on file
-                </span>
+                <span className="text-ink-secondary">· no email on file</span>
               )}
             </span>{" "}
           </label>{" "}
@@ -5015,10 +3975,6 @@ function SendReceiptModal({
             <Checkbox
               checked={sendSms && hasPhone}
               onChange={(e) => setSendSms(e.target.checked)}
-              style={{
-                width: 16,
-                accentColor: "#18181B",
-              }}
               disabled={sending || !hasPhone || recipientsLoading}
             />{" "}
             <span className="text-ui-body text-zinc-900">
@@ -5026,16 +3982,9 @@ function SendReceiptModal({
               {recipientsLoading ? (
                 <span className="text-ink-secondary">· loading recipient</span>
               ) : receiptPhone ? (
-                <span className="text-ink-secondary">· {receiptPhone}</span>
+                <span className="text-ink-secondary">· {formatPhone(receiptPhone)}</span>
               ) : (
-                <span
-                  style={{
-                    fontStyle: "italic",
-                  }}
-                  className="text-ink-secondary"
-                >
-                  · no phone on file
-                </span>
+                <span className="text-ink-secondary">· no phone on file</span>
               )}
             </span>{" "}
           </label>{" "}
@@ -5045,54 +3994,32 @@ function SendReceiptModal({
             style={{
               marginTop: 14,
               padding: "10px 12px",
-              border: "1px solid #52525B",
+              border: "1px solid var(--border-strong)",
               lineHeight: 1.45,
             }}
             className="bg-zinc-100 rounded-md text-ui-body text-zinc-900"
           >
             A receipt was already sent on{" "}
-            {formatETDateTime(invoice.receipt_sent_at)} ET. Sending again
-            logs a second touch.
+            {formatETDateTime(invoice.receipt_sent_at)} ET.
           </div>
         )}
-        <div
-          style={{
-            display: "flex",
-            gap: 8,
-            justifyContent: "flex-end",
-            marginTop: 20,
-          }}
-        >
+        </DialogBody><DialogFooter>
           {" "}
-          <Button
+          <TapButton
             onClick={onClose}
             disabled={sending}
-            variant={"secondary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
+            variant="ghost"
           >
             Cancel
-          </Button>{" "}
-          <Button
+          </TapButton>{" "}
+          <TapButton
             onClick={handleSend}
             disabled={!anyChannel || sending || recipientsLoading}
-            variant={"primary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
             loading={sending}
           >
             {"Send receipt"}
-          </Button>{" "}
-        </div>
-      </DialogBody>
+          </TapButton>{" "}
+        </DialogFooter>
     </Dialog>
   );
 }
@@ -5106,7 +4033,6 @@ function SendReceiptModal({
 // pay paths, so credit must cover the whole invoice.
 function ApplyCreditModal({
   invoice,
-  isMobile,
   onClose,
   onApplied,
   onError: reportError,
@@ -5168,7 +4094,7 @@ function ApplyCreditModal({
         },
       );
       onApplied(
-        `Invoice marked prepaid · $${Number(res.applied).toFixed(2)} credit applied`,
+        `Invoice marked prepaid · ${fmtMoney(res.applied)} credit applied`,
       );
     } catch (err) {
       onError(`Apply credit failed: ${err.message}`);
@@ -5216,7 +4142,7 @@ function ApplyCreditModal({
                 gap: 12,
                 marginBottom: 16,
                 padding: "12px 14px",
-                border: "1px solid #E4E4E7",
+                border: "1px solid var(--border-default)",
               }}
               className="bg-zinc-100 rounded-md"
             >
@@ -5231,7 +4157,7 @@ function ApplyCreditModal({
                     balance > 0 ? "text-zinc-900" : "text-ink-secondary",
                   )}
                 >
-                  ${balance.toFixed(2)}
+                  {fmtMoney(balance)}
                 </div>
               </div>
               <div
@@ -5243,7 +4169,7 @@ function ApplyCreditModal({
                   Amount due
                 </div>
                 <div className="text-18 font-medium text-zinc-900">
-                  ${amountDue.toFixed(2)}
+                  {fmtMoney(amountDue)}
                 </div>
               </div>
             </div>
@@ -5258,10 +4184,9 @@ function ApplyCreditModal({
               >
                 {balance <= 0
                   ? "This customer has no account credit. "
-                  : `Available credit ($${balance.toFixed(2)}) doesn't cover the $${amountDue.toFixed(2)} due — $${shortfall.toFixed(2)} short. `}
-                Credit must cover the invoice in full. Issue more credit from
-                the customer's profile (Customer 360 → Account credit), or lower
-                the invoice, then try again.
+                  : `Available credit (${fmtMoney(balance)}) doesn't cover the ${fmtMoney(amountDue)} due — ${fmtMoney(shortfall)} short. `}
+                Credit must cover the whole invoice. Add credit on the
+                customer's profile or lower the invoice, then try again.
               </div>
             ) : (
               <>
@@ -5278,94 +4203,45 @@ function ApplyCreditModal({
                   <Checkbox
                     checked={waiveSetupFee}
                     onChange={(e) => setWaiveSetupFee(e.target.checked)}
-                    style={{
-                      width: 16,
-                      accentColor: "#18181B",
-                    }}
                     disabled={saving}
                   />
-                  <span className="text-ui-body text-zinc-900">
-                    Waive initial / setup fee
-                    <span
-                      style={{
-                        marginLeft: 6,
-                        fontStyle: "italic",
-                      }}
-                      className="text-ink-secondary"
-                    >
-                      · records the waiver on this invoice
-                    </span>
-                  </span>
+                  <span className="text-ui-body text-zinc-900">Record the setup fee as waived</span>
                 </label>
 
-                <Field className="min-w-0" label={<>Note (optional)</>}>
-                  <Textarea
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                    rows={2}
-                    placeholder="e.g. Q3 prepay collected by phone"
-                    style={{
-                      width: "100%",
-                      boxSizing: "border-box",
-                      resize: "vertical",
-                    }}
-                    disabled={saving}
-                  />
-                </Field>
+                <NoteField value={note} onChange={setNote} disabled={saving} />
 
                 <div
                   style={{
                     marginTop: 14,
                     padding: "10px 12px",
-                    border: "1px solid #E4E4E7",
+                    border: "1px solid var(--border-default)",
                     lineHeight: 1.45,
                   }}
                   className="bg-zinc-100 rounded-md text-ui-body text-ink-secondary"
                 >
-                  Applies ${amountDue.toFixed(2)} from account credit, marks the
+                  Applies {fmtMoney(amountDue)} from account credit, marks the
                   invoice prepaid, and stops automated reminders.
                 </div>
               </>
             )}
           </>
         )}
-        <div
-          style={{
-            display: "flex",
-            gap: 8,
-            justifyContent: "flex-end",
-            marginTop: 20,
-          }}
-        >
-          <Button
+        </DialogBody><DialogFooter>
+          <TapButton
             onClick={onClose}
             disabled={saving}
-            variant={"secondary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
+            variant="ghost"
           >
             Cancel
-          </Button>
-          <Button
+          </TapButton>
+          <TapButton
             onClick={handleApply}
             disabled={!canApply}
-            variant={"primary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
             loading={saving}
           >
             {"Apply & mark prepaid"}
-          </Button>
-        </div>
-      </DialogBody>
+          </TapButton>
+        </DialogFooter>
     </Dialog>
   );
 }
@@ -5388,7 +4264,6 @@ function invoicePaidSoFar(inv) {
 function RecordPaymentModal({
   invoice,
   partialPaymentsEnabled = false,
-  isMobile,
   onClose,
   onRecorded,
   onError: reportError,
@@ -5508,7 +4383,7 @@ function RecordPaymentModal({
       );
       if (res.partial) {
         onRecorded(
-          `Part payment recorded · $${Number(res.partial.remaining).toFixed(2)} still owed`,
+          `Part payment recorded · ${fmtMoney(res.partial.remaining)} still owed`,
         );
         return;
       }
@@ -5523,25 +4398,14 @@ function RecordPaymentModal({
     }
   };
   const methodChoice = (key, label) => (
-    <Button
+    <TapButton
       key={key}
-      type="button"
       onClick={() => setMethod(key)}
-      style={{
-        flex: 1,
-      }}
-      variant={method === key ? "primary" : "secondary"}
-      onClickCapture={(event) =>
-        event.currentTarget.focus({
-          preventScroll: true,
-        })
-      }
-      className="min-w-11"
       aria-pressed={method === key}
       disabled={saving}
     >
       {label}
-    </Button>
+    </TapButton>
   );
   return (
     <Dialog open={true} onClose={saving ? undefined : onClose} layer={400}>
@@ -5554,12 +4418,11 @@ function RecordPaymentModal({
           }}
           className="text-ui-body text-ink-secondary"
         >
-          Invoice #{invoice.invoice_number} · ${owed.toFixed(2)} owed ·{" "}
+          Invoice #{invoice.invoice_number} · {fmtMoney(owed)} owed ·{" "}
           {invoice.first_name} {invoice.last_name}
           {paidSoFar > 0 && (
             <div>
-              Paid so far ${paidSoFar.toFixed(2)} of $
-              {parseFloat(invoice.total).toFixed(2)}
+              Paid so far {fmtMoney(paidSoFar)} of {fmtMoney(invoice.total)}
             </div>
           )}
         </div>
@@ -5569,7 +4432,7 @@ function RecordPaymentModal({
             className="min-w-0"
             error={
               amountInvalid
-                ? `Enter an amount above $0.00, up to $${owed.toFixed(2)}`
+                ? `Enter an amount above $0.00, up to ${fmtMoney(owed)}`
                 : undefined
             }
           >
@@ -5581,23 +4444,8 @@ function RecordPaymentModal({
             />
           </Field>
         )}
-        <label
-          style={{
-            display: "block",
-            marginBottom: 8,
-          }}
-          className="text-ui-body font-medium text-zinc-900"
-        >
-          Payment method
-        </label>
-        <div
-          style={{
-            display: "flex",
-            gap: 6,
-            marginBottom: 18,
-            flexWrap: "wrap",
-          }}
-        >
+        <div className="text-ui-body font-medium text-zinc-900">Payment method</div>
+        <div role="group" aria-label="Payment method" className="grid grid-cols-3 gap-2">
           {methodChoice("cash", "Cash")}
           {methodChoice("check", "Check")}
           {methodChoice("zelle", "Zelle")}
@@ -5613,34 +4461,13 @@ function RecordPaymentModal({
             disabled={saving}
           />
         </Field>
-        <Field label={<>Note (optional)</>} className="min-w-0">
-          <Textarea
-            value={note}
-            onChange={(e) => setNote(e.target.value.slice(0, 400))}
-            placeholder="e.g. Customer dropped check off at the office"
-            rows={2}
-            style={{
-              resize: "vertical",
-            }}
-            disabled={saving}
-          />
-        </Field>
-        <div
-          style={{
-            textAlign: "right",
-            marginTop: 4,
-            marginBottom: 14,
-          }}
-          className="text-ui-body text-ink-secondary"
-        >
-          {note.length}/400
-        </div>
+        <NoteField value={note} onChange={setNote} max={400} disabled={saving} />
         {recipientLookupError && (
           <div
             style={{
               marginBottom: 12,
               padding: "10px 12px",
-              border: "1px solid #52525B",
+              border: "1px solid var(--border-strong)",
               lineHeight: 1.45,
             }}
             className="bg-zinc-100 rounded-md text-ui-body text-zinc-900"
@@ -5665,10 +4492,6 @@ function RecordPaymentModal({
           <Checkbox
             checked={sendReceipt && hasContact}
             onChange={(e) => setSendReceipt(e.target.checked)}
-            style={{
-              width: 16,
-              accentColor: "#18181B",
-            }}
             disabled={saving || !hasContact || recipientsLoading}
           />{" "}
           <span className="text-ui-body text-zinc-900">
@@ -5695,7 +4518,6 @@ function RecordPaymentModal({
               <span
                 style={{
                   marginLeft: 6,
-                  fontStyle: "italic",
                 }}
                 className="text-ink-secondary"
               >
@@ -5709,7 +4531,7 @@ function RecordPaymentModal({
           style={{
             marginTop: 14,
             padding: "10px 12px",
-            border: "1px solid #E4E4E7",
+            border: "1px solid var(--border-default)",
             lineHeight: 1.45,
           }}
           className="bg-zinc-100 rounded-md text-ui-body text-ink-secondary"
@@ -5718,38 +4540,18 @@ function RecordPaymentModal({
             ? "Records part of the bill. The invoice stays open, reminders continue for what is still owed, and no receipt is sent. Use only after the money has actually arrived."
             : "Marks this invoice paid and stops automated reminders. Use only after the money has actually arrived."}
         </div>
-        <div
-          style={{
-            display: "flex",
-            gap: 8,
-            justifyContent: "flex-end",
-            marginTop: 20,
-          }}
-        >
+        </DialogBody><DialogFooter>
           {" "}
-          <Button
+          <TapButton
             onClick={onClose}
             disabled={saving}
-            variant={"secondary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
+            variant="ghost"
           >
             Cancel
-          </Button>{" "}
-          <Button
+          </TapButton>{" "}
+          <TapButton
             onClick={handleRecord}
             disabled={recordDisabled}
-            variant={"primary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
             loading={saving}
           >
             {isPart
@@ -5759,9 +4561,8 @@ function RecordPaymentModal({
                 : sendReceipt && hasContact
                   ? "Record & send receipt"
                   : "Record payment"}
-          </Button>{" "}
-        </div>
-      </DialogBody>
+          </TapButton>{" "}
+        </DialogFooter>
     </Dialog>
   );
 }
@@ -5848,26 +4649,17 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
           <>
             <div className="text-ui-body">
               {check.payment.part
-                ? `This reverses the $${Number(check.payment.amount).toFixed(2)} ${check.payment.method} part payment. The invoice stays open and reminders are not changed.`
-                : `This reverses the $${Number(check.payment.amount).toFixed(2)} ${check.payment.method} payment. The invoice opens again and reminders resume on their normal schedule.`}
+                ? `This reverses the ${fmtMoney(check.payment.amount)} ${check.payment.method} part payment. The invoice stays open and reminders are not changed.`
+                : `This reverses the ${fmtMoney(check.payment.amount)} ${check.payment.method} payment. The invoice opens again and reminders resume on their normal schedule.`}
             </div>
-            <Field label={<>Reason (required)</>} className="min-w-0">
-              <Textarea
-                value={reason}
-                onChange={(e) => setReason(e.target.value.slice(0, 400))}
-                placeholder="e.g. Recorded on the wrong invoice"
-                rows={2}
-                style={{ resize: "vertical" }}
-                disabled={saving}
-              />
-            </Field>
+            <NoteField label="Reason (required)" value={reason} onChange={setReason} max={400} disabled={saving} />
           </>
         )}
-        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 20 }}>
+        </DialogBody><DialogFooter>
           <Button
             onClick={onClose}
             disabled={saving}
-            variant="secondary"
+            variant="ghost"
             className="min-w-11"
           >
             {check?.eligible ? "Cancel" : "Close"}
@@ -5876,15 +4668,13 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
             <Button
               onClick={handleUndo}
               disabled={saving || !reason.trim()}
-              variant="danger"
               className="min-w-11"
               loading={saving}
             >
               Undo payment
             </Button>
           )}
-        </div>
-      </DialogBody>
+        </DialogFooter>
     </Dialog>
   );
 }
@@ -5966,11 +4756,11 @@ export function annualPrepayCadenceOptionsFor(...cadences) {
 // from the invoice itself.
 function AnnualPrepayModal({
   invoice,
-  isMobile,
   onClose,
   onSaved,
   onError: reportError,
 }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [readError, setReadError] = useState("");
   const [readAttempt, setReadAttempt] = useState(0);
   const savingRef = useRef(false);
@@ -6128,9 +4918,10 @@ function AnnualPrepayModal({
     if (savingRef.current) return;
     if (removing) return;
     if (
-      !confirm(
+      !(await confirm(
         "Remove the annual prepay flag from this invoice?\n\nUse this only for an invoice marked by mistake. It cancels the prepay coverage, not just the banner: visit invoices it covered are owed again and their payment reminders restart, and the customer goes back to regular billing. To end a paid prepay, refund it instead.",
-      )
+        { confirmLabel: "Remove" },
+      ))
     )
       return;
     savingRef.current = true;
@@ -6148,12 +4939,14 @@ function AnnualPrepayModal({
       setRemoving(false);
     }
   };
+  const locked = loading || !!readError || saving || removing;
   return (
     <Dialog
       open={true}
       layer={400}
       onClose={saving || removing ? undefined : onClose}
     >
+      {confirmDialog}
       <DialogBody className="space-y-4 text-ui-body text-zinc-900">
         <DialogTitle>
           {existing ? "Annual prepay" : "Mark as annual prepay"}
@@ -6181,24 +4974,21 @@ function AnnualPrepayModal({
         <div
           style={{
             padding: "10px 12px",
-            border: "1px solid #E4E4E7",
+            border: "1px solid var(--border-default)",
             lineHeight: 1.45,
           }}
           className="bg-zinc-100 rounded-md text-ui-body text-ink-secondary"
         >
-          Adds the "Annual prepayment" coverage banner to the customer's invoice
-          (pay page + PDF), showing the dates this payment covers. Use it for a
-          customer paying a full year up front. With a service type + visit
-          count set below, paying this invoice also auto-marks that many
-          scheduled visits prepaid, so completing them won't re-bill the
-          customer.
+          The customer's invoice will show the dates this payment covers. With a
+          service type and visit count, paying it also marks that many scheduled
+          visits prepaid, so they are not billed again.
         </div>
         <Field label={<>Coverage start</>} className="min-w-0">
           <Input
             type="date"
             value={start}
             onChange={(e) => setStart(e.target.value)}
-            disabled={loading || !!readError || saving || removing}
+            disabled={locked}
           />
         </Field>
         <Field label={<>Term length (months)</>} className="min-w-0">
@@ -6208,7 +4998,7 @@ function AnnualPrepayModal({
             max={60}
             value={months}
             onChange={(e) => setMonths(e.target.value)}
-            disabled={loading || !!readError || saving || removing}
+            disabled={locked}
           />
         </Field>
         <Field label={<>Service type covered</>} className="min-w-0">
@@ -6216,7 +5006,7 @@ function AnnualPrepayModal({
             value={serviceType}
             onChange={(e) => setServiceType(e.target.value.slice(0, 100))}
             placeholder="e.g. Quarterly Pest Control"
-            disabled={loading || !!readError || saving || removing}
+            disabled={locked}
           />
         </Field>
         <div
@@ -6225,8 +5015,8 @@ function AnnualPrepayModal({
           }}
           className="text-ui-body text-ink-secondary"
         >
-          Match the scheduled visits this covers. Leave blank for a display-only
-          flag (no auto-prepaid visits).
+          Use the same name as the scheduled visits. Leave blank to mark no
+          visits prepaid.
         </div>
         <div
           style={{
@@ -6243,14 +5033,7 @@ function AnnualPrepayModal({
               <Select
                 value={cadence}
                 onChange={(e) => handleCadenceChange(e.target.value)}
-                disabled={
-                  loading ||
-                  !!readError ||
-                  saving ||
-                  removing ||
-                  saving ||
-                  removing
-                }
+                disabled={locked}
               >
                 {annualPrepayCadenceOptionsFor(cadence, loadedCadence).map((option) => (
                   <option key={option.value} value={option.value}>
@@ -6272,14 +5055,7 @@ function AnnualPrepayModal({
                 max={24}
                 value={visitCount}
                 onChange={(e) => setVisitCount(e.target.value)}
-                disabled={
-                  loading ||
-                  !!readError ||
-                  saving ||
-                  removing ||
-                  saving ||
-                  removing
-                }
+                disabled={locked}
               />
             </Field>
           </div>
@@ -6292,15 +5068,14 @@ function AnnualPrepayModal({
             className="text-ui-body text-alert-fg"
           >
             Enter a visit count (1–24) for this service type, or clear the
-            service type for a display-only flag.
+            service type.
           </div>
         )}
         <Field label={<>Plan label</>} className="min-w-0">
           <Input
             value={planLabel}
             onChange={(e) => setPlanLabel(e.target.value.slice(0, 120))}
-            placeholder="e.g. WaveGuard Bronze Annual Prepay"
-            disabled={loading || !!readError || saving || removing}
+            disabled={locked}
           />
         </Field>
         <Field label={<>Prepay amount</>} className="min-w-0">
@@ -6310,87 +5085,23 @@ function AnnualPrepayModal({
             step="0.01"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
-            disabled={loading || !!readError || saving || removing}
+            disabled={locked}
           />
         </Field>
-        <div
-          style={{
-            display: "flex",
-            gap: 8,
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginTop: 22,
-          }}
-        >
-          <div>
-            {existing && (
-              <Button
-                onClick={handleRemove}
-                onClickCapture={(event) =>
-                  event.currentTarget.focus({
-                    preventScroll: true,
-                  })
-                }
-                className="min-w-11"
-                disabled={
-                  loading ||
-                  !!readError ||
-                  saving ||
-                  removing ||
-                  removing ||
-                  saving
-                }
-                variant="danger"
-              >
-                {removing ? "Removing…" : "Remove"}
-              </Button>
-            )}
-          </div>
-          <div
-            style={{
-              display: "flex",
-              gap: 8,
-            }}
-          >
-            <Button
-              onClick={onClose}
-              disabled={saving || removing}
-              variant={"secondary"}
-              onClickCapture={(event) =>
-                event.currentTarget.focus({
-                  preventScroll: true,
-                })
-              }
-              className="min-w-11"
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={handleSave}
-              variant={"primary"}
-              onClickCapture={(event) =>
-                event.currentTarget.focus({
-                  preventScroll: true,
-                })
-              }
-              className="min-w-11"
-              loading={saving}
-              disabled={
-                loading ||
-                !!readError ||
-                saving ||
-                removing ||
-                saving ||
-                removing ||
-                loading ||
-                coverageInvalid
-              }
-            >
-              {existing ? "Update" : "Mark prepaid"}
-            </Button>
-          </div>
-        </div>
+        {existing && (
+          <TapButton onClick={handleRemove} disabled={locked} variant="ghost" className="w-full">
+            {removing ? "Removing…" : "Remove annual prepay"}
+          </TapButton>
+        )}
       </DialogBody>
+      <DialogFooter>
+        <TapButton onClick={onClose} disabled={saving || removing} variant="ghost">
+          Cancel
+        </TapButton>
+        <TapButton onClick={handleSave} loading={saving} disabled={locked || coverageInvalid}>
+          {existing ? "Update" : "Mark prepaid"}
+        </TapButton>
+      </DialogFooter>
     </Dialog>
   );
 }
@@ -6505,25 +5216,14 @@ function PaymentPlanModal({
     }
   };
   const frequencyChoice = (key, label) => (
-    <Button
+    <TapButton
       key={key}
-      type="button"
       onClick={() => setPaymentFrequency(key)}
-      style={{
-        flex: 1,
-      }}
-      variant={paymentFrequency === key ? "primary" : "secondary"}
-      onClickCapture={(event) =>
-        event.currentTarget.focus({
-          preventScroll: true,
-        })
-      }
-      className="min-w-11"
       disabled={saving}
       aria-pressed={paymentFrequency === key}
     >
       {label}
-    </Button>
+    </TapButton>
   );
   return (
     <Dialog open={true} onClose={saving ? undefined : onClose} layer={400}>
@@ -6536,7 +5236,7 @@ function PaymentPlanModal({
           }}
           className="text-ui-body text-ink-secondary"
         >
-          Invoice #{invoice.invoice_number} · ${owed.toFixed(2)} owed ·{" "}
+          Invoice #{invoice.invoice_number} · {fmtMoney(owed)} owed ·{" "}
           {invoice.first_name} {invoice.last_name}
         </div>
         <Field label={<>Payment amount</>} className="min-w-0">
@@ -6557,26 +5257,12 @@ function PaymentPlanModal({
             className="text-alert-fg text-ui-body"
           >
             {owed > 0
-              ? `Enter an amount greater than $0 and no more than $${owed.toFixed(2)}.`
+              ? `Enter an amount greater than $0 and no more than ${fmtMoney(owed)}.`
               : "Nothing is owed on this invoice."}
           </div>
         )}
-        <label
-          style={{
-            display: "block",
-            margin: "16px 0 8px",
-          }}
-          className="text-ui-body font-medium text-zinc-900"
-        >
-          Frequency
-        </label>
-        <div
-          style={{
-            display: "flex",
-            gap: 6,
-            marginBottom: 16,
-          }}
-        >
+        <div className="text-ui-body font-medium text-zinc-900">Frequency</div>
+        <div role="group" aria-label="Frequency" className="grid grid-cols-3 gap-2">
           {frequencyChoice("weekly", "Weekly")}
           {frequencyChoice("biweekly", "Biweekly")}
           {frequencyChoice("monthly", "Monthly")}
@@ -6616,67 +5302,34 @@ function PaymentPlanModal({
             {dateProblem}
           </div>
         )}
-        <Field label={<>Note (optional)</>} className="min-w-0">
-          <Textarea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value.slice(0, 500))}
-            placeholder="e.g. Customer requested three monthly payments"
-            rows={3}
-            style={{
-              resize: "vertical",
-            }}
-            disabled={saving}
-          />
-        </Field>
+        <NoteField value={notes} onChange={setNotes} max={500} rows={3} disabled={saving} />
         <div
           style={{
             marginTop: 14,
             padding: "10px 12px",
-            border: "1px solid #E4E4E7",
+            border: "1px solid var(--border-default)",
             lineHeight: 1.45,
           }}
           className="bg-zinc-100 rounded-md text-ui-body text-ink-secondary"
         >
-          Creates the plan, adds an invoice timeline entry, and sends the
-          customer the payment plan confirmation email.
+          Emails the plan to the customer.
         </div>
-        <div
-          style={{
-            display: "flex",
-            gap: 8,
-            justifyContent: "flex-end",
-            marginTop: 20,
-          }}
-        >
-          <Button
+        </DialogBody><DialogFooter>
+          <TapButton
             onClick={onClose}
             disabled={saving}
-            variant={"secondary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
+            variant="ghost"
           >
             Cancel
-          </Button>
-          <Button
+          </TapButton>
+          <TapButton
             onClick={createPlan}
             disabled={createDisabled}
-            variant={"primary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
             loading={saving}
           >
             {"Create plan"}
-          </Button>
-        </div>
-      </DialogBody>
+          </TapButton>
+        </DialogFooter>
     </Dialog>
   );
 }
@@ -6691,6 +5344,7 @@ function CreateInvoice({
   onDirtyChange,
   onStartOver,
 }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [discountsLoading, setDiscountsLoading] = useState(true);
   const [discountsError, setDiscountsError] = useState("");
   const [discountsAttempt, setDiscountsAttempt] = useState(0);
@@ -7071,7 +5725,7 @@ function CreateInvoice({
 
   // Services, notes and files belong to the customer they were entered for,
   // so another customer starts from an empty form.
-  const changeCustomer = () => {
+  const changeCustomer = async () => {
     const started =
       lineItems.some((i) => i.description) ||
       notes ||
@@ -7079,9 +5733,10 @@ function CreateInvoice({
       queuedAttachments.length > 0;
     if (
       !started ||
-      window.confirm(
+      (await confirm(
         "Change the customer? This clears the services, notes and files on this invoice.",
-      )
+        { confirmLabel: "Change customer" },
+      ))
     )
       onStartOver();
   };
@@ -7241,15 +5896,23 @@ function CreateInvoice({
           d.discount_type === "variable_amount"
         ? isCustomAmountDiscount(d)
           ? "custom $"
-          : `$${Number(d.amount).toFixed(2)}`
+          : fmtMoney(d.amount)
         : d.discount_type === "free_service"
           ? "free"
           : "";
   const roundMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
-  const getCustomDiscountValue = (discount, parent, baseAmount) => {
+  const askDiscountFigure = async (input, parent, value) =>
+    await confirm(`${input} for ${parent.description || "this line"}`, {
+      input,
+      value,
+      inputMode: "decimal",
+      confirmLabel: "Add discount",
+    });
+  const getCustomDiscountValue = async (discount, parent, baseAmount) => {
     if (isCustomAmountDiscount(discount)) {
-      const raw = window.prompt(
-        `Discount amount for ${parent.description || "this line"} ($)`,
+      const raw = await askDiscountFigure(
+        "Discount amount ($)",
+        parent,
         Number(discount.amount) > 0 ? Number(discount.amount).toFixed(2) : "",
       );
       if (raw === null) return null;
@@ -7264,8 +5927,9 @@ function CreateInvoice({
       };
     }
     if (isCustomPercentageDiscount(discount)) {
-      const raw = window.prompt(
-        `Discount percentage for ${parent.description || "this line"} (%)`,
+      const raw = await askDiscountFigure(
+        "Discount percentage (%)",
+        parent,
         Number(discount.amount) > 0 ? String(Number(discount.amount)) : "",
       );
       if (raw === null) return null;
@@ -7348,7 +6012,10 @@ function CreateInvoice({
   // available (deactivated since it was added), so a stale pick never
   // breaks the preview.
   const discountRowById = new Map(availableDiscounts.map((d) => [String(d.id), d]));
-  const addDiscountToLine = (lineIdx, discount) => {
+  // A typed discount waits for its question, so it is added to the lines as they are by then.
+  const lineItemsRef = useRef(lineItems);
+  lineItemsRef.current = lineItems;
+  const addDiscountToLine = async (lineIdx, discount) => {
     const parent = lineItems[lineIdx];
     if (!parent || parent._kind === "discount") return;
     const baseAmount = Math.max(0, lineAmount(parent));
@@ -7358,13 +6025,12 @@ function CreateInvoice({
       );
       return;
     }
-    const custom = getCustomDiscountValue(discount, parent, baseAmount);
-    if (
-      (isCustomAmountDiscount(discount) ||
-        isCustomPercentageDiscount(discount)) &&
-      !custom
-    )
-      return;
+    // undefined = the discount has its own figure; null = no valid one was typed.
+    const custom =
+      isCustomAmountDiscount(discount) || isCustomPercentageDiscount(discount)
+        ? await getCustomDiscountValue(discount, parent, baseAmount)
+        : undefined;
+    if (custom === null) return;
     // GATE_DISCOUNT_STACKING: a fresh pick compounds on what this line's
     // OTHER picks already left (owner ruling 2026-09-11, "the lesser of the
     // two") instead of resolving against the line's full gross — the exact
@@ -7385,7 +6051,7 @@ function CreateInvoice({
     // while the aggregate/save both compounded it to $7. A custom pick's
     // OWN entered term now goes through the SAME repriceLineWithNewDiscountPick
     // call as a catalog pick.
-    let repricedLineItems = lineItems;
+    let repricedLineItems = lineItemsRef.current;
     let dollars;
     if (stackingEnabled) {
       const newTerm = custom
@@ -7402,7 +6068,7 @@ function CreateInvoice({
             maxDiscountDollars: discount.max_discount_dollars,
           };
       const result = repriceLineWithNewDiscountPick({
-        lineItems,
+        lineItems: lineItemsRef.current,
         parentClientId: parent.client_id,
         newTerm,
         discountRowById,
@@ -7542,23 +6208,23 @@ function CreateInvoice({
   // could independently drift from the engine every other picker here
   // already defers to. Rendered only while stackingEnabled (see the JSX
   // below), so there is no gate-off counterpart to this function.
-  const addDocumentDiscount = (discount) => {
+  const addDocumentDiscount = async (discount) => {
     if (!(subtotal > 0)) {
       showToast(
         "Enter at least one service line with a price before applying an invoice-wide discount",
       );
       return;
     }
-    const custom = getCustomDiscountValue(
-      discount,
-      { description: "the whole invoice" },
-      subtotal,
-    );
-    if (
-      (isCustomAmountDiscount(discount) || isCustomPercentageDiscount(discount)) &&
-      !custom
-    )
-      return;
+    const typed =
+      isCustomAmountDiscount(discount) || isCustomPercentageDiscount(discount);
+    const custom = typed
+      ? await getCustomDiscountValue(
+          discount,
+          { description: "the whole invoice" },
+          subtotal,
+        )
+      : null;
+    if (typed && !custom) return;
     const discountItem = {
       client_id: `li_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       _kind: "discount",
@@ -7578,7 +6244,7 @@ function CreateInvoice({
         : {}),
     };
     const repriced = repriceAllFreshDiscounts({
-      lineItems: [...lineItems, discountItem],
+      lineItems: [...lineItemsRef.current, discountItem],
       availableDiscounts,
       stackingEnabled,
       persistedClientIds: persistedClientIdsRef.current,
@@ -8187,51 +6853,19 @@ function CreateInvoice({
     savingRef.current = false;
     setSaving(false);
   };
-  const sectionHeader = (title, action = null) => (
-    <div
-      style={{
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "flex-start",
-        gap: 12,
-        marginBottom: 14,
-        flexWrap: "wrap",
-      }}
-    >
-      {" "}
-      <div
-        style={{
-          display: "flex",
-          gap: 10,
-          alignItems: "flex-start",
-          minWidth: 0,
-        }}
-      >
-        {" "}
-        <div
-          style={{
-            minWidth: 0,
-          }}
-        >
-          {" "}
-          <h2 className="m-0 text-18 font-medium text-zinc-900">
-            {title}
-          </h2>{" "}
-        </div>{" "}
-      </div>
-      {action}
-    </div>
+  const sectionHeader = (title) => (
+    <h2 className="m-0 mb-3 text-18 font-medium text-zinc-900">{title}</h2>
   );
   const lineRowGrid = (item) => ({
     display: "grid",
     gridTemplateColumns: isMobile
-      ? "minmax(0, 1fr) 76px"
+      ? `76px minmax(0, 1fr)${lineItems.length > 1 ? " 44px" : ""}`
       : "minmax(0, 1fr) 84px 132px 44px",
     gap: 8,
     alignItems: "start",
     padding: item._kind === "discount" ? "8px 0 8px 18px" : "12px 0",
-    borderTop: "1px solid #E4E4E7",
-    background: item._kind === "discount" ? "#F0FDF4" : "transparent",
+    borderTop: "1px solid var(--border-default)",
+    background: item._kind === "discount" ? "var(--surface-hover)" : "transparent",
     borderRadius: item._kind === "discount" ? 8 : 0,
   });
   // Recovery-panel actions: each one targets ONLY the already-persisted row.
@@ -8378,7 +7012,6 @@ function CreateInvoice({
     alignItems: "baseline",
     fontSize: Math.max(14, size),
     fontWeight: Math.min(500, weight),
-    color: "#18181B",
     marginBottom: 4,
   });
   const summaryLabelStyle = {
@@ -8392,13 +7025,7 @@ function CreateInvoice({
   if (pendingScheduleInvoice && !editMode) {
     const pInv = pendingScheduleInvoice.invoice;
     return (
-      <Card
-        style={{
-          padding: isMobile ? 14 : 16,
-          maxWidth: 560,
-        }}
-        className="p-4"
-      >
+      <Card className="max-w-xl p-4">
         {actionError && (
           <ActionFeedback error className="col-span-full">
             {actionError}
@@ -8437,68 +7064,27 @@ function CreateInvoice({
             disabled={builderBusy}
           />
         </label>
-        <div
-          style={{
-            display: "flex",
-            gap: 8,
-            flexWrap: "wrap",
-          }}
-        >
-          <Button
+        <div className="u-mobile-slider flex gap-2">
+          <TapButton
             onClick={retrySchedule}
-            variant={"primary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
             loading={saving}
             disabled={builderBusy || !retryScheduleAt}
           >
-            {"Retry schedule"}
-          </Button>
-          <Button
-            onClick={retrySendNow}
-            variant={"secondary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
-            disabled={builderBusy}
-          >
+            Retry schedule
+          </TapButton>
+          <TapButton onClick={retrySendNow} disabled={builderBusy}>
             Send now
-          </Button>
-          <Button
-            onClick={keepAsDraft}
-            variant={"secondary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
-            disabled={builderBusy}
-          >
+          </TapButton>
+          <TapButton onClick={keepAsDraft} variant="ghost" disabled={builderBusy}>
             Keep as draft
-          </Button>
-        </div>
-        <div
-          style={{
-            marginTop: 10,
-          }}
-          className="text-ink-secondary text-ui-body"
-        >
-          Need to change the invoice itself? Keep it as a draft, then edit it
-          from the list.
+          </TapButton>
         </div>
       </Card>
     );
   }
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-4 items-start text-zinc-900">
+      {confirmDialog}
       {actionError && (
         <ActionFeedback error className="col-span-full">
           {actionError}
@@ -8535,100 +7121,34 @@ function CreateInvoice({
             Saved properties could not be loaded: {propertiesError}
           </ActionFeedback>
         )}{" "}
-        <Card
-          style={{
-            padding: isMobile ? 14 : 16,
-          }}
-          className="p-4"
-        >
-          {" "}
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              gap: 12,
-              flexWrap: "wrap",
-            }}
-          >
-            {" "}
-            <div>
-              {" "}
-              <div className="text-18 font-medium text-zinc-900">
-                {editMode
-                  ? `Edit Invoice ${editInvoice.invoice_number || ""}`.trim()
-                  : "Invoice builder"}
-              </div>{" "}
-              {editingDelivered && (
-                <div
-                  style={{
-                    marginTop: 2,
-                  }}
-                  className="text-ui-body text-ink-secondary"
-                >
-                  Already sent to the customer — resend after saving so they see
-                  the updated version
-                </div>
-              )}{" "}
-            </div>{" "}
-          </div>{" "}
-        </Card>{" "}
+        {editingDelivered && (
+          <ActionFeedback>Already sent. You can resend it after saving.</ActionFeedback>
+        )}
         <Card className="p-4">
           {sectionHeader("Customer")}
           {selectedCustomer ? (
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                padding: "10px 12px",
-                border: "1px solid #18181B",
-                flexWrap: "wrap",
-                gap: 8,
-              }}
-              className="bg-white rounded-md"
-            >
-              {" "}
-              <div>
-                {" "}
-                <span className="text-zinc-900 font-medium">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-ui-field font-medium text-zinc-900">
                   {selectedCustomer.first_name} {selectedCustomer.last_name}
-                </span>{" "}
-                <span
-                  style={{
-                    marginLeft: 8,
-                  }}
-                  className="text-ink-secondary text-ui-body"
-                >
-                  {selectedCustomer.phone}
-                </span>
-                {selectedCustomer.waveguard_tier && (
-                  <Badge
-                    style={{
-                      marginLeft: 8,
-                    }}
-                    className="max-w-full whitespace-normal"
-                  >
-                    {selectedCustomer.waveguard_tier}
-                  </Badge>
-                )}
-              </div>{" "}
+                  {selectedCustomer.waveguard_tier && (
+                    <Badge className="max-w-full whitespace-normal">
+                      {selectedCustomer.waveguard_tier}
+                    </Badge>
+                  )}
+                </div>
+                <div className="text-ui-body text-ink-secondary">{formatPhone(selectedCustomer.phone)}</div>
+              </div>
               {!editMode && (
-                <Button
+                <TapButton
                   onClick={changeCustomer}
-                  variant={"secondary"}
-                  onClickCapture={(event) =>
-                    event.currentTarget.focus({
-                      preventScroll: true,
-                    })
-                  }
-                  className="min-w-11"
+                  variant="ghost"
                   aria-label="Clear selected customer"
                   disabled={builderBusy}
                 >
-                  x
-                </Button>
-              )}{" "}
+                  Change
+                </TapButton>
+              )}
             </div>
           ) : (
             <div
@@ -8636,15 +7156,13 @@ function CreateInvoice({
                 position: "relative",
               }}
             >
-              {" "}
-              <Field className="min-w-0" label="Find customer">
-                <Input
-                  value={customerQuery}
-                  onChange={(e) => setCustomerQuery(e.target.value)}
-                  placeholder="Search by name, phone, or email..."
-                  disabled={builderBusy}
-                />
-              </Field>
+              <SearchInput
+                aria-label="Find customer"
+                autoFocus
+                value={customerQuery}
+                onChange={(e) => setCustomerQuery(e.target.value)}
+                disabled={builderBusy}
+              />
               {customers.length > 0 && (
                 <div
                   style={{
@@ -8652,7 +7170,7 @@ function CreateInvoice({
                     top: "100%",
                     left: 0,
                     right: 0,
-                    border: "1px solid #E4E4E7",
+                    border: "1px solid var(--border-default)",
                     zIndex: 10,
                     maxHeight: 200,
                     overflow: "auto",
@@ -8675,10 +7193,10 @@ function CreateInvoice({
                       style={{
                         padding: "10px 12px",
                         cursor: "pointer",
-                        borderBottom: "1px solid #E4E4E7",
+                        borderBottom: "1px solid var(--border-default)",
                       }}
                       variant="ghost"
-                      className="w-full justify-start text-left whitespace-normal"
+                      className="w-full !justify-start text-left whitespace-normal"
                       disabled={builderBusy}
                     >
                       {" "}
@@ -8691,7 +7209,7 @@ function CreateInvoice({
                         }}
                         className="text-ink-secondary"
                       >
-                        {c.phone}
+                        {formatPhone(c.phone)}
                       </span>
                       {c.waveguard_tier && (
                         <Badge
@@ -8732,7 +7250,6 @@ function CreateInvoice({
         </Card>
         {!editMode && serviceRecords.length > 0 && (
           <Card className="p-4">
-            {sectionHeader("Service History")}
             <Field className="min-w-0" label="Link a completed service">
               <Select
                 value={selectedService?.id || ""}
@@ -8796,6 +7313,7 @@ function CreateInvoice({
                   position: "relative",
                   minWidth: 0,
                 }}
+                className="max-md:col-span-full"
               >
                 <Field
                   className="min-w-0"
@@ -8823,9 +7341,6 @@ function CreateInvoice({
                         );
                       }, 150);
                     }}
-                    placeholder={
-                      item._kind === "discount" ? "Discount" : "Search services"
-                    }
                     readOnly={item._kind === "discount"}
                     disabled={builderBusy}
                   />
@@ -8838,7 +7353,7 @@ function CreateInvoice({
                         top: "100%",
                         left: 0,
                         right: 0,
-                        border: "1px solid #E4E4E7",
+                        border: "1px solid var(--border-default)",
                         zIndex: 20,
                         maxHeight: 240,
                         overflow: "auto",
@@ -8880,14 +7395,14 @@ function CreateInvoice({
                             style={{
                               padding: "10px 12px",
                               cursor: "pointer",
-                              borderBottom: "1px solid #E4E4E7",
+                              borderBottom: "1px solid var(--border-default)",
                               display: "flex",
                               justifyContent: "space-between",
                               gap: 8,
                               alignItems: "center",
                             }}
                             variant="ghost"
-                            className="w-full justify-start text-left whitespace-normal"
+                            className="w-full !justify-start text-left whitespace-normal"
                             onClick={(event) => {
                               if (event.detail === 0)
                                 ((e) => {
@@ -8940,7 +7455,7 @@ function CreateInvoice({
                                   }}
                                   className="text-zinc-900 text-ui-body"
                                 >
-                                  ${Number(svc.base_price).toFixed(2)}
+                                  {fmtMoney(svc.base_price)}
                                 </span>
                               )}
                           </Button>
@@ -8953,7 +7468,7 @@ function CreateInvoice({
                         style={{
                           marginTop: 0,
                           border: "none",
-                          borderTop: "1px solid #E4E4E7",
+                          borderTop: "1px solid var(--border-default)",
                           borderRadius: 0,
                         }}
                       />
@@ -9033,30 +7548,22 @@ function CreateInvoice({
                     placeholder="0.00"
                     step="0.01"
                     readOnly={item._kind === "discount"}
-                    style={{
-                      paddingLeft: 22,
-                    }}
                     disabled={builderBusy}
                   />
                 </Field>{" "}
               </div>
               {lineItems.length > 1 && (
-                <Button
+                <TapButton
                   onClick={() => removeLineItem(i)}
                   aria-label={
                     item._kind === "discount" ? "Remove discount" : "Remove line item"
                   }
-                  variant={"secondary"}
-                  onClickCapture={(event) =>
-                    event.currentTarget.focus({
-                      preventScroll: true,
-                    })
-                  }
-                  className="min-w-11"
+                  variant="ghost"
                   disabled={builderBusy}
+                  className="self-end"
                 >
-                  x
-                </Button>
+                  <Trash2 size={18} strokeWidth={1.8} />
+                </TapButton>
               )}
               {/* Slice 8: the frozen-origin / applies-to / cap caption below
                   a read-only discount row — gated to stackingEnabled so
@@ -9115,7 +7622,7 @@ function CreateInvoice({
                             ? "Discounts unavailable"
                             : availableDiscounts.length === 0
                               ? "No invoice discounts are available"
-                              : `Search discounts${item.description ? ` for ${item.description}` : ""}...`
+                              : undefined
                       }
                       disabled={
                         builderBusy ||
@@ -9132,7 +7639,7 @@ function CreateInvoice({
                         top: "100%",
                         left: 0,
                         right: 0,
-                        border: "1px solid #E4E4E7",
+                        border: "1px solid var(--border-default)",
                         zIndex: 18,
                         maxHeight: 220,
                         overflow: "auto",
@@ -9160,14 +7667,14 @@ function CreateInvoice({
                             style={{
                               padding: "10px 12px",
                               cursor: "pointer",
-                              borderBottom: "1px solid #E4E4E7",
+                              borderBottom: "1px solid var(--border-default)",
                               display: "flex",
                               justifyContent: "space-between",
                               gap: 8,
                               alignItems: "center",
                             }}
                             variant="ghost"
-                            className="w-full justify-start text-left whitespace-normal"
+                            className="w-full !justify-start text-left whitespace-normal"
                             onClick={(event) => {
                               if (event.detail === 0)
                                 ((e) => {
@@ -9206,22 +7713,14 @@ function CreateInvoice({
               )}
             </div>
           ))}
-          <Button
+          <TapButton
             onClick={addLineItem}
-            style={{
-              marginTop: 10,
-            }}
-            variant={"secondary"}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
             disabled={builderBusy}
+            className="mt-3 w-full gap-2 md:w-auto"
           >
-            + Add service
-          </Button>{" "}
+            <Plus size={18} strokeWidth={1.8} />
+            Add service
+          </TapButton>
           {/* Slice 8 of #4405: the invoice-wide (document-scope) discount/
               credit picker — every discount before this slice was a
               per-line pick. Gated to stackingEnabled: gate off keeps this
@@ -9258,7 +7757,7 @@ function CreateInvoice({
                         ? "Discounts unavailable"
                         : availableDiscounts.length === 0
                           ? "No invoice discounts are available"
-                          : "Search discounts for the whole invoice..."
+                          : undefined
                   }
                   disabled={
                     builderBusy ||
@@ -9275,7 +7774,7 @@ function CreateInvoice({
                     top: "100%",
                     left: 0,
                     right: 0,
-                    border: "1px solid #E4E4E7",
+                    border: "1px solid var(--border-default)",
                     zIndex: 18,
                     maxHeight: 220,
                     overflow: "auto",
@@ -9301,14 +7800,14 @@ function CreateInvoice({
                         style={{
                           padding: "10px 12px",
                           cursor: "pointer",
-                          borderBottom: "1px solid #E4E4E7",
+                          borderBottom: "1px solid var(--border-default)",
                           display: "flex",
                           justifyContent: "space-between",
                           gap: 8,
                           alignItems: "center",
                         }}
                         variant="ghost"
-                        className="w-full justify-start text-left whitespace-normal"
+                        className="w-full !justify-start text-left whitespace-normal"
                         onClick={(event) => {
                           if (event.detail === 0)
                             ((e) => {
@@ -9358,134 +7857,49 @@ function CreateInvoice({
                 display: "none",
               }}
             />
-            <div
-              id={queuedAttachmentHelpId}
-              style={{
-                lineHeight: 1.45,
-                marginBottom: 12,
-              }}
-              className="text-ui-body text-ink-secondary"
-            >
-              {ATTACHMENT_HELP_TEXT}
-              <br />
+            <div id={queuedAttachmentHelpId} className="mb-3 text-ui-body text-ink-secondary">
               {ATTACHMENT_VISIBILITY_TEXT}
             </div>
-            <Button
-              type="button"
+            <TapButton
               onClick={() => attachmentInputRef.current?.click()}
               aria-describedby={`${queuedAttachmentHelpId} ${queuedAttachmentStatusId}`}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-              }}
-              variant={"secondary"}
-              onClickCapture={(event) =>
-                event.currentTarget.focus({
-                  preventScroll: true,
-                })
-              }
-              className="min-w-11"
               disabled={builderBusy || !canAddQueuedAttachments}
+              className="w-full gap-2 md:w-auto"
             >
-              <Upload size={14} strokeWidth={2.2} />
+              <Upload size={18} strokeWidth={1.8} />
               Add files
-            </Button>
-            {queuedAttachments.length > 0 ? (
-              <div
-                style={{
-                  display: "grid",
-                  gap: 8,
-                  marginTop: 12,
-                }}
-              >
+            </TapButton>
+            {queuedAttachments.length > 0 && (
+              <div className="mt-3 grid gap-2">
                 {queuedAttachments.map((file, idx) => (
                   <div
                     key={`${file.name}-${file.size}-${idx}`}
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "minmax(0, 1fr) auto auto",
-                      alignItems: "center",
-                      gap: 8,
-                      padding: "9px 10px",
-                      border: "1px solid #E4E4E7",
-                    }}
-                    className="rounded-md bg-zinc-50"
+                    className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center rounded-md border border-solid border-zinc-200 pl-3"
                   >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        minWidth: 0,
-                      }}
-                    >
-                      <Paperclip size={15} strokeWidth={2.1} />
-                      <span
-                        style={{
-                          minWidth: 0,
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                        className="text-ui-body font-medium text-zinc-900"
-                      >
-                        {file.name}
-                      </span>
-                    </div>
-                    <span
-                      style={{
-                        whiteSpace: "nowrap",
-                      }}
-                      className="text-ui-body text-ink-secondary"
-                    >
+                    <span className="truncate text-ui-body font-medium text-zinc-900">{file.name}</span>
+                    <span className="whitespace-nowrap pl-2 text-ui-body text-ink-secondary">
                       {formatFileSize(file.size)}
                     </span>
-                    <Button
-                      type="button"
+                    <TapButton
                       onClick={() => removeQueuedAttachment(idx)}
                       aria-label={`Remove ${file.name}`}
-                      style={{
-                        width: 32,
-                        display: "inline-flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                      variant={"secondary"}
-                      onClickCapture={(event) =>
-                        event.currentTarget.focus({
-                          preventScroll: true,
-                        })
-                      }
-                      className="min-w-11"
+                      variant="ghost"
                       disabled={builderBusy}
                     >
-                      <Trash2 size={15} strokeWidth={2.2} />
-                    </Button>
+                      <Trash2 size={18} strokeWidth={1.8} />
+                    </TapButton>
                   </div>
                 ))}
-                <div
-                  id={queuedAttachmentStatusId}
-                  role="status"
-                  aria-live="polite"
-                  className="text-ui-body text-ink-secondary"
-                >
-                  {invoiceAttachmentLimitLabel(queuedAttachments)}
-                </div>
-              </div>
-            ) : (
-              <div
-                id={queuedAttachmentStatusId}
-                role="status"
-                aria-live="polite"
-                style={{
-                  marginTop: 10,
-                }}
-                className="text-ui-body text-ink-secondary"
-              >
-                No files selected.
               </div>
             )}
+            <div
+              id={queuedAttachmentStatusId}
+              role="status"
+              aria-live="polite"
+              className="mt-2 text-ui-body text-ink-secondary"
+            >
+              {queuedAttachments.length > 0 && invoiceAttachmentLimitLabel(queuedAttachments)}
+            </div>
           </Card>
         )}{" "}
         <Card className="p-4">
@@ -9495,18 +7909,6 @@ function CreateInvoice({
               marginBottom: 14,
             }}
           >
-            {" "}
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: 8,
-                marginBottom: 4,
-              }}
-            >
-              {" "}
-            </div>{" "}
             {aiSummaryEnabled && linkedServiceRecordId && (
               <div
                 style={{
@@ -9604,26 +8006,6 @@ function CreateInvoice({
                 marginBottom: 14,
               }}
             >
-              {" "}
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 8,
-                  marginBottom: 4,
-                }}
-              >
-                {" "}
-                <label
-                  style={{
-                    display: "block",
-                  }}
-                  className="text-ui-body text-ink-secondary"
-                >
-                  Email thank-you (optional)
-                </label>{" "}
-              </div>{" "}
               <div
                 style={{
                   position: "relative",
@@ -9637,7 +8019,6 @@ function CreateInvoice({
                       setEmailMessage(e.target.value.slice(0, 800))
                     }
                     rows={2}
-                    placeholder="A short, warm thank-you note for the invoice email."
                     style={{
                       resize: "vertical",
                     }}
@@ -9672,8 +8053,7 @@ function CreateInvoice({
                 }}
                 className="text-ui-body text-ink-secondary"
               >
-                Appears in the invoice email, below the service summary — not on
-                the PDF.
+                Shown in the email, not on the PDF.
               </div>{" "}
             </div>
           )}{" "}
@@ -9683,14 +8063,6 @@ function CreateInvoice({
             }}
           >
             {" "}
-            <div
-              style={{
-                marginBottom: 6,
-              }}
-              className="text-ui-body text-ink-secondary"
-            >
-              {editMode ? "Due date" : "Schedule"}
-            </div>{" "}
             <div
               style={{
                 display: "grid",
@@ -9846,14 +8218,7 @@ function CreateInvoice({
         {" "}
         <Card className="p-4">
           {" "}
-          <div
-            style={{
-              marginBottom: 4,
-            }}
-            className="text-ui-body font-medium text-zinc-900"
-          >
-            Invoice summary
-          </div>{" "}
+          <h2 className="m-0 mb-1 text-18 font-medium text-zinc-900">Invoice summary</h2>
           <div
             style={{
               marginBottom: 12,
@@ -9933,24 +8298,17 @@ function CreateInvoice({
               </span>{" "}
             </div>{" "}
           </div>{" "}
-          <Button
+          <TapButton
             onClick={editMode ? handleSave : handleCreate}
             style={{
               width: "100%",
               marginBottom: 14,
             }}
-            onClickCapture={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-              })
-            }
-            className="min-w-11"
             disabled={builderBusy || dictationPending}
             loading={saving}
-            variant="primary"
           >
             {primaryActionLabel}
-          </Button>
+          </TapButton>
           {lineItems
             .filter((i) => i.description)
             .map((item, i) => {
@@ -9969,14 +8327,14 @@ function CreateInvoice({
                     {item.quantity > 1 ? ` x${item.quantity}` : ""}
                   </span>{" "}
                   <span style={summaryAmountStyle}>
-                    {amount < 0 ? "-" : ""}${Math.abs(amount).toFixed(2)}
+                    {amount < 0 ? "-" : ""}{fmtMoney(Math.abs(amount))}
                   </span>{" "}
                 </div>
               );
             })}
           <div
             style={{
-              borderTop: "1px solid #E4E4E7",
+              borderTop: "1px solid var(--border-default)",
               marginTop: 12,
               paddingTop: 12,
             }}
@@ -9986,7 +8344,7 @@ function CreateInvoice({
               {" "}
               <span style={summaryLabelStyle}>Subtotal</span>
               <span style={summaryAmountStyle}>
-                ${subtotal.toFixed(2)}
+                {fmtMoney(subtotal)}
               </span>{" "}
             </div>
             {lineDiscountAmt > 0 && (
@@ -9994,7 +8352,7 @@ function CreateInvoice({
                 {" "}
                 <span style={summaryLabelStyle}>Line-item discounts</span>
                 <span style={summaryAmountStyle}>
-                  -${lineDiscountAmt.toFixed(2)}
+                  -{fmtMoney(lineDiscountAmt)}
                 </span>{" "}
               </div>
             )}
@@ -10004,7 +8362,7 @@ function CreateInvoice({
                 <span style={summaryLabelStyle}>
                   Tax ({Math.round(taxRate * 100)}%)
                 </span>
-                <span style={summaryAmountStyle}>${tax.toFixed(2)}</span>{" "}
+                <span style={summaryAmountStyle}>{fmtMoney(tax)}</span>{" "}
               </div>
             )}
             <div
@@ -10012,14 +8370,14 @@ function CreateInvoice({
                 ...summaryRowStyle(18, 700),
                 marginTop: 8,
                 paddingTop: 8,
-                borderTop: "2px solid #18181B",
+                borderTop: "2px solid var(--text-primary)",
               }}
             >
               {" "}
               <span style={summaryLabelStyle}>
                 {taxOnSave ? "Total before tax" : "Total"}
               </span>
-              <span style={summaryAmountStyle}>${total.toFixed(2)}</span>{" "}
+              <span style={summaryAmountStyle}>{fmtMoney(total)}</span>{" "}
             </div>
           </div>{" "}
         </Card>{" "}
@@ -10112,8 +8470,8 @@ export function combinedReminderControls(customerSchedule) {
     return [
       {
         control: "resume",
-        label: "Resume combined",
-        confirmText: why
+        label: "Resume combined reminders",
+        message: why
           ? `Resume combined reminders for this customer? They were paused ${why}.`
           : "Resume combined reminders for this customer?",
       },
@@ -10122,14 +8480,16 @@ export function combinedReminderControls(customerSchedule) {
   return [
     {
       control: "pause",
-      label: "Pause combined",
-      promptText:
-        'Why pause combined reminders for this customer? (e.g. "customer said they\'ll pay Friday")',
+      label: "Pause combined reminders",
+      message: "Pause the combined reminders for this customer? They cover every overdue invoice.",
+      asksReason: true,
     },
   ];
 }
 
-function FollowupPanel({ invoiceId, showToast, isMobile }) {
+const ASK_REASON = { input: "Reason (optional)", optional: true };
+function FollowupPanel({ invoiceId, showToast }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
   const busyRef = useRef(false);
   const loadSeqRef = useRef(0);
   const [data, setData] = useState(null);
@@ -10225,31 +8585,25 @@ function FollowupPanel({ invoiceId, showToast, isMobile }) {
   const combinedSummary = combinedReminderSummary(data.customerSchedule);
   const combinedControls = combinedReminderControls(data.customerSchedule);
   const sendNowPlan = followupSendNowPlan(data);
+  const askThenAct = async (path, message, confirmLabel) => {
+    const reason = await confirm(message, { ...ASK_REASON, confirmLabel });
+    if (reason !== null) act(path, { reason });
+  };
+  const sendNow = async () => {
+    if (await confirm(sendNowPlan.confirmText, { confirmLabel: "Send now" }))
+      act("send-now", sendNowPlan.body);
+  };
+  const askThenActCombined = async ({ control, label, message, asksReason }) => {
+    const answer = await confirm(message, { ...(asksReason && ASK_REASON), confirmLabel: label });
+    if (answer === null || answer === false) return;
+    actCombined(data.customerSchedule.customerId, control, asksReason ? { reason: answer } : undefined);
+  };
   return (
-    <div className="mt-3 p-3 rounded-md bg-zinc-50 border border-solid border-zinc-200">
-      {" "}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 10,
-          flexWrap: "wrap",
-          gap: 8,
-        }}
-      >
-        {" "}
-        <div className="text-ui-body font-medium text-zinc-900">
-          Automated follow-ups
-        </div>
-        {seq ? (
-          <Badge className="max-w-full whitespace-normal">
-            {seq.status.replace("_", " ")}
-          </Badge>
-        ) : (
-          <Badge className="max-w-full whitespace-normal">not scheduled</Badge>
-        )}
-      </div>
+    <RowPanel
+      title="Automated follow-ups"
+      aside={<Badge>{seq ? seq.status.replace("_", " ") : "not scheduled"}</Badge>}
+    >
+      {confirmDialog}
       {!seq && combinedSummary && (
         <div
           style={{
@@ -10302,165 +8656,47 @@ function FollowupPanel({ invoiceId, showToast, isMobile }) {
           )}
         </div>
       )}
-      <div
-        style={{
-          display: "flex",
-          gap: 6,
-          flexWrap: "wrap",
-        }}
-      >
-        {seq && seq.status === "active" && (
-          <>
-            {" "}
-            <Button
-              disabled={busy}
-              onClick={() => {
-                const reason = prompt(
-                  'Why pause? (e.g. "customer said they\'ll pay Friday")',
-                );
-                if (reason !== null)
-                  act("pause", {
-                    reason,
-                  });
-              }}
-              variant={"secondary"}
-              onClickCapture={(event) =>
-                event.currentTarget.focus({
-                  preventScroll: true,
-                })
-              }
-              className="min-w-11"
-            >
-              Pause
-            </Button>{" "}
-            <Button
-              disabled={busy}
-              onClick={() => {
-                if (confirm(sendNowPlan.confirmText))
-                  act("send-now", sendNowPlan.body);
-              }}
-              variant={"primary"}
-              onClickCapture={(event) =>
-                event.currentTarget.focus({
-                  preventScroll: true,
-                })
-              }
-              className="min-w-11"
-            >
-              Send next now
-            </Button>{" "}
-            <Button
-              disabled={busy}
-              onClick={() => {
-                const reason = prompt(
-                  'Why stop? (e.g. "waived", "customer disputed")',
-                );
-                if (reason !== null)
-                  act("stop", {
-                    reason,
-                  });
-              }}
-              variant={"secondary"}
-              onClickCapture={(event) =>
-                event.currentTarget.focus({
-                  preventScroll: true,
-                })
-              }
-              className="min-w-11"
-            >
-              Stop
-            </Button>{" "}
-          </>
-        )}
-        {seq && (seq.status === "paused" || seq.status === "autopay_hold") && (
-          <>
-            {" "}
-            <Button
-              disabled={busy}
-              onClick={() => act("resume")}
-              variant={"secondary"}
-              onClickCapture={(event) =>
-                event.currentTarget.focus({
-                  preventScroll: true,
-                })
-              }
-              className="min-w-11"
-            >
-              Resume
-            </Button>{" "}
-            <Button
-              disabled={busy}
-              onClick={() => {
-                if (confirm(sendNowPlan.confirmText))
-                  act("send-now", sendNowPlan.body);
-              }}
-              variant={"primary"}
-              onClickCapture={(event) =>
-                event.currentTarget.focus({
-                  preventScroll: true,
-                })
-              }
-              className="min-w-11"
-            >
-              Send now
-            </Button>{" "}
-          </>
-        )}
-      </div>{" "}
-      {combinedControls.length > 0 && (
-        <div
-          style={{
-            marginTop: 10,
-            paddingTop: 10,
-            borderTop: "1px solid #E4E4E7",
-          }}
-        >
-          <div
-            style={{
-              marginBottom: 6,
-            }}
-            className="text-ui-body text-ink-secondary"
+      {seq?.status === "active" && (
+        <div className="u-mobile-slider flex gap-2">
+          <TapButton disabled={busy} onClick={sendNow}>
+            Send next now
+          </TapButton>
+          <TapButton
+            disabled={busy}
+            onClick={() => askThenAct("pause", "Pause the reminders for this invoice?", "Pause")}
           >
-            Combined reminders (all of this customer's overdue invoices)
-          </div>
-          <div
-            style={{
-              display: "flex",
-              gap: 6,
-              flexWrap: "wrap",
-            }}
+            Pause
+          </TapButton>
+          <TapButton
+            disabled={busy}
+            onClick={() => askThenAct("stop", "Stop the reminders for this invoice?", "Stop")}
+            variant="ghost"
           >
-            {combinedControls.map((c) => (
-              <Button
-                key={c.control}
-                disabled={busy}
-                onClick={() => {
-                  const customerId = data.customerSchedule.customerId;
-                  if (c.promptText) {
-                    const reason = prompt(c.promptText);
-                    if (reason !== null)
-                      actCombined(customerId, c.control, {
-                        reason,
-                      });
-                    return;
-                  }
-                  if (c.confirmText && !confirm(c.confirmText)) return;
-                  actCombined(customerId, c.control);
-                }}
-                variant={"secondary"}
-                onClickCapture={(event) =>
-                  event.currentTarget.focus({
-                    preventScroll: true,
-                  })
-                }
-                className="min-w-11"
-              >
-                {c.label}
-              </Button>
-            ))}
-          </div>
+            Stop
+          </TapButton>
         </div>
       )}
-    </div>
+      {(seq?.status === "paused" || seq?.status === "autopay_hold") && (
+        <div className="grid grid-cols-2 gap-2 md:max-w-md">
+          <TapButton disabled={busy} onClick={() => act("resume")}>
+            Resume
+          </TapButton>
+          <TapButton disabled={busy} onClick={sendNow}>
+            Send now
+          </TapButton>
+        </div>
+      )}
+      {combinedControls.map((control) => (
+        <TapButton
+          key={control.control}
+          disabled={busy}
+          onClick={() => askThenActCombined(control)}
+          className="w-full md:w-auto"
+        >
+          {control.label}
+        </TapButton>
+      ))}
+    </RowPanel>
   );
+
 }

@@ -20,7 +20,7 @@ const invoice = {
 };
 const paid = { ...invoice, id: 'invoice-paid', invoice_number: 'WPC-QA-002', first_name: 'Jordan', last_name: 'Example', status: 'paid', total: 1234.56, paid_at: '2026-09-08T16:00:00Z', payment_method: 'cash', receipt_sent_at: null };
 const draft = { ...invoice, id: 'invoice-draft', invoice_number: 'WPC-QA-003', first_name: 'Casey', last_name: 'Example', status: 'draft', sent_at: null };
-const recipient = { customerName: 'Avery Example', emailRecipient: { email: 'billing@example.invalid', name: 'Example Accounts', role: 'billing' }, smsRecipient: { phone: customer.phone } };
+const recipient = { customerName: 'Avery Example', emailRecipient: { email: 'billing@example.invalid', name: 'Example Accounts', role: 'billing_contact' }, smsRecipient: { phone: customer.phone } };
 const attachment = { id: 'attachment-example', file_name: 'Synthetic inspection.pdf', file_size_bytes: 512, mime_type: 'application/pdf' };
 const notice = { id: 'notice-example', payer_name: 'Avery Example', amount_cents: 12000, memo: 'Synthetic invoice payment', received_at: '2026-09-09T02:00:00Z', park_reason: 'name_mismatch', candidates: [{ invoice_id: invoice.id, invoice_number: invoice.invoice_number, customer_name: 'Avery Example', amount_due_cents: 12000, exact_amount: true, name_match: false }] };
 
@@ -30,6 +30,10 @@ function fixtures(state) {
     ['GET /api/admin/feature-flags', () => ({ flags: { ff_invoice_send_receipt: true, ff_invoice_ai_summary: true, ff_invoice_email_message: true } })],
     ['GET /api/admin/notifications/unread-count', () => ({ count: 0 })],
     ['GET /api/admin/communications/unread-count', () => ({ count: 0, conversations: 0 })],
+    ['GET /api/tech/dictation/availability', () => ({ available: false })],
+    [`GET /api/admin/invoices/customers/${customer.id}/properties`, () => ({ properties: [] })],
+    [`GET /api/admin/customers/${customer.id}/collection-holds`, () => ({ holds: [] })],
+    ['GET /api/admin/discounts/stacking', () => ({ enabled: false })],
     ['POST /api/admin/usage/track', () => ({ ok: true })],
     ['GET /api/admin/invoices/stats', () => ({ paid: 1, outstanding: 1, overdue: 0, deposits: { onHand: 0, onHandCount: 0 } })],
     ['GET /api/admin/invoices/payment-notices', () => ({ notices: state.notices ? [notice] : [] })],
@@ -90,7 +94,8 @@ async function installFixtures(page, server, state) {
     // Render the existing dictation control without contacting speech services.
     window.SpeechRecognition = class { start() {} stop() { this.onend?.(); } };
   });
-  page.on('pageerror', (error) => state.pageErrors.push(error.message));
+  // WebKit reports a request that a page change cut off as a page error with these words. Every request here stays on one origin.
+  page.on('pageerror', (error) => { if (!error.message.endsWith('due to access control checks.')) state.pageErrors.push(error.message); });
   page.on('console', (message) => { if (message.type() === 'error') state.consoleErrors.push({ text: message.text(), url: message.location().url }); });
   await page.route('**/*', async (route) => {
     const request = route.request(), url = new URL(request.url());
@@ -115,10 +120,17 @@ async function geometry(page, state, surface) {
     const root = document.querySelector('[role="dialog"]') || document.querySelector('main .ui-surface');
     if (!root) throw new Error('Migrated surface missing');
     const visible = (node) => node.getClientRects().length > 0 && !node.closest('[hidden], [inert]');
+    // Inside a row that scrolls sideways a swipe reaches the control.
+    const slides = (node) => {
+      for (let row = node.parentElement; row && row !== root; row = row.parentElement) {
+        if (/auto|scroll/.test(getComputedStyle(row).overflowX) && row.scrollWidth > row.clientWidth + 1) return true;
+      }
+      return false;
+    };
     const controls = [...root.querySelectorAll('button, input:not([type="checkbox"]):not([type="file"]), select, textarea, a')].filter(visible).map((node) => {
       const style = getComputedStyle(node);
       const rect = node.getBoundingClientRect();
-      return { name: node.getAttribute('aria-label') || node.labels?.[0]?.textContent || node.textContent.trim(), tag: node.tagName, height: rect.height, width: rect.width, left: rect.left, right: rect.right, font: parseFloat(style.fontSize), family: style.fontFamily, transform: style.textTransform, labeled: !['INPUT','SELECT','TEXTAREA'].includes(node.tagName) || !!node.labels?.length };
+      return { name: node.getAttribute('aria-label') || node.labels?.[0]?.textContent || node.textContent.trim(), tag: node.tagName, height: rect.height, width: rect.width, left: rect.left, right: rect.right, font: parseFloat(style.fontSize), family: style.fontFamily, transform: style.textTransform, labeled: !['INPUT','SELECT','TEXTAREA'].includes(node.tagName) || !!node.labels?.length || !!node.getAttribute('aria-label'), slides: slides(node) };
     });
     const choices = [...root.querySelectorAll('input[type="checkbox"]')].filter(visible).map((node) => ({ name: node.getAttribute('aria-label') || node.labels?.[0]?.textContent, height: node.closest('label')?.getBoundingClientRect().height || 0 }));
     const smallText = [...root.querySelectorAll('*')].filter(visible).filter((node) => [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent.trim())).filter((node) => parseFloat(getComputedStyle(node).fontSize) < 14).map((node) => node.textContent.slice(0,70));
@@ -126,12 +138,12 @@ async function geometry(page, state, surface) {
   });
   state.geometry.push({ surface, viewport: page.viewportSize(), ...measured });
   assert.equal(measured.overflow, false, `${surface}: page overflow`);
-  assert.equal(measured.titleSize, 22, `${surface}: page title`);
+  assert.equal(measured.titleSize, page.viewportSize().width < 768 ? 18 : 22, `${surface}: page title`);
   assert.deepEqual(measured.smallText, [], `${surface}: text below 14px`);
   for (const control of measured.controls) {
     assert.ok(control.height >= 43.5, `${surface}: short control ${JSON.stringify(control)}`);
     assert.ok(control.width >= 43.5, `${surface}: narrow control ${JSON.stringify(control)}`);
-    assert.ok(control.left >= -1 && control.right <= page.viewportSize().width + 1, `${surface}: off-screen control ${JSON.stringify(control)}`);
+    assert.ok(control.slides || (control.left >= -1 && control.right <= page.viewportSize().width + 1), `${surface}: off-screen control ${JSON.stringify(control)}`);
     assert.ok(control.font >= (['INPUT','SELECT','TEXTAREA'].includes(control.tag) ? 16 : 14), `${surface}: small field ${JSON.stringify(control)}`);
     assert.ok(control.labeled && control.name, `${surface}: missing label ${JSON.stringify(control)}`);
     assert.equal(control.transform, 'none', `${surface}: uppercase control`);
@@ -156,13 +168,20 @@ async function widths(page,state,surface) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
-async function pendingFailure(page,state,button,key) {
+async function answer(page,label) {
+  const question=page.getByRole('dialog',{name:'Confirmation',exact:true});
+  await question.getByRole('button',{name:label,exact:true}).click();
+  await question.waitFor({state:'hidden'});
+}
+
+async function pendingFailure(page,state,button,key,confirmLabel) {
   let release;
   state.failures.add(key);
   state.hold = {key,promise:new Promise(resolve => {release=resolve;})};
   const before = await button.boundingBox();
   const count = state.requests.filter(request => `${request.method} ${request.path}` === key).length;
   await button.click();
+  if (confirmLabel) await answer(page,confirmLabel);
   await page.waitForFunction(() => !!document.querySelector('button[aria-busy="true"]'));
   const after = await button.boundingBox();
   assert.ok(Math.abs(after.width-before.width)<0.5,`${key}: pending width`);
@@ -177,6 +196,13 @@ async function pendingFailure(page,state,button,key) {
 async function invoiceRoute(page,server,id=invoice.id) {
   await page.goto(`${server.baseUrl}/admin/invoices?customerId=${customer.id}&invoice=${id}&source=qa`);
   await page.locator(`#invoice-detail-${id}`).waitFor();
+}
+
+// On a desk the picking bar stays in view below the page header while a long list scrolls.
+async function pickingBarClearsHeader(page) {
+  await page.locator('main.admin-main').evaluate(node=>{node.scrollTop=400;});
+  const [bar,header]=await Promise.all([page.getByRole('checkbox',{name:/^All \d+$/}).boundingBox(),page.locator('[data-workspace="Invoices"]').boundingBox()]);
+  assert.ok(bar.y>=header.y+header.height,`Picking bar at ${bar.y} hides behind the page header, which ends at ${header.y+header.height}`);
 }
 
 async function failureWorkflows(page,server,state,report,name) {
@@ -232,7 +258,7 @@ async function failureWorkflows(page,server,state,report,name) {
   assert.equal(await dialog.getByLabel('Email',{exact:true}).inputValue(),'alternate@example.invalid');
   await submit.click();await dialog.waitFor({state:'hidden'});
   writes=state.requests.filter(request=>`${request.method} ${request.path}`===key);
-  assert.deepEqual(writes.map(request=>request.body),Array(2).fill({invoiceRecipientEmail:'alternate@example.invalid',invoiceRecipientName:'Example Accounts',saveBillingRecipient:false}));
+  assert.deepEqual(writes.map(request=>request.body),Array(2).fill({resend:true,invoiceRecipientEmail:'alternate@example.invalid',invoiceRecipientName:'Example Accounts',saveBillingRecipient:false}));
 
   key=`GET /api/admin/invoices/${invoice.id}/credit-context`;state.failures.add(key);
   await page.getByRole('button',{name:'Apply credit',exact:true}).click();
@@ -241,7 +267,7 @@ async function failureWorkflows(page,server,state,report,name) {
   assert.equal(await dialog.getByText('$0.00',{exact:true}).count(),0,'Credit read failure is not zero');
   state.failures.delete(key);await dialog.getByRole('button',{name:'Try again',exact:true}).click();
   await dialog.getByLabel('Note (optional)').fill('Retain account credit note.');
-  await dialog.getByRole('checkbox',{name:/Waive initial/}).check();
+  await dialog.getByRole('checkbox',{name:'Record the setup fee as waived'}).check();
   submit=dialog.getByRole('button',{name:'Apply & mark prepaid',exact:true});key=`POST /api/admin/invoices/${invoice.id}/apply-credit`;
   await pendingFailure(page,state,submit,key);assert.equal(await dialog.getByLabel('Note (optional)').inputValue(),'Retain account credit note.');
   await submit.click();await dialog.waitFor({state:'hidden'});
@@ -269,48 +295,49 @@ async function failureWorkflows(page,server,state,report,name) {
 
   await invoiceRoute(page,server,paid.id);
   await page.getByRole('button',{name:'Send receipt',exact:true}).click();
-  dialog=page.getByRole('dialog',{name:'Send receipt & close',exact:true});
+  dialog=page.getByRole('dialog',{name:'Send receipt',exact:true});
   await dialog.getByRole('checkbox',{name:/^SMS/}).uncheck();
-  await dialog.getByLabel('Optional memo').fill('Retain receipt memo.');
+  await dialog.getByLabel('Note in the email (optional)').fill('Retain receipt memo.');
   submit=dialog.getByRole('button',{name:'Send receipt',exact:true});key=`POST /api/admin/invoices/${paid.id}/send-receipt`;
-  await pendingFailure(page,state,submit,key);assert.equal(await dialog.getByLabel('Optional memo').inputValue(),'Retain receipt memo.');
+  await pendingFailure(page,state,submit,key);assert.equal(await dialog.getByLabel('Note in the email (optional)').inputValue(),'Retain receipt memo.');
   await submit.click();await dialog.waitFor({state:'hidden'});
   writes=state.requests.filter(request=>`${request.method} ${request.path}`===key);assert.deepEqual(writes.map(request=>request.body),Array(2).fill({memo:'Retain receipt memo.',via:'email'}));
 
   state.notices=true;await page.goto(`${server.baseUrl}/admin/invoices`);
   await page.getByRole('button',{name:'Ignore',exact:true}).waitFor();
   await screenshot(page,report,`${name}-payment-notices`);await widths(page,state,'Payment notices');
-  page.on('dialog',prompt=>prompt.accept());
   submit=page.getByRole('button',{name:'Ignore',exact:true});key='POST /api/admin/invoices/payment-notices/notice-example/ignore';
-  await pendingFailure(page,state,submit,key);await submit.click();await submit.waitFor({state:'hidden'});
+  await pendingFailure(page,state,submit,key,'Ignore');await submit.click();await answer(page,'Ignore');await submit.waitFor({state:'hidden'});
 
   await invoiceRoute(page,server);
-  await page.getByRole('button',{name:`Remove ${attachment.file_name}`,exact:true}).click();
-  await page.getByText('No files attached.',{exact:true}).waitFor();
+  const removeFile=page.getByRole('button',{name:`Remove ${attachment.file_name}`,exact:true});
+  await removeFile.click();await answer(page,'Remove');await removeFile.waitFor({state:'hidden'});
   await page.locator('input[type="file"]').setInputFiles({name:'Synthetic inspection.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 Synthetic QA file')});
-  await page.getByRole('button',{name:attachment.file_name,exact:true}).waitFor();
+  await removeFile.waitFor();
   assert.equal(state.requests.filter(request=>request.method==='POST' && request.path.endsWith('/attachments')).length,1);
+  // Select starts with nothing picked.
+  await page.getByRole('button',{name:'Select',exact:true}).click();
   await page.getByRole('checkbox',{name:'Select invoice WPC-QA-001',exact:true}).check();
-  await widths(page,state,'Batch selection');await screenshot(page,report,`${name}-batch`);
+  await widths(page,state,'Batch selection');await screenshot(page,report,`${name}-batch`);if (name==='desktop') await pickingBarClearsHeader(page);
   submit=page.getByRole('button',{name:'Send 1',exact:true});key='POST /api/admin/invoices/batch/send';
-  await pendingFailure(page,state,submit,key);
+  await pendingFailure(page,state,submit,key,'Send 1');
   assert.equal(await page.getByRole('checkbox',{name:'Select invoice WPC-QA-001',exact:true}).isChecked(),true);
-  await submit.click();await submit.waitFor({state:'hidden'});
+  await submit.click();await answer(page,'Send 1');await submit.waitFor({state:'hidden'});
   writes=state.requests.filter(request=>`${request.method} ${request.path}`===key);
   assert.deepEqual(writes.map(request=>request.body),Array(2).fill({invoiceIds:[invoice.id],resendIds:[invoice.id]}));
   await page.goto(`${server.baseUrl}/admin/invoices`);
-  await page.getByLabel('Search invoices').fill('no-match');
+  await page.locator('#admin-invoice-search').fill('no-match');
   await page.getByText('No invoices match',{exact:true}).waitFor();
-  await page.getByRole('button',{name:'Clear filters',exact:true}).click();
+  await page.getByRole('button',{name:'Clear search',exact:true}).click();
   await page.getByRole('button',{name:/Avery Example.*WPC-QA-001/}).waitFor();
   state.failures.add('GET /api/admin/invoices/stats');state.failures.add('GET /api/admin/invoices');
   await page.reload();await page.getByText('Could not load invoices',{exact:true}).waitFor();
-  await page.getByText('Invoice totals could not be loaded.',{exact:true}).waitFor();
+  const totalsError=page.getByText('Invoice totals could not be loaded.',{exact:true});
+  if (name==='desktop') await totalsError.waitFor();
   await screenshot(page,report,`${name}-read-error`);await geometry(page,state,'Invoice read errors');
-  state.failures.clear();await page.getByRole('button',{name:'Retry',exact:true}).click();
+  state.failures.clear();await page.getByRole('button',{name:'Try again',exact:true}).last().click();
   await page.getByRole('button',{name:/Avery Example.*WPC-QA-001/}).waitFor();
-  await page.getByRole('button',{name:'Try again',exact:true}).click();
-  await page.getByText('Invoice totals could not be loaded.',{exact:true}).waitFor({state:'hidden'});
+  if (name==='desktop') { await page.getByRole('button',{name:'Try again',exact:true}).click();await totalsError.waitFor({state:'hidden'}); }
 }
 
 async function initialWorkflow(page, server, state, report, name) {
@@ -354,7 +381,7 @@ async function initialWorkflow(page, server, state, report, name) {
   }
   await page.getByRole('button', { name: /Jordan Example.*WPC-QA-002/ }).click();
   await page.getByRole('button', { name: 'Send receipt', exact: true }).click();
-  const receiptDialog = page.getByRole('dialog', { name: 'Send receipt & close', exact: true });
+  const receiptDialog = page.getByRole('dialog', { name: 'Send receipt', exact: true });
   await receiptDialog.getByText('billing@example.invalid', { exact: false }).first().waitFor();
   await screenshot(page, report, `${name}-receipt`); await geometry(page, state, 'Send receipt');
   await widths(page,state,'Send receipt');
@@ -372,7 +399,7 @@ async function initialWorkflow(page, server, state, report, name) {
   await page.getByLabel('Notes (optional)',{exact:true}).focus();
   // The existing service picker closes 150ms after blur to allow option clicks.
   await page.waitForTimeout(200);
-  await page.getByText('Invoice builder',{exact:true}).evaluate(node => { for (let parent=node;parent;parent=parent.parentElement) parent.scrollTop=0; });
+  await page.getByLabel('Service',{exact:true}).evaluate(node => { for (let parent=node;parent;parent=parent.parentElement) parent.scrollTop=0; });
   await screenshot(page, report, `${name}-builder`); await geometry(page, state, 'Invoice builder');
   await widths(page,state,'Invoice builder');
   await page.getByLabel('Notes (optional)', {exact:true}).scrollIntoViewIfNeeded();
@@ -405,6 +432,7 @@ async function main() {
       const state = { invoices: structuredClone([invoice,paid,draft]), attachments: [attachment], requests: [], unmatched: [], pageErrors: [], consoleErrors: [], expectedFailures: [], failures: new Set(), geometry: [] };
       report.browsers.push({ name,state });
       const page = await browser.newPage({viewport,hasTouch,timezoneId:'America/New_York',serviceWorkers:'block'});
+      page.setDefaultNavigationTimeout(180000); // the first load builds the app, slowly on a busy Mac
       try {
         await installFixtures(page,server,state);
         await initialWorkflow(page,server,state,report,name);

@@ -38,6 +38,7 @@ function chainFor(table, preds = []) {
   let op = 'select';
   let value;
   let first = false;
+  let counted = false;
   const rows = () => tables[table].filter((row) => preds.every((p) => p(row)));
   const chain = {
     where(a, b, c) {
@@ -49,6 +50,7 @@ function chainFor(table, preds = []) {
       return chain;
     },
     whereIn(key, list) { preds.push((row) => list.includes(row[key])); return chain; },
+    whereRaw() { return chain; },
     first() { first = true; return chain; },
     update(data) { op = 'update'; value = data; return chain; },
     count() { op = 'count'; return chain; },
@@ -56,13 +58,14 @@ function chainFor(table, preds = []) {
     orderBy() { return chain; },
     offset() { return chain; },
     limit() { return chain; },
-    select() { return chain; },
+    // The inbox list asks for its columns and the whole count on each row.
+    select(columns) { counted = Array.isArray(columns); return chain; },
     then(resolve, reject) {
       return Promise.resolve().then(() => {
         const matched = rows();
         if (op === 'update') { matched.forEach((row) => Object.assign(row, value)); return matched.length; }
         if (op === 'count') return [{ count: String(matched.length) }];
-        return first ? (matched[0] ? { ...matched[0] } : undefined) : matched.map((row) => ({ ...row }));
+        return first ? (matched[0] ? { ...matched[0] } : undefined) : matched.map((row) => ({ ...row, ...(counted && { total: matched.length }) }));
       }).then(resolve, reject);
     },
   };
@@ -81,6 +84,7 @@ function installDb() {
     if (!(table in tables)) throw new Error(`Unexpected table ${table}`);
     return chainFor(table);
   });
+  db.raw = (sql) => sql;
 }
 
 const handler = (method, path) => router.stack
@@ -121,6 +125,18 @@ describe('label actions ask Gmail first', () => {
     expect(res.body).toEqual(response);
     expect(row()[field]).toBe(true);
     expect(gmail[method]).toHaveBeenCalledWith('gmail-1', ...(action === 'read' ? [[], ['UNREAD']] : action === 'star' ? [['STARRED'], []] : []));
+  });
+
+  test('trash also takes the Gmail label, so the mail leaves the Archived list before the next sync', async () => {
+    row().label_ids = ['INBOX', 'IMPORTANT'];
+    await call('post', '/message/:id/trash');
+    expect(JSON.parse(row().label_ids)).toEqual(['IMPORTANT', 'TRASH']);
+  });
+
+  test.each(['spam_quarantined', 'spam_quarantine_ambiguous', 'spam_reclass_retry'])('trash takes %s mail out of the spam hold', async (held) => {
+    row().auto_action = held;
+    await call('post', '/message/:id/trash');
+    expect(row().auto_action).toBe('spam_trashed_manual');
   });
 
   test.each(ACTIONS)('%s: a message Gmail no longer has (404) keeps the portal change', async (action, method, field) => {

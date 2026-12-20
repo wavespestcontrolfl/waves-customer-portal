@@ -1,7 +1,9 @@
+// admin-ui-standard: v1
 import { useState, useEffect, useRef } from "react";
-import { Upload, X } from "lucide-react";
-import { ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogTitle, Field, Input, Textarea } from "../ui";
-import { etDateString } from "../../lib/timezone";
+import { Trash2, Upload } from "lucide-react";
+import { ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Textarea } from "../ui";
+import { fmtMoney } from "../../lib/money";
+import { etDateString, formatETDateOnly } from "../../lib/timezone";
 
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 const ALLOWED_PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -14,8 +16,8 @@ const isCollectibleInvoice = (inv, orphanMode = false) => {
   if (!inv || CLOSED_STATUSES.has(st) || inv.payer_statement_id || UNCOLLECTIBLE_STAMP_RE.test(String(inv.scheduled_send_error || "")) || dueCentsOf(inv) <= 0) return false;
   return !orphanMode || (ORPHAN_OPEN_STATUSES.has(st) && !(Number(inv.amount_paid || 0) > 0) && !inv.payer_id);
 };
-const fmtCents = (cents) => `$${(Number(cents || 0) / 100).toFixed(2)}`;
-const parseDollarsToCents = (raw) => { const m = /^\$?\s*(\d+(?:\.\d{1,2})?)\s*$/.exec(String(raw || "").trim()); return m ? Math.round(Number(m[1]) * 100) : 0; };
+const fmtCents = (cents) => fmtMoney(Number(cents || 0) / 100);
+const parseDollarsToCents = (raw) => { const m = /^\$?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)$/.exec(String(raw || "").trim()); return m ? Math.round(Number(m[1].replaceAll(",", "")) * 100) : 0; };
 const validatePhoto = (f) => (!f ? "" : f.size > MAX_PHOTO_BYTES ? "Check photo must be 10 MB or smaller." : f.type && !ALLOWED_PHOTO_TYPES.has(f.type) ? "Upload a JPG, PNG, or WebP front check photo." : "");
 function buildCheckFormData({ customerId, selectedInvoices, submitCents, checkNumber, receivedDate, note, photo, allowDuplicate, orphanId }) {
   const fd = new FormData();
@@ -33,14 +35,14 @@ function buildCheckFormData({ customerId, selectedInvoices, submitCents, checkNu
 function CustomerPicker({ query, setQuery, results, loading, onPick, disabled }) {
   return (
     <div className="space-y-2">
-      <Field label="Customer" htmlFor="check-customer-search"><Input id="check-customer-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search customer by name, email, or phone…" disabled={disabled} /></Field>
+      <Field label="Customer" htmlFor="check-customer-search"><SearchInput aria-label="Customer" value={query} onChange={(e) => setQuery(e.target.value)} disabled={disabled} /></Field>
       {loading && <div className="text-ui-body text-ink-secondary">Searching customers…</div>}
       {results.length > 0 && (
         <div className="border-hairline border-zinc-200 rounded-md divide-y divide-zinc-200 max-h-44 overflow-y-auto bg-white">
           {results.map((c) => {
             const fullName = [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || "Customer";
             return (
-              <button key={c.id} type="button" onClick={() => onPick({ id: c.id, name: fullName })} className="w-full text-left px-3 py-2 text-ui-body hover:bg-zinc-50 flex items-center justify-between gap-2 min-w-0">
+              <button key={c.id} type="button" onClick={() => onPick({ id: c.id, name: fullName })} className="flex min-h-11 w-full min-w-0 items-center justify-between gap-2 px-3 text-left text-ui-body hover:bg-zinc-50 u-focus-ring">
                 <span className="font-medium text-zinc-900 truncate">{fullName}</span><span className="text-ink-secondary truncate text-ui-meta">{c.phone || c.email || ""}</span>
               </button>
             );
@@ -72,36 +74,33 @@ function CustomerInvoiceSection({ customer, query, setQuery, search, invState, s
   if (!customer) return <CustomerPicker query={query} setQuery={setQuery} results={search.results} loading={search.loading} onPick={onPickCustomer} disabled={saving} />;
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-200 min-w-0"><div className="font-medium text-zinc-900 truncate">{customer.name}</div><Button type="button" variant="secondary" onClick={onChangeCustomer} disabled={saving}>Change customer</Button></div>
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-200 min-w-0"><div className="font-medium text-zinc-900 truncate">{customer.name}</div><Button variant="ghost" onClick={onChangeCustomer} disabled={saving}>Change</Button></div>
       <Field label="Open invoices paid by this check"><OpenInvoiceList invoices={invState.invoices} loading={invState.loading} error={invState.error} selectedIds={selectedIds} onToggle={onToggleInvoice} disabled={saving} /></Field>
     </div>
   );
 }
 function CheckDetailsFields({ orphanMode, checkAmount, onCheckAmount, checkNumber, onCheckNumber, receivedDate, setReceivedDate, todayEt, photo, onPhotoPick, onClearPhoto, note, setNote, saving }) {
+  const photoInputRef = useRef(null);
   return (
     <>
       <div className={`grid grid-cols-1 gap-3 ${orphanMode ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
-        {!orphanMode && <Field label="Check amount ($)" htmlFor="check-amount-input"><Input id="check-amount-input" inputMode="decimal" value={checkAmount} onChange={(e) => onCheckAmount(e.target.value)} placeholder="e.g. 260.30" disabled={saving} /></Field>}
-        <Field label="Check number (optional)" htmlFor="check-number-input"><Input id="check-number-input" value={checkNumber} onChange={(e) => onCheckNumber(e.target.value)} placeholder="e.g. 1042" maxLength={64} disabled={saving} /></Field>
+        {!orphanMode && <Field label="Check amount ($)" htmlFor="check-amount-input"><Input id="check-amount-input" inputMode="decimal" value={checkAmount} onChange={(e) => onCheckAmount(e.target.value)} disabled={saving} /></Field>}
+        <Field label="Check number (optional)" htmlFor="check-number-input"><Input id="check-number-input" value={checkNumber} onChange={(e) => onCheckNumber(e.target.value)} maxLength={64} disabled={saving} /></Field>
         <Field label="Date received" htmlFor="check-date-input"><Input id="check-date-input" type="date" value={receivedDate} max={todayEt} onChange={(e) => setReceivedDate(e.target.value)} disabled={saving} /></Field>
       </div>
       <div className="space-y-1.5">
-        <div className="text-ui-body font-medium text-zinc-900">Front check photo (optional)</div>
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-2 px-3 py-2 border-hairline border-zinc-300 rounded-md bg-white text-ui-body font-medium text-zinc-900 cursor-pointer hover:bg-zinc-50">
-            <Upload className="w-4 h-4" /><span>{photo ? "Replace photo" : "Upload front photo"}</span>
-            <input type="file" accept="image/jpeg,image/png,image/webp" onChange={onPhotoPick} className="sr-only" disabled={saving} />
-          </label>
-          {photo && (
-            <span className="inline-flex items-center gap-1.5 text-ui-meta text-ink-secondary max-w-full min-w-0">
-              <span className="truncate">{photo.name} ({Math.max(1, Math.round(photo.size / 1024))} KB)</span>
-              <button type="button" onClick={onClearPhoto} aria-label="Remove check photo" className="text-zinc-600 hover:text-zinc-900 p-0.5" disabled={saving}><X className="w-4 h-4" /></button>
-            </span>
-          )}
-        </div>
-        <div className="text-ui-meta text-ink-secondary">Front of check only. Private admin file; never attached to customer invoices.</div>
+        <div className="ui-label">Photo of the front (optional)</div>
+        <input ref={photoInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={onPhotoPick} aria-label="Photo of the front" className="hidden" />
+        <Button onClick={() => photoInputRef.current?.click()} disabled={saving} className="w-full gap-2"><Upload size={18} strokeWidth={1.8} aria-hidden />{photo ? "Replace photo" : "Add photo"}</Button>
+        {photo && (
+          <div className="flex min-w-0 items-center justify-between gap-2 text-ink-secondary">
+            <span className="truncate">{photo.name} ({Math.max(1, Math.round(photo.size / 1024))} KB)</span>
+            <Button variant="ghost" onClick={onClearPhoto} aria-label="Remove check photo" disabled={saving}><Trash2 size={18} strokeWidth={1.8} aria-hidden /></Button>
+          </div>
+        )}
+        <div className="text-ink-secondary">Only the office sees this photo.</div>
       </div>
-      <Field label="Private internal note (optional)" htmlFor="check-note-input"><Textarea id="check-note-input" rows={2} maxLength={400} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Private internal note (never shown to customer)" disabled={saving} /></Field>
+      <Field label="Private internal note (optional)" htmlFor="check-note-input"><Textarea id="check-note-input" rows={2} maxLength={400} value={note} onChange={(e) => setNote(e.target.value)} disabled={saving} /></Field>
     </>
   );
 }
@@ -109,21 +108,14 @@ function footerHintText({ orphanId, submitCents, totalCents }) {
   if (orphanId && submitCents !== totalCents) return `Selected invoices must total ${fmtCents(submitCents)} to match this Capital One deposit.`;
   if (!orphanId && submitCents <= 0) return "Enter the face amount written on the paper check to match the selected invoices.";
   if (!orphanId && totalCents > 0 && submitCents !== totalCents) return `Check amount (${fmtCents(submitCents)}) must match selected invoices (${fmtCents(totalCents)}).`;
-  return "Marks selected invoices paid with no customer message now. Check receipt status or send a receipt manually once the Capital One deposit clears.";
+  return "Marks the selected invoices paid. The customer gets no message now. After the deposit clears, check for a receipt before you send one.";
 }
-function CheckModalFooter({ orphanId, submitCents, totalCents, saving, disabled, dupPrompt, onClose, onSubmit }) {
-  const submitLabel = dupPrompt ? "Record duplicate anyway" : `Record check (${fmtCents(submitCents || totalCents)})`;
+function SelectedTotal({ orphanId, submitCents, totalCents }) {
   return (
-    <>
-      <div className="rounded-md bg-zinc-50 border-hairline border-zinc-200 px-3 py-2.5 text-ui-body text-zinc-700 flex flex-wrap items-center justify-between gap-2">
-        <span>{footerHintText({ orphanId, submitCents, totalCents })}</span>
-        <span className="font-semibold text-zinc-900 u-nums">Selected total: {fmtCents(totalCents)}</span>
-      </div>
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
-        <Button type="button" variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
-        <Button type="button" variant="primary" onClick={onSubmit} disabled={disabled}>{saving ? "Recording…" : submitLabel}</Button>
-      </div>
-    </>
+    <div className="rounded-md bg-zinc-50 border-hairline border-zinc-200 px-3 py-2.5 text-ui-body text-zinc-700">
+      <div className="font-medium text-zinc-900 u-nums">Selected total: {fmtCents(totalCents)}</div>
+      <div>{footerHintText({ orphanId, submitCents, totalCents })}</div>
+    </div>
   );
 }
 async function fetchAllUnpaidInvoices(customerId, adminFetch, orphanMode) {
@@ -168,7 +160,7 @@ function useCustomerSearch(open, customer, query, adminFetch) {
 function resolveOrphanContext(prefill, receivedDate, todayEt) {
   const orphanId = prefill?.orphanId || null; const expectedCents = orphanId ? Number(prefill?.expectedAmountCents || 0) : 0;
   const maxDate = orphanId && prefill?.receivedDate && prefill.receivedDate < todayEt ? prefill.receivedDate : todayEt;
-  const banner = expectedCents ? `Matching Capital One mobile deposit (${fmtCents(expectedCents)} on ${prefill.receivedDate || receivedDate}).` : "";
+  const banner = expectedCents ? `Matching Capital One mobile deposit (${fmtCents(expectedCents)} on ${formatETDateOnly(prefill.receivedDate || receivedDate, { month: "short", day: "numeric", year: "numeric" })}).` : "";
   return { orphanId, expectedCents, maxDate, banner };
 }
 export default function RecordCheckDepositModal({ open, onClose, onRecorded, initialPrefill = null, adminFetch, adminUpload }) {
@@ -193,6 +185,7 @@ export default function RecordCheckDepositModal({ open, onClose, onRecorded, ini
   const selectedInvoices = invState.invoices.filter((inv) => selectedIds.has(inv.id));
   const totalCents = selectedInvoices.reduce((sum, inv) => sum + dueCentsOf(inv), 0);
   const submitCents = orphanId ? expectedCents : parseDollarsToCents(checkAmount);
+  const submitLabel = dupPrompt ? "Record duplicate anyway" : `Record check (${fmtCents(submitCents || totalCents)})`;
   const canSubmit = !saving && selectedInvoices.length > 0 && submitCents > 0 && totalCents === submitCents;
   const toggleInvoice = (id) => { setDupPrompt(false); setSelectedIds((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; }); };
   const onPhotoPick = (e) => { const f = e.target.files?.[0] || null; e.target.value = ""; const p = validatePhoto(f); if (p) { setPhoto(null); setError(p); return; } setError(""); setPhoto(f); };
@@ -210,14 +203,18 @@ export default function RecordCheckDepositModal({ open, onClose, onRecorded, ini
   };
   return (
     <Dialog open={open} onClose={saving ? undefined : onClose} layer={400}>
+      <DialogHeader><DialogTitle>Record paper check</DialogTitle></DialogHeader>
       <DialogBody className="space-y-4 text-ui-body text-zinc-900">
-        <DialogTitle>Record paper check</DialogTitle>
         {banner && <div className="rounded-md bg-zinc-50 border-hairline border-zinc-200 px-3 py-2 text-ui-body text-zinc-800">{banner}</div>}
         {error && <ActionFeedback error>{error}</ActionFeedback>}
         <CustomerInvoiceSection customer={customer} query={query} setQuery={setQuery} search={search} invState={invState} selectedIds={selectedIds} onPickCustomer={(c) => { setCustomer(c); setSelectedIds(new Set()); }} onChangeCustomer={() => { setCustomer(null); setSelectedIds(new Set()); setDupPrompt(false); }} onToggleInvoice={toggleInvoice} saving={saving} />
         <CheckDetailsFields orphanMode={Boolean(orphanId)} checkAmount={checkAmount} onCheckAmount={(v) => { setCheckAmount(v); setDupPrompt(false); }} checkNumber={checkNumber} onCheckNumber={(v) => { setCheckNumber(v); setDupPrompt(false); }} receivedDate={receivedDate} setReceivedDate={setReceivedDate} todayEt={maxDate} photo={photo} onPhotoPick={onPhotoPick} onClearPhoto={() => setPhoto(null)} note={note} setNote={setNote} saving={saving} />
-        <CheckModalFooter orphanId={orphanId} submitCents={submitCents} totalCents={totalCents} saving={saving} disabled={!canSubmit} dupPrompt={dupPrompt} onClose={onClose} onSubmit={submit} />
+        <SelectedTotal orphanId={orphanId} submitCents={submitCents} totalCents={totalCents} />
       </DialogBody>
+      <DialogFooter>
+        <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
+        <Button onClick={submit} disabled={!canSubmit}>{saving ? "Recording…" : submitLabel}</Button>
+      </DialogFooter>
     </Dialog>
   );
 }

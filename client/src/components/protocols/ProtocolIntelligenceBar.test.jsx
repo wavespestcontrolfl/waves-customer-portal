@@ -88,3 +88,41 @@ it("requires a product choice for a partial name and opens a checklist without t
   expect(screen.queryByText("Mix rate")).toBeNull();
   expect(screen.queryByRole("link", { name: "Label" })).toBeNull();
 });
+
+it("opens a document-only reference without a product lookup or an inferred rate", async () => {
+  const reference = { product: "Training Dust", epa: "123-123", documentOnly: true, id: "document-123-123",
+    labelUrl: "https://example.test/dust.pdf", sdsUrl: "https://example.test/safety.pdf",
+    sections: [{ title: "Applications", page: 5 }] };
+  adminFetch.mockClear();
+  adminFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ services, products, references: [reference] }) });
+  render(<ProtocolIntelligenceBar searchParams={new URLSearchParams()} />);
+  await screen.findByText("Monthly service");
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "EPA 123-123" } });
+  fireEvent.click(screen.getByRole("button", { name: /Training Dust/ }));
+  expect(screen.getByRole("link", { name: "Applications · p. 5" })).toHaveAttribute("href", reference.labelUrl + "#page=5");
+  expect(screen.getByRole("link", { name: "Safety sheet" })).toHaveAttribute("href", reference.sdsUrl);
+  fireEvent.click(screen.getByRole("button", { name: "Mix rate" }));
+  expect(screen.getByText(/Rate not verified/)).toBeVisible();
+  expect(screen.queryByText(/Applications/)).toBeNull();
+  expect(adminFetch).toHaveBeenCalledTimes(1);
+});
+
+it("leaves short names as suggestions and distinguishes the archived registration", async () => {
+  const current = { ...products[0], epa: "100-1", searchAlias: "Other title" };
+  const archived = { product: current.product, epa: "100-2", documentOnly: true, id: "document-100-2",
+    labelUrl: "https://example.test/old.pdf", archived: true, documentNote: "Check the container." };
+  adminFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ services, products: [current], references: [archived] }) });
+  render(<ProtocolIntelligenceBar searchParams={new URLSearchParams()} />);
+  await screen.findByText("Monthly service");
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "Other title mix rate" } });
+  fireEvent.submit(search.closest("form"));
+  expect(screen.getByText("Choose the exact product.")).toBeVisible();
+  expect(screen.getByRole("button", { name: /Training A.*100-1/ })).toBeVisible();
+  fireEvent.change(search, { target: { value: "Training A" } });
+  fireEvent.submit(search.closest("form"));
+  fireEvent.click(screen.getByRole("button", { name: /100-2.*Archived/ }));
+  expect(screen.getByText(archived.documentNote)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Archived label" })).toHaveAttribute("href", archived.labelUrl);
+  expect(screen.queryByText("Reviewed passage")).toBeNull();
+});

@@ -443,13 +443,16 @@ describe('Control Tower Business & Billing email filter', () => {
         orderBy() { return q; },
         offset() { return q; },
         limit() { return q; },
-        select() {
-          return Promise.resolve(filterRows());
+        // The inbox list asks for its columns and the whole count on each row.
+        select(columns) {
+          const found = filterRows();
+          return Promise.resolve(found.map((r) => ({ ...r, ...(Array.isArray(columns) && { total: found.length }) })));
         },
       };
       return q;
     };
     db.mockImplementation(() => chain());
+    db.raw = (sql) => sql;
     return { rawClauses };
   }
 
@@ -469,6 +472,7 @@ describe('Control Tower Business & Billing email filter', () => {
     await getInboxHandler({ query: { category: 'business' } }, inboxRes);
     const returnedIds = inboxRes.json.mock.calls[0][0].emails.map((e) => e.id);
     expect(returnedIds).toEqual(['e1', 'e2', 'e6']);
+    expect(inboxRes.json.mock.calls[0][0].total).toBe(3);
     expect(rawClauses.some((s) => s.includes('@github'))).toBe(true);
 
     const statsRes = { status: jest.fn(() => statsRes), json: jest.fn() };

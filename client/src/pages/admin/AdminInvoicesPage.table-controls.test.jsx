@@ -8,6 +8,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -58,7 +59,6 @@ beforeEach(() => {
     "waves_admin_user",
     JSON.stringify({ id: "fixture-user", role: "admin" }),
   );
-  vi.stubGlobal("confirm", vi.fn(() => true));
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input, options = {}) => {
@@ -106,63 +106,24 @@ async function openPage(path) {
   await screen.findByRole("button", { name: /Customer 1.*INV-1/ });
 }
 
-describe("invoice table controls preview", () => {
-  it("replaces pages, reports exact totals, corrects a shrunken range, and resets search and size to page 1", async () => {
-    let shrunk = false;
+const section = (name) => fireEvent.click(screen.getByRole("button", { name, exact: true }));
+const loadMore = () => screen.getByRole("button", { name: /^Load more/ });
+const latest = () => invoiceRequests().at(-1).url.searchParams;
+
+describe("invoice list paging", () => {
+  it("adds the next page under the first", async () => {
     listResponse = (url) => {
       const page = Number(url.searchParams.get("page") || 1);
-      if (url.searchParams.get("search") === "needle") {
-        return json({ invoices: [invoice(9)], total: 1, page: 1 });
-      }
-      if (page === 3) {
-        shrunk = true;
-        return json({ invoices: [], total: 150, page: 3 });
-      }
-      return json({
-        invoices: [invoice(page)],
-        total: shrunk ? 150 : 250,
-        page,
-      });
+      return json({ invoices: [invoice(page)], total: 101, page });
     };
-    await openPage("/admin/invoices?tableControls=1");
-    expect(screen.getByText("1–100 of 250 invoices")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await openPage("/admin/invoices");
+    fireEvent.click(screen.getByRole("button", { name: "Load more (1 of 101)" }));
     await screen.findByRole("button", { name: /Customer 2.*INV-2/ });
-    expect(screen.queryByText("#INV-1")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-    await waitFor(() =>
-      expect(screen.getByText("Page 2 of 2")).toBeInTheDocument(),
-    );
-    expect(
-      invoiceRequests()
-        .slice(-2)
-        .map((request) => request.url.searchParams.get("page")),
-    ).toEqual(["3", "2"]);
-
-    fireEvent.change(screen.getByLabelText("Invoices rows per page"), {
-      target: { value: "25" },
-    });
-    await waitFor(() => {
-      const latest = invoiceRequests().at(-1).url.searchParams;
-      expect([latest.get("page"), latest.get("limit")]).toEqual(["1", "25"]);
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-    await screen.findByText("Page 2 of 6");
-    fireEvent.change(screen.getByLabelText("Invoices search"), {
-      target: { value: "needle" },
-    });
-    await waitFor(() => {
-      const latest = invoiceRequests().at(-1).url.searchParams;
-      expect([latest.get("page"), latest.get("search")]).toEqual([
-        "1",
-        "needle",
-      ]);
-    });
-    expect(await screen.findByText("1–1 of 1 invoices")).toBeInTheDocument();
+    expect(screen.getByText("#INV-1")).toBeInTheDocument();
+    expect([latest().get("page"), latest().get("limit")]).toEqual(["2", "100"]);
   });
 
-  it("ignores a stale page response after a newer filter request", async () => {
+  it("drops the next page of a section that was left before it arrived", async () => {
     let releasePageTwo;
     listResponse = (url) => {
       if (url.searchParams.get("status") === "paid") {
@@ -175,12 +136,10 @@ describe("invoice table controls preview", () => {
       }
       return json({ invoices: [invoice(1)], total: 200, page: 1 });
     };
-    await openPage("/admin/invoices?tableControls=1");
-    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await openPage("/admin/invoices");
+    fireEvent.click(loadMore());
     await waitFor(() => expect(releasePageTwo).toBeTypeOf("function"));
-    fireEvent.change(screen.getByLabelText("Status"), {
-      target: { value: "paid" },
-    });
+    section("Paid");
     await screen.findByRole("button", { name: /Customer 8.*INV-8/ });
     await act(async () => {
       releasePageTwo(json({ invoices: [invoice(2)], total: 200, page: 2 }));
@@ -189,149 +148,69 @@ describe("invoice table controls preview", () => {
     expect(screen.getByText("#INV-8")).toBeInTheDocument();
   });
 
-  it("keeps an off-page deep link outside pagination counts", async () => {
+  it("keeps an off-page deep link outside the count", async () => {
     listResponse = () => json({ invoices: [invoice(1)], total: 125, page: 1 });
-    await openPage("/admin/invoices?tableControls=1&invoice=invoice-deep");
+    await openPage("/admin/invoices?invoice=invoice-deep");
     expect(
       await screen.findByRole("button", { name: /Customer deep.*INV-deep/ }),
     ).toBeInTheDocument();
-    expect(screen.getByText("1–100 of 125 invoices")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Load more (1 of 125)" })).toBeInTheDocument();
   });
 
-  it("clears hidden selections on page changes and locks controls during a batch", async () => {
-    let releasePageTwo;
-    let pageTwoRequests = 0;
-    listResponse = (url) => {
-      const page = Number(url.searchParams.get("page") || 1);
-      if (page === 2 && pageTwoRequests++ === 0) {
-        return new Promise((resolve) => {
-          releasePageTwo = resolve;
-        });
-      }
-      return json({ invoices: [invoice(page)], total: 250, page });
-    };
-    await openPage("/admin/invoices?tableControls=1");
-    const oldPageCheckbox = screen.getByLabelText("Select invoice INV-1");
-    fireEvent.click(oldPageCheckbox);
-    expect(screen.getByRole("button", { name: "Send 1" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-    await waitFor(() => expect(releasePageTwo).toBeTypeOf("function"));
-    const selectOldPage = screen.getByRole("button", {
-      name: "Select sendable (1)",
-    });
-    expect(oldPageCheckbox).toBeDisabled();
-    expect(oldPageCheckbox).not.toBeChecked();
-    expect(selectOldPage).toBeDisabled();
-    fireEvent.click(oldPageCheckbox);
-    fireEvent.click(selectOldPage);
-    const search = screen.getByLabelText("Invoices search");
-    fireEvent.change(search, { target: { value: "x" } });
-    fireEvent.change(search, { target: { value: "" } });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 350));
-    });
-    expect(invoiceRequests()).toHaveLength(2);
-    expect(
-      screen.queryByRole("button", { name: "Send 1" }),
-    ).not.toBeInTheDocument();
+  it("cannot tick an invoice opened from a link, which no section listed", async () => {
+    listResponse = () => json({ invoices: [invoice(1)], total: 1, page: 1 });
+    await openPage("/admin/invoices?invoice=invoice-deep");
+    await screen.findByRole("button", { name: /Customer deep.*INV-deep/ });
+    section("Select");
+    fireEvent.click(screen.getByRole("checkbox", { name: "All 1" }));
+    expect(screen.getByLabelText("Select invoice INV-1")).toBeChecked();
+    expect(screen.getByLabelText("Select invoice INV-deep")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send 1" })).toBeEnabled();
+  });
 
-    fireEvent.change(search, { target: { value: "x" } });
-    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
-    await waitFor(() => {
-      expect(invoiceRequests()).toHaveLength(3);
-      expect(invoiceRequests().at(-1).url.searchParams.get("page")).toBe("1");
-    });
-    await screen.findByText("Page 1 of 3");
-    await act(async () => {
-      releasePageTwo(json({ invoices: [invoice(2)], total: 250, page: 2 }));
-    });
-    expect(screen.queryByText("#INV-2")).not.toBeInTheDocument();
-    expect(screen.queryByText("Refreshing invoices…")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Next page" })).toBeEnabled();
+  it("reads each section by its own name and puts a search on top of it", async () => {
+    await openPage("/admin/invoices");
+    expect(latest().has("status")).toBe(false);
+    for (const [name, status] of [["Overdue", "overdue"], ["Unpaid", "unpaid"], ["Drafts", "draft"], ["Needs receipt", "needs_receipt"], ["Paid", "paid"], ["Prepaid", "prepaid"]]) {
+      section(name);
+      await waitFor(() => expect(latest().get("status")).toBe(status));
+      expect(screen.getByRole("button", { name, exact: true })).toHaveAttribute("aria-current", "page");
+    }
+    section("Archived");
+    await waitFor(() => expect(latest().get("archived")).toBe("only"));
+    expect(latest().has("status")).toBe(false);
+    section("Unpaid");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "needle" } });
+    await waitFor(() => expect([latest().get("status"), latest().get("search"), latest().get("page")]).toEqual(["unpaid", "needle", "1"]));
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-    await screen.findByLabelText("Select invoice INV-2");
-    expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
-    fireEvent.change(search, { target: { value: "x" } });
-    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
-    await waitFor(() => expect(invoiceRequests()).toHaveLength(5));
-    await screen.findByText("Page 1 of 3");
-    expect(screen.queryByText("Refreshing invoices…")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Send 1" }),
-    ).not.toBeInTheDocument();
-    expect(
-      requests.filter(
-        (request) => request.url.pathname === "/api/admin/invoices/batch/send",
-      ),
-    ).toHaveLength(0);
-
-    fireEvent.change(search, { target: { value: "needle" } });
-    await waitFor(() => expect(invoiceRequests()).toHaveLength(6));
-    fireEvent.change(search, { target: { value: "x" } });
-    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
-    await waitFor(() => {
-      expect(invoiceRequests()).toHaveLength(7);
-      expect(invoiceRequests().at(-1).url.searchParams.has("search")).toBe(
-        false,
-      );
-    });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 350));
-    });
-    expect(invoiceRequests()).toHaveLength(7);
+  it("forgets picked invoices when the section changes, and locks the list while a batch goes out", async () => {
+    await openPage("/admin/invoices");
+    section("Select");
+    fireEvent.click(screen.getByLabelText("Select invoice INV-1"));
+    expect(screen.getByRole("button", { name: "Send 1" })).toBeEnabled();
+    let releaseList;
+    const answerNow = listResponse;
+    listResponse = () => new Promise((resolve) => { releaseList = resolve; });
+    section("Unpaid");
+    await waitFor(() => expect(releaseList).toBeTypeOf("function"));
+    // The old rows are still on screen, but nothing can be picked from them.
+    expect(screen.getByLabelText("Select invoice INV-1")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send 0" })).toBeDisabled();
+    listResponse = answerNow;
+    await act(async () => releaseList(json({ invoices: [invoice(1)], total: 1, page: 1 })));
 
     let releaseBatch;
-    batchResponse = () =>
-      new Promise((resolve) => {
-        releaseBatch = resolve;
-      });
+    batchResponse = () => new Promise((resolve) => { releaseBatch = resolve; });
     fireEvent.click(screen.getByLabelText("Select invoice INV-1"));
     fireEvent.click(screen.getByRole("button", { name: "Send 1" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Send 1" }));
     await waitFor(() => expect(releaseBatch).toBeTypeOf("function"));
-    expect(screen.getByLabelText("Invoices search")).toBeDisabled();
-    expect(screen.getByLabelText("Status")).toBeDisabled();
-    expect(screen.getByLabelText("Invoices rows per page")).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: "Previous page" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("searchbox", { name: "Search" })).toBeDisabled();
+    expect(screen.getByLabelText("Select invoice INV-1")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     await act(async () => releaseBatch(json({ total: 1, sent_count: 1 })));
-  });
-
-  it("resets a pending first page when only the uncommitted search changed", async () => {
-    let releaseInitial;
-    listResponse = () => invoiceRequests().length === 1
-      ? new Promise((resolve) => { releaseInitial = resolve; })
-      : json({ invoices: [invoice(1)], total: 250, page: 1 });
-    render(<MemoryRouter initialEntries={["/admin/invoices?tableControls=1"]}>
-      <AdminInvoicesPage />
-    </MemoryRouter>);
-    await waitFor(() => expect(releaseInitial).toBeTypeOf("function"));
-    fireEvent.change(screen.getByLabelText("Invoices search"), { target: { value: "x" } });
-    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
-    await screen.findByRole("button", { name: /Customer 1.*INV-1/ });
-    await act(async () => releaseInitial(json({ invoices: [invoice(9)], total: 250, page: 1 })));
-    expect(invoiceRequests()).toHaveLength(2);
-    expect(screen.queryByText("#INV-9")).not.toBeInTheDocument();
-    expect(screen.queryByText("Refreshing invoices…")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Next page" })).toBeEnabled();
-  });
-
-  it("keeps the gated-off list on its accumulating Load more path", async () => {
-    listResponse = (url) => {
-      const page = Number(url.searchParams.get("page") || 1);
-      return json({ invoices: [invoice(page)], total: 101, page });
-    };
-    await openPage("/admin/invoices?tableControls=0");
-    expect(
-      screen.queryByRole("navigation", { name: "Invoices pagination" }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Load more (1 of 101)" }),
-    );
-    await screen.findByRole("button", { name: /Customer 2.*INV-2/ });
-    expect(screen.getByText("#INV-1")).toBeInTheDocument();
-    const latest = invoiceRequests().at(-1).url.searchParams;
-    expect([latest.get("page"), latest.get("limit")]).toEqual(["2", "100"]);
+    expect(await screen.findByRole("button", { name: "Select", exact: true })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Select invoice INV-1")).not.toBeInTheDocument();
   });
 });

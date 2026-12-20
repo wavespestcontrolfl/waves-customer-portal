@@ -14,6 +14,7 @@ const adsGapRuleMode = () => (typeof featureGates.adsGapRuleMode === 'function' 
 // Route-marked campaigns (metadata.route_line = 'pest' | 'lawn') are owned exclusively by route-fill.js,
 // never by general budget-manager automation (adjustBudgets / 7-day gap rule), even while GATE_ADS_ROUTE_FILL_LIVE is off.
 const isRouteFillOwned = (c) => Boolean(require('./route-fill').routeLineOf(c));
+const isCapacityOrRouteFill = (c) => isCapacityEligibleCampaign(c) || isRouteFillOwned(c);
 const canCapacityAdjust = (c) => isCapacityEligibleCampaign(c) && !isRouteFillOwned(c);
 
 function excludeRouteFillCampaigns(campaigns) {
@@ -48,23 +49,20 @@ async function pushLiveModeBudget(campaign, mode, newBudget, { lockAcquiredAt, o
   }
   if (pushed.noop) {
     const appliedBudget = Number.isFinite(Number(pushed.dailyBudget)) ? Number(pushed.dailyBudget) : newBudget;
-    return { googleAdsUpdated: false, appliedBudget, pushedCampaign: null };
+    return { googleAdsUpdated: false, appliedBudget, previousDailyBudget: pushed.previousDailyBudget ?? appliedBudget, pushedCampaign: null };
   }
   const pushedCampaign = {
-    campaign,
-    attempted: newBudget,
-    startedAt: lockAcquiredAt,
-    opId,
-    preLive: pushed.previousDailyBudget ?? null,
-    successResult: { campaign: campaign.campaign_name, previousMode: campaign.budget_mode, newMode: mode, newBudget, googleAdsUpdated: true, livePushAttempted: true },
+    campaign, attempted: newBudget, startedAt: lockAcquiredAt, opId,
+    preLive: pushed.previousDailyBudget ?? null, preventRaise: Boolean(preventRaise),
+    successResult: { campaign: campaign.campaign_name, previousMode: campaign.budget_mode, newMode: mode, newBudget, previousDailyBudget: pushed.previousDailyBudget ?? null, googleAdsUpdated: true, livePushAttempted: true },
   };
   if (pushed.mutated && pushed.success === false) {
-    const err = new Error(`Google Ads budget update for "${campaign.campaign_name}" could not be verified on read-back — compensating rollback required.`);
-    err.code = 'live_push_readback_failed';
-    err.pushedCampaign = pushedCampaign;
-    throw err;
+    const msg = preventRaise
+      ? `Google Ads budget stop for "${campaign.campaign_name}" could not be verified on read-back — leaving lower budget untouched.`
+      : `Google Ads budget update for "${campaign.campaign_name}" could not be verified on read-back — compensating rollback required.`;
+    throw Object.assign(new Error(msg), { code: 'live_push_readback_failed', pushedCampaign });
   }
-  return { googleAdsUpdated: true, appliedBudget: newBudget, pushedCampaign };
+  return { googleAdsUpdated: true, appliedBudget: newBudget, previousDailyBudget: pushed.previousDailyBudget ?? null, pushedCampaign };
 }
 
 function activeHoldSkipResult(campaign, holdCheckDate) {
@@ -131,9 +129,36 @@ function liveVerifyNoopResult(campaign, mode, appliedBudget, { forceLiveVerify, 
   };
 }
 
+async function recoverPreventRaiseStop(bm, target, err) {
+  if (await bm.ownOpCommitted(target.opId)) return target.successResult;
+  logger.error(`[budget-manager] downward safety stop for ${target.campaign.id} failed after Google push (${err.message}); skipping upward rollback`);
+  const code = err?.code === 'live_push_readback_failed' ? 'live_push_readback_failed' : 'live_stop_unverified';
+  const msg = code === 'live_push_readback_failed' ? err.message : `Google Ads budget stop succeeded but local recording failed for "${target.campaign.campaign_name}" — leaving lower live budget untouched.`;
+  throw Object.assign(new Error(msg), { code, stopPending: true });
+}
+
+async function recoverSetModeFailure(bm, err, pushed, pending, opId) {
+  const target = pushed || err?.pushedCampaign;
+  if (target?.preventRaise) return recoverPreventRaiseStop(bm, target, err);
+  if (target) {
+    const recovery = await bm.rollbackAfterLivePush(target.campaign, err, target.attempted, target.startedAt, target.opId, target.preLive);
+    if (recovery.code === 'apply_committed') return target.successResult;
+    throw recovery;
+  }
+  if (pending && await bm.ownOpCommitted(opId)) return pending;
+  throw err;
+}
+
+function assertEmergencyPauseEligible(campaign) {
+  if (!campaign) throw new Error('Campaign not found');
+  if (campaign.platform !== 'google_ads' || !isRouteFillOwned(campaign) || !campaign.platform_campaign_id) {
+    throw new Error(`Emergency pause only applies to linked Google Ads route-fill campaigns ("${campaign.campaign_name}")`);
+  }
+}
+
 async function runLinkedModePush(campaign, mode, newBudget, opts) {
   if (!campaign.platform_campaign_id) {
-    return { linked: false, googleAdsUpdated: false, appliedBudget: newBudget, pushedCampaign: null };
+    return { linked: false, googleAdsUpdated: false, appliedBudget: newBudget, previousDailyBudget: null, pushedCampaign: null };
   }
   const livePush = await pushLiveModeBudget(campaign, mode, newBudget, opts);
   return { linked: true, ...livePush };
@@ -422,7 +447,7 @@ class BudgetManager {
     // restore to base ONLY if the expired stop hold itself caused the current throttle, and
     // otherwise clear only the stale hold metadata.
     this._expiredNonAutomatedHolds = rows.filter((c) => {
-      if (isCapacityEligibleCampaign(c)) return false;
+      if (isCapacityOrRouteFill(c)) return false;
       const rawHold = parseJsonObject(parseJsonObject(c.metadata)?.budget_hold);
       return Boolean(rawHold) && !activeBudgetHold(c.metadata, todayEt);
     });
@@ -522,7 +547,7 @@ class BudgetManager {
           const campaign = await trx('ad_campaigns').where({ id: listed.id }).forUpdate().first();
           const lockAcquiredAt = new Date();
           if (!campaign || campaign.status !== 'active' || campaign.platform !== 'google_ads') return;
-          if (isCapacityEligibleCampaign(campaign)) return;
+          if (isCapacityOrRouteFill(campaign)) return;
           const meta = parseJsonObject(campaign.metadata) || {};
           const rawHold = parseJsonObject(meta.budget_hold);
           if (!rawHold || activeBudgetHold(campaign.metadata, todayEt)) return;
@@ -1285,17 +1310,6 @@ class BudgetManager {
       throw new Error(`Invalid budget mode "${mode}" — must be base, spent, or stop`);
     }
 
-    const recoverSetModeError = async (err, pushed, pending) => {
-      const target = pushed || err?.pushedCampaign;
-      if (target) {
-        const recovery = await this.rollbackAfterLivePush(target.campaign, err, target.attempted, target.startedAt, target.opId, target.preLive);
-        if (recovery.code === 'apply_committed') return target.successResult;
-        throw recovery;
-      }
-      if (pending && await this.ownOpCommitted(opId)) return pending;
-      throw err;
-    };
-
     if (requireLivePush) {
       // Holding the row lock across the Google call is a deliberate tradeoff:
       // it serializes this row against the 2-hourly cron and other admin
@@ -1356,10 +1370,10 @@ class BudgetManager {
           if (guardSkip) return guardSkip;
           assertBudgetWithinCap(newBudget, campaign.campaign_name);
           const livePush = await runLinkedModePush(campaign, mode, newBudget, { lockAcquiredAt, opId, preventRaise, verifyReadback });
-          const { linked, googleAdsUpdated, appliedBudget } = livePush;
+          const { linked, googleAdsUpdated, appliedBudget, previousDailyBudget } = livePush;
           pushedCampaign = livePush.pushedCampaign;
           const verifyNoop = liveVerifyNoopResult(campaign, mode, appliedBudget, { forceLiveVerify, googleAdsUpdated, holdOrClear, linked });
-          if (verifyNoop) return verifyNoop;
+          if (verifyNoop) return { ...verifyNoop, previousDailyBudget };
 
           // Wall-clock stamps (not trx.fn.now(), which is transaction-START
           // time): the sync's freshness fence and the rollback's supersession
@@ -1385,14 +1399,14 @@ class BudgetManager {
             created_at: new Date(),
           });
 
-          pendingResult = { campaign: campaign.campaign_name, previousMode: campaign.budget_mode, newMode: mode, newBudget: appliedBudget, googleAdsUpdated, livePushAttempted: linked };
+          pendingResult = { campaign: campaign.campaign_name, previousMode: campaign.budget_mode, newMode: mode, newBudget: appliedBudget, previousDailyBudget, googleAdsUpdated, livePushAttempted: linked };
           return pendingResult;
         });
       } catch (err) {
         // Every guard throws BEFORE pushedCampaign is set, so any rejection
         // after it (persist or COMMIT) gets compensating rollback; an unlinked
         // lost-COMMIT-ack is recovered via ownOpCommitted.
-        return recoverSetModeError(err, pushedCampaign, pendingResult);
+        return recoverSetModeFailure(this, err, pushedCampaign, pendingResult, opId);
       }
     }
     // A hold or clearHold is saved only by the live-push path above, never dropped here.
@@ -1476,7 +1490,51 @@ class BudgetManager {
       return pendingResult;
     });
     } catch (err) {
-      return recoverSetModeError(err, manualPushed, pendingResult);
+      return recoverSetModeFailure(this, err, manualPushed, pendingResult, opId);
+    }
+  }
+
+  /** Verified emergency pause for route-fill safety guards; overrides holds and never re-enables Google on error. */
+  async pauseCampaignEmergency(campaignId, reason = 'emergency_stop', { trigger = 'auto' } = {}) {
+    const opId = randomUUID();
+    let googlePaused = false;
+    let pendingResult = null;
+    try {
+      return await db.transaction(async (trx) => {
+        const campaign = await trx('ad_campaigns').where({ id: campaignId }).forUpdate().first();
+        assertEmergencyPauseEligible(campaign);
+        if (campaign.status === 'removed' || campaign.status === 'ended') {
+          return { campaign: campaign.campaign_name, previousStatus: campaign.status, status: campaign.status, googleAdsUpdated: false, verified: true, noop: true };
+        }
+        if (!getGoogleAds().isConfigured()) {
+          throw Object.assign(new Error(`Google Ads API not configured — cannot pause "${campaign.campaign_name}".`), { code: 'live_push_unavailable' });
+        }
+        const paused = await getGoogleAds().pauseCampaign(campaign.platform_campaign_id, { verifyReadback: true });
+        if (!paused || !paused.success) {
+          throw Object.assign(new Error(`Google Ads failed to verify pause for "${campaign.campaign_name}".`), { code: paused?.readbackFailed ? 'live_pause_readback_failed' : 'live_pause_failed', mutated: Boolean(paused?.mutated) });
+        }
+        googlePaused = !paused.noop;
+        const nextStatus = paused.status || 'paused';
+        if (paused.noop && campaign.status === nextStatus) {
+          return { campaign: campaign.campaign_name, previousStatus: campaign.status, status: nextStatus, googleAdsUpdated: false, verified: true, noop: true };
+        }
+        await trx('ad_campaigns').where({ id: campaignId }).update({ status: nextStatus, updated_at: new Date() });
+        await trx('ad_budget_log').insert({
+          campaign_id: campaignId, campaign_name: campaign.campaign_name,
+          previous_mode: campaign.budget_mode, new_mode: 'paused',
+          previous_budget: campaign.daily_budget_current, new_budget: campaign.daily_budget_current,
+          reason: boundReason(reason), trigger, op_id: opId, google_ads_updated: googlePaused, created_at: new Date(),
+        });
+        pendingResult = { campaign: campaign.campaign_name, previousStatus: campaign.status, status: nextStatus, googleAdsUpdated: googlePaused, verified: true, noop: false };
+        return pendingResult;
+      });
+    } catch (err) {
+      if (pendingResult && await this.ownOpCommitted(opId)) return pendingResult;
+      if (googlePaused) {
+        logger.error(`[budget-manager] emergency pause persist failed after Google paused ${campaignId} (${err.message}) — leaving PAUSED`);
+        throw Object.assign(new Error('Google paused campaign but local recording failed — leaving Google PAUSED.'), { code: 'live_pause_persist_failed', googlePaused: true });
+      }
+      throw err;
     }
   }
 

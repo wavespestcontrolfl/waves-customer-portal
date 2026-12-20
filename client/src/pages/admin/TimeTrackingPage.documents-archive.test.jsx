@@ -98,17 +98,23 @@ describe("archived staff documents", () => {
     expect(screen.getByText("Vehicle policy")).toBeInTheDocument();
   });
 
-  it("the archive confirm points at Show archived", async () => {
+  it("shows how to restore a document and archives only after confirmation", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       const u = new URL(String(url), "http://localhost");
       if (u.pathname.endsWith("/technicians")) return json({ technicians: [] });
       return json({ documents: [ACTIVE] });
     }));
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     renderDocuments();
 
     fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
-    expect(confirm).toHaveBeenCalledWith('Archive "Vehicle policy"? You can restore it from Show archived.');
+    expect(screen.getByText('Archive "Vehicle policy"? You can restore it from Show archived.')).toBeVisible();
+    const deletes = () => fetch.mock.calls.filter(([, options]) => options?.method === "DELETE");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(deletes()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive document" }));
+    await waitFor(() => expect(deletes()).toHaveLength(1));
+    expect(deletes()[0][0]).toMatch(/\/documents\/doc-active$/);
   });
 
   it("rows keep their own view's actions until the next view's read lands", async () => {

@@ -55,6 +55,14 @@ async function downloadServicePdf(params) {
 }
 
 const linkStyle = "pg-link inline-flex items-center min-h-[44px] font-bold underline px-1";
+function LabelSections({ product }) {
+  if (!product.labelUrl || !product.sections?.length) return null;
+  return <div className="flex flex-wrap items-center gap-x-3">
+    {product.sections.map(({ title, page }) => <a key={page} className={linkStyle} target="_blank" rel="noopener noreferrer"
+      href={product.labelUrl + "#page=" + page}>{title} · p. {page}</a>)}
+  </div>;
+}
+
 function Sources({ products, rates, reference }) {
   if (!products.length) return <p>See the booked job for product details.</p>;
   return products.map((p, i) => {
@@ -62,6 +70,8 @@ function Sources({ products, rates, reference }) {
     return <div key={i} className="pg-tile p-3">
       {!reference && <strong>{p.product}</strong>}
       <span>{[p.formulation, p.epa && p.epa !== "N/A" && "EPA " + p.epa].filter(Boolean).map((v, j) => <React.Fragment key={j}>{(!reference || j > 0) && " · "}{v}</React.Fragment>)}</span>
+      {!rates && <LabelSections product={p} />}
+      {p.documentNote && <p>{p.documentNote}</p>}
       {rates && (!p.directions?.length ? <p>{p.noMatch ? "No reviewed match for that use." : "Rate not verified."} Check the label.</p> :
         p.directions.map((d, j) => <div key={j} className="mt-2">
           <strong>{[d.useSite, d.targets, d.method].filter(Boolean).join(" · ")}</strong>
@@ -69,7 +79,7 @@ function Sources({ products, rates, reference }) {
           <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={d.url}>Label · Page {d.page}</a>
         </div>))}
       <div className="flex flex-wrap items-center gap-x-4">
-        {label ? <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={label.href}>{label.text}</a> : <span>Label unavailable</span>}
+        {label ? <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={label.href}>{p.archived ? "Archived label" : label.text}</a> : <span>Label unavailable</span>}
         {p.sdsUrl ? <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={p.sdsUrl}>Safety sheet</a> : <span>SDS unavailable</span>}
       </div>
     </div>;
@@ -115,7 +125,7 @@ function ProductChoices({ products, pick }) {
   return <section aria-label="Product matches" className="space-y-1">
     <h2 className="pg-heading font-bold">Products</h2>
     {products.slice(0, 6).map(p => <button key={p.id} type="button" className={active(false) + " w-full text-left py-2"}
-      onClick={() => pick(p)}>{[p.product, p.formulation, p.epa !== "N/A" && p.epa].filter(Boolean).join(" · ")}</button>)}
+      onClick={() => pick(p)}>{[p.product, p.formulation, p.epa !== "N/A" && p.epa, p.archived && "Archived"].filter(Boolean).join(" · ")}</button>)}
     {products.length > 6 && <p className="pg-muted">Type more to narrow results.</p>}
   </section>;
 }
@@ -199,12 +209,13 @@ function useFieldLibrary({ month, grass, stage, selection, productId, onCatalogK
   const filters = new URLSearchParams({ month, grass, reload });
   const catalog = useLibraryData("services=1&includeProducts=1&" + filters);
   const services = catalog.data?.services || [];
-  const products = catalog.data?.products || [];
+  const products = [...(catalog.data?.products || []), ...(catalog.data?.references || [])];
   const reference = products.find(p => p.id === productId);
   const selected = services.find(s => s.id === selection || s.serviceKey === selection);
   const params = s => new URLSearchParams({ serviceId: s.id, month, grass, ...(s === selected && stage ? { visit: stage } : {}) }).toString();
   const target = reference ? "productId=" + reference.id : selected?.available ? params(selected) : "";
-  const detail = useLibraryData(target && target + "&reload=" + reload);
+  const response = useLibraryData(reference?.documentOnly ? "" : target && target + "&reload=" + reload);
+  const detail = reference?.documentOnly ? { data: { available: true, products: [reference] } } : response;
   useEffect(() => {
     if (catalog.data?.services) onCatalogKeys?.([...new Set(catalog.data.services.map(s => s.programKey).filter(Boolean))]);
   }, [catalog.data, onCatalogKeys]);

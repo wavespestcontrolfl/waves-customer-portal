@@ -93,4 +93,54 @@ describe('Leads search and stage row', () => {
     expect(await screen.findByRole('button', { name: 'QA Prospect' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Lead board' })).toBeNull();
   });
+
+  it('summarizes and clears active filters on a phone while preserving search, sort, and unrelated params', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    mount('?keep=1&leadSort=source&leadPage=2&source_name=Google&from=2026-04-01&to=2026-04-30&status=won&builder_warranty=expiring');
+    await screen.findByRole('button', { name: 'QA Prospect' });
+    expect(screen.getByText(/4 filters active/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show all leads' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => expect(lastRequest().get('status')).toBe('open'));
+    expect(lastRequest().get('page')).toBe('1');
+    expect(lastRequest().get('sort')).toBe('source');
+    expect(lastRequest().get('source_name')).toBeNull();
+    expect(lastRequest().get('start_date')).toBeNull();
+    expect(lastRequest().get('end_date')).toBeNull();
+    expect(lastRequest().get('builder_warranty')).toBeNull();
+    expect(route().get('keep')).toBe('1');
+    expect(route().get('leadSort')).toBe('source');
+    expect(route().get('status')).toBeNull();
+    expect(route().get('leadStatus')).toBeNull();
+    expect(route().get('leadPage')).toBeNull();
+    expect(stage('Open')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+
+    type('mosquito');
+    await waitFor(() => expect(lastRequest().get('search')).toBe('mosquito'));
+    expect(lastRequest().get('status')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+
+    fireEvent.click(stage('Open'));
+    await waitFor(() => expect(lastRequest().get('status')).toBe('open'));
+    expect(screen.getByText('1 filter active')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => expect(lastRequest().get('status')).toBeNull());
+    expect(lastRequest().get('search')).toBe('mosquito');
+    expect(lastRequest().get('sort')).toBe('source');
+    expect(route().get('keep')).toBe('1');
+    expect(route().get('leadSearch')).toBe('mosquito');
+    expect(route().get('leadSort')).toBe('source');
+    expect(route().get('leadStatus')).toBeNull();
+    expect(stage('All')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+
+    type('');
+    await waitFor(() => expect(lastRequest().get('search')).toBeNull());
+    expect(lastRequest().get('status')).toBe('open');
+    expect(stage('Open')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+  });
 });

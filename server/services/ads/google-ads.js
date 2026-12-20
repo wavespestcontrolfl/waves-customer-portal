@@ -501,29 +501,52 @@ async function fetchCallViews(days = 30, limit = 200, { strict = false } = {}) {
   }
 }
 
+async function readCampaignStatus(customer, id) {
+  const [row] = await customer.query(`SELECT campaign.id, campaign.status FROM campaign WHERE campaign.id = ${id}`);
+  return row?.campaign ? mapStatus(row.campaign.status) : null;
+}
+
+async function verifyPausedReadback(customer, id) {
+  try {
+    const status = await readCampaignStatus(customer, id);
+    if (status === 'paused') return true;
+    logger.error(`[google-ads] Pause read-back mismatch for campaign ${id}: expected paused, got ${status || 'missing'}`);
+    return false;
+  } catch (err) {
+    logger.error(`[google-ads] Pause read-back query failed for campaign ${id}: ${err.message}`);
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // pauseCampaign — set campaign status to PAUSED via Google Ads API
 // ---------------------------------------------------------------------------
-async function pauseCampaign(platformCampaignId) {
+async function pauseCampaign(platformCampaignId, { verifyReadback = false } = {}) {
   const customer = getCustomer();
-  if (!customer) return null;
+  if (!customer || (verifyReadback && !campaignIdOk(platformCampaignId))) return null;
 
   try {
+    let previousStatus = null;
+    if (verifyReadback) {
+      previousStatus = await readCampaignStatus(customer, platformCampaignId);
+      if (!previousStatus) return null;
+      if (previousStatus === 'paused' || previousStatus === 'removed') {
+        return { success: true, noop: true, verified: true, platformCampaignId, status: previousStatus, previousStatus };
+      }
+    }
     logger.info(`[google-ads] Pausing campaign ${platformCampaignId}`);
-
-    await customer.mutateResources([
-      {
-        entity: 'campaign',
-        operation: 'update',
-        resource: {
-          resource_name: `customers/${process.env.GOOGLE_ADS_CUSTOMER_ID}/campaigns/${platformCampaignId}`,
-          status: enums.CampaignStatus.PAUSED,
-        },
-      },
-    ]);
-
+    await customer.mutateResources([{
+      entity: 'campaign',
+      operation: 'update',
+      resource: { resource_name: `customers/${process.env.GOOGLE_ADS_CUSTOMER_ID}/campaigns/${platformCampaignId}`, status: enums.CampaignStatus.PAUSED },
+    }]);
+    if (verifyReadback && !(await verifyPausedReadback(customer, platformCampaignId))) {
+      return { success: false, mutated: true, readbackFailed: true, platformCampaignId, status: 'unknown', previousStatus };
+    }
     logger.info(`[google-ads] Campaign ${platformCampaignId} paused`);
-    return { success: true, platformCampaignId, status: 'paused' };
+    return verifyReadback
+      ? { success: true, verified: true, platformCampaignId, status: 'paused', previousStatus }
+      : { success: true, platformCampaignId, status: 'paused' };
   } catch (err) {
     logger.error(`[google-ads] pauseCampaign failed: ${err.message}`);
     return null;

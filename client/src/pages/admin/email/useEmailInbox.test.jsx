@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const adminFetch = vi.fn();
 vi.mock("./emailApi", () => ({ adminFetch: (...args) => adminFetch(...args) }));
+const saveBlobNative = vi.fn(async () => false);
+vi.mock("../../../native/nativeFile", () => ({ saveBlobNative: (...args) => saveBlobNative(...args) }));
 
 import useEmailInbox from "./useEmailInbox";
 
@@ -148,21 +150,75 @@ describe("useEmailInbox reclassify and attachment feedback", () => {
     };
     const { result } = renderHook(() => useEmailInbox(true, () => {}), { wrapper });
     await flush();
-    const event = { preventDefault: () => {} };
     const att = { gmail_attachment_id: "a1", filename: "receipt.pdf" };
     let pending;
-    act(() => { pending = result.current.handleDownloadAttachment(event, row, att); });
-    await act(async () => { await result.current.handleDownloadAttachment(event, row, att); });
+    act(() => { pending = result.current.handleDownloadAttachment(row, att); });
+    await act(async () => { await result.current.handleDownloadAttachment(row, att); });
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     await act(async () => { rejectFirst(new Error("network")); await pending; });
     expect(result.current.actionFeedback).toBeNull();
+  });
+
+  it("hands the phone one attachment at a time, so a file of the same name cannot replace the one being shared", async () => {
+    let closeSheet;
+    saveBlobNative.mockClear();
+    saveBlobNative.mockImplementationOnce(() => new Promise((resolve) => { closeSheet = resolve; })).mockResolvedValueOnce(true);
+    handlers["/api/admin/email/message/m1/attachment/"] = () => Promise.resolve({ ok: true, status: 200, blob: () => Promise.resolve(new Blob(["x"])) });
+    const { result } = renderHook(() => useEmailInbox(true, () => {}), { wrapper });
+    await flush();
+    let both;
+    act(() => { both = ["a1", "a2"].map((id) => result.current.handleDownloadAttachment(row, { gmail_attachment_id: id, filename: "invoice.pdf" })); });
+    await flush();
+    expect(saveBlobNative).toHaveBeenCalledTimes(1);
+    await act(async () => { closeSheet(true); await Promise.all(both); });
+    expect(saveBlobNative).toHaveBeenCalledTimes(2);
+    expect(result.current.actionFeedback).toBeNull();
+  });
+
+  it("reads the counts again after a star", async () => {
+    handlers["/api/admin/email/message/m1/star"] = () => json({ is_starred: true });
+    const { result } = renderHook(() => useEmailInbox(true, () => {}), { wrapper });
+    await flush();
+    const counts = () => adminFetch.mock.calls.filter(([path]) => path === "/api/admin/email/stats").length;
+    const before = counts();
+    await act(async () => { await result.current.handleStar({ stopPropagation: () => {} }, row); });
+    expect(result.current.visibleEmails[0].is_starred).toBe(true);
+    expect(counts()).toBe(before + 1);
+  });
+
+  it("shows a sent reply at once, and once only when the mail sync brings it", async () => {
+    const email = { ...row, gmail_thread_id: "t1" };
+    const reply = { id: "sent:g2", gmail_id: "g2", gmail_thread_id: "t1", body_text: "Example answer" };
+    let synced = [{ id: "m1", gmail_id: "g1", gmail_thread_id: "t1" }];
+    handlers["/api/admin/email/thread/t1"] = () => json({ thread: synced });
+    const { result } = renderHook(() => useEmailInbox(true, () => {}), { wrapper });
+    await flush();
+    await act(async () => { await result.current.openEmail(email); });
+    await act(async () => { await result.current.loadThread(email, reply); });
+    expect(result.current.thread.map((message) => message.id)).toEqual(["m1", "sent:g2"]);
+    synced = [...synced, { id: "m2", gmail_id: "g2", gmail_thread_id: "t1" }];
+    await act(async () => { await result.current.loadThread(email); });
+    expect(result.current.thread.map((message) => message.id)).toEqual(["m1", "m2"]);
+  });
+
+  it("shows a sent reply when another message of the same conversation is open by then, and not in another one", async () => {
+    const first = { ...row, gmail_thread_id: "t1" };
+    handlers["/api/admin/email/thread/t1"] = () => json({ thread: [{ id: "m1", gmail_id: "g1", gmail_thread_id: "t1" }] });
+    handlers["/api/admin/email/thread/t2"] = () => json({ thread: [{ id: "n1", gmail_id: "h1", gmail_thread_id: "t2" }] });
+    const { result } = renderHook(() => useEmailInbox(true, () => {}), { wrapper });
+    await flush();
+    await act(async () => { await result.current.openEmail({ ...first, id: "m9" }); });
+    await act(async () => { await result.current.loadThread(first, { id: "sent:g2", gmail_id: "g2", gmail_thread_id: "t1" }); });
+    expect(result.current.thread.map((message) => message.id)).toEqual(["m1", "sent:g2"]);
+    await act(async () => { await result.current.openEmail({ ...row, id: "n1", gmail_thread_id: "t2" }); });
+    expect(result.current.thread.map((message) => message.id)).toEqual(["n1"]);
   });
 
   it("still reports the error when the latest attachment download fails", async () => {
     handlers["/api/admin/email/message/m1/attachment/"] = () => Promise.reject(new Error("network"));
     const { result } = renderHook(() => useEmailInbox(true, () => {}), { wrapper });
     await flush();
-    await act(async () => { await result.current.handleDownloadAttachment({ preventDefault: () => {} }, row, { gmail_attachment_id: "a1" }); });
+    await act(async () => { await result.current.handleDownloadAttachment(row, { gmail_attachment_id: "a1" }); });
     expect(result.current.actionFeedback).toEqual({ error: true, message: "Could not download the attachment. Try again.", source: "attachment" });
   });
 });

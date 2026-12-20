@@ -156,7 +156,7 @@ describe('FastCompleteSheet + Other product picker', () => {
     expect(otherProductButton().getAttribute('aria-expanded')).toBe('true');
     // At desktop width it is a popover that takes the search box.
     expect(document.activeElement).toBe(within(picker).getByLabelText('Search products'));
-    expect(within(picker).getByLabelText('Search products').getAttribute('placeholder')).toBe('Search name or ingredient…');
+    expect(within(picker).getByLabelText('Search products').placeholder).toBe('');
 
     const mostUsed = within(picker).getByRole('group', { name: 'Used most on pest visits' });
     expect(optionNames(mostUsed)).toEqual(['Alpine WSG', 'Delta Dust', 'Gentrol IGR', 'Demand CS', 'Onslaught Fastcap']);

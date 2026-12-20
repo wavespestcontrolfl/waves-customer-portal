@@ -253,7 +253,7 @@ async function main() {
     await tableControls.getByText("Page 2 of 3", { exact: true }).waitFor();
     await tableSearch.fill("customer 62");
     await tableControls.getByText("1–1 of 1 results", { exact: true }).waitFor();
-    assert.equal(await tableControls.getByRole("button", { name: "Next page", exact: true }).isDisabled(), true);
+    assert.equal(await tableControls.getByRole("button", { name: "Next page", exact: true }).count(), 0, "One page has no page buttons");
     await tableControls.getByRole("button", { name: "Reset filters", exact: true }).click();
     const columnsButton = tableControls.getByRole("button", { name: "Columns", exact: true });
     await columnsButton.click();
@@ -286,6 +286,8 @@ async function main() {
     await viewsButton.click();
     await viewsDialog.getByRole("combobox").selectOption({ label: "One customer" });
     await viewsDialog.getByRole("button", { name: "Delete view" }).click();
+    await page.getByRole("dialog", { name: "Confirmation", exact: true })
+      .getByRole("button", { name: "Delete view", exact: true }).click();
     await viewsDialog.getByText("No saved views yet.", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await viewsDialog.waitFor({ state: "hidden" });

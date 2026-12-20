@@ -741,10 +741,11 @@ describe("FollowupPanel send-now on combined reminders (Codex #5503 r2 P1)", () 
     for (const status of ["active", "held", "autopay_hold"]) {
       const controls = combinedReminderControls({ ...live, status });
       expect(controls.map((c) => c.control)).toEqual(["pause"]);
-      expect(controls[0].label).toBe("Pause combined");
-      expect(controls[0].promptText).toMatch(/^Why pause combined reminders for this customer\?/);
+      expect(controls[0].label).toBe("Pause combined reminders");
+      expect(controls[0].message).toBe("Pause the combined reminders for this customer? They cover every overdue invoice.");
+      expect(controls[0].asksReason).toBe(true);
     }
-    expect(combinedReminderControls({ ...live, status: "paused" }).map((c) => c.label)).toEqual(["Resume combined"]);
+    expect(combinedReminderControls({ ...live, status: "paused" }).map((c) => c.label)).toEqual(["Resume combined reminders"]);
     // a released customer is combined again by the next run, so the panel never offers it
     for (const status of ["active", "held", "autopay_hold", "paused"]) {
       expect(combinedReminderControls({ ...live, status }).map((c) => c.control)).not.toContain("release");
@@ -769,18 +770,18 @@ describe("FollowupPanel send-now on combined reminders (Codex #5503 r2 P1)", () 
     expect(combinedReminderSummary(byStaff)).toBe(
       'On combined reminders with 3 invoices for this customer. Combined reminders are paused (by the office: "customer will pay Friday").',
     );
-    expect(combinedReminderControls(byStaff)[0].confirmText).toBe(
+    expect(combinedReminderControls(byStaff)[0].message).toBe(
       'Resume combined reminders for this customer? They were paused by the office: "customer will pay Friday".',
     );
     const bySystem = { ...paused, pausedBy: "system", pausedReason: "there is no way to reach them" };
     expect(combinedReminderSummary(bySystem)).toBe(
       "On combined reminders with 3 invoices for this customer. Combined reminders are paused (automatically: there is no way to reach them).",
     );
-    expect(combinedReminderControls(bySystem)[0].confirmText).toBe(
+    expect(combinedReminderControls(bySystem)[0].message).toBe(
       "Resume combined reminders for this customer? They were paused automatically: there is no way to reach them.",
     );
     // no reason from the server: still a confirm, no made-up reason
-    expect(combinedReminderControls({ ...paused, pausedBy: "staff", pausedReason: null })[0].confirmText).toBe(
+    expect(combinedReminderControls({ ...paused, pausedBy: "staff", pausedReason: null })[0].message).toBe(
       "Resume combined reminders for this customer?",
     );
     expect(combinedReminderSummary({ ...paused, pausedReason: null })).toBe(
