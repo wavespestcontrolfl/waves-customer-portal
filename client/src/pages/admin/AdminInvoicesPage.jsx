@@ -1543,10 +1543,11 @@ function noticeMetaLine(n) {
 export function noticeApplyReceiptNote(receipt) {
   if (receipt == null) return " — receipt unknown, check the invoice";
   if (receipt.queued) return " — receipt on its way";
-  if (receipt.mayHaveArrived) return " — receipt may have arrived already, check before you send it";
-  if (receipt.alreadySent) return " — receipt already sent";
+  if (receipt.alreadySent && !receipt.mayHaveArrived) return " — receipt already sent";
   const legs = [receipt.email?.ok && "email", receipt.sms?.ok && "SMS"].filter(Boolean).join(" + ");
-  return legs ? ` — receipt sent (${legs})` : " — receipt not delivered";
+  if (legs) return ` — receipt sent (${legs})`;
+  const unsure = receipt.mayHaveArrived || [receipt.email, receipt.sms].some((leg) => leg?.deliveryOutcome === "uncertain");
+  return unsure ? " — receipt may have arrived already, check before you send it" : " — receipt not delivered";
 }
 function noticeAmount(n) {
   return n?.amount_cents == null

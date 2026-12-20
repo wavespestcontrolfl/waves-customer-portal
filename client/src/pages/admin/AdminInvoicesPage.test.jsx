@@ -548,6 +548,11 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
     expect(noticeApplyReceiptNote(unsure)).toContain("may have arrived already");
     expect(noticeApplyReceiptNote({ queued: true })).toBe(" — receipt on its way");
     expect(noticeApplyReceiptNote({ email: { ok: false }, sms: null })).toBe(" — receipt not delivered");
+    // The provider did not answer: the receipt may be with the customer, so it never reads as not delivered.
+    const noAnswer = { ok: false, deliveryOutcome: "uncertain" };
+    expect(noticeApplyReceiptNote({ email: noAnswer, sms: null })).toContain("may have arrived already");
+    expect(noticeApplyReceiptNote({ email: { ok: false }, sms: noAnswer })).toContain("may have arrived already");
+    expect(noticeApplyReceiptNote({ email: { ok: true }, sms: noAnswer })).toBe(" — receipt sent (email)");
   });
 
   it("invoiceSentToast names a leg that did not go out, and only a leg that was meant to", () => {
