@@ -80,8 +80,10 @@ jest.mock('../models/db', () => {
 const scheduleRouter = require('../routes/schedule');
 const { executeAcceptedAction } = require('../services/cancellation-resolution/actions');
 const { deliverOpsDigest } = require('../services/ops-digest');
+const { etDateString, addETDays } = require('../utils/datetime-et');
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+const futureEtDate = (daysAhead) => etDateString(addETDays(new Date(), daysAhead));
 
 async function postReschedule(id, body) {
   const app = express();
@@ -127,7 +129,7 @@ beforeEach(() => {
     id: 'svc-42',
     customer_id: 'cust-99',
     service_type: 'pest_control',
-    scheduled_date: '2026-12-28',
+    scheduled_date: futureEtDate(8),
     status: 'confirmed',
     notes: '',
   };
@@ -135,8 +137,10 @@ beforeEach(() => {
 
 describe('POST /api/schedule/:id/reschedule notification parity', () => {
   test('rings with bell:true + dedupeKey + requestId and sends a lock-screen-safe portal_ask push', async () => {
+    const scheduledDate = mockServiceRow.scheduled_date;
+    const preferredDate = futureEtDate(10);
     const res = await postReschedule('svc-42', {
-      preferredDate: '2026-12-30',
+      preferredDate,
       notes: 'Gate code 4412 call 941-555-0199',
     });
     expect(res.status).toBe(200);
@@ -160,7 +164,7 @@ describe('POST /api/schedule/:id/reschedule notification parity', () => {
       itemKey: 'request:req-sched-1',
       title: 'Answer a portal reschedule request',
       body: 'Taylor M. requested to reschedule a visit',
-      link: '/admin/dispatch?tab=schedule&date=2026-12-28&appointment=svc-42',
+      link: `/admin/dispatch?tab=schedule&date=${scheduledDate}&appointment=svc-42`,
       customerId: 'cust-99',
     });
     expect(JSON.stringify(pushPayload)).not.toMatch(/Morgan|4412|941|555/);
@@ -172,7 +176,7 @@ describe('POST /api/schedule/:id/reschedule notification parity', () => {
     ['failed bell write', null],
   ])('does not push on %s', async (_label, bellResult) => {
     mockNotifyAdmin.mockResolvedValueOnce(bellResult);
-    const res = await postReschedule('svc-42', { preferredDate: '2026-12-30' });
+    const res = await postReschedule('svc-42', { preferredDate: futureEtDate(10) });
     expect(res.status).toBe(200);
     expect(mockPushPortalAsk).not.toHaveBeenCalled();
   });
