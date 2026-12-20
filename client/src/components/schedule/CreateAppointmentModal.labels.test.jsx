@@ -3,12 +3,13 @@
 // visible labels as accessible names, and the desktop close button is named
 // "Close" (schedule audit S7).
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../hooks/useDiscountStacking', () => ({
   useDiscountStackingState: vi.fn(() => ({ enabled: false, known: true, retry: vi.fn() })),
   ensureStackingFresh: vi.fn(async () => ({ enabled: true, known: true })),
 }));
+import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import CreateAppointmentModal from './CreateAppointmentModal.jsx';
 
 afterEach(() => {
@@ -49,7 +50,20 @@ function installFetch() {
   return fetcher;
 }
 
-describe('New Appointment modal: accessible names', () => {
+describe('New Appointment modal', () => {
+  it('releases the page after a second overlay outlives the appointment', () => {
+    installFetch();
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    const originalOverflow = document.body.style.overflow;
+    const appointment = render(<CreateAppointmentModal defaultDate={futureDate()} onClose={vi.fn()} />);
+    const overlay = renderHook(() => useLockBodyScroll());
+
+    appointment.unmount();
+    expect(document.body.style.overflow).toBe('hidden');
+    overlay.unmount();
+    expect(document.body.style.overflow).toBe(originalOverflow);
+  });
+
   it('names the date, time, notes, technician and close controls', async () => {
     installFetch();
     render(<CreateAppointmentModal

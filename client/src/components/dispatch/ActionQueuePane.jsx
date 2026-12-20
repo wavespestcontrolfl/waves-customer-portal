@@ -1,4 +1,3 @@
-// admin-ui-standard: v1
 import React, { useState } from 'react';
 import { useDispatchAlerts } from '../../hooks/useDispatchAlerts';
 import AlertCard from './AlertCard';

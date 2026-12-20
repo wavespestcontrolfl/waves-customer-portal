@@ -1,4 +1,3 @@
-// admin-ui-standard: v1
 import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 /**

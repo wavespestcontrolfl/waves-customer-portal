@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom/vitest';
 import { TableSavedViews } from './TableSavedViews';
@@ -44,10 +44,19 @@ it('separates choosing, applying, and deleting a view and permits a caller URL u
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   fireEvent.click(trigger);
   fireEvent.change(screen.getByRole('combobox', { name: 'Bids saved view' }), { target: { value: 'open' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Delete view' }));
-  expect(controller.removeView).toHaveBeenCalledWith('open');
-  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  const askToDelete = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Delete view' }));
+    const question = within(await screen.findByRole('dialog', { name: 'Confirmation' }));
+    expect(question.getByText('Delete the view “Open projects”?')).toBeInTheDocument();
+    return question;
+  };
+  fireEvent.click((await askToDelete()).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirmation' })).not.toBeInTheDocument());
+  expect(controller.removeView).not.toHaveBeenCalled();
+  fireEvent.click((await askToDelete()).getByRole('button', { name: 'Delete view' }));
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('View deleted.'));
+  expect(controller.removeView).toHaveBeenCalledWith('open');
+  expect(screen.getByRole('dialog', { name: 'Bids saved views' })).toBeInTheDocument();
 });
 
 it('shows catalog loading and waits for apply before allowing another action', async () => {

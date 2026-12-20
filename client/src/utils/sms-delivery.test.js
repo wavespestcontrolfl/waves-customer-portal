@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { unansweredSmsReply } from "./sms-delivery";
+import { smsSendResult, unansweredSmsReply } from "./sms-delivery";
 
 const needsSmsReply = (messages) => Boolean(unansweredSmsReply(messages));
 
@@ -11,6 +11,22 @@ const message = (direction, createdAt, overrides = {}) => ({
   messageType: direction === "outbound" ? "manual" : "inbound",
   status: direction === "outbound" ? "sent" : "received",
   ...overrides,
+});
+
+describe("smsSendResult", () => {
+  it("accepts an ordinary text only with a provider id", () => {
+    expect(smsSendResult({ sent: true, providerMessageId: `SM${"a".repeat(32)}` }, "Hi", " Email sent.")).toEqual({
+      ok: true, text: "Provider accepted; delivery is not yet confirmed. Email sent.",
+    });
+    expect(() => smsSendResult({ sent: true, providerMessageId: "suppressed", reason: "Blocked" }, "Hi")).toThrow("Blocked");
+    expect(() => smsSendResult(null, "Hi")).toThrow("Your draft is retained");
+  });
+
+  it("reads an applicant text by its outcome, and an unknown outcome as not sent", () => {
+    expect(smsSendResult({ recruiting: true, outcome: "deferred" }, "Hi").ok).toBe(true);
+    expect(smsSendResult({ recruiting: true, outcome: "uncertain" }, "Hi")).toMatchObject({ ok: false, text: expect.stringMatching(/may already have this text.*: Hi$/) });
+    expect(() => smsSendResult({ recruiting: true, outcome: "failed" }, "Hi")).toThrow();
+  });
 });
 
 describe("needsSmsReply", () => {

@@ -31,6 +31,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useAdminPortalShellClass } from '../tech/fieldPortal';
+import { Button } from '../ui/Button';
 import MobilePaymentSheet from './MobilePaymentSheet';
 import { NOTICED_AMOUNT_DECLINED, sendWithNoticedAmountConfirm } from '../../lib/noticedRenewalAmount';
 import { holdReloadWhileSending, registerReloadHold } from '../../lib/reloadHolds';
@@ -115,9 +117,10 @@ function friendlyDate(ymd) {
 }
 
 function Shell({ children }) {
+  const shellClass = useAdminPortalShellClass();
   return createPortal(
-    <div className="fixed inset-0 z-[1200] flex items-center justify-center p-0 sm:p-4" style={{ background: 'rgba(15,23,42,0.55)' }}>
-      <div className="bg-white rounded-none sm:rounded-2xl w-full h-full sm:h-auto max-w-none sm:max-w-[460px] overflow-y-auto box-border p-5 pt-[calc(20px+env(safe-area-inset-top))] pb-[calc(20px+env(safe-area-inset-bottom))] sm:pt-5 sm:pb-5">
+    <div className={`${shellClass} fixed inset-0 z-[1200] flex items-center justify-center p-0 sm:p-4`} style={{ background: 'rgba(15,23,42,0.55)' }}>
+      <div className="bg-white rounded-none sm:rounded-2xl w-full h-full sm:h-auto sm:max-h-full max-w-none sm:max-w-[460px] overflow-y-auto box-border p-5 pt-[calc(20px+env(safe-area-inset-top))] pb-[calc(140px+env(safe-area-inset-bottom,0px))] sm:pt-5 sm:pb-5">
         {children}
       </div>
     </div>,
@@ -389,21 +392,20 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
   if (recovery) {
     return (
       <Shell>
-        <div className="text-alert-fg font-medium" style={{ fontSize: 15, marginBottom: 8 }}>
+        <div className="text-alert-fg font-medium" style={{ fontSize: 16, marginBottom: 8 }}>
           {recovery.title}
         </div>
-        <div className="text-zinc-900" style={{ fontSize: 13, marginBottom: 10 }}>
+        <div className="text-zinc-900" style={{ fontSize: 14, marginBottom: 10 }}>
           {recovery.message}
         </div>
         {recovery.detail && (
-          <div className="text-ink-secondary" style={{ fontSize: 12, marginBottom: 14 }}>
+          <div className="text-ink-secondary" style={{ fontSize: 14, marginBottom: 14 }}>
             {recovery.detail}
           </div>
         )}
-        <div className="flex gap-2">
+        <div className="grid grid-cols-2 gap-2 [&>:last-child:nth-child(odd)]:col-span-2">
           {recovery.checkAgain && (
-            <button
-              type="button"
+            <Button density="touch" className="w-full !min-h-12"
               disabled={busy === 'checking'}
               onClick={async () => {
                 setBusy('checking');
@@ -411,15 +413,12 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
                 setBusy('');
                 if (!ok) setRecovery((r) => (r ? { ...r, detail: `${r.detail || ''} \u2014 still not active, check again shortly`.trim() } : r));
               }}
-              className="flex-1 rounded-full bg-zinc-900 text-white font-medium u-focus-ring disabled:opacity-60"
-              style={{ padding: '12px 16px', fontSize: 14 }}
             >
               {busy === 'checking' ? 'Checking\u2026' : 'Check again'}
-            </button>
+            </Button>
           )}
           {recovery.voided?.length > 0 && (
-            <button
-              type="button"
+            <Button density="touch" className="w-full !min-h-12"
               disabled={busy === 'restore'}
               onClick={async () => {
                 setBusy('restore');
@@ -428,20 +427,15 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
                 if (undo.ok) { setRecovery(null); onSaved?.(); onClose?.(); }
                 else setRecovery({ ...recovery, detail: undo.failed[0]?.error || recovery.detail });
               }}
-              className="flex-1 rounded-full bg-zinc-900 text-white font-medium u-focus-ring disabled:opacity-60"
-              style={{ padding: '12px 16px', fontSize: 14 }}
             >
               {busy === 'restore' ? 'Restoring\u2026' : 'Restore invoice'}
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
+          <Button density="touch" className="w-full !min-h-12" variant="ghost"
             onClick={() => { onSaved?.(); onClose?.(); }}
-            className="flex-1 rounded-full border border-zinc-300 text-zinc-700 font-medium u-focus-ring"
-            style={{ padding: '12px 16px', fontSize: 14 }}
           >
             Close
-          </button>
+          </Button>
         </div>
       </Shell>
     );
@@ -450,10 +444,10 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
   if (done) {
     return (
       <Shell>
-        <div className="text-zinc-900 font-medium" style={{ fontSize: 15, marginBottom: 8 }}>
+        <div className="text-zinc-900 font-medium" style={{ fontSize: 16, marginBottom: 8 }}>
           Annual prepay collected
         </div>
-        <div className="text-ink-secondary" style={{ fontSize: 13, marginBottom: 14 }}>
+        <div className="text-ink-secondary" style={{ fontSize: 14, marginBottom: 14 }}>
           {customerName} is on annual prepay — the year's visits are marked prepaid as the payment settles.
           {supersedes.length > 0 ? ' The per-application invoice for this visit was voided.' : ''}
         </div>
@@ -461,18 +455,15 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
             next is what the operator should do — and it behaves differently
             now (no invoice, prepay-specific text). Say so rather than leaving
             them to discover it. */}
-        <div className="text-zinc-900" style={{ fontSize: 13, marginBottom: 14 }}>
+        <div className="text-zinc-900" style={{ fontSize: 14, marginBottom: 14 }}>
           Complete the visit next: it cuts no invoice and texts the service report as covered by the annual
           prepaid plan.
         </div>
-        <button
-          type="button"
+        <Button density="touch" className="w-full !min-h-12" variant="ghost"
           onClick={onClose}
-          className="w-full rounded-full bg-zinc-900 text-white font-medium u-focus-ring"
-          style={{ padding: '12px 16px', fontSize: 14 }}
         >
           Done
-        </button>
+        </Button>
       </Shell>
     );
   }
@@ -481,7 +472,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
     return (
       <Shell>
         <div className="text-alert-fg" style={{ fontSize: 14, marginBottom: 12 }}>{loadError}</div>
-        <button type="button" onClick={onClose} className="w-full rounded-full bg-zinc-900 text-white font-medium u-focus-ring" style={{ padding: '12px 16px', fontSize: 14 }}>Close</button>
+        <Button density="touch" className="w-full !min-h-12" variant="ghost" onClick={onClose}>Close</Button>
       </Shell>
     );
   }
@@ -497,13 +488,13 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
   if (!preview.eligible) {
     return (
       <Shell>
-        <div className="text-zinc-900 font-medium" style={{ fontSize: 15, marginBottom: 8 }}>
+        <div className="text-zinc-900 font-medium" style={{ fontSize: 16, marginBottom: 8 }}>
           Annual prepay isn’t available here
         </div>
-        <div className="text-ink-secondary" style={{ fontSize: 13, marginBottom: 14 }}>
+        <div className="text-ink-secondary" style={{ fontSize: 14, marginBottom: 14 }}>
           This visit {preview.blockReason || 'can’t be sold as an annual prepay'}.
         </div>
-        <button type="button" onClick={onClose} className="w-full rounded-full bg-zinc-900 text-white font-medium u-focus-ring" style={{ padding: '12px 16px', fontSize: 14 }}>Close</button>
+        <Button density="touch" className="w-full !min-h-12" variant="ghost" onClick={onClose}>Close</Button>
       </Shell>
     );
   }
@@ -512,33 +503,33 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
 
   return (
     <Shell>
-      <div className="text-zinc-900 font-medium" style={{ fontSize: 17, marginBottom: 2 }}>
+      <div className="text-zinc-900 font-medium" style={{ fontSize: 18, marginBottom: 2 }}>
         Switch to annual prepay
       </div>
-      <div className="text-ink-secondary" style={{ fontSize: 13, marginBottom: 14 }}>
+      <div className="text-ink-secondary" style={{ fontSize: 14, marginBottom: 14 }}>
         {customerName}
       </div>
 
       <div className="border border-hairline border-zinc-200 rounded-sm" style={{ padding: 12, marginBottom: 12 }}>
         <div className="flex items-baseline justify-between gap-3">
-          <span className="text-zinc-900" style={{ fontSize: 15 }}>Prepaid year</span>
+          <span className="text-zinc-900" style={{ fontSize: 16 }}>Prepaid year</span>
           <span className="text-zinc-900 font-medium u-nums" style={{ fontSize: 20 }}>{money(preview.prepayTotal)}</span>
         </div>
-        <div className="text-ink-secondary" style={{ fontSize: 13, marginTop: 4 }}>
+        <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 4 }}>
           {coverageLine(preview)} · {money(preview.perVisit)} each · starts {friendlyDate(preview.termStart)}
         </div>
         {Number(preview.discountAmount) > 0 && (
-          <div className="text-zinc-900" style={{ fontSize: 13, marginTop: 4 }}>
+          <div className="text-zinc-900" style={{ fontSize: 14, marginTop: 4 }}>
             Includes the {preview.discountLabel} prepay discount — {money(preview.discountAmount)} off.
           </div>
         )}
         {preview.setupFee?.waivedWithPrepay && (
-          <div className="text-zinc-900" style={{ fontSize: 13, marginTop: 4 }}>
+          <div className="text-zinc-900" style={{ fontSize: 14, marginTop: 4 }}>
             {money(preview.setupFee.amount)} setup fee waived.
           </div>
         )}
         {Number(preview.rodentSetupFee?.amount) > 0 && (
-          <div className="text-zinc-900" style={{ fontSize: 13, marginTop: 4 }}>
+          <div className="text-zinc-900" style={{ fontSize: 14, marginTop: 4 }}>
             Includes the {money(preview.rodentSetupFee.amount)} bait station setup — billed once, not waived.
           </div>
         )}
@@ -548,7 +539,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
         <div className="border border-hairline border-zinc-200 bg-zinc-50 rounded-sm" style={{ padding: 12, marginBottom: 12 }}>
           <div className="u-label text-ink-secondary" style={{ marginBottom: 4 }}>Replaces</div>
           {supersedes.map((inv) => (
-            <div key={inv.id} className="text-zinc-900" style={{ fontSize: 13 }}>
+            <div key={inv.id} className="text-zinc-900" style={{ fontSize: 14 }}>
               {inv.invoiceNumber || 'Invoice'} — {money(inv.total)} ({inv.status})
               {inv.lines.length > 0 && (
                 <span className="text-ink-secondary">
@@ -557,7 +548,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
               )}
             </div>
           ))}
-          <div className="text-ink-secondary" style={{ fontSize: 12, marginTop: 6 }}>
+          <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 6 }}>
             Voided the moment you tap below, so it can’t be paid while you collect. Back out and an identical
             invoice is put straight back (new number) — this visit keeps billing exactly as it does now.
           </div>
@@ -565,30 +556,24 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
       )}
 
       {actionError && (
-        <div className="text-alert-fg" style={{ fontSize: 13, marginBottom: 10 }}>{actionError}</div>
+        <div className="text-alert-fg" style={{ fontSize: 14, marginBottom: 10 }}>{actionError}</div>
       )}
 
-      <button
-        type="button"
+      <Button density="touch" className="w-full !min-h-12"
         disabled={busyNow}
         onClick={() => mint()}
-        className="w-full rounded-full bg-zinc-900 text-white font-medium u-focus-ring disabled:opacity-60"
-        style={{ padding: '13px 16px', fontSize: 15 }}
       >
         {busy === 'charge' ? 'Creating…' : `Collect ${money(preview.prepayTotal)} now`}
-      </button>
-      <div className="text-ink-secondary" style={{ fontSize: 12, marginTop: 8, textAlign: 'center' }}>
+      </Button>
+      <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 8, textAlign: 'center' }}>
         Collecting now is the only on-site path — to send a pay-by-link invoice instead, use Customer 360 → Annual prepay.
       </div>
-      <button
-        type="button"
+      <Button density="touch" className="w-full !min-h-12" variant="ghost"
         disabled={busyNow}
         onClick={onClose}
-        className="w-full text-ink-secondary font-medium u-focus-ring disabled:opacity-60"
-        style={{ padding: '12px 16px', fontSize: 14, marginTop: 4 }}
       >
         Cancel
-      </button>
+      </Button>
     </Shell>
   );
 }

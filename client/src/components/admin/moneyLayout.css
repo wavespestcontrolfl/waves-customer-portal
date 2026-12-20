@@ -95,6 +95,13 @@
 .money-payer-row { padding-block: 6px 10px; }
 
 /* Recovery */
+/* The tapped row can be several screens down, so the result of an action stays in
+   view at the top of the admin scroll area while the list moves under it. */
+.money-notice {
+  position: sticky; top: 0; z-index: 10; padding: 12px var(--money-inset); margin-bottom: var(--money-gap);
+  border: 1px solid var(--border-default); border-radius: 14px; background: var(--surface-primary);
+  box-shadow: var(--waves-shadow-panel);
+}
 .money-page .money-window-select { width: auto; color: var(--waves-ocean); font-weight: 500; }
 .money-visit-table, .money-visit-table > tbody { display: block; width: 100%; }
 .money-visit-actions-cell { flex: none; }

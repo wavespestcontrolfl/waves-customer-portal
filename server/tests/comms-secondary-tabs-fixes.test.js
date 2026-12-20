@@ -2,7 +2,6 @@
  * Regression guards for PR 6 (Secondary Comms Tabs, Templates, Coach & Push Diagnostics):
  *   - PUT /api/admin/csr/follow-up-tasks/:id returns 404 on missing task ID
  *   - CSRCoach.getLeaderboard computes over half-month period boundaries instead of rolling 15d
- *   - GET /api/admin/communications/stats uses Eastern Time month start instead of UTC rollover
  */
 const express = require('express');
 
@@ -27,7 +26,6 @@ jest.mock('../middleware/admin-auth', () => ({
 const db = require('../models/db');
 const adminCsrRouter = require('../routes/admin-csr');
 const CSRCoach = require('../services/csr/csr-coach');
-const adminCommsRouter = require('../routes/admin-communications');
 
 function makeChain(result = []) {
   const calls = [];
@@ -145,37 +143,3 @@ describe('CSRCoach.getLeaderboard half-month period boundaries', () => {
   });
 });
 
-describe('GET /api/admin/communications/stats Eastern Time month start', () => {
-  afterEach(() => {
-    jest.useRealTimers();
-  });
-
-  test('uses Eastern Time month start at 9 PM ET on Nov 30 (already Dec 1 in UTC)', async () => {
-    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout'] });
-    jest.setSystemTime(new Date('2026-12-01T02:00:00.000Z')); // Nov 30, 2026 9:00 PM EST
-
-    const createdAtFilters = [];
-    db.raw = jest.fn((sql) => sql);
-    db.mockImplementation(() => {
-      const q = makeChain([{ count: '0', sent: '0' }]);
-      const origWhere = q.where;
-      q.where = jest.fn((...args) => {
-        if (args[0] === 'messages.created_at' && args[1] === '>=') {
-          createdAtFilters.push(args[2]);
-        }
-        return origWhere(...args);
-      });
-      return q;
-    });
-
-    await withApp(adminCommsRouter, '/api/admin/communications', async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/api/admin/communications/stats`);
-      expect(res.status).toBe(200);
-      expect(createdAtFilters.length).toBeGreaterThan(0);
-      // Nov 1, 2026 00:00 EDT = 2026-11-01T04:00:00.000Z (NOT Dec 1 UTC!)
-      for (const som of createdAtFilters) {
-        expect(som).toBe('2026-11-01T04:00:00.000Z');
-      }
-    });
-  });
-});

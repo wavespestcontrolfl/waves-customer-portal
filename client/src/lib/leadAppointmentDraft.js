@@ -40,11 +40,41 @@ function primaryServiceLabel(interest) {
   }
 }
 
+// The server refuses a visit that ends after 8 PM (scheduling/window-rules.js). 6 AM is where the reschedule popup starts.
+const FIRST_START_HOUR = 6;
+const DAY_END_MINUTES = 20 * 60;
+
+// The start times the chosen service can take.
+export function appointmentStartTimes(serviceId, services) {
+  const service = services.find((row) => String(row.id) === String(serviceId));
+  const minutes = Number(service?.default_duration_minutes) || 60;
+  const times = [];
+  for (let hour = FIRST_START_HOUR; hour * 60 + minutes <= DAY_END_MINUTES; hour += 1) {
+    times.push({ value: `${String(hour).padStart(2, "0")}:00`, label: `${hour % 12 || 12}:00 ${hour >= 12 ? "PM" : "AM"}` });
+  }
+  return times;
+}
+
+// The form with another service. A start time the new service is too long for is dropped, not sent.
+export function withAppointmentService(form, serviceId, services, lead) {
+  const service = services.find((row) => String(row.id) === String(serviceId));
+  const fits = appointmentStartTimes(serviceId, services).some((time) => time.value === form.time);
+  return {
+    ...form,
+    serviceId,
+    serviceType: service ? service.name : lead.service_interest || "",
+    time: fits ? form.time : "",
+  };
+}
+
+// `lead` is the lead as the form opened. The list refreshes behind the popup: if someone else books this lead meanwhile,
+// saving must be refused as a stale view, never sent as a repeat visit.
 export function leadAppointmentDraft(lead, services) {
   const interest = lead.service_interest || "";
   const row = matchCatalogService(interest, services);
   return {
     leadId: lead.id,
+    lead,
     date: "",
     time: "",
     serviceId: row ? row.id : "",

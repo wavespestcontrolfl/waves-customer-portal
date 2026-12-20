@@ -1,0 +1,316 @@
+// @vitest-environment jsdom
+// What a price save may do: store what the person typed, on top of what is
+// stored now, and never anything else. A save that fails says so.
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import PricingLogicPanel from "./PricingLogicPanel";
+
+const DATA = { trip: 50, rush: 20, ladder: [{ sqft: 1000, price: 10, custom: false }, { sqft: null, price: 12, custom: true }] };
+const CHANGED = "This setting changed after the screen read it. Nothing was saved.";
+const reply = (data, status = 200) => ({ ok: status < 300, status, json: async () => data });
+
+let stored; // what the server holds
+let saves; // every save sent, in order
+let answer; // (body sent) => the server's reply
+let reading; // a read waits for this
+
+beforeEach(() => {
+  stored = {
+    setting: DATA,
+    lawn: [{ sqft_bracket: 5000, tier: "standard", monthly_price: "70.00" }, { sqft_bracket: 5000, tier: "enhanced", monthly_price: "90.00" }],
+    bermuda: [{ sqft_bracket: 5000, tier: "standard", monthly_price: "64.00" }],
+    rule: { service_key: "lawn_care", tier_qualifier: true, max_discount_pct: "0.15", exclude_from_pct_discount: false, flat_credit: null, flat_credit_min_tier: null, notes: "" },
+  };
+  saves = [];
+  reading = Promise.resolve();
+  answer = (body) => {
+    if (body.data) stored.setting = body.data;
+    return reply({ success: true, data: body.data });
+  };
+  vi.stubGlobal("localStorage", { getItem: (key) => (key === "waves_admin_user" ? JSON.stringify({ role: "admin" }) : "synthetic-token") });
+  vi.stubGlobal("fetch", vi.fn(async (url, { method = "GET", body } = {}) => {
+    const path = String(url).replace("/api/admin/pricing-config", "");
+    if (method === "PUT") {
+      saves.push({ path, ...JSON.parse(body) });
+      return answer(JSON.parse(body));
+    }
+    await reading;
+    if (path === "/lawn-brackets") return reply({ tracks: { st_augustine: stored.lawn, bermuda: stored.bermuda } });
+    if (path === "/discount-rules") return reply({ rules: [stored.rule] });
+    return reply({ configs: [{ config_key: "test_fees", name: "Test fees", category: "global", data: stored.setting }] });
+  }));
+});
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const openCategory = (label) => fireEvent.click(screen.getByRole("button", { name: label }));
+const openFees = async () => { openCategory("Constants"); fireEvent.click(await screen.findByRole("button", { name: "Test fees" })); };
+const open = async (category, ready) => {
+  render(<PricingLogicPanel />);
+  if (category === "Constants") await openFees(); else openCategory(category);
+  await screen.findByText(ready);
+  await unlocked();
+};
+const boxes = () => screen.getAllByTitle("Click to edit");
+const unlocked = () => waitFor(() => boxes().forEach((box) => expect(box).toBeEnabled()));
+const expectAllLocked = () => boxes().forEach((box) => expect(box).toBeDisabled());
+const cell = (label) => within(screen.getByText(label).closest("div")).getByTitle("Click to edit");
+const prices = () => within(screen.getByRole("table", { name: "Monthly lawn price brackets" })).getAllByTitle("Click to edit");
+const type = (button, value, key = "Enter") => {
+  fireEvent.click(button);
+  const box = screen.getByRole("spinbutton");
+  if (value != null) fireEvent.change(box, { target: { value } });
+  if (key) fireEvent.keyDown(box, { key }); else fireEvent.blur(box);
+};
+// Saves that wait until the test answers them, in order.
+const heldAnswers = () => {
+  const held = [];
+  const save = answer;
+  answer = (body) => new Promise((resolve) => held.push((refusal, status) => resolve(refusal ? reply(refusal, status) : save(body))));
+  return held;
+};
+
+// The server's rule: only a save that starts from the stored values passes.
+const strictServer = () => {
+  answer = ({ data, expected }) => {
+    if (JSON.stringify(expected) !== JSON.stringify(stored.setting)) return reply({ error: CHANGED, data: stored.setting }, 409);
+    stored.setting = data;
+    return reply({ success: true, data });
+  };
+};
+
+describe("a price box", () => {
+  it("saves nothing when it is cleared, untouched, unchanged or cancelled, and saves a typed 0", async () => {
+    await open("Constants", "trip");
+    type(cell("trip"), "", null);
+    type(cell("trip"), null, null);
+    type(cell("trip"), "50.0", null);
+    type(cell("trip"), "70", "Escape");
+    expect(saves).toEqual([]);
+    expect(cell("trip")).toHaveTextContent("50");
+
+    type(cell("trip"), "0", null);
+    await unlocked();
+    expect(cell("trip")).toHaveTextContent(/^0$/);
+    expect(saves).toEqual([{ path: "/test_fees", data: { ...DATA, trip: 0 }, expected: DATA }]);
+  });
+
+  it("shows the typed price and locks every box until the server answers, then shows the old price if it was refused", async () => {
+    const held = heldAnswers();
+    await open("Constants", "trip");
+    type(cell("trip"), "55");
+    expect(cell("trip")).toHaveTextContent("55");
+    expectAllLocked();
+    await act(async () => held[0]({ error: "trip is too high" }, 400));
+    expect(await screen.findByText("Save failed: Test fees. trip is too high")).toBeInTheDocument();
+    expect(cell("trip")).toHaveTextContent("50");
+    await unlocked();
+  });
+
+  it("is a switch for yes or no, and a dash where nothing is stored", async () => {
+    await open("Constants", "trip");
+    const rows = within(screen.getByRole("table")).getAllByRole("row");
+    expect(within(rows[2]).getAllByRole("cell")[0]).toHaveTextContent("—");
+    expect(within(rows[2]).getAllByRole("button")).toHaveLength(1);
+
+    fireEvent.click(within(rows[2]).getByRole("switch"));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].data.ladder[1]).toEqual({ sqft: null, price: 12, custom: false });
+  });
+
+  it("comes without a one-tap row delete or a row of zeros", async () => {
+    await open("Constants", "trip");
+    expect(screen.queryByRole("button", { name: /Delete row/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Add row/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("one save at a time", () => {
+  it("opens no second box during a save, and builds the next edit on the saved one", async () => {
+    const held = heldAnswers();
+    await open("Constants", "trip");
+    type(cell("trip"), "55");
+    fireEvent.click(cell("rush"));
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+    await act(async () => held[0]());
+    await unlocked();
+
+    type(cell("rush"), "25");
+    await act(async () => held[1]());
+    await unlocked();
+    expect(saves.map(({ data }) => [data.trip, data.rush])).toEqual([[55, 20], [55, 25]]);
+    expect(saves[1].expected).toEqual({ ...DATA, trip: 55 });
+    expect([cell("trip").textContent, cell("rush").textContent]).toEqual(["55", "25"]);
+  });
+
+  it("does not carry a refused value into the next save", async () => {
+    const held = heldAnswers();
+    await open("Constants", "trip");
+    type(cell("trip"), "9999");
+    await act(async () => held[0]({ error: "trip is too high" }, 400));
+    await unlocked();
+    type(cell("rush"), "25");
+    expect(saves[1].data).toEqual({ ...DATA, rush: 25 });
+  });
+
+  it("stays locked when the category is closed and opened again during a save", async () => {
+    const held = heldAnswers();
+    await open("Constants", "trip");
+    type(cell("trip"), "55");
+    openCategory("Pest");
+    await openFees();
+    expectAllLocked();
+    await act(async () => held[0]());
+    await unlocked();
+    expect(cell("trip")).toHaveTextContent("55");
+  });
+
+  it("is locked while prices are being read again, so no open box changes underneath", async () => {
+    await open("Constants", "trip");
+    let land;
+    reading = new Promise((resolve) => { land = resolve; });
+    stored.setting = { ...DATA, rush: 22 }; // changed elsewhere
+    openCategory("Pest");
+    await openFees();
+    expectAllLocked();
+    await act(async () => land());
+    await unlocked();
+    expect(cell("rush")).toHaveTextContent("22");
+  });
+});
+
+describe("a setting that changed elsewhere", () => {
+  it("shows the current values, writes back nothing old, and takes the edit when it is made again", async () => {
+    strictServer();
+    await open("Constants", "trip");
+    stored.setting = { ...DATA, trip: 60, rush: 22 };
+    type(cell("trip"), "55");
+
+    expect(await screen.findByText(`Save failed: Test fees. ${CHANGED} The current values are shown now.`)).toBeInTheDocument();
+    expect(cell("trip")).toHaveTextContent("60");
+    expect(cell("rush")).toHaveTextContent("22");
+    expect(stored.setting).toEqual({ ...DATA, trip: 60, rush: 22 });
+
+    await unlocked();
+    type(cell("trip"), "55");
+    await unlocked();
+    expect(stored.setting).toEqual({ ...DATA, trip: 55, rush: 22 });
+    expect(screen.queryByText(/Save failed/)).not.toBeInTheDocument();
+  });
+
+  it.each([["a setting", DATA], ["an empty setting", null]])("keeps text edited from an older copy of %s, and refuses it however often it is saved", async (_name, older) => {
+    strictServer();
+    stored.setting = older;
+    render(<PricingLogicPanel />);
+    await openFees();
+    fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
+    const box = screen.getByLabelText("Configuration JSON");
+    fireEvent.change(box, { target: { value: '{"trip":51}' } });
+    stored.setting = { ...DATA, trip: 60 };
+    for (const sent of [1, 2]) {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(box).toBeDisabled(); // typing now would be lost when the save closes the box
+      await waitFor(() => expect(saves).toHaveLength(sent));
+      await waitFor(() => expect(box).toBeEnabled());
+    }
+    expect(screen.getByText(`Save failed: Test fees. ${CHANGED} Cancel to see the current values.`)).toBeInTheDocument();
+    expect(box).toHaveValue('{"trip":51}');
+    expect(stored.setting).toEqual({ ...DATA, trip: 60 });
+  });
+});
+
+describe("rows replaced by a text save", () => {
+  it("puts the next edit on the row the screen shows, never on the row that used to be there", async () => {
+    strictServer();
+    const held = heldAnswers();
+    await open("Constants", "trip");
+    fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
+    const replaced = { ...DATA, ladder: [{ sqft: 500, price: 8, custom: false }, ...DATA.ladder] };
+    fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: JSON.stringify(replaced) } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled(); // the save is already on its way
+
+    openCategory("Pest");
+    await openFees();
+    expectAllLocked(); // still the old rows
+    await act(async () => held[0]());
+    await unlocked();
+    const row = screen.getByText("1,000").closest("tr");
+    type(within(row).getByText("10"), "82");
+    await act(async () => held[1]());
+    expect(stored.setting.ladder.map(({ sqft, price }) => [sqft, price])).toEqual([[500, 8], [1000, 82], [null, 12]]);
+  });
+});
+
+describe("a save and the rest of the tab", () => {
+  it("still reports a failure after the person has opened another category", async () => {
+    const held = heldAnswers();
+    await open("Constants", "trip");
+    type(cell("trip"), "55");
+    openCategory("Pest");
+    await act(async () => held[0]({ error: "The server is busy" }, 500));
+    expect(await screen.findByText("Save failed: Test fees. The server is busy")).toBeInTheDocument();
+  });
+
+  it("reads the prices again when a category opens, after the save before it", async () => {
+    const held = heldAnswers();
+    await open("Constants", "trip");
+    type(cell("trip"), "55");
+    openCategory("Pest");
+    await openFees();
+    await act(async () => held[0]());
+    await waitFor(() => expect(cell("trip")).toHaveTextContent("55"));
+
+    stored.setting = { ...DATA, trip: 61 }; // changed elsewhere
+    openCategory("Pest");
+    await openFees();
+    await waitFor(() => expect(cell("trip")).toHaveTextContent("61"));
+  });
+});
+
+describe("lawn prices and discount rules", () => {
+  it("shows the stored lawn prices after a save, and a box cannot open before that", async () => {
+    const held = heldAnswers();
+    await open("Lawn", "Monthly price brackets");
+    type(prices()[0], "51");
+    fireEvent.click(prices()[1]);
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+    stored.lawn = [{ ...stored.lawn[0], monthly_price: "51.00" }, { ...stored.lawn[1], monthly_price: "95.00" }];
+    await act(async () => held[0]());
+    await waitFor(() => expect(prices()).toHaveLength(2));
+    expect(prices().map((button) => button.textContent)).toEqual(["51", "95"]);
+    expect(saves).toHaveLength(1);
+  });
+
+  it("keeps a price that is still being saved with its own grass type", async () => {
+    const held = heldAnswers();
+    await open("Lawn", "Monthly price brackets");
+    type(prices()[0], "55");
+    openCategory("Bermuda");
+    expect(prices().map((button) => button.textContent)).toEqual(["64"]);
+    await act(async () => held[0]());
+    expect(saves).toEqual([{ path: "/lawn-brackets/st_augustine", brackets: [{ sqft_bracket: 5000, tier: "standard", monthly_price: 55 }] }]);
+  });
+
+  it("does not show a refused lawn price as saved", async () => {
+    answer = () => reply({ error: "must be a positive number" }, 400);
+    await open("Lawn", "Monthly price brackets");
+    type(prices()[0], "0");
+    expect(await screen.findByText("Save failed: Lawn prices. must be a positive number")).toBeInTheDocument();
+    expect(prices()[0]).toHaveTextContent("70");
+  });
+
+  it("shows the discount the database kept, and a refused one not at all", async () => {
+    await open("WaveGuard", "Service discount rules");
+    answer = () => { stored.rule = { ...stored.rule, max_discount_pct: "0.13" }; return reply({ success: true }); };
+    type(screen.getByTitle("Click to edit"), "0.125");
+    await waitFor(() => expect(screen.getByTitle("Click to edit")).toHaveTextContent("13.0%"));
+
+    answer = () => reply({ error: "tier_qualifier must be a boolean" }, 400);
+    fireEvent.click(screen.getByRole("switch", { name: "lawn_care tier qualifier" }));
+    expect(await screen.findByText("Save failed: Discount rules. tier_qualifier must be a boolean")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "lawn_care tier qualifier" })).toBeChecked();
+  });
+});

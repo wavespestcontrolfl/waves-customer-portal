@@ -1,4 +1,3 @@
-// admin-ui-standard: v1
 // Mobile-only Square-style week view for Dispatch.
 // 7 equal day-letter columns, half-hourly grid, service-color blocks,
 // red now-line on today's column only, pinch/Ctrl+wheel zoom.

@@ -182,8 +182,9 @@ function legacyMicStyle({ size, listening, palette }) {
 }
 
 function micButtonProps({ migrated, listening, size, palette }) {
-  if (!migrated) return { Control: "button", style: legacyMicStyle({ size, listening, palette }) };
-  return { Control: Button, variant: listening ? "danger" : "secondary", className: "min-w-11 !p-0" };
+  if (!migrated) return { Control: "button", pressed: listening, style: legacyMicStyle({ size, listening, palette }) };
+  // Only a pressed state turns a yellow button into a quiet choice, so it is left off until recording starts.
+  return { Control: Button, pressed: listening || undefined, className: "min-w-11 !p-0" };
 }
 
 function useEscapeAbandon(active, abandon) {
@@ -257,8 +258,7 @@ export default function DictationButton({
       aria-busy={uploading || undefined}
       title={label}
       aria-label={label}
-      aria-pressed={listening}
-      variant={btnProps.variant}
+      aria-pressed={btnProps.pressed}
       className={btnProps.className}
       style={btnProps.style}
     >

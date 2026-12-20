@@ -5,6 +5,26 @@ export function isAcceptedSms(result) {
   return Boolean(result?.sent && /^(SM|MM)[0-9a-f]{32}$/i.test(result.providerMessageId || ""));
 }
 
+// A job applicant's text goes out on the recruiting rail, which answers with
+// an outcome and no SID. An "uncertain" one may have left, so the composer
+// must not keep it as if nothing had been sent.
+const APPLICANT_RESULTS = {
+  sent: () => ({ ok: true, text: "Applicant text sent." }),
+  deferred: () => ({ ok: true, text: "Applicant text queued. It goes out at the next allowed time." }),
+  uncertain: (body) => ({ ok: false, text: `The applicant may already have this text. Check the thread before you send it again: ${body}` }),
+};
+
+// What a finished send shows in the composer. Throws when nothing was handed
+// over, which keeps the draft.
+export function smsSendResult(result, body, note = "") {
+  const applicant = result?.recruiting && APPLICANT_RESULTS[result.outcome];
+  if (applicant) return applicant(body);
+  if (!isAcceptedSms(result)) {
+    throw new Error(result?.reason || result?.error || "Text was not handed to the provider. Your draft is retained.");
+  }
+  return { ok: true, text: `Provider accepted; delivery is not yet confirmed.${note}` };
+}
+
 const HUMAN_REPLY_TYPES = new Set([
   "manual",
   "ai_approved",

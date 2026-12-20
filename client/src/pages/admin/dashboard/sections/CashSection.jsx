@@ -60,8 +60,15 @@ function CashRunwaySection({ cashForecast, forbidden, pending, onRetry }) {
 const AUTOPAY_UNIT = { recurring_plans: "recurring plans" };
 
 function autopaySub(billing) {
-  const unit = AUTOPAY_UNIT[billing?.autopayScope] || "customers";
-  return billing?.customerBase ? `${billing.autopayCount} of ${billing.customerBase} ${unit}` : `no ${unit}`;
+  if (billing?.customerBase == null) return "unavailable";
+  const unit = AUTOPAY_UNIT[billing.autopayScope] || "customers";
+  return billing.customerBase ? `${billing.autopayCount} of ${billing.customerBase} ${unit}` : `no ${unit}`;
+}
+
+function collectionSub(billing) {
+  if (!billing || billing.collectionFailed) return "unavailable";
+  if (!billing.issuedCount) return "no invoices issued";
+  return `${fmtMoneyCompact(billing.collected)} / ${fmtMoneyCompact(billing.billed)} · ${billing.collectedCount}/${billing.issuedCount} paid`;
 }
 
 export default function CashSection({
@@ -104,11 +111,7 @@ export default function CashSection({
                     ? `${kpis.billing.collectionRate}%`
                     : "—"
                 }
-                sub={
-                  kpis.billing?.issuedCount
-                    ? `${fmtMoneyCompact(kpis.billing.collected)} / ${fmtMoneyCompact(kpis.billing.billed)} · ${kpis.billing.collectedCount}/${kpis.billing.issuedCount} paid`
-                    : "no invoices issued"
-                }
+                sub={collectionSub(kpis.billing)}
                 chart={{ kind: "gauge", value: kpis.billing?.collectionRate, max: 100 }}
               />
               <KpiTile
@@ -117,7 +120,7 @@ export default function CashSection({
                 targets={kpiTargets}
                 history={kpiHistory}
                 value={kpis.ar.days != null ? `${kpis.ar.days}d` : "—"}
-                sub={`${fmtMoneyCompact(kpis.ar.open)} open · ${kpis.ar.overdueCount} overdue`}
+                sub={kpis.ar.open == null ? "unavailable" : `${fmtMoneyCompact(kpis.ar.open)} open · ${kpis.ar.overdueCount} overdue`}
                 chart={{ kind: "bullet", value: kpis.ar.days }}
               />
               <KpiTile

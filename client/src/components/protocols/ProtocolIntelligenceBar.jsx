@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { Button, Input } from "../ui";
+import { Button, SearchInput } from "../ui";
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDownToLine } from "lucide-react";
@@ -213,7 +213,7 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
     finally { setBusy(""); }
   }
   const bar = <form onSubmit={ask} className="protocol-glance-root flex items-center gap-2" aria-label="Protocol Intelligence Bar">
-    <Input type="search" aria-label={barSlot ? "Search" : "Search protocols"} value={query} density="comfortable" className="flex-1 min-h-12"
+    <SearchInput aria-label={barSlot ? "Search" : "Search protocols"} value={query} density="comfortable" className="flex-1 min-h-12"
       onChange={e => { change(e.target.value); setMessage(""); setTopic(""); }} />
     <Button type="submit" variant="primary" density="comfortable" className="min-h-12 shrink-0 px-4">Ask</Button>
   </form>;
