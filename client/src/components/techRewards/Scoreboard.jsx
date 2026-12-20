@@ -106,7 +106,7 @@ function reviewNoteText(reviews) {
 
 function MoneySummaryCard({ scoreboard, personal = false }) {
   const { moneyThisMonth, reviews, commission } = scoreboard;
-  const monthlyBonusNote = personal
+  const monthlyBonusNote = moneyThisMonth.planPending ? 'Signed rewards plan pending' : personal
     ? (moneyThisMonth.monthlyBonusPaid ? 'Paid' : moneyThisMonth.monthlyBonusEligible === false ? 'Not eligible' :
       moneyThisMonth.monthlyBonusPayDate ? `Estimate for ${dayLabel(moneyThisMonth.monthlyBonusPayDate)}. Must be employed on payday.` : 'Estimate only')
     : moneyThisMonth.monthlyBonusEligible === false
@@ -127,7 +127,7 @@ function MoneySummaryCard({ scoreboard, personal = false }) {
       />
       <Stat
         label="Monthly score bonus"
-        value={centsToDollars(moneyThisMonth.monthlyBonusCents)}
+        value={moneyThisMonth.planPending ? 'Pending' : centsToDollars(moneyThisMonth.monthlyBonusCents)}
         note={monthlyBonusNote}
       />
       <Stat
@@ -213,14 +213,14 @@ function MonthChip({ chip }) {
   </div>;
 }
 
-function StreakAndSeasonCard({ streak, busySeason, onSelectPrizeChoice, prizeBusy }) {
-  const streakLine = streak.streakBonusUnlocked
+function StreakAndSeasonCard({ streak, planPending, busySeason, onSelectPrizeChoice, prizeBusy }) {
+  const streakLine = planPending ? 'Gold streak tracked. Bonus pending a signed rewards plan.' : streak.streakBonusUnlocked
     ? `3+ straight Gold months unlocked — ${centsToDollars(30000)}/mo rate active.`
     : streak.currentGoldStreak > 0
       ? `${streak.currentGoldStreak} straight Gold ${streak.currentGoldStreak === 1 ? 'month' : 'months'} — reach 3 in a row for $300/mo.`
       : 'Score 90+ for 3 straight months to unlock $300/mo.';
 
-  const prizeStatus = busySeason.eligible === false
+  const prizeStatus = busySeason.planPending ? 'Seasonal award pending a signed rewards plan.' : busySeason.eligible === false
     ? 'Busy-season top prize starts Mar 2027 ($500 flat or 2 paid days off for Gold in 5 of 6 months).'
     : busySeason.paidCents != null
       ? `Paid ${centsToDollars(busySeason.paidCents)} on paycheck.`
@@ -319,6 +319,7 @@ export function ScoreboardView({ scoreboard, onMonthChange, onSelectPrizeChoice,
     <PartsCard parts={scoreboard.monthly.parts || []} />
     <StreakAndSeasonCard
       streak={scoreboard.streak}
+      planPending={scoreboard.moneyThisMonth.planPending}
       busySeason={scoreboard.busySeason}
       onSelectPrizeChoice={onSelectPrizeChoice}
       prizeBusy={prizeBusy}

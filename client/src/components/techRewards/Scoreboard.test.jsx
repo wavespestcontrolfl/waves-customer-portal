@@ -114,6 +114,32 @@ const press = name => fireEvent.click(screen.getByRole('button', { name }));
 const reveal = () => press('Show my amounts');
 
 describe('Personal scoreboard', () => {
+  it('shows progress without promising unsigned rewards or inventing a plan count', async () => {
+    await showBoard({ ...BOARD_V2,
+      moneyThisMonth: { ...BOARD_V2.moneyThisMonth, planPending: true, monthlyBonusEligible: false,
+        monthlyBonusCents: 0, monthlyBonusPayDate: null, totalCents: 16000 },
+      busySeason: { ...BOARD_V2.busySeason, planPending: true, eligible: false, qualified: false,
+        prizeCents: 0, altPaidDaysOff: 0, choice: null, payDate: null },
+      leanV3: { salesLadder: { hasLadderEvents: false, effectivePlans90d: 0, tierLabel: 'Starter',
+        plansToNextTier: 5, nextTierLabel: 'Builder', effectiveRateBps: 1000 } },
+    });
+    expect(screen.getByText('2 straight Gold months')).toBeInTheDocument();
+    expect(screen.getByText('Awaiting verified plans')).toBeInTheDocument();
+    press('Sales');
+    expect(screen.getByText(/Plan progress will appear/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/0 qualifying plans|5 plans to Builder/);
+    press('Bonuses');
+    expect(screen.getByText(/signed rewards plan/i)).toBeInTheDocument();
+    expect(screen.getByText('5 / 6 Gold')).toBeInTheDocument();
+    reveal();
+    expect(screen.getByText('Pending')).toBeInTheDocument();
+    expect(screen.getByText('Signed rewards plan pending')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\$500|Jan 2027|Mar 2027|Qualified!/);
+    expect(screen.getAllByText('$300.00')).toHaveLength(1);
+    expect(document.body.textContent).toContain('Commission recorded, 2027$300.00');
+    expect(document.body.textContent).toContain('$160.00');
+  });
+
   it.each([[false, true], [true, false], [false, false]])('keeps inactive sales tiers separate from earnings (%s / %s)', async (gateEnabled, pilotActive) => {
     await showBoard({ ...BOARD_V2, leanV3: { salesLadder: {
       gateEnabled, pilotActive, effectivePlans90d: 11, tierLabel: 'Builder', effectiveRateBps: 1000,

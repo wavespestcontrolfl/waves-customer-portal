@@ -29,6 +29,7 @@ const SERVICE_RATE_CAPS_BPS = Object.freeze({
   pest: 2000,
   mosquito: 2000,
   lawn: 1300,
+  tree_shrub: 1300,
   commercial: 1000,
   one_time: 1000,
 });
@@ -41,7 +42,24 @@ const CANCEL_EXEMPT_REASONS = Object.freeze([
 ]);
 
 function dynamicLadderLive() {
-  return dynamicSalesLadderLive() === true;
+  return typeof dynamicSalesLadderLive === 'function' && dynamicSalesLadderLive() === true;
+}
+
+// Flipping the gate cannot reprice sales accepted before written activation.
+async function readSalesPilotStart(conn) {
+  if (!dynamicLadderLive()) return null;
+  const row = await conn('system_settings').where({ key: 'tech_rewards.sales_pilot' }).first('value');
+  let policy = row?.value;
+  if (typeof policy === 'string') {
+    try { policy = JSON.parse(policy); } catch { return null; }
+  }
+  if (typeof policy?.effectiveOn !== 'string' || !validDateOnly(policy.effectiveOn)
+    || policy.effectiveOn > PILOT_END_DATE || typeof policy.noticeRef !== 'string' || !policy.noticeRef.trim()) return null;
+  return policy.effectiveOn;
+}
+
+function newHireGrace(hire, priorMonth) {
+  return Boolean(hire && hire > priorMonth + '-01');
 }
 
 function isCancelExempt(plan) {
@@ -304,8 +322,9 @@ async function readTechnicianLadderSnapshot(technicianId, { asOfDate = etDateStr
     ? { prepayAwaitingVisit2Cents: null, pendingRefundOffsetCents: null, shadowDeltaVsFlat10Cents: null, prepaySummaryLiveOnly: true }
     : { ...summarizePrepayRows(rows, asOfDate), prepaySummaryLiveOnly: false };
 
+  const start = await readSalesPilotStart(conn);
   return {
-    gateEnabled: dynamicLadderLive(),
+    gateEnabled: Boolean(start && asOfDate >= start && asOfDate <= PILOT_END_DATE),
     pilotEndDate: PILOT_END_DATE,
     ...computeEffectivePlanCount(rows, asOfDate),
     ...prepay,
@@ -415,6 +434,8 @@ module.exports = {
   SERVICE_RATE_CAPS_BPS,
   CANCEL_EXEMPT_REASONS,
   dynamicLadderLive,
+  readSalesPilotStart,
+  newHireGrace,
   isCancelExempt,
   computeEffectivePlanCount,
   resolveCommissionRateBps,

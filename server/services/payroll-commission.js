@@ -3,7 +3,7 @@
  * pay plan). Dark behind GATE_PAYROLL_COMMISSION_LEDGER; needs GATE_PAYROLL_PAY_LINES.
  *
  * The rulings (updated per Offer Letter v6/v7 & owner 2026-12-18 "ok do your picks"):
- *  - The technician earns 10% of what Waves COLLECTS for the NEW service only, in its first 12
+ *  - The technician earns a locked rate (normally 10%) on what Waves COLLECTS for the NEW service only, in its first 12
  *    months, on work the technician brings in (estimates.sold_by_technician_id, part 3b-1), for
  *    payments collected while the technician is actively employed (technician_employment_periods /
  *    employment_ended_on). Payments collected on or before the separation date still pay on the
@@ -13,7 +13,7 @@
  *  - A new customer pays on every eligible payment on the new plan in its first 12 months. An
  *    existing customer's add-on pays only on the add-on's own invoice lines; a payment that covers
  *    several lines is split by each line's share.
- *  - A prepaid year pays its 10% in the next payroll. A refund inside the 12 months comes off the
+ *  - Outside the pilot, a prepaid year pays its 10% in the next payroll. A refund inside the 12 months comes off the
  *    technician's next commission, never below $0 and never from wages. A refund dated after the 12
  *    months is not taken back.
  *
@@ -71,6 +71,7 @@
  * Not built: monthly-membership dues (payments with no invoice) are not counted; the owner adds a
  * manual commission pay line for them.
  */
+const { readSalesPilotStart, PILOT_END_DATE } = require('./dynamic-sales-ladder');
 const { recordAuditEvent } = require('./audit-log');
 const { stackDocumentDiscounts } = require('./discount-stack');
 const { roundDiv } = require('./payroll-calc');
@@ -116,17 +117,35 @@ const rowsOf = (result) => (result && result.rows) || [];
  * non-cancelled booked visit by weekEnd) that has none.
  */
 async function addSales(trx, weekEnd) {
+  const start = await readSalesPilotStart(trx);
+  // Never mint an immutable fallback for a sale still awaiting verification in the pilot.
+  // Prepayments need the separate visit-based split, never the ordinary full-cash flow.
+  const terms = (date) => `
+      LEFT JOIN commission_plan_events p ON p.estimate_id = e.id
+      CROSS JOIN LATERAL (SELECT CASE
+        WHEN ${date} BETWEEN ?::date AND ?::date THEN
+          CASE WHEN p.accepted_on = ${date} AND p.customer_id = e.customer_id
+                 AND p.technician_id = t.id AND NOT p.is_annual_prepay
+                 AND p.locked_rate_bps IN (1000, 1300, 1600, 2000)
+                 AND (p.locked_rate_bps = 1000 OR
+                      (p.is_recurring AND NOT p.quality_floor_applied AND
+                        (p.service_category IN ('pest', 'mosquito') OR
+                         (p.service_category = 'lawn' AND p.locked_rate_bps <= 1300))))
+               THEN p.locked_rate_bps END
+        WHEN coalesce(p.locked_rate_bps, 1000) = 1000 THEN 1000
+      END AS bps) rate`;
   const accepted = await trx.raw(`
-    INSERT INTO commission_sales (estimate_id, technician_id, customer_id, accepted_on, window_end)
+    INSERT INTO commission_sales (estimate_id, technician_id, customer_id, accepted_on, window_end, rate_bps)
     SELECT e.id, e.sold_by_technician_id, e.customer_id, d.accepted_on,
-           (d.accepted_on + interval '12 months' - interval '1 day')::date
+           (d.accepted_on + interval '12 months' - interval '1 day')::date, rate.bps
       FROM estimates e
       JOIN technicians t ON t.id = e.sold_by_technician_id
       CROSS JOIN LATERAL (SELECT (e.accepted_at AT TIME ZONE ?)::date AS accepted_on) d
-     WHERE e.accepted_at IS NOT NULL AND t.employment_type = 'w2' AND d.accepted_on <= ?::date
+      ${terms('d.accepted_on')}
+     WHERE rate.bps IS NOT NULL AND e.accepted_at IS NOT NULL AND t.employment_type = 'w2' AND d.accepted_on <= ?::date
        AND NOT EXISTS (SELECT 1 FROM commission_sales s WHERE s.estimate_id = e.id)
     ON CONFLICT (estimate_id) DO NOTHING
-    RETURNING id`, [STAFF_TIME_ZONE, weekEnd]);
+    RETURNING id`, [STAFF_TIME_ZONE, start, PILOT_END_DATE, weekEnd]);
 
   // Lock uncredited self-booked quote_wizard estimates before reading sold_by_technician_id
   // so an overlapping admin Sold by edit (setEstimateSoldBy also locks estimates FOR UPDATE)
@@ -152,9 +171,9 @@ async function addSales(trx, weekEnd) {
   // and at least one non-cancelled visit was booked from it.
   const lockedIds = rowsOf(lockedWizard).map((r) => r.id);
   const selfBooked = lockedIds.length === 0 ? { rows: [] } : await trx.raw(`
-    INSERT INTO commission_sales (estimate_id, technician_id, customer_id, accepted_on, window_end)
+    INSERT INTO commission_sales (estimate_id, technician_id, customer_id, accepted_on, window_end, rate_bps)
     SELECT e.id, e.sold_by_technician_id, e.customer_id, d.booked_on,
-           (d.booked_on + interval '12 months' - interval '1 day')::date
+           (d.booked_on + interval '12 months' - interval '1 day')::date, rate.bps
       FROM estimates e
       JOIN technicians t ON t.id = e.sold_by_technician_id
       JOIN LATERAL (
@@ -163,7 +182,8 @@ async function addSales(trx, weekEnd) {
          WHERE ss.source_estimate_id = e.id
            AND ss.status <> 'cancelled'
       ) d ON d.booked_on IS NOT NULL
-     WHERE e.id = ANY(?::uuid[])
+      ${terms('d.booked_on')}
+     WHERE rate.bps IS NOT NULL AND e.id = ANY(?::uuid[])
        AND e.accepted_at IS NULL
        AND e.source = 'quote_wizard'
        AND e.sold_by_technician_id IS NOT NULL
@@ -172,9 +192,16 @@ async function addSales(trx, weekEnd) {
        AND d.booked_on <= ?::date
        AND NOT EXISTS (SELECT 1 FROM commission_sales s WHERE s.estimate_id = e.id)
     ON CONFLICT (estimate_id) DO NOTHING
-    RETURNING id`, [STAFF_TIME_ZONE, lockedIds, weekEnd]);
+    RETURNING id`, [STAFF_TIME_ZONE, start, PILOT_END_DATE, lockedIds, weekEnd]);
 
-  return rowsOf(accepted).length + rowsOf(selfBooked).length;
+  const ids = [...rowsOf(accepted), ...rowsOf(selfBooked)].map((s) => s.id);
+  if (ids.length) await trx.raw(`
+    UPDATE commission_plan_events p SET sale_id = s.id, updated_at = now()
+    FROM commission_sales s WHERE s.id = ANY(?::uuid[]) AND p.sale_id IS NULL
+      AND p.estimate_id = s.estimate_id AND p.technician_id = s.technician_id
+      AND p.customer_id = s.customer_id AND p.accepted_on = s.accepted_on
+      AND p.locked_rate_bps = s.rate_bps`, [ids]);
+  return ids.length;
 }
 
 const loadSales = (trx, weekEnd) => trx('commission_sales as s')
