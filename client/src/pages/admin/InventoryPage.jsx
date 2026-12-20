@@ -2652,32 +2652,14 @@ export function ProductsTab({
                       </TD>
                     </>
                   )}
-                  {canAuthor && <TD className="inv-cell-actions min-w-[128px]">
-                    {" "}
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="flex flex-wrap gap-[4px]"
-                    >
-                      {canAuthor && (
-                          <>
-                            {" "}
-                            <Button
-                              onClick={(e) => startEdit(p, e)}
-                              title="Edit"
-                              variant="secondary"
-                            >
-                              Edit
-                            </Button>
-                            <Button
-                              onClick={() => setDeleting(p)}
-                              variant="secondary"
-                            >
-                              Delete
-                            </Button>
-                          </>
-                        )}
-                    </div>{" "}
-                  </TD>}
+                  {canAuthor && (
+                    <TD className="inv-cell-actions min-w-[128px]">
+                      <div onClick={(e) => e.stopPropagation()} className="grid grid-cols-2 gap-2 xl:flex xl:gap-1">
+                        <Button variant="ghost" onClick={() => setDeleting(p)}>Delete</Button>
+                        <Button variant="primary" onClick={(e) => startEdit(p, e)}>Edit</Button>
+                      </div>
+                    </TD>
+                  )}
                 </TR>,
                 isExpanded && (
                   <TR key={`${p.id}-exp`} className="inv-expanded-row">
@@ -3318,6 +3300,24 @@ const COMPLETION_SERVICE_LINES = [
   },
 ];
 
+// One tap picks a line. null = the whole-list choice ("All" or "Not tagged").
+function ServiceLineChoices({ name, wholeLabel, lines, onChange }) {
+  const picked = lines || [];
+  return (
+    <div role="group" aria-label={name} className="grid grid-cols-2 gap-x-3 md:flex md:flex-wrap md:gap-x-5">
+      <Checkbox label={wholeLabel} checked={!lines} onChange={(e) => onChange(e.target.checked ? null : [])} />
+      {COMPLETION_SERVICE_LINES.map(({ id, label }) => (
+        <Checkbox
+          key={id}
+          label={label}
+          checked={picked.includes(id)}
+          onChange={(e) => onChange(e.target.checked ? [...picked, id] : picked.filter((x) => x !== id))}
+        />
+      ))}
+    </div>
+  );
+}
+
 // Auto-reorder + per-visit consumable authoring for one product: its own
 // form state and save path (PUT /admin/inventory/:id).
 function AutoReorderEditor({
@@ -3365,145 +3365,49 @@ function AutoReorderEditor({
       setAutoSaving(false);
     }
   };
+  const unit = product.inventoryUnit ? ` (${unitText(product.inventoryUnit)})` : "";
+  const picked = vendors.find((v) => String(v.id) === String(autoForm.autoReorderVendorId));
+  const isStickerMule = Number(picked?.code) === 25 || /sticker\s*mule/i.test(String(picked?.name || ""));
+  const set = (field) => (e) => setAutoForm((f) => ({ ...f, [field]: e.target.value }));
   return (
-    <div className="mb-[12px]">
-      <div className="text-ui-body text-ink-secondary mb-[6px]">
-        Auto-reorder
+    <DetailSection title="Auto-reorder">
+      <Checkbox
+        label="Reorder when low"
+        checked={!!autoForm.autoReorderEnabled}
+        onChange={(e) => setAutoForm((f) => ({ ...f, autoReorderEnabled: e.target.checked }))}
+      />
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Reorder from" className="col-span-full">
+          <Select value={autoForm.autoReorderVendorId} onChange={set("autoReorderVendorId")}>
+            <option value="">No vendor</option>
+            {vendors.map((v) => (
+              <option key={v.id} value={v.id}>{v.name}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label={`Reorder amount${unit}`}>
+          <Input type="number" inputMode="decimal" step="0.0001" min="0" value={autoForm.reorderQuantity} onChange={set("reorderQuantity")} />
+        </Field>
+        <Field label={`Used per visit${unit}`}>
+          <Input type="number" inputMode="decimal" step="0.0001" min="0" value={autoForm.perCompletionUsage} onChange={set("perCompletionUsage")} />
+        </Field>
       </div>
-      <div className="flex gap-[8px] items-center flex-wrap text-ui-body">
-        <Checkbox
-          label="Reorder when low"
-          checked={!!autoForm.autoReorderEnabled}
-          onChange={(e) =>
-            setAutoForm((f) => ({
-              ...f,
-              autoReorderEnabled: e.target.checked,
-            }))
-          }
-        />
-        <Select
-          value={autoForm.autoReorderVendorId}
-          onChange={(e) =>
-            setAutoForm((f) => ({
-              ...f,
-              autoReorderVendorId: e.target.value,
-            }))
-          }
-          className="w-[160px]"
-        >
-          <option value="">No vendor</option>
-          {vendors.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.name}
-            </option>
-          ))}
-        </Select>
-        <Input
-          type="number"
-          step="0.0001"
-          min="0"
-          placeholder="Reorder qty"
-          title="Quantity to request when stock reaches the low-stock threshold"
-          value={autoForm.reorderQuantity}
-          onChange={(e) =>
-            setAutoForm((f) => ({
-              ...f,
-              reorderQuantity: e.target.value,
-            }))
-          }
-          className="w-[100px]"
-        />
-
-        <Input
-          type="number"
-          step="0.0001"
-          min="0"
-          placeholder="Used per visit"
-          title="Units consumed by every completed visit (yard-sign kit items); blank = not a per-visit consumable"
-          value={autoForm.perCompletionUsage}
-          onChange={(e) =>
-            setAutoForm((f) => ({
-              ...f,
-              perCompletionUsage: e.target.value,
-            }))
-          }
-          className="w-[110px]"
-        />
-
-        <Button
-          type="button"
-          onClick={saveAutoReorder}
-          disabled={autoSaving}
-          variant="primary"
-        >
-          {autoSaving ? "Saving…" : "Save"}
+      <div className="ui-label">Used on</div>
+      <ServiceLineChoices
+        name="Used on"
+        wholeLabel="All"
+        lines={autoForm.perCompletionServiceLines}
+        onChange={(lines) => setAutoForm((f) => ({ ...f, perCompletionServiceLines: lines }))}
+      />
+      <Button onClick={saveAutoReorder} disabled={autoSaving} variant="primary" className="w-full md:w-auto">
+        {autoSaving ? "Saving…" : "Save auto-reorder"}
+      </Button>
+      {isStickerMule && (
+        <Button variant="ghost" className="w-full md:w-auto" onClick={() => navigate({ search: "?tab=restock" })}>
+          Open Sticker Mule limits
         </Button>
-      </div>
-      <div
-        title="Which completed visits consume this item. All = every service line."
-        className="flex gap-[10px] items-center flex-wrap text-ui-body mt-[6px]"
-      >
-        <span className="text-ink-secondary">Used on:</span>
-        <Checkbox
-          label="All"
-          checked={autoForm.perCompletionServiceLines == null}
-          onChange={(e) =>
-            setAutoForm((f) => ({
-              ...f,
-              perCompletionServiceLines: e.target.checked ? null : [],
-            }))
-          }
-        />
-        {COMPLETION_SERVICE_LINES.map((line) => {
-          const scoped = Array.isArray(autoForm.perCompletionServiceLines);
-          const on =
-            scoped && autoForm.perCompletionServiceLines.includes(line.id);
-          return (
-            <Checkbox
-              key={line.id}
-              label={line.label}
-              disabled={!scoped}
-              checked={on}
-              onChange={(e) =>
-                setAutoForm((f) => {
-                  const cur = Array.isArray(f.perCompletionServiceLines)
-                    ? f.perCompletionServiceLines
-                    : [];
-                  return {
-                    ...f,
-                    perCompletionServiceLines: e.target.checked
-                      ? [...new Set([...cur, line.id])]
-                      : cur.filter((x) => x !== line.id),
-                  };
-                })
-              }
-            />
-          );
-        })}
-      </div>
-      {(() => {
-        const picked = vendors.find(
-          (v) => String(v.id) === String(autoForm.autoReorderVendorId),
-        );
-        const isStickerMule =
-          Number(picked?.code) === 25 ||
-          /sticker\s*mule/i.test(String(picked?.name || ""));
-        if (!isStickerMule) return null;
-        return (
-          <div className="mt-[6px] text-ui-caption text-ink-secondary">
-            Sticker Mule auto-reorder switch and spending limits are managed on the{" "}
-            <button
-              type="button"
-              className="underline text-zinc-900 bg-transparent border-0 p-0 cursor-pointer"
-              onClick={() => navigate({ search: "?tab=restock" })}
-            >
-              Restock tab
-            </button>
-            .
-          </div>
-        );
-      })()}
-    </div>
+      )}
+    </DetailSection>
   );
 }
 // Which service lines apply this product (products_catalog.service_lines).
@@ -3514,7 +3418,6 @@ function ServiceLinesEditor({ product, showToast, onInventoryChanged }) {
     Array.isArray(product.serviceLines) ? product.serviceLines : null,
   );
   const [saving, setSaving] = useState(false);
-  const tagged = Array.isArray(lines);
   const saveServiceLines = async () => {
     setSaving(true);
     try {
@@ -3531,40 +3434,12 @@ function ServiceLinesEditor({ product, showToast, onInventoryChanged }) {
     }
   };
   return (
-    <div className="mb-[12px]">
-      <div className="text-ui-body text-ink-secondary mb-[6px]">
-        Service lines
-      </div>
-      <div
-        title="Which service lines apply this product. The tech lawn sheet lists Lawn products only; Not tagged = the sheets go by the category."
-        className="flex gap-[10px] items-center flex-wrap text-ui-body"
-      >
-        <span className="text-ink-secondary">Applied on:</span>
-        <Checkbox
-          label="Not tagged"
-          checked={!tagged}
-          onChange={(e) => setLines(e.target.checked ? null : [])}
-        />
-        {COMPLETION_SERVICE_LINES.map((line) => (
-          <Checkbox
-            key={line.id}
-            label={line.label}
-            disabled={!tagged}
-            checked={tagged && lines.includes(line.id)}
-            onChange={(e) =>
-              setLines((cur) =>
-                e.target.checked
-                  ? [...new Set([...(cur || []), line.id])]
-                  : (cur || []).filter((x) => x !== line.id),
-              )
-            }
-          />
-        ))}
-        <Button type="button" onClick={saveServiceLines} disabled={saving} variant="primary">
-          {saving ? "Saving…" : "Save"}
-        </Button>
-      </div>
-    </div>
+    <DetailSection title="Service lines">
+      <ServiceLineChoices name="Service lines" wholeLabel="Not tagged" lines={lines} onChange={setLines} />
+      <Button onClick={saveServiceLines} disabled={saving} variant="primary" className="w-full md:w-auto">
+        {saving ? "Saving…" : "Save service lines"}
+      </Button>
+    </DetailSection>
   );
 }
 // Whether the Bid kit product list prints this product under "Products proposed for bid work" (products_catalog.bid_list), for a
@@ -3580,7 +3455,7 @@ function BidListEditor({ product, showToast, onInventoryChanged }) {
         method: "PUT",
         body: JSON.stringify({ bidList: onList }),
       });
-      showToast?.("Bid kit product list setting saved");
+      showToast?.("Saved. Sign off the bid kit product list again.");
       onInventoryChanged?.();
     } catch (e) {
       showToast?.(`Failed: ${e.message}`);
@@ -3589,24 +3464,16 @@ function BidListEditor({ product, showToast, onInventoryChanged }) {
     }
   };
   return (
-    <div className="mb-[12px]">
-      <div className="text-ui-body text-ink-secondary mb-[6px]">
-        Bid kit product list
-      </div>
-      <div className="flex gap-[10px] items-center flex-wrap text-ui-body">
-        <Checkbox
-          label="Show on the Bid kit product list (bid work)"
-          checked={onList}
-          onChange={(e) => setOnList(e.target.checked)}
-        />
-        <Button type="button" onClick={saveBidList} disabled={saving} variant="primary">
-          {saving ? "Saving…" : "Save"}
-        </Button>
-      </div>
-      <div className="text-ui-body text-ink-secondary mt-[4px]">
-        Adds this product under &apos;Products proposed for bid work&apos;. You sign off the list again after a change.
-      </div>
-    </div>
+    <DetailSection title="Bid kit product list">
+      <Checkbox
+        label="Show on the Bid kit product list (bid work)"
+        checked={onList}
+        onChange={(e) => setOnList(e.target.checked)}
+      />
+      <Button onClick={saveBidList} disabled={saving} variant="primary" className="w-full md:w-auto">
+        {saving ? "Saving…" : "Save bid list"}
+      </Button>
+    </DetailSection>
   );
 }
 function AddPriceForm({ vendors, onSave }) {
@@ -3718,9 +3585,9 @@ function ExpandedProduct({
   return (
     <div className="p-3">
       <ProductFacts product={product} />
-      {canAuthor && <ProductStockPanel {...shared} />}
       {canAuthor && (
         <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
+          <ProductStockPanel {...shared} />
           <DetailSection title="Vendor prices">
             {product.vendorPricing.length > 0 && (
               <ul className="m-0 list-none p-0">
