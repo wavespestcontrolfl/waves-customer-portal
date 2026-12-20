@@ -114,7 +114,7 @@ const TAB_GROUPS = [
     key: "vendors",
     label: "Sourcing",
     Icon: Store,
-    tabs: ["price-sync", "approvals", "vendors", "scrape"],
+    tabs: ["price-sync", "approvals", "vendors"],
   },
   {
     key: "planning",
@@ -151,11 +151,6 @@ const LEAF_META = {
   vendors: {
     label: "Vendors",
     Icon: Store,
-  },
-  scrape: {
-    label: "Scraping",
-    heading: "Scraping",
-    Icon: ShieldCheck,
   },
   forecast: {
     label: "Forecast",
@@ -197,16 +192,15 @@ const LEAF_META = {
 };
 const ALL_LEAF_TABS = TAB_GROUPS.flatMap((g) => g.tabs);
 // A retired tab: a saved link opens the tab that holds the same facts.
-const RETIRED_TABS = { margins: "protocols" };
+const RETIRED_TABS = { margins: "protocols", scrape: "vendors" };
 
-// Vendor credentials, pricing sync/approvals, scrape health, and service
-// margins are owner-only (2026-08-25 role lockdown) — techs keep products,
+// Vendor credentials and pricing sync/approvals are owner-only
+// (2026-08-25 role lockdown) — techs keep products,
 // planning, content, and protocols. Server-gated in admin-inventory.js.
 const OWNER_ONLY_INVENTORY_TABS = new Set([
   "price-sync",
   "approvals",
   "vendors",
-  "scrape",
   // Content authoring (product registry copy, lawn facts/content modules)
   // is owner-only too — its PATCH/PUT surface 403s the technician role.
   "registry",
@@ -227,7 +221,6 @@ const HIDDEN_INVENTORY_TABS = new Set([
   "limits",
   "lawnFacts",
   "lawnContent",
-  "scrape",
   "unit-review",
   "registry",
 ]);
@@ -255,7 +248,6 @@ const PLAIN_TABS = {
   approvals: ApprovalsTab,
   limits: ReorderLimitsTab,
   "unit-review": UnitReviewTab,
-  scrape: ScrapeTab,
 };
 // The tab this role may open; anything else opens Products.
 const allowedTab = (requested, isAdminRole) => {
@@ -3069,14 +3061,6 @@ function RestockRequestsTab({
     </>
   );
 }
-
-// Main coloured a vendor's last scrape green/amber/red/muted; the kit has no
-// success tone, so completed reads in the default ink.
-function scrapeStatusTone(status) {
-  if (status === "failed") return "alert";
-  return status === "running" ? "warn" : "neutral";
-}
-
 // How an automatic order's outcome reads on the Restock tab: colour + label.
 function autoOrderSummary(order) {
   if (order.status === "placed") {
@@ -3663,20 +3647,6 @@ function ExpandedProduct({
   const [vendorId, setVendorId] = useState(vendors[0]?.id || "");
   const [price, setPrice] = useState("");
   const [qty, setQty] = useState("");
-  const queueRefresh = async (vendorPricing) => {
-    try {
-      const data = await adminFetch(
-        `/admin/inventory/${product.id}/pricing/refresh`,
-        {
-          method: "POST",
-          body: JSON.stringify({ vendorId: vendorPricing.vendorId }),
-        },
-      );
-      showToast?.(data.message || "Refresh queued");
-    } catch (e) {
-      showToast?.(`Refresh failed: ${e.message}`);
-    }
-  };
   return (
     <div className="p-[12px]">
       {" "}
@@ -3822,11 +3792,6 @@ function ExpandedProduct({
                   <span className="text-ink-secondary text-ui-body">
                     {new Date(vp.lastChecked).toLocaleDateString()}
                   </span>
-                )}
-                {canAuthor && (
-                  <Button onClick={() => queueRefresh(vp)} variant="secondary">
-                    Refresh
-                  </Button>
                 )}
               </div>
             ))}
@@ -4966,145 +4931,6 @@ function UsageForm({ products, row, setRow, unitOpts, saving, action, onSave, on
         <Button variant="ghost" className="w-full" onClick={onCancel}>Cancel</Button>
         <Button variant="primary" className="w-full" disabled={saving} onClick={onSave}>{action}</Button>
       </div>
-    </div>
-  );
-}
-// ══════════════════════════════════════════════════════════════
-// SCRAPE HEALTH TAB
-// ══════════════════════════════════════════════════════════════
-function ScrapeTab({ showToast }) {
-  const [vendors, setVendors] = useState([]);
-  const [jobs, setJobs] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const load = async () => {
-    try {
-      const [vData, jData] = await Promise.all([
-        adminFetch("/admin/inventory/vendors"),
-        adminFetch("/admin/inventory/scrape-jobs"),
-      ]);
-      setVendors((vData.vendors || []).filter((v) => v.scrapingEnabled));
-      setJobs(jData.jobs || []);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(e?.message || "Request failed");
-    } finally {
-      setLoading(false);
-    }
-  };
-  useEffect(() => {
-    load();
-  }, []);
-  const triggerScrape = async (vendorId) => {
-    try {
-      const r = await adminFetch(
-        `/admin/inventory/scrape-jobs/${vendorId}/trigger`,
-        { method: "POST" },
-      );
-      showToast(r.message || "Scrape triggered");
-      load();
-    } catch (e) {
-      showToast(`Failed: ${e.message}`);
-    }
-  };
-  if (loadError) return <LoadRetry what="scrape data" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
-  if (loading) return <ActionFeedback>Loading scrape data...</ActionFeedback>;
-  return (
-    <div>
-      {" "}
-      <div className="text-ui-body font-medium text-zinc-900 mb-[16px]">
-        Vendor Scrape Status
-      </div>{" "}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-[10px] mb-[24px]">
-        {vendors.map((v) => {
-          return (
-            <Card key={v.id} className="p-5 mb-3 mb-[0px] text-center">
-              <div className="text-ui-body font-medium text-zinc-900 mb-[4px]">
-                {v.name}
-              </div>
-              <div className="text-ui-body text-ink-secondary mb-[8px]">
-                {v.productCount} products
-              </div>
-              <Badge tone={scrapeStatusTone(v.lastScrapeStatus)}>{v.lastScrapeStatus || "never"}</Badge>
-              <Button
-                onClick={() => triggerScrape(v.id)}
-                variant="primary"
-                className="mt-[8px] w-full"
-              >
-                Trigger Scrape
-              </Button>
-            </Card>
-          );
-        })}
-        {!vendors.length && (
-          <div className="text-ink-secondary col-span-full text-center p-[20px]">
-            No vendors with scraping enabled
-          </div>
-        )}
-      </div>{" "}
-      <div className="text-ui-body font-medium text-zinc-900 mb-[12px]">
-        Recent Scrape Jobs
-      </div>
-      {!jobs.length ? (
-        <Card className="p-5 mb-3 text-center p-[30px] text-ink-secondary">
-          No scrape jobs yet
-        </Card>
-      ) : (
-        // overflow-x wrapper: phones scroll the wide table instead of
-        // clipping it; index.css adds the scroll-shadow affordance.
-        <div className="overflow-x-auto">
-          <Table className="w-full">
-            <THead>
-              <TR>
-                {[
-                  "Vendor",
-                  "Status",
-                  "Products",
-                  "Updated",
-                  "New",
-                  "Errors",
-                  "Duration",
-                  "Date",
-                ].map((h) => (
-                  <TH key={h}>{h}</TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {jobs.map((j) => (
-                <TR key={j.id}>
-                  <TD className="font-medium">{j.vendor_name}</TD>
-                  <TD>
-                    <Badge
-                      tone={
-                        j.status === "failed"
-                          ? "alert"
-                          : j.status === "completed"
-                            ? "neutral"
-                            : "warn"
-                      }
-                    >
-                      {j.status}
-                    </Badge>
-                  </TD>
-                  <TD nums>{j.products_found}</TD>
-                  <TD nums>{j.prices_updated}</TD>
-                  <TD nums>{j.prices_new}</TD>
-                  <TD nums>{j.errors}</TD>
-                  <TD nums>
-                    {j.duration_ms
-                      ? `${(j.duration_ms / 1000).toFixed(1)}s`
-                      : "—"}
-                  </TD>
-                  <TD nums className="text-ink-secondary">
-                    {new Date(j.created_at).toLocaleString()}
-                  </TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        </div>
-      )}
     </div>
   );
 }
