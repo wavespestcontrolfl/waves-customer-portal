@@ -27,6 +27,7 @@ import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import "./inventoryCompact.css";
 import {
   ConfirmDeleteDialog,
+  CountTab,
   InventorySectionHeader,
   InventoryStatsBar,
   LoadRetry,
@@ -4152,6 +4153,14 @@ const STATUS_OPTIONS = [
     label: "Retired",
   },
 ];
+const REGISTRY_VIEWS = [
+  ["all", "All", () => true],
+  ["public", "Public", (p) => p.customerVisibility === "public"],
+  ["portal", "Portal", (p) => p.customerVisibility === "portal_only"],
+  ["draft", "Drafts", (p) => p.contentStatus === "draft"],
+  ["needs_content", "Needs content", (p) => p.customerVisibility !== "internal_only" && !p.publicSummary],
+];
+
 function RegistryTab({ showToast }) {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -4217,55 +4226,16 @@ function RegistryTab({ showToast }) {
       showToast(`Failed: ${e.message}`);
     }
   };
-  const filtered = products.filter((p) => {
-    if (filter === "all") return true;
-    if (filter === "public") return p.customerVisibility === "public";
-    if (filter === "portal") return p.customerVisibility === "portal_only";
-    if (filter === "draft") return p.contentStatus === "draft";
-    if (filter === "needs_content")
-      return p.customerVisibility !== "internal_only" && !p.publicSummary;
-    return true;
-  });
+  const filtered = products.filter(REGISTRY_VIEWS.find(([key]) => key === filter)[2]);
   if (loadError) return <LoadRetry what="the registry" error={loadError} onRetry={() => { setLoadError(null); load(); }} />;
   if (loading)
     return <ActionFeedback>Loading...</ActionFeedback>;
   return (
     <div>
-      <div className="flex gap-[6px] mb-[12px] md:flex-wrap u-mobile-slider">
-        {[
-          {
-            key: "all",
-            label: "All Products",
-          },
-          {
-            key: "public",
-            label: "Public",
-          },
-          {
-            key: "portal",
-            label: "Portal",
-          },
-          {
-            key: "draft",
-            label: "Drafts",
-          },
-          {
-            key: "needs_content",
-            label: "Needs Content",
-          },
-        ].map((f) => (
-          <Button
-            key={f.key}
-            onClick={() => setFilter(f.key)}
-            variant={filter === f.key ? "primary" : "secondary"}
-            aria-pressed={filter === f.key}
-          >
-            {f.label}
-          </Button>
+      <div role="group" aria-label="Registry view" className="inv-tabs-row u-scroll-strip mb-3">
+        {REGISTRY_VIEWS.map(([key, label, matches]) => (
+          <CountTab key={key} label={label} showCount value={products.filter(matches).length} active={filter === key} onClick={() => setFilter(key)} />
         ))}
-        <span className="text-ink-secondary text-ui-body self-center ml-[8px]">
-          {filtered.length} product{filtered.length !== 1 ? "s" : ""}
-        </span>
       </div>
 
       <div className="grid gap-[8px]">
@@ -4278,9 +4248,9 @@ function RegistryTab({ showToast }) {
             (s) => s.value === (p.contentStatus || "draft"),
           );
           return (
-            <Card key={p.id} className="p-5 mb-3 p-[12px]">
-              <div className="flex items-center gap-[10px]">
-                <span className="text-zinc-900 font-medium flex-[1]">
+            <Card key={p.id} className="p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-ui-body text-zinc-900 font-medium basis-full md:basis-0 md:flex-1">
                   {p.name}
                 </span>
                 <span className="text-ui-body text-ink-secondary">
@@ -4293,15 +4263,16 @@ function RegistryTab({ showToast }) {
                   {stat.label}
                 </Badge>
                 {!isEditing && (
-                  <Button onClick={() => startEdit(p)} variant="secondary">
-                    Edit
-                  </Button>
+                  <>
+                    {p.publicSummary && <div className="basis-full text-ui-body text-ink-secondary md:order-1">{p.publicSummary}</div>}
+                    <Button onClick={() => startEdit(p)} variant="primary" className="w-full md:w-auto">Edit</Button>
+                  </>
                 )}
               </div>
 
               {isEditing && (
-                <div className="grid gap-[10px]">
-                  <div className="grid grid-cols-3 gap-[8px]">
+                <div className="mt-3 grid gap-3">
+                  <div className="grid gap-3 md:grid-cols-3">
                     <Field label="Visibility">
                       <Select
                         value={form.customerVisibility}
@@ -4350,7 +4321,7 @@ function RegistryTab({ showToast }) {
                     </Field>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-[8px]">
+                  <div className="grid gap-3 md:grid-cols-2">
                     <Field label="Target Pests (comma-separated)">
                       <Input
                         value={form.targetPests}
@@ -4407,7 +4378,7 @@ function RegistryTab({ showToast }) {
                     />
                   </Field>
 
-                  <div className="grid grid-cols-2 gap-[8px]">
+                  <div className="grid gap-3 md:grid-cols-2">
                     <Field label="Customer Safety Summary">
                       <Textarea
                         value={form.customerSafetySummary}
@@ -4438,23 +4409,10 @@ function RegistryTab({ showToast }) {
                     </Field>
                   </div>
 
-                  <div className="flex gap-[8px] justify-end">
-                    <Button
-                      onClick={() => setEditing(null)}
-                      variant="secondary"
-                    >
-                      Cancel
-                    </Button>
-                    <Button onClick={() => save(p.id)} variant="primary">
-                      Save Registry
-                    </Button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button variant="ghost" className="w-full" onClick={() => setEditing(null)}>Cancel</Button>
+                    <Button variant="primary" className="w-full" onClick={() => save(p.id)}>Save registry</Button>
                   </div>
-                </div>
-              )}
-
-              {!isEditing && p.publicSummary && (
-                <div className="mt-[6px] text-ui-body text-ink-secondary">
-                  {p.publicSummary}
                 </div>
               )}
             </Card>
@@ -4505,115 +4463,64 @@ function VendorsTab({ showToast }) {
   if (loadError) return <LoadRetry what="vendors" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
   if (loading) return <ActionFeedback>Loading vendors...</ActionFeedback>;
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-[12px]">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] items-start gap-3">
       {vendors.map((v) => (
-        <Card key={v.id} className="p-5 mb-3 mb-[0px]">
-          {" "}
-          <div className="flex justify-between items-start mb-[8px]">
-            {" "}
+        <Card key={v.id} className="grid content-start gap-2 p-4 text-ui-body text-ink-secondary">
+          <div className="flex items-start justify-between gap-2">
             <div>
-              <div className="text-ui-body font-medium text-zinc-900">
-                {v.name}
-              </div>
-              <div className="text-ui-body text-ink-secondary">{v.type}</div>
-            </div>{" "}
-            <div className="flex gap-[4px]">
-              {v.scrapingEnabled && <Badge tone="neutral">Scrape</Badge>}
-              {v.hasCredentials && <Badge tone="neutral">Login</Badge>}
+              <div className="font-medium text-zinc-900">{v.name}</div>
+              <div>{v.type}</div>
+            </div>
+            <div className="flex gap-1">
+              {v.hasCredentials && <Badge tone="neutral">Login saved</Badge>}
               {!v.active && <Badge tone="alert">Inactive</Badge>}
-            </div>{" "}
-          </div>{" "}
-          <div className="flex gap-[12px] text-ui-body text-ink-secondary mb-[8px]">
-            <span>{v.productCount} products</span>
-            <span>{v.bestPriceCount} best prices</span>
+            </div>
           </div>
+          <div>{v.productCount} products · {v.bestPriceCount} best prices</div>
           {v.website && (
-            <a
-              href={v.website}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-ui-body text-zinc-900 underline underline-offset-2 block mt-[4px]"
-            >
+            <a href={v.website} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center break-all text-zinc-900 underline underline-offset-2">
               {v.website}
             </a>
           )}
           {editing === v.id ? (
-            <VendorEditForm
-              vendor={v}
-              onSave={save}
-              onCancel={() => setEditing(null)}
-            />
+            <VendorEditForm vendor={v} onSave={save} onCancel={() => setEditing(null)} />
           ) : (
-            <Button
-              onClick={() => setEditing(v.id)}
-              variant="secondary"
-              className="mt-[8px] w-full"
-            >
-              Edit Credentials
-            </Button>
+            <Button variant="primary" className="w-full" onClick={() => setEditing(v.id)}>Edit login</Button>
           )}
         </Card>
       ))}
     </div>
   );
 }
+// A blank password keeps the saved one, so its box asks for a new password.
+const VENDOR_LOGIN_FIELDS = [
+  ["loginUsername", "Username"], ["loginEmail", "Email", { inputMode: "email" }],
+  ["loginPassword", "New password", { type: "password", autoComplete: "new-password" }],
+  ["accountNumber", "Account number"], ["loginUrl", "Login page", { inputMode: "url" }],
+];
 function VendorEditForm({ vendor, onSave, onCancel }) {
-  const [form, setForm] = useState({
-    loginUsername: vendor.loginUsername || "",
-    loginEmail: vendor.loginEmail || "",
-    loginPassword: "",
-    accountNumber: vendor.accountNumber || "",
-    loginUrl: vendor.loginUrl || "",
-  });
+  const [form, setForm] = useState(() => Object.fromEntries(
+    VENDOR_LOGIN_FIELDS.map(([key]) => [key, key === "loginPassword" ? "" : vendor[key] || ""]),
+  ));
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    await onSave(vendor.id, form);
+    setSaving(false);
+  };
   return (
-    <Card className="mt-[8px] p-3 bg-zinc-50">
-      {[
-        {
-          key: "loginUsername",
-          label: "Username",
-        },
-        {
-          key: "loginEmail",
-          label: "Email",
-        },
-        {
-          key: "loginPassword",
-          label: "Password",
-          type: "password",
-        },
-        {
-          key: "accountNumber",
-          label: "Account #",
-        },
-        {
-          key: "loginUrl",
-          label: "Login URL",
-        },
-      ].map((f) => (
-        <Field key={f.key} label={f.label} className="mb-[6px]">
-          <Input
-            value={form[f.key]}
-            onChange={(e) =>
-              setForm((p) => ({
-                ...p,
-                [f.key]: e.target.value,
-              }))
-            }
-            type={f.type || "text"}
-            placeholder={f.label}
-            className="w-full"
-          />
+    <div className="grid gap-3">
+      {VENDOR_LOGIN_FIELDS.map(([key, label, input]) => (
+        <Field key={key} label={label}>
+          {/* A phone must not capitalise or correct a login. */}
+          <Input autoCapitalize="none" autoCorrect="off" value={form[key]} onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))} {...input} />
         </Field>
       ))}
-      <div className="flex gap-[6px] mt-[8px]">
-        <Button onClick={() => onSave(vendor.id, form)} variant="primary">
-          Save
-        </Button>
-        <Button onClick={onCancel} variant="secondary">
-          Cancel
-        </Button>
-      </div>{" "}
-    </Card>
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" onClick={onCancel}>Cancel</Button>
+        <Button variant="primary" className="w-full" disabled={saving} onClick={save}>Save login</Button>
+      </div>
+    </div>
   );
 }
 
