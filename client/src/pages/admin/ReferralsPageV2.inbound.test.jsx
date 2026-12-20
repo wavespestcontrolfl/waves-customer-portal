@@ -86,7 +86,7 @@ describe("Referrals queue: inbound referrals", () => {
 
   it("a referrer found by search is named in the confirm line and posted by id", async () => {
     await openQueue(/Queue \(1\)/);
-    fireEvent.change(screen.getByPlaceholderText("Find the referrer by name or phone"), { target: { value: "Neigh" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search referrers" }), { target: { value: "Neigh" } });
     expect(await screen.findByText("Searched Neighbor")).toBeInTheDocument();
     const chooseButtons = screen.getAllByRole("button", { name: "Choose" });
     fireEvent.click(chooseButtons[chooseButtons.length - 1]);

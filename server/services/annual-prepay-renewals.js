@@ -1069,9 +1069,9 @@ async function coverageRowsForTerm(term, conn = db, {
   // applied: that only over-reports coverage (a stricter guard), never under.
   // `activationWindow` (true) projects the window first activation itself
   // persists instead (firstActivationTermEnd: from the original end, capped
-  // the day before a later term; a failed read keeps the stored end), for a
-  // caller that names the bill covering a visit, where an over-report would
-  // send staff to a bill that does not cover it.
+  // the day before a later term; a failed read throws), for a caller that
+  // names the bill covering a visit, where an over-report would send staff to
+  // a bill that does not cover it.
   if (projectFirstActivationOn && termEnd && termStart && !windowFixedAtCreation(term)) {
     const mintAnchor = coverageSeriesAnchor(termStart, { firstVisitDate: term?.first_visit_date || null }) || termStart;
     const paidAnchor = coverageSeriesAnchor(termStart, {
@@ -1079,7 +1079,7 @@ async function coverageRowsForTerm(term, conn = db, {
     }) || termStart;
     const lag = daysUntil(mintAnchor, paidAnchor);
     if (lag != null && lag > 0) {
-      termEnd = activationWindow ? (await firstActivationTermEnd(term, conn, termEnd, lag)).end : addDaysYmd(termEnd, lag);
+      termEnd = activationWindow ? (await firstActivationTermEnd(term, conn, termEnd, lag, { strict: true })).end : addDaysYmd(termEnd, lag);
     }
   }
   if (!term?.customer_id || !coverageServiceType || !coverageVisitCount || !termStart || !termEnd) {
@@ -1462,11 +1462,14 @@ async function findWindowSlideMarker(term, conn) {
 // Fails SAFE: without certainty that the slide was not already applied, or
 // about successors, the window is not extended (`failed` says which read
 // failed). Returns { end, priorSlide, laterTermStart, failed }; the caller logs.
-async function firstActivationTermEnd(term, conn, termEnd, lagDays) {
+// `strict` throws a failed read instead: a read-only caller must not take an unread
+// window for an answer.
+async function firstActivationTermEnd(term, conn, termEnd, lagDays, { strict = false } = {}) {
   let priorSlide;
   try {
     priorSlide = await findWindowSlideMarker(term, conn);
   } catch (err) {
+    if (strict) throw err;
     return { end: termEnd, priorSlide: null, laterTermStart: null, failed: `window-slide marker lookup failed (${err.message}) — coverage window not extended this run` };
   }
   const slideBase = priorSlide?.originalTermEnd || termEnd;
@@ -1484,6 +1487,7 @@ async function firstActivationTermEnd(term, conn, termEnd, lagDays) {
       end = addDaysYmd(laterTermStart, -1);
     }
   } catch (err) {
+    if (strict) throw err;
     return { end: termEnd, priorSlide, laterTermStart: null, failed: `successor check failed (${err.message}) — coverage window not extended` };
   }
   // A retry never SHRINKS a window an earlier run already persisted.

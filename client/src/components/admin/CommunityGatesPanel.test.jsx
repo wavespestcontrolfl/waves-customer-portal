@@ -14,7 +14,6 @@ vi.mock("@react-google-maps/api", () => ({
 }));
 
 import CommunityGatesPanel from "./CommunityGatesPanel";
-import GateCoverageBanner from "../dispatch/GateCoverageBanner";
 
 const okJson = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 
@@ -130,23 +129,6 @@ it("validates coordinates before adding a gate and POSTs numeric coordinates wit
       hoursRule: { days: [1, 2, 3, 4, 5], openMin: 420, closeMin: 1020 },
     });
   });
-});
-
-it("GateCoverageBanner stays silent for technicians and links admins to ?view=gates when unverified stops exist", async () => {
-  const { rerender } = render(<MemoryRouter><GateCoverageBanner enabled={false} /></MemoryRouter>);
-  expect(mockAdminFetch).not.toHaveBeenCalled();
-  expect(screen.queryByTestId("gate-coverage-banner")).toBeNull();
-
-  mockAdminFetch.mockResolvedValueOnce(okJson({
-    gatedVisits: 10, verifiedVisits: 6,
-    unverifiedCommunities: [{ id: "nb-1", name: "Synthetic Lakes", visitCount: 4 }],
-  }));
-  rerender(<MemoryRouter><GateCoverageBanner enabled /></MemoryRouter>);
-  expect(await screen.findByTestId("gate-coverage-banner")).toHaveTextContent("6 of 10 gated stops verified");
-  expect(screen.getByRole("link", { name: "Review gates" })).toHaveAttribute("href", "/admin/customers/gate-codes?view=gates");
-
-  rerender(<MemoryRouter><GateCoverageBanner enabled={false} /></MemoryRouter>);
-  expect(screen.queryByTestId("gate-coverage-banner")).toBeNull();
 });
 
 it("reloads the latest filters when the user changes filters during a pending mutation", async () => {

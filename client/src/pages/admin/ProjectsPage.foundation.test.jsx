@@ -48,7 +48,6 @@ function response(data, status = 200) {
 function fixtureFor(url, options = {}) {
   const path = String(url).replace(/^\/api/, "");
   const body = options.body ? JSON.parse(options.body) : null;
-  if (path.startsWith("/admin/projects?") && path.includes("project_type=wdo_inspection")) return { projects: [] };
   if (path.startsWith("/admin/projects?")) return { projects: [project] };
   if (path === "/admin/projects/types") return { types };
   if (path === "/admin/projects/project-1/activity") return { activity: [{ id: "event-1", action: "project_created", description: "Synthetic report created.", actor_name: "Fixture technician", created_at: "2026-09-10T12:00:00.000Z" }] };
@@ -79,7 +78,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Reports Tier 2 token pass", () => {
-  it("renders the preserved deep-linked workspace with readable directory tokens and a status dot", async () => {
+  it("renders the preserved deep-linked workspace with a readable list row", async () => {
     mount();
     expect(await screen.findByRole("heading", { name: "Reports", level: 1 })).toBeInTheDocument();
     expect(await screen.findByText("Customer report preview")).toBeInTheDocument();
@@ -87,9 +86,11 @@ describe("Reports Tier 2 token pass", () => {
     expect(screen.getByText("Pre-send review")).toBeInTheDocument();
     const projectRow = screen.getByRole("button", { name: /Synthetic customer/ });
     const status = within(projectRow).getByText("Draft");
-    expect(status).toHaveClass("text-14", "uppercase", "tracking-label");
-    expect(status.querySelector(".project-status-dot")).toBeInTheDocument();
-    expect(within(projectRow).getByText("Synthetic inspection")).toHaveClass("text-14");
+    expect(status).toHaveClass("text-14");
+    expect(status).not.toHaveClass("uppercase");
+    expect(projectRow).toHaveClass("text-14");
+    expect(projectRow).toHaveAttribute("aria-current", "true");
+    expect(within(projectRow).getByText("Synthetic inspection")).toBeInTheDocument();
   });
 
   it("previews Poison Control and the applicator ID exactly as the sent report prints them", async () => {
@@ -112,11 +113,9 @@ describe("Reports Tier 2 token pass", () => {
     expect(screen.queryByTestId("preview-poison-control")).toBeNull();
   });
 
-  it("preserves filter queries and the create-report action", async () => {
+  it("preserves the create-report action", async () => {
     mount("/admin/projects");
     await screen.findByText("Synthetic customer");
-    fireEvent.change(screen.getAllByRole("combobox")[1], { target: { value: "pest_inspection" } });
-    await waitFor(() => expect(fetch.mock.calls.some(([url]) => url === "/api/admin/projects?limit=500&project_type=pest_inspection")).toBe(true));
     fireEvent.click(screen.getByRole("button", { name: "New report" }));
     expect(screen.getByRole("dialog", { name: "Create report" })).toBeInTheDocument();
   });
@@ -390,7 +389,7 @@ describe("Reports deep link outside the loaded lists", () => {
     mount();
     expect(await screen.findByText("Customer report preview")).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith("/api/admin/projects/project-1", expect.anything());
-    expect(screen.getByText("No reports match these filters.")).toBeInTheDocument();
+    expect(screen.getByText("No reports yet.")).toBeInTheDocument();
   });
 
   it("says the report is not found instead of showing only the list", async () => {
@@ -409,9 +408,9 @@ describe("Reports deep link outside the loaded lists", () => {
         : response(fixtureFor(url, options))));
       mount("/admin/projects?projectId=missing-1");
       expect(await screen.findByText("Project not found")).toBeInTheDocument();
-      expect(screen.queryByText("No reports match these filters.")).not.toBeVisible();
+      expect(screen.queryByText("No reports yet.")).not.toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "Close" }));
-      expect(await screen.findByText("No reports match these filters.")).toBeVisible();
+      expect(await screen.findByText("No reports yet.")).toBeVisible();
       expect(screen.queryByText("Project not found")).not.toBeInTheDocument();
     } finally {
       viewport.mobile = false;
@@ -419,8 +418,8 @@ describe("Reports deep link outside the loaded lists", () => {
   });
 });
 
-describe("Reports list layout and accessible filters", () => {
-  it("renders accessible side-by-side filters, wraps long titles without duplicating identical type, and keeps photo count and WDO group", async () => {
+describe("Reports list layout", () => {
+  it("wraps long titles without duplicating identical type, and keeps the photo count and WDO reports in one list", async () => {
     const duplicateTypeProject = {
       ...project,
       id: "project-dup",
@@ -439,8 +438,7 @@ describe("Reports list layout and accessible filters", () => {
     };
     vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
       const path = String(url).replace(/^\/api/, "");
-      if (path.startsWith("/admin/projects?") && path.includes("project_type=wdo_inspection")) return response({ projects: [wdoProject] });
-      if (path.startsWith("/admin/projects?")) return response({ projects: [duplicateTypeProject] });
+      if (path.startsWith("/admin/projects?")) return response({ projects: [duplicateTypeProject, wdoProject] });
       return response(fixtureFor(url, options));
     }));
 
@@ -455,10 +453,5 @@ describe("Reports list layout and accessible filters", () => {
     expect(within(wdoRow).getByText("WDO")).toBeInTheDocument();
     expect(within(wdoRow).getByText("Closing WDO Inspection")).toBeInTheDocument();
     expect(within(wdoRow).getByText("1 photo")).toBeInTheDocument();
-
-    const statusSelect = screen.getByRole("combobox", { name: "Filter by status" });
-    const typeSelect = screen.getByRole("combobox", { name: "Filter by type" });
-    expect(statusSelect.parentElement).toHaveClass("grid-cols-2");
-    expect(typeSelect).toBeInTheDocument();
   });
 });

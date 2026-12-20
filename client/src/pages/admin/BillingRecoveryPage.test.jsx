@@ -4,7 +4,8 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import BillingRecoveryPage, { formatMoney, daysSince, formatDateOnly, formatETDate, FREE_REASONS, completionDeepLink } from "./BillingRecoveryPage";
+import BillingRecoveryPage, { formatMoney, daysSince, formatDateOnly, formatETDate, completionDeepLink } from "./BillingRecoveryPage";
+import { FREE_REASONS } from "./billing-recovery/VisitDialogs";
 
 const visit = { scheduled_service_id: "visit-1", customer: "Queue Customer", service_type: "Pest control", completed_at: "2026-10-20T14:00:00Z", price: 129, billable: true };
 const payloads = {
@@ -114,8 +115,63 @@ describe("completionDeepLink (status-only completions)", () => {
   });
 });
 
+const posts = (fetchMock) => fetchMock.mock.calls.filter(([, options]) => options?.method === "POST");
+
+describe("BillingRecoveryPage visit popups", () => {
+  const openPopup = async (name) => {
+    fireEvent.click((await screen.findAllByRole("button", { name }))[0]);
+    return within(screen.getByRole("dialog"));
+  };
+
+  it.each([
+    ["a preset reason", "Warranty callback / re-treat", "", "Warranty callback / re-treat"],
+    ["a preset reason with a note", "Inspection (waived/credited)", " second look ", "Inspection (waived/credited) — second look"],
+    ["Other with a note", "Other (see note)", " Owner approved ", "Owner approved"],
+    ["Other with no note", "Other (see note)", "  ", "Other"],
+  ])("records %s as the reason a visit is free", async (_case, reason, note, recorded) => {
+    const fetchMock = mockReads();
+    renderPage();
+    const popup = await openPopup("Mark free");
+    expect(popup.getByLabelText("Reason")).toHaveValue("Warranty callback / re-treat");
+    fireEvent.change(popup.getByLabelText("Reason"), { target: { value: reason } });
+    fireEvent.change(popup.getByLabelText("Optional note"), { target: { value: note } });
+    fireEvent.click(popup.getByRole("button", { name: "Mark free" }));
+    expect(await screen.findByText("Visit marked intentionally free. No invoice was created.")).toBeInTheDocument();
+    expect(posts(fetchMock).map(([url, { body }]) => [url, JSON.parse(body)])).toEqual([["/api/admin/billing-recovery/visit-1/dismiss", { reason: recorded }]]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps the popup open with what was typed when a save is refused, and saves once per answer", async () => {
+    const refused = deferred();
+    const fetchMock = mockReads();
+    const answer = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url, options) => (String(url).endsWith("/dismiss") ? refused.promise : answer(url, options)));
+    renderPage();
+    const popup = await openPopup("Mark free");
+    fireEvent.change(popup.getByLabelText("Optional note"), { target: { value: "second look" } });
+    const save = popup.getByRole("button", { name: "Mark free" });
+    act(() => { fireEvent.click(save); fireEvent.click(save); });
+    expect(popup.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(popup.getByLabelText("Optional note")).toBeDisabled();
+    await act(async () => { refused.resolve(response({ error: "Visit is already invoiced." }, false)); await refused.promise; });
+    expect(await popup.findByText("Visit is already invoiced.")).toBeInTheDocument();
+    expect(popup.getByLabelText("Optional note")).toHaveValue("second look");
+    expect(save).toBeEnabled();
+    expect(posts(fetchMock)).toHaveLength(1);
+  });
+
+  it("asks for the covering invoice's number before it saves", async () => {
+    const fetchMock = mockReads();
+    renderPage();
+    const popup = await openPopup("Billed elsewhere");
+    fireEvent.change(popup.getByLabelText("Invoice number"), { target: { value: "  " } });
+    fireEvent.click(popup.getByRole("button", { name: "Save" }));
+    expect(await popup.findByText("Enter the invoice number that bills this visit.")).toBeInTheDocument();
+    expect(posts(fetchMock)).toHaveLength(0);
+  });
+});
+
 describe("BillingRecoveryPage create draft step", () => {
-  const posts = (fetchMock) => fetchMock.mock.calls.filter(([, options]) => options?.method === "POST");
   const reviewVisit = (extra) => ({ ...visit, scheduled_service_id: "visit-2", customer_id: "customer-2", customer: "Review Customer", ...extra });
   const tapReview = async () => {
     const table = await screen.findByRole("table", { name: "Needs review visits" });
