@@ -3851,6 +3851,8 @@ function SendReceiptModal({
     : invoice.phone || "";
   const hasEmail = !!receiptEmail;
   const hasPhone = !!receiptPhone;
+  const emailReady = hasEmail && !recipientsLoading;
+  const emailOn = sendEmail && hasEmail;
   const anyChannel = sendEmail || sendSms;
   const handleSend = async () => {
     if (sendingRef.current) return;
@@ -3905,7 +3907,7 @@ function SendReceiptModal({
           Invoice #{invoice.invoice_number} · {fmtMoney(invoice.total)} ·{" "}
           {invoice.first_name} {invoice.last_name}
         </div>
-        <NoteField label="Note to the customer (optional)" value={memo} onChange={setMemo} max={400} rows={3} disabled={sending} />
+        <NoteField label="Note in the email (optional)" value={memo} onChange={setMemo} max={400} rows={3} disabled={sending || !emailOn} />
         {recipientLookupError && (
           <div
             style={{
@@ -3934,17 +3936,16 @@ function SendReceiptModal({
               display: "flex",
               alignItems: "center",
               gap: 10,
-              cursor:
-                hasEmail && !recipientsLoading ? "pointer" : "not-allowed",
-              opacity: hasEmail && !recipientsLoading ? 1 : 0.5,
+              cursor: emailReady ? "pointer" : "not-allowed",
+              opacity: emailReady ? 1 : 0.5,
             }}
             className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
           >
             {" "}
             <Checkbox
-              checked={sendEmail && hasEmail}
+              checked={emailOn}
               onChange={(e) => setSendEmail(e.target.checked)}
-              disabled={sending || !hasEmail || recipientsLoading}
+              disabled={sending || !emailReady}
             />{" "}
             <span className="text-ui-body text-zinc-900">
               Email{" "}

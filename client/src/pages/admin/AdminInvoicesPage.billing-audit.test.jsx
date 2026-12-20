@@ -309,6 +309,8 @@ describe("finding 6: receipt delivery is reported per channel", () => {
       ],
     });
     const dialog = await openReceiptDialog(invoice);
+    const note = dialog.getByRole("textbox", { name: "Note in the email (optional)" });
+    expect(note).toBeEnabled();
     fireEvent.click(
       dialog.getByRole("button", { name: "Send receipt", exact: true }),
     );
@@ -325,6 +327,8 @@ describe("finding 6: receipt delivery is reported per channel", () => {
     const smsBox = dialog.getByRole("checkbox", { name: /SMS/ });
     expect(emailBox).not.toBeChecked();
     expect(smsBox).toBeChecked();
+    // A text carries no note.
+    expect(note).toBeDisabled();
 
     // Retry sends SMS only; once it lands the dialog closes with the plain confirmation.
     fireEvent.click(
