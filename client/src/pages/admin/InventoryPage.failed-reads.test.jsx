@@ -52,7 +52,6 @@ it.each([
   // Same class, follow-up: these three showed a failed read as an empty list.
   ['tab=registry', '/inventory?limit=500', 'the registry', 'Loading...'],
   ['tab=approvals', '/inventory/approvals', 'approvals', 'Loading approvals...'],
-  ['tab=margins', '/inventory/service-usage', 'service margins', 'Loading service margins...'],
   // Admin audit 12-19: the last six said "nothing here" after a failed read.
   ['tab=forecast', '/inventory/waveguard-forecast', 'the forecast', 'Building forecast...'],
   ['tab=unit-review', '/inventory/unit-review', 'the unit review', 'Loading unit review...'],

@@ -15,7 +15,6 @@ import {
   ClipboardList,
   FileText,
   Package,
-  Percent,
   ShoppingCart,
   ShieldCheck,
   Store,
@@ -28,7 +27,6 @@ import "./inventoryCompact.css";
 import {
   ConfirmDeleteDialog,
   InventorySectionHeader,
-  InventoryStatsBar,
   LoadRetry,
   ProductsSearchToolbar,
   ProductNameButton,
@@ -132,7 +130,7 @@ const TAB_GROUPS = [
     key: "protocols",
     label: "Product usage",
     Icon: FileText,
-    tabs: ["protocols", "margins"],
+    tabs: ["protocols"],
   },
 ];
 const LEAF_META = {
@@ -194,13 +192,10 @@ const LEAF_META = {
     label: "Product usage",
     Icon: FileText,
   },
-  margins: {
-    label: "Margins",
-    heading: "Service Margins",
-    Icon: Percent,
-  },
 };
 const ALL_LEAF_TABS = TAB_GROUPS.flatMap((g) => g.tabs);
+// A retired tab: a saved link opens the tab that holds the same facts.
+const RETIRED_TABS = { margins: "protocols" };
 
 // Vendor credentials, pricing sync/approvals, scrape health, and service
 // margins are owner-only (2026-08-25 role lockdown) — techs keep products,
@@ -210,7 +205,6 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
   "approvals",
   "vendors",
   "scrape",
-  "margins",
   // Content authoring (product registry copy, lawn facts/content modules)
   // is owner-only too — its PATCH/PUT surface 403s the technician role.
   "registry",
@@ -229,7 +223,6 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
 // ?tab= links still render the exact editor/panel unchanged.
 const HIDDEN_INVENTORY_TABS = new Set([
   "limits",
-  "margins",
   "lawnFacts",
   "lawnContent",
   "scrape",
@@ -260,12 +253,13 @@ const PLAIN_TABS = {
   approvals: ApprovalsTab,
   limits: ReorderLimitsTab,
   "unit-review": UnitReviewTab,
-  margins: MarginsTab,
   scrape: ScrapeTab,
 };
 // The tab this role may open; anything else opens Products.
-const allowedTab = (tab, isAdminRole) =>
-  ALL_LEAF_TABS.includes(tab) && (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(tab)) ? tab : "products";
+const allowedTab = (requested, isAdminRole) => {
+  const tab = RETIRED_TABS[requested] || requested;
+  return ALL_LEAF_TABS.includes(tab) && (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(tab)) ? tab : "products";
+};
 export default function InventoryPage() {
   const { lastMutation } = useIntelligenceBarActions();
   const inventoryRefresh =
@@ -365,7 +359,7 @@ export default function InventoryPage() {
           <LoadRetry what="inventory stats" error={statsError} onRetry={() => { setStatsError(null); loadStats(); }} />
         </div>
       )}
-      {tab === "products" ? (
+      {tab === "products" && (
         <ProductsTab
           key={`${searchParams.get("search")}|${searchParams.get("productId")}`}
           refreshId={inventoryRefresh}
@@ -380,17 +374,6 @@ export default function InventoryPage() {
           setShowAddForm={setShowAddForm}
           stats={stats}
           canAuthor={isAdminRole}
-        />
-      ) : (
-        <InventoryStatsBar
-          stats={stats}
-          tab={tab}
-          isAdminRole={isAdminRole}
-          onSelectProductFilter={(nextFilter) => {
-            setTab("products");
-            setProductFilter(nextFilter);
-          }}
-          onSelectTab={setTab}
         />
       )}
       {PlainTab && <PlainTab showToast={showToast} onUpdate={loadStats} />}
@@ -4760,7 +4743,7 @@ function ApprovalsTab({ showToast, onUpdate }) {
           {approvals.map((a) => {
             const pct =
               a.price_change_pct ||
-              (a.old_price
+              (Number(a.old_price) > 0
                 ? (((a.new_price - a.old_price) / a.old_price) * 100).toFixed(1)
                 : null);
             const isUp = pct > 0;
@@ -5628,103 +5611,6 @@ function AddProtocolRow({
     </div>
   );
 }
-
-// ══════════════════════════════════════════════════════════════
-// SERVICE MARGINS TAB
-// ══════════════════════════════════════════════════════════════
-function MarginsTab({ showToast }) {
-  const [services, setServices] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    adminFetch("/admin/inventory/service-usage")
-      .then((d) => {
-        setServices(d.services || []);
-        setLoadError(null);
-        setLoading(false);
-      })
-      // A failed read is a failure, not "No service product mappings yet".
-      .catch((e) => {
-        setLoadError(e?.message || "Request failed");
-        setLoading(false);
-      });
-  }, [attempt]);
-  if (loadError) return <LoadRetry what="service margins" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); setAttempt((n) => n + 1); }} />;
-  if (loading) return <ActionFeedback>Loading service margins...</ActionFeedback>;
-  return (
-    <div>
-      {" "}
-      <div className="text-ui-body font-medium text-zinc-900 mb-[16px]">
-        COGS by Service Line
-      </div>
-      {services.length === 0 ? (
-        <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
-          No service product mappings yet.
-        </Card>
-      ) : (
-        services.map((svc) => (
-          <Card key={svc.serviceType} className="p-5 mb-3">
-            {" "}
-            <div className="flex justify-between items-center mb-[12px]">
-              {" "}
-              <div className="text-ui-body font-medium text-zinc-900">
-                {svc.serviceType}
-              </div>{" "}
-              <div className="text-ui-body font-medium text-zinc-900">
-                ${svc.totalCost.toFixed(2)}/app
-              </div>{" "}
-            </div>{" "}
-            {/* overflow-x wrapper: phones scroll the wide table instead of
-             clipping it; index.css adds the scroll-shadow affordance. */}
-            <div className="overflow-x-auto">
-              <Table className="w-full">
-                <THead>
-                  <TR>
-                    {[
-                      "Product",
-                      "Usage",
-                      "Per 1000sf",
-                      "Best Price",
-                      "Cost/App",
-                      "Cost Source",
-                    ].map((h) => (
-                      <TH key={h}>{h}</TH>
-                    ))}
-                  </TR>
-                </THead>
-                <TBody>
-                  {svc.products.map((p) => (
-                    <TR key={p.id}>
-                      <TD className="font-medium">
-                        {p.productName}{" "}
-                        {p.isPrimary && <Badge tone="neutral">Primary</Badge>}
-                      </TD>
-                      <TD nums>
-                        {p.usageAmount} {p.usageUnit}
-                      </TD>
-                      <TD nums>{p.usagePer1000sf || "—"}</TD>
-                      <TD nums>
-                        {p.bestPrice
-                          ? `$${parseFloat(p.bestPrice).toFixed(2)}`
-                          : "—"}
-                      </TD>
-                      <TD nums className="text-zinc-900">
-                        {p.costPerApp ? `$${p.costPerApp.toFixed(2)}` : "—"}
-                      </TD>
-                      <TD title={p.costWarning || ""}>{costSourceLabel(p)}</TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>{" "}
-            </div>
-          </Card>
-        ))
-      )}
-    </div>
-  );
-}
-
 // ══════════════════════════════════════════════════════════════
 // SCRAPE HEALTH TAB
 // ══════════════════════════════════════════════════════════════
