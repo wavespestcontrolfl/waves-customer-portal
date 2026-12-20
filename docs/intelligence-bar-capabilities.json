@@ -10249,7 +10249,7 @@
       "module": "ProjectsPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ProjectsPage.jsx",
-        "line": 2061,
+        "line": 1906,
         "handler": "handleSend"
       },
       "operation": {
@@ -10258,17 +10258,18 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "5wWzHe65aTPbetxUMyAC5ztxvhk9pZMTOCufGiJ9FaM",
+      "reviewedFingerprint": "LSm4THPyxjmPddLeU1IatVZnr-WjqPlx-g60lSQrdT0",
       "tools": [],
       "evidence": [
         "server/tests/wdo-report-hold.test.js",
-        "client/src/pages/admin/ProjectsPage.report-hold.test.jsx"
+        "client/src/pages/admin/ProjectsPage.report-hold.test.jsx",
+        "client/src/pages/admin/ProjectsPage.editor.test.jsx"
       ],
       "permission": "Existing requireAdmin on POST /api/admin/projects/:id/send (server/routes/admin-projects.js).",
       "approval": "Staff confirm the routing preview first; a held WDO report also shows the early-release warning, and the server refuses if the hold changed since the preview.",
       "inputsAndEffects": "Optional override reason, the previewed hold state, and whether the dialog was a resend. Emails (and texts) the customer the project report; a held WDO report is released early through the payment-hold release.",
       "exception": {
-        "review": "Send report: the hold suites cover the plain send, the early release of a held report, and the hold-changed refusals.",
+        "review": "Send report: the hold suites cover the plain send, the early release of a held report, and the hold-changed refusals. Admin audit 2026-12-19 (Reports lane): the resend flag (expected_sent) now comes from the report just saved and read back, not from the one on screen. Endpoint, method, confirm step and permissions are unchanged.",
         "reason": "Customer-facing report delivery that only staff start from the project drawer. The owner sends customer messages himself, so no Intelligence Bar tool sends reports; this surface stays unsupported/unverified in the capability denominator."
       }
     },
@@ -14964,6 +14965,30 @@
       },
       "baselineFingerprint": "4l91hiJ7dY2Il9lDplYzcF5SiVKKaxEVKghgWVy9ejs",
       "status": "unmapped"
+    },
+    {
+      "id": "661fb7f3c26080d18b8081ab",
+      "module": "ProjectsPage.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/ProjectsPage.jsx",
+        "line": 1780,
+        "handler": "saveFields"
+      },
+      "operation": {
+        "method": "PUT",
+        "endpoint": "/admin/projects/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "OWCTXl6BuCOiP_UwKzTAjQ_QQtSGRpNeBU_7LAqhXHE",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/ProjectsPage.editor.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Reports lane): Save and the save before a send became one helper that returns the stored report. Endpoint, method and body are unchanged.",
+        "reason": "Saves the open report form. No Intelligence Bar parity is claimed."
+      }
     },
     {
       "id": "580a82b2d950493699e18720",
@@ -26609,22 +26634,6 @@
       "status": "unmapped"
     },
     {
-      "id": "9ede21f8afbde6f270486181",
-      "module": "ProjectsPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/ProjectsPage.jsx",
-        "line": 1724,
-        "handler": "saveEdits"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/projects/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "zK8VL2lUf3ylrChg2xxxhS-H1BBNln_Wu2MXLbjZ3wM",
-      "status": "unmapped"
-    },
-    {
       "id": "9f2da9a622c7a9ea0e96b623",
       "module": "SEOPage.jsx",
       "ui": {
@@ -35732,22 +35741,6 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "HCTeVHa3mQ2AvFqtkk4SiSegMSDG485M_VjFQgHM8_E",
-      "status": "unmapped"
-    },
-    {
-      "id": "d36804769cc27ddabeddd3cd",
-      "module": "ProjectsPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/ProjectsPage.jsx",
-        "line": 1706,
-        "handler": "saveDirtyProjectEdits"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/projects/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "zK8VL2lUf3ylrChg2xxxhS-H1BBNln_Wu2MXLbjZ3wM",
       "status": "unmapped"
     },
     {
