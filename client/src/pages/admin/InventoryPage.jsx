@@ -20,6 +20,7 @@ import {
   Store,
 } from "lucide-react";
 import ProductLabelReview from "../../components/admin/ProductLabelReview";
+import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import StickerMuleAutoOrderCard from "../../components/admin/StickerMuleAutoOrderCard";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
@@ -346,7 +347,7 @@ export default function InventoryPage() {
     <UiSurface
       density="comfortable"
       className="inv-compact mx-auto max-w-[1300px] text-ui-body text-ink-primary"
-    >
+    ><MobileActionScope>
       <InventorySectionHeader
         visibleTabs={visibleTabs}
         tab={tab}
@@ -412,7 +413,7 @@ export default function InventoryPage() {
           {toast}
         </ActionFeedback>
       )}
-    </UiSurface>
+    </MobileActionScope></UiSurface>
   );
 }
 function LawnFactsTab({ showToast }) {
@@ -4798,10 +4799,10 @@ function ProtocolsTab({
       <ProtocolHealth lines={health?.lines || []} selected={serviceFilter} lineLabel={lineLabel} addOpen={Boolean(showAdd)}
         onSelect={selectLine} onAdd={openAddForLine} onShowMissing={highlightMissingCosts} />
       {!showNewService && (
-        <Button variant="primary" className="mb-3 w-full md:w-auto" onClick={() => setShowNewService(true)}>New service type</Button>
+        <MobileCreateAction variant="primary" className="mb-3 w-full md:w-auto" onClick={() => setShowNewService(true)}>New service type</MobileCreateAction>
       )}
       {showNewService && (
-        <Card className="mb-3 grid grid-cols-2 gap-2 p-4">
+        <MobileInlineFormReveal><Card className="mb-3 grid grid-cols-2 gap-2 p-4">
           <Field label="Service type" className="col-span-full">
             <Input value={newServiceType} onChange={(e) => setNewServiceType(e.target.value)} />
           </Field>
@@ -4817,7 +4818,7 @@ function ProtocolsTab({
           >
             Create
           </Button>
-        </Card>
+        </Card></MobileInlineFormReveal>
       )}
       {showAdd && !services.find((s) => s.serviceType === showAdd) && (
         <Card className="mb-3 p-4">

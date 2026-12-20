@@ -23,6 +23,7 @@ import {
   TD,
 } from "../../../components/ui";
 import { etDateString } from "../../../lib/timezone";
+import { MobileCreateAction } from "../../../components/admin/AdminMobileActionSlot";
 import { getJson, postJson, formatCents } from "./api";
 
 const ENTITY_OPTIONS = [
@@ -285,7 +286,7 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
                 {summary1099.unlinked_contractor_count > 0 ? ` · Unlinked contractor JEs: ${summary1099.unlinked_contractor_count}` : ""}
               </Badge>
             ) : null}
-            <Button variant="secondary" size="sm" onClick={() => setVendorOpen(true)}>Add Vendor</Button>
+            <MobileCreateAction variant="secondary" size="sm" onClick={() => setVendorOpen(true)}>Add Vendor</MobileCreateAction>
           </div>
         </CardHeader>
         <CardBody className="p-0">

@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import TimeTrackingPage from "./TimeTrackingPage";
 import NewsletterPage from "./NewsletterPage";
+import AccountingPage from "./AccountingPage";
 
 vi.mock("../../components/staffDocuments/Library", () => ({ default: () => null }));
 vi.mock("../../hooks/useRenderedTabBeacon", () => ({ default: () => {} }));
@@ -23,6 +24,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();
+  window.history.replaceState({}, "", "/");
 });
 
 it.each([
@@ -52,4 +54,38 @@ it("keeps the roster creation action hidden for technicians", async () => {
   render(<MemoryRouter initialEntries={["/?tab=team"]}><TimeTrackingPage /></MemoryRouter>);
   expect(await screen.findByText("Technicians")).toBeVisible();
   expect(screen.queryByRole("button", { name: /Add Technician/ })).toBeNull();
+});
+
+it("hides the duplicate empty document action only on phones", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ available: false, documents: [], technicians: [] })));
+  render(<MemoryRouter initialEntries={["/?tab=documents"]}><TimeTrackingPage /></MemoryRouter>);
+  expect(await screen.findByText("No documents yet")).toBeVisible();
+  expect(screen.getByRole("button", { name: /Upload Document/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Upload First Document/ })).toBeNull();
+  vi.stubGlobal("innerWidth", 1280);
+  fireEvent(window, new Event("resize"));
+  expect(await screen.findByRole("button", { name: /Upload First Document/ })).toBeVisible();
+});
+
+it("moves only the active ledger action above the tabs on phones", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    enabled: true, accounts: [], entries: [], vendors: [], periods: [],
+  })));
+  window.history.replaceState({}, "", "/admin/accounting?tab=coa");
+  render(<AccountingPage />);
+  const nav = await screen.findByRole("tablist");
+  for (const [tab, name] of [
+    ["Chart of Accounts", /New Account/],
+    ["Journal Entries", /New Journal Entry/],
+    ["Vendors & Close Books", /Add Vendor/],
+  ]) {
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
+    const button = await screen.findByRole("button", { name });
+    expect(button.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /New Account|New Journal Entry|Add Vendor/ })).toHaveLength(1);
+  }
+  vi.stubGlobal("innerWidth", 1280);
+  fireEvent(window, new Event("resize"));
+  const inline = await screen.findByRole("button", { name: /Add Vendor/ });
+  expect(nav.compareDocumentPosition(inline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
