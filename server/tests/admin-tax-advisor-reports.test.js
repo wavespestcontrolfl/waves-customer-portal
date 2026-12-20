@@ -30,6 +30,7 @@ const mockDb = jest.fn((table) => {
       return b;
     }),
     whereNotIn: jest.fn(() => b),
+    whereIn: jest.fn(() => b),
     select: jest.fn(() => b),
     count: jest.fn(() => b),
     groupBy: jest.fn(() => b),
@@ -43,6 +44,7 @@ const mockDb = jest.fn((table) => {
       return null;
     }),
     then: (resolve, reject) => {
+      if (table === 'tax_filing_calendar') return Promise.resolve(state.filings).then(resolve, reject);
       if (table === 'tax_advisor_alerts') {
         const rows = state.alerts.filter((r) => filters.every((f) => f(r)));
         return Promise.resolve(rows).then(resolve, reject);
@@ -106,6 +108,7 @@ afterAll((done) => { server.close(done); });
 beforeEach(() => {
   state.reports = [];
   state.alerts = [];
+  state.filings = [];
   state.dashboardLatest = null;
   mockGenerateWeeklyReport.mockReset();
 });
@@ -348,4 +351,22 @@ describe('POST /admin/tax/advisor/run', () => {
       gaps: ['filing deadlines'],
     });
   });
+});
+
+test('a calendar alert leaves pending counts when its filing closes, without losing other items or history', async () => {
+  const filingId = '80965745-e341-4c8f-8ced-90aef007df80';
+  const title = 'FL Sales Tax Return due Jul 20, 2026';
+  const due = '2026-07-20';
+  const alert = {
+    id: 'calendar', status: 'new', alert_type: 'compliance', title, action_by_date: due,
+    report_snapshot: { reportSource: 'verified_records' },
+    report_compliance: [{ filingId, alert: title, deadline: due }],
+  };
+  state.alerts = [alert, { ...alert, id: 'other', title: 'Other item' }, { ...alert, id: 'history', status: 'dismissed' }];
+  const { loadAdvisorAlerts } = require('../services/tax-advisor-records');
+  for (const status of ['paid', 'filed', 'skipped', 'upcoming']) {
+    state.filings = [{ id: filingId, status, due_date: due }];
+    const ids = (await loadAdvisorAlerts()).map((a) => a.id);
+    expect(ids).toEqual(status === 'upcoming' ? ['calendar', 'other', 'history'] : ['other', 'history']);
+  }
 });

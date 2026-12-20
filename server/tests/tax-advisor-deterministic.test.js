@@ -27,6 +27,8 @@ const mockDb = jest.fn((table) => {
     andWhere(...args) { dbState.whereClauses.push({ table, op: 'andWhere', args }); return q; },
     whereNotIn(...args) { dbState.whereClauses.push({ table, op: 'whereNotIn', args }); return q; },
     whereIn(...args) { dbState.whereClauses.push({ table, op: 'whereIn', args }); return q; },
+    clone() { return q; },
+    whereILike() { return q; },
     join() { return q; },
     leftJoin() { return q; },
     select() { return q; },
@@ -137,6 +139,7 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     dbState.expensesRow = { total: '2500.25', deductible: '2400.00', count: '12' };
     dbState.deadlines = [
       {
+        id: '80965745-e341-4c8f-8ced-90aef007df80',
         filing_type: 'dr15_sales_tax',
         title: 'FL Sales Tax Return (DR-15) — Q1 2026',
         period_label: 'Q1 2026',
@@ -195,6 +198,7 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     // The seeded extension is a possibility, never proof of approval.
     expect(report.compliance_alerts).toEqual([
       {
+        filingId: '80965745-e341-4c8f-8ced-90aef007df80',
         alert: 'FL Sales Tax Return (DR-15) — Q1 2026 due Apr 20, 2026',
         severity: 'high',
         deadline: '2026-04-20',
@@ -272,6 +276,36 @@ describe('TaxAdvisor deterministic Sunday run', () => {
       { category: 'Uncategorized', total: 110.03, deductible: 101.11 },
       { category: 'Finalized wages and employer taxes', total: 250.29, deductible: 250.29 },
     ]);
+  });
+
+  test('January 1 has no completed day in the new year and reads no unfinished books', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2027-01-01T12:00:00Z'));
+    const report = await TaxAdvisor.generateWeeklyReport({ useAi: false });
+    expect(mockPaidRevenueForWindow).not.toHaveBeenCalled();
+    expect(mockSalesTaxCollectedForWindow).not.toHaveBeenCalled();
+    expect(dbState.tablesQueried).not.toContain('expenses');
+    expect(report.financial_snapshot).toMatchObject({ windowEnd: null, ytdRevenue: null, ytdExpenses: null, partial: true });
+    expect(report.executive_summary).toMatch(/no completed days/i);
+    expect(report.executive_summary).not.toContain('Through 2027-01-01');
+    expect((await TaxAdvisor.gatherFinancialSnapshot([], '2026')).windowEnd).toBe('2026-12-31');
+  });
+
+  test('expense detail totals include finalized wages for the selected period without duplicating bank rows', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-04-20T11:00:00Z'));
+    process.env.GATE_PNL_PAY_RUN_WAGES = 'true';
+    mockExcludeCategory.mockImplementation((q) => q);
+    mockTotals.mockResolvedValue({ total: 250.29, checks: 2 });
+    const { executeTaxTool } = require('../services/intelligence-bar/tax-tools');
+    const result = await executeTaxTool('get_expenses', { date_from: '2026-04-01', date_to: '2026-04-14' });
+    expect(result.error).toBeUndefined();
+    expect(mockTotals).toHaveBeenCalledWith(mockDb, '2026-04-01', '2026-04-14');
+    expect(result.by_category).toContainEqual({ category: 'Finalized wages and employer taxes', total: 250.29, deductible: 250.29, count: 2 });
+    expect(result.finalized_payroll).toMatchObject({ total: 250.29, count: 2 });
+    mockTotals.mockClear();
+    await executeTaxTool('get_expenses', { vendor: 'Auto shop' });
+    expect(mockTotals).not.toHaveBeenCalled();
+    await executeTaxTool('get_expenses', {});
+    expect(mockTotals).toHaveBeenCalledWith(mockDb, '2026-01-01', '2026-04-19');
   });
 
   test('checks sync coverage before reading totals so a concurrent sync cannot certify an earlier read', async () => {

@@ -19,7 +19,7 @@ const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
 const { etParts, etDateString } = require('../utils/datetime-et');
 const { paidRevenueForWindow, salesTaxCollectedForWindow } = require('./pnl-report');
-const { DEDUCTIBLE_SQL } = require('./tax-advisor-records');
+const { CLOSED_FILING_STATUSES, WAGE_CATEGORY, DEDUCTIBLE_SQL } = require('./tax-advisor-records');
 const { pnlPayRunWagesLive } = require('../config/feature-gates');
 const { payRunTotals, leaveOutPayRunCategory } = require('./pay-run-books');
 const { ledgerCall, ledgerCallRejected } = require('./llm-dispatch-metrics');
@@ -181,7 +181,6 @@ function withPartialNote(report, gaps) {
 
 const { dateOnlyString, addDateOnlyDays, diffDateOnlyDays, formatDateOnly } = require('../utils/date-only');
 const OPEN_TAX_ALERT_STATUSES = ['new', 'reviewed', 'acknowledged'];
-const CLOSED_FILING_STATUSES = ['filed', 'paid', 'skipped'];
 const cleanModel = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 const jsonCol = (v, fb) => JSON.stringify(v || fb);
 const finiteNum = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v) : null);
@@ -196,6 +195,7 @@ const buildDeadlineAlert = (d, todayET) => {
   const dueYmd = dateOnlyString(d?.dueDate);
   const days = dueYmd ? diffDateOnlyDays(todayET, dueYmd) : null;
   return {
+    ...(d.id && { filingId: d.id }),
     alert: dueYmd ? `${d.title} due ${formatDateOnly(dueYmd, { month: 'short', day: 'numeric', year: 'numeric' })}` : `${d.title} (due date unavailable)`,
     severity: days != null && days <= 14 ? 'high' : 'medium', deadline: dueYmd || null, action: `Check the filing calendar and confirm the filing status.${extensionNote(d)}`,
   };
@@ -299,7 +299,7 @@ async function advisorExpenses(year, start, end) {
   }));
   if (wages) {
     const { total } = await payRunTotals(db, start, end);
-    if (total) categories.push({ category: 'Finalized wages and employer taxes', total, deductible: total, count: 0 });
+    if (total) categories.push({ category: WAGE_CATEGORY, total, deductible: total, count: 0 });
   }
   const sum = (key) => categories.reduce((n, c) => n + Math.round(c[key] * 100), 0) / 100;
   return { total: sum('total'), deductible: sum('deductible'), count: sum('count'), categories };
@@ -318,12 +318,16 @@ function reportWindow(requestedYear) {
   if (!/^\d{4}$/.test(year) || year > today.slice(0, 4)) throw new Error('Invalid report year');
   const startDate = `${year}-01-01`;
   const yesterday = addDateOnlyDays(today, -1);
-  const endDate = year < today.slice(0, 4) ? `${year}-12-31` : (yesterday < startDate ? startDate : yesterday);
+  const endDate = year < today.slice(0, 4) ? `${year}-12-31` : (yesterday < startDate ? null : yesterday);
   return { year, startDate, endDate };
 }
 
 function markPartial(report, gaps, aiFallback) {
   withPartialNote(report, gaps);
+  if (report.financial_snapshot.windowEnd === null) {
+    report.executive_summary = 'No completed days this year. Year-to-date totals are unavailable. ' + report.executive_summary;
+    gaps.push('no completed days this year');
+  }
   if (report.financial_snapshot.aiEntriesAdjusted) {
     report.executive_summary = 'Partial data: the portal removed or corrected invalid AI entries. ' + report.executive_summary;
     gaps.push('invalid AI fields');
@@ -476,7 +480,7 @@ Return valid JSON only (no markdown fences):
             content: `Here is the current financial data for Waves Pest Control, LLC. Please analyze it, search for current tax regulations and changes, and provide your weekly tax advisory report.
 
 FINANCIAL DATA:
-${JSON.stringify(analysisData, null, 2)}
+${JSON.stringify(analysisData, (key, val) => key === 'id' ? undefined : val, 2)}
 
 Please search for current FL and federal tax changes, then provide your analysis as JSON.`,
           },
@@ -554,6 +558,10 @@ Please search for current FL and federal tax changes, then provide your analysis
 
   async gatherFinancialSnapshot(gaps = [], requestedYear) {
     const { year, startDate, endDate } = reportWindow(requestedYear);
+    if (!endDate) return {
+      reportSource: 'verified_records', windowStart: startDate, windowEnd: null, partial: true,
+      ytdRevenue: null, ytdTaxCollected: null, ytdExpenses: null, ytdDeductibleExpenses: null, expenseCount: null, expenseCategories: [],
+    };
     // A sync finishing during the reads cannot certify amounts read before it.
     const provisional = await provisionalRevenue(endDate).catch(() => true);
     const [paid, tax, expenses] = await Promise.all([
@@ -580,7 +588,7 @@ Please search for current FL and federal tax changes, then provide your analysis
         .limit(10);
 
       return upcoming.map(f => ({
-        type: f.filing_type,
+        id: f.id, type: f.filing_type,
         title: f.title,
         period: f.period_label,
         dueDate: dateOnlyString(f.due_date || f.extended_due_date),
@@ -782,7 +790,7 @@ Please search for current FL and federal tax changes, then provide your analysis
       report_date: todayET,
       period: taxReportPeriodDefault(),
       grade: 'N/A',
-      executive_summary: `${lead} ${deadlinesLine} Through ${snapshot.windowEnd || todayET}. YTD net revenue (excl. sales tax): ${fmtMoney(snapshot.ytdRevenue)}. YTD sales tax collected: ${fmtMoney(snapshot.ytdTaxCollected)}. YTD expenses: ${fmtMoney(snapshot.ytdExpenses)}.`,
+      executive_summary: `${lead} ${deadlinesLine} ${snapshot.windowEnd ? 'Through ' + snapshot.windowEnd + '. ' : ''}YTD net revenue (excl. sales tax): ${fmtMoney(snapshot.ytdRevenue)}. YTD sales tax collected: ${fmtMoney(snapshot.ytdTaxCollected)}. YTD expenses: ${fmtMoney(snapshot.ytdExpenses)}.`,
       financial_snapshot: snapshot,
       regulation_changes: [],
       savings_opportunities: [],

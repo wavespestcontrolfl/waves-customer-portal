@@ -4,6 +4,8 @@ const { dateOnlyString } = require('../utils/date-only');
 
 // Same nullable deduction and bounds used in the quarterly estimate.
 const DEDUCTIBLE_SQL = 'LEAST(expenses.amount, GREATEST(0, COALESCE(expenses.tax_deductible_amount, expenses.amount)))';
+const CLOSED_FILING_STATUSES = ['filed', 'paid', 'skipped'];
+const WAGE_CATEGORY = 'Finalized wages and employer taxes';
 const LEGACY_REASON = 'Legacy data-only report. Check Profit & Loss and the filing calendar for reliable amounts and dates.';
 const LEGACY_RE = /^Data-only report \(AI unavailable\)(?!\w)/i;
 const parseJsonb = (val, fb) => {
@@ -14,12 +16,29 @@ const parseJsonb = (val, fb) => {
 const isLegacyReport = (r, snap = parseJsonb(r?.financial_snapshot, {})) => Boolean(
   r && snap.reportSource !== 'verified_records' && (LEGACY_RE.test(String(r.executive_summary || '').trim()) || Object.prototype.hasOwnProperty.call(snap, 'daysTracked')),
 );
+// Only a calendar-backed entry can leave the pending list when a filing closes.
+// Keep manual alerts and the original report history intact.
+function linkedFilings(row) {
+  if (row.alert_type !== 'compliance' || !['new', 'reviewed', 'acknowledged'].includes(row.status) || row.report_model) return [];
+  if (parseJsonb(row.report_snapshot, {}).reportSource !== 'verified_records') return [];
+  return parseJsonb(row.report_compliance, [])
+    .filter((a) => a?.alert === row.title && a.deadline === dateOnlyString(row.action_by_date)
+      && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(a.filingId))
+    .map((a) => a.filingId);
+}
 const loadAdvisorAlerts = async (status) => {
   let q = db('tax_advisor_alerts').leftJoin('tax_advisor_reports', 'tax_advisor_alerts.report_id', 'tax_advisor_reports.id')
-    .select('tax_advisor_alerts.*', 'tax_advisor_reports.executive_summary as report_summary', 'tax_advisor_reports.financial_snapshot as report_snapshot')
+    .select('tax_advisor_alerts.*', 'tax_advisor_reports.compliance_alerts as report_compliance',
+      'tax_advisor_reports.model_used as report_model', 'tax_advisor_reports.executive_summary as report_summary', 'tax_advisor_reports.financial_snapshot as report_snapshot')
     .orderBy([{ column: 'tax_advisor_alerts.priority', order: 'asc' }, { column: 'tax_advisor_alerts.created_at', order: 'desc' }]);
   if (status) q = q.where('tax_advisor_alerts.status', status);
-  return (await q).filter((a) => !(a?.alert_type === 'compliance' && isLegacyReport({ executive_summary: a.report_summary, financial_snapshot: a.report_snapshot })));
+  const alerts = (await q).filter((a) => !(a?.alert_type === 'compliance' && isLegacyReport({ executive_summary: a.report_summary, financial_snapshot: a.report_snapshot })));
+  const links = new Map(alerts.map((a) => [a, linkedFilings(a)]));
+  const ids = [...new Set([...links.values()].flat())];
+  if (!ids.length) return alerts;
+  const filings = await db('tax_filing_calendar').whereIn('id', ids).select('id', 'status');
+  const closed = new Set(filings.filter((f) => CLOSED_FILING_STATUSES.includes(f.status)).map((f) => f.id));
+  return alerts.filter((a) => !links.get(a).length || !links.get(a).every((id) => closed.has(id)));
 };
 function formatAdvisorReport(r, brief) {
   if (!r) return null;
@@ -38,4 +57,4 @@ function formatAdvisorReport(r, brief) {
   };
 }
 
-module.exports = { DEDUCTIBLE_SQL, loadAdvisorAlerts, formatAdvisorReport };
+module.exports = { CLOSED_FILING_STATUSES, WAGE_CATEGORY, DEDUCTIBLE_SQL, loadAdvisorAlerts, formatAdvisorReport };
