@@ -178,7 +178,7 @@ import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInlin
 import useSmsDraft from "../../hooks/useSmsDraft";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
 import { ActionFeedback } from "../../components/ui/ActionFeedback";
-import { OfficeLikeButton, SmsLikeBadges } from "../../components/admin/SmsLikeControls";
+import { OfficeLikeButton, SmsLikeBadges, SmsThreadRowLikeButton } from "../../components/admin/SmsLikeControls";
 import { smsLikeThread } from "../../lib/smsLikes";
 import { notifyUnreadChanged } from "../../hooks/useUnreadConversations";
 import {
@@ -3830,6 +3830,12 @@ export function SmsTab({
     void loadData(smsSearchRef.current, { refresh: true });
   };
 
+  // A like from the list row also marks the thread Done (owner 2026-12-20).
+  const handleRowLiked = async (thread, messageId, officeLike) => {
+    await handleTriageThread(thread, "done");
+    handleLiked(messageId, officeLike);
+  };
+
   const handleThreadReply = (contactPhone, ourNumber, customerId = null, replyTo = null) => {
     if (sending || uploading || hearing) return;
     setComposeOpen(true);
@@ -4769,6 +4775,7 @@ export function SmsTab({
                           {!t.waitLabel && <span className="font-mono text-12 md:text-11 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>}
                         </div>
                         <InboxRowActions thread={t} displayName={displayName} booking={booking}>
+                          {t.needsReply && <SmsThreadRowLikeButton thread={t} displayName={displayName} onLiked={handleRowLiked} onError={setListReadError} />}
                           <SmsThreadRowTriageButton thread={t} displayName={displayName} hasUnseen={hasUnseen} rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)} isTechnician={smsIsTechnicianRole} onDone={handleTriageThread} onMarkRead={markThreadReadFromList} />
                         </InboxRowActions>
                       </div>
