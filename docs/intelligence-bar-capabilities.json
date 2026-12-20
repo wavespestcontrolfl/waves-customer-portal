@@ -2359,9 +2359,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "KAe88K-FTlVxt94ZFHzQH6Og8lbEvYGyfxlx0pL04zs",
+      "reviewedFingerprint": "hW8q8TmrJlqEjmGIKY2qA0LKZVbYZhb2Mk9CBPZZriM",
       "exception": {
-        "review": "#5477: Add Appt now also sends seen_status + seen_updated_at, so schedule-appointment refuses (409, before any visit insert) a lead the customer's /book booking closed as handled after the form opened. Covered by server/tests/lead-statuses-handled.test.js.",
+        "review": "#5477: Add Appt now also sends seen_status + seen_updated_at, so schedule-appointment refuses (409, before any visit insert) a lead the customer's /book booking closed as handled after the form opened. Covered by server/tests/lead-statuses-handled.test.js. 2026-12-19, Quotes lane: the request is built from the lead as it was when the popup opened, so a booking someone else made meanwhile is refused and never sent as a repeat visit. Covered by client/src/pages/admin/LeadsTabs.saves.test.jsx.",
         "reason": "Booking an appointment from a lead is a staff form with slot, tech and service inputs; the only change here is the stale-view guard fields, no new capability."
       }
     },
@@ -11256,20 +11256,27 @@
       "status": "unmapped"
     },
     {
-      "id": "43027450802124d039cdce33",
+      "id": "128970f44b94e0b3d6b18614",
       "module": "LeadsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/LeadsTabs.jsx",
-        "line": 2889,
-        "handler": "renderPipeline"
+        "line": 2042,
+        "handler": "saveCallback"
       },
       "operation": {
         "method": "POST",
         "endpoint": "/admin/leads/:param/schedule-callback",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "5GDS_J2JgsL2OYnjrqIBNtSGGeHw-9qWlE5u-QsgunY",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Ft6WBoHx6EZqbHNS4chz5fHP0k8RoCpL3k5D1u9meYc",
+      "exception": {
+        "review": "Admin audit program, Quotes lane (owner 2026-12-19): source review and focused Vitest.",
+        "reason": "Saves a callback time on one lead from the Leads page. Same request as before, moved into its own handler so the popup stays single-tap and shows the error. No customer message."
+      },
+      "evidence": [
+        "client/src/pages/admin/LeadsTabs.saves.test.jsx"
+      ]
     },
     {
       "id": "431086a1f5a8d102ecd703c8",
@@ -27502,20 +27509,27 @@
       "status": "unmapped"
     },
     {
-      "id": "a30fe0a0d836ff9b0fc48923",
+      "id": "3a67c9b932aeff29ccb939e3",
       "module": "LeadsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/LeadsTabs.jsx",
-        "line": 1018,
-        "handler": "LeadsSection"
+        "line": 1027,
+        "handler": "LeadCustomerPicker"
       },
       "operation": {
         "method": "GET",
         "endpoint": "/admin/customers",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "NHEOoVjUXenswkpSTi4jX_zceFthL28q0pP5OAWwVTI",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "jk5Nqs1OA0AMV6ZttJtx8ssccum9egX-Eo8220g-aiI",
+      "exception": {
+        "review": "Admin audit program, Quotes lane (owner 2026-12-19): source review and focused Vitest.",
+        "reason": "Read-only customer lookup inside the Convert popup, so staff pick a customer by name or phone in place of typing an internal ID. No write."
+      },
+      "evidence": [
+        "client/src/pages/admin/LeadsTabs.saves.test.jsx"
+      ]
     },
     {
       "id": "a324183b1a33465b90b90678",
