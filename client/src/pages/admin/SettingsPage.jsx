@@ -800,6 +800,9 @@ function SystemTab({ health }) {
               </div>
             ))}
           </dl>
+          <Link to="/admin/tool-health" className={buttonStyles({ variant: "primary", density: "comfortable", className: "mt-4 w-full sm:w-auto" })}>
+            Tool Health
+          </Link>
         </CardBody>
       </Card>
       <Card>
