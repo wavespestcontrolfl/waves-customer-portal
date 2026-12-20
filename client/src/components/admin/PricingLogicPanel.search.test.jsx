@@ -20,15 +20,28 @@ const CHANGES = ["bug", "leak", "rule", "cost", "architecture", "documentation",
   id: index + 1, category, summary: `Entry ${index + 1}`, changed_by: "Fixture operator", changed_at: "2026-09-12T12:00:00Z", version_from: "v4", version_to: "v4", rationale: "", affected_services: ["palm"],
 }));
 
+const LAWN = {
+  st_augustine: [{ sqft_bracket: 5000, tier: "standard", monthly_price: "70.00" }, { sqft_bracket: 10000, tier: "standard", monthly_price: "95.00" }],
+  bermuda: [{ sqft_bracket: 5000, tier: "standard", monthly_price: "64.00" }],
+};
+const RULES = [
+  { service_key: "palm_injection", tier_qualifier: true, max_discount_pct: "0.10" },
+  { service_key: "mosquito", tier_qualifier: true, max_discount_pct: null, flat_credit: "25.00" },
+];
+// Newest first. Only the oldest edit is about rodents.
+const EDITS = [...Array(30).fill("pest_base"), "rodent_trapping"].map((config_key) => ({ config_key, changed_by: "Fixture operator", changed_at: "2026-09-12T12:00:00Z" }));
+// The server sends the newest entries only, unless it is asked for all.
+const newest = (rows, url, count) => url.endsWith("limit=all") ? rows : rows.slice(0, count);
+
 const response = (data) => ({ ok: true, status: 200, json: async () => data });
 beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: (key) => key === "waves_admin_user" ? JSON.stringify({ role: "admin" }) : "synthetic-token" });
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     if (url === "/api/admin/pricing-config") return response({ configs: CONFIGS });
-    if (url === "/api/admin/pricing-config/lawn-brackets") return response({ tracks: { st_augustine: [{ sqft_bracket: 5000, tier: "standard", monthly_price: 70 }] } });
-    if (url === "/api/admin/pricing-config/discount-rules") return response({ rules: [{ service_key: "palm_injection", tier_qualifier: true, max_discount_pct: 0.1 }] });
-    if (url === "/api/admin/pricing-config/changelog?limit=500") return response({ entries: CHANGES });
-    if (url === "/api/admin/pricing-config/audit-log?limit=30") return response({ logs: [{ config_key: "rodent_trapping", changed_by: "Fixture operator", changed_at: "2026-09-12T12:00:00Z" }] });
+    if (url === "/api/admin/pricing-config/lawn-brackets") return response({ tracks: LAWN });
+    if (url === "/api/admin/pricing-config/discount-rules") return response({ rules: RULES });
+    if (url.startsWith("/api/admin/pricing-config/changelog")) return response({ entries: newest(CHANGES, url, 3) });
+    if (url.startsWith("/api/admin/pricing-config/audit-log")) return response({ logs: newest(EDITS, url, 30) });
     throw new Error(`Unexpected request: GET ${url}`);
   }));
 });
@@ -89,6 +102,7 @@ describe("Prices search", () => {
     ["350", ["Rodent Trapping"]],
     ["pre slab", ["Pre-Slab Termiticide Treatment"]],
     ["margin divisor", ["Pre-Slab Termiticide Treatment"]],
+    ["marginDivisor", ["Pre-Slab Termiticide Treatment"]],
     ["labor & fees", ["Loaded Labor Rate"]],
     ["fee bait", ["Bait Setup Fee"]],
   ])("finds %s in every service by name, field or amount", async (text, expected) => {
@@ -98,12 +112,25 @@ describe("Prices search", () => {
     expect(cards()).toEqual(expected);
   });
 
-  it("reaches the lawn price table and the discount rules too, and says so when nothing matches", async () => {
+  it.each([
+    ["lawn 70", "Monthly lawn price brackets", ["5,000"]],
+    ["$64", "Monthly lawn price brackets", ["5,000"]],
+    ["st. augustine 10000", "Monthly lawn price brackets", ["10,000"]],
+    ["palm discount", "Service discount rules", ["palm injection"]],
+    ["10%", "Service discount rules", ["palm injection"]],
+    ["waveguard discount", "Service discount rules", ["palm injection", "mosquito"]],
+  ])("finds %s in the table that holds it, and shows only the rows that match", async (text, name, rows) => {
     renderPanel();
-    search("bermuda");
-    expect(await screen.findByRole("table", { name: "Monthly lawn price brackets" })).toBeInTheDocument();
-    search("flat credit");
-    expect(await screen.findByRole("table", { name: "Service discount rules" })).toBeInTheDocument();
+    search(text);
+    const table = await screen.findByRole("table", { name });
+    expect(within(table).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell")[0].textContent)).toEqual(rows);
+    expect(screen.getAllByRole("table")).toHaveLength(1);
+  });
+
+  it("opens the lawn table on the grass that has the price, and says so when nothing matches", async () => {
+    renderPanel();
+    search("64");
+    expect(await screen.findByRole("button", { name: "Bermuda", pressed: true })).toBeInTheDocument();
     search("zzz");
     expect(await screen.findByText("No prices match.")).toBeInTheDocument();
     search("");
@@ -112,7 +139,7 @@ describe("Prices search", () => {
 });
 
 describe("Price history search", () => {
-  it("finds every category the old dropdown listed, and the recent edits", async () => {
+  it("finds every category the old dropdown listed and every edit, also those older than the newest ones", async () => {
     renderPanel("?service=history");
     const table = await screen.findByRole("table", { name: "Rule changes" });
     for (const { category, summary } of CHANGES) {
@@ -120,6 +147,9 @@ describe("Price history search", () => {
       expect(within(table).getByText(summary)).toBeInTheDocument();
       expect(within(table).getAllByText(/^Entry \d$/)).toHaveLength(1);
     }
+    search("");
+    expect(screen.getAllByText("pest_base")).toHaveLength(30);
+    expect(screen.queryByText("rodent_trapping")).not.toBeInTheDocument();
     search("rodent trapping");
     expect(screen.getByText("rodent_trapping")).toBeInTheDocument();
     expect(screen.getByText("No rule changes match.")).toBeInTheDocument();

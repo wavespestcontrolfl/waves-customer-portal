@@ -40,7 +40,7 @@ describe("PricingLogicPanel foundation", () => {
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       if (url === "/api/admin/pricing-config") return response({ configs: [] });
       if (url.startsWith("/api/admin/pricing-config/changelog")) return response({ entries: [] });
-      if (url === "/api/admin/pricing-config/audit-log?limit=30") {
+      if (url === "/api/admin/pricing-config/audit-log?limit=all") {
         return response({ logs: [{
           config_key: "pest_base", changed_by: "Fixture admin", changed_at: changedAt,
         }] });
@@ -62,7 +62,7 @@ describe("PricingLogicPanel foundation", () => {
       if (url === "/api/admin/pricing-config") {
         return response({ configs: [{ config_key: "onetime_pest", name: "One-Time Pest Pricing", category: "one_time", data: { floor: 199, multiplier: 2.2 } }] });
       }
-      if (url === "/api/admin/pricing-config/audit-log?limit=30") return response({ logs: [] });
+      if (url === "/api/admin/pricing-config/audit-log?limit=all") return response({ logs: [] });
       throw new Error(`Unexpected request: GET ${url}`);
     }));
 
@@ -74,7 +74,7 @@ describe("PricingLogicPanel foundation", () => {
   it("keeps an unsaved raw JSON draft open when its request fails", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
       if (url === "/api/admin/pricing-config") return response({ configs: [pricingConfig] });
-      if (url === "/api/admin/pricing-config/audit-log?limit=30") return response({ logs: [] });
+      if (url === "/api/admin/pricing-config/audit-log?limit=all") return response({ logs: [] });
       if (url === "/api/admin/pricing-config/global_adjustments" && options.method === "PUT") {
         return response({ error: "Synthetic save failure" }, 500);
       }
@@ -93,11 +93,13 @@ describe("PricingLogicPanel foundation", () => {
 
   it("opens a second cell only after an earlier array save finishes, so its draft is never lost", async () => {
     let finishSave;
+    let { data } = pricingConfig; // what the server holds
     vi.stubGlobal("fetch", vi.fn((url, options = {}) => {
-      if (url === "/api/admin/pricing-config") return Promise.resolve(response({ configs: [pricingConfig] }));
-      if (url === "/api/admin/pricing-config/audit-log?limit=30") return Promise.resolve(response({ logs: [] }));
+      if (url === "/api/admin/pricing-config") return Promise.resolve(response({ configs: [{ ...pricingConfig, data }] }));
+      if (/(lawn-brackets|discount-rules)$/.test(url)) return Promise.resolve(response({}));
+      if (url === "/api/admin/pricing-config/audit-log?limit=all") return Promise.resolve(response({ logs: [] }));
       if (url === "/api/admin/pricing-config/global_adjustments" && options.method === "PUT") {
-        return new Promise((resolve) => { finishSave = () => resolve(response({ success: true })); });
+        return new Promise((resolve) => { finishSave = () => { ({ data } = JSON.parse(options.body)); resolve(response({ success: true })); }; });
       }
       throw new Error(`Unexpected request: ${options.method || "GET"} ${url}`);
     }));

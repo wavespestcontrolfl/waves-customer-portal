@@ -99,6 +99,20 @@ describe("PricingLogicPanel load errors", () => {
     expect(screen.queryByText(/No discount rules found/)).not.toBeInTheDocument();
   });
 
+  it("names a list that could not be read in a search, instead of saying that no price matches", async () => {
+    stubStorage();
+    stubFetch({
+      "/api/admin/pricing-config/discount-rules": response({ rules: [] }),
+      "/api/admin/pricing-config/lawn-brackets": response({ error: "Synthetic lawn failure" }, 500),
+    });
+
+    renderPanel("pest");
+    expect(await screen.findByText("No prices saved for this service.")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "70" } });
+    expect(screen.getByText("Could not load lawn brackets: Synthetic lawn failure")).toBeInTheDocument();
+    expect(screen.queryByText("No prices match.")).not.toBeInTheDocument();
+  });
+
   it("shows a changelog failure instead of the empty state", async () => {
     stubStorage();
     stubFetch({ "/api/admin/pricing-config/changelog": response({ error: "Synthetic changelog failure" }, 500) });

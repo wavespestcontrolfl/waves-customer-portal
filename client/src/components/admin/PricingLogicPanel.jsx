@@ -38,7 +38,7 @@ const af = (p, o = {}) =>
     // A 401/403/500 JSON body is not data — throw so a technician's 403 on
     // save is reported instead of reading as success (same as PricingLogicPage).
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(body.error || `HTTP ${r.status}`), { status: r.status, data: body.data });
+    if (!r.ok) throw Object.assign(new Error(body.error || `HTTP ${r.status}`), { status: r.status });
     return body;
   });
 
@@ -73,11 +73,28 @@ const serviceFromParam = (param) => SERVICE_LABELS[param] ? param : SERVICE_OF_Q
 
 // Search reads "Pre-Slab", "pre_slab" and "preSlab" as the same words, and
 // "$1,295" as 1295. Every typed word has to match.
-const searchWords = (text) => tokenizeCatalogText(String(text).replace(/([a-z])([A-Z])/g, "$1 $2"));
-const matchesSearch = (text, query) => matchesAllCatalogTokens(searchWords(text), searchWords(query.replace(/[$,]/g, "")));
-const configText = (config) => [config.name, config.config_key, config.description, SERVICE_LABELS[config.category], JSON.stringify(config.data)].join(" ");
-const LAWN_TABLE_TEXT = "Lawn monthly price brackets table St. Augustine Bermuda Zoysia Bahia square feet applications per year standard enhanced premium";
-const DISCOUNT_RULES_TEXT = "WaveGuard service discount rules tier qualifier max discount percent exclude flat credit min tier";
+const matchesSearch = (text, query) => matchesAllCatalogTokens(tokenizeCatalogText(text), tokenizeCatalogText(query.replace(/[$,]/g, "").replace(/([a-z])([A-Z])/g, "$1 $2")));
+
+// The rows of the three price lists. `category` is the service that shows a row, and `text`
+// is what search reads in it.
+const LAWN_NAMES = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia" };
+const settingRows = (data) => (data.configs || []).filter((config) => SERVICE_LABELS[config.category]).map((config) => ({
+  ...config, id: config.config_key, text: [config.name, config.config_key, config.description, SERVICE_LABELS[config.category], JSON.stringify(config.data)].join(" "),
+}));
+const lawnRows = (data) => Object.entries(data.tracks || {}).flatMap(([track, cells]) => [...new Set(cells.map((cell) => cell.sqft_bracket))].sort((a, b) => a - b).map((sqft) => {
+  const prices = Object.fromEntries(cells.filter((cell) => cell.sqft_bracket === sqft).map((cell) => [cell.tier, cell.monthly_price]));
+  return { id: `${track} ${sqft}`, category: "lawn", track, sqft, prices, text: `Lawn monthly price brackets table ${LAWN_NAMES[track] || track} ${sqft} square feet applications per year ${JSON.stringify(prices)}` };
+}));
+const ruleRows = (data) => (data.rules || []).map((rule) => ({
+  ...rule, id: rule.service_key, category: "waveguard",
+  text: ["WaveGuard service discount rules tier qualifier max discount percent exclude flat credit min tier", rule.service_key, rule.max_discount_pct, rule.max_discount_pct == null ? "" : `${Math.round(rule.max_discount_pct * 100)}%`, rule.flat_credit, rule.flat_credit_min_tier, rule.notes].join(" "),
+}));
+// A row keeps its words from before a save, so one found by its old price does not vanish
+// when that price changes.
+const keepWords = (rows, before = []) => rows.map((row) => {
+  const known = before.find(({ id }) => id === row.id)?.text || "";
+  return { ...row, text: known.includes(row.text) ? known : `${row.text} ${known}` };
+});
 
 const formatDate = (value, includeSeconds = false) => value ? new Date(value).toLocaleString(undefined, {
   year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
@@ -122,7 +139,7 @@ function ChangelogTab({ query }) {
 
   const loadEntries = useCallback(() => {
     setLoading(true);
-    const qs = "?limit=500";
+    const qs = "?limit=all";
     af(`/admin/pricing-config/changelog${qs}`)
       .then((data) => { setEntries(data.entries || []); setLoadError(""); })
       .catch((error) => { setEntries([]); setLoadError(error.message); })
@@ -237,89 +254,60 @@ function ConfigCard({ config, locked, onSave, draft, onDraft, only }) {
   </Card>;
 }
 
-function LawnBracketsTab({ read, save, locked, open }) {
-  const [tracks, setTracks] = useState({});
-  const [loading, setLoading] = useState(true);
-  const [activeTrack, setActiveTrack] = useState("st_augustine");
-  const [loadError, setLoadError] = useState("");
+function LawnBracketsTab({ rows, save, locked }) {
+  const [picked, setPicked] = useState("st_augustine");
   const tiers = ["standard", "enhanced", "premium"];
-  const trackLabels = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia" };
-  const readBrackets = useCallback(() => af("/admin/pricing-config/lawn-brackets")
-    .then((data) => { setTracks(data.tracks || {}); setLoadError(""); })
-    .catch((nextError) => setLoadError(nextError.message))
-    .finally(() => setLoading(false)), []);
-  useEffect(() => { if (open) read(readBrackets); }, [read, readBrackets, open]);
-  const handleCellUpdate = (sqft, tier, newPrice) => save("lawn", "Lawn prices", async () => {
-    await af(`/admin/pricing-config/lawn-brackets/${activeTrack}`, {
+  const trackKeys = [...new Set(rows.map((row) => row.track))];
+  // A search can leave out the grass that was open.
+  const activeTrack = trackKeys.includes(picked) ? picked : trackKeys[0];
+  const handleCellUpdate = (sqft, tier, newPrice) => save("lawn", "Lawn prices", () => af(`/admin/pricing-config/lawn-brackets/${activeTrack}`, {
         method: "PUT",
         body: JSON.stringify({
           brackets: [{ sqft_bracket: sqft, tier, monthly_price: newPrice }],
         }),
-      });
-    await readBrackets(); // show what is stored, not what was typed
-  });
-  if (loading) return <ActionFeedback>Loading brackets...</ActionFeedback>;
-  if (loadError) return <ActionFeedback error onRetry={() => { setLoading(true); read(readBrackets); }}>Could not load lawn brackets: {loadError}</ActionFeedback>;
-  const trackKeys = Object.keys(tracks);
-  if (trackKeys.length === 0) return <ActionFeedback>No bracket data found. Run the pricing_config migration first.</ActionFeedback>;
-  const trackData = tracks[activeTrack] || [];
-  const squareFootBrackets = [...new Set(trackData.map((row) => row.sqft_bracket))].sort((a, b) => a - b);
+      }));
+  if (rows.length === 0) return <ActionFeedback>No bracket data found. Run the pricing_config migration first.</ActionFeedback>;
   return <Card><CardHeader><CardTitle className="text-16">Monthly price brackets</CardTitle></CardHeader><CardBody className="space-y-4">
-    <div className="flex flex-wrap gap-2" aria-label="Lawn type">{trackKeys.map((track) => <Button key={track} variant={activeTrack === track ? "primary" : "secondary"} aria-pressed={activeTrack === track} onClick={() => setActiveTrack(track)}>{trackLabels[track] || track}</Button>)}</div>
-    {LAWN_TABLES_FOR_OLD_QUOTES.includes(activeTrack) && <p className="text-ui-body text-ink-secondary">This table prices only quotes made before the one-price lawn rule. New {trackLabels[activeTrack]} quotes use the St. Augustine table.</p>}
-    <Table key={activeTrack} className="min-w-[650px]" aria-label="Monthly lawn price brackets"><THead><TR><TH>Lawn SqFt</TH>{tiers.map((tier) => <TH key={tier} align="right">{tier === "standard" ? "6 applications / yr" : tier === "enhanced" ? "9 applications / yr" : "12 applications / yr"}</TH>)}</TR></THead><TBody>{squareFootBrackets.map((squareFeet) => <TR key={squareFeet}><TD nums>{squareFeet.toLocaleString()}</TD>{tiers.map((tier) => { const row = trackData.find((item) => item.sqft_bracket === squareFeet && item.tier === tier); return <TD key={tier} align="right"><span className="mr-1 text-ink-secondary">$</span><ValueCell value={numberOrNull(row?.monthly_price)} locked={locked} onSave={(value) => handleCellUpdate(squareFeet, tier, value)} /></TD>; })}</TR>)}</TBody></Table>
+    <div className="flex flex-wrap gap-2" aria-label="Lawn type">{trackKeys.map((track) => <Button key={track} variant={activeTrack === track ? "primary" : "secondary"} aria-pressed={activeTrack === track} onClick={() => setPicked(track)}>{LAWN_NAMES[track] || track}</Button>)}</div>
+    {LAWN_TABLES_FOR_OLD_QUOTES.includes(activeTrack) && <p className="text-ui-body text-ink-secondary">This table prices only quotes made before the one-price lawn rule. New {LAWN_NAMES[activeTrack]} quotes use the St. Augustine table.</p>}
+    <Table key={activeTrack} className="min-w-[650px]" aria-label="Monthly lawn price brackets"><THead><TR><TH>Lawn SqFt</TH>{tiers.map((tier) => <TH key={tier} align="right">{tier === "standard" ? "6 applications / yr" : tier === "enhanced" ? "9 applications / yr" : "12 applications / yr"}</TH>)}</TR></THead><TBody>{rows.filter((row) => row.track === activeTrack).map((row) => <TR key={row.id}><TD nums>{row.sqft.toLocaleString()}</TD>{tiers.map((tier) => <TD key={tier} align="right"><span className="mr-1 text-ink-secondary">$</span><ValueCell value={numberOrNull(row.prices[tier])} locked={locked} onSave={(value) => handleCellUpdate(row.sqft, tier, value)} /></TD>)}</TR>)}</TBody></Table>
   </CardBody></Card>;
 }
 
-function DiscountRulesTab({ read, save, locked, open }) {
-  const [rules, setRules] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const readRules = useCallback(() => af("/admin/pricing-config/discount-rules")
-    .then((data) => { setRules(data.rules || []); setLoadError(""); })
-    .catch((nextError) => setLoadError(nextError.message))
-    .finally(() => setLoading(false)), []);
-  useEffect(() => { if (open) read(readRules); }, [read, readRules, open]);
-  const handleUpdate = (serviceKey, field, value) => save("rules", "Discount rules", async () => {
-    await af(`/admin/pricing-config/discount-rules/${serviceKey}`, {
+function DiscountRulesTab({ rows, save, locked }) {
+  const handleUpdate = (serviceKey, field, value) => save("rules", "Discount rules", () => af(`/admin/pricing-config/discount-rules/${serviceKey}`, {
         method: "PUT",
         body: JSON.stringify({ [field]: value }),
-      });
-    await readRules();
-  });
-  if (loading) return <ActionFeedback>Loading discount rules...</ActionFeedback>;
-  if (loadError) return <ActionFeedback error onRetry={() => { setLoading(true); read(readRules); }}>Could not load discount rules: {loadError}</ActionFeedback>;
-  if (rules.length === 0) return <ActionFeedback>No discount rules found. Run the pricing_config migration.</ActionFeedback>;
-  return <Card><CardHeader><CardTitle className="text-16">Service discount rules</CardTitle></CardHeader><CardBody><Table className="min-w-[900px]" aria-label="Service discount rules"><THead><TR><TH>Service</TH><TH align="center">Tier qualifier</TH><TH align="center">Max discount</TH><TH align="center">Exclude %</TH><TH align="center">Flat credit</TH><TH align="center">Min tier</TH><TH>Notes</TH></TR></THead><TBody>{rules.map((rule) => <TR key={rule.service_key}><TD className="font-medium capitalize">{rule.service_key.replace(/_/g, " ")}</TD><TD align="center"><ValueCell value={rule.tier_qualifier} label={`${rule.service_key} tier qualifier`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "tier_qualifier", value)} /></TD><TD align="center"><ValueCell value={numberOrNull(rule.max_discount_pct)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "max_discount_pct", value)} /></TD><TD align="center"><ValueCell value={rule.exclude_from_pct_discount} label={`${rule.service_key} exclude from percent discount`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "exclude_from_pct_discount", value)} /></TD><TD align="center"><ValueCell value={numberOrNull(rule.flat_credit)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "flat_credit", value)} /></TD><TD align="center" className="capitalize">{rule.flat_credit_min_tier || "—"}</TD><TD className="max-w-[240px] truncate text-ink-secondary" title={rule.notes || ""}>{rule.notes || "—"}</TD></TR>)}</TBody></Table></CardBody></Card>;
+      }));
+  if (rows.length === 0) return <ActionFeedback>No discount rules found. Run the pricing_config migration.</ActionFeedback>;
+  return <Card><CardHeader><CardTitle className="text-16">Service discount rules</CardTitle></CardHeader><CardBody><Table className="min-w-[900px]" aria-label="Service discount rules"><THead><TR><TH>Service</TH><TH align="center">Tier qualifier</TH><TH align="center">Max discount</TH><TH align="center">Exclude %</TH><TH align="center">Flat credit</TH><TH align="center">Min tier</TH><TH>Notes</TH></TR></THead><TBody>{rows.map((rule) => <TR key={rule.id}><TD className="font-medium capitalize">{rule.service_key.replace(/_/g, " ")}</TD><TD align="center"><ValueCell value={rule.tier_qualifier} label={`${rule.service_key} tier qualifier`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "tier_qualifier", value)} /></TD><TD align="center"><ValueCell value={numberOrNull(rule.max_discount_pct)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "max_discount_pct", value)} /></TD><TD align="center"><ValueCell value={rule.exclude_from_pct_discount} label={`${rule.service_key} exclude from percent discount`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "exclude_from_pct_discount", value)} /></TD><TD align="center"><ValueCell value={numberOrNull(rule.flat_credit)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "flat_credit", value)} /></TD><TD align="center" className="capitalize">{rule.flat_credit_min_tier || "—"}</TD><TD className="max-w-[240px] truncate text-ink-secondary" title={rule.notes || ""}>{rule.notes || "—"}</TD></TR>)}</TBody></Table></CardBody></Card>;
 }
 
-function AuditLog({ query }) {
+function AuditLog({ query, read }) {
   const [logs, setLogs] = useState([]);
   const [loadError, setLoadError] = useState("");
-  const loadLogs = useCallback(() => {
-    af("/admin/pricing-config/audit-log?limit=30")
-      .then((data) => { setLogs(data.logs || []); setLoadError(""); })
-      .catch((error) => setLoadError(error.message));
-  }, []);
-  useEffect(() => { if (open) loadLogs(); }, [loadLogs, open]);
+  // Waits for a save that is still on its way, so that edit is in the list too.
+  const loadLogs = useCallback(() => read(() => af("/admin/pricing-config/audit-log?limit=all")
+    .then((data) => { setLogs(data.logs || []); setLoadError(""); })
+    .catch((error) => setLoadError(error.message))), [read]);
+  useEffect(() => { loadLogs(); }, [loadLogs]);
   if (loadError) return <ActionFeedback error onRetry={loadLogs}>Could not load recent changes: {loadError}</ActionFeedback>;
-  const found = logs.filter((log) => matchesSearch(JSON.stringify(log), query));
+  const found = query.trim() ? logs.filter((log) => matchesSearch(JSON.stringify(log), query)) : logs.slice(0, 30);
   if (found.length === 0) return null;
   return <Card><CardHeader><CardTitle className="text-16">Recent changes</CardTitle></CardHeader><CardBody className="divide-y divide-zinc-200">{found.map((log, index) => <div key={`${log.config_key}-${log.changed_at}-${index}`} className="py-2 text-ui-body text-ink-secondary"><span className="font-medium text-zinc-900 u-nums">{log.config_key}</span> changed by <span className="text-zinc-900">{log.changed_by || "admin"}</span> — <span className="u-nums">{formatDate(log.changed_at, true)}</span>{log.reason && <span> ({log.reason})</span>}</div>)}</CardBody></Card>;
 }
-
 
 function ServiceHeading({ label, onBack }) {
   return <div className="flex items-center gap-2"><Button variant="ghost" onClick={onBack}><ChevronLeft size={17} aria-hidden /> All prices</Button><h2 className="text-18 font-medium text-zinc-900">{label}</h2></div>;
 }
 
 // Every saved edit and every rule change, one search over both.
-function PricingHistory({ onBack }) {
+function PricingHistory({ read, onBack }) {
   const [query, setQuery] = useState("");
   return <div className="space-y-5 text-ui-body text-ink-primary">
     <ServiceHeading label="Price history" onBack={onBack} />
     <SearchInput value={query} onChange={(event) => setQuery(event.target.value)} />
-    <AuditLog query={query} />
+    <AuditLog query={query} read={read} />
     <ChangelogTab query={query} />
   </div>;
 }
@@ -328,12 +316,21 @@ function ServiceList({ onOpen }) {
   return <Card><CardBody className="divide-y divide-zinc-200 p-0">{[...SERVICES, { key: "history", label: "Price history" }].map(({ key, label }) => <button key={key} type="button" onClick={() => onOpen(key)} className="flex min-h-12 w-full items-center justify-between gap-3 px-4 text-left text-16 font-medium text-zinc-900 u-focus-ring hover:bg-zinc-50">{label}<ChevronRight size={17} className="text-ink-secondary" aria-hidden /></button>)}</CardBody></Card>;
 }
 
-// `alone` = no lawn table or discount table above these cards.
-function PriceCards({ configs, loading, loadError, onRetry, locked, onSave, drafts, onDraft, alone, emptyText }) {
-  if (loading) return <ActionFeedback className="min-h-20">Loading prices...</ActionFeedback>;
-  if (loadError) return <ActionFeedback error onRetry={onRetry}>Could not load prices: {loadError}</ActionFeedback>;
-  if (configs.length === 0) return alone ? <p className="py-8 text-center text-ink-secondary">{emptyText}</p> : null;
-  return <div className="space-y-3">{configs.map((config) => <ConfigCard key={config.config_key} config={config} locked={locked} onSave={onSave} draft={drafts[config.config_key]} onDraft={(draft) => onDraft(config.config_key, draft)} only={alone && configs.length === 1} />)}</div>;
+// What the open service or the search shows of the three lists. A search needs all of them, so
+// a list that could not be read is named instead of "No prices match."
+function PriceLists({ lists, service, inView, onRetry, locked, save, onSave, drafts, onDraft }) {
+  if (!lists) return <ActionFeedback className="min-h-20">Loading prices...</ActionFeedback>;
+  const failures = [["prices", lists.settings], ["lawn brackets", lists.lawn, "lawn"], ["discount rules", lists.rules, "waveguard"]]
+    .filter(([, list, owner]) => list.error && (!service || !owner || owner === service));
+  const [settings, lawn, rules] = [lists.settings, lists.lawn, lists.rules].map((list) => list.rows.filter(inView));
+  const found = settings.length + lawn.length + rules.length;
+  return <>
+    {failures.map(([name, list]) => <ActionFeedback key={name} error onRetry={onRetry}>Could not load {name}: {list.error}</ActionFeedback>)}
+    {(lawn.length > 0 || (service === "lawn" && !lists.lawn.error)) && <LawnBracketsTab rows={lawn} save={save} locked={locked} />}
+    {(rules.length > 0 || (service === "waveguard" && !lists.rules.error)) && <DiscountRulesTab rows={rules} save={save} locked={locked} />}
+    <div className="space-y-3">{settings.map((config) => <ConfigCard key={config.id} config={config} locked={locked} onSave={onSave} draft={drafts[config.id]} onDraft={(draft) => onDraft(config.id, draft)} only={found === 1} />)}</div>
+    {found === 0 && failures.length === 0 && <p className="py-8 text-center text-ink-secondary">{service ? "No prices saved for this service." : "No prices match."}</p>}
+  </>;
 }
 
 // While prices are being read or saved every price box is locked. So a save always
@@ -366,34 +363,41 @@ function SaveFailures({ failures }) {
   return text && <div ref={box} className="mb-5">{failures.map((failure) => <ActionFeedback key={failure} error>{failure}</ActionFeedback>)}</div>;
 }
 
-// A save replaces a whole setting, so one built on an older copy would put an old value
-// back. Each save names the copy it started from, and the server refuses any other.
+// The settings, the lawn prices and the discount rules are read together, when a service opens
+// and after every save: a rule saved in one list can change a setting in another.
 function usePriceSettings({ read, save }) {
-  const [configs, setConfigs] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const loadConfigs = useCallback(() => read(() => af("/admin/pricing-config")
-    .then((data) => { setConfigs((data.configs || []).map((config) => ({ ...config, text: configText(config) }))); setLoadError(""); })
-    .catch((error) => setLoadError(error.message))
-    .finally(() => setLoading(false))), [read]);
+  const [lists, setLists] = useState(null);
+  const readLists = useCallback(async () => {
+    const list = (request, toRows) => request.then((data) => ({ rows: toRows(data) }), (error) => ({ rows: [], error: error.message }));
+    const [settings, lawn, rules] = await Promise.all([
+      list(af("/admin/pricing-config"), settingRows),
+      list(af("/admin/pricing-config/lawn-brackets"), lawnRows),
+      list(af("/admin/pricing-config/discount-rules"), ruleRows),
+    ]);
+    setLists((before) => ({
+      settings: { ...settings, rows: keepWords(settings.rows, before?.settings.rows) },
+      lawn: { ...lawn, rows: keepWords(lawn.rows, before?.lawn.rows) },
+      rules: { ...rules, rows: keepWords(rules.rows, before?.rules.rows) },
+    }));
+  }, []);
+  const loadLists = useCallback(() => read(readLists), [read, readLists]);
+  const saveThenRead = (key, name, task) => save(key, name, async () => { await task(); await readLists(); });
 
-  // A box starts from what the screen shows. Text replaces the whole setting, so it
-  // comes with the copy it was made from (`textFrom`).
-  const saveData = (config, change, textFrom) => save(config.config_key, config.name, async () => {
+  // A save replaces a whole setting, so one built on an older copy would put an old value
+  // back. Each save names the copy it started from, and the server refuses any other. A box
+  // starts from what the screen shows; text comes with the copy it was made from (`textFrom`).
+  const saveData = (config, change, textFrom) => saveThenRead(config.config_key, config.name, async () => {
     const expected = textFrom === undefined ? config.data : textFrom; // text can start from an empty setting
-    // The old words stay searchable, so a card found by its old price does not vanish.
-    const showStored = (stored) => setConfigs((all) => all.map((item) => item.config_key === config.config_key ? { ...item, data: stored, text: `${item.text} ${JSON.stringify(stored)}` } : item));
+    const data = change();
     try {
-      const data = change();
-      const saved = await af(`/admin/pricing-config/${config.config_key}`, { method: "PUT", body: JSON.stringify({ data, expected }) });
-      showStored(saved.data ?? data); // the server can tidy a setting as it stores it
+      await af(`/admin/pricing-config/${config.config_key}`, { method: "PUT", body: JSON.stringify({ data, expected }) });
     } catch (error) {
       if (error.status !== 409) throw error;
-      showStored(error.data);
+      await readLists();
       throw new Error(`${error.message} ${textFrom === undefined ? "The current values are shown now." : "Cancel to see the current values."}`);
     }
   });
-  return { configs, loading, loadError, loadConfigs, retry: () => { setLoading(true); loadConfigs(); }, saveData };
+  return { lists, loadLists, saveThenRead, saveData };
 }
 
 // The Prices tab: a list of services, one open service, or a search across all. It stays
@@ -405,16 +409,15 @@ export default function PricingLogicPanel({ open = true, lastRequest }) {
   const [query, setQuery] = useState("");
   const { failures, clearFailures, locked: busy, ...saves } = useSaves(lastRequest);
   const locked = busy || !open;
-  const { configs, loading, loadError, loadConfigs, retry, saveData } = usePriceSettings(saves);
+  const { lists, loadLists, saveThenRead, saveData } = usePriceSettings(saves);
   // Text edits that are not saved yet, each with the copy it was made from. They stay
   // when another service opens.
   const [drafts, setDrafts] = useState({});
 
   const linkedService = searchParams.get("service");
   const service = serviceFromParam(linkedService);
-  // Opening Prices or a service reads the prices again: a rule saved under WaveGuard
-  // can change a Rodent setting, and prices also change outside this page.
-  useEffect(() => { if (open) loadConfigs(); }, [loadConfigs, service, open]);
+  // Opening Prices or a service reads the prices again: they also change outside this page.
+  useEffect(() => { if (open) loadLists(); }, [loadLists, service, open]);
   const searching = query.trim() !== "";
   const openService = (key) => {
     // Leaving a price box saves it, also when the tap does not move the focus.
@@ -427,17 +430,12 @@ export default function PricingLogicPanel({ open = true, lastRequest }) {
     setSearchParams(nextParams);
   };
 
-  const inView = (category, text) => searching ? matchesSearch(text, query) : category === service;
-  const shown = configs.filter((config) => SERVICE_LABELS[config.category] && inView(config.category, config.text));
-  const showLawnPrices = inView("lawn", LAWN_TABLE_TEXT);
-  const showDiscountRules = inView("waveguard", DISCOUNT_RULES_TEXT);
+  const inView = (row) => searching ? matchesSearch(row.text, query) : row.category === service;
 
-  return <><SaveFailures failures={failures} />{linkedService === "history" ? open && <PricingHistory onBack={() => openService(null)} /> : <div hidden={!open} className="space-y-5 text-ui-body text-ink-primary">
+  return <><SaveFailures failures={failures} />{linkedService === "history" ? open && <PricingHistory read={saves.read} onBack={() => openService(null)} /> : <div hidden={!open} className="space-y-5 text-ui-body text-ink-primary">
     <SearchInput value={query} onChange={(event) => setQuery(event.target.value)} />
     {!searching && !service && <ServiceList onOpen={openService} />}
     {!searching && service && <ServiceHeading label={SERVICE_LABELS[service]} onBack={() => openService(null)} />}
-    {showLawnPrices && <LawnBracketsTab {...saves} locked={locked} open={open} />}
-    {showDiscountRules && <DiscountRulesTab {...saves} locked={locked} open={open} />}
-    {(searching || service) && <PriceCards configs={shown} loading={loading} loadError={loadError} onRetry={retry} locked={locked} onSave={saveData} drafts={drafts} onDraft={(key, draft) => setDrafts((all) => ({ ...all, [key]: draft }))} alone={!showLawnPrices && !showDiscountRules} emptyText={searching ? "No prices match." : "No prices saved for this service."} />}
+    {(searching || service) && <PriceLists lists={lists} service={searching ? null : service} inView={inView} onRetry={loadLists} locked={locked} save={saveThenRead} onSave={saveData} drafts={drafts} onDraft={(key, draft) => setDrafts((all) => ({ ...all, [key]: draft }))} />}
   </div>}</>;
 }

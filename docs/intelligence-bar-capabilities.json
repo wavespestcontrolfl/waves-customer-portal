@@ -8587,8 +8587,12 @@
         "endpoint": "/admin/pricing-config/audit-log",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "fZ_SzKk0W1cIZ-Bj0XMvhWYJWeLNzOjOE3BeDpfsA9Q",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "wfytTbvZU3YIcpNFfKKD9Wq0rDV0CthYO5-FrBGy_Io",
+      "exception": {
+        "review": "Admin audit program, Pricing lane (owner 2026-12-19): the read asks for every entry; client/src/components/admin/PricingLogicPanel.search.test.jsx and server/tests/admin-pricing-config-authz.test.js",
+        "reason": "Same endpoint, method and permission. `limit=all` replaces `limit=30`, so the search in Price history covers every edit. Intelligence Bar parity remains unsupported."
+      }
     },
     {
       "id": "3237a6e04cae07d2c2f25011",
@@ -15061,6 +15065,24 @@
       },
       "baselineFingerprint": "8bcEhM7VoPZEwP7R7BTXLiCBmHXDPofU_NUwf3XH8Fg",
       "status": "unmapped"
+    },
+    {
+      "id": "646739e427c5f27d57ecbc74",
+      "module": "PricingLogicPanel.jsx",
+      "ui": {
+        "file": "client/src/components/admin/PricingLogicPanel.jsx",
+        "line": 375,
+        "handler": "usePriceSettings"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/pricing-config/discount-rules",
+        "resolution": "literal_or_template"
+      },
+      "baselineFingerprint": "8bcEhM7VoPZEwP7R7BTXLiCBmHXDPofU_NUwf3XH8Fg",
+      "status": "unmapped",
+      "relocatedFrom": "585d5b671bf7fae0abe75cfe",
+      "relocationReview": "Unchanged GET of the discount rules moved from DiscountRulesTab into the usePriceSettings hook, so the three price lists are read together. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
     },
     {
       "id": "5886f24044d592753224e0ad",
@@ -25736,6 +25758,24 @@
       },
       "baselineFingerprint": "XqiYusv6hrTTHYIki4-riLoiFomRBG3G3iKW-qngvC8",
       "status": "unmapped"
+    },
+    {
+      "id": "f901d1818ba8520edb2e1fde",
+      "module": "PricingLogicPanel.jsx",
+      "ui": {
+        "file": "client/src/components/admin/PricingLogicPanel.jsx",
+        "line": 374,
+        "handler": "usePriceSettings"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/pricing-config/lawn-brackets",
+        "resolution": "literal_or_template"
+      },
+      "baselineFingerprint": "XqiYusv6hrTTHYIki4-riLoiFomRBG3G3iKW-qngvC8",
+      "status": "unmapped",
+      "relocatedFrom": "988bfa6577036a3175fc472d",
+      "relocationReview": "Unchanged GET of the lawn prices moved from LawnBracketsTab into the usePriceSettings hook, so the three price lists are read together. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
     },
     {
       "id": "98bff5f86db52116ed3f99e5",

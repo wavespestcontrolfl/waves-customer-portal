@@ -14,6 +14,7 @@ const reply = (data, status = 200) => ({ ok: status < 300, status, json: async (
 
 let stored; // what the server holds
 let saves; // every save sent, in order
+let audit; // the server's list of edits
 let answer; // (body sent) => the server's reply
 let reading; // a read waits for this
 
@@ -25,9 +26,11 @@ beforeEach(() => {
     rule: { service_key: "lawn_care", tier_qualifier: true, max_discount_pct: "0.15", exclude_from_pct_discount: false, flat_credit: null, flat_credit_min_tier: null, notes: "" },
   };
   saves = [];
+  audit = [];
   reading = Promise.resolve();
   answer = (body) => {
     if (body.data) stored.setting = body.data;
+    audit.push({ config_key: "test_fees", changed_by: "Fixture operator", changed_at: "2026-12-01T12:00:00Z" });
     return reply({ success: true, data: body.data });
   };
   vi.stubGlobal("localStorage", { getItem: (key) => (key === "waves_admin_user" ? JSON.stringify({ role: "admin" }) : "synthetic-token") });
@@ -40,6 +43,7 @@ beforeEach(() => {
     await reading;
     if (path === "/lawn-brackets") return reply({ tracks: { st_augustine: stored.lawn, bermuda: stored.bermuda } });
     if (path === "/discount-rules") return reply({ rules: [stored.rule] });
+    if (path.startsWith("/audit-log")) return reply({ logs: [...audit] });
     return reply({ configs: [{ config_key: "test_fees", name: "Test fees", category: "global", data: stored.setting }] });
   }));
 });
@@ -59,6 +63,7 @@ const open = async (service, ready) => {
   await screen.findByText(ready);
   await unlocked();
 };
+const search = (text) => fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: text } });
 const boxes = () => screen.getAllByTitle("Click to edit");
 const unlocked = () => waitFor(() => boxes().forEach((box) => expect(box).toBeEnabled()));
 const expectAllLocked = () => boxes().forEach((box) => expect(box).toBeDisabled());
@@ -293,7 +298,57 @@ describe("a save and the rest of the tab", () => {
   });
 });
 
+describe("a save seen from another list", () => {
+  it("shows one policy in the rules and in the setting that the server keeps equal, whichever was saved", async () => {
+    stored.setting = { tier_qualifier: true };
+    answer = (body) => {
+      const { tier_qualifier } = body.data || body;
+      stored.setting = { tier_qualifier };
+      stored.rule = { ...stored.rule, tier_qualifier };
+      return reply({ success: true });
+    };
+    show();
+    search("tier qualifier");
+    fireEvent.click(await screen.findByRole("button", { name: "Test fees" }));
+    const rule = () => screen.getByRole("switch", { name: "lawn_care tier qualifier" });
+    const setting = () => screen.getByRole("switch", { name: "tier qualifier" });
+    const policies = () => [rule(), setting()].map((box) => box.getAttribute("aria-checked"));
+    await waitFor(() => expect(rule()).toBeEnabled());
+
+    fireEvent.click(rule());
+    await waitFor(() => expect(setting()).toBeEnabled());
+    expect(policies()).toEqual(["false", "false"]);
+
+    fireEvent.click(setting());
+    await waitFor(() => expect(rule()).toBeEnabled());
+    expect(policies()).toEqual(["true", "true"]);
+    expect(saves).toHaveLength(2);
+  });
+
+  it("is in Price history, also when history was opened before the save had landed", async () => {
+    const held = heldAnswers();
+    await open("Labor & fees", "trip");
+    type(cell("trip"), "55");
+    openService("Price history");
+    await act(async () => {}); // a read that does not wait for the save ends here, without it
+    await act(async () => held[0]());
+    expect(await screen.findByText("test_fees")).toBeInTheDocument();
+  });
+});
+
 describe("lawn prices and discount rules", () => {
+  it("keeps a row on the page that a search found by its old price", async () => {
+    show();
+    search("70");
+    await screen.findByRole("table", { name: "Monthly lawn price brackets" });
+    await unlocked();
+    answer = () => { stored.lawn = [{ ...stored.lawn[0], monthly_price: "75.00" }, stored.lawn[1]]; return reply({ success: true }); };
+    type(prices()[0], "75");
+    await waitFor(() => expect(saves).toHaveLength(1));
+    await unlocked();
+    expect(prices().map((button) => button.textContent)).toEqual(["75", "90"]);
+  });
+
   it("shows the stored lawn prices after a save, and a box cannot open before that", async () => {
     const held = heldAnswers();
     await open("Lawn", "Monthly price brackets");
