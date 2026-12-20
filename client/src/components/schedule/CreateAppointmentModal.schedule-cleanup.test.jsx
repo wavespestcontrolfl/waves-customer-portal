@@ -104,12 +104,12 @@ describe('CreateAppointmentModal schedule cleanup', () => {
       />
     );
 
-    const search = await screen.findByRole('searchbox', { name: 'Search services' });
+    const search = await screen.findByPlaceholderText('Search services');
     fireEvent.change(search, { target: { value: 'Rodent' } });
     fireEvent.click(await screen.findByText('Rodent Trapping Service'));
 
     // Single per-service discount input is visible; stacked appointment discount is collapsed.
-    expect(await screen.findByRole('searchbox', { name: /Search discounts for Rodent Trapping Service/ })).toBeTruthy();
+    expect(await screen.findByPlaceholderText(/Search discounts for Rodent Trapping Service/)).toBeTruthy();
     expect(screen.queryByLabelText('Appointment discount')).toBeNull();
 
     const expandBtn = await screen.findByRole('button', { name: '+ Stack appointment discount' });

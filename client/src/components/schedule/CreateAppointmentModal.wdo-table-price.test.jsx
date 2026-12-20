@@ -185,8 +185,8 @@ function installFetch({ quote, save = () => json({ id: 'appt-1' }), catalog = [W
 }
 
 async function addLine(search, name) {
-  if (!screen.queryByRole('searchbox', { name: 'Search services' })) fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
-  const box = screen.queryByRole('searchbox', { name: 'Search services' }) || screen.getByRole('searchbox', { name: 'Search to add service' });
+  if (!screen.queryByPlaceholderText('Search services')) fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
+  const box = screen.queryByPlaceholderText('Search services') || screen.getByPlaceholderText('Search to add service');
   fireEvent.change(box, { target: { value: search } });
   fireEvent.click(await screen.findByRole('button', { name }));
 }
@@ -418,7 +418,7 @@ describe('a WDO line in the modal', () => {
     // stacking stores part of that price on the line, and the WDO filing reads it as paid).
     fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '50' } });
     await waitFor(() => expect(hint()?.textContent).toBe(`Catalog price: $250.00. ${note}`));
-    fireEvent.focus(screen.getByRole('searchbox', { name: /Search discounts for One-Time Pest/ }));
+    fireEvent.focus(screen.getByPlaceholderText(/Search discounts for One-Time Pest/));
     fireEvent.click(await screen.findByRole('button', { name: /Free add-on/ }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Remove discount' })).toBeTruthy());
     expect(hint()?.textContent).toBe(`Catalog price: $250.00. ${note}`);

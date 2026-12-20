@@ -81,8 +81,8 @@ const lookups = (fetcher) => fetcher.mock.calls
   .map((u) => Object.fromEntries(new URL(u, 'http://test').searchParams));
 
 async function addService(query, name) {
-  if (!screen.queryByRole('searchbox', { name: 'Search services' })) fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
-  const box = screen.queryByRole('searchbox', { name: 'Search services' }) || screen.getByRole('searchbox', { name: 'Search to add service' });
+  if (!screen.queryByPlaceholderText('Search services')) fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
+  const box = screen.queryByPlaceholderText('Search services') || screen.getByPlaceholderText('Search to add service');
   fireEvent.change(box, { target: { value: query } });
   fireEvent.click(await screen.findByRole('button', { name: new RegExp(name, 'i') }));
 }

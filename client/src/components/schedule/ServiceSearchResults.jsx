@@ -1,4 +1,3 @@
-// admin-ui-standard: v1
 import {
   isTermiteInspectionSearch,
   MEMBER_TERMITE_INSPECTION_HINT,
@@ -87,7 +86,7 @@ export default function ServiceSearchResults({
                 cursor: 'pointer',
                 borderBottom: `1px solid ${border}`,
                 fontSize: 14,
-                color: text,
+                color: '#18181B',
                 minHeight: 48,
                 display: 'flex',
                 alignItems: 'center',

@@ -80,7 +80,7 @@ async function mountWithService(h) {
       />
     </MemoryRouter>,
   );
-  fireEvent.change(screen.getByRole('searchbox', { name: "Search services" }), { target: { value: "Quarterly" } });
+  fireEvent.change(screen.getByPlaceholderText("Search services"), { target: { value: "Quarterly" } });
   fireEvent.click(await screen.findByRole("button", { name: /Quarterly Pest Control Service/ }));
 }
 
@@ -193,10 +193,10 @@ describe("card choice in the booking window", () => {
         <CreateAppointmentModal defaultCustomer={CUSTOMER} defaultDate={futureDate()} defaultWindowStart="09:00" {...h} />
       </MemoryRouter>,
     );
-    fireEvent.change(screen.getByRole('searchbox', { name: "Search services" }), { target: { value: "Quarterly" } });
+    fireEvent.change(screen.getByPlaceholderText("Search services"), { target: { value: "Quarterly" } });
     fireEvent.click(await screen.findByRole("button", { name: /Quarterly Pest Control Service/ }));
     fireEvent.click(screen.getByRole("button", { name: /Add service/ }));
-    fireEvent.change(screen.getByRole('searchbox', { name: "Search to add service" }), { target: { value: "Mosquito" } });
+    fireEvent.change(screen.getByPlaceholderText("Search to add service"), { target: { value: "Mosquito" } });
     fireEvent.click(await screen.findByRole("button", { name: /Seasonal Mosquito Control Service/ }));
     fireEvent.click(await screen.findByRole("radio", { name: /Customer saves it here, now/ }));
 

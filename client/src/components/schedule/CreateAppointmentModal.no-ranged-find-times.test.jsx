@@ -63,7 +63,7 @@ describe('New Appointment modal: ranged "Find best times" list removed', () => {
       onCreated={vi.fn()}
       onChange={vi.fn()}
     />);
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search services' }), { target: { value: 'Quarterly' } });
+    fireEvent.change(screen.getByPlaceholderText('Search services'), { target: { value: 'Quarterly' } });
     fireEvent.click(await screen.findByRole('button', { name: /Quarterly Pest Control/i }));
     // The form is fully drawn (the save button and the Date row are there)...
     await screen.findByRole('button', { name: 'Schedule appointment' });

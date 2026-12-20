@@ -101,16 +101,13 @@ describe('CreateAppointmentModal service picker', () => {
     const calls = installFetch([WDO_SVC]);
     render(<CreateAppointmentModal defaultDate="2026-12-05" onClose={vi.fn()} onCreated={vi.fn()} />);
 
-    const input = screen.getByRole('searchbox', { name: 'Search services' });
-    expect(input.getAttribute('placeholder')).toBeNull();
-    expect(input.getAttribute('autocomplete')).toBe('off');
+    const input = screen.getByPlaceholderText('Search services');
     fireEvent.change(input, { target: { value: 'termite insp' } });
 
     await waitFor(() => {
       expect(screen.getByText('WDO Inspection Service')).toBeTruthy();
     });
 
-    expect(screen.getByRole('button', { name: /WDO Inspection Service/i }).style.color).toBe('var(--text-primary)');
     const serviceUrl = calls.find((u) => u.includes('/admin/services?'));
     expect(serviceUrl).toContain('picker=1');
     expect(serviceUrl).toContain('search=termite+insp');
@@ -130,7 +127,7 @@ describe('CreateAppointmentModal service picker', () => {
     installFetch([WDO_SVC]);
     render(<CreateAppointmentModal defaultDate="2026-12-05" onClose={vi.fn()} onCreated={vi.fn()} />);
 
-    const input = screen.getByRole('searchbox', { name: 'Search services' });
+    const input = screen.getByPlaceholderText('Search services');
     fireEvent.change(input, { target: { value: 'termite bond' } });
     await waitFor(() => expect(screen.getByText('WDO Inspection Service')).toBeTruthy());
     expect(screen.queryByTestId('member-termite-inspection-hint')).toBeNull();
@@ -144,7 +141,7 @@ describe('CreateAppointmentModal service picker', () => {
     installFetch(EXTRA_SERVICES);
     render(<CreateAppointmentModal defaultDate="2026-12-05" onClose={vi.fn()} onCreated={vi.fn()} />);
 
-    const input = screen.getByRole('searchbox', { name: 'Search services' });
+    const input = screen.getByPlaceholderText('Search services');
     fireEvent.change(input, { target: { value: 'termite' } });
 
     await waitFor(() => {

@@ -79,7 +79,7 @@ async function mountWithService(query = 'Re-Service') {
     onCreated={vi.fn()}
     onChange={vi.fn()}
   />);
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Search services' }), { target: { value: query } });
+  fireEvent.change(screen.getByPlaceholderText('Search services'), { target: { value: query } });
   fireEvent.click(await screen.findByRole('button', { name: new RegExp(query, 'i') }));
 }
 
@@ -176,8 +176,8 @@ describe('mixed booking: words show only where they would be saved', () => {
     { id: 'svc-q', service_key: 'pest_control_quarterly', name: 'Quarterly Pest Control', billing_type: 'recurring', frequency: 'quarterly', base_price: 100, default_duration_minutes: 30 },
     { id: 'svc-re', service_key: 'pest_re_service', name: 'Pest Re-Service', billing_type: 'one_time', base_price: 0, default_duration_minutes: 30 },
   ];
-  async function addLine(searchLabel, query, name) {
-    fireEvent.change(screen.getByRole('searchbox', { name: searchLabel }), { target: { value: query } });
+  async function addLine(placeholder, query, name) {
+    fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value: query } });
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(name, 'i') }));
   }
   function mount() {
