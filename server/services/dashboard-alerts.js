@@ -906,7 +906,7 @@ async function collectAtRiskMrrAlert(alerts, failures) {
         amount: atRisk,
         members: queueMembers(atRiskAccounts.map((a) => a.id)),
         label: `${atRiskCount} recurring account${atRiskCount === 1 ? '' : 's'} with MRR at risk`,
-        href: '/admin/billing-recovery?tab=at-risk',
+        href: '/admin/billing-recovery',
       });
     }
   } catch (err) { failures.push({ id: 'at_risk_mrr' }); logger.error(`[dashboard-alerts] at_risk_mrr: ${err.message}`); }
