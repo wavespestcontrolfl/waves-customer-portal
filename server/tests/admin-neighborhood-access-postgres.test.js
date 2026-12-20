@@ -417,11 +417,57 @@ postgres('admin neighborhood gate-code routes', () => {
     expect((await list()).body.neighborhoods.map((n) => n.name)).toEqual(['Palmetto Cove', 'Quail Run']);
   });
 
-  test('list ?picker=1 finds every active neighborhood, empty ones included (the directory view does not)', async () => {
+  test('list: nonblank ?q= and ?picker=1 include active neighborhoods with zero homes and entries; default and blank search do not', async () => {
     const empty = await neighborhood('Hollow Empty');
     await neighborhood('Hollow Parked', { active: false });
-    expect((await list('?q=hollow')).body.neighborhoods.map((x) => x.name)).toEqual([]);
+    expect((await list()).body.neighborhoods).toEqual([]);
+    expect((await list('?q=%20%20')).body.neighborhoods).toEqual([]);
+    expect((await list('?q=hollow')).body.neighborhoods).toMatchObject([
+      { id: empty, name: 'Hollow Empty', propertyCount: 0, entries: [] },
+    ]);
     expect((await list('?q=hollow&picker=1')).body.neighborhoods.map((x) => x.id)).toEqual([empty]);
+    // First code can be added directly to the searched zero-home neighborhood.
+    const added = await call('POST', `/${empty}/entries`, { access_type: 'keypad', code: '4242' });
+    expect(added.status).toBe(201);
+    expect((await list()).body.neighborhoods.map((x) => x.id)).toEqual([empty]);
+  });
+
+  test('list: missing_codes filter returns active neighborhoods with no nonretired entries (including retired-only) and combines with search', async () => {
+    const withActive = await neighborhood('Has Active');
+    await property(withActive);
+    await entry(withActive, { code: '1111' });
+    const withNeedsConfirm = await neighborhood('Has Needs Confirm');
+    await property(withNeedsConfirm);
+    await entry(withNeedsConfirm, { code: '2222', status: 'needs_confirm' });
+    const withGuard = await neighborhood('Has Guard');
+    await property(withGuard);
+    await entry(withGuard, { access_type: 'guard', code: null, instructions: 'Check in at the booth' });
+    const noEntries = await neighborhood('Missing None');
+    await property(noEntries);
+    const retiredOnly = await neighborhood('Missing Retired');
+    await property(retiredOnly);
+    await entry(retiredOnly, { code: '3333', status: 'retired' });
+    const emptyActive = await neighborhood('Empty Active');
+    const emptyRetired = await neighborhood('Empty Retired');
+    await entry(emptyRetired, { code: '4444', status: 'retired' });
+    await neighborhood('Empty Inactive', { active: false });
+
+    const missing = await list('?filter=missing_codes');
+    expect(missing.status).toBe(200);
+    expect(missing.body.neighborhoods.map((n) => n.name)).toEqual(['Empty Active', 'Empty Retired', 'Missing None', 'Missing Retired']);
+    expect(missing.body.total).toBe(4);
+
+    // Combining with nonblank search includes matching active zero-home neighborhoods without live entries.
+    expect((await list('?filter=missing_codes&q=empty')).body.neighborhoods.map((n) => n.name))
+      .toEqual(['Empty Active', 'Empty Retired']);
+    expect((await list('?filter=missing_codes&q=retired')).body.neighborhoods.map((n) => n.name))
+      .toEqual(['Empty Retired', 'Missing Retired']);
+    expect((await list('?filter=missing_codes&q=has')).body.neighborhoods).toEqual([]);
+
+    // Adding a first live entry removes the neighborhood from missing_codes.
+    expect((await call('POST', `/${emptyActive}/entries`, { access_type: 'keypad', code: '5555' })).status).toBe(201);
+    expect((await list('?filter=missing_codes&q=empty')).body.neighborhoods.map((n) => n.name))
+      .toEqual(['Empty Retired']);
   });
 
   test('customer properties: active only, with the neighborhood and its live entries; 404 for a missing or deleted customer', async () => {

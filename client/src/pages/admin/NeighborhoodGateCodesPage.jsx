@@ -497,8 +497,21 @@ function MergedIn({ merges, disabled, onUndo }) {
   );
 }
 
-const REQUESTED_VIEWS = { found: "found", gates: "gates", unplaced: "unplaced", needs_confirm: "needs_confirm" };
-const SEARCH_TABS = new Set(["neighborhoods", "needs_confirm", "unplaced"]);
+const REQUESTED_VIEWS = {
+  found: "found",
+  gates: "gates",
+  unplaced: "unplaced",
+  needs_confirm: "needs_confirm",
+  missing_codes: "missing_codes",
+};
+const FILTER_TABS = new Set(["needs_confirm", "missing_codes"]);
+const SEARCH_TABS = new Set(["neighborhoods", "needs_confirm", "missing_codes", "unplaced"]);
+
+function emptyListMessage(filter, query) {
+  if (filter === "needs_confirm") return "Nothing needs confirming.";
+  if (filter === "missing_codes") return query ? "No matching neighborhoods are missing codes." : "No neighborhoods are missing codes.";
+  return "No neighborhoods match.";
+}
 
 function readGateCodeParams(searchParams) {
   const rawOnly = searchParams.get("neighborhood") || "";
@@ -512,7 +525,10 @@ function gateCodeSections({ onlyNeighborhood, unplaced, unplacedFailed, tab, fou
   const showUnplacedTab = !onlyNeighborhood && (unplaced.length > 0 || unplacedFailed || tab === "unplaced");
   return [
     { key: "neighborhoods", label: "Neighborhoods" },
-    ...(!onlyNeighborhood ? [{ key: "needs_confirm", label: "Needs confirm" }] : []),
+    ...(!onlyNeighborhood ? [
+      { key: "needs_confirm", label: "Needs confirm" },
+      { key: "missing_codes", label: "Missing codes" },
+    ] : []),
     ...(showUnplacedTab ? [{ key: "unplaced", label: unplaced.length ? `Homes not placed (${unplaced.length})` : "Homes not placed" }] : []),
     { key: "gates", label: "Entrances & exits" },
     ...(found.available ? [{ key: "found", label: `Found in messages (${found.total})` }] : []),
@@ -520,8 +536,8 @@ function gateCodeSections({ onlyNeighborhood, unplaced, unplacedFailed, tab, fou
 }
 
 function deriveGateCodesView({ onlyNeighborhood, tab, unplaced, unplacedFailed, found, query }) {
-  const activeTab = onlyNeighborhood && tab === "needs_confirm" ? "neighborhoods" : tab;
-  const filter = activeTab === "needs_confirm" ? "needs_confirm" : "all";
+  const activeTab = onlyNeighborhood && FILTER_TABS.has(tab) ? "neighborhoods" : tab;
+  const filter = FILTER_TABS.has(activeTab) ? activeTab : "all";
   const matchingUnplacedCount = query && !onlyNeighborhood && activeTab === "neighborhoods"
     ? unplaced.filter((h) => matchesUnplaced(h, query)).length
     : 0;
@@ -531,7 +547,7 @@ function deriveGateCodesView({ onlyNeighborhood, tab, unplaced, unplacedFailed, 
     sections: gateCodeSections({ onlyNeighborhood, unplaced, unplacedFailed, tab: activeTab, found }),
     showSearch: !onlyNeighborhood && SEARCH_TABS.has(activeTab),
     matchingUnplacedCount,
-    hideSuggestions: Boolean(onlyNeighborhood) || activeTab === "needs_confirm",
+    hideSuggestions: Boolean(onlyNeighborhood) || FILTER_TABS.has(activeTab),
   };
 }
 
@@ -673,7 +689,7 @@ export default function NeighborhoodGateCodesPage() {
       if (onlyNeighborhood) params.set("neighborhood", onlyNeighborhood);
       else {
         if (query) params.set("q", query);
-        if (filter === "needs_confirm") params.set("filter", "needs_confirm");
+        if (filter !== "all") params.set("filter", filter);
       }
       const data = await api(`/admin/neighborhood-access?${params.toString()}`);
       if (seq !== readSeq.current) return;
@@ -947,7 +963,7 @@ export default function NeighborhoodGateCodesPage() {
           )}
           {showEmpty && (
             <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">
-              {filter === "needs_confirm" ? "Nothing needs confirming." : "No neighborhoods match."}
+              {emptyListMessage(filter, query)}
             </div>
           )}
 

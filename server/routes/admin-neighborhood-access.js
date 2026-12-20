@@ -2,7 +2,7 @@
  * Admin neighborhood gate-code directory (PR 3b of the gate-code directory).
  *
  * GET    /                          — neighborhoods with their gate entries
- *                                     (?q= search, ?filter=needs_confirm,
+ *                                     (?q= search, ?filter=needs_confirm|missing_codes,
  *                                     ?include_retired=1, ?neighborhood=<id>, ?limit, ?offset)
  * GET    /customers/:customerId/properties — the customer's active properties, each
  *                                     with its neighborhood and that neighborhood's live entries
@@ -490,32 +490,39 @@ router.post('/visits/:visitId/entries/:entryId/wrong', requireTechOrAdmin, async
 // ---- the directory (admin only) -----------------------------------------------
 router.use(requireAdmin);
 
+function buildDirectoryWhere({ q, filter, picker, onlyId, cutoff }) {
+  const bindings = [cutoff];
+  // The picker, search and Missing codes include active neighborhoods
+  // even with zero homes and zero entries, so an empty one can be found or reused.
+  const includeEmpty = picker || Boolean(q) || filter === 'missing_codes';
+  let where = includeEmpty ? 'n.active' : 'n.active AND (COALESCE(f.live, 0) > 0 OR COALESCE(p.cnt, 0) > 0)';
+  if (onlyId) {
+    where += ' AND n.id = ?';
+    bindings.push(onlyId);
+  }
+  if (filter === 'needs_confirm') where += ' AND (f.needs_confirm OR f.conflict OR f.stale)';
+  else if (filter === 'missing_codes') where += ' AND COALESCE(f.live, 0) = 0';
+  if (q) {
+    const search = directorySearchClause(likePattern(q), picker);
+    where += search.sql;
+    bindings.push(...search.bindings);
+  }
+  return { where, bindings };
+}
+
 router.get('/', async (req, res) => {
   try {
     const q = String(req.query.q || '').trim().slice(0, MAX_QUERY);
-    const needsConfirmOnly = req.query.filter === 'needs_confirm';
     const includeRetired = ['1', 'true'].includes(String(req.query.include_retired || ''));
     const limit = Math.max(1, positiveInt(req.query.limit, DEFAULT_LIMIT, MAX_LIMIT));
     const offset = positiveInt(req.query.offset, 0, 1_000_000);
     const onlyId = req.query.neighborhood === undefined ? null : String(req.query.neighborhood);
     if (onlyId !== null && !UUID_RE.test(onlyId)) return res.status(400).json({ error: 'neighborhood must be an id' });
     const cutoff = staleCutoff();
-
-    const bindings = [cutoff];
-    // ?picker=1 (Customer 360's neighborhood picker): every active
-    // neighborhood, so an empty one can be reused instead of created again.
     const picker = req.query.picker === '1';
-    let where = picker ? 'n.active' : 'n.active AND (COALESCE(f.live, 0) > 0 OR COALESCE(p.cnt, 0) > 0)';
-    if (onlyId) {
-      where += ' AND n.id = ?';
-      bindings.push(onlyId);
-    }
-    if (needsConfirmOnly) where += ' AND (f.needs_confirm OR f.conflict OR f.stale)';
-    if (q) {
-      const search = directorySearchClause(likePattern(q), picker);
-      where += search.sql;
-      bindings.push(...search.bindings);
-    }
+    const { where, bindings } = buildDirectoryWhere({
+      q, filter: req.query.filter, picker, onlyId, cutoff,
+    });
     const matched = `WITH matched AS (
       SELECT n.id, n.name, n.county, COALESCE(p.cnt, 0)::int AS property_count
       FROM neighborhoods n
