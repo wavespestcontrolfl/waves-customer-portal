@@ -1,4 +1,3 @@
-// admin-ui-standard: v1
 // client/src/components/schedule/RecurringAlertsBannerV2.jsx
 // Monochrome V2 of RecurringAlertsBanner. Strict 1:1 on data and behavior:
 //   - GET  /admin/schedule/recurring-alerts  (fetch list)

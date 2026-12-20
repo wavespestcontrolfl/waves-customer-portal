@@ -4765,6 +4765,41 @@ function protocolLibraryHref(serviceLine) {
   return `/admin/dispatch?tab=protocols&category=${encodeURIComponent(category)}`;
 }
 
+// What each service line still needs. All lines as a tappable list, or the chosen line with its warnings.
+function ProtocolHealth({ lines, selected, lineLabel, addOpen, onSelect, onAdd, onShowMissing }) {
+  const navigate = useNavigate();
+  const facts = (line) => `Templates ${line.templateCount} · Products ${line.cogsRows} · Missing cost ${line.missingCostRows}`;
+  if (selected === "all") {
+    return lines.length > 0 && (
+      <Card className="mb-3 px-4 py-1">
+        {lines.map((line) => (
+          <button key={line.serviceLine} type="button" className="inv-line inv-line-button u-focus-ring" onClick={() => onSelect(line.serviceLine)}>
+            <span className="font-medium">{lineLabel(line.serviceLine)}</span>
+            <Badge tone={{ healthy: "neutral", warning: "warn" }[line.status] || "alert"}>{line.status}</Badge>
+            <span className="inv-line-meta">{facts(line)}</span>
+          </button>
+        ))}
+      </Card>
+    );
+  }
+  const line = lines.find((entry) => entry.serviceLine === selected);
+  if (!line) return null;
+  return (
+    <Card className="mb-3 grid grid-cols-2 gap-2 p-4 text-ui-body text-zinc-900">
+      <div className="col-span-full">{facts(line)}</div>
+      {(line.warnings || []).map((warning) => (
+        <div key={`${warning.serviceType}-${warning.productName}`} className="col-span-full text-warn-fg">{warning.serviceType}: {warning.warning}</div>
+      ))}
+      <Button variant="primary" className="w-full" onClick={() => navigate(protocolLibraryHref(line.serviceLine))}>Service SOPs</Button>
+      {line.cogsRows === 0 ? (
+        <Button variant="primary" className="w-full" disabled={addOpen} onClick={() => onAdd(line.serviceLine)}>Add product</Button>
+      ) : (
+        <Button variant="primary" className="w-full" disabled={!line.missingCostRows} onClick={() => onShowMissing(line.serviceLine)}>Missing costs</Button>
+      )}
+    </Card>
+  );
+}
+
 function ProtocolsTab({
   showToast,
   initialServiceLine = "all",
@@ -4787,6 +4822,7 @@ function ProtocolsTab({
   const [editingRow, setEditingRow] = useState(null);
   const [editForm, setEditForm] = useState({});
   const [showAdd, setShowAdd] = useState(null);
+  const [adding, setAdding] = useState(false);
   const [newRow, setNewRow] = useState({
     productId: "",
     usageAmount: "",
@@ -4885,6 +4921,7 @@ function ProtocolsTab({
       showToast("Select a product");
       return;
     }
+    setAdding(true);
     try {
       await adminFetch("/admin/inventory/service-usage", {
         method: "POST",
@@ -4911,23 +4948,17 @@ function ProtocolsTab({
       load();
     } catch (e) {
       showToast(`Failed: ${e.message}`);
+    } finally {
+      setAdding(false);
     }
   };
   if (loadError) return <LoadRetry what="protocols" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
   if (loading) return <ActionFeedback>Loading protocols...</ActionFeedback>;
-  const unitOpts = [
-    "oz",
-    "ml",
-    "gal",
-    "lb",
-    "g",
-    "packets",
-    "tube",
-    "station",
-    "blocks",
-    "traps",
-    "each",
-  ];
+  // Units already stored stay choosable, so a form never shows a different one. Most liquids are in fl_oz.
+  const unitOpts = [...new Set([
+    "fl_oz", "oz", "ml", "gal", "lb", "g", "packets", "tube", "station", "blocks", "traps", "each",
+    ...services.flatMap((svc) => svc.products.map((p) => p.usageUnit)).filter(Boolean),
+  ])];
   const visibleServices =
     serviceFilter === "all"
       ? services
@@ -4939,10 +4970,9 @@ function ProtocolsTab({
   const firstServiceForLine = (lineKey) =>
     services.find((svc) => protocolLineForService(svc.serviceType) === lineKey)
       ?.serviceType;
-  const filterToLine = (lineKey) => {
+  const selectLine = (lineKey) => {
     setServiceFilter(lineKey);
     setCostHighlightLine(null);
-    showToast(`Showing ${lineLabel(lineKey)} protocols`);
   };
   const openAddForLine = (lineKey) => {
     const serviceType =
@@ -4962,202 +4992,50 @@ function ProtocolsTab({
   };
   return (
     <div>
-      {" "}
-      <div className="flex justify-between items-center mb-[16px]">
-        {" "}
-        <div>
-          <div className="text-ui-body font-medium text-zinc-900">
-            Treatment Protocols by Service Line
-          </div>{" "}
-          <div className="text-ui-body text-ink-secondary">
-            Define which products each service uses, at what rates — drives COGS
-            calculations
-          </div>
-        </div>{" "}
-        <Button
-          onClick={() => setShowNewService(!showNewService)}
-          variant="primary"
-        >
-          + New Service Type
-        </Button>{" "}
+      <div role="group" aria-label="Service line" className="inv-tabs-row u-scroll-strip mb-3">
+        {PROTOCOL_FILTERS.map(({ key, label }) => (
+          <CountTab key={key} label={label} active={serviceFilter === key} onClick={() => selectLine(key)} />
+        ))}
       </div>
-      {health?.lines?.length > 0 && (
-        <Card className="p-5 mb-3 p-[16px]">
-          {" "}
-          <div className="flex justify-between gap-[12px] items-center mb-[12px]">
-            {" "}
-            <div>
-              {" "}
-              <div className="text-ui-body font-medium text-zinc-900">
-                Protocol Health
-              </div>{" "}
-              <div className="text-ui-body text-ink-secondary">
-                Template coverage, linked inventory COGS rows, and missing cost
-                warnings
-              </div>{" "}
-            </div>{" "}
-            <Button onClick={load} variant="secondary">
-              Refresh
-            </Button>{" "}
-          </div>{" "}
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(155px,1fr))] gap-[8px]">
-            {health.lines.map((line) => {
-              const label = lineLabel(line.serviceLine);
-              const needsCogs = line.cogsRows === 0;
-              const needsCosts = line.missingCostRows > 0;
-              // Main colored these by line.status (healthy/warning/missing),
-              // not by the needsCogs/needsCosts booleans — a "warning" line
-              // was amber, only "missing" was red.
-              const lineTone =
-                line.status === "warning" ? "warn" : line.status === "healthy" ? "neutral" : "alert";
-              return (
-                <Card
-                  key={line.serviceLine}
-                  title={(line.warnings || [])
-                    .map((w) => `${w.serviceType}: ${w.warning}`)
-                    .join("\n")}
-                  className={cn(
-                    "text-left p-3",
-                    lineTone === "alert" && "border-alert-fg",
-                    lineTone === "warn" && "border-warn-fg",
-                  )}
-                >
-                  {" "}
-                  <div className="flex justify-between items-center gap-[8px]">
-                    {" "}
-                    <div className="text-ui-body font-medium text-zinc-900">
-                      {label}
-                    </div>{" "}
-                    <Badge tone={lineTone}>
-                      {line.status}
-                    </Badge>{" "}
-                  </div>{" "}
-                  <div className="grid grid-cols-3 gap-[6px] mt-[8px]">
-                    {" "}
-                    <div>
-                      <div className="text-ui-body text-zinc-900">
-                        {line.templateCount}
-                      </div>
-                      <div className="text-ui-body text-ink-secondary">
-                        Templates
-                      </div>
-                    </div>{" "}
-                    <div>
-                      <div className="text-ui-body text-zinc-900">
-                        {line.cogsRows}
-                      </div>
-                      <div className="text-ui-body text-ink-secondary">
-                        COGS
-                      </div>
-                    </div>{" "}
-                    <div>
-                      <div className="text-ui-body">{line.missingCostRows}</div>
-                      <div className="text-ui-body text-ink-secondary">
-                        Missing
-                      </div>
-                    </div>{" "}
-                  </div>{" "}
-                  <div className="flex gap-[6px] flex-wrap mt-[10px]">
-                    {" "}
-                    <Button
-                      onClick={() => filterToLine(line.serviceLine)}
-                      variant="secondary"
-                    >
-                      View
-                    </Button>
-                    {needsCogs && (
-                      <Button
-                        onClick={() => openAddForLine(line.serviceLine)}
-                        variant="primary"
-                      >
-                        + COGS
-                      </Button>
-                    )}
-                    {needsCosts && (
-                      <Button
-                        onClick={() => highlightMissingCosts(line.serviceLine)}
-                        variant="primary"
-                      >
-                        Cost Data
-                      </Button>
-                    )}
-                    <Button
-                      onClick={() => {
-                        window.location.href = protocolLibraryHref(line.serviceLine);
-                      }}
-                      variant={
-                        line.templateCount === 0 ? "danger" : "secondary"
-                      }
-                    >
-                      Service SOPs
-                    </Button>{" "}
-                  </div>{" "}
-                </Card>
-              );
-            })}
-          </div>{" "}
-        </Card>
+      <ProtocolHealth lines={health?.lines || []} selected={serviceFilter} lineLabel={lineLabel} addOpen={Boolean(showAdd)}
+        onSelect={selectLine} onAdd={openAddForLine} onShowMissing={highlightMissingCosts} />
+      {!showNewService && (
+        <Button variant="primary" className="mb-3 w-full md:w-auto" onClick={() => setShowNewService(true)}>New service type</Button>
       )}
-      <div className="flex gap-[6px] flex-wrap mb-[14px]">
-        {PROTOCOL_FILTERS.map((filter) => {
-          const active = serviceFilter === filter.key;
-          return (
-            <Button
-              key={filter.key}
-              onClick={() => {
-                setServiceFilter(filter.key);
-                setCostHighlightLine(null);
-              }}
-              variant="secondary" aria-pressed={active}
-            >
-              {filter.label}
-            </Button>
-          );
-        })}
-      </div>
       {showNewService && (
-        <Card className="p-5 mb-3 flex gap-[8px] items-center">
-          {" "}
-          <Input
-            value={newServiceType}
-            onChange={(e) => setNewServiceType(e.target.value)}
-            placeholder="Service type (e.g. Mole Trapping)"
-            className="flex-[1]"
-          />{" "}
+        <Card className="mb-3 grid grid-cols-2 gap-2 p-4">
+          <Field label="Service type" className="col-span-full">
+            <Input value={newServiceType} onChange={(e) => setNewServiceType(e.target.value)} />
+          </Field>
+          <Button variant="ghost" className="w-full" onClick={() => setShowNewService(false)}>Cancel</Button>
           <Button
-            onClick={() => {
-              if (newServiceType.trim()) {
-                setShowAdd(newServiceType.trim());
-                setShowNewService(false);
-              }
-            }}
             variant="primary"
+            className="w-full"
+            disabled={!newServiceType.trim()}
+            onClick={() => {
+              setShowAdd(newServiceType.trim());
+              setShowNewService(false);
+            }}
           >
             Create
-          </Button>{" "}
-          <Button onClick={() => setShowNewService(false)} variant="secondary">
-            Cancel
-          </Button>{" "}
+          </Button>
         </Card>
       )}
       {showAdd && !services.find((s) => s.serviceType === showAdd) && (
-        <Card className="p-5 mb-3">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 mb-[12px]">
-            {showAdd}
-          </div>{" "}
+        <Card className="mb-3 p-4">
+          <h2 className="inv-detail-title">{showAdd}</h2>
           <AddProtocolRow
             products={products}
             newRow={newRow}
             setNewRow={setNewRow}
-            unitOpts={unitOpts}
+            unitOpts={unitOpts} adding={adding}
             onAdd={() => addRow(showAdd)}
             onCancel={() => setShowAdd(null)}
-          />{" "}
+          />
         </Card>
       )}
       {visibleServices.length === 0 && !showAdd && (
-        <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
+        <Card className="mb-3 p-4 text-ui-body text-ink-secondary">
           No protocols yet.
         </Card>
       )}
@@ -5385,7 +5263,7 @@ function ProtocolsTab({
                   products={products}
                   newRow={newRow}
                   setNewRow={setNewRow}
-                  unitOpts={unitOpts}
+                  unitOpts={unitOpts} adding={adding}
                   onAdd={() => addRow(svc.serviceType)}
                   onCancel={() => setShowAdd(null)}
                 />{" "}
@@ -5407,114 +5285,35 @@ function ProtocolsTab({
     </div>
   );
 }
-function AddProtocolRow({
-  products,
-  newRow,
-  setNewRow,
-  unitOpts,
-  onAdd,
-  onCancel,
-}) {
+function AddProtocolRow({ products, newRow, setNewRow, unitOpts, adding, onAdd, onCancel }) {
+  const set = (key, value) => setNewRow((row) => ({ ...row, [key]: value }));
   return (
-    <div className="flex gap-[8px] items-end flex-wrap">
-      {" "}
-      <Field label="Product">
-        <Select
-          value={newRow.productId}
-          onChange={(e) =>
-            setNewRow((r) => ({
-              ...r,
-              productId: e.target.value,
-            }))
-          }
-          className="w-[200px]"
-        >
+    <div className="grid grid-cols-2 items-end gap-3 md:grid-cols-4">
+      <Field label="Product" className="col-span-full">
+        <Select value={newRow.productId} onChange={(e) => set("productId", e.target.value)}>
           <option value="">Select...</option>
-          {products.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
+          {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </Select>
-      </Field>{" "}
+      </Field>
       <Field label="Amount">
-        <Input
-          value={newRow.usageAmount}
-          onChange={(e) =>
-            setNewRow((r) => ({
-              ...r,
-              usageAmount: e.target.value,
-            }))
-          }
-          type="number"
-          step="0.01"
-          className="w-[70px]"
-        />
-      </Field>{" "}
+        <Input type="number" inputMode="decimal" step="0.01" value={newRow.usageAmount} onChange={(e) => set("usageAmount", e.target.value)} />
+      </Field>
       <Field label="Unit">
-        <Select
-          value={newRow.usageUnit}
-          onChange={(e) =>
-            setNewRow((r) => ({
-              ...r,
-              usageUnit: e.target.value,
-            }))
-          }
-          className="w-[80px]"
-        >
-          {unitOpts.map((u) => (
-            <option key={u} value={u}>
-              {u}
-            </option>
-          ))}
+        <Select value={newRow.usageUnit} onChange={(e) => set("usageUnit", e.target.value)}>
+          {unitOpts.map((u) => <option key={u} value={u}>{unitText(u)}</option>)}
         </Select>
-      </Field>{" "}
+      </Field>
       <Field label="Per 1000sf">
-        <Input
-          value={newRow.usagePer1000sf}
-          onChange={(e) =>
-            setNewRow((r) => ({
-              ...r,
-              usagePer1000sf: e.target.value,
-            }))
-          }
-          type="number"
-          step="0.001"
-          placeholder="—"
-          className="w-[70px]"
-        />
-      </Field>{" "}
-      <div className="flex items-center">
-        <Checkbox
-          label="Primary"
-          checked={newRow.isPrimary}
-          onChange={(e) =>
-            setNewRow((r) => ({
-              ...r,
-              isPrimary: e.target.checked,
-            }))
-          }
-        />
-      </div>{" "}
-      <Field label="Notes">
-        <Input
-          value={newRow.notes}
-          onChange={(e) =>
-            setNewRow((r) => ({
-              ...r,
-              notes: e.target.value,
-            }))
-          }
-          placeholder="Usage notes..."
-          className="w-[150px]"
-        />
-      </Field>{" "}
-      <Button onClick={onAdd} variant="primary">
-        Add
-      </Button>{" "}
-      <Button onClick={onCancel} variant="secondary">
-        Cancel
-      </Button>{" "}
+        <Input type="number" inputMode="decimal" step="0.001" value={newRow.usagePer1000sf} onChange={(e) => set("usagePer1000sf", e.target.value)} />
+      </Field>
+      <Checkbox label="Primary" checked={newRow.isPrimary} onChange={(e) => set("isPrimary", e.target.checked)} />
+      <Field label="Notes" className="col-span-full">
+        <Input value={newRow.notes} onChange={(e) => set("notes", e.target.value)} />
+      </Field>
+      <div className="col-span-full grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" onClick={onCancel}>Cancel</Button>
+        <Button variant="primary" className="w-full" disabled={adding} onClick={onAdd}>Add product</Button>
+      </div>
     </div>
   );
 }

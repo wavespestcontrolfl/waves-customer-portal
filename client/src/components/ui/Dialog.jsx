@@ -7,6 +7,7 @@ import React, {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useModalFocus from '../../hooks/useModalFocus';
 import { cn } from './cn';
 import { useUiDensity } from './UiSurface';
@@ -39,12 +40,7 @@ export function Dialog({
     return () => setRegisteredTitleId((current) => current === id ? undefined : current);
   }, []);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = previousOverflow; };
-  }, [open]);
+  useLockBodyScroll(Boolean(open));
 
   if (!open) return null;
 
@@ -178,7 +174,7 @@ export function DialogFooter({ className, children, ...rest }) {
   return (
     <div
       className={cn(
-        'px-5 py-3 border-t border-hairline border-zinc-200 flex flex-wrap justify-end gap-2 shrink-0',
+        'ui-dialog-footer px-5 py-3 border-t border-hairline border-zinc-200 flex flex-wrap justify-end gap-2 shrink-0',
         className
       )}
       {...rest}

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Calendar, ChevronRight, FileText, User } from 'lucide-react';
 import { Button } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
+import { formatPhone } from '../../lib/formatPhone';
 import { formatETDate, formatETDateOnly } from '../../lib/timezone';
 import { formatTimeWindow } from '../schedule/timeWindow';
 import { appointmentUrl } from '../schedule/visitActions';
@@ -10,13 +11,6 @@ import { appointmentUrl } from '../schedule/visitActions';
 const DEBOUNCE_MS = 110;
 const REUSE_MS = 15_000;
 const IDLE = { status: 'idle', items: [], total: 0 };
-
-function formatPhone(raw) {
-  const text = String(raw || '').trim();
-  const digits = text.replace(/\D/g, '');
-  const ten = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
-  return ten.length === 10 ? `(${ten.slice(0, 3)}) ${ten.slice(3, 6)}-${ten.slice(6)}` : text;
-}
 
 function customerTitle(customer) {
   const name = [customer.firstName, customer.lastName].filter(Boolean).join(' ').trim();

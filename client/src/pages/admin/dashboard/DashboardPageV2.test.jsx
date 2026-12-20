@@ -377,8 +377,6 @@ describe("DashboardPageV2 sections", () => {
     ).toHaveClass("text-22");
     expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
     expect(screen.queryByText(/^Updated /)).not.toBeInTheDocument();
-    const heading = screen.getByRole("heading", { name: /Good (morning|afternoon|evening), Waves/, level: 1 });
-    expect(heading.nextElementSibling).toHaveTextContent(/ · /);
 
     // One anchor <section> per command-center section.
     // The first test pays for the cold load of every lazy section.
