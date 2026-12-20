@@ -1653,10 +1653,57 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
 const RECEIPT_SKIP_REASONS = {
   notPaid: 'invoice_not_paid',
   inFlight: 'receipt_delivery_in_flight',
-  alreadySent: 'receipt_already_sent',
   mayHaveArrived: 'receipt_may_have_arrived',
+  alreadySent: 'receipt_already_sent',
 };
 const receiptSkipReason = (claim) => RECEIPT_SKIP_REASONS[Object.keys(RECEIPT_SKIP_REASONS).find((key) => claim[key])];
+
+// One receipt of the batch, by email and by text, under its claim. `unsure`: a provider did not answer, so that leg may have
+// arrived. The automatic job is then held instead of handed back, and no later batch repeats the receipt.
+async function sendBatchReceipt(invoiceId, claim, technicianId) {
+  const { sendReceiptEmail } = require('../services/invoice-email');
+  const { recordOperatorReceiptDelivered, releaseOperatorReceiptClaim } = require('../services/receipt-delivery-queue');
+  const { smsDelivery } = require('../services/invoice-receipt-resend');
+  const { closeOutVisitForIssuedInvoice } = require('../services/invoice-issued-closeout');
+  const out = { emailOk: false, smsOk: false, unsure: false, errs: [] };
+  let emailRes = null;
+  try {
+    // The same paid-closeout retry as the single resend below (GitHub r7
+    // P2 #4127): a payment-triggered closeout that committed but left its
+    // post-commit work pending is finished here too, ahead of both legs.
+    // GATE_REPORT_AFTER_PAY: like the single resend, it records no hold.
+    await closeOutVisitForIssuedInvoice({ invoiceId, trigger: 'paid', actorTechnicianId: technicianId, recordHold: false });
+
+    emailRes = (await sendReceiptEmail(invoiceId).catch((err) => ({ ok: false, error: err.message }))) || null;
+    out.emailOk = emailRes?.ok === true;
+    if (out.emailOk) await recordOperatorReceiptDelivered(claim, 'email');
+    else if (emailRes?.error) out.errs.push(`email: ${emailRes.error}`);
+
+    // The batch path pairs every SMS with the sendReceiptEmail attempt
+    // above — declare the sidecar so email-only customers skip the text.
+    // operatorInitiated: the admin confirmed "Send N receipts via
+    // SMS + email?" for these specific invoices, same as the single
+    // manual-resend routes below — without it an after-hours batch
+    // holds the SMS leg, the email success stamps receipt_sent_at,
+    // and the chosen text is dropped for good.
+    let thrown = null;
+    const sms = await InvoiceService.sendReceipt(invoiceId, { hasEmailLeg: true, operatorInitiated: true })
+      .catch((err) => { thrown = err; return { sent: false, reason: err.message }; });
+    // Judged by the provider's answer: a text it accepted is sent, even when the bookkeeping after it failed.
+    const text = smsDelivery(sms, thrown);
+    out.smsOk = text === 'sent';
+    if (out.smsOk) await recordOperatorReceiptDelivered(claim, 'sms');
+    else out.errs.push(`sms: ${sms?.reason || sms?.code || 'not-sent'}`);
+    out.unsure = emailRes?.deliveryOutcome === 'uncertain' || text === 'unknown';
+
+    if (out.emailOk || out.smsOk) await db('invoices').where({ id: invoiceId }).update({ receipt_sent_at: db.fn.now() });
+  } finally {
+    await releaseOperatorReceiptClaim(claim, {
+      emailDelivered: out.emailOk, smsDelivered: out.smsOk, smsResult: { sent: out.smsOk }, emailResult: emailRes, holdForReconciliation: out.unsure,
+    });
+  }
+  return out;
+}
 
 // POST /batch/send-receipts — first receipts for multiple paid invoices.
 // Same shape as /batch/send but gated to status='paid' (skipped otherwise)
@@ -1674,8 +1721,7 @@ router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
       return res.status(400).json({ error: `Send at most ${BATCH_SEND_MAX} receipts at a time` });
     }
 
-    const { sendReceiptEmail } = require('../services/invoice-email');
-    const { claimReceiptJobForOperatorSend, recordOperatorReceiptDelivered, releaseOperatorReceiptClaim } = require('../services/receipt-delivery-queue');
+    const { claimReceiptJobForOperatorSend } = require('../services/receipt-delivery-queue');
     const sent = [];
     const failed = [];
     const skipped = [];
@@ -1705,47 +1751,7 @@ router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
         continue;
       }
 
-      let emailOk = false;
-      let smsOk = false;
-      let emailRes = null;
-      const errs = [];
-
-      try {
-        // The same paid-closeout retry as the single resend below (GitHub r7
-        // P2 #4127): a payment-triggered closeout that committed but left its
-        // post-commit work pending is finished here too, ahead of both legs.
-        // GATE_REPORT_AFTER_PAY: like the single resend, it records no hold.
-        {
-          const { closeOutVisitForIssuedInvoice } = require('../services/invoice-issued-closeout');
-          await closeOutVisitForIssuedInvoice({ invoiceId, trigger: 'paid', actorTechnicianId: req.technicianId || null, recordHold: false });
-        }
-
-        emailRes = (await sendReceiptEmail(invoiceId).catch((err) => ({ ok: false, error: err.message }))) || null;
-        emailOk = emailRes?.ok === true;
-        if (emailOk) await recordOperatorReceiptDelivered(claim, 'email');
-        else if (emailRes?.error) errs.push(`email: ${emailRes.error}`);
-
-        // The batch path pairs every SMS with the sendReceiptEmail attempt
-        // above — declare the sidecar so email-only customers skip the text.
-        // operatorInitiated: the admin confirmed "Send N receipts via
-        // SMS + email?" for these specific invoices, same as the single
-        // manual-resend routes below — without it an after-hours batch
-        // holds the SMS leg, the email success stamps receipt_sent_at,
-        // and the chosen text is dropped for good.
-        const sms = await InvoiceService.sendReceipt(invoiceId, { hasEmailLeg: true, operatorInitiated: true })
-          .catch((err) => ({ sent: false, reason: err.message }));
-        smsOk = sms?.sent === true;
-        if (smsOk) await recordOperatorReceiptDelivered(claim, 'sms');
-        else errs.push(`sms: ${sms?.reason || sms?.code || 'not-sent'}`);
-
-        if (emailOk || smsOk) {
-          await db('invoices').where({ id: invoiceId }).update({
-            receipt_sent_at: db.fn.now(),
-          });
-        }
-      } finally {
-        await releaseOperatorReceiptClaim(claim, { emailDelivered: emailOk, smsDelivered: smsOk, smsResult: { sent: smsOk }, emailResult: emailRes });
-      }
+      const { emailOk, smsOk, unsure, errs } = await sendBatchReceipt(invoiceId, claim, req.technicianId || null);
 
       if (emailOk || smsOk) {
         await db('activity_log').insert({
@@ -1758,7 +1764,7 @@ router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
         sent.push({ invoiceId, channels: { email: emailOk, sms: smsOk } });
       } else {
         logger.error(`[admin-invoices:batch-send-receipts] ${invoiceId}: ${errs.join(' | ')}`);
-        failed.push({ invoiceId, error: errs.join(' | ') || 'no channel succeeded' });
+        failed.push({ invoiceId, error: errs.join(' | ') || 'no channel succeeded', ...(unsure && { reason: RECEIPT_SKIP_REASONS.mayHaveArrived }) });
       }
     }
 

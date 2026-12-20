@@ -1265,6 +1265,17 @@ describe("Invoice form keeps one customer's work together and tells the truth", 
     expect(total.parentElement).toHaveTextContent("$70.00");
   });
 
+  it("rounds the tax to cents before the deposit comes off, like the saved invoice", async () => {
+    rows = [{ ...invoice, status: "draft", total: 37.21, property_type: "commercial", tax_rate: 0.07, line_items: [
+      { client_id: "line-1", description: "Commercial pest control", quantity: 1, unit_price: 81.5, amount: 81.5 },
+      { client_id: "line-2", description: "Deposit paid", quantity: 1, unit_price: -50, amount: -50, category: "deposit_credit" },
+    ] }];
+    await openPage(); await expand();
+    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    const total = await screen.findByText("Total", { exact: true });
+    expect(total.parentElement).toHaveTextContent("$37.21");
+  });
+
   it("shows that saved properties did not load, and loads them on retry", async () => {
     const key = `GET /api/admin/invoices/customers/${customer.id}/properties`;
     overrides.set(key, () => response({ error: "Properties unavailable" }, 503));

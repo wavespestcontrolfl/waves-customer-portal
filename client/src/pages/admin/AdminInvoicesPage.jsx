@@ -946,21 +946,21 @@ export function batchSendToast(result, noun) {
   const voided = (result.settled || []).filter(
     (row) => row.code === "INVOICE_VISIT_TERMINAL",
   ).length;
-  const unsure = (result.skipped || []).filter(
-    (row) => row.reason === "receipt_may_have_arrived",
-  ).length;
+  const unsure = (rows) =>
+    (rows || []).filter((row) => row.reason === "receipt_may_have_arrived").length;
+  const [unsureSkipped, unsureFailed] = [unsure(result.skipped), unsure(result.failed)];
   const rest = [
     [(result.settled_count || 0) - voided, "settled — nothing due"],
     [voided, "voided — the visit never happened"],
     [result.held_count, "held for review"],
     [
-      (result.skipped_count || 0) - unsure,
+      (result.skipped_count || 0) - unsureSkipped,
       noun === "receipt"
         ? "skipped — already sent, sending now or not paid"
         : "skipped — already sent or on its way",
     ],
-    [unsure, "not sent again — the last one may have arrived"],
-    [result.failed_count, "failed"],
+    [(result.failed_count || 0) - unsureFailed, "failed"],
+    [unsureSkipped + unsureFailed, "may have arrived — check before you send again"],
   ].filter(([count]) => count > 0);
   return (
     `Sent ${result.sent_count} of ${result.total} ${noun}${result.total === 1 ? "" : "s"}` +
@@ -1543,6 +1543,7 @@ function noticeMetaLine(n) {
 export function noticeApplyReceiptNote(receipt) {
   if (receipt == null) return " — receipt unknown, check the invoice";
   if (receipt.queued) return " — receipt on its way";
+  if (receipt.mayHaveArrived) return " — receipt may have arrived with the visit text, check before you send it";
   if (receipt.alreadySent) return " — receipt already sent";
   const legs = [receipt.email?.ok && "email", receipt.sms?.ok && "SMS"].filter(Boolean).join(" + ");
   return legs ? ` — receipt sent (${legs})` : " — receipt not delivered";
@@ -4790,6 +4791,8 @@ export function invoiceSentToast(res, requested) {
 export function paymentRecordedToast(receipt, requested) {
   if (!receipt) return ["Payment recorded", "ok"];
   if (receipt.queued) return ["Payment recorded · receipt on its way", "ok"];
+  if (receipt.mayHaveArrived)
+    return ["Payment recorded. Receipt may have arrived with the visit text. Check before you send it.", "error"];
   if (receipt.alreadySent) return ["Payment recorded · receipt already sent", "ok"];
   const { sent, problems } = receiptDeliveryOutcome(receipt, requested);
   const headline = sent.length
@@ -7723,7 +7726,7 @@ function CreateInvoice({
   // the preview honest if the customer's type changed after the invoice was
   // created.
   const taxRate = (isCommercial && Number(editInvoice?.tax_rate)) || 0;
-  const tax = afterDiscount * taxRate;
+  const tax = Math.round(afterDiscount * taxRate * 100) / 100;
   // A deposit already paid comes off after tax, as the server does it.
   const total = Math.max(
     0,

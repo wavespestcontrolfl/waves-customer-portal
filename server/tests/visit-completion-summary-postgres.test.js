@@ -6103,6 +6103,9 @@ postgres('visit summary recipient recovery', () => {
         const restore = await failStamp('receipt');
         try { await coordinate(); } finally { await restore(); }
         expect(await Queue.claimReceiptJobForOperatorSend(invoiceId, { sawUnsent: true })).toEqual({ alreadySent: true });
+        // The provider never answered for that text: still not sent again, and not called sent either.
+        await mockPg('visit_effects').where({ visit_id: fixture.visitId, effect_type: 'completion_sms' }).update({ status: 'unknown_delivery', last_error: null });
+        expect(await Queue.claimReceiptJobForOperatorSend(invoiceId, { sawUnsent: true })).toEqual({ alreadySent: true, mayHaveArrived: true });
       });
 
       test('a plain summary (its link went stale) never stamps the invoice, on replay either', async () => {
