@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createAudioRecorder, dictationTarget, guardRecording, openRecorderSlot, pickMode, pickRecorderMime, requestMicStream,
-  stopOnLoginChange, stopQuietly, transcribeClipWithResend,
+  stopOnLoginChange, stopQuietly, transcribeClip, transcribeClipWithResend, UNSENT_MESSAGE,
 } from "./serverDictation";
 import useServerDictationMode, { readToken } from "./useServerDictationMode";
 import useMicMeter from "./useMicMeter";
@@ -139,8 +139,79 @@ async function acquireValidatedMicStream({ mountedRef, slot, clip, release, done
   return stream;
 }
 
+function isRetryableUploadError(err) {
+  return Boolean(err?.unsent || !err?.status || err.status >= 500 || err.status === 408 || err.status === 429);
+}
+
+function useFailedClipState(targetKey, mountedRef, capturing) {
+  const ref = useRef(null);
+  const [failedClip, setFailedClip] = useState(null);
+  const clear = useCallback(() => {
+    ref.current = null;
+    if (mountedRef.current) setFailedClip(null);
+  }, [mountedRef]);
+  const save = useCallback((blob, durationSeconds, clip, err, canRetry) => {
+    const retryable = Boolean(canRetry && isRetryableUploadError(err));
+    const message = err?.unsent ? UNSENT_MESSAGE : (err?.message || UNSENT_MESSAGE);
+    ref.current = retryable ? { blob, durationSeconds, clip, retryable, message } : null;
+    if (mountedRef.current) setFailedClip({ message, retryable });
+  }, [mountedRef]);
+  useEffect(() => {
+    if (capturing && ref.current) clear();
+  }, [capturing, clear]);
+  useEffect(() => {
+    if (ref.current && ref.current.clip.key !== targetKey) clear();
+  }, [targetKey, clear]);
+  useEffect(() => {
+    const onStorage = () => {
+      if (ref.current && ref.current.clip.token !== readToken()) clear();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      ref.current = null;
+    };
+  }, [clear]);
+  return { failedClipRef: ref, failedClip, saveFailedClip: save, discardFailedClip: clear };
+}
+
+function handleClipUploadError(e, {
+  blob, durationSeconds, clip, inlineRetry, mountedRef, stillWanted, resendWantedRef, dropServerMode, saveFailedClip,
+}) {
+  if (e?.name === "AbortError") return;
+  if (clip.server && e?.status === 404 && mountedRef.current) dropServerMode();
+  if (inlineRetry && stillWanted()) {
+    saveFailedClip(blob, durationSeconds, clip, e, resendWantedRef.current ? resendWantedRef.current() === true : true);
+    return;
+  }
+  if (mountedRef.current) alert(`Dictation error: ${e.message}`);
+}
+
+async function performClipTranscription({
+  blob, durationSeconds, clip, inlineRetry, mountedRef, targetRef, resendWantedRef, unmountSignalRef,
+  onTranscriptRef, dropServerMode, saveFailedClip, discardFailedClip,
+}) {
+  const { token } = clip;
+  const stillWanted = () => mountedRef.current && targetRef.current.key === clip.key && readToken() === token;
+  const canResend = () => stillWanted() && resendWantedRef.current?.() === true;
+  try {
+    const answer = inlineRetry
+      ? await transcribeClip(blob, durationSeconds, clip, token, { signal: unmountSignalRef.current })
+      : await transcribeClipWithResend(blob, durationSeconds, clip, token, canResend, unmountSignalRef.current);
+    if (!answer || !stillWanted()) return;
+    discardFailedClip();
+    const meta = buildTranscriptMeta(answer);
+    if (answer.text && onTranscriptRef.current) onTranscriptRef.current(answer.text, ...(meta ? [meta] : []));
+  } catch (e) {
+    handleClipUploadError(e, {
+      blob, durationSeconds, clip, inlineRetry, mountedRef, stillWanted, resendWantedRef, dropServerMode, saveFailedClip,
+    });
+  }
+}
+
 export default function useSpeechDictation(onTranscript, options = {}) {
   const uploadServiceId = options.uploadServiceId ?? null;
+  const inlineRetry = Boolean(options.inlineRetry);
   const clipMode = typeof options.clipHandler === "function";
   const clipMaxMs = Number(options.clipMaxMs) > 0 ? Number(options.clipMaxMs) : CLIP_MAX_MS;
   const clipHandlerRef = useRef(options.clipHandler);
@@ -191,6 +262,8 @@ export default function useSpeechDictation(onTranscript, options = {}) {
   const target = dictationTarget(options, serverMode);
   const targetRef = useRef(target);
   targetRef.current = target;
+  const mountedRef = useRef(true);
+  const { failedClipRef, failedClip, saveFailedClip, discardFailedClip } = useFailedClipState(target.key, mountedRef, starting || listening);
   // Keep the latest callback without re-creating `toggle` each render.
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
@@ -349,40 +422,28 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     [settleUpload],
   );
 
-  // `clip` is the recording's own snapshot (target at the tap), never today's props.
-  const runTranscription = useCallback(
-    async (blob, durationSeconds, clip) => {
-      // The login that made the tap (`clip.token`); uploadClip already dropped a recording whose
-      // login changed since.
-      const { token } = clip;
-      if (!token) return;
-      setUploading(true);
-      // The round trip can outlive the field: unmounted, the mic now belongs to another customer or
-      // visit, or another tab switched the login. Never append into the wrong field.
-      const stillWanted = () => mountedRef.current && targetRef.current.key === clip.key && readToken() === token;
-      // Only a caller that checks its own field asks (`resendWanted` true: the field can still take
-      // the words), so no paid resend is offered for words with nowhere to go.
-      const canResend = () => stillWanted() && resendWantedRef.current?.() === true;
-      try {
-        // A send with no answer asks to send the same recording again (null = the person said no).
-        const answer = await transcribeClipWithResend(blob, durationSeconds, clip, token, canResend, unmountSignalRef.current);
-        if (!answer || !stillWanted()) return;
-        const meta = buildTranscriptMeta(answer);
-        if (answer.text && onTranscriptRef.current) {
-          onTranscriptRef.current(answer.text, ...(meta ? [meta] : []));
-        }
-      } catch (e) {
-        if (e?.name === "AbortError") return;
-        // 404 = the gate went off mid-session: the next tap uses the browser's mic again.
-        if (clip.server && e?.status === 404 && mountedRef.current) dropServerMode();
-        if (mountedRef.current) alert(`Dictation error: ${e.message}`);
-      } finally {
-        clearLive();
-        settleUpload();
-      }
-    },
-    [clearLive, dropServerMode, settleUpload],
-  );
+  const runTranscription = useCallback(async (blob, durationSeconds, clip) => {
+    if (!clip.token) return;
+    setUploading(true);
+    try {
+      await performClipTranscription({
+        blob, durationSeconds, clip, inlineRetry, mountedRef, targetRef, resendWantedRef, unmountSignalRef,
+        onTranscriptRef, dropServerMode, saveFailedClip, discardFailedClip,
+      });
+    } finally {
+      clearLive();
+      settleUpload();
+    }
+  }, [clearLive, discardFailedClip, dropServerMode, inlineRetry, saveFailedClip, settleUpload]);
+
+  const retryFailedClip = useCallback(() => {
+    const saved = failedClipRef.current;
+    if (!saved?.retryable || uploading || startingRef.current || recorderRef.current) return;
+    const targetOk = targetRef.current.key === saved.clip.key && readToken() === saved.clip.token;
+    const fieldOk = resendWantedRef.current ? resendWantedRef.current() === true : true;
+    discardFailedClip();
+    if (targetOk && fieldOk) void runTranscription(saved.blob, saved.durationSeconds, saved.clip);
+  }, [discardFailedClip, failedClipRef, runTranscription, uploading]);
 
   const uploadClip = useCallback(
     (blob, durationSeconds, clip) => {
@@ -724,10 +785,6 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     };
   }, [listening]);
 
-  // Stop an in-progress session if the consumer unmounts (e.g. the completion
-  // modal closes mid-dictation) so the mic isn't left recording and stale
-  // callbacks can't fire against an unmounted notes setter.
-  const mountedRef = useRef(true);
   // Aborts when the mic unmounts: ends a resend question's wait for the page (serverDictation.js).
   const unmountSignalRef = useRef(null);
   // Abandon, don't upload: the field is gone. Lets go of a running recorder, its
@@ -795,13 +852,14 @@ export default function useSpeechDictation(onTranscript, options = {}) {
   const abandon = useCallback(() => {
     cancelOpening();
     clearLive();
+    discardFailedClip();
     if (!recorderRef.current) return;
     dropRecorder();
     if (mountedRef.current) {
       setActiveStream(null);
       setListening(false);
     }
-  }, [cancelOpening, clearLive, dropRecorder]);
+  }, [cancelOpening, clearLive, discardFailedClip, dropRecorder]);
 
-  return { listening, recording: Boolean((activeStream || nativeRecording) && listening), supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds, tidyAvailable };
+  return { listening, recording: Boolean((activeStream || nativeRecording) && listening), supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds, tidyAvailable, failedClip, retryFailedClip, discardFailedClip };
 }

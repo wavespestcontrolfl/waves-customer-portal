@@ -167,12 +167,17 @@ export function restoreBoxValue(el, prevValue) {
 }
 
 const SEARCH_HINT_RE = /\b(?:search|filter|find)\b/i;
+const SMS_HINT_RE = /\b(?:sms|text\s+message|quick\s+text|send\s+text)\b|smsReply/i;
 const NOTE_HINT_RE = /\b(?:note|finding|treatment|recap|comment|observation|summary)\b/i;
+const ALLOWED_CHANNELS = new Set(["sms", "tech_note", "search", "general"]);
 
-/** Infers the dictation channel ("search" | "tech_note" | "general") from the focused box and page context. */
+/** Infers the dictation channel ("sms" | "search" | "tech_note" | "general") from the focused box and page context. */
 export function detectDictationChannel(el, pageData) {
   if (!el) return "general";
+  const explicit = String(el.getAttribute?.("data-dictation-channel") || "").trim();
+  if (ALLOWED_CHANNELS.has(explicit)) return explicit;
   const hints = [el.getAttribute?.("name"), el.getAttribute?.("placeholder"), el.getAttribute?.("aria-label")].filter(Boolean).join(" ");
+  if (SMS_HINT_RE.test(hints)) return "sms";
   if (el.tagName === "INPUT" && (el.type === "search" || SEARCH_HINT_RE.test(hints))) return "search";
   if (pageData?.appointment_id || NOTE_HINT_RE.test(hints)) return "tech_note";
   return "general";

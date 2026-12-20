@@ -138,24 +138,66 @@ function useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, s
   return { tidying, tidyLast };
 }
 
-/** Encapsulates SMS dictation, cursor insertion, paragraph breaks, optional 1-tap Tidy, Undo, money warnings, and tap-to-fix chips. */
+function captureSmsSnapshot(el, body, threadKey, draftRev) {
+  const base = el ? el.value : String(body || "");
+  const start = el && typeof el.selectionStart === "number" ? el.selectionStart : base.length;
+  const end = el && typeof el.selectionEnd === "number" ? el.selectionEnd : start;
+  return { threadKey, draftRev, baseBody: base, start, end };
+}
+
+function useSmsDraftLock({ threadKey, msgBodyRef, smsComposerRef, onInsert }) {
+  const [pendingInsert, setPendingInsert] = useState(null);
+  const draftRevRef = useRef(0);
+  const captureSnapRef = useRef(null);
+  const threadKeyRef = useRef(threadKey);
+  threadKeyRef.current = threadKey;
+
+  useEffect(() => {
+    captureSnapRef.current = null;
+    setPendingInsert(null);
+  }, [threadKey]);
+
+  const markEdited = useCallback(() => { draftRevRef.current += 1; }, []);
+  const captureSnapshot = useCallback(() => {
+    setPendingInsert(null);
+    captureSnapRef.current = captureSmsSnapshot(smsComposerRef.current, msgBodyRef.current, threadKeyRef.current, draftRevRef.current);
+  }, [msgBodyRef, smsComposerRef]);
+  const deliverTranscript = useCallback((text, meta) => {
+    if (!text) return;
+    const snap = captureSnapRef.current;
+    captureSnapRef.current = null;
+    if (snap && snap.threadKey !== threadKeyRef.current) return;
+    const edited = Boolean(snap && (snap.draftRev !== draftRevRef.current || msgBodyRef.current !== snap.baseBody));
+    if (edited) { setPendingInsert({ text, meta }); return; }
+    onInsert(text, meta, snap);
+  }, [msgBodyRef, onInsert]);
+  const applyPendingInsert = useCallback(() => {
+    if (!pendingInsert) return;
+    const item = pendingInsert;
+    setPendingInsert(null);
+    const len = msgBodyRef.current.length;
+    onInsert(item.text, item.meta, { start: len, end: len });
+  }, [msgBodyRef, onInsert, pendingInsert]);
+  const discardPendingInsert = useCallback(() => setPendingInsert(null), []);
+  const clearSnapshot = useCallback(() => { captureSnapRef.current = null; }, []);
+  return { pendingInsert, markEdited, captureSnapshot, clearSnapshot, deliverTranscript, applyPendingInsert, discardPendingInsert };
+}
+
+/** Encapsulates SMS dictation, cursor/draft-revision locking, inline retry, paragraph breaks, optional 1-tap Tidy, Undo, money warnings, and tap-to-fix chips. */
 export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody, disabled = false }) {
   const [undo, setUndo] = useState(null);
   const [money, setMoney] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
-  const msgBodyRef = useRef(String(msgBody || ""));
-  msgBodyRef.current = String(msgBody || "");
-
-  const moneyRef = useRef(money);
-  moneyRef.current = money;
-  const suggestionsRef = useRef(suggestions);
-  suggestionsRef.current = suggestions;
+  const msgBodyRef = useRef(String(msgBody || "")); msgBodyRef.current = String(msgBody || "");
+  const moneyRef = useRef(money); moneyRef.current = money;
+  const suggestionsRef = useRef(suggestions); suggestionsRef.current = suggestions;
+  const threadKey = `${selectedCustomerId || ""}|${toNumber || ""}`;
 
   const insertAtCursor = useCallback((snippet, opts = {}) => {
     if (!snippet) return;
     const el = smsComposerRef.current;
-    const start = el ? el.selectionStart : null;
-    const end = el ? el.selectionEnd : start;
+    const start = typeof opts.start === "number" ? opts.start : (el ? el.selectionStart : null);
+    const end = typeof opts.end === "number" ? opts.end : (el ? el.selectionEnd : start);
     const base = el ? el.value : msgBodyRef.current;
     const { text: nextBody, caret } = spliceComposerWithCaret(base, start, end, snippet);
     msgBodyRef.current = nextBody;
@@ -169,8 +211,15 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     if (opts.moveCaret) restoreCaret(el, caret);
   }, [setMsgBody, smsComposerRef]);
 
-  const insertParagraphBreak = useCallback(() => { if (!disabled) insertAtCursor("\n\n", { moveCaret: true }); }, [disabled, insertAtCursor]);
-  const clearTransient = useCallback(() => setUndo(null), []);
+  const applyDictationPayload = useCallback((text, meta, snap) => {
+    if (text) insertAtCursor(text, { rawSnippet: meta?.rawText || null, preserveUndo: true, start: snap?.start, end: snap?.end });
+    if (meta?.money) setMoney((prev) => mergeMoneyWarnings(prev, meta.money));
+    if (meta?.suggestions?.length) setSuggestions((prev) => mergeSuggestions(prev, meta.suggestions));
+  }, [insertAtCursor]);
+
+  const lock = useSmsDraftLock({ threadKey, msgBodyRef, smsComposerRef, onInsert: applyDictationPayload });
+  const insertParagraphBreak = useCallback(() => { if (!disabled) { lock.markEdited(); insertAtCursor("\n\n", { moveCaret: true }); } }, [disabled, insertAtCursor, lock]);
+  const clearTransient = useCallback(() => { lock.markEdited(); setUndo(null); }, [lock]);
 
   useEffect(() => { setUndo(null); setMoney(null); setSuggestions([]); }, [selectedCustomerId, toNumber]);
   useEffect(() => {
@@ -179,11 +228,11 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     else setUndo((cur) => (cur && body !== cur.afterBody ? null : cur));
   }, [msgBody]);
 
-  const dictation = useSpeechDictation((text, meta) => {
-    if (text) insertAtCursor(text, { rawSnippet: meta?.rawText || null, preserveUndo: true });
-    if (meta?.money) setMoney((prev) => mergeMoneyWarnings(prev, meta.money));
-    if (meta?.suggestions?.length) setSuggestions((prev) => mergeSuggestions(prev, meta.suggestions));
-  }, { dictationContext: { customerId: selectedCustomerId, phone: toNumber, channel: "sms" } });
+  const rawDictation = useSpeechDictation(lock.deliverTranscript, { dictationContext: { customerId: selectedCustomerId, phone: toNumber, channel: "sms" }, inlineRetry: true });
+  const toggleWithSnapshot = useCallback((event) => { if (!rawDictation.listening && !rawDictation.starting) lock.captureSnapshot(); rawDictation.toggle(event); }, [lock, rawDictation]);
+  const discardFailedClip = useCallback(() => { lock.clearSnapshot(); rawDictation.discardFailedClip(); }, [lock, rawDictation]);
+  const abandonWithClear = useCallback(() => { lock.clearSnapshot(); rawDictation.abandon(); }, [lock, rawDictation]);
+  const dictation = { ...rawDictation, toggle: toggleWithSnapshot, abandon: abandonWithClear, discardFailedClip };
 
   const handleTidied = useCallback((nextBody, res, targetUndo) => {
     const prevMeta = { rawMoney: moneyRef.current, rawSuggestions: suggestionsRef.current };
@@ -202,21 +251,12 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
   };
 
   return {
-    dictation, undo, tidying, busy, hearing, money, suggestions, insertParagraphBreak,
-    breakDisabled: Boolean(disabled || tidying), clearTransient, tidyLast,
+    dictation, undo, tidying, busy, hearing, pendingInsert: lock.pendingInsert, money, suggestions,
+    insertParagraphBreak, breakDisabled: Boolean(disabled || tidying), clearTransient, tidyLast,
+    applyPendingInsert: lock.applyPendingInsert, discardPendingInsert: lock.discardPendingInsert,
     dismissMoney: () => setMoney(null),
-    applyMoneyChange: (c) => {
-      if (replaceMoneyPhrase(msgBodyRef.current, c.from, c.to) === msgBodyRef.current) return;
-      setUndo(null);
-      setMsgBody((prev) => replaceMoneyPhrase(String(prev || ""), c.from, c.to));
-      setMoney((prev) => dropMoneyChange(prev, c));
-    },
-    applySuggestion: (item, option) => {
-      if (replaceSuggestionWord(msgBodyRef.current, item.found, option) === msgBodyRef.current) return;
-      setUndo(null);
-      setMsgBody((prev) => replaceSuggestionWord(String(prev || ""), item.found, option));
-      setSuggestions((prev) => prev.filter((s) => s.found !== item.found));
-    },
+    applyMoneyChange: (c) => { if (replaceMoneyPhrase(msgBodyRef.current, c.from, c.to) === msgBodyRef.current) return; lock.markEdited(); setUndo(null); setMsgBody((prev) => replaceMoneyPhrase(String(prev || ""), c.from, c.to)); setMoney((prev) => dropMoneyChange(prev, c)); },
+    applySuggestion: (item, option) => { if (replaceSuggestionWord(msgBodyRef.current, item.found, option) === msgBodyRef.current) return; lock.markEdited(); setUndo(null); setMsgBody((prev) => replaceSuggestionWord(String(prev || ""), item.found, option)); setSuggestions((prev) => prev.filter((s) => s.found !== item.found)); },
     dismissSuggestion: (found) => setSuggestions((prev) => prev.filter((s) => s.found !== found)),
     useRaw: () => { if (undo?.rawBody) restoreBody(undo.rawBody, undo.rawMoney, undo.rawSuggestions); setUndo(null); },
     undoLast: () => { if (undo) restoreBody(undo.prevBody, undo.undoMoney, undo.undoSuggestions); setUndo(null); },
@@ -360,6 +400,51 @@ function SmsLivePreviewBar({ dictation }) {
   );
 }
 
+export function DictationRetryBar({ failedClip, busy, onRetry, onDiscard, testId = "dictation-retry-bar" }) {
+  if (!failedClip) return null;
+  return (
+    <div
+      role="status"
+      data-testid={testId}
+      data-focused-box-mic="true"
+      className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-sm border border-amber-300 bg-amber-50 px-3 py-2 text-12 text-amber-950"
+    >
+      <span>Not transcribed — {failedClip.message}</span>
+      <div className="flex items-center gap-2">
+        {failedClip.retryable && (
+          <Button size="sm" variant="secondary" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={onRetry}>
+            Try again
+          </Button>
+        )}
+        <button type="button" className="appearance-none border-0 bg-transparent py-1 px-1 cursor-pointer underline text-amber-900 disabled:opacity-50" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={onDiscard}>
+          Discard
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function PendingInsertBar({ label = "Draft changed while transcribing", busy, onInsert, onDiscard, testId = "dictation-pending-insert-bar" }) {
+  return (
+    <div
+      role="status"
+      data-testid={testId}
+      data-focused-box-mic="true"
+      className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-sm border border-zinc-300 bg-zinc-50 px-3 py-2 text-12 text-zinc-900"
+    >
+      <span>{label}</span>
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="secondary" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={onInsert}>
+          Insert recording
+        </Button>
+        <button type="button" className="appearance-none border-0 bg-transparent py-1 px-1 cursor-pointer underline text-ink-secondary disabled:opacity-50" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={onDiscard}>
+          Discard
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function SmsUndoBar({ undo, showTidy, tidying, busy, onTidy, onUseRaw, onUndo }) {
   if (!undo) return null;
   const locked = busy || tidying;
@@ -377,15 +462,17 @@ function SmsUndoBar({ undo, showTidy, tidying, busy, onTidy, onUseRaw, onUndo })
   );
 }
 
-/** Spoken-money warning, live preview strip, recording status, tap-to-fix chips, and optional 1-tap Tidy / Undo links for SMS dictation. */
+/** Spoken-money warning, live preview strip, recording status, inline retry, draft-edit hold, tap-to-fix chips, and optional 1-tap Tidy / Undo links for SMS dictation. */
 export default function SmsDictationAssist({ dict, busyFlags }) {
   const busy = Array.isArray(busyFlags) ? busyFlags.some(Boolean) : Boolean(busyFlags);
-  const { dictation, money, suggestions, undo, tidying, dismissMoney, applyMoneyChange, applySuggestion, dismissSuggestion, tidyLast, useRaw, undoLast } = dict;
+  const { dictation, money, suggestions, undo, tidying, pendingInsert, dismissMoney, applyMoneyChange, applySuggestion, dismissSuggestion, tidyLast, applyPendingInsert, discardPendingInsert, useRaw, undoLast } = dict;
   const showTidy = Boolean(dictation?.tidyAvailable && undo && !undo.tidied);
 
   return (
     <>
       <SmsLivePreviewBar dictation={dictation} />
+      <DictationRetryBar failedClip={dictation?.failedClip} busy={busy} onRetry={dictation?.retryFailedClip} onDiscard={dictation?.discardFailedClip} />
+      {pendingInsert && <PendingInsertBar busy={busy} onInsert={applyPendingInsert} onDiscard={discardPendingInsert} />}
       <MoneyWarningBanner money={money} busy={busy} onDismiss={dismissMoney} onApply={applyMoneyChange} />
       <SuggestionChips suggestions={suggestions} busy={busy} onApply={applySuggestion} onDismiss={dismissSuggestion} />
       <SmsUndoBar undo={undo} showTidy={showTidy} tidying={tidying} busy={busy} onTidy={tidyLast} onUseRaw={useRaw} onUndo={undoLast} />

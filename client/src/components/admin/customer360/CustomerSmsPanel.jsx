@@ -571,6 +571,7 @@ function QuickReplyStrip({ chips, draft, sending, resetKey, onSelect }) {
 }
 
 function CustomerSmsComposer({
+  customerId,
   name,
   phone,
   draft,
@@ -597,6 +598,9 @@ function CustomerSmsComposer({
           <label htmlFor="c360-sms-draft" className="sr-only">Message to {name}</label>
           <Textarea
             id="c360-sms-draft"
+            data-dictation-channel="sms"
+            data-dictation-customer-id={customerId || undefined}
+            data-dictation-phone={phone || undefined}
             rows={quickReplyDraftRows(quickReplies, draft)}
             value={draft}
             onChange={(e) => onDraftChange(e.target.value)}
@@ -971,7 +975,7 @@ export default function CustomerSmsPanel({
       <div role="status" aria-live="polite" className="sr-only">{liveNote}</div>
 
       <CustomerSmsComposer
-        name={name}
+        customerId={customerId} name={name}
         phone={phone}
         draft={draft}
         sending={sending}

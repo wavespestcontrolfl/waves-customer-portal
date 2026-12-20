@@ -200,10 +200,12 @@ describe("FocusedBoxMic", () => {
     expect(document.body.textContent).not.toContain("lost words");
   });
 
-  it("offers to resend a dropped recording when the box is still open and editable", async () => {
+  it("shows an inline Not transcribed retry bar on dropped clips without blocking confirm/alert and resends on Try again", async () => {
     stubServer({ available: true });
     const confirm = vi.fn(() => true);
+    const alertSpy = vi.fn();
     vi.stubGlobal("confirm", confirm);
+    vi.stubGlobal("alert", alertSpy);
     await mount(<textarea aria-label="notes" defaultValue="" />);
     await focusBox();
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
@@ -211,10 +213,57 @@ describe("FocusedBoxMic", () => {
     await act(async () => { fireEvent.click(stop); });
     await waitFor(() => expect(clipRequests).toHaveLength(1));
     await act(async () => { rejectClip(new TypeError("Load failed")); });
-    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    const retryBar = await screen.findByTestId("focused-mic-retry-bar");
+    expect(retryBar).toHaveTextContent(/Not transcribed/);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(alertSpy).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
     await waitFor(() => expect(clipRequests).toHaveLength(2));
     await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "Resent note" }) }); });
     await waitFor(() => expect(screen.getByLabelText("notes")).toHaveValue("Resent note"));
+  });
+
+  it("holds transcription behind an Insert recording bar when the box was edited during upload, and supports 1-tap Tidy + Use raw", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      if (String(url).includes("/availability")) return { ok: true, json: async () => ({ available: true, tidyAvailable: true }) };
+      if (String(url).includes("/tidy")) return { ok: true, json: async () => ({ text: "Dictated tail.", cleaned: true }) };
+      clipRequests.push(String(url));
+      return new Promise((r, reject) => { resolveClip = r; rejectClip = reject; });
+    }));
+    await mount(<textarea aria-label="notes" defaultValue="Start" />);
+    const box = screen.getByLabelText("notes");
+    await focusBox();
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Stop dictation" })); });
+    await waitFor(() => expect(clipRequests).toHaveLength(1));
+    fireEvent.change(box, { target: { value: "Start plus newer edit" } });
+    await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "um dictated tail" }) }); });
+    expect(await screen.findByTestId("focused-mic-pending-insert-bar")).toHaveTextContent(/Box edited while transcribing/);
+    expect(box).toHaveValue("Start plus newer edit");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Insert recording" })); });
+    expect(box).toHaveValue("Start plus newer edit um dictated tail");
+    await act(async () => { fireEvent.click(await screen.findByTestId("focused-mic-tidy")); });
+    await waitFor(() => expect(box).toHaveValue("Start plus newer edit Dictated tail."));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Use raw" })); });
+    expect(box).toHaveValue("Start plus newer edit um dictated tail");
+  });
+
+  it("passes channel=sms, data-dictation-customer-id, and data-dictation-phone for quick SMS inputs", async () => {
+    const headersSeen = [];
+    vi.stubGlobal("fetch", vi.fn(async (url, opts) => {
+      if (String(url).includes("/availability")) return { ok: true, json: async () => ({ available: true }) };
+      clipRequests.push(String(url));
+      headersSeen.push(opts?.headers || {});
+      return new Promise((r, reject) => { resolveClip = r; rejectClip = reject; });
+    }));
+    await mount(<textarea aria-label="quick sms" data-dictation-channel="sms" data-dictation-customer-id="11111111-1111-4111-8111-111111111111" data-dictation-phone="+19415550123" defaultValue="" />);
+    await focusBox("quick sms");
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Stop dictation" })); });
+    await waitFor(() => expect(clipRequests).toHaveLength(1));
+    expect(clipRequests[0]).toContain("customer_id=11111111-1111-4111-8111-111111111111");
+    expect(clipRequests[0]).toContain("channel=sms");
+    expect(headersSeen[0]["X-Dictation-Phone"]).toBe("+19415550123");
   });
 
   it("shows timer, level meter, and Cancel button while recording; Cancel and Escape discard without uploading", async () => {

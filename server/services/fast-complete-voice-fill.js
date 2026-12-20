@@ -1817,6 +1817,26 @@ function transcriptionPrompt(ctx) {
   return `A ${trade} technician describing a completed visit. Product names that may be said: ${list}. Other words that may be said: ${ctx.sheetWords || TRANSCRIBE_SHEET_WORDS}.`;
 }
 
+const TRANSCRIBE_KEYWORDS_MAX = 40;
+const TRANSCRIBE_KEYWORD_MAX_CHARS = 40;
+
+function transcriptionKeywordsForVisit(ctx) {
+  const seen = new Set();
+  const out = [];
+  for (const product of ctx?.products || []) {
+    for (const raw of [product?.name, ...(product?.aliases || [])]) {
+      const clean = String(raw || '').trim();
+      if (!clean || clean.length > TRANSCRIBE_KEYWORD_MAX_CHARS) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(clean);
+      if (out.length >= TRANSCRIBE_KEYWORDS_MAX) return out;
+    }
+  }
+  return out;
+}
+
 /**
  * A recorded clip as words, heard with the sheet's own product names.
  * Returns { ok: true, text } or { ok: false, reason: transcription_failed |
@@ -1824,11 +1844,13 @@ function transcriptionPrompt(ctx) {
  */
 async function hearClip(context, { audio, mimeType, filename, durationSeconds = 0 }, transcribe) {
   const { transcribeWithOpenAI, isImplausibleTranscript } = require('./call-recording-processor');
+  const keywords = transcriptionKeywordsForVisit(context);
   let heard;
   try {
     heard = await (transcribe || transcribeWithOpenAI)(audio, {
       model: process.env.OPENAI_VOICE_FILL_TRANSCRIBE_MODEL || VOICE_FILL_TRANSCRIBE_MODEL,
       prompt: transcriptionPrompt(context),
+      ...(keywords.length ? { keywords } : {}),
       mimeType,
       filename,
       // silence is an answer (nothing_heard), not a provider failure
@@ -1932,6 +1954,8 @@ module.exports = {
   transcribeVisitClip,
   voiceProductsFromNote,
   transcriptionPrompt,
+  transcriptionKeywordsForVisit,
+  hearClip,
   // The word-list pieces the general staff dictation (services/dictation-word-list.js) shares.
   VOICE_FILL_TRANSCRIBE_MODEL,
   TRANSCRIBE_PROMPT_MAX_CHARS,
