@@ -30,13 +30,14 @@ describe("Admin billing failure and draft boundaries", () => {
     });
     vi.stubGlobal("fetch", fetch);
     renderRecovery();
-    await screen.findByText("Recovery unavailable");
-    expect(screen.queryByText("$0.00")).not.toBeInTheDocument();
-    expect(screen.queryByText("No outstanding balances.")).not.toBeInTheDocument();
+    await screen.findByText("Visits couldn't be loaded.");
+    const uninvoiced = within(screen.getByText("Uninvoiced").parentElement);
+    expect(uninvoiced.queryByText("$0.00")).not.toBeInTheDocument();
+    expect(screen.queryByText("No uninvoiced visits in this window.")).not.toBeInTheDocument();
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await screen.findByText("No outstanding balances.");
-    expect(screen.getAllByText("$0.00").length).toBeGreaterThan(0);
+    await screen.findByText("No uninvoiced visits in this window.");
+    expect(uninvoiced.getByText("$0.00")).toBeInTheDocument();
     expect(fetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
   });
 

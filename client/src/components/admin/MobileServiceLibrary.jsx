@@ -600,16 +600,18 @@ function DiscountEditPanel({ discount, onCancel, onSaved }) {
 }
 
 // ── All Services view ───────────────────────────────────────────────────
-function ServiceCatalogActions({ onAdd, onOpenCategories, creating, expandedId }) {
+function ServiceCatalogActions({ showAdd = true, onAdd, onOpenCategories, creating, expandedId }) {
   return (
     <div className="mb-3 flex gap-2">
-      <Button
-        variant={creating || expandedId !== null ? "secondary" : "primary"}
-        onClick={onAdd}
-        className="flex-1"
-      >
-        Add Service
-      </Button>
+      {showAdd && (
+        <Button
+          variant={creating || expandedId !== null ? "secondary" : "primary"}
+          onClick={onAdd}
+          className="flex-1"
+        >
+          Add Service
+        </Button>
+      )}
       <Button
         variant="secondary"
         onClick={onOpenCategories}
@@ -621,7 +623,29 @@ function ServiceCatalogActions({ onAdd, onOpenCategories, creating, expandedId }
   );
 }
 
-function AllServicesView({ onOpenCategories }) {
+function useMobileCatalogHeaderAction(onSecondaryNav, setCreating, setExpandedId) {
+  const onAdd = useCallback(() => {
+    setCreating(true);
+    setExpandedId(null);
+  }, [setCreating, setExpandedId]);
+  useEffect(() => {
+    if (!onSecondaryNav) return undefined;
+    onSecondaryNav({
+      actions: [
+        {
+          key: "add-service",
+          label: "Add Service",
+          icon: Plus,
+          onClick: onAdd,
+        },
+      ],
+    });
+    return () => onSecondaryNav(null);
+  }, [onSecondaryNav, onAdd]);
+  return onAdd;
+}
+
+function AllServicesView({ onOpenCategories, onSecondaryNav }) {
   const [services, setServices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
@@ -629,6 +653,7 @@ function AllServicesView({ onOpenCategories }) {
   const [status, setStatus] = useState("active");
   const [creating, setCreating] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, setCreating, setExpandedId);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -676,12 +701,10 @@ function AllServicesView({ onOpenCategories }) {
   return (
     <div className="mx-auto max-w-[640px] pb-10">
       <ServiceCatalogActions
+        showAdd={!onSecondaryNav}
         creating={creating}
         expandedId={expandedId}
-        onAdd={() => {
-          setCreating(true);
-          setExpandedId(null);
-        }}
+        onAdd={openCreateForm}
         onOpenCategories={onOpenCategories}
       />
       {creating && (
@@ -1073,6 +1096,7 @@ export default function MobileServiceLibrary({
   initialView = "services",
   resetToken = 0,
   onBackToCatalog,
+  onSecondaryNav,
 }) {
   const [view, setView] = useState(() => resolveMobileView(initialView));
 
@@ -1085,7 +1109,12 @@ export default function MobileServiceLibrary({
     else setView("services");
   };
 
-  let content = <AllServicesView onOpenCategories={() => setView("categories")} />;
+  let content = (
+    <AllServicesView
+      onOpenCategories={() => setView("categories")}
+      onSecondaryNav={onSecondaryNav}
+    />
+  );
   if (view === "categories") content = <CategoriesView onBack={() => setView("services")} />;
   if (view === "discounts") content = <DiscountsView onBack={backToCatalog} />;
   return (

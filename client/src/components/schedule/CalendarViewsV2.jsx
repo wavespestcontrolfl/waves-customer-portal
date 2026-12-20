@@ -1,3 +1,4 @@
+import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 /**
  * CalendarViewsV2.jsx
@@ -322,7 +323,7 @@ function MonthServiceChip({ service, onViewCustomer }) {
       {...attributes}
       {...(dragDisabled ? {} : listeners)}
       className={cn(
-        'text-14 truncate leading-tight select-none px-1.5 py-0.5 rounded-[3px] font-medium',
+        'min-w-0 flex-1 text-14 truncate leading-tight select-none px-1.5 py-0.5 rounded-[3px] font-medium',
         dragDisabled ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing',
         completed && 'bg-zinc-200 text-zinc-500 line-through',
         service.status === 'skipped' && 'bg-alert-bg text-alert-fg',
@@ -393,7 +394,10 @@ function MonthDayCell({ day, di, onDateClick, onViewCustomer }) {
           blue pill, mirroring the swimlane block palette. */}
       <div className="hidden md:block space-y-1">
         {day.services.slice(0, 6).map((s) => (
-          <MonthServiceChip key={s.id} service={{ ...s, scheduledDate: day.date }} onViewCustomer={onViewCustomer} />
+          <div key={s.id} className="flex items-center gap-1">
+            <MonthServiceChip service={{ ...s, scheduledDate: day.date }} onViewCustomer={onViewCustomer} />
+            <VisitDetailsButton service={{ ...s, scheduledDate: day.date }} />
+          </div>
         ))}
       </div>
       {day.count > 6 && (

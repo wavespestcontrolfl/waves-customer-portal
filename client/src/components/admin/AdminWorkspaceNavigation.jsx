@@ -110,7 +110,7 @@ export function PinnedWorkspaceLinks({ onNavigate, source = 'sidebar' }) {
   if (!pinnedItems.length) return null;
   return <div role="group" aria-label="Pinned pages" className="mb-2">
     <h2 className="admin-nav-section-label m-0 px-3 pb-1 pt-2 text-14 font-medium">Pinned</h2>
-    {pinnedItems.map((item) => <WorkspaceLink key={item.id} item={item} source={source} active={selection.itemId === item.id} onNavigate={onNavigate}>
+    {pinnedItems.map((item) => <WorkspaceLink key={item.id} item={item} source={source} active={source !== 'more' && selection.itemId === item.id} onNavigate={onNavigate}>
       <Pin size={16} className="shrink-0" aria-hidden /><span>{item.label}</span>
     </WorkspaceLink>)}
   </div>;

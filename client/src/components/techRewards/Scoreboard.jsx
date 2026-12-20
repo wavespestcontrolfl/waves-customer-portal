@@ -10,6 +10,7 @@ import { adminFetch } from '../../lib/adminFetch';
 import useTechScoreboard from '../../hooks/useTechScoreboard';
 import { centsToDollars, dayLabel } from '../payroll/payrollFormat';
 import { FridayPayCard, LeanScoreboardTopCards } from './TechLeanScoreboardCards';
+import PersonalScorecard from './PersonalScorecard';
 import YearStatement from './YearStatement';
 
 // Tech Scorecard v2 (PR 8 of 8, owner rulings 2026-11-27 / 2026-11-28 Waterfall flat-cap lock).
@@ -103,9 +104,12 @@ function reviewNoteText(reviews) {
   return `${reviews.count} confirmed Google ${reviews.count === 1 ? 'review' : 'reviews'} · ${rateWords}${capWords}${stepFlag}.`;
 }
 
-function MoneySummaryCard({ scoreboard }) {
+function MoneySummaryCard({ scoreboard, personal = false }) {
   const { moneyThisMonth, reviews, commission } = scoreboard;
-  const monthlyBonusNote = moneyThisMonth.monthlyBonusEligible === false
+  const monthlyBonusNote = personal
+    ? (moneyThisMonth.monthlyBonusPaid ? 'Paid' : moneyThisMonth.monthlyBonusEligible === false ? 'Not eligible' :
+      moneyThisMonth.monthlyBonusPayDate ? `Estimate for ${dayLabel(moneyThisMonth.monthlyBonusPayDate)}. Must be employed on payday.` : 'Estimate only')
+    : moneyThisMonth.monthlyBonusEligible === false
     ? 'Monthly score bonuses begin Jan 2027.'
     : moneyThisMonth.monthlyBonusPaid
       ? 'Paid on your paycheck.'
@@ -113,8 +117,8 @@ function MoneySummaryCard({ scoreboard }) {
         ? `Estimate. Paid ${dayLabel(moneyThisMonth.monthlyBonusPayDate)} if employed on payday.`
         : 'Score 80+ for Silver ($100) or 90+ for Gold ($200).';
 
-  return <Card className="grid gap-4 p-4" aria-label="Money earned this month">
-    <h3 className="m-0 text-ui-title font-semibold waves-heading">Money earned — {scoreboard.monthLabel}</h3>
+  return <Card className="grid gap-4 p-4" aria-label={personal ? 'Monthly reward details' : 'Money earned this month'}>
+    <h3 className="m-0 text-ui-title font-semibold waves-heading">{personal ? 'Reward details' : 'Money earned'} — {scoreboard.monthLabel}</h3>
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <Stat
         label="Total rewards this month"
@@ -329,17 +333,23 @@ export default function Scoreboard() {
   const board = useTechScoreboard(selectedMonth);
   if (board.status === 'off') return null;
 
-  return <UiSurface density="comfortable">
-    <Card className="grid gap-3 p-4" aria-label="Scoreboard">
-      <div>
-        <h2 className="m-0 text-ui-title font-semibold waves-heading">Scoreboard</h2>
-        <p className="m-0 text-ui-caption text-ink-secondary">Your own monthly score, streaks, and rewards. Final amounts are confirmed on payroll.</p>
-      </div>
-      {board.status === 'loading' && <p role="status" className="m-0">Loading…</p>}
-      {board.status === 'error' && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{board.error}</p>}
-      {board.status === 'ready' && <ScoreboardView scoreboard={board.scoreboard} onMonthChange={setSelectedMonth} />}
-      {board.status !== 'loading' && <YearStatement path="/tech/rewards-scoreboard/year-statement" />}
-    </Card>
+  const data = board.scoreboard;
+  return <UiSurface density="touch" aria-label="Scoreboard">
+    {board.status === 'loading' && <p role="status">Loading…</p>}
+    {board.status === 'error' && <p role="alert" className="text-alert-fg">{board.error}</p>}
+    {board.status === 'ready' && <PersonalScorecard
+      key={`${data.technician.id}:${data.month}`} board={data} onMonthChange={setSelectedMonth}
+      parts={<PartsCard parts={data.monthly.parts || []} />}
+      history={<div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+        {data.streak.chips.map(chip => <MonthChip key={chip.month} chip={chip} />)}
+      </div>}
+      notice={<InstantReviewNotice reviews={data.reviews} monthLabel={data.monthLabel} />}
+      privateDetails={<>
+        <MoneySummaryCard scoreboard={data} personal />
+        <StayBonusCard stayBonus={data.stayBonus} />
+        <YearStatement path="/tech/rewards-scoreboard/year-statement" />
+      </>}
+    />}
   </UiSurface>;
 }
 

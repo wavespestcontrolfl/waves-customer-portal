@@ -100,7 +100,7 @@ describe('Lean Scoreboard v3 UI cards', () => {
     expect(screen.getByText(/off-duty time is yours/i)).toBeInTheDocument();
     expect(screen.getByText('2 cancel exempt')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: /Route ring: 8 of 9/i })).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: /Quality ring: 8 of 8/i })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /On time ring: 8 of 8/i })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: /Reports ring: 8 of 8/i })).toBeInTheDocument();
   });
 
@@ -141,7 +141,7 @@ describe('Lean Scoreboard v3 UI cards', () => {
       </MemoryRouter>,
     );
     expect(screen.getByLabelText("Today's win card")).toBeInTheDocument();
-    expect(screen.getByText(/10% live \(Builder preview\) · 7 plans \(90d\) · 5 to Closer/i)).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/10%|preview|to Closer/i);
     expect(screen.getByRole('link', { name: 'Full scoreboard' })).toHaveAttribute('href', '/admin/timetracking?tab=scoreboard');
     expect(container.textContent).not.toMatch(/\$/);
   });
@@ -172,9 +172,9 @@ describe('Lean Scoreboard v3 UI cards', () => {
       });
     });
     render(<MemoryRouter><TechFieldWinCardSlot /></MemoryRouter>);
-    expect(await screen.findByText(/Today's win card · On shift/i)).toBeInTheDocument();
+    expect(await screen.findByText(/My scoreboard · On shift/i)).toBeInTheDocument();
     window.dispatchEvent(new CustomEvent('waves:time-clock-changed'));
-    expect(await screen.findByText(/Today's win card · Paused at clock-out/i)).toBeInTheDocument();
+    expect(await screen.findByText(/My scoreboard · Paused at clock-out/i)).toBeInTheDocument();
     expect(boardCalls).toBe(2);
   });
 });
