@@ -11,7 +11,7 @@ export default function Verdict({ verdict }) {
   return (
     <div className="mt-3 flex items-start gap-2 border-0 border-t border-solid border-[var(--border-default)] pt-3 text-ui-caption">
       <span
-        className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", verdict.tone === "bad" ? "bg-alert-fg" : "bg-[var(--text-tertiary)]")}
+        className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", verdict.tone === "bad" ? "bg-[var(--waves-ring-alert)]" : "bg-[var(--text-tertiary)]")}
         aria-hidden="true"
       />
       <div className="min-w-0">
