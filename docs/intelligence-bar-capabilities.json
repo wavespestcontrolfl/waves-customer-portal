@@ -13126,22 +13126,6 @@
       "status": "unmapped"
     },
     {
-      "id": "4e83348f5e6b0b5c2f289934",
-      "module": "ProjectsPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/ProjectsPage.jsx",
-        "line": 2103,
-        "handler": "handleAiWrite"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/projects/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "4okQ6dKK3LyeLaE7BZbQm70ER0w6zJs9tH8RDPnWtr4",
-      "status": "unmapped"
-    },
-    {
       "id": "4e8bbb99e9cd1a62f00fce1e",
       "module": "SchedulePage.jsx",
       "ui": {
@@ -41357,22 +41341,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "BVFAnG2Jc_IObXvjHR1ivYafRphZCWaeT31smYgZtOs",
-      "status": "unmapped"
-    },
-    {
-      "id": "f2b342f0288d9fe97bad86de",
-      "module": "ProjectsPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/ProjectsPage.jsx",
-        "line": 2147,
-        "handler": "handleClose"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/projects/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "z-7tkWnGubgqWS8hNG6mxyVUcIRwaG_agFqLVhhpmE0",
       "status": "unmapped"
     },
     {

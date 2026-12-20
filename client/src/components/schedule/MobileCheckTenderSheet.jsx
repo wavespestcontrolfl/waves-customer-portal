@@ -134,12 +134,12 @@ export default function MobileCheckTenderSheet({
           {recorded ? 'Done' : saving ? 'Recording…' : 'Record Payment'}
         </Button>
         {recorded && (
-          <div className="text-zinc-900" style={{ fontSize: 16, marginTop: 12, textAlign: 'center' }}>
+          <div role="status" className="mt-3 rounded-lg bg-surface-hover px-3 py-3 text-center text-16 text-ink-primary break-words">
             Payment recorded. No receipt went out for this payment.
           </div>
         )}
         {error && (
-          <div className="text-alert-fg" style={{ fontSize: 14, marginTop: 10, textAlign: 'center' }}>
+          <div role="alert" className="mt-3 text-center text-14 text-alert-fg break-words">
             {error}
           </div>
         )}

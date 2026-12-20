@@ -7,17 +7,22 @@ import { registerLeaveGuard } from "../lib/navigation-guard";
 // in-app anchor clicks (document click capture), and browser Back/Forward
 // (popstate capture using BrowserRouter's history.state.idx).
 // `samePageKeepsWork`: for a page whose other URLs leave the editor open, so
-// only leaving the page asks.
+// only leaving the page asks. A function answers for one URL of the page, for a
+// page where some of them close the editor.
 export function useUnsavedLeaveGuard(dirty, message = "Leave with unsaved changes?", { samePageKeepsWork = false } = {}) {
   // This page's place in the history. A push inside the page fires no popstate,
   // so the place is read again after every settled route change.
   const { key } = useLocation();
   const entryIndex = useRef();
   useEffect(() => { entryIndex.current = window.history.state?.idx; }, [key]);
+  const keepsWork = useRef(samePageKeepsWork);
+  useEffect(() => { keepsWork.current = samePageKeepsWork; });
   useEffect(() => {
     if (!dirty) return undefined;
     const confirmLeave = () => window.confirm(message);
     const pagePath = window.location.pathname;
+    const staysOpen = (url) => url.pathname === pagePath
+      && (typeof keepsWork.current === "function" ? keepsWork.current(url) : keepsWork.current);
     const beforeUnload = (event) => {
       event.preventDefault();
       event.returnValue = "";
@@ -28,7 +33,7 @@ export function useUnsavedLeaveGuard(dirty, message = "Leave with unsaved change
       // through here: this page stays, or the browser asks by itself.
       if (!link || link.target === "_blank" || link.hasAttribute("download") || link.origin !== window.location.origin) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      if (link.pathname === pagePath && (samePageKeepsWork || (link.hash && link.search === window.location.search))) return;
+      if (staysOpen(new URL(link.href)) || (link.pathname === pagePath && link.hash && link.search === window.location.search)) return;
       if (!confirmLeave()) {
         event.preventDefault();
         event.stopPropagation();
@@ -44,7 +49,7 @@ export function useUnsavedLeaveGuard(dirty, message = "Leave with unsaved change
       const nextIndex = event.state?.idx;
       if (!Number.isInteger(entryIndex.current) || !Number.isInteger(nextIndex) || entryIndex.current === nextIndex) return;
       // The browser has already moved to the other URL here.
-      if ((samePageKeepsWork && window.location.pathname === pagePath) || confirmLeave()) {
+      if (staysOpen(new URL(window.location.href)) || confirmLeave()) {
         entryIndex.current = nextIndex;
         return;
       }
@@ -62,5 +67,5 @@ export function useUnsavedLeaveGuard(dirty, message = "Leave with unsaved change
       document.removeEventListener("click", guardLink, true);
       unregister();
     };
-  }, [dirty, message, samePageKeepsWork]);
+  }, [dirty, message]);
 }

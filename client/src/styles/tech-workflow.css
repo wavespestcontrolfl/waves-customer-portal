@@ -948,3 +948,35 @@
   min-width: 18px;
   min-height: 18px;
 }
+
+.tech-estimate-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.tech-estimate-controls { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.tech-estimate-controls .tech-estimate-options {
+  flex: 1;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 4px;
+  scrollbar-width: thin;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 4px;
+}
+.tech-estimate-controls .tech-estimate-options > button {
+  flex: none;
+  max-width: 100%;
+  white-space: normal;
+  scroll-snap-align: start;
+}
+.tech-estimate-arrow {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--tech-btn-border);
+  border-radius: var(--tech-btn-radius);
+  color: var(--tech-text);
+  background: var(--tech-btn-bg);
+  cursor: pointer;
+}
+.tech-estimate-arrow:disabled { opacity: .45; cursor: default; }

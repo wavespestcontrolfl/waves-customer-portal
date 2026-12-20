@@ -31,7 +31,7 @@ const { inferEstimateServiceLines, serviceKeysFromText, SERVICE_LINE_LABELS } = 
 // Canonical win/loss helpers (estimate-winloss.js owns the fallback chains and
 // the excluded-disposition rule; this card must never carry its own copy).
 const { sentAnchorMs, resolutionDateMs, effectiveDisposition, excludedFromRatesRow, isBookedOtherWayRow } = require('./estimate-winloss');
-const { parseETDateTime } = require('../utils/datetime-et');
+const { formatETDateWithYear, parseETDateTime } = require('../utils/datetime-et');
 
 const DAY_MS = 86400000;
 const RESOLVED_STATUSES = ['accepted', 'declined', 'expired'];
@@ -394,7 +394,7 @@ async function computeServiceLines(win, { now = new Date(), adWin = win } = {}) 
     guard('Cost per new customer', async () => buildCac(await fetchLeadRows(adWin))),
   ]);
 
-  if (adWin.from !== win.from) caveats.push(`Cost per new customer uses lead data from ${adWin.from} (attribution baseline); the other columns use the full period.`);
+  if (adWin.from !== win.from) caveats.push(`Cost per new customer uses lead data since ${formatETDateWithYear(adWin.from)}; the other columns use the full period.`);
   return { period: win, adPeriod: adWin, lines: assembleLines({ close, retention, cac }), caveats };
 }
 

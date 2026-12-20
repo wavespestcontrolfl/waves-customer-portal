@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActionFeedback,
@@ -162,12 +163,12 @@ function PolicyItemsList({ items, approvedItems, onToggle, readOnly }) {
                 disabled={disabled}
                 onChange={() => item.itemKey && onToggle(item.itemKey)}
               />
-              <div className="text-ui-caption text-ink-secondary ml-[24px] mt-[2px]">
+              <div className="text-ui-body text-ink-secondary ml-[24px] mt-[2px]">
                 SKU {item.vendorSku || "missing"} · {formatStock(item)} · Reorder{" "}
                 {item.reorderQuantity ?? "—"} · {formatPrice(item.unitPrice)}
               </div>
               {!item.eligible && (
-                <div className="text-ui-caption text-amber-800 ml-[24px] mt-[2px]">
+                <div className="text-ui-body text-warn-fg ml-[24px] mt-[2px]">
                   Needs &ldquo;Reorder when low&rdquo; enabled and an approved Sticker Mule price row before enabling.
                 </div>
               )}
@@ -178,7 +179,7 @@ function PolicyItemsList({ items, approvedItems, onToggle, readOnly }) {
       {orphanKeys.map((orphanKey) => (
         <div
           key={orphanKey}
-          className="rounded border-hairline border-amber-300 bg-amber-50 px-[10px] py-[8px]"
+          className="rounded border-hairline border-warn-fg bg-warn-bg px-[10px] py-[8px]"
         >
           <Checkbox
             label={`${orphanKey} (no longer eligible in catalog — uncheck to remove)`}
@@ -199,7 +200,7 @@ function InFlightOrdersNotice({ orders }) {
     .join(", ");
   return (
     <ActionFeedback error>
-      An automatic Sticker Mule order is already in flight right now: {summary}. Wait for it to finish on the Restock tab below before ordering by hand.
+      An automatic Sticker Mule order is already in flight right now: {summary}. Wait for it to finish on the Restock tab before ordering by hand.
     </ActionFeedback>
   );
 }
@@ -225,7 +226,7 @@ function OutstandingOrdersNotice({ orders }) {
     <>
       {confirmed.length > 0 && (
         <ActionFeedback error>
-          Open automatic Sticker Mule order(s) already exist: {formatOrderSummary(confirmed)}. Check or receive them on the Restock tab below before ordering by hand.
+          Open automatic Sticker Mule order(s) already exist: {formatOrderSummary(confirmed)}. Check or receive them on the Restock tab before ordering by hand.
         </ActionFeedback>
       )}
       {uncertain.length > 0 && (
@@ -279,7 +280,7 @@ function PolicyEditorForm({
       {itemsLoadError && (
         <ActionFeedback error>
           The Sticker Mule item catalog could not load right now. You can still turn auto-reorder off; reload the list before turning it on.{" "}
-          <Button type="button" variant="secondary" className="ml-[8px]" onClick={onReload}>
+          <Button type="button" variant="primary" className="ml-[8px]" onClick={onReload}>
             Reload list
           </Button>
         </ActionFeedback>
@@ -287,7 +288,7 @@ function PolicyEditorForm({
       {itemsRefreshError && !itemsLoadError && (
         <ActionFeedback>
           Settings saved, but the Sticker Mule item list could not refresh right now.{" "}
-          <Button type="button" variant="secondary" className="ml-[8px]" onClick={onReload}>
+          <Button type="button" variant="primary" className="ml-[8px]" onClick={onReload}>
             Reload list
           </Button>
         </ActionFeedback>
@@ -300,13 +301,12 @@ function PolicyEditorForm({
         onChange={(e) => setEnabled(e.target.checked)}
       />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-[12px] max-w-[440px]">
+      <div className="grid grid-cols-2 gap-2 md:max-w-[440px]">
         <Field label="Per-order limit ($)" htmlFor="sm-per-order-limit">
           <Input
             id="sm-per-order-limit"
             type="text"
             inputMode="decimal"
-            placeholder="350.00"
             value={perOrderText}
             disabled={readOnly}
             onChange={(e) => setPerOrderText(e.target.value)}
@@ -317,7 +317,6 @@ function PolicyEditorForm({
             id="sm-monthly-limit"
             type="text"
             inputMode="decimal"
-            placeholder="600.00"
             value={monthlyText}
             disabled={readOnly}
             onChange={(e) => setMonthlyText(e.target.value)}
@@ -337,7 +336,7 @@ function PolicyEditorForm({
         />
       </div>
 
-      <div className="rounded border-hairline border-zinc-200 bg-zinc-50 px-[12px] py-[10px] text-ui-caption text-ink-secondary">
+      <div className="rounded border-hairline border-zinc-200 bg-zinc-50 px-[12px] py-[10px] text-ui-body text-ink-secondary">
         <strong className="text-zinc-900">Sole-buyer rule:</strong> {soleBuyerRule}
       </div>
 
@@ -345,7 +344,7 @@ function PolicyEditorForm({
         <ActionFeedback error>
           {saveError}
           {conflict && (
-            <Button type="button" variant="secondary" className="ml-[8px]" onClick={onReload}>
+            <Button type="button" variant="primary" className="ml-[8px]" onClick={onReload}>
               Reload latest
             </Button>
           )}
@@ -354,13 +353,13 @@ function PolicyEditorForm({
 
       <div className="flex items-center gap-[10px] flex-wrap">
         {canEdit && (
-          <Button type="submit" variant="primary" disabled={saving}>
+          <Button type="submit" variant="primary" disabled={saving} className="w-full md:w-auto">
             {saving ? "Saving…" : "Save Sticker Mule settings"}
           </Button>
         )}
         {policy?.updatedAt && (
-          <span className="text-ui-caption text-ink-secondary">
-            Revision {policy.revision} · Saved {formatSavedAtET(policy.updatedAt)}
+          <span className="text-ui-body text-ink-secondary">
+            Saved {formatSavedAtET(policy.updatedAt)}
           </span>
         )}
       </div>
@@ -370,10 +369,10 @@ function PolicyEditorForm({
 
 function policyStatusBadge(policy) {
   if (!policy) return null;
-  if (policy.invalid) return { text: "Invalid (Off)", variant: "warning" };
+  if (policy.invalid) return { text: "Invalid (Off)", tone: "warn" };
   return policy.enabled
-    ? { text: "On", variant: "success" }
-    : { text: "Off", variant: "neutral" };
+    ? { text: "On", tone: "accent" }
+    : { text: "Off", tone: "neutral" };
 }
 
 // Owner-only live database switch & spend caps for Sticker Mule auto-reorder
@@ -451,8 +450,8 @@ export default function StickerMuleAutoOrderCard({ showToast, refreshId, ordersR
     };
   }, [load, refreshId]);
 
-  // Refresh only the live order warnings after a Restock receipt or vendor
-  // cancellation without clobbering unsaved policy edits.
+  // Refresh the live order warnings and the items' stock after a Restock receipt
+  // or vendor cancellation without clobbering unsaved policy edits.
   useEffect(() => {
     if (!ordersRefreshId) return undefined;
     const seq = ++ordersSeq.current;
@@ -461,6 +460,7 @@ export default function StickerMuleAutoOrderCard({ showToast, refreshId, ordersR
         if (seq !== ordersSeq.current || !data) return;
         setInFlightOrders(toList(data.inFlightOrders));
         setOutstandingOrders(toList(data.outstandingOrders));
+        if (catalogLoadedRef.current && Array.isArray(data.items) && !data.itemsLoadError) setItems(data.items);
       })
       .catch(() => {});
     return () => {
@@ -513,17 +513,10 @@ export default function StickerMuleAutoOrderCard({ showToast, refreshId, ordersR
   const badge = policyStatusBadge(policy);
 
   return (
-    <Card className="p-5 mb-3" data-testid="stickermule-auto-order-card">
-      <div className="flex items-start justify-between gap-[12px] flex-wrap mb-[12px]">
-        <div>
-          <div className="flex items-center gap-[8px] flex-wrap">
-            <h3 className="m-0 text-zinc-900">Sticker Mule auto-reorder</h3>
-            {badge && <Badge variant={badge.variant}>{badge.text}</Badge>}
-          </div>
-          <p className="[margin:4px_0_0] text-ink-secondary text-ui-body">
-            Live database switch and spending limits. Changes apply right away with no deploy.
-          </p>
-        </div>
+    <Card className="p-4 mb-3" data-testid="stickermule-auto-order-card">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <h2 className="inv-detail-title !m-0">Sticker Mule auto-reorder</h2>
+        {badge && <Badge tone={badge.tone}>{badge.text}</Badge>}
       </div>
 
       {loading ? (

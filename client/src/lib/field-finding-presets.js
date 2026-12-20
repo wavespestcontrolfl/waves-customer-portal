@@ -11,7 +11,7 @@ export const SPOT_FLAG_CHOICES = [
   { key: 'termite', label: 'Termite Control' },
   { key: 'pest_control', label: 'Pest Control' },
   { key: 'tree_shrub', label: 'Tree & Shrub' },
-  { key: 'other', label: 'Other yard issue' },
+  { key: 'other', label: 'Other · office review' },
 ];
 
 export const FIELD_FINDING_OBSERVATIONS = {
