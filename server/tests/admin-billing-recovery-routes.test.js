@@ -497,6 +497,27 @@ describe('admin billing-recovery routes', () => {
     });
   });
 
+  test('GET /leaks fails when it cannot read prepay holds, and never lists a held visit as billable', async () => {
+    db.mockImplementation((arg) => {
+      if (typeof arg === 'object' && arg.ss) {
+        return makeQB({ rows: [{ scheduled_service_id: 'held', service_record_id: 'sr-held', service_type: 'Quarterly Pest Control Service', estimated_price: '129.00', prepaid_amount: '0', completed_at: '2026-06-18', customer_id: 'cust-1', first_name: 'Pat', last_name: 'Example', monthly_rate: '0' }] });
+      }
+      return makeQB({ rows: [] });
+    });
+    db.schema = {
+      hasColumn: jest.fn(async (_table, column) => {
+        if (column === 'paf_held_term_id') throw new Error('column read failed');
+        return true;
+      }),
+      hasTable: jest.fn().mockResolvedValue(false),
+    };
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/billing-recovery/leaks?days=90`, { headers: { Authorization: 'Bearer admin' } });
+      expect({ status: res.status, body: await res.json() }).toEqual({ status: 500, body: { error: 'Failed to load uninvoiced visits' } });
+    });
+    delete db.schema;
+  });
+
   test('GET /leaks gives every reason a visit needs review, so the page never shows a wrong one', async () => {
     const row = (id, extra) => ({
       scheduled_service_id: id, service_record_id: `sr-${id}`, service_type: 'Quarterly Pest Control Service',

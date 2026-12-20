@@ -277,16 +277,14 @@ async function unpaidPrepayBillByVisit(rows, coverage) {
   return byVisit;
 }
 
-async function hasPafHeldColumn(database = db, { throwOnError = false } = {}) {
+// A failed read throws: without this column, a visit that a prepay year holds looks billable.
+async function hasPafHeldColumn(database = db) {
   try {
     return Boolean(await database.schema.hasColumn('scheduled_services', 'paf_held_term_id'));
   } catch (err) {
-    if (throwOnError) {
-      const e = new Error('Annual-prepay hold state could not be verified — try again.');
-      e.status = 503;
-      throw e;
-    }
-    return false;
+    const e = new Error('Annual-prepay hold state could not be verified — try again.');
+    e.status = 503;
+    throw e;
   }
 }
 
@@ -651,7 +649,7 @@ router.post('/:scheduledServiceId/dismiss', requireAdmin, async (req, res) => {
   const { scheduledServiceId } = req.params;
   const reason = String(req.body.reason || '').trim().slice(0, 300) || null;
   try {
-    const pafHeldAware = await hasPafHeldColumn(db, { throwOnError: true });
+    const pafHeldAware = await hasPafHeldColumn(db);
     // Same per-visit advisory lock as POST /bill so a dismiss can't race a bill
     // (no invoice can be cut for a visit being dismissed, and vice versa). All
     // eligibility is re-validated INSIDE the lock so a stale UI / direct request

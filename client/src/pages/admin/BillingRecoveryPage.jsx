@@ -36,7 +36,6 @@ import {
   Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter,
   ActionFeedback, Field, Input, UiSurface, buttonStyles, cn,
 } from "../../components/ui";
-import { etDateString } from "../../lib/timezone";
 import { adminFetch } from "../../utils/admin-fetch";
 import { draftQuestion, reviewTags } from "./billing-recovery/reviewReasons";
 import { useRecoveryRead } from "./billing-recovery/useRecoveryRead";
@@ -79,13 +78,6 @@ export function formatDateOnly(d) {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d));
   if (!m) return String(d);
   return `${Number(m[2])}/${Number(m[3])}/${m[1]}`; // M/D/YYYY
-}
-
-// Whole days a date-only due date is past today in ET; 0 when it is not due yet.
-export function daysLate(dueDate, today = etDateString()) {
-  const due = Date.parse(`${String(dueDate || "").slice(0, 10)}T00:00:00Z`);
-  if (Number.isNaN(due)) return 0;
-  return Math.max(0, Math.round((Date.parse(`${today}T00:00:00Z`) - due) / 86400000));
 }
 
 // Timestamptz fields (e.g. completed_at) — the portal is Eastern Time, so render
@@ -362,13 +354,10 @@ function UnsentDraftsSection({ read }) {
   );
 }
 
-// Stored invoice status in words. It stays "sent" or "viewed" after the due date
-// passes, so a late bill also shows how late it is.
+// Stored invoice status in words.
 const BALANCE_STATUS_LABELS = { sent: "Sent", viewed: "Viewed", overdue: "Overdue", processing: "Payment processing" };
 
 function BalanceRow({ balance }) {
-  const late = balance.status === "processing" ? 0 : daysLate(balance.due_date); // a payment on its way is not late
-  const overdue = balance.status === "overdue"; // a card dispute sets this before the due date passes
   return (
     <div className="money-row">
       <div className="money-row-main">
@@ -380,8 +369,7 @@ function BalanceRow({ balance }) {
           >
             {balance.customer}
           </a>
-          {late > 0 && <Badge tone="alert">{late} {late === 1 ? "day" : "days"} late</Badge>}
-          {!(late > 0 && overdue) && <Badge tone={overdue ? "alert" : "neutral"}>{BALANCE_STATUS_LABELS[balance.status] || balance.status}</Badge>}
+          <Badge tone={balance.status === "overdue" ? "alert" : "neutral"}>{BALANCE_STATUS_LABELS[balance.status] || balance.status}</Badge>
         </div>
         <div className="money-subline u-nums">Due {formatDateOnly(balance.due_date)}</div>
       </div>

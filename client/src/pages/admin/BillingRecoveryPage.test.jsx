@@ -4,7 +4,7 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import BillingRecoveryPage, { formatMoney, daysSince, formatDateOnly, formatETDate, FREE_REASONS, completionDeepLink, daysLate } from "./BillingRecoveryPage";
+import BillingRecoveryPage, { formatMoney, daysSince, formatDateOnly, formatETDate, FREE_REASONS, completionDeepLink } from "./BillingRecoveryPage";
 
 const visit = { scheduled_service_id: "visit-1", customer: "Queue Customer", service_type: "Pest control", completed_at: "2026-10-20T14:00:00Z", price: 129, billable: true };
 const payloads = {
@@ -114,17 +114,6 @@ describe("completionDeepLink (status-only completions)", () => {
   });
 });
 
-describe("daysLate", () => {
-  it("counts whole ET days past a date-only due date, and never a bill that is not due yet", () => {
-    expect(daysLate("2026-12-01", "2026-12-19")).toBe(18);
-    expect(daysLate("2026-12-01T00:00:00.000Z", "2026-12-19")).toBe(18);
-    expect(daysLate("2026-12-19", "2026-12-19")).toBe(0);
-    expect(daysLate("2026-12-31", "2026-12-19")).toBe(0);
-    expect(daysLate("2027-03-13", "2027-03-15")).toBe(2); // across the clock change
-    expect(daysLate(null, "2026-12-19")).toBe(0);
-  });
-});
-
 describe("BillingRecoveryPage create draft step", () => {
   const posts = (fetchMock) => fetchMock.mock.calls.filter(([, options]) => options?.method === "POST");
   const reviewVisit = (extra) => ({ ...visit, scheduled_service_id: "visit-2", customer_id: "customer-2", customer: "Review Customer", ...extra });
@@ -224,29 +213,21 @@ describe("BillingRecoveryPage create draft step", () => {
 });
 
 describe("BillingRecoveryPage invoice aging section", () => {
-  it("shows how late a bill still stored as sent is, and opens that bill", async () => {
+  it("says each open bill's status in words, and opens that bill", async () => {
     const fetchMock = mockReads();
     const answer = fetchMock.getMockImplementation();
+    const statuses = { sent: "Sent", viewed: "Viewed", overdue: "Overdue", processing: "Payment processing" };
     fetchMock.mockImplementation(async (url, options) => (String(url).endsWith("/aging")
-      ? response({ ...payloads.aging, top_balances: [
-        { invoice_id: "invoice-late", customer: "Late Customer", status: "sent", due_date: "2026-01-05", amount: 80 },
-        { invoice_id: "invoice-next", customer: "Next Customer", status: "viewed", due_date: "2199-01-05", amount: 40 },
-        { invoice_id: "invoice-paying", customer: "Paying Customer", status: "processing", due_date: "2026-01-05", amount: 60 },
-        { invoice_id: "invoice-disputed", customer: "Disputed Customer", status: "overdue", due_date: "2199-01-05", amount: 70 },
-        { invoice_id: "invoice-undated", customer: "Undated Customer", status: "overdue", due_date: null, amount: 30 },
-      ] })
+      ? response({ ...payloads.aging, top_balances: Object.keys(statuses).map((status) => (
+        { invoice_id: `invoice-${status}`, customer: `Customer ${status}`, status, due_date: "2026-01-05", amount: 80 }
+      )) })
       : answer(url, options)));
     renderPage();
-    const late = await screen.findByRole("link", { name: "Late Customer" });
-    expect(late).toHaveAttribute("href", "/admin/invoices?invoice=invoice-late");
-    expect(late.parentElement).toHaveTextContent(/\d+ days late/);
-    expect(late.parentElement).toHaveTextContent("Sent");
-    expect(screen.getByRole("link", { name: "Next Customer" }).parentElement).not.toHaveTextContent("late");
-    const paying = screen.getByRole("link", { name: "Paying Customer" }).parentElement;
-    expect(paying).toHaveTextContent("Payment processing");
-    expect(paying).not.toHaveTextContent("late");
-    for (const name of ["Disputed Customer", "Undated Customer"]) {
-      expect(screen.getByRole("link", { name }).parentElement).toHaveTextContent("Overdue");
+    expect(await screen.findByRole("link", { name: "Customer sent" })).toBeInTheDocument();
+    for (const [status, words] of Object.entries(statuses)) {
+      const bill = screen.getByRole("link", { name: `Customer ${status}` });
+      expect(bill).toHaveAttribute("href", `/admin/invoices?invoice=invoice-${status}`);
+      expect(bill.nextSibling).toHaveTextContent(words);
     }
   });
 });
