@@ -225,7 +225,7 @@ async function matchingPayroll({ vendor, category }, from, through) {
     ['employer taxes', 'employerTaxes'], ['payroll taxes', 'employerTaxes'],
     ['employee benefits', 'employeeBenefits'], ['retirement contributions', 'retirementContributions'],
   ]);
-  const field = components.get(key) || [...components].find(([label, value]) => value !== 'total' && label.includes(key))?.[1];
+  const field = components.get(key) || [...components].find(([label]) => label.includes(key))?.[1];
   if (!field) return null;
   const payroll = await payRunTotals(db, from, through), total = payroll[field];
   return { category: field === 'total' ? WAGE_CATEGORY : key, total, deductible: total, count: payroll.checks };

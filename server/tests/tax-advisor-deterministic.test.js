@@ -61,6 +61,7 @@ const mockDb = jest.fn((table) => {
       if (table === 'tax_advisor_alerts' && dbState.failAlertSync) {
         return Promise.reject(new Error('alert query failed')).then(resolve, reject);
       }
+      if (table === 'tax_advisor_alerts') return Promise.resolve(dbState.openAlerts).then(resolve, reject);
       return Promise.resolve([]).then(resolve, reject);
     },
     catch(fn) {
@@ -114,6 +115,7 @@ beforeEach(() => {
   dbState.tablesQueried = [];
   dbState.whereClauses = [];
   dbState.inserts = [];
+  dbState.openAlerts = [];
   dbState.updates = [];
   dbState.balanceSync = { last_sync_at: '2099-01-01T12:00:00Z' };
   delete process.env.GATE_PNL_PAY_RUN_WAGES;
@@ -222,6 +224,19 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     expect(storedAlerts.row[1].action_by_date).toBe('2026-04-15');
   });
 
+  test('a duplicate manual alert cannot replace a calendar reminder or detach its filing', async () => {
+    dbState.openAlerts = [{ id: 'existing', alert_type: 'compliance', title: 'Tax filing', action_by_date: '2026-05-01', status: 'new' }];
+    const result = await TaxAdvisor.storeReport({ compliance_alerts: [
+      { alert: 'Tax  Filing', deadline: '2026-05-01', action: 'Review the calendar.' },
+      { alert: 'New item', deadline: '2026-05-03', action: 'Verify the record.' },
+    ] }, {}, null, { modelUsed: 'test-model' });
+    expect(result.syncResult).toEqual({ inserted: 1, updated: 0, dismissedDuplicates: 0 });
+    const created = dbState.inserts.find((i) => i.table === 'tax_advisor_alerts');
+    expect(created.row[0].title).toBe('New item');
+    expect(created.row[0]).not.toHaveProperty('preserveExisting');
+    expect(dbState.updates).toHaveLength(0);
+  });
+
   test('keeps legitimate $0 intact while keeping failed reads as null/unavailable', async () => {
     mockPaidRevenueForWindow.mockResolvedValue(0);
     mockSalesTaxCollectedForWindow.mockResolvedValue(0);
@@ -277,7 +292,7 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     expect(snap).toMatchObject({ ytdExpenses: 360.32, ytdDeductibleExpenses: 351.4, expenseCount: 4 });
     expect(snap.expenseCategories).toMatchObject([
       { category: 'Uncategorized', total: 110.03, deductible: 101.11 },
-      { category: 'Finalized wages and employer taxes', total: 250.29, deductible: 250.29 },
+      { category: 'Finalized payroll', total: 250.29, deductible: 250.29 },
     ]);
   });
 
@@ -317,11 +332,13 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     const result = await executeTaxTool('get_expenses', { date_from: '2026-04-01', date_to: '2026-04-14' });
     expect(result.error).toBeUndefined();
     expect(mockTotals).toHaveBeenCalledWith(mockDb, '2026-04-01', '2026-04-14');
-    expect(result.by_category).toContainEqual({ category: 'Finalized wages and employer taxes', total: 250.29, deductible: 250.29, count: 2 });
+    expect(result.by_category).toContainEqual({ category: 'Finalized payroll', total: 250.29, deductible: 250.29, count: 2 });
     expect(result.finalized_payroll).toMatchObject({ total: 250.29, count: 2 });
     const category = await executeTaxTool('get_expenses', { category: 'Payroll (counted from pay runs)' });
     expect(category.finalized_payroll).toMatchObject({ total: 250.29, count: 2 });
     mockTotals.mockResolvedValue({ total: 250.29, wages: 230, employerTaxes: 20.29, checks: 2 });
+    const payroll = await executeTaxTool('get_expenses', { category: 'pay' });
+    expect(payroll.finalized_payroll).toMatchObject({ category: 'Finalized payroll', total: 250.29 });
     const taxes = await executeTaxTool('get_expenses', { category: 'employer taxes' });
     expect(taxes.finalized_payroll).toMatchObject({ total: 20.29, deductible: 20.29 });
     mockTotals.mockResolvedValue({ total: 280.29, employeeBenefits: 30, checks: 2 });
@@ -422,6 +439,7 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     expect(mockRecordOwnerAlert).not.toHaveBeenCalled();
 
     dbState.inserts = [];
+  dbState.openAlerts = [];
     mockAnthropicCreate.mockRejectedValueOnce(new Error('provider down'));
     const thrown = await TaxAdvisor.generateWeeklyReport();
     expect(thrown.grade).toBe('N/A');

@@ -5,7 +5,7 @@ const { dateOnlyString } = require('../utils/date-only');
 // Same nullable deduction and bounds used in the quarterly estimate.
 const DEDUCTIBLE_SQL = 'LEAST(expenses.amount, GREATEST(0, COALESCE(expenses.tax_deductible_amount, expenses.amount)))';
 const CLOSED_FILING_STATUSES = ['filed', 'paid', 'skipped'];
-const WAGE_CATEGORY = 'Finalized wages and employer taxes';
+const WAGE_CATEGORY = 'Finalized payroll';
 const LEGACY_REASON = 'Legacy data-only report. Check Profit & Loss and the filing calendar for reliable amounts and dates.';
 const LEGACY_RE = /^Data-only report \(AI unavailable\)(?!\w)/i;
 const parseJsonb = (val, fb) => {

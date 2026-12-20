@@ -247,8 +247,9 @@ async function applyReportAlertSync(trx, allAlerts, now) {
 
   let updated = 0;
   const toInsert = [];
-  for (const [key, alert] of incomingByKey.entries()) {
+  for (const [key, { preserveExisting, ...alert }] of incomingByKey.entries()) {
     const keeper = keeperByKey.get(key);
+    if (keeper && preserveExisting) continue;
     if (keeper) {
       const touched = await trx('tax_advisor_alerts')
         .where({ id: keeper.id })
@@ -720,6 +721,7 @@ Please search for current FL and federal tax changes, then provide your analysis
         })),
         ...(report.compliance_alerts || []).map(a => ({
           report_id: saved.id, alert_type: 'compliance', priority: priority(a.severity),
+          preserveExisting: Boolean(options?.modelUsed),
           title: a.alert, description: text(a.action),
           action_by_date: taxDate(a.deadline),
         })),
