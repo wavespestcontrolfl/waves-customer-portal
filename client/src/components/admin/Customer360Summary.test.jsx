@@ -11,10 +11,6 @@ import { MemoryRouter } from "react-router-dom";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360ProfileV2 from "./Customer360ProfileV2";
 
-vi.mock("./StickyActionBar", async (importOriginal) => ({
-  ...await importOriginal(),
-  CustomerActionBar: () => null,
-}));
 vi.mock("./AuthenticatedCallAudio", () => ({ default: () => null }));
 vi.mock("./CustomerRequestsPanel", () => ({ default: () => null }));
 vi.mock("./CallBridgeLink", () => ({

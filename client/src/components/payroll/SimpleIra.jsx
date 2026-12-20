@@ -127,7 +127,7 @@ export function SimpleIraDialog({ call, technician, onClose, onSaved }) {
         </div>}
       </DialogBody>
       <DialogFooter>
-        <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
         <Button type="submit" disabled={busy || !form.signedOn || (saving && !form.amount.trim())}>{busy ? 'Saving…' : 'Save SIMPLE IRA'}</Button>
       </DialogFooter>
     </form>
@@ -138,7 +138,7 @@ export function SimpleIraDialog({ call, technician, onClose, onSaved }) {
 export function SimpleIraButton({ call, technician, onSaved }) {
   const [open, setOpen] = useState(false);
   return <>
-    <Button variant="secondary" onClick={() => setOpen(true)}>SIMPLE IRA</Button>
+    <Button onClick={() => setOpen(true)}>SIMPLE IRA</Button>
     {open && <SimpleIraDialog call={call} technician={technician} onClose={() => setOpen(false)} onSaved={text => { setOpen(false); onSaved(text); }} />}
   </>;
 }

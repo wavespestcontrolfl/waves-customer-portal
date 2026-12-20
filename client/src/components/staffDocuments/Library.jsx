@@ -1,3 +1,4 @@
+import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import DocumentEditor from './DocumentEditor';
@@ -20,10 +21,17 @@ function DocumentFilters({ appearance, search, onSearch, kind, onKind, at, onAt,
   return (
     <div {...appearance('tf-card tf-card-main', { ...compactBox, display: 'grid', gap: 10 })}>
       <div {...appearance('tf-docs-filter-grid', { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: 10 })}>
-        <label style={compactFieldStyle}>
-          <span {...appearance('tf-docs-label', { fontWeight: 600, color: D.accent })}>Search documents</span>
-          <input type="search" {...appearance('tf-input', inputStyle)} value={search} onChange={e => onSearch(e.target.value)} placeholder="PTO, vehicle release, complaints…" />
-        </label>
+        {appearance === officeStyle ? (
+          <span className="relative block min-w-0 self-end">
+            <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary" />
+            <input type="search" aria-label="Search documents" enterKeyHint="search" style={{ ...inputStyle, paddingLeft: 40, fontSize: 16 }} value={search} onChange={e => onSearch(e.target.value)} />
+          </span>
+        ) : (
+          <label style={compactFieldStyle}>
+            <span {...appearance('tf-docs-label', { fontWeight: 600, color: D.accent })}>Search documents</span>
+            <input type="search" {...appearance('tf-input', inputStyle)} value={search} onChange={e => onSearch(e.target.value)} placeholder="PTO, vehicle release, complaints…" />
+          </label>
+        )}
         <label style={compactFieldStyle}>
           <span {...appearance('tf-docs-label', { fontWeight: 600, color: D.accent })}>Document type</span>
           <select {...appearance('tf-input', inputStyle)} value={kind} onChange={e => onKind(e.target.value)}>
@@ -37,11 +45,11 @@ function DocumentFilters({ appearance, search, onSearch, kind, onKind, at, onAt,
       {canManage && (
         <div style={{ display: 'grid', gap: 8 }}>
           <div style={{ ...row, justifyContent: 'space-between' }}>
-            <button type="button" style={{ ...buttonStyle, padding: '6px 12px', minHeight: 40, fontSize: 14 }} aria-expanded={showHistory} onClick={() => setShowHistory(v => !v)}>
+            <button type="button" style={{ ...buttonStyle, padding: '6px 12px', minHeight: 44, fontSize: 14 }} aria-expanded={showHistory} onClick={() => setShowHistory(v => !v)}>
               {showHistory ? 'Hide history filter' : at ? 'History filter (active)' : 'History filter'}
             </button>
             {at && (
-              <button type="button" style={{ ...buttonStyle, padding: '6px 12px', minHeight: 40, fontSize: 14 }} onClick={() => onAt('')}>
+              <button type="button" style={{ ...buttonStyle, padding: '6px 12px', minHeight: 44, fontSize: 14 }} onClick={() => onAt('')}>
                 Clear date
               </button>
             )}

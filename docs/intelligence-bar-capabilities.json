@@ -34358,6 +34358,25 @@
       }
     },
     {
+      "id": "7b4b4a322321f8f8cf5395aa",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/RecurringAlertsBannerV2.jsx",
+        "line": 40,
+        "handler": "useRecurringAlerts"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/schedule/recurring-alerts",
+        "resolution": "literal_or_template"
+      },
+      "baselineFingerprint": "iIb5dQdzck2WL_J1SdaNBR9fJof_VIzg9L930rLGNK0",
+      "status": "unmapped",
+      "baselineSource": "8c6f41d3b7bc610d635bf31f6477993f72f197da",
+      "relocatedFrom": "ca8db509af6dbb938320aa16",
+      "relocationReview": "The recurring alerts GET moved from RecurringAlertsBannerV2 to useRecurringAlerts. It keeps the same path, request and permissions. Intelligence Bar support remains unverified."
+    },
+    {
       "id": "ca8db509af6dbb938320aa16",
       "module": "shared admin",
       "ui": {

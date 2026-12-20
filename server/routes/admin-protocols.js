@@ -66,6 +66,8 @@ const { tankReferenceAcrossTanks, tanksDiffer, sprayerTestWarning } = require('.
 const { spreaderForLine } = require('../services/spreader-settings');
 const { buildTruckCardsPayload } = require('../services/truck-cards-data');
 const {
+  listFieldProducts,
+  loadFieldProduct,
   listFieldServices,
   loadFieldServiceDetail,
   pdfFilenameForService,
@@ -2342,7 +2344,22 @@ function validLibrarySelection({ serviceId, month, visit, grass }) {
     && (visit == null || /^[1-9]\d?$/.test(visit));
 }
 
+async function handleProductReference(req, res) {
+  const { productId } = req.query;
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (typeof productId !== 'string' || !UUID_RE.test(productId)
+    || Object.keys(req.query).some(key => !['productId', 'reload'].includes(key))) {
+    res.status(400).json({ error: 'Invalid product selection.' });
+    return true;
+  }
+  const product = await loadFieldProduct(db, productId);
+  if (!product) res.status(404).json({ error: 'Product unavailable.' });
+  else res.json(protocolCatalogForViewer(req, { available: true, products: [product] }));
+  return true;
+}
+
 async function handleServiceLibraryQuery(req, res, protocols) {
+  if (req.query.productId != null) return handleProductReference(req, res);
   const { services, serviceId, pdf, month, visit, grass } = req.query;
   if (services !== '1' && pdf !== '1' && serviceId == null) return false;
   res.setHeader('Cache-Control', 'private, no-store');
@@ -2351,7 +2368,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
     return true;
   }
   if (pdf === '1' || serviceId != null) {
-    if (!serviceId || !UUID_RE.test(String(serviceId))) {
+    if (!UUID_RE.test(serviceId)) {
       res.status(400).json({ error: 'Valid serviceId is required.' });
       return true;
     }
@@ -2378,7 +2395,9 @@ async function handleServiceLibraryQuery(req, res, protocols) {
   }
   const list = await listFieldServices(db, protocols, { month, grass });
   const grassTracks = lawnV13AnyGrassTrack() ? [] : Object.entries(lawnProtocols()).map(([key, track]) => ({ key, name: track.name }));
-  res.json(protocolCatalogForViewer(req, { services: list, grassTracks }));
+  const result = { services: list, grassTracks };
+  if (req.query.includeProducts === '1') result.products = await listFieldProducts(db);
+  res.json(protocolCatalogForViewer(req, result));
   return true;
 }
 

@@ -152,9 +152,15 @@ describe('TechFieldReferencePage', () => {
     expect(screen.getByText('Demand CS')).toBeInTheDocument();
     expect(screen.getByText(/German Cockroach/)).toBeInTheDocument();
 
-    // Selected section chip uses the theme's contrasting foreground token for dark-mode readability
+    // Section filter chips live in a single-row horizontal slider using Field Ops V2 tokens
+    const sectionGroup = screen.getByRole('group', { name: 'Reference sections' });
+    expect(sectionGroup).toHaveClass('tf-mix-tabs', 'u-scroll-strip');
     const allChip = screen.getByRole('button', { name: 'All (5)' });
-    expect(allChip.style.color).toBe('var(--tfx-on-accent, #ffffff)');
+    expect(allChip).toHaveClass('tf-chip', 'tf-mix-tab', 'tf-chip-active');
+    expect(allChip).toHaveAttribute('aria-pressed', 'true');
+    const productsChip = screen.getByRole('button', { name: 'Products (2)' });
+    expect(productsChip).toHaveClass('tf-chip', 'tf-mix-tab');
+    expect(productsChip).not.toHaveClass('tf-chip-active');
 
     // Expanding a protocol shows visitType, productHints, and labelFacts
     fireEvent.click(screen.getByRole('button', { name: /Area Add-On Treatments/ }));

@@ -56,25 +56,43 @@ function ScrollableTabs({ children, active }) {
   const measure = useCallback(() => {
     const node = strip.current;
     if (!node) return;
-    setEdges({ overflow: node.scrollWidth > node.parentElement.clientWidth + 2, left: node.scrollLeft > 2, right: node.scrollLeft + node.clientWidth < node.scrollWidth - 2 });
+    const parentWidth = node.parentElement?.clientWidth ?? node.clientWidth;
+    const next = {
+      overflow: node.scrollWidth > parentWidth + 2,
+      left: node.scrollLeft > 2,
+      right: node.scrollLeft + node.clientWidth < node.scrollWidth - 2,
+    };
+    setEdges((prev) => (prev.overflow === next.overflow && prev.left === next.left && prev.right === next.right ? prev : next));
   }, []);
   const reveal = useCallback(() => {
     const node = strip.current;
     const selected = node?.querySelector('[aria-selected="true"]');
-    if (!selected) return;
+    if (!selected) {
+      measure();
+      return;
+    }
     const bounds = node.getBoundingClientRect(), item = selected.getBoundingClientRect();
-    if (item.left < bounds.left + 8) node.scrollLeft -= bounds.left + 8 - item.left;
+    if (item.left < bounds.left + 8) node.scrollLeft = Math.max(0, node.scrollLeft - (bounds.left + 8 - item.left));
     else if (item.right > bounds.right - 8) node.scrollLeft += item.right - bounds.right + 8;
     measure();
   }, [measure]);
   useEffect(() => {
     reveal();
     if (typeof ResizeObserver === 'undefined') return undefined;
+    const node = strip.current;
+    if (!node) return undefined;
     const observer = new ResizeObserver(reveal);
-    observer.observe(strip.current);
-    return () => observer.disconnect();
-  }, [reveal]);
-  useEffect(reveal, [active, edges.overflow, children, reveal]);
+    observer.observe(node);
+    const list = node.firstElementChild;
+    const listObserver = list ? new ResizeObserver(measure) : null;
+    if (listObserver && list) listObserver.observe(list);
+    return () => {
+      observer.disconnect();
+      listObserver?.disconnect();
+    };
+  }, [reveal, measure]);
+  useEffect(reveal, [active, reveal]);
+  useEffect(measure, [children, measure]);
   return <div className="ui-tab-navigation">
     {edges.overflow && <Button variant="ghost" className="ui-tab-arrow" aria-label="Scroll sections left" disabled={!edges.left} onClick={() => strip.current.scrollBy({ left: -220, behavior: 'instant' })}><ChevronLeft size={18} aria-hidden /></Button>}
     <div ref={strip} className="ui-tab-strip" onScroll={measure}>{children}</div>

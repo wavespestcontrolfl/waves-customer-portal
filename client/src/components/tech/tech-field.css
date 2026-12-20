@@ -231,12 +231,15 @@
 .tf-drawer-body { flex: 1; min-height: 0; padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
 .tf-pill-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 .tf-chip { min-height: 48px; padding: 8px 12px; border: 1px solid var(--tf-line-strong); border-radius: 10px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; text-align: left; }
-.tf-chip-active { background: var(--tf-ocean); color: var(--tf-on-ocean); border-color: var(--tf-ocean); }
+.tf-chip:hover:not(.tf-chip-active) { background: var(--tf-subtle); }
+.tf-chip.tf-chip-active { background: var(--tf-ocean); color: var(--tf-on-ocean); border-color: var(--tf-ocean); }
 .tf-mix-tabs-wrap { position: relative; flex-shrink: 0; }
 .tf-mix-tabs-wrap::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 32px; pointer-events: none; background: linear-gradient(to right, transparent, var(--tf-surface)); }
+.tf-mix-tabs-wrap--page { min-width: 0; max-width: 100%; }
+.tf-mix-tabs-wrap--page::after { background: linear-gradient(to right, transparent, var(--tfx-bg)); }
 .tf-mix-tabs { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding: 4px 32px 4px 4px; scroll-padding-inline: 4px 32px; }
 .tf-mix-tabs::-webkit-scrollbar { display: none; }
-.tf-mix-tab { flex: 0 0 auto; white-space: nowrap; }
+.tf-mix-tab { flex: 0 0 auto; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
 .tf-mix-drawer .tf-card-main, .tf-mix-drawer .tf-bullet-list, .tf-mix-drawer .tf-step-list { color: var(--tf-body); }
 /* EmergencyContactsView is also used in Messages. Keep these changes local. */
 .tech-field .tf-sos-drawer .rounded-md.border { border: 1px solid var(--tf-line); border-radius: 14px; }

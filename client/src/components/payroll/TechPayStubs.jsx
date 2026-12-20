@@ -37,7 +37,7 @@ export default function TechPayStubs({ stubs }) {
             <TD nums align="right">{check.regularHours}{Number(check.overtimeHours) > 0 ? ` + ${check.overtimeHours} OT` : ''}</TD>
             <TD nums align="right">{centsToDollars(check.grossCents)}</TD>
             <TD nums align="right">{centsToDollars(check.netCents)}</TD>
-            <TD><Button variant="secondary" onClick={() => setOpen(check)} aria-label={`Open pay stub for pay date ${dayLabel(check.payDate)}`}>Stub</Button></TD>
+            <TD><Button onClick={() => setOpen(check)} aria-label={`Open pay stub for pay date ${dayLabel(check.payDate)}`}>Stub</Button></TD>
           </TR>)}
         </TBody>
       </Table>}

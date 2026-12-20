@@ -207,7 +207,7 @@ export function StubDialog({ call, check, onClose }) {
     </DialogBody>
     <DialogFooter className="waves-field-no-print">
       <div className="pay-stub-actions flex gap-2">
-        <Button type="button" variant="secondary" onClick={onClose}>Close</Button>
+        <Button type="button" variant="ghost" onClick={onClose}>Close</Button>
         <Button type="button" disabled={!stub} onClick={() => window.print()}>Print</Button>
       </div>
     </DialogFooter>
@@ -235,7 +235,7 @@ function CheckNumberCell({ call, check, onSaved }) {
       aria-label={`Check number for ${check.name}`} className="w-28" maxLength={30} autoComplete="off"
       value={value} onChange={event => setValue(event.target.value)}
     />
-    <Button type="submit" variant="secondary" disabled={busy || !value.trim() || value.trim() === (check.checkNumber || '')}>Save number</Button>
+    <Button type="submit" disabled={busy || !value.trim() || value.trim() === (check.checkNumber || '')}>Save number</Button>
     {error && <span role="alert" className="text-ui-caption text-alert-fg">{error}</span>}
   </form>;
 }
@@ -368,9 +368,9 @@ function MercuryCell({ call, check, onSaved }) {
       We cannot tell if Mercury got this request. Look in Mercury for a request of this amount before you send again.
     </p>}
     {mode === null && <div className="flex flex-wrap gap-2">
-      {payment.canSendAgain && <Button variant="secondary" disabled={busy} onClick={() => setMode('again')} aria-label={`Send again for ${check.name}`}>Send again</Button>}
-      {payment.state === 'unknown' && <Button variant="secondary" disabled={busy} onClick={() => setMode('link')} aria-label={`Link the Mercury request for ${check.name}`}>Link the Mercury request</Button>}
-      {payment.canPaper && <Button variant="secondary" disabled={busy} onClick={() => setMode('paper')} aria-label={`Paid by paper check instead for ${check.name}`}>Paid by paper check instead</Button>}
+      {payment.canSendAgain && <Button disabled={busy} onClick={() => setMode('again')} aria-label={`Send again for ${check.name}`}>Send again</Button>}
+      {payment.state === 'unknown' && <Button disabled={busy} onClick={() => setMode('link')} aria-label={`Link the Mercury request for ${check.name}`}>Link the Mercury request</Button>}
+      {payment.canPaper && <Button disabled={busy} onClick={() => setMode('paper')} aria-label={`Paid by paper check instead for ${check.name}`}>Paid by paper check instead</Button>}
     </div>}
     {mode === 'again' && <div role="group" aria-label={`Confirm send again for ${check.name}`} className="grid gap-2 rounded-sm border-hairline border-zinc-300 p-3">
       <p className="m-0">Ask Mercury for a new approval request of {centsToDollars(check.netCents)} for {check.name}?</p>
@@ -383,7 +383,7 @@ function MercuryCell({ call, check, onSaved }) {
           disabled={busy || (payment.canSendAgain === 'confirm' && !nothingWaiting)}
           onClick={() => run(`/checks/${check.id}/send-again`, payment.canSendAgain === 'confirm' ? { confirmNothingWaiting: true } : {}, `Asked Mercury again for ${check.name}. Approve it in the Mercury app.`)}
         >Yes, send again</Button>
-        <Button variant="secondary" disabled={busy} onClick={() => setMode(null)}>Cancel</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => setMode(null)}>Cancel</Button>
       </div>
     </div>}
     {mode === 'link' && <form
@@ -394,7 +394,7 @@ function MercuryCell({ call, check, onSaved }) {
       <div className="flex flex-wrap items-center gap-2">
         <Input aria-label={`Mercury request id for ${check.name}`} className="w-72" maxLength={64} autoComplete="off" value={requestId} onChange={event => setRequestId(event.target.value)} />
         <Button type="submit" disabled={busy || !requestId.trim()}>Link request</Button>
-        <Button type="button" variant="secondary" disabled={busy} onClick={() => setMode(null)}>Cancel</Button>
+        <Button type="button" variant="ghost" disabled={busy} onClick={() => setMode(null)}>Cancel</Button>
       </div>
     </form>}
     {mode === 'paper' && <form
@@ -403,7 +403,7 @@ function MercuryCell({ call, check, onSaved }) {
     >
       <Input aria-label={`Paper check number for ${check.name}`} className="w-28" maxLength={30} autoComplete="off" value={number} onChange={event => setNumber(event.target.value)} />
       <Button type="submit" disabled={busy || !number.trim()}>Save paper check</Button>
-      <Button type="button" variant="secondary" disabled={busy} onClick={() => setMode(null)}>Cancel</Button>
+      <Button type="button" variant="ghost" disabled={busy} onClick={() => setMode(null)}>Cancel</Button>
     </form>}
     {error && <span role="alert" className="text-ui-caption text-alert-fg">{error}</span>}
   </div>;
@@ -477,7 +477,7 @@ function ChecksTable({ call, run, isFinal, onStub, onSaved }) {
           {isFinal && <TD>
             <div className="grid gap-2">
               <CheckNumberCell call={call} check={check} onSaved={onSaved} />
-              <div><Button variant="secondary" onClick={() => onStub(check)} aria-label={`Stub for ${check.name}`}>Stub</Button></div>
+              <div><Button onClick={() => onStub(check)} aria-label={`Stub for ${check.name}`}>Stub</Button></div>
             </div>
           </TD>}
           {showBank && <TD>{check.bank ? bankWords(check.bank) : ''}</TD>}
@@ -506,8 +506,8 @@ function VoidForm({ busy, onVoid, onCancel }) {
       <Textarea rows={2} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} />
     </Field>
     <div className="flex flex-wrap gap-2">
-      <Button type="submit" variant="danger" disabled={busy || !reason.trim()}>Void pay run</Button>
-      <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>Cancel</Button>
+      <Button type="submit" disabled={busy || !reason.trim()}>Void pay run</Button>
+      <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
     </div>
   </form>;
 }
@@ -586,7 +586,7 @@ function SendToMercury({ call, run, onChanged, onMessage }) {
       </ul>
       <div className="flex flex-wrap gap-2">
         <Button disabled={busy} onClick={send}>Yes, send to Mercury</Button>
-        <Button variant="secondary" disabled={busy} onClick={() => setStep('idle')}>Cancel</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => setStep('idle')}>Cancel</Button>
       </div>
     </div>}
     {results && <ul className="m-0 grid list-none gap-1 p-0" aria-label="Send results">
@@ -627,7 +627,7 @@ function ConfirmFinalize({ run, busy, onYes, onCancel }) {
       : 'Finalize this pay run? The paychecks become final. You can void the run later to redo the week.'}</p>
     <div className="flex flex-wrap gap-2">
       <Button disabled={busy} onClick={onYes}>Yes, finalize</Button>
-      <Button variant="secondary" disabled={busy} onClick={onCancel}>Cancel</Button>
+      <Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
     </div>
   </div>;
 }
@@ -688,7 +688,7 @@ export function RunDetail({ call, run, unverified, onChanged, onMessage, onRunsC
     setBusy(false);
   }
   const payoutAction = item => (item.payoutWeek
-    ? <Button variant="secondary" size="sm" disabled={busy} onClick={() => takePayoutBack(item)} aria-label={`Do not pay out the bank of ${item.name}`}>Do not pay out</Button>
+    ? <Button variant="ghost" size="sm" disabled={busy} onClick={() => takePayoutBack(item)} aria-label={`Do not pay out the bank of ${item.name}`}>Do not pay out</Button>
     : null);
 
   async function exportCsv() {
@@ -748,10 +748,10 @@ export function RunDetail({ call, run, unverified, onChanged, onMessage, onRunsC
     />}
 
     {!confirming && !voiding && <div className="flex flex-wrap gap-2">
-      {isDraft && <Button variant="secondary" disabled={busy} onClick={() => act('recompute', `/runs/${run.id}/recompute`, null, 'Pay run recomputed.')}>Recompute</Button>}
+      {isDraft && <Button disabled={busy} onClick={() => act('recompute', `/runs/${run.id}/recompute`, null, 'Pay run recomputed.')}>Recompute</Button>}
       {isDraft && <Button disabled={busy || !canFinalize} onClick={() => { setError(''); setConfirmToken(run.token); }}>Finalize</Button>}
-      {(isDraft || isFinal) && <Button variant="secondary" disabled={busy} onClick={() => setVoiding(true)}>Void</Button>}
-      {run.status !== 'voided' && run.checks.length > 0 && <Button variant="secondary" disabled={busy} onClick={exportCsv}>Export CSV</Button>}
+      {(isDraft || isFinal) && <Button variant="ghost" disabled={busy} onClick={() => setVoiding(true)}>Void</Button>}
+      {run.status !== 'voided' && run.checks.length > 0 && <Button disabled={busy} onClick={exportCsv}>Export CSV</Button>}
     </div>}
 
     <SendToMercury call={call} run={run} onChanged={onChanged} onMessage={onMessage} />
@@ -956,7 +956,7 @@ export default function PayRuns({ call, onRunsChanged, bankKey = '', settingsKey
             <TD><StatusChip status={item.status} /></TD>
             <TD nums align="right">{centsToDollars(item.totals.grossCents)}</TD>
             <TD nums align="right">{centsToDollars(item.totals.netCents)}</TD>
-            <TD><Button variant="secondary" onClick={() => { setMessage(''); open(item.id); }} aria-label={`Open pay run for ${weekLabel(item.weekStart)}`}>Open</Button></TD>
+            <TD><Button onClick={() => { setMessage(''); open(item.id); }} aria-label={`Open pay run for ${weekLabel(item.weekStart)}`}>Open</Button></TD>
           </TR>)}
         </TBody>
       </Table>
