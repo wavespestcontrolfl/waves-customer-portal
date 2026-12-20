@@ -105,6 +105,19 @@ function queuedMessage(status, sendAt, cleared) {
   return cleared ? done : `${done} Your newer edits were not scheduled and are still in the draft.`;
 }
 
+// The sent reply as the conversation shows it until the mail sync brings Gmail's own copy.
+function sentReplyRow(email, messageId, text) {
+  return {
+    id: `sent:${messageId}`,
+    gmail_id: messageId,
+    gmail_thread_id: email.gmail_thread_id,
+    from_name: "You",
+    to_address: email.reply_to || email.from_address,
+    body_text: text,
+    received_at: new Date().toISOString(),
+  };
+}
+
 // The fingerprint a may-have-sent guard keeps of its email: recipient,
 // subject and text for a new email, the text alone for a reply (its
 // recipient and subject come from the conversation).
@@ -144,7 +157,7 @@ export default function useEmailEditor(userId) {
   const { drafts, saved, sending, attempts } = editor;
   const composeForm = drafts.compose;
   const [showCompose, setComposeOpen] = useState(false);
-  const [drafting, setDrafting] = useState(false);
+  const [drafting, setDrafting] = useState(null);
   const [draftResult, setDraftResult] = useState(null);
   const [sendFeedback, setSendFeedback] = useState({});
   // Schedule state lives on the shared draft session, not in this hook, so
@@ -336,7 +349,7 @@ export default function useEmailEditor(userId) {
       // onSuccess reports whether the submitted snapshot was still the draft;
       // edits made while the send was pending stay behind, unsent, and the
       // banner must say so instead of labelling that newer text as sent.
-      const submittedCurrent = await onSuccess();
+      const submittedCurrent = await onSuccess(result.messageId);
       const sent = kind === "reply" ? "Reply sent." : "Email sent.";
       setSendFeedback((current) => ({ ...current, [kind]: { messageId: replyId, message: submittedCurrent ? sent : `${sent} Your newer edits are still here.` } }));
       if (draftSession.saved) updateEmailSendAttempt(draftSession, key, null, attempt.id);
@@ -373,7 +386,7 @@ export default function useEmailEditor(userId) {
       },
       text,
       email.id,
-      async () => {
+      async (messageId) => {
         const submittedCurrent = (draftSession.replyRevisions[email.id] || 0) === revision;
         changeDrafts((current) => ({
           ...current,
@@ -383,7 +396,7 @@ export default function useEmailEditor(userId) {
           },
         }));
         const clearedRevision = draftSession.replyRevisions[email.id] || 0;
-        await onSent(email);
+        await onSent(email, sentReplyRow(email, messageId, text));
         // The thread refresh can be slow; a reply typed during it is newer too.
         return submittedCurrent && (draftSession.replyRevisions[email.id] || 0) === clearedRevision;
       },
@@ -551,7 +564,7 @@ export default function useEmailEditor(userId) {
   const handleAiDraft = async (email, isSelected) => {
     if (!email || drafting || draftSession.sending.reply) return;
     const replyRevision = draftSession.replyRevisions[email.id] || 0;
-    setDrafting(true);
+    setDrafting(email.id);
     setDraftResult(null);
     setSendFeedback((current) => ({ ...current, reply: null }));
     try {
@@ -571,7 +584,7 @@ export default function useEmailEditor(userId) {
     } catch {
       setSendFeedback((current) => ({ ...current, reply: { messageId: email.id, error: true, message: "Could not create an AI draft. Your text is still here." } }));
     }
-    setDrafting(false);
+    setDrafting(null);
   };
 
   return {

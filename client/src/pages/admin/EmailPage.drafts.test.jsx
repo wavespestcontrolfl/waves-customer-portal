@@ -546,6 +546,30 @@ describe("Email draft and navigation preservation", () => {
     expect(reply).toHaveValue("Owner edited while waiting");
   });
 
+  it("shows the sent reply in the conversation before the mail sync has it", async () => {
+    mount(); const reply = await open(a);
+    fireEvent.change(reply, { target: { value: "Example answer to the customer" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+    const history = screen.getByRole("region", { name: "Email history" });
+    expect(await within(history).findByText("Example answer to the customer")).toBeInTheDocument();
+    expect(within(history).getByText("You")).toBeInTheDocument();
+    expect(reply).toHaveValue("");
+  });
+
+  it("shows the AI draft wait on the email that asked for it, and starts no second one meanwhile", async () => {
+    let finish;
+    draftResponse = () => new Promise((resolve) => { finish = resolve; });
+    mount(); await open(a);
+    fireEvent.click(screen.getByRole("button", { name: /AI draft/ }));
+    expect(screen.getByRole("button", { name: /AI draft/ })).toBeDisabled();
+    await open(b);
+    const other = screen.getByRole("button", { name: /AI draft/ });
+    expect(other).not.toHaveAttribute("aria-busy", "true");
+    expect(other).toBeDisabled();
+    await act(async () => finish(response({ reply_draft: "Late synthetic suggestion" })));
+    expect(other).toBeEnabled();
+  });
+
   it("does not restore a discarded reply when an AI draft returns late", async () => {
     let finish;
     draftResponse = () => new Promise((resolve) => { finish = resolve; });
