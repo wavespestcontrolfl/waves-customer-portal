@@ -96,7 +96,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
     const pending = [];
     global.fetch = vi.fn(() => new Promise((resolve) => { pending.push(resolve); }));
     // A filter fetch starts first (will answer with the pre-edit row)…
-    fireEvent.change(screen.getByPlaceholderText('Name or service…'), { target: { value: 'Sam' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'Sam' } });
     await waitFor(() => expect(pending.length).toBe(1));
     // …then the Edit modal saves it as recurring and the host bumps the key.
     const fresh = BASE_ROWS.map((r) => (r.id === 'svc-once' ? { ...r, isRecurring: true } : r));
@@ -166,7 +166,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
     view.rerender(<ScheduleListView technicians={[]} refreshKey={1} lastSave={{ id: 'svc-once' }} />);
     await waitFor(() => expect(pending.length).toBe(1));
     // A filter change while that refresh is in flight starts a newer request…
-    fireEvent.change(screen.getByPlaceholderText('Name or service…'), { target: { value: 'Pat' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'Pat' } });
     await waitFor(() => expect(pending.length).toBe(2));
     const without = BASE_ROWS.filter((r) => r.id !== 'svc-once');
     // …which commits first; the superseded save-driven response is dropped.

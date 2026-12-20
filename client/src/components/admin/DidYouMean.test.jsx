@@ -79,7 +79,7 @@ describe('ScheduleClientSearch', () => {
       approximateCount: 1,
     });
     render(<ScheduleClientSearch onSelect={() => {}} />);
-    const input = screen.getByLabelText('Search clients for upcoming appointments');
+    const input = screen.getByRole('searchbox', { name: 'Search' });
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: 'Orlan Stompf' } });
     await waitFor(() => expect(screen.getByTestId('did-you-mean')).toBeInTheDocument(), { timeout: 2000 });
@@ -92,7 +92,7 @@ describe('ScheduleClientSearch', () => {
   it('shows no divider when the server returns only exact rows', async () => {
     vi.mocked(adminFetch).mockResolvedValue({ services: [svc('a1', 'c1', 'Orlan Stompf')] });
     render(<ScheduleClientSearch onSelect={() => {}} />);
-    const input = screen.getByLabelText('Search clients for upcoming appointments');
+    const input = screen.getByRole('searchbox', { name: 'Search' });
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: 'Orlan Stompf' } });
     await screen.findByText('Orlan Stompf', {}, { timeout: 2000 });
