@@ -225,7 +225,7 @@ describe('Saved work on the customer record never reads as failed', () => {
       contracts: [{ id: 'auto-1', contractType: 'autopay_authorization', status: 'sent', createdAt: '2026-12-01T15:00:00Z' }],
     } });
     await openRecord('contracts');
-    fireEvent.click(await screen.findByText('Auto Pay authorization'));
+    fireEvent.click(await screen.findByText('Auto Pay authorization', { selector: 'strong' }));
     expect(screen.getByLabelText('Renewal date')).toBeDisabled();
     expect(screen.getByText('An unsigned request is open. Cancel it in Contract history to change these details.')).toBeInTheDocument();
   });

@@ -93,6 +93,28 @@ html.admin-app {
   line-height: 1.55;
 }
 
+@media (max-width: 1100px) {
+  .staff-roster > table > tbody > .ui-table-row {
+    grid-template-columns: 32px minmax(0, 1fr);
+    padding: 16px 0;
+  }
+
+  .staff-roster .ui-table-row + .ui-table-row {
+    border-top: 1px solid var(--staff-border);
+  }
+
+  .staff-roster .ui-table-cell {
+    padding: 0 !important;
+    border-bottom: 0 !important;
+    overflow-wrap: anywhere;
+  }
+
+  .staff-roster .ui-table-cell:nth-child(n + 3),
+  .staff-roster .ui-table-cell[colspan] {
+    grid-column: 1 / -1;
+  }
+}
+
 @media (max-width: 639px) {
   .staff-foundation {
     max-width: 100%;

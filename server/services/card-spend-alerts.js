@@ -313,7 +313,7 @@ async function runCardSpendDailyDigest({
     body: digest.body,
     detail: digest.detail,
     link: '/admin/tax?tab=bankimport',
-  }, { dedupeKey: `card-spend-digest:${todayET}` });
+  }, { dedupeKey: `card-spend-digest:${todayET}`, feed: 'activity' });
 
   return {
     count: digest.count,

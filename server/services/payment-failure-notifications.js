@@ -46,6 +46,7 @@ async function enqueuePaymentFailureNotification(paymentIntent, friendlyFailure,
       // Invoice-less monthly Auto Pay dues: keep the month of obligation so
       // delayed pushes suppress and open bells auto-close once the month settles.
       ...(billedMonth ? { billedMonth } : {}),
+      ...(Number.isFinite(paymentIntent.created) ? { attemptCreatedAt: new Date(paymentIntent.created * 1000).toISOString() } : {}),
       reason: friendlyFailure,
     },
   }).onConflict(['payment_intent_id', 'outcome', 'attempt_id']).ignore();
@@ -86,6 +87,7 @@ async function resolveAttemptContext(trx, piId, ledgerRow, payload) {
     customerId,
     billedMonth,
     allocation,
+    attemptCreatedAt: payload?.attemptCreatedAt ? { attemptCreatedAt: payload.attemptCreatedAt } : {},
     attempt: { paymentIntentId: piId, invoiceId, customerId, billedMonth, ...allocation },
   };
 }
@@ -128,6 +130,7 @@ async function dispatchPendingNotification(trx, key) {
         return false;
       }
     };
+    const dedupeKey = `payment-failed:${piId}:${job.attempt_id}`;
     const result = await triggerNotification('payment_failed', {
       amount: payload.amount,
       customerName,
@@ -138,8 +141,9 @@ async function dispatchPendingNotification(trx, key) {
       ...(!ctx.invoiceId && ctx.billedMonth ? { billedMonth: ctx.billedMonth } : {}),
       paymentIntentId: piId,
       attemptId: job.attempt_id,
+      ...ctx.attemptCreatedAt,
     }, {
-      dedupeKey: `payment-failed:${piId}:${job.attempt_id}`,
+      dedupeKey,
       shouldContinue,
       beforePush: shouldContinue,
       deliveredSubscriptionIds,
@@ -147,6 +151,12 @@ async function dispatchPendingNotification(trx, key) {
     });
     if (recheckError) throw recheckError;
     const { bellWritten, push, suppressed, policySilenced, retryable, error, prefsUnavailable } = result || {};
+    await require('./payment-failed-alert-close').supersedeOlderPaymentFailedAlertsForInvoice({
+      bellWritten: Boolean(bellWritten),
+      invoiceId: ctx.invoiceId,
+      keepDedupeKey: dedupeKey,
+      allocation: ctx.allocation,
+    });
     const { sent, deliveredSubscriptionIds: acceptedIds = [] } = push || {};
     const terminalSuppression = [settled, suppressed, policySilenced].some(Boolean);
     if ([retryable, error, prefsUnavailable].some(Boolean) && !terminalSuppression) {

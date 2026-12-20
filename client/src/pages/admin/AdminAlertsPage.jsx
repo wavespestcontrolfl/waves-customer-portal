@@ -3,7 +3,7 @@ import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom
 import { Bell, ChevronRight } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import AlertCard from "../../components/dispatch/AlertCard";
-import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle, Input, UiSurface, buttonStyles } from "../../components/ui";
+import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle, SearchInput, UiSurface, buttonStyles, useConfirmDialog } from "../../components/ui";
 import { useDispatchAlerts } from "../../hooks/useDispatchAlerts";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
@@ -93,6 +93,7 @@ function buildJobUrl(alerts, jobId) {
 function DispatchAlertsSection({ query }) {
   const navigate = useNavigate();
   const { alerts, total, loading, error, retryAlerts, resolveAlert, clearAlerts, decideNotClosedOut } = useDispatchAlerts();
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [clearing, setClearing] = useState(false);
   const [clearError, setClearError] = useState(null);
   const [clearNotice, setClearNotice] = useState(null);
@@ -114,7 +115,7 @@ function DispatchAlertsSection({ query }) {
     const msg = protectedCount > 0
       ? "Clear informational and overdue alerts? Decision cards stay open until decided."
       : "Clear all active Board alerts? Audit history is kept.";
-    if (!window.confirm(msg)) return;
+    if (!(await confirm(msg, { confirmLabel: "Clear alerts" }))) return;
     setClearing(true);
     setClearError(null);
     setClearNotice(null);
@@ -131,10 +132,11 @@ function DispatchAlertsSection({ query }) {
     } finally {
       setClearing(false);
     }
-  }, [alerts.length, clearAlerts, clearing, protectedCount]);
+  }, [alerts.length, clearAlerts, clearing, confirm, protectedCount]);
 
   return (
     <Card>
+      {confirmDialog}
       <CardHeader className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <CardTitle>Board alerts</CardTitle>
@@ -274,7 +276,7 @@ export default function AdminAlertsPage() {
         navGridClassName="grid-cols-3"
       />
       <div className="mb-4">
-        <Input type="search" aria-label="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <SearchInput aria-label="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
       {tab === TABS.NEEDS_YOU && <NeedsYouTab overview={overview} query={normalizedQuery} />}
       {tab === TABS.DISPATCH && <DispatchAlertsSection query={normalizedQuery} />}

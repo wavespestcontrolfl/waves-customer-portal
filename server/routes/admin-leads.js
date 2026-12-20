@@ -176,9 +176,13 @@ function parseInclusiveStart(startDate) {
   return new Date(startDate);
 }
 
+// What the Leads page search also finds: town, ZIP, recorded source and the stage in words ("estimate sent"). Left out of
+// the estimate builder's eight-row lookup, where a word like "new" would push out the lead being looked for.
+const LEAD_LIST_SEARCH_EXPRS = ['leads.city', 'leads.zip', 'lead_sources.name', "REPLACE(leads.status, '_', ' ')"];
+
 // One predicate for both rows and totals: full names and formatted phones
 // must have the same membership before pagination.
-function applyLeadSearch(query, search, serviceTexts = []) {
+function applyLeadSearch(query, search, serviceTexts = [], wholeList = false) {
   return applyListSearch(query, search, {
     nameExprs: [
       'leads.first_name',
@@ -192,6 +196,7 @@ function applyLeadSearch(query, search, serviceTexts = []) {
       'leads.email',
       'leads.address',
       'leads.service_interest',
+      ...(wholeList ? LEAD_LIST_SEARCH_EXPRS : []),
     ],
     phoneExprs: ['leads.phone'],
     anyColumnValues: serviceTexts.length
@@ -985,8 +990,9 @@ router.get('/', async (req, res, next) => {
     const endDt = parseInclusiveEnd(end_date);
     if (startDt && !isNaN(startDt)) query = query.where('leads.first_contact_at', '>=', startDt);
     if (endDt && !isNaN(endDt)) query = query.where('leads.first_contact_at', '<=', endDt);
+    const attachableOnly = estimate_attachable === '1' || estimate_attachable === 'true';
     const shownAs = search ? await serviceTextsShownAs(search) : [];
-    if (search) query.modify(applyLeadSearch, search, shownAs);
+    if (search) query.modify(applyLeadSearch, search, shownAs, !attachableOnly);
     // The estimate tool's lookup lists only leads a NEW estimate can attach to:
     //   - no customer record (a lead that has one is found through that customer);
     //   - no estimate yet (a save against a lead already linked to an estimate
@@ -994,7 +1000,6 @@ router.get('/', async (req, res, next) => {
     //   - a phone or an email (leadMatchesEstimateContact needs one to match).
     // Filtered here, before LIMIT, so a page of ineligible matches cannot hide
     // an eligible lead.
-    const attachableOnly = estimate_attachable === '1' || estimate_attachable === 'true';
     const whereEstimateAttachable = (qb) => qb
       .whereNull('leads.customer_id')
       .whereNull('leads.estimate_id')
@@ -1054,7 +1059,7 @@ router.get('/', async (req, res, next) => {
       excludeInternal(query);
       excludeInternal(countQuery);
     }
-    if (search) countQuery.modify(applyLeadSearch, search, shownAs);
+    if (search) countQuery.modify(applyLeadSearch, search, shownAs, !attachableOnly);
     if (attachableOnly) whereEstimateAttachable(countQuery);
     const { count } = await countQuery.count('* as count').first();
 

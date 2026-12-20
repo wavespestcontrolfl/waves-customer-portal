@@ -104,7 +104,7 @@ describe('CreateAppointmentModal schedule cleanup', () => {
       />
     );
 
-    const search = await screen.findByPlaceholderText('Search services');
+    const search = await screen.findByLabelText('Search services');
     fireEvent.change(search, { target: { value: 'Rodent' } });
     fireEvent.click(await screen.findByText('Rodent Trapping Service'));
 

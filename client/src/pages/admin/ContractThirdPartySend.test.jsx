@@ -194,7 +194,9 @@ describe("Contracts third-party email-only send flow", () => {
     // Switching customer resets recipient mode back to Customer and clears third-party inputs.
     fireEvent.click(screen.getByRole("button", { name: "Clear selected customer" }));
     await pickCustomer("Beta", /Synthetic Beta/);
-    expect(screen.getByRole("button", { name: "Customer" })).toHaveAttribute("aria-pressed", "true");
+    const customerToggle = screen.getByRole("button", { name: "Customer" });
+    expect(customerToggle).toHaveAttribute("aria-pressed", "true");
+    expect(customerToggle).not.toHaveClass("ui-btn-primary");
     expect(screen.queryByLabelText("Recipient full name")).not.toBeInTheDocument();
   });
 
@@ -252,7 +254,9 @@ describe("Contracts third-party email-only send flow", () => {
     expect(creates).toHaveLength(0);
 
     // Only an explicit click on "Switch to customer" re-enables sending to the customer.
-    fireEvent.click(screen.getByRole("button", { name: "Switch to customer" }));
+    const switchButton = screen.getByRole("button", { name: "Switch to customer" });
+    expect(switchButton).toHaveClass("ui-btn-primary");
+    fireEvent.click(switchButton);
     expect(screen.getByRole("button", { name: "Send email" })).toBeEnabled();
   });
 });

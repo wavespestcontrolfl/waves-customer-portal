@@ -27,8 +27,10 @@ import {
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useIsMobile from "../../hooks/useIsMobile";
 import { SERVICE_CATEGORIES as CATEGORIES } from "../../constants/serviceCategories";
-import { omitUnchangedDurationFields } from "../../lib/serviceLibraryPayload";
+import { changedFields, keepEdits } from "../../lib/formChanges";
 import { DiscountsSection } from "./DiscountsTabs";
+import SaveActions from "./service-library/SaveActions";
+import useRecords from "./service-library/useRecords";
 import { filterAndRankServices } from "@service-search";
 
 const LawnProtocolCommandCenterPage = lazyPanel(
@@ -46,7 +48,7 @@ async function aFetch(path, opts = {}) {
   });
   if (!r.ok) {
     const body = await r.json().catch(() => null);
-    throw new Error(body?.error || `HTTP ${r.status}`);
+    throw Object.assign(new Error(body?.error || `HTTP ${r.status}`), { code: body?.code });
   }
   return r.json();
 }
@@ -66,6 +68,7 @@ async function fetchAllServices(query = "") {
   } while (rows.length < total);
   return rows;
 }
+const fetchCatalog = () => fetchAllServices("include_archived=true");
 
 const EMPTY_SVC = {
   name: "",
@@ -120,10 +123,12 @@ const CLOSEOUT_REQUIREMENT_FIELDS = [
   "required_photo_count",
   "requires_customer_signature",
   "requires_customer_notice",
-  "closeout_requirements_source",
 ];
 
 const SERVICE_SEARCH_PLACEHOLDER = "Search services...";
+
+const CHANGED_ELSEWHERE =
+  "This service changed since you opened it. Check the latest values, then make your change again.";
 
 function serviceSaveLabel(saving, isNew) {
   if (saving) return "Saving...";
@@ -243,46 +248,51 @@ function FormSection({ title, children }) {
   );
 }
 
-function ServiceForm({ svc, onSave, onCancel, isNew }) {
-  const originalService = useRef(svc);
-  const rawFormId = useId().replace(/:/g, "");
-  const fieldId = (key) => rawFormId + "-" + key;
-  const jsonForEdit = (value) => {
-    if (value === null || value === undefined || value === "") return "";
-    if (typeof value === "string") return value;
-    return JSON.stringify(value, null, 2);
-  };
-  const [form, setForm] = useState({
+function jsonForEdit(value) {
+  if (value === null || value === undefined || value === "") return "";
+  if (typeof value === "string") return value;
+  return JSON.stringify(value, null, 2);
+}
+
+function serviceFormValues(svc) {
+  return {
     ...EMPTY_SVC,
     ...svc,
     requires_certification: jsonForEdit(svc?.requires_certification),
     default_equipment: jsonForEdit(svc?.default_equipment),
     default_products: jsonForEdit(svc?.default_products),
-  });
+  };
+}
+
+function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoadLatest, onCancel, isNew }) {
+  const rawFormId = useId().replace(/:/g, "");
+  const fieldId = (key) => rawFormId + "-" + key;
+  const [form, setForm] = useState(() => serviceFormValues(svc));
+  // The values last read or saved. A save sends only what differs from them.
+  const [saved, setSaved] = useState(form);
+  const edits = changedFields(saved, form);
+  const unsaved = Object.keys(edits).length > 0;
+  const [refused, setRefused] = useState(false);
+  // While a write runs, nobody can say yet whose copy a newer one is.
+  const outdated = refused || (unsaved && !saving && !isNew && svc.updated_at > version.current);
   const [closeoutTouched, setCloseoutTouched] = useState(false);
-  // Active checkbox changes not saved yet; a save sends is_active only then.
-  const activeEdits = useRef(0);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const message = outdated ? CHANGED_ELSEWHERE : error;
   const set = (key, value) =>
     setForm((current) => ({ ...current, [key]: value }));
-  // The header toggle and Restore change the service outside this form:
-  // adopt the new status unless the operator edited the checkbox here.
+  // The form follows the newest copy. Edits move onto it only when this pane's own write made it;
+  // someone else's copy has to be loaded, and the edit typed again.
   useEffect(() => {
-    if (isNew || activeEdits.current) return;
-    setForm((current) =>
-      current.is_active === svc.is_active
-        ? current
-        : { ...current, is_active: svc.is_active },
-    );
-  }, [isNew, svc?.is_active]);
+    if (isNew || saving || outdated) return;
+    const latest = serviceFormValues(svc);
+    setForm((current) => keepEdits(current, saved, latest));
+    setSaved(latest);
+    version.current = svc.updated_at;
+  }, [isNew, saving, outdated, svc]);
+  // The server marks the closeout rules "manual" when one of them is sent.
   const setCloseout = (key, value) => {
     setCloseoutTouched(true);
-    setForm((current) => ({
-      ...current,
-      [key]: value,
-      closeout_requirements_source: "manual",
-    }));
+    set(key, value);
   };
 
   const submit = async () => {
@@ -290,28 +300,27 @@ function ServiceForm({ svc, onSave, onCancel, isNew }) {
       setError("Service name is required");
       return;
     }
+    const payload = isNew ? { ...form } : edits;
+    if (isNew) delete payload.closeout_requirements_source;
+    if (isNew && !closeoutTouched)
+      CLOSEOUT_REQUIREMENT_FIELDS.forEach((key) => delete payload[key]);
     setSaving(true);
     setError("");
     try {
-      const payload = isNew
-        ? { ...form }
-        : omitUnchangedDurationFields(form, originalService.current);
-      if (isNew && !closeoutTouched)
-        CLOSEOUT_REQUIREMENT_FIELDS.forEach((key) => delete payload[key]);
-      const sentActiveEdits = activeEdits.current;
-      if (!isNew) {
-        // Status is owned by the header controls; send it only when edited here.
-        delete payload.is_archived;
-        if (!sentActiveEdits) delete payload.is_active;
-      }
       await onSave(payload);
-      // A checkbox change made while this save ran is still unsaved.
-      activeEdits.current -= sentActiveEdits;
+      setSaved((current) => ({ ...current, ...payload }));
+      onRefresh?.();
     } catch (saveError) {
       setError(saveError.message || "Save failed");
+      setRefused(saveError.code === "record_changed");
     } finally {
       setSaving(false);
     }
+  };
+  const loadLatest = async () => {
+    setSaving(true);
+    await onLoadLatest();
+    setSaving(false);
   };
 
   const input = (key, type = "text", extra = {}) => (
@@ -354,10 +363,7 @@ function ServiceForm({ svc, onSave, onCancel, isNew }) {
       name={key}
       label={label}
       checked={!!form[key]}
-      onChange={(event) => {
-        if (key === "is_active") activeEdits.current += 1;
-        set(key, event.target.checked);
-      }}
+      onChange={(event) => set(key, event.target.checked)}
     />
   );
   const closeoutChoice = (key, label) => (
@@ -371,7 +377,7 @@ function ServiceForm({ svc, onSave, onCancel, isNew }) {
   );
 
   return (
-    <div className="space-y-5">
+    <fieldset disabled={saving} className="m-0 min-w-0 space-y-5 border-0 p-0">
       <FormSection title="Definition">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Name" required>
@@ -561,18 +567,17 @@ function ServiceForm({ svc, onSave, onCancel, isNew }) {
           onChange={(event) => set("internal_notes", event.target.value)}
         />
       </Field>
-      {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div className="ui-record-actions">
-        <Button onClick={submit} loading={saving}>
-          {serviceSaveLabel(saving, isNew)}
-        </Button>
-        {onCancel && (
-          <Button variant="ghost" onClick={onCancel}>
-            Cancel
-          </Button>
-        )}
-      </div>
-    </div>
+      {message && <ActionFeedback error>{message}</ActionFeedback>}
+      <SaveActions
+        outdated={outdated}
+        onLoadLatest={loadLatest}
+        label={serviceSaveLabel(saving, isNew)}
+        onSave={submit}
+        saving={saving}
+        disabled={!isNew && !unsaved}
+        onCancel={onCancel}
+      />
+    </fieldset>
   );
 }
 
@@ -713,14 +718,41 @@ function ServiceRows({
   });
 }
 
+// One service's writes. Each names the copy the form stands on, and the form moves on to the copy it made.
+function useServiceWrites(id, onWritten) {
+  // updated_at of that copy. The server refuses a write made on an older one.
+  const version = useRef(null);
+  const write = async (data) => {
+    const row = await aFetch(`/admin/services/${id}`, {
+      method: "PUT",
+      body: JSON.stringify({ ...data, expected_updated_at: version.current }),
+    });
+    version.current = row.updated_at;
+    onWritten(row);
+  };
+  const archive = () =>
+    aFetch(`/admin/services/${id}`, {
+      method: "DELETE",
+      body: JSON.stringify({ expected_updated_at: version.current }),
+    });
+  return { version, write, archive };
+}
+
 function DetailPane({
   svc,
   creating,
   onSaveNew,
   onCancelNew,
+  onWritten,
   onUpdated,
+  onLoadLatest,
   onDeleted,
 }) {
+  const { version, write, archive } = useServiceWrites(svc?.id, onWritten);
+  // The whole pane is locked while a write runs, so there is never a second one beside it, and
+  // nothing is typed that its answer does not know of.
+  const [saving, setSaving] = useState(false);
+  const [formKey, setFormKey] = useState(0);
   if (creating) {
     return (
       <div className="h-full min-h-0 overflow-y-auto">
@@ -736,6 +768,8 @@ function DetailPane({
         <div className="p-4 sm:p-6">
           <ServiceForm
             svc={null}
+            saving={saving}
+            setSaving={setSaving}
             onSave={onSaveNew}
             onCancel={onCancelNew}
             isNew
@@ -886,39 +920,29 @@ function DetailPane({
       )
     )
       return;
-    try {
-      await aFetch(`/admin/services/${svc.id}`, { method: "DELETE" });
-      onDeleted();
-    } catch (error) {
-      window.alert("Archive failed: " + (error?.message || "unknown error"));
-    }
+    sendFromPane(archive, onDeleted, "Archive failed");
   };
 
-  const handleToggleActive = async () => {
+  // Once the latest copy is here, the form starts again from it.
+  const loadLatest = async () => {
+    if (await onLoadLatest()) setFormKey((key) => key + 1);
+  };
+  const sendFromPane = async (send, done, failed) => {
+    setSaving(true);
     try {
-      await aFetch(`/admin/services/${svc.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ is_active: !svc.is_active }),
-      });
-      onUpdated();
+      await send();
+      done();
     } catch (error) {
-      window.alert(
-        "Status update failed: " + (error?.message || "unknown error"),
-      );
+      window.alert(failed + ": " + (error?.message || "unknown error"));
+      if (error.code === "record_changed") onUpdated("");
+    } finally {
+      setSaving(false);
     }
   };
-
-  const handleRestore = async () => {
-    try {
-      await aFetch(`/admin/services/${svc.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ is_archived: false, is_active: true }),
-      });
-      onUpdated("Restored");
-    } catch (error) {
-      window.alert("Restore failed: " + (error?.message || "unknown error"));
-    }
-  };
+  const handleToggleActive = () =>
+    sendFromPane(() => write({ is_active: !svc.is_active }), () => onUpdated("Saved"), "Status update failed");
+  const handleRestore = () =>
+    sendFromPane(() => write({ is_archived: false, is_active: true }), () => onUpdated("Restored"), "Restore failed");
 
   return (
     <div className="h-full min-h-0 overflow-y-auto" key={svc.id}>
@@ -939,6 +963,7 @@ function DetailPane({
             <Button
               variant="secondary"
               onClick={handleToggleActive}
+              disabled={saving}
               title="Toggle active status"
             >
               {svc.is_active ? "● Active" : "○ Inactive"}
@@ -956,23 +981,22 @@ function DetailPane({
 
       <div className="p-4 sm:p-6">
         <ServiceForm
-          key={svc.id}
+          key={formKey}
           svc={svc}
-          onSave={async (data) => {
-            await aFetch(`/admin/services/${svc.id}`, {
-              method: "PUT",
-              body: JSON.stringify(data),
-            });
-            onUpdated();
-          }}
+          version={version}
+          saving={saving}
+          setSaving={setSaving}
+          onRefresh={onUpdated}
+          onLoadLatest={loadLatest}
+          onSave={write}
         />
         <div className="mt-5 border-t border-hairline border-zinc-200 pt-4">
           {svc.is_archived ? (
-            <Button variant="secondary" onClick={handleRestore}>
+            <Button variant="secondary" onClick={handleRestore} disabled={saving}>
               Restore service
             </Button>
           ) : (
-            <Button variant="danger" onClick={handleDelete}>
+            <Button variant="danger" onClick={handleDelete} disabled={saving}>
               Archive service
             </Button>
           )}
@@ -1036,8 +1060,6 @@ function ServiceSecondaryPanes({ isMobile, tab, catalogReset, onBackToCatalog, o
 
 export default function ServiceLibraryPage() {
   const isMobile = useIsMobile(768);
-  const [services, setServices] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [selectedView, setSelectedView] = useState("all");
   const [selectedId, setSelectedId] = useState(null);
   const [secondary, setSecondary] = useState(null);
@@ -1046,7 +1068,6 @@ export default function ServiceLibraryPage() {
   const [catalogReset, setCatalogReset] = useState(0);
   const [toast, setToast] = useState("");
   const toastTimer = useRef(null);
-  const [loadError, setLoadError] = useState("");
   const [searchParams, setSearchParams] = useSearchParams();
   const [tab, setTabState] = useState(() =>
     normalizeTab(searchParams.get("tab")),
@@ -1095,23 +1116,14 @@ export default function ServiceLibraryPage() {
     toastTimer.current = setTimeout(() => setToast(""), 3000);
   };
 
-  const loadServices = useCallback(async () => {
-    setLoading(true);
-    try {
-      setLoadError("");
-      setServices(await fetchAllServices("include_archived=true"));
-    } catch (error) {
-      setLoadError(error?.message || "Failed to load the service catalog");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   const isDesktopCatalog = !isMobile && tab === "catalog";
-
-  useEffect(() => {
-    if (isDesktopCatalog) loadServices();
-  }, [isDesktopCatalog, loadServices]);
+  const {
+    records: services,
+    loading,
+    error: loadError,
+    reload: loadServices,
+    showSaved: showSavedService,
+  } = useRecords(fetchCatalog, isDesktopCatalog);
 
   const activeServices = services.filter(isActiveCatalogService);
   const counts = {
@@ -1132,18 +1144,13 @@ export default function ServiceLibraryPage() {
     }, {}),
   };
 
-  const configuredViewPredicate = ownValue(
-    SERVICE_VIEW_PREDICATES,
-    selectedView,
-  );
-  const viewPredicate = configuredViewPredicate || (() => true);
-  const viewFiltered = filterAndRankServices(
-    services.filter(viewPredicate),
-    search,
-    { includeDescription: true },
-  );
-
+  const viewPredicate = ownValue(SERVICE_VIEW_PREDICATES, selectedView) || (() => true);
   const selectedSvc = services.find((service) => service.id === selectedId);
+  const found = filterAndRankServices(services.filter(viewPredicate), search, {
+    includeDescription: true,
+  });
+  // On a tablet the form opens inside the list, so the open service stays in it until it is closed.
+  const foundAndOpen = [...new Set([...found, selectedSvc])].filter(Boolean);
   const {
     actions: secondaryActions,
     sections: secondarySections = [],
@@ -1166,6 +1173,11 @@ export default function ServiceLibraryPage() {
     if (message === "Restored") setSelectedView("all");
     loadServices();
     showToast(message);
+  };
+  const handleLoadLatest = async () => {
+    const loaded = await loadServices();
+    if (loaded) showToast("Latest values loaded");
+    return loaded;
   };
   const handleDeleted = () => {
     setSelectedId(null);
@@ -1231,7 +1243,7 @@ export default function ServiceLibraryPage() {
             <ActionFeedback error className="flex-1">
               Service catalog unavailable: {loadError}
             </ActionFeedback>
-            <Button variant="secondary" onClick={loadServices}>
+            <Button variant="secondary" loading={loading} onClick={loadServices}>
               Retry
             </Button>
           </CardBody>
@@ -1275,7 +1287,7 @@ export default function ServiceLibraryPage() {
             <Card className="overflow-hidden">
               <ServiceRows
                 loading={loading}
-                services={viewFiltered}
+                services={foundAndOpen}
                 selectedId={selectedId}
                 showNew={showNew}
                 onSelect={(service) => {
@@ -1288,7 +1300,9 @@ export default function ServiceLibraryPage() {
                     <div className="border-b border-hairline border-zinc-200 bg-zinc-50">
                       <DetailPane
                         svc={service}
+                        onWritten={showSavedService}
                         onUpdated={handleUpdated}
+                        onLoadLatest={handleLoadLatest}
                         onDeleted={handleDeleted}
                       />
                     </div>
@@ -1380,14 +1394,14 @@ export default function ServiceLibraryPage() {
                   />
                 </Field>
                 <div className="u-nums mt-2 text-ui-caption text-ink-secondary">
-                  {viewFiltered.length}{" "}
-                  {viewFiltered.length === 1 ? "service" : "services"}
+                  {found.length}{" "}
+                  {found.length === 1 ? "service" : "services"}
                 </div>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto">
                 <ServiceRows
                   loading={loading}
-                  services={viewFiltered}
+                  services={found}
                   selectedId={selectedId}
                   showNew={showNew}
                   onSelect={(service) => {
@@ -1402,11 +1416,14 @@ export default function ServiceLibraryPage() {
               aria-label="Service details"
             >
               <DetailPane
+                key={selectedId}
                 svc={showNew ? null : selectedSvc}
                 creating={showNew}
                 onSaveNew={handleCreate}
                 onCancelNew={() => setShowNew(false)}
+                onWritten={showSavedService}
                 onUpdated={handleUpdated}
+                onLoadLatest={handleLoadLatest}
                 onDeleted={handleDeleted}
               />
             </section>

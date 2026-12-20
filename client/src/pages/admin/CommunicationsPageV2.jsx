@@ -123,6 +123,7 @@ import {
   Link2,
   Mail,
   MessageSquare,
+  MessagesSquare,
   Ban,
   Mic,
   MicOff,
@@ -147,11 +148,6 @@ const EmailPage = lazyPanel(() => import("./EmailPage"));
 const WorkQueue = lazyPanel(() => import("./WorkQueue"));
 const CallLogTabV2 = lazyPanel(() => import("./CallLogTabV2"));
 const TriageInboxTabV2 = lazyPanel(() => import("./TriageInboxTabV2"));
-import { parseInitialSmsHash } from "../../lib/unified-inbox-channels";
-import SmsUnifiedChannelsBar, {
-  SmsUnifiedChannelPanel,
-  useUnifiedSmsChannels,
-} from "./SmsUnifiedChannelsBar";
 const PortalInboxTabV2 = lazyPanel(() => import("./PortalInboxTabV2"));
 const MessengerTabV2 = lazyPanel(() => import("./MessengerTabV2"));
 const OwedTabV2 = lazyPanel(() => import("./OwedTabV2"));
@@ -462,29 +458,32 @@ const PRIMARY_TAB_KEYS = new Set(["sms", "queue", "calls", "email"]);
 function isPrimaryCommunicationsTab(item, isAdminRole) {
   return PRIMARY_TAB_KEYS.has(item.key) || (!isAdminRole && item.key === "emergency");
 }
-function parseCommunicationsHashTab(hashValue, tabs, isAdminRole = false) {
+function parseCommunicationsHashTab(hashValue, tabs) {
   const raw = String(hashValue || "").replace(/^#/, "");
-  if (!raw) return { nextTab: "sms", templateKind: null, smsChannel: "all" };
-  const params = new URLSearchParams(raw);
-  const nextTab = params.get("tab");
+  if (!raw) return { nextTab: "sms", templateKind: null };
+  const nextTab = new URLSearchParams(raw).get("tab");
   if (!nextTab) return null;
-  if (nextTab === "email_templates") return { nextTab: "templates", templateKind: "email", smsChannel: null };
-  if (nextTab === "portal") {
-    return { nextTab: "sms", templateKind: null, smsChannel: isAdminRole ? "portal" : "all" };
-  }
-  if (nextTab === "messenger") {
-    return { nextTab: "sms", templateKind: null, smsChannel: "messenger", messengerThread: params.get("thread") || "" };
-  }
-  if (nextTab === "sms") {
-    const channel = params.get("channel") === "sms" ? "sms" : "all";
-    return { nextTab: "sms", templateKind: null, smsChannel: channel };
-  }
-  const matched = tabs.some((item) => item.key === nextTab);
+  if (nextTab === "email_templates") return { nextTab: "templates", templateKind: "email" };
   return {
-    nextTab: matched ? nextTab : "sms",
+    nextTab: tabs.some((item) => item.key === nextTab) ? nextTab : "sms",
     templateKind: nextTab === "templates" ? "sms" : null,
-    smsChannel: matched ? null : "all",
   };
+}
+// The Portal and Messenger tabs. Each summary endpoint's count rides in the tab label. Listed in
+// nav-insertion order: `after` names the anchor tabs, the first one present wins.
+//  - Portal: what customers asked for inside the customer portal and nobody answered.
+//    Owner-only, right after Triage.
+//  - Messenger: the Facebook page's Messenger threads. Every staff role (the server
+//    scopes a technician to their own customers); right after Portal, else Triage, else SMS.
+const INBOX_TABS = [
+  { tab: { key: "portal", label: "Portal", Icon: MessagesSquare, adminOnly: true }, Component: PortalInboxTabV2, summary: "/admin/portal-inbox/summary", countField: "count", after: ["triage"] },
+  { tab: { key: "messenger", label: "Messenger", Icon: MessagesSquare }, Component: MessengerTabV2, summary: "/admin/messenger/summary", countField: "unanswered", after: ["portal", "triage", "sms"] },
+];
+// A tab placed right after the first of `anchors` that is in the nav.
+function insertTabAfter(tabs, tab, anchors) {
+  const index = anchors.map((key) => tabs.findIndex((t) => t.key === key)).find((i) => i >= 0);
+  const at = index === undefined ? 0 : index + 1;
+  return [...tabs.slice(0, at), tab, ...tabs.slice(at)];
 }
 const SMS_LOG_PAGE_SIZE = 500;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -4925,10 +4924,7 @@ export function SmsTab({
 // the email sub-view of Templates) canonicalize to the hyphenated slug
 // shape the tracking pipeline accepts, and the Templates sub-view reports
 // the DEEPEST rendered leaf, matching the nested-*Tab convention.
-export function usageLeafFor(tab, templateKind, smsChannel = null) {
-  if (tab === "sms" && (smsChannel === "portal" || smsChannel === "messenger")) {
-    return smsChannel;
-  }
+export function usageLeafFor(tab, templateKind) {
   const leaf = tab === "templates" && templateKind === "email" ? "email-templates" : tab;
   return leaf.replace(/_/g, "-");
 }
@@ -4938,62 +4934,18 @@ const TEMPLATE_KINDS = [
   { key: "email", label: "Mail" },
 ];
 
-export default function CommunicationsPageV2() {
-  const location = useLocation();
-  const navigate = useNavigate();
-  // Server-verified role from the shell's Outlet context (never localStorage).
-  const outletContext = useOutletContext();
-  const isAdminRole = outletContext?.user?.role === "admin";
-  const [templateKind, setTemplateKind] = useState("sms");
-  const [mobileActionSlot, setMobileActionSlot] = useState(null);
-  const [tab, setTab] = useState(() => parseInitialSmsHash(location.hash, isAdminRole).tab);
-  const tabs = useMemo(
-    () => TABS.filter((t) => !t.adminOnly || isAdminRole),
-    [isAdminRole],
-  );
-  const activeTab = tabs.some((item) => item.key === tab) ? tab : "sms";
-  const unified = useUnifiedSmsChannels({ isAdminRole, activeTab, location, navigate, fetchJson: adminFetch });
-  const { smsPaneActive } = unified;
-  const SimpleTab = SIMPLE_TABS[activeTab];
-  const smsParams = new URLSearchParams(location.search);
-  const feedbackEnabled = smsParams.get("feedback") === "1";
-  const smsTarget = ["thread", "message", "phone", "fromNumber", "draftId", "draft"].map((key) => smsParams.get(key) || "");
-  const smsTargetKey = smsTarget.some(Boolean) ? JSON.stringify(smsTarget) : "";
-  const [openedSmsTarget, setOpenedSmsTarget] = useState(smsTargetKey);
-  const [smsPaneVisited, setSmsPaneVisited] = useState(smsPaneActive);
-  useEffect(() => {
-    if (smsPaneActive) setSmsPaneVisited(true);
-  }, [smsPaneActive]);
-  // Preserve the composer on channel switches, but initialize a new explicit
-  // SMS destination just as the previously unmounted tab did. Email query
-  // changes and targets received while SMS is hidden must not reset its draft.
-  useEffect(() => {
-    if (activeTab === "sms" && smsTargetKey) setOpenedSmsTarget(smsTargetKey);
-  }, [activeTab, smsTargetKey]);
-  const visitedTabs = useVisitedTabs(tab, activeTab);
-  const selectTab = (nextTab) => {
-    if (nextTab !== tab) unified.refreshCounts();
-    setTab(nextTab);
-    if (nextTab === "sms") unified.resetToAll();
-    const params = new URLSearchParams(location.hash.replace(/^#/, ""));
-    params.set("tab", nextTab);
-    params.delete("channel");
-    params.delete("thread");
-    navigate({ pathname: location.pathname, search: location.search, hash: `#${params}` });
-  };
-
+function useCommunicationsHashSync(tabs, tab, location, setTab, setTemplateKind) {
   // A hash deep link (or stale state) to a hidden management tab must not
   // strand a non-admin on a blank/unauthorized view.
   useEffect(() => {
     if (!tabs.some((t) => t.key === tab)) setTab("sms");
-  }, [tabs, tab]);
+  }, [tabs, tab, setTab]);
 
   useEffect(() => {
     const applyHashTab = (hashValue) => {
-      const parsed = parseCommunicationsHashTab(hashValue, tabs, isAdminRole);
+      const parsed = parseCommunicationsHashTab(hashValue, tabs);
       if (!parsed) return;
       if (parsed.templateKind) setTemplateKind(parsed.templateKind);
-      unified.syncFromParsedHash(parsed);
       setTab(parsed.nextTab);
     };
     applyHashTab(location.hash || window.location.hash);
@@ -5002,15 +4954,97 @@ export default function CommunicationsPageV2() {
     return () => window.removeEventListener("hashchange", onHashChange);
     // Router transitions can skip an intermediate channel URL. A new query
     // with the same final hash still needs to synchronize the rendered tab.
-  }, [tabs, location, isAdminRole, unified.syncFromParsedHash]);
+  }, [tabs, location, setTab, setTemplateKind]);
+}
+
+export default function CommunicationsPageV2() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [tab, setTab] = useState(() => new URLSearchParams(location.hash.replace(/^#/, "")).get("tab") || "sms");
+  const [templateKind, setTemplateKind] = useState("sms");
+  const [mobileActionSlot, setMobileActionSlot] = useState(null);
+  // Server-verified role from the shell's Outlet context (never localStorage).
+  const outletContext = useOutletContext();
+  const isAdminRole = outletContext?.user?.role === "admin";
+  // Memoized by role: the hash-sync effect below depends on `tabs`, and a
+  // fresh array every render would re-run applyHashTab() after each tab
+  // click, snapping the user back to the deep-linked tab (codex P2).
+  // counts: a tab's key is present once its one-time summary read answered (a failed read or a role
+  // without the tab leaves it out, and the tab shows with no count). The tabs report later counts through
+  // countSetters, which keep one identity for the life of the page.
+  const [counts, setCounts] = useState({});
+  const countSeqRef = useRef({});
+  const countSetters = useMemo(() => Object.fromEntries(INBOX_TABS.map(({ tab: { key } }) => [
+    key, (n) => {
+      countSeqRef.current[key] = (countSeqRef.current[key] || 0) + 1;
+      setCounts((prev) => (prev[key] === n ? prev : { ...prev, [key]: n }));
+    },
+  ])), []);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const refreshInboxCounts = useCallback(() => {
+    INBOX_TABS.filter(({ tab }) => isAdminRole || !tab.adminOnly).forEach(async ({ tab, summary, countField }) => {
+      const seq = (countSeqRef.current[tab.key] || 0) + 1;
+      countSeqRef.current[tab.key] = seq;
+      try {
+        const answer = await adminFetch(summary);
+        if (mountedRef.current && countSeqRef.current[tab.key] === seq) {
+          const n = Number(answer?.[countField]) || 0;
+          setCounts((prev) => (prev[tab.key] === n ? prev : { ...prev, [tab.key]: n }));
+        }
+      } catch {
+        /* no count when the summary cannot be read */
+      }
+    });
+  }, [isAdminRole]);
+  useEffect(() => {
+    refreshInboxCounts();
+  }, [refreshInboxCounts]);
+  const tabs = useMemo(() => INBOX_TABS.reduce(
+    (nav, { tab, after }) => (!tab.adminOnly || isAdminRole ? insertTabAfter(nav, tab, after) : nav),
+    TABS.filter((t) => !t.adminOnly || isAdminRole),
+  ), [isAdminRole]);
+  // The count rides in the label (the nav has no badge slot); label changes do
+  // not change `tabs`, so the hash-sync effect below never re-runs for them.
+  const navSections = useMemo(
+    () => tabs.map((t) => (counts[t.key] > 0 ? { ...t, label: `${t.label} (${counts[t.key]})` } : t)),
+    [tabs, counts],
+  );
+  const activeTab = tabs.some((item) => item.key === tab) ? tab : "sms";
+  const SimpleTab = SIMPLE_TABS[activeTab];
+  const inboxTab = INBOX_TABS.find(({ tab: { key } }) => key === activeTab);
+  const smsParams = new URLSearchParams(location.search);
+  const feedbackEnabled = smsParams.get("feedback") === "1";
+  const smsTarget = ["thread", "message", "phone", "fromNumber", "draftId", "draft"].map((key) => smsParams.get(key) || "");
+  const smsTargetKey = smsTarget.some(Boolean) ? JSON.stringify(smsTarget) : "";
+  const [openedSmsTarget, setOpenedSmsTarget] = useState(smsTargetKey);
+  // Preserve the composer on channel switches, but initialize a new explicit
+  // SMS destination just as the previously unmounted tab did. Email query
+  // changes and targets received while SMS is hidden must not reset its draft.
+  useEffect(() => {
+    if (activeTab === "sms" && smsTargetKey) setOpenedSmsTarget(smsTargetKey);
+  }, [activeTab, smsTargetKey]);
+  const visitedTabs = useVisitedTabs(tab, activeTab);
+  const selectTab = (nextTab) => {
+    if (nextTab !== tab) refreshInboxCounts();
+    setTab(nextTab);
+    const params = new URLSearchParams(location.hash.replace(/^#/, ""));
+    params.set("tab", nextTab);
+    navigate({ pathname: location.pathname, search: location.search, hash: `#${params}` });
+  };
+
+  useCommunicationsHashSync(tabs, tab, location, setTab, setTemplateKind);
 
   // Record the leaf that actually renders, including role fallbacks and the
   // raw hash links from NotificationEventsTabV2 that bypass router navigation.
-  useRenderedTabBeacon("/admin/communications", usageLeafFor(activeTab, templateKind, unified.effectiveChannel));
+  useRenderedTabBeacon("/admin/communications", usageLeafFor(activeTab, templateKind));
 
   const visibleNavSections = useMemo(
-    () => tabs.filter((t) => !t.hiddenFromNav),
-    [tabs],
+    () => navSections.filter((t) => !t.hiddenFromNav),
+    [navSections],
   );
   const primaryNavSections = useMemo(
     () => visibleNavSections.filter((t) => isPrimaryCommunicationsTab(t, isAdminRole)),
@@ -5051,28 +5085,11 @@ export default function CommunicationsPageV2() {
       />}
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 isAdminRole={isAdminRole} />}
-        <SmsUnifiedChannelsBar active={activeTab === "sms"} isAdminRole={isAdminRole} unified={unified} />
-        {smsPaneVisited && (
-          <div hidden={!smsPaneActive}>
-            <SmsTab
-              key={openedSmsTarget}
-              active={smsPaneActive}
-              feedbackEnabled={feedbackEnabled}
-              mobileActionTarget={smsPaneActive ? mobileActionSlot : null}
-            />
-          </div>
-        )}
-        <SmsUnifiedChannelPanel
-          active={activeTab === "sms"}
-          isAdminRole={isAdminRole}
-          unified={unified}
-          routeHash={location.hash}
-          PortalInboxTab={PortalInboxTabV2}
-          MessengerTab={MessengerTabV2}
-        />
+        {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} feedbackEnabled={feedbackEnabled} mobileActionTarget={mobileActionSlot} /></div>}
         <CallsPanelMount isAdmin={isAdminRole} visited={visitedTabs.has("calls")} active={activeTab === "calls"} mobileActionTarget={mobileActionSlot} />
         {SimpleTab && <SimpleTab />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
+        {inboxTab && <inboxTab.Component onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
         {activeTab === "templates" && (
           <>
             {templateKind === "sms" ? (

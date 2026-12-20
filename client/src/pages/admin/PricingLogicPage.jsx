@@ -81,13 +81,14 @@ export function MarginCalculator({ sample, onSampleChange, lastPriceRequest }) {
     <Card>
       <CardHeader className="flex flex-wrap items-start justify-between gap-3"><CardTitle className="text-16">Margin calculator</CardTitle><Button onClick={fetchMargins} loading={loading}>{loading ? "Calculating..." : "Calculate"}</Button></CardHeader>
       <CardBody className="space-y-4">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        {/* Locked while it calculates, so the numbers below always belong to these boxes. */}
+        <fieldset disabled={loading} className="contents"><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <Field label="Lot SqFt"><Input type="number" value={lotSqFt} onChange={(event) => change("lotSqFt", Number(event.target.value))} className="u-nums" /></Field>
           <Field label="Home SqFt"><Input type="number" value={homeSqFt} onChange={(event) => change("homeSqFt", Number(event.target.value))} className="u-nums" /></Field>
           <Field label="Lawn SqFt"><Input type="number" value={lawnSqFt} onChange={(event) => change("lawnSqFt", Number(event.target.value))} className="u-nums" /></Field>
           <Field label="Bed area"><Input type="number" value={bedArea} onChange={(event) => change("bedArea", Number(event.target.value))} className="u-nums" /></Field>
           <Field label="WaveGuard"><Select value={tier} onChange={(event) => change("tier", event.target.value)}><option value="bronze">Bronze</option><option value="silver">Silver</option><option value="gold">Gold</option><option value="platinum">Platinum</option></Select></Field>
-        </div>
+        </div></fieldset>
         {/* Main painted the mismatch branch amber and the normal status muted;
             one neutral ActionFeedback for both made a tier drift look routine. */}
         {margins?.waveguardTier && <ActionFeedback className={margins.waveguardTierMismatch ? "!text-warn-fg" : undefined}>{margins.waveguardTierMismatch

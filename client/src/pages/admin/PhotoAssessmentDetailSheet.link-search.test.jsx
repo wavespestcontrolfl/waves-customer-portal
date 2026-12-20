@@ -49,7 +49,7 @@ it("drops a late Lead reply after the switch to Customer, and the click links th
     [(p, o) => o.method === "POST", () => Promise.resolve(ok({ success: true, customer_id: CUSTOMER }))],
   ]);
   await openLinkDialog();
-  fireEvent.change(screen.getByPlaceholderText("Search leads by name, phone, email…"), { target: { value: "Synthetic" } });
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search leads by name, phone, email…" }), { target: { value: "Synthetic" } });
   await waitFor(() => expect(finishLeads).toBeTypeOf("function"));
   fireEvent.click(screen.getByRole("tab", { name: "Customer", exact: true }));
   const dialog = within(screen.getByRole("dialog", { name: "Link to customer" }));
@@ -71,7 +71,7 @@ it("hides the Lead rows the moment the Customer tab opens, and says No matches o
     [(p) => p.startsWith("/admin/customers?"), () => new Promise((resolve) => { finishCustomers = resolve; })],
   ]);
   await openLinkDialog();
-  fireEvent.change(screen.getByPlaceholderText("Search leads by name, phone, email…"), { target: { value: "Synthetic" } });
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search leads by name, phone, email…" }), { target: { value: "Synthetic" } });
   expect(await screen.findByRole("button", { name: /Synthetic Lead/ })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("tab", { name: "Customer", exact: true }));
@@ -90,7 +90,7 @@ it("keeps the newest search when an older search answers last", async () => {
   ]);
   await openLinkDialog();
   fireEvent.click(screen.getByRole("tab", { name: "Customer", exact: true }));
-  const input = screen.getByPlaceholderText("Search customers by name, phone, email…");
+  const input = screen.getByRole("searchbox", { name: "Search customers by name, phone, email…" });
   fireEvent.change(input, { target: { value: "Sy" } });
   await waitFor(() => expect(finishOlder).toBeTypeOf("function"));
   fireEvent.change(input, { target: { value: "Synthetic" } });

@@ -81,6 +81,30 @@ function relayTechOutAlertChange(alert) {
   try { window.dispatchEvent(new CustomEvent(TECH_OUT_ALERTS_EVENT, { detail: { tech_id: alert.tech_id } })); } catch { /* non-DOM env */ }
 }
 
+// Mirror of server/services/dispatch-alerts.js#DECISION_ONLY_ALERT_TYPES and
+// server/routes/admin-dispatch.js GET /alerts ORDER BY priority:
+// critical (0) -> decision-only (1) -> warn (2) -> info/other (3),
+// then created_at DESC (invalid dates -> 0), then bump_order ASC NULLS LAST.
+export const DECISION_ONLY_ALERT_TYPES = Object.freeze(['visit_not_closed_out']);
+
+export function alertPriorityRank(alert) {
+  if (alert?.severity === 'critical') return 0;
+  if (DECISION_ONLY_ALERT_TYPES.includes(alert?.type)) return 1;
+  if (alert?.severity === 'warn') return 2;
+  return 3;
+}
+
+function alertTimestampMs(value) {
+  const ms = value == null ? NaN : new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+export function compareAlerts(a, b) {
+  return (alertPriorityRank(a) - alertPriorityRank(b))
+    || (alertTimestampMs(b?.created_at) - alertTimestampMs(a?.created_at))
+    || bumpOrderTieBreak(a, b);
+}
+
 // dispatch:alert for an unknown id prepends a new card; for a card already on
 // screen it is an update, merged over the existing card so hydrated join
 // fields (customer / tech names) survive.
@@ -90,8 +114,6 @@ function relayTechOutAlertChange(alert) {
 // win over the fetched row. Every other card comes from the fetched rows, which
 // supply the enriched fields (tech_name, customer, address), so a card closed
 // elsewhere is dropped. A card that resolved meanwhile is not resurrected.
-// Newest first; a tech-out batch shares one created_at (one transaction), so
-// its cards fall back to bump_order.
 export function mergeHydration(prev, fetched, resolvedIds, changedSinceRead) {
   const byId = new Map();
   for (const a of prev) {
@@ -102,18 +124,20 @@ export function mergeHydration(prev, fetched, resolvedIds, changedSinceRead) {
     const live = byId.get(a.id);
     byId.set(a.id, live ? { ...a, ...live } : a);
   }
-  return Array.from(byId.values()).sort(
-    (a, b) => (new Date(b.created_at) - new Date(a.created_at)) || bumpOrderTieBreak(a, b)
-  );
+  return Array.from(byId.values()).sort(compareAlerts);
 }
 
 // A broadcast for an id this board already saw resolve (or a row that is
 // itself resolved) is stale — e.g. an auto-move annotation delivered after a
 // concurrent dispatcher resolve — and must never resurrect a phantom card.
+// Merge partial updates BEFORE sorting so a payload missing severity/type
+// retains its existing priority rank.
 export function mergeAlertBroadcast(prev, payload, resolvedIds = null) {
   if (payload.resolved_at || (resolvedIds && resolvedIds.has(payload.id))) return prev;
-  if (!prev.some((a) => a.id === payload.id)) return [payload, ...prev];
-  return prev.map((a) => (a.id === payload.id ? { ...a, ...payload } : a));
+  const next = prev.some((a) => a.id === payload.id)
+    ? prev.map((a) => (a.id === payload.id ? { ...a, ...payload } : a))
+    : [payload, ...prev];
+  return next.sort(compareAlerts);
 }
 
 export function bumpOrderTieBreak(a, b) {

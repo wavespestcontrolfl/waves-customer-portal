@@ -176,7 +176,7 @@ describe('card-spend-alerts runners', () => {
     expect(trigger).toHaveBeenCalledWith(
       'card_spend_daily_digest',
       expect.objectContaining({ day: '2026-12-01', title: expect.stringContaining('$64.20'), link: '/admin/tax?tab=bankimport' }),
-      { dedupeKey: 'card-spend-digest:2026-12-01' },
+      { dedupeKey: 'card-spend-digest:2026-12-01', feed: 'activity' },
     );
   });
 

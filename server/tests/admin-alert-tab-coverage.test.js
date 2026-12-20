@@ -18,6 +18,7 @@ const ACCEPTED_PAGE_TABS = {
   accounting: new Set(['reports', 'coa', 'journal', 'reconcile', 'close']),
   agents: new Set(['overview', 'activity', 'dispatch', 'drafts', 'shadow', 'models']),
   banking: new Set(['payouts', 'cashflow', 'reconciliation', 'exports', 'forecast']),
+  'billing-recovery': new Set(['visits', 'drafts', 'unpaid', 'at-risk']),
   bids: new Set(['desk', 'kit', 'builders', 'restaurants', 'mail']),
   blog: new Set(['posts', 'calendar', 'audit', 'autopilot', 'published', 'drafts', 'queued', 'ideas']),
   communications: new Set(['sms', 'calls', 'email', 'owed', 'triage', 'portal', 'messenger', 'templates', 'email_templates', 'call_routing', 'events']),
@@ -26,7 +27,7 @@ const ACCEPTED_PAGE_TABS = {
   customers: new Set(['directory', 'map', 'intelligence', 'comms']),
   dispatch: new Set(['board', 'schedule', 'protocols']),
   equipment: new Set(['assets', 'maintenance', 'analytics', 'tank-mixes', 'job-costs', 'calibrations', 'equipment', 'fleet', 'vehicles', 'mileage', 'truck-photos']),
-  inventory: new Set(['products', 'price-sync', 'approvals', 'vendors', 'scrape', 'forecast', 'limits', 'unit-review', 'restock', 'registry', 'lawnFacts', 'lawnContent', 'protocols', 'margins']),
+  inventory: new Set(['products', 'price-sync', 'approvals', 'vendors', 'forecast', 'limits', 'unit-review', 'restock', 'registry', 'lawnFacts', 'lawnContent', 'protocols']),
   knowledge: new Set(['articles', 'company-facts', 'health']),
   'lawn-assessments': new Set(['funnel', 'field']),
   newsletter: new Set(['dashboard', 'history', 'subscribers', 'events', 'automations']),
@@ -52,6 +53,8 @@ const RETIRED_PAGE_TABS = new Set([
   'dispatch:revenue',
   'dispatch:capacity',
   'dispatch:scorecard',
+  'inventory:margins',
+  'inventory:scrape',
 ]);
 
 const TAB_LINK_RE = /[`'"](?:https?:\/\/[^/\s`'"]+)?\/admin\/([a-z0-9-]+)(?:[^`'"\s]*?)(?:[?#&])tab=([a-z0-9_-]+)/gi;

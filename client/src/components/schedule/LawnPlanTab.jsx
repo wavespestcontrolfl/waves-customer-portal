@@ -90,7 +90,7 @@ function LawnFacts({ plan, onRefresh }) {
       <PlanCard
         icon={Leaf}
         title="Lawn facts"
-        right={<Button size="sm" variant="secondary" className="gap-2" onClick={onRefresh}><RefreshCw size={14} aria-hidden />Refresh</Button>}
+        right={<Button size="sm" className="gap-2" onClick={onRefresh}><RefreshCw size={14} aria-hidden />Refresh</Button>}
       >
         <div className="grid grid-cols-2 gap-3">
           <Field label="Track" value={gate.trackName || gate.trackKey} />

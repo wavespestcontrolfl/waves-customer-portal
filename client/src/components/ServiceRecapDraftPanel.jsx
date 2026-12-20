@@ -13,7 +13,7 @@ export function RecapDraftPanel({ draft, onRestore }) {
           {draft.restoreError && <ActionFeedback error className="tech-visit-feedback">{draft.restoreError}</ActionFeedback>}
           <div className="tech-visit-actions">
             <Button className="tech-visit-action tech-visit-primary" disabled={!!draft.restoreError} onClick={onRestore}>Restore draft</Button>
-            <Button variant="secondary" className="tech-visit-action" onClick={draft.discard}>Discard draft</Button>
+            <Button variant="ghost" className="tech-visit-action" onClick={draft.discard}>Discard draft</Button>
           </div>
         </div>
       )}
@@ -29,7 +29,7 @@ export function RecapMissingSelections({ ids, names, onRemove }) {
     return (
       <div key={id} className="tech-visit-card">
         <ActionFeedback error className="tech-visit-feedback">Unavailable product from draft: {label}. Review the actual treatment before completing.</ActionFeedback>
-        <Button variant="secondary" className="tech-visit-action" onClick={() => onRemove(id)}>Remove {label}</Button>
+        <Button variant="ghost" className="tech-visit-action" onClick={() => onRemove(id)}>Remove {label}</Button>
       </div>
     );
   });

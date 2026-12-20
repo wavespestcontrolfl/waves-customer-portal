@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import React, { useEffect, useMemo, useRef } from "react";
 import { BackgroundHoldStrip } from "../tech/SameDrivewayParts";

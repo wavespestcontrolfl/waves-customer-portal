@@ -41,9 +41,6 @@
     {"id":"6336a6c92fdaa511cab7add1","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":115,"handler":"LawnSection"},"operation":{"method":"GET","endpoint":"/admin/equipment-systems/calibrations","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"bjTFsdbCVFW_0kbhpAMqyct6rpSOxfWd0KGk68W8Goo","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/equipment-systems/calibrations, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"8ce1e62e7cb6ba4d0d4a1351","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":127,"handler":"LawnSection"},"operation":{"method":"GET","endpoint":"/admin/protocols/lawn-mix","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"6_cJspO3YCta1cEs40k_y44LHMkLw9BOgaO5jnYQbzE","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/lawn-mix, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"33037ac10cb0494fce0dd9a1","module":"shared admin","ui":{"file":"client/src/components/schedule/TimePromiseChoice.jsx","line":58,"handler":"useSmsPreview"},"operation":{"method":"POST","endpoint":"/admin/schedule/sms-preview","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"Ggt0hjGfaimIPgxhev82T02HaVElu0hLG9eWWS_V0w0","evidence":["server/tests/save-sms-preview.test.js","client/src/components/schedule/TimePromiseChoice.test.jsx"],"exception":{"review":"Save-screen time-promise guard & server SMS preview (owner 2026-12-19 \"build both\", $0/mo): source review plus backend preview/burst-guard unit tests and client RTL tests.","reason":"Dark-gated (GATE_SAVE_TIME_PROMISE_GUARD, default OFF) read-only admin-only outgoing SMS preview (POST /admin/schedule/sms-preview, requireAdmin) rendered inline inside Edit/Reschedule/Create appointment modals; zero mutations and no Intelligence Bar parity claim."}},
-    {"id":"c0a49a664bc44709e5fad62f","module":"shared admin","ui":{"file":"client/src/lib/unified-inbox-channels.js","line":14,"handler":"fetchPortalInbox"},"operation":{"method":"GET","endpoint":"/admin/portal-inbox","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"Vg_jtdPsqXvg3jvjGp1fNMxKhKOZno-6CY9FrMyz5sM","evidence":["client/src/pages/admin/PortalInboxTabV2.test.jsx","client/src/pages/admin/CommunicationsPageV2.portal-tab.test.jsx","client/src/pages/admin/CommunicationsPageV2.unified-channels.test.jsx","server/tests/admin-portal-inbox.test.js"],"exception":{"review":"Unified SMS inbox Portal channel reader (owner 2026-12-19 consolidation): shared helper wrapping existing read-only GET /admin/portal-inbox (requireAdmin) used by PortalInboxTabV2 and SmsUnifiedChannelsBar.","reason":"Read-only admin-only Portal inbox list; sends nothing and writes nothing. Never fetched for technicians. Not an Intelligence Bar capability."}},
-    {"id":"494d7281e789b25bb38e70be","module":"shared admin","ui":{"file":"client/src/lib/unified-inbox-channels.js","line":18,"handler":"fetchMessengerThreads"},"operation":{"method":"GET","endpoint":"/admin/messenger/threads","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"Ayz-VE2v_m6HJ1rwR8TjGDvmk28QV8yVV_HRZSBar-Y","evidence":["client/src/pages/admin/MessengerTabV2.test.jsx","client/src/pages/admin/CommunicationsPageV2.messenger-tab.test.jsx","client/src/pages/admin/CommunicationsPageV2.unified-channels.test.jsx","server/tests/admin-messenger.test.js"],"exception":{"review":"Unified SMS inbox Messenger channel reader (owner 2026-12-19 consolidation): shared helper wrapping existing read-only GET /admin/messenger/threads (requireTechOrAdmin, route-scoped for techs) used by MessengerTabV2 and SmsUnifiedChannelsBar.","reason":"Read-only Facebook Messenger thread list; sends nothing and writes nothing. Not an Intelligence Bar capability."}},
-    {"id":"1313cf533d612a83b55f753f","module":"shared admin","ui":{"file":"client/src/lib/unified-inbox-channels.js","line":19,"handler":"fetchMessengerThreads"},"operation":{"method":"GET","endpoint":"/admin/messenger/threads","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"07aGO3LTK4hYXjakq9NTzwe11FaAHrQISFUUFc-NRvI","evidence":["client/src/pages/admin/CommunicationsPageV2.unified-channels.test.jsx","server/tests/admin-messenger.test.js"],"exception":{"review":"Unified SMS inbox Messenger paginated cursor reader (owner 2026-12-19 consolidation, PR #9828 Codex P2 fix): shared helper following existing GET /admin/messenger/threads?before=&beforeId= pagination (requireTechOrAdmin, route-scoped for techs).","reason":"Read-only Facebook Messenger thread pagination; sends nothing and writes nothing. Not an Intelligence Bar capability."}},
     {"id":"9cd4b9ef6cf33da0ce6fd618","module":"Customer360ContactAccessCard.jsx","ui":{"file":"client/src/components/admin/Customer360ContactAccessCard.jsx","line":219,"handler":"useContactAccessList"},"operation":{"method":"GET","endpoint":"/admin/customers/:param/contact-access","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"C4mNFpf55UGOjaudjeqfozoqXNtcjbuB8ldMiKbNOeE","evidence":["server/tests/contact-full-access.test.js","client/src/components/admin/Customer360ContactAccessCard.test.jsx"],"exception":{"review":"Full-access added contacts UI (owner 2026-12-18 \"ok do your picks\", PR #9606 backend + PR 2b UI): source review plus backend route/service guard tests and client RTL tests.","reason":"Dark-gated (GATE_CONTACT_FULL_ACCESS, default OFF) read-only Customer 360 contact app-access summary guarded by requireAdmin; zero mutations and no Intelligence Bar parity claim."}},
     {"id":"b0b8e46c510e12b559ae2182","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":279,"handler":"useSearchPrefetch"},"operation":{"method":"GET","endpoint":"/admin/protocols/programs","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"2z5Hh0787RMN1BtaK-GyfxDZX4xAPLEILgc2U1x-hxE","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/programs, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"b761b830ed91cfa8056b3a8d","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":339,"handler":"useProtocolCatalog"},"operation":{"method":"GET","endpoint":"/admin/protocols/programs","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"VZWirfCum1jF2MY2fF-1Db0cZozuQEjTMrBwXLso_OU","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/programs, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
@@ -4299,22 +4296,6 @@
       }
     },
     {
-      "id": "190a351cf5811e72b05e4e57",
-      "module": "ServiceLibraryPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 1035,
-        "handler": "handleToggleActive"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/services/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "EIvg7lXkb_rbzBPmgB73ptu1h7cRwMcBvyPC9Ss41Yk",
-      "status": "unmapped"
-    },
-    {
       "id": "19177f9b4c914a921c9ab324",
       "module": "InventoryPage.jsx",
       "ui": {
@@ -6238,20 +6219,29 @@
       "status": "unmapped"
     },
     {
-      "id": "24f02a1b4f73ce6840d170e8",
+      "id": "74374ef91ad57eb796343848",
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 1392,
-        "handler": "DetailPane"
+        "line": 740,
+        "handler": "write"
       },
       "operation": {
         "method": "PUT",
         "endpoint": "/admin/services/:param",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "X4eRckr0Do32j28R_8voD4Zgn14xhFloVXjYcFxu6ew",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "huXLYgNSoT9c50cfUhZEyACmUvTdwAEK8yTTeMk23wM",
+      "evidence": [
+        "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx",
+        "server/tests/service-library-guardrails.test.js",
+        "server/tests/service-library-stale-save-postgres.test.js"
+      ],
+      "exception": {
+        "review": "Services -> Catalog: the form save, the Active switch and Restore share one admin-only PUT (three rows before), sent one at a time. The body carries only the edited fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since.",
+        "reason": "Admin-only catalog edit that can change prices and booking rules. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "250e253e45f27b40d33e9b60",
@@ -8586,8 +8576,12 @@
         "endpoint": "/admin/pricing-config/audit-log",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "fZ_SzKk0W1cIZ-Bj0XMvhWYJWeLNzOjOE3BeDpfsA9Q",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "wfytTbvZU3YIcpNFfKKD9Wq0rDV0CthYO5-FrBGy_Io",
+      "exception": {
+        "review": "Admin audit program, Pricing lane (owner 2026-12-19): the read asks for every entry; client/src/components/admin/PricingLogicPanel.search.test.jsx and server/tests/admin-pricing-config-authz.test.js",
+        "reason": "Same endpoint, method and permission. `limit=all` replaces `limit=30`, so the search in Price history covers every edit. Intelligence Bar parity remains unsupported."
+      }
     },
     {
       "id": "3237a6e04cae07d2c2f25011",
@@ -8991,20 +8985,29 @@
       "status": "unmapped"
     },
     {
-      "id": "33e4d3331b13292effad864c",
+      "id": "a6fd2965c6ccb0bfd1ccf50c",
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 1026,
-        "handler": "handleDelete"
+        "line": 748,
+        "handler": "archive"
       },
       "operation": {
         "method": "DELETE",
         "endpoint": "/admin/services/:param",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "vEFTk7tKne5POa9iRYn4vSz9gI4dWehA-LwNECFe7h0",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "8GW0cBRgPHsoPuoVlcG-tRt5x-TqgYmDMG1h7Vr5Qrc",
+      "evidence": [
+        "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx",
+        "server/tests/service-library-guardrails.test.js",
+        "server/tests/service-library-stale-save-postgres.test.js"
+      ],
+      "exception": {
+        "review": "Services -> Catalog -> Archive service: one admin-only DELETE after a confirm, sent in turn with the saves of the same service. The body carries expected_updated_at, and the server answers 409 record_changed when the service changed since it was opened, or 409 with references while it is still in use.",
+        "reason": "Admin-only archive of a catalog service. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "33f301d75655945f656a1dc7",
@@ -12358,7 +12361,7 @@
       "module": "MobileServiceLibrary.jsx",
       "ui": {
         "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 630,
+        "line": 517,
         "handler": "submit"
       },
       "operation": {
@@ -12366,8 +12369,16 @@
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "afqiCIpU__xDp3dLgDjhaWNDsQA27On5JgcqNmc87-k",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "eEe5r6fRL_ai9yC4LTv4kav2u7MsacGxXFP4YMZE3g0",
+      "evidence": [
+        "client/src/components/admin/MobileServiceLibrary.test.jsx",
+        "server/tests/admin-discounts-validation.test.js"
+      ],
+      "exception": {
+        "review": "Phone discount editor: the same admin-only POST or PUT. An edit carries only the changed fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since.",
+        "reason": "Admin-only edit of discount amounts. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "49eca77374346ec7d1508ea8",
@@ -12862,24 +12873,28 @@
       "status": "unmapped"
     },
     {
-      "id": "4cd369fa9bf3ab617b8687a3",
+      "id": "d1a91d2cf8f19a58f6d1713b",
       "module": "MobileServiceLibrary.jsx",
       "ui": {
         "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 1030,
-        "handler": "submit"
+        "line": 887,
+        "handler": "send"
       },
       "operation": {
         "method": "GET",
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "MGL6tbIR910I2ocZegvEk3ujVDqAh6eRcGEKxhoDY4Q",
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "xEqwimWtK5_qCkxLFaH36yMCScSsHKyWK2PGiIAz89g",
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "PT2mOZTswAFw9c6lmd3Xsdre3hurIgRXuSkxfVgOmW4",
+      "evidence": [
+        "client/src/components/admin/MobileServiceLibrary.test.jsx",
+        "client/src/lib/serviceLibraryPayload.test.js",
+        "server/tests/service-library-guardrails.test.js"
+      ],
       "exception": {
-        "review": "PR #4242: reviewed MobileServiceLibrary submit and buildMobileServicePayload; client payload and mobile editor regressions verify unchanged durations are omitted and current price values are submitted.",
-        "reason": "Existing admin catalog create/update action (POST /admin/services or PUT /admin/services/:id, adminAuthenticate + requireAdmin). The request now compares duration fields with the opening service snapshot while reading edited prices from current state. It retains the existing endpoint, permissions and explicit Save action; this exception covers that payload correction only. Intelligence Bar catalog editing remains unsupported/unverified and no tool parity is claimed."
+        "review": "Phone service editor: create, quick edit and Restore share one admin-only POST or PUT (two rows before). An edit carries only the changed fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since.",
+        "reason": "Admin-only catalog edit that can change prices. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
     {
@@ -13123,22 +13138,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "rGl340a6V0jjbhO6sZ4STnljktzZ6RD9Y82RScBRuRc",
-      "status": "unmapped"
-    },
-    {
-      "id": "4e83348f5e6b0b5c2f289934",
-      "module": "ProjectsPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/ProjectsPage.jsx",
-        "line": 2103,
-        "handler": "handleAiWrite"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/projects/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "4okQ6dKK3LyeLaE7BZbQm70ER0w6zJs9tH8RDPnWtr4",
       "status": "unmapped"
     },
     {
@@ -15087,6 +15086,24 @@
       "status": "unmapped"
     },
     {
+      "id": "646739e427c5f27d57ecbc74",
+      "module": "PricingLogicPanel.jsx",
+      "ui": {
+        "file": "client/src/components/admin/PricingLogicPanel.jsx",
+        "line": 375,
+        "handler": "usePriceSettings"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/pricing-config/discount-rules",
+        "resolution": "literal_or_template"
+      },
+      "baselineFingerprint": "8bcEhM7VoPZEwP7R7BTXLiCBmHXDPofU_NUwf3XH8Fg",
+      "status": "unmapped",
+      "relocatedFrom": "585d5b671bf7fae0abe75cfe",
+      "relocationReview": "Unchanged GET of the discount rules moved from DiscountRulesTab into the usePriceSettings hook, so the three price lists are read together. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
+    },
+    {
       "id": "5886f24044d592753224e0ad",
       "module": "Customer360ProfileV2.jsx",
       "ui": {
@@ -16529,20 +16546,28 @@
       "status": "unmapped"
     },
     {
-      "id": "60b4057760bff2c6ecbe2a7d",
+      "id": "ed750287cf9de27b57323ce4",
       "module": "MobileServiceLibrary.jsx",
       "ui": {
         "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 440,
-        "handler": "DiscountsView"
+        "line": 328,
+        "handler": "fetchDiscounts"
       },
       "operation": {
         "method": "GET",
         "endpoint": "/admin/discounts",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "wP7M0rvNk8XSnOwZqE9_x7ZRl1ICJZOXKcEN9pxTxaM",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "wP7M0rvNk8XSnOwZqE9_x7ZRl1ICJZOXKcEN9pxTxaM",
+      "evidence": [
+        "client/src/pages/admin/service-library/useRecords.test.jsx",
+        "client/src/components/admin/MobileServiceLibrary.test.jsx"
+      ],
+      "exception": {
+        "review": "Services -> Discounts on a phone: the same admin list read, moved out of the component so the shared useRecords hook can drop a reply that is not the newest.",
+        "reason": "Read-only admin list, request unchanged. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "60bdf6ebfa3de0145c440d2b",
@@ -21545,22 +21570,6 @@
       }
     },
     {
-      "id": "7fb21446dc87ba2d8f5a7714",
-      "module": "ServiceLibraryPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 1049,
-        "handler": "handleRestore"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/services/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "4ySV8n2fRAoQ0Y4dhSQmufZ3vPPOKpzYvPriI3aDjHY",
-      "status": "unmapped"
-    },
-    {
       "id": "7fb7f969a85aa412cefe2a55",
       "module": "shared admin",
       "ui": {
@@ -25413,7 +25422,7 @@
       "module": "DiscountsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/DiscountsTabs.jsx",
-        "line": 239,
+        "line": 245,
         "handler": "toggleActive"
       },
       "operation": {
@@ -25421,8 +25430,16 @@
         "endpoint": "/admin/discounts/:param",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "-AYxzxtdD8rVomiUflLsTayrWUvMvMo-AfTld572JSY",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "-wt2q1Tq81nM3ovxA4EGxkl8XRZEBRRuMsT2WGGGqSQ",
+      "evidence": [
+        "client/src/pages/admin/DiscountsTabs.test.jsx",
+        "server/tests/admin-discounts-validation.test.js"
+      ],
+      "exception": {
+        "review": "Services -> Discounts: the same admin On/Off switch; the request now also names the copy it was clicked on (expected_updated_at), so the server refuses it when the discount changed since.",
+        "reason": "Operator-only switch on the existing admin route. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "96dacbbda069d1f2ffbd4134",
@@ -25744,6 +25761,24 @@
       },
       "baselineFingerprint": "XqiYusv6hrTTHYIki4-riLoiFomRBG3G3iKW-qngvC8",
       "status": "unmapped"
+    },
+    {
+      "id": "f901d1818ba8520edb2e1fde",
+      "module": "PricingLogicPanel.jsx",
+      "ui": {
+        "file": "client/src/components/admin/PricingLogicPanel.jsx",
+        "line": 374,
+        "handler": "usePriceSettings"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/pricing-config/lawn-brackets",
+        "resolution": "literal_or_template"
+      },
+      "baselineFingerprint": "XqiYusv6hrTTHYIki4-riLoiFomRBG3G3iKW-qngvC8",
+      "status": "unmapped",
+      "relocatedFrom": "988bfa6577036a3175fc472d",
+      "relocationReview": "Unchanged GET of the lawn prices moved from LawnBracketsTab into the usePriceSettings hook, so the three price lists are read together. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
     },
     {
       "id": "98bff5f86db52116ed3f99e5",
@@ -28595,7 +28630,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/follow-through/FollowThroughCards.jsx",
-        "line": 55,
+        "line": 59,
         "handler": "FollowThroughCards"
       },
       "operation": {
@@ -28604,7 +28639,7 @@
         "resolution": "unresolved"
       },
       "status": "reviewed_exception",
-      "reviewedFingerprint": "uXAwumquLMgOAp_ZKKcQSFeRcxnaOPBx-WhkpHQSDKY",
+      "reviewedFingerprint": "TxpJsTbh5jgD_KF3wXfh9GcuXomyY6OAuA7fu3PtkZk",
       "exception": {
         "review": "Callback cards transplant onto the merged commitments ledger, 2026-09-11: request/route tracing, eight component tests and the Owed/field-workspace page tests.",
         "reason": "Reads the open callback cards Waves owes from GET /admin/call-recordings/commitments/open?party=waves&kind=callback (page walk by offset). Read-only staff worklist; no tool parity claimed."
@@ -35494,22 +35529,6 @@
       "status": "unmapped"
     },
     {
-      "id": "d1a904810e07f49feb74091e",
-      "module": "MobileServiceLibrary.jsx",
-      "ui": {
-        "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 1056,
-        "handler": "restore"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/services/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "BQ1nBwZuYH2u0zghCsp8nMBYlbZrjpfS2-rn1AwzVUw",
-      "status": "unmapped"
-    },
-    {
       "id": "d1f513590114ee78352a707a",
       "module": "tax",
       "ui": {
@@ -38135,20 +38154,28 @@
       }
     },
     {
-      "id": "dfa458f38e95644ba1e828ca",
+      "id": "10df2a4a39c13c9151dce556",
       "module": "DiscountsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/DiscountsTabs.jsx",
-        "line": 186,
-        "handler": "DiscountsSection"
+        "line": 176,
+        "handler": "fetchDiscounts"
       },
       "operation": {
         "method": "GET",
         "endpoint": "/admin/discounts",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "vYJa43xXQmZkEwlEhzfMQlL-GJ_gQ_7PJqq5eHIxo6s",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "vYJa43xXQmZkEwlEhzfMQlL-GJ_gQ_7PJqq5eHIxo6s",
+      "evidence": [
+        "client/src/pages/admin/service-library/useRecords.test.jsx",
+        "client/src/pages/admin/DiscountsTabs.test.jsx"
+      ],
+      "exception": {
+        "review": "Services -> Discounts: the same admin list read, moved out of the component so the shared useRecords hook can drop a reply that is not the newest.",
+        "reason": "Read-only admin list, request unchanged. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "dfae180d757ffcdf65ffae3f",
@@ -38543,7 +38570,7 @@
       "module": "DiscountsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/DiscountsTabs.jsx",
-        "line": 217,
+        "line": 222,
         "handler": "save"
       },
       "operation": {
@@ -38551,8 +38578,17 @@
         "endpoint": "/admin/discounts/:param",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "a9n7IXe_hJfozet22bxWEkB6hO-9f75lSqs4IWvPKFM",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "kejiE1XRn-Lw1Y4VuI52JmjzIEM4dVFuhsmo3UlAFU8",
+      "evidence": [
+        "client/src/pages/admin/DiscountsTabs.test.jsx",
+        "client/src/pages/admin/DiscountsTabs.promo-clear.test.jsx",
+        "server/tests/admin-discounts-validation.test.js"
+      ],
+      "exception": {
+        "review": "Discount form save (Services -> Discounts). Same admin-only PUT; the body now carries only the edited fields plus expected_updated_at, and the server answers 409 when the discount changed since the form opened.",
+        "reason": "Admin-only edit of discount amounts and rules. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "e205f21561d5bdb3a7f02e24",
@@ -39075,7 +39111,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 5074,
+        "line": 3501,
         "handler": "CommunicationsPageV2"
       },
       "operation": {
@@ -39083,16 +39119,17 @@
         "endpoint": "/admin/communications",
         "resolution": "literal_or_template"
       },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "RYgluFrwqXm-Qvnqng_WeFPTFR-86Ssny0FtN45Bf8A",
-      "evidence": [
-        "client/src/pages/admin/CommunicationsPageV2.usage-leaf.test.jsx",
-        "client/src/pages/admin/CommunicationsPageV2.unified-channels.test.jsx"
+      "baselineFingerprint": "q9RvrnoskXgjJBatHcC30q7HM4cAQx6_e2qb_rOkZo4",
+      "status": "unmapped",
+      "upstreamBaselineHistory": [
+        {
+          "fingerprint": "e63dBSfNaO3qb0hs6xuKbjPNpeM4qP6iCTecnLeL32E",
+          "source": {
+            "commit": "a2bb0bc49"
+          }
+        }
       ],
-      "exception": {
-        "review": "Communications page rendered-tab usage beacon (useRenderedTabBeacon with usageLeafFor including Portal/Messenger channel leaf inside SMS, owner 2026-12-19 consolidation).",
-        "reason": "Client page-view telemetry beacon only; not an operational action or Intelligence Bar capability."
-      }
+      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
     },
     {
       "id": "e619e821ea5cea7f7873596e",
@@ -41357,22 +41394,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "BVFAnG2Jc_IObXvjHR1ivYafRphZCWaeT31smYgZtOs",
-      "status": "unmapped"
-    },
-    {
-      "id": "f2b342f0288d9fe97bad86de",
-      "module": "ProjectsPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/ProjectsPage.jsx",
-        "line": 2147,
-        "handler": "handleClose"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/projects/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "z-7tkWnGubgqWS8hNG6mxyVUcIRwaG_agFqLVhhpmE0",
       "status": "unmapped"
     },
     {

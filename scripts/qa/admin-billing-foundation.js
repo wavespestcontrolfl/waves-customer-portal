@@ -35,7 +35,7 @@ function fixtures(state) {
     ['GET /api/admin/billing-recovery/leaks', () => ({ summary: { leak_dollars: state.emptyRecovery ? 0 : 240, review_dollars: 120, leak_visits: state.emptyRecovery ? 0 : 2, leak_customers: state.emptyRecovery ? 0 : 2, review_visits: 1 }, leaks: state.emptyRecovery ? [] : [visit, { ...visit, scheduled_service_id: 'status-only-example', customer: 'Jordan Example', leak_kind: 'completed_no_service_record', billable: false }], needs_review: [{ ...visit, scheduled_service_id: 'review-example', customer: 'Casey Example', monthly_rate: 40, billing_mode: 'per_application', review_reasons: ['per_application'] }] })],
     ['GET /api/tech/dictation/availability', () => ({ available: false })],
     ['GET /api/admin/billing-recovery/unsent-drafts', () => ({ drafts: [], summary: { count: 0, total: 0 } })],
-    ['GET /api/admin/billing-recovery/aging', () => ({ total_outstanding: 240, total_overdue: 240, invoice_count: 1, aging: { current: 0, days_30: 240, days_60: 0, days_90_plus: 0 }, top_balances: [{ invoice_id: 'invoice-example', customer: 'Avery Example', status: 'overdue', due_date: '2026-09-01', amount: 240 }] })],
+    ['GET /api/admin/billing-recovery/aging', () => ({ total_outstanding: 240, total_overdue: 240, invoice_count: 1, aging: { current: 0, days_30: 240, days_60: 0, days_90_plus: 0 }, top_balances: [{ invoice_id: 'invoice-example', invoice_number: 'WPC-2026-0440', customer: 'Avery Example', status: 'overdue', due_date: '2026-09-01', amount: 240 }] })],
     ['GET /api/admin/billing-recovery/at-risk-mrr', () => ({ atRisk: 40, count: 1, accounts: [{ id: 'customer-example', firstName: 'Casey', lastName: 'Example', monthlyRate: 40, causes: ['service_paused', 'overdue'] }] })],
     ['POST /api/admin/billing-recovery/visit-example/dismiss', () => ({ ok: true })],
     ['POST /api/admin/billing-recovery/visit-example/bill', () => ({ invoice: { id: 'invoice-example' } })],
@@ -66,6 +66,12 @@ async function installFixtures(page, server, state) {
       ? Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }))
       : originalFetch(input, options);
   });
+  // WebKit reports a request that is cut off by leaving its page as a page error,
+  // so a page finishes loading before any step leaves it.
+  for (const move of ['goto', 'reload', 'goBack', 'goForward']) {
+    const leave = page[move].bind(page);
+    page[move] = async (...args) => { await page.waitForLoadState('networkidle'); return leave(...args); };
+  }
   page.on('pageerror', (error) => state.pageErrors.push(error.message));
   page.on('console', (message) => {
     if (message.type() === 'error') state.consoleErrors.push({ text: message.text(), url: message.location().url });
@@ -97,7 +103,9 @@ async function geometry(page, state, surface) {
     const visible = (node) => node.getClientRects().length > 0 && !node.closest('[hidden], [inert]');
     const controls = [...root.querySelectorAll('button, input:not([type="checkbox"]), select, textarea, [data-ui-text-action]')].filter(visible).map((node) => {
       const style = getComputedStyle(node);
-      return { name: node.getAttribute('aria-label') || node.labels?.[0]?.textContent || node.textContent.trim(), tag: node.tagName, height: node.getBoundingClientRect().height, font: parseFloat(style.fontSize), family: style.fontFamily, role: node.getAttribute('role'), transform: style.textTransform, labeled: !['INPUT', 'SELECT', 'TEXTAREA'].includes(node.tagName) || !!node.labels?.length };
+      return { name: node.getAttribute('aria-label') || node.labels?.[0]?.textContent || node.textContent.trim(), tag: node.tagName, height: node.getBoundingClientRect().height, font: parseFloat(style.fontSize), family: style.fontFamily, role: node.getAttribute('role'), transform: style.textTransform,
+        // A search box has a spoken label only (admin standard R6).
+        labeled: !['INPUT', 'SELECT', 'TEXTAREA'].includes(node.tagName) || !!node.labels?.length || (node.type === 'search' && node.hasAttribute('aria-label')) };
     });
     const choices = [...root.querySelectorAll('input[type="checkbox"]')].filter(visible).map((node) => node.closest('label').getBoundingClientRect().height);
     const smallText = [...root.querySelectorAll('*')].filter(visible).filter((node) => [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent.trim())).filter((node) => parseFloat(getComputedStyle(node).fontSize) < 14).map((node) => node.textContent.slice(0, 70));
@@ -155,13 +163,34 @@ async function pendingAction(page, state, button, key, release) {
 }
 
 async function recoveryWorkflow(page, server, state, report, name) {
+  const openTab = (tab) => page.getByRole('navigation', { name: 'Recovery section' }).getByRole('button', { name: new RegExp(`^${tab}`) }).click();
   await page.goto(`${server.baseUrl}/admin/billing-recovery?source=qa`);
   await page.getByRole('button', { name: 'Create draft', exact: true }).first().waitFor();
   await waitForFonts(page);
   assert.equal(await page.getByRole('link', { name: 'Open completion' }).getAttribute('href'), '/admin/dispatch?tab=schedule&date=2026-09-08&completeService=status-only-example');
-  assert.equal(await page.getByRole('link', { name: 'Casey Example' }).getAttribute('href'), '/admin/customers?customerId=customer-example');
   assert.equal(await page.getByText('Per application', { exact: true }).count(), 1);
   await screenshot(page, report, `${name}-recovery`);
+  for (const [tab, slug, words] of [
+    ['Drafts', 'drafts', 'No unsent drafts older than 24 hours.'],
+    ['Unpaid', 'unpaid', 'Overdue total'],
+    ['At risk', 'at-risk', 'Revenue at risk'],
+  ]) {
+    await openTab(tab);
+    await page.getByText(words, { exact: true }).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('tab'), slug);
+    await geometry(page, state, `Recovery: ${tab}`);
+    await screenshot(page, report, `${name}-recovery-${slug}`);
+  }
+  assert.equal(await page.getByRole('link', { name: /Casey Example/ }).getAttribute('href'), '/admin/customers?customerId=customer-example');
+  await openTab('Visits');
+  await page.getByRole('table', { name: 'Needs review visits' }).getByRole('button', { name: 'Create draft', exact: true }).click();
+  const question = page.getByRole('dialog', { name: 'Create a draft invoice?' });
+  await question.waitFor();
+  await geometry(page, state, 'Draft question');
+  await screenshot(page, report, `${name}-draft-question`);
+  await question.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await question.waitFor({ state: 'detached' });
+  assert.equal(state.requests.filter((request) => request.path.endsWith('/bill')).length, 0, 'Cancel drafts nothing');
   await page.getByRole('button', { name: 'Create draft', exact: true }).first().click();
   const openDraft = page.getByRole('link', { name: 'Open draft', exact: true });
   await openDraft.waitFor();
@@ -187,19 +216,18 @@ async function recoveryWorkflow(page, server, state, report, name) {
   await page.keyboard.press('Escape');
   assert.equal(await markFree.evaluate((node) => document.activeElement === node), true, 'Free dialog focus return');
   state.failures.add('GET /api/admin/billing-recovery/leaks');
-  await page.getByLabel('Visit window').selectOption('30');
+  await page.getByRole('button', { name: 'Show older visits', exact: true }).click();
   await page.getByText("Visits couldn't be loaded.").waitFor();
-  assert.equal(await page.getByText('No uninvoiced visits in this window.').count(), 0);
+  assert.equal(await page.getByText(/No uninvoiced visits/).count(), 0);
   state.failures.delete('GET /api/admin/billing-recovery/leaks');
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await page.getByRole('button', { name: 'Create draft', exact: true }).first().waitFor();
   state.failures.add('GET /api/admin/billing-recovery/at-risk-mrr');
-  await page.reload();
+  await page.goto(`${server.baseUrl}/admin/billing-recovery?tab=at-risk`);
   await page.getByText("Accounts at risk couldn't be loaded.").waitFor();
-  assert.ok(await page.getByRole('button', { name: 'Create draft', exact: true }).count());
   state.failures.delete('GET /api/admin/billing-recovery/at-risk-mrr');
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
-  await page.getByRole('link', { name: 'Casey Example' }).waitFor();
+  await page.getByRole('link', { name: /Casey Example/ }).waitFor();
 }
 
 async function payerWorkflow(page, server, state, report, name) {

@@ -233,7 +233,7 @@ function RoofImage({ url, imageKey, imageState, onImageLoad, onImageError, onRet
       {imageState === "error" && (
         <div className="flex items-center gap-3" data-testid="roof-read-image-error">
           <p className="text-14 text-zinc-600" role="alert">The roof photo did not load.</p>
-          <Button variant="secondary" size="sm" onClick={onRetry} data-testid="roof-read-image-retry">Try again</Button>
+          <Button size="sm" onClick={onRetry} data-testid="roof-read-image-retry">Try again</Button>
         </div>
       )}
     </div>
@@ -438,7 +438,7 @@ function RoofPointsEditor({ read, imageUrl, spot, address, estimateId, onReadAga
           </p>
         )}
         {(!readUsable || pointsState.conflict) && (
-          <Button variant="secondary" size="sm" onClick={onReadAgain} data-testid="roof-read-again">
+          <Button size="sm" onClick={onReadAgain} data-testid="roof-read-again">
             Read the roof again
           </Button>
         )}
@@ -447,7 +447,7 @@ function RoofPointsEditor({ read, imageUrl, spot, address, estimateId, onReadAga
           The customer estimate shows only the points confirmed here.
         </p>
         <div className="flex items-center gap-3 flex-wrap">
-          <Button variant="secondary" size="sm" onClick={() => addPoint(0.5, 0.5)} disabled={!editable || atMax} data-testid="roof-read-add-point">
+          <Button size="sm" onClick={() => addPoint(0.5, 0.5)} disabled={!editable || atMax} data-testid="roof-read-add-point">
             Add a point
           </Button>
           <span className="text-14 text-zinc-600" data-testid="roof-read-point-count">{points.length} of {MAX_POINTS} points</span>
@@ -474,8 +474,8 @@ function RoofPointsEditor({ read, imageUrl, spot, address, estimateId, onReadAga
               </Field>
             </div>
             <div className="flex items-center gap-3">
-              <Button variant="secondary" size="sm" onClick={() => removePoint(selected.id)} disabled={!editable} data-testid="roof-read-point-remove">Remove</Button>
-              <Button variant="secondary" size="sm" onClick={() => setSelectedId(null)} data-testid="roof-read-point-done">Done</Button>
+              <Button variant="ghost" size="sm" onClick={() => removePoint(selected.id)} disabled={!editable} data-testid="roof-read-point-remove">Remove</Button>
+              <Button variant="ghost" size="sm" onClick={() => setSelectedId(null)} data-testid="roof-read-point-done">Done</Button>
             </div>
           </div>
         )}
@@ -494,7 +494,7 @@ function RoofPointsEditor({ read, imageUrl, spot, address, estimateId, onReadAga
           </p>
         )}
         <div className="flex items-center gap-3 flex-wrap">
-          <Button variant="secondary" size="sm" onClick={savePoints} loading={pointsState.busy} disabled={locked} data-testid="roof-read-points-save">
+          <Button size="sm" onClick={savePoints} loading={pointsState.busy} disabled={locked} data-testid="roof-read-points-save">
             Save points
           </Button>
           {!estimateId && (
@@ -591,7 +591,7 @@ function TechCountForm({ read, estimateId }) {
         <Input type="number" inputMode="numeric" min="0" max={String(MAX_TECH_COUNT)} step="1" value={count} disabled={locked} onChange={(e) => { setCount(e.target.value); setCountEdited(true); }} />
       </Field>
       <div className="flex items-center gap-3">
-        <Button variant="secondary" size="sm" onClick={saveTech} loading={saveState.busy} disabled={locked} data-testid="roof-read-save">
+        <Button size="sm" onClick={saveTech} loading={saveState.busy} disabled={locked} data-testid="roof-read-save">
           Save the tech's count
         </Button>
         {!estimateId && (
@@ -675,7 +675,7 @@ export default function RoofReadPanel({ spot, address, addressDoubt = false, est
       )}
       {spot && !addressDoubt && phase !== "ok" && (
         <div>
-          <Button variant="secondary" size="sm" onClick={readRoof} loading={phase === "loading"} disabled={phase === "loading"} data-testid="roof-read-button">
+          <Button size="sm" onClick={readRoof} loading={phase === "loading"} disabled={phase === "loading"} data-testid="roof-read-button">
             {phase === "idle" ? "Read the roof" : phase === "loading" ? "Reading" : "Try again"}
           </Button>
         </div>
