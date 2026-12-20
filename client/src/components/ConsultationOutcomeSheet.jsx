@@ -1,6 +1,6 @@
 // Consultation closeout — the technician's read of a Waves Assessment visit
 // (warm / cold / lost, interests, a soft quote, a follow-up date). Shared by
-// the tech portal (dark) and the admin appointment sheet (light).
+// the technician workspace and the admin appointment sheet.
 //
 // Backend: GET/POST /api/admin/consultations/:scheduledServiceId/outcome
 // (server/routes/admin-consultations.js). `request(path, options)` is the
@@ -147,18 +147,57 @@ export function readOnlyReason(row) {
   return null;
 }
 
-function sheetStyles(c) {
+// The schedule keeps its theme. Only a field portal opts into the technician controls.
+function sheetStyles(fieldPortalClass, c, blocked) {
+  const control = (className, style) => fieldPortalClass ? { className } : { style };
+  const input = {
+    width: '100%', boxSizing: 'border-box', minHeight: 44, padding: '10px 12px', fontSize: 16,
+    borderRadius: 6, border: `1px solid ${c.border}`, background: c.inputBg, color: c.text,
+  };
+  const pill = (selected) => ({
+    minHeight: 44, padding: '8px 14px', borderRadius: 999, fontSize: 14, fontWeight: 600,
+    cursor: 'pointer', border: `1px solid ${selected ? c.accent : c.border}`,
+    background: selected ? c.accent : 'transparent', color: selected ? c.accentText : c.text,
+  });
   return {
-    label: { display: 'block', fontSize: 14, fontWeight: 600, color: c.text, margin: '18px 0 8px' },
-    hint: { fontSize: 14, color: c.muted, margin: '6px 0 0' },
-    input: {
-      width: '100%', boxSizing: 'border-box', minHeight: 44, padding: '10px 12px', fontSize: 16,
-      borderRadius: 6, border: `1px solid ${c.border}`, background: c.inputBg, color: c.text,
-    },
-    pill: (selected) => ({
-      minHeight: 44, padding: '8px 14px', borderRadius: 999, fontSize: 14, fontWeight: 600,
-      cursor: 'pointer', border: `1px solid ${selected ? c.accent : c.border}`,
-      background: selected ? c.accent : 'transparent', color: selected ? c.accentText : c.text,
+    backdrop: control(`${fieldPortalClass} tech-sales-sheet tf-sales-backdrop`, {
+      position: 'fixed', inset: 0, zIndex: 1000, background: c.overlay,
+      display: 'flex', justifyContent: 'center', alignItems: 'flex-end', boxSizing: 'border-box',
+      paddingTop: 'env(safe-area-inset-top, 0px)', paddingLeft: 'env(safe-area-inset-left, 0px)',
+      paddingRight: 'env(safe-area-inset-right, 0px)',
+    }),
+    sheet: control('tf-sales-sheet', {
+      background: c.bg, color: c.text, width: '100%', maxWidth: 560, maxHeight: '100%',
+      overflowY: 'auto', borderRadius: '12px 12px 0 0', border: `1px solid ${c.border}`,
+      padding: '16px 16px calc(24px + env(safe-area-inset-bottom, 0px))', boxSizing: 'border-box',
+    }),
+    head: control('tf-sales-head', { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }),
+    copy: control('tf-sales-head-copy', { minWidth: 0 }),
+    title: control('tf-sales-title', { margin: 0, fontSize: 18, fontWeight: 700 }),
+    name: control('tf-sales-sub', {
+      margin: '2px 0 0', fontSize: 14, color: c.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+    }),
+    close: control('tf-button tf-sales-close', { ...pill(false), flexShrink: 0 }),
+    body: control('tf-sales-body'),
+    foot: control('tf-sales-foot'),
+    field: control('tf-sales-field'),
+    label: control('tf-sales-label', { display: 'block', fontSize: 14, fontWeight: 600, color: c.text, margin: '18px 0 8px' }),
+    hint: control('tf-sales-hint', { fontSize: 14, color: c.muted, margin: '6px 0 0' }),
+    choices: (trio) => control(trio ? 'tf-sales-trio' : 'tf-sales-chips', { display: 'flex', gap: 8, flexWrap: 'wrap' }),
+    choice: (selected, trio) => control(trio ? 'tf-chip tf-sales-pair-btn' : 'tf-chip', {
+      ...pill(selected), ...(trio && { flex: '1 1 30%' }),
+    }),
+    input: control('tf-input', input),
+    pair: control('tf-sales-pair', { display: 'flex', gap: 8 }),
+    pairInput: control('tf-input', { ...input, flex: 1 }),
+    textarea: control('tf-input tf-sales-textarea', { ...input, resize: 'vertical' }),
+    loading: control('tf-sales-hint', { fontSize: 14, color: c.muted, margin: '20px 0 0' }),
+    locked: control('tf-sales-locked', { fontSize: 16, marginTop: 20, lineHeight: 1.5 }),
+    error: (marginTop) => control('tf-alert tf-error tf-sales-alert', { color: c.danger, fontSize: 14, marginTop }),
+    submit: control('tf-button tf-primary', {
+      width: '100%', minHeight: 48, marginTop: 20, borderRadius: 6, border: 'none',
+      fontSize: 16, fontWeight: 700, cursor: blocked ? 'default' : 'pointer',
+      background: c.accent, color: c.accentText, opacity: blocked ? 0.55 : 1,
     }),
   };
 }
@@ -169,24 +208,24 @@ export function validationErrorOf(form) {
   return null;
 }
 
-function ChoiceGroup({ id, label, options, isSelected, onPick, radio, st, pillStyle }) {
+function ChoiceGroup({ id, label, options, isSelected, onPick, radio, st, trio }) {
   return (
-    <>
-      <span style={st.label} id={id}>{label}</span>
-      <div role={radio ? 'radiogroup' : 'group'} aria-labelledby={id} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+    <div {...st.field}>
+      <span {...st.label} id={id}>{label}</span>
+      <div role={radio ? 'radiogroup' : 'group'} aria-labelledby={id} {...st.choices(trio)}>
         {options.map((o) => (
           <button
             key={o.value}
             type="button"
             {...(radio ? { role: 'radio', 'aria-checked': isSelected(o.value) } : { 'aria-pressed': isSelected(o.value) })}
             onClick={() => onPick(o.value)}
-            style={{ ...st.pill(isSelected(o.value)), ...pillStyle }}
+            {...st.choice(isSelected(o.value), trio)}
           >
             {o.label}
           </button>
         ))}
       </div>
-    </>
+    </div>
   );
 }
 
@@ -199,12 +238,14 @@ function OutcomeFields({ form, set, onFollowUpChange, st }) {
   const outcomeHint = OUTCOME_OPTIONS.find((o) => o.value === form.outcome)?.hint;
   return (
     <>
-      <ChoiceGroup
-        id="co-outcome-label" label="How did it go?" options={OUTCOME_OPTIONS} radio st={st}
-        isSelected={(v) => form.outcome === v} onPick={(v) => set({ outcome: v })} pillStyle={{ flex: '1 1 30%' }}
-      />
-      {outcomeHint && <p style={st.hint}>{outcomeHint}</p>}
-      <p style={st.hint}>Won is recorded automatically when they book or accept an estimate.</p>
+      <div {...st.field}>
+        <ChoiceGroup
+          id="co-outcome-label" label="How did it go?" options={OUTCOME_OPTIONS} radio st={st} trio
+          isSelected={(v) => form.outcome === v} onPick={(v) => set({ outcome: v })}
+        />
+        {outcomeHint && <p {...st.hint}>{outcomeHint}</p>}
+        <p {...st.hint}>Won is recorded automatically when they book or accept an estimate.</p>
+      </div>
 
       {form.outcome === 'lost' && (
         <ChoiceGroup
@@ -218,50 +259,38 @@ function OutcomeFields({ form, set, onFollowUpChange, st }) {
         isSelected={(v) => form.interests.includes(v)} onPick={toggleInterest}
       />
 
-      <label style={st.label} htmlFor="co-quoted-amount">Price quoted (optional)</label>
-      <div style={{ display: 'flex', gap: 8 }}>
-        <input
-          id="co-quoted-amount"
-          type="text"
-          inputMode="decimal"
-          placeholder="$"
-          value={form.quotedAmount}
-          onChange={(e) => set({ quotedAmount: e.target.value.replace(/[^0-9.]/g, '') })}
-          style={{ ...st.input, flex: 1 }}
-        />
-        <select
-          aria-label="Quoted per"
-          value={form.quotedCadence}
-          onChange={(e) => set({ quotedCadence: e.target.value })}
-          style={{ ...st.input, flex: 1 }}
-        >
-          <option value="">per…</option>
-          {CADENCE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
+      <div {...st.field}>
+        <label {...st.label} htmlFor="co-quoted-amount">Price quoted (optional)</label>
+        <div {...st.pair}>
+          <input
+            id="co-quoted-amount" type="text" inputMode="decimal" placeholder="$"
+            value={form.quotedAmount}
+            onChange={(e) => set({ quotedAmount: e.target.value.replace(/[^0-9.]/g, '') })}
+            {...st.pairInput}
+          />
+          <select
+            aria-label="Quoted per" value={form.quotedCadence}
+            onChange={(e) => set({ quotedCadence: e.target.value })}
+            {...st.pairInput}
+          >
+            <option value="">per…</option>
+            {CADENCE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </div>
       </div>
 
-      <label style={st.label} htmlFor="co-quote-notes">Notes for the quote</label>
-      <textarea
-        id="co-quote-notes"
-        rows={3}
-        value={form.quoteNotes}
-        onChange={(e) => set({ quoteNotes: e.target.value })}
-        style={{ ...st.input, resize: 'vertical' }}
-      />
-      <p style={st.hint}>Internal only. The customer never sees these.</p>
+      <div {...st.field}>
+        <label {...st.label} htmlFor="co-quote-notes">Notes for the quote</label>
+        <textarea id="co-quote-notes" rows={3} value={form.quoteNotes} onChange={(e) => set({ quoteNotes: e.target.value })} {...st.textarea} />
+        <p {...st.hint}>Internal only. The customer never sees these.</p>
+      </div>
 
       {followUpApplies(form.outcome) && (
-        <>
-          <label style={st.label} htmlFor="co-follow-up">Follow up on</label>
-          <input
-            id="co-follow-up"
-            type="date"
-            value={form.followUpDate}
-            onChange={(e) => onFollowUpChange(e.target.value)}
-            style={st.input}
-          />
-          <p style={st.hint}>{FOLLOW_UP_DEFAULT_HINT}</p>
-        </>
+        <div {...st.field}>
+          <label {...st.label} htmlFor="co-follow-up">Follow up on</label>
+          <input id="co-follow-up" type="date" value={form.followUpDate} onChange={(e) => onFollowUpChange(e.target.value)} {...st.input} />
+          <p {...st.hint}>{FOLLOW_UP_DEFAULT_HINT}</p>
+        </div>
       )}
     </>
   );
@@ -299,7 +328,6 @@ export default function ConsultationOutcomeSheet({
   // Field-opened: keep the field fonts under the admin shell (Codex #5573 r20).
   const fieldPortalClass = useFieldPortalClass();
   const c = PALETTES[theme] || PALETTES.dark;
-  const st = sheetStyles(c);
   const { loading, error: loadError, row: loadedRow } = useRecordedOutcome(serviceId, request);
   const [form, setForm] = useState(formFromRow(null));
   const [followUpTouched, setFollowUpTouched] = useState(false);
@@ -312,6 +340,8 @@ export default function ConsultationOutcomeSheet({
   const set = (patch) => { setSaveError(''); setForm((f) => ({ ...f, ...patch })); };
   const validationError = validationErrorOf(form);
   const blocked = saving || !!validationError;
+  const onFollowUpChange = (value) => { setFollowUpTouched(true); set({ followUpDate: value }); };
+  const submitLabel = saving ? 'Saving…' : validationError || (loadedRow ? 'Update outcome' : 'Save outcome');
 
   const save = async () => {
     if (blocked || locked) return;
@@ -331,66 +361,31 @@ export default function ConsultationOutcomeSheet({
   };
 
   const ready = !loading && !loadError;
+  const st = sheetStyles(fieldPortalClass, c, blocked);
   return createPortal(
-    <div
-      className={fieldPortalClass || undefined}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Consultation outcome"
-      style={{
-        position: 'fixed', inset: 0, zIndex: 1000, background: c.overlay,
-        display: 'flex', justifyContent: 'center', alignItems: 'flex-end',
-        boxSizing: 'border-box',
-        paddingTop: 'env(safe-area-inset-top, 0px)',
-        paddingLeft: 'env(safe-area-inset-left, 0px)',
-        paddingRight: 'env(safe-area-inset-right, 0px)',
-      }}
-    >
-      <div style={{
-        background: c.bg, color: c.text, width: '100%', maxWidth: 560, maxHeight: '100%',
-        overflowY: 'auto', borderRadius: '12px 12px 0 0', border: `1px solid ${c.border}`,
-        padding: '16px 16px calc(24px + env(safe-area-inset-bottom, 0px))', boxSizing: 'border-box',
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-          <div style={{ minWidth: 0 }}>
-            <p style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>Consultation outcome</p>
-            {customerName && (
-              <p style={{ margin: '2px 0 0', fontSize: 14, color: c.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {customerName}
-              </p>
-            )}
+    <div {...st.backdrop} role="dialog" aria-modal="true" aria-label="Consultation outcome">
+      <div {...st.sheet}>
+        <div {...st.head}>
+          <div {...st.copy}>
+            <p {...st.title}>Consultation outcome</p>
+            {customerName && <p {...st.name}>{customerName}</p>}
           </div>
-          <button type="button" onClick={onClose} disabled={saving} style={{ ...st.pill(false), flexShrink: 0 }}>
-            Close
-          </button>
+          <button type="button" onClick={onClose} disabled={saving} {...st.close}>Close</button>
         </div>
 
-        {loading && <p style={{ ...st.hint, marginTop: 20 }}>Loading…</p>}
-        {loadError && <p role="alert" style={{ color: c.danger, fontSize: 14, marginTop: 20 }}>{loadError}</p>}
-        {ready && locked && <p style={{ fontSize: 16, marginTop: 20, lineHeight: 1.5 }}>{locked}</p>}
-
+        <div {...st.body}>
+          {loading && <p {...st.loading}>Loading…</p>}
+          {loadError && <p role="alert" {...st.error(20)}>{loadError}</p>}
+          {ready && locked && <p {...st.locked}>{locked}</p>}
+          {ready && !locked && (
+            <OutcomeFields form={form} set={set} st={st} onFollowUpChange={onFollowUpChange} />
+          )}
+        </div>
         {ready && !locked && (
-          <>
-            <OutcomeFields
-              form={form}
-              set={set}
-              st={st}
-              onFollowUpChange={(value) => { setFollowUpTouched(true); set({ followUpDate: value }); }}
-            />
-            {saveError && <p role="alert" style={{ color: c.danger, fontSize: 14, marginTop: 16 }}>{saveError}</p>}
-            <button
-              type="button"
-              onClick={save}
-              disabled={blocked}
-              style={{
-                width: '100%', minHeight: 48, marginTop: 20, borderRadius: 6, border: 'none',
-                fontSize: 16, fontWeight: 700, cursor: blocked ? 'default' : 'pointer',
-                background: c.accent, color: c.accentText, opacity: blocked ? 0.55 : 1,
-              }}
-            >
-              {saving ? 'Saving…' : validationError || (loadedRow ? 'Update outcome' : 'Save outcome')}
-            </button>
-          </>
+          <div {...st.foot}>
+            {saveError && <p role="alert" {...st.error(16)}>{saveError}</p>}
+            <button type="button" onClick={save} disabled={blocked} {...st.submit}>{submitLabel}</button>
+          </div>
         )}
       </div>
     </div>,
