@@ -24047,7 +24047,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/tech/CreateProjectModal.jsx",
-        "line": 1625,
+        "line": 1596,
         "handler": "handleSave"
       },
       "operation": {
@@ -24056,7 +24056,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "oyDCeoLXhZOGD0KsLStsFgNGKUddwsuqNXpdLuA81xY",
+      "reviewedFingerprint": "gKQphKHcb4gOAMbw-sEByqTTPBGVozwnpEycudL1zAY",
       "tools": [],
       "evidence": [
         "server/tests/admin-projects-routes.test.js",
@@ -24066,7 +24066,7 @@
       "approval": "Human tech/admin click on Save Report/Certificate in CreateProjectModal; creates a draft only and sends nothing to customers.",
       "inputsAndEffects": "Persists the new project draft (including optional pre-save WDO property_profile and wdo_history cache objects to avoid duplicate paid lookups on reopen); sends no customer comms.",
       "exception": {
-        "review": "WDO report flow fixes (owner 2026-11-29 \"ok go\"): POST /api/admin/projects now carries optional pre-save WDO property_profile and wdo_history cache objects, covered by server/tests/admin-projects-routes.test.js and client/src/components/tech/CreateProjectModal.test.jsx.",
+        "review": "WDO report flow fixes (owner 2026-11-29 \"ok go\"): POST /api/admin/projects now carries optional pre-save WDO property_profile and wdo_history cache objects, covered by server/tests/admin-projects-routes.test.js and client/src/components/tech/CreateProjectModal.test.jsx. Admin audit 2026-12-19 (Reports lane): dropped service_record_id from the body; no host of the popup ever passed one. Endpoint and method are unchanged.",
         "reason": "Field/office project creation form action; no Intelligence Bar parity is claimed and this surface remains unsupported/unverified in the capability denominator."
       }
     },
@@ -25888,12 +25888,12 @@
       "status": "unmapped"
     },
     {
-      "id": "99839146fa916d9fc3b4f2a8",
+      "id": "4daa173ed442de1610554489",
       "module": "shared admin",
       "ui": {
-        "file": "client/src/components/tech/ProjectFindingFieldInput.jsx",
-        "line": 542,
-        "handler": "CustomerSearchInput"
+        "file": "client/src/hooks/useCustomerSuggestions.js",
+        "line": 19,
+        "handler": "useCustomerSuggestions"
       },
       "operation": {
         "method": "GET",
@@ -25901,10 +25901,14 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "ijuewnBz6Qb-I1kTorYcdJQWZGyRt-8XDfarjqUQFCg",
+      "reviewedFingerprint": "qLm8chmspC5Sa-VaOKaIF4ZVJ_0c4Fm56BtTLcm_yPU",
+      "tools": [],
+      "evidence": [
+        "client/src/hooks/useCustomerSuggestions.test.jsx"
+      ],
       "exception": {
-        "review": "PR #6378, 2026-10-21; customer-search-fuzzy postgres + client tests",
-        "reason": "read-only search with the suggest flag: the only change is the suggest=1 query flag that asks for marked \"Did you mean\" rows. No write; no Intelligence Bar parity is claimed."
+        "review": "Admin audit 2026-12-19 (Reports lane): the two copies of the report forms' customer search (PR #6378) became one hook that drops a stale answer and reports a failure. Endpoint, method and flags are unchanged.",
+        "reason": "Read-only customer picker. No Intelligence Bar capability is claimed for it."
       }
     },
     {
@@ -28221,26 +28225,6 @@
       },
       "baselineFingerprint": "0xC0o1EeOUI-HRQRdHBOFA2d4sFDvJYf9M39bvhRGxU",
       "status": "unmapped"
-    },
-    {
-      "id": "a855f059a57c203d5d1b39af",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/tech/CreateProjectModal.jsx",
-        "line": 727,
-        "handler": "CreateProjectModal"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/customers",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "HrLrc-JKegJZ15oiWOum6zUJY-oTyiVLmJCr1mqPMLM",
-      "exception": {
-        "review": "PR #6378, 2026-10-21; customer-search-fuzzy postgres + client tests",
-        "reason": "read-only search with the suggest flag: the only change is the suggest=1 query flag that asks for marked \"Did you mean\" rows. No write; no Intelligence Bar parity is claimed."
-      }
     },
     {
       "id": "a869e42c00a75c3ff962089b",
@@ -31717,7 +31701,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/tech/WdoIntelligenceBar.jsx",
-        "line": 151,
+        "line": 152,
         "handler": "findHistory"
       },
       "operation": {
@@ -31725,8 +31709,16 @@
         "endpoint": "/admin/projects/wdo-history",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "YaJ4YAM_diwAIJANyYouI669MLU3PmrkmGyxHQ5kjEM",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "dTUUU6bpkQdasKCuUpJkeTgx8FnmKxlp5UxQ4hM51RA",
+      "tools": [],
+      "evidence": [
+        "client/src/components/tech/CreateProjectModal.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin audit 2026-12-19 (Reports lane): dropped service_record_id from the body; no host ever passed one. Endpoint and method are unchanged.",
+        "reason": "Read-only history lookup inside the WDO form. No Intelligence Bar parity is claimed."
+      }
     },
     {
       "id": "bb6dff87f4a09c3569f7ca81",

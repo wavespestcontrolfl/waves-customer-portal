@@ -32,6 +32,7 @@ import {
 import ProjectFindingFieldInput, {
   hasCatalogBackedProjectFields,
   normalizeApplicationRows,
+  productFacts,
 } from "../../components/tech/ProjectFindingFieldInput";
 import {
   parseSections,
@@ -1928,18 +1929,8 @@ export function ProjectDetail({
       .catch(() => { /* product fields can still accept free text */ });
   }, [typeCfg, productCatalog.length]);
 
-  function handleProductSelect(fieldKey, product) {
-    const productName = product?.name || product?.product_name || "";
-    const epaRegistration = product?.epa_reg_number || product?.epaRegNumber || "";
-    const activeIngredient = product?.active_ingredient || product?.activeIngredient || "";
-    const hasEpaField = typeCfg?.findingsFields?.some((field) => field.key === "epa_registration");
-    const hasActiveIngredientField = typeCfg?.findingsFields?.some((field) => field.key === "active_ingredient");
-    setEditFindings((f) => ({
-      ...f,
-      [fieldKey]: productName || f[fieldKey] || "",
-      ...(hasEpaField && epaRegistration ? { epa_registration: epaRegistration } : {}),
-      ...(hasActiveIngredientField && activeIngredient ? { active_ingredient: activeIngredient } : {}),
-    }));
+  function handleProductSelect(change) {
+    setEditFindings((f) => ({ ...f, ...productFacts(typeCfg?.findingsFields, f, change) }));
     markDirty();
   }
 
@@ -2983,7 +2974,7 @@ export function ProjectDetail({
               }}
               inputStyle={inputStyle}
               products={productCatalog}
-              onProductSelect={(product) => handleProductSelect(field.key, product)}
+              onProductSelect={handleProductSelect}
             />
           </div>
         ))}
