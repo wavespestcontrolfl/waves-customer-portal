@@ -67,9 +67,8 @@ const API_BASE = import.meta.env.VITE_API_URL || '/api';
 // The booking form is portaled outside the admin shell. Use the dialog theme.
 const D = {
   bg: 'var(--surface-page)', card: 'var(--surface-primary)', border: 'var(--border-default)', input: 'var(--surface-primary)',
-  teal: '#18181B', green: '#18181B', amber: '#71717A', red: '#DC2626',
-  blue: '#18181B', purple: '#18181B', gray: '#71717A',
-  text: 'var(--text-primary)', muted: 'var(--text-secondary)', white: '#fff',
+  teal: 'var(--waves-ocean)', red: 'var(--booking-error, #b42318)',
+  text: 'var(--text-primary)', muted: 'var(--text-secondary)',
   action: 'var(--waves-gold)', actionInk: 'var(--waves-gold-ink)',
 };
 
@@ -1808,7 +1807,7 @@ function ScheduleModalModeTabs({ modalMode, disabled, onSelect }) {
         marginBottom: 14,
         borderRadius: 10,
         border: `1px solid ${D.border}`,
-        background: '#EFF6FB',
+        background: D.bg,
       }}
     >
       {MODAL_MODE_TABS.map((tab) => {
@@ -1825,9 +1824,9 @@ function ScheduleModalModeTabs({ modalMode, disabled, onSelect }) {
               minHeight: 44,
               padding: '8px 4px',
               borderRadius: 7,
-              border: active ? '1px solid #BFD9EA' : '1px solid transparent',
-              background: active ? '#FFFFFF' : 'transparent',
-              color: active ? '#04395E' : '#475569',
+              border: active ? `1px solid ${D.border}` : '1px solid transparent',
+              background: active ? D.card : 'transparent',
+              color: active ? D.teal : D.muted,
               fontSize: 14,
               fontWeight: 500,
               cursor: disabled ? 'default' : 'pointer',
@@ -5969,7 +5968,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     alignItems: 'start',
     padding: isDiscount ? '8px 0 8px 18px' : '12px 0',
     borderTop: `1px solid ${D.border}`,
-    background: isDiscount ? '#F0FDF4' : 'transparent',
+    background: isDiscount ? 'var(--waves-tint-success-bg)' : 'transparent',
     borderRadius: isDiscount ? 8 : 0,
   });
   const serviceFieldLabel = (label, align = 'left') => (
@@ -6027,6 +6026,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           .waves-sq-row { transition: background-color 0.12s ease; }
           .waves-sq-row:hover { background: var(--surface-hover); }
           .waves-sq-row:active { background: var(--surface-active); }
+          html[data-admin-theme="dark"] .appointment-form { --booking-error: #fca5a5; }
           .waves-sq-row:last-child { border-bottom: none !important; }
         `}</style>
         <ScheduleModalHeader
@@ -6067,7 +6067,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         <>
 
         {/* Toast */}
-        {toast && <div ref={toastRef} tabIndex={-1} style={{ background: '#FFFFFF', border: `1px solid ${D.border}`, borderRadius: 6, padding: '10px 14px', marginBottom: 12, color: D.text, fontSize: 14, fontWeight: 500 }}>{toast}</div>}
+        {toast && <div ref={toastRef} tabIndex={-1} style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 6, padding: '10px 14px', marginBottom: 12, color: D.text, fontSize: 14, fontWeight: 500 }}>{toast}</div>}
 
         {/* Section 1: Customer */}
         <div style={sectionStyle}>
@@ -6103,7 +6103,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     {customerResults.map((c, at) => (
                       <Fragment key={c.id}>
                       {isApproximateRow(c) && !isApproximateRow(customerResults[at - 1]) && <DidYouMean />}
-                      <button type="button" onClick={() => selectCustomer(c)} className="waves-sq-row u-focus-ring" style={{ width: '100%', textAlign: 'left', font: 'inherit', background: 'transparent', border: 'none', padding: '12px 14px', cursor: 'pointer', borderBottom: `1px solid ${D.border}`, fontSize: 14, color: '#18181B', minHeight: 58, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <button type="button" onClick={() => selectCustomer(c)} className="waves-sq-row u-focus-ring" style={{ width: '100%', textAlign: 'left', font: 'inherit', background: 'transparent', border: 'none', padding: '12px 14px', cursor: 'pointer', borderBottom: `1px solid ${D.border}`, fontSize: 14, color: D.text, minHeight: 58, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontWeight: 500 }}>
                             {c.firstName} {c.lastName}
@@ -6143,14 +6143,14 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               </div>
               <button onClick={() => setShowQuickAdd(!showQuickAdd)} style={{ background: D.action, border: 'none', borderRadius: 10, color: D.actionInk, fontSize: 14, fontWeight: 600, cursor: 'pointer', marginTop: 10, padding: '8px 14px', minHeight: 44 }}>+ New customer</button>
               {showQuickAdd && (
-                <div style={{ marginTop: 8, padding: 12, background: '#FFFFFF', borderRadius: 10, border: `1px solid #E4E4E7` }}>
+                <div style={{ marginTop: 8, padding: 12, background: D.card, borderRadius: 10, border: `1px solid ${D.border}` }}>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
                     <div><label style={labelStyle}>First Name</label><input value={quickAdd.firstName} onChange={e => setQuickAdd(q => ({ ...q, firstName: e.target.value }))} style={inputStyle} /></div>
                     <div><label style={labelStyle}>Last Name</label><input value={quickAdd.lastName} onChange={e => setQuickAdd(q => ({ ...q, lastName: e.target.value }))} style={inputStyle} /></div>
                   </div>
                   <div style={{ marginBottom: 8 }}><label style={labelStyle}>Phone</label><input value={quickAdd.phone} onChange={e => setQuickAddField('phone', e.target.value)} style={inputStyle} /></div>
                   {phoneMatchesShown.length > 0 && (
-                    <div role="region" aria-label="Phone already on file" style={{ marginBottom: 8, padding: 10, background: '#FAFAFA', border: '1px solid #E4E4E7', borderRadius: 8, fontSize: 14, color: '#18181B', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div role="region" aria-label="Phone already on file" style={{ marginBottom: 8, padding: 10, background: D.bg, border: `1px solid ${D.border}`, borderRadius: 8, fontSize: 14, color: D.text, display: 'flex', flexDirection: 'column', gap: 8 }}>
                       <div style={{ fontWeight: 500 }}>This phone is on file</div>
                       {phoneMatchesShown.map((c) => (
                         <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -6211,7 +6211,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                   <div style={{ marginBottom: 8 }}><label style={labelStyle}>ZIP</label><input value={quickAdd.zip} onChange={e => setQuickAddField('zip', e.target.value)} style={inputStyle} /></div>
                   <div style={{ marginBottom: 8 }}><label style={labelStyle}>Property Label</label><input value={quickAdd.profileLabel || ''} onChange={e => setQuickAdd(q => ({ ...q, profileLabel: e.target.value }))} style={inputStyle} placeholder="Rental - Cape Coral" /></div>
                   {quickAddConflict && (
-                    <div role="status" style={{ marginBottom: 8, padding: 10, background: '#FAFAFA', border: '1px solid #E4E4E7', borderRadius: 8, fontSize: 14, color: '#18181B', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div role="status" style={{ marginBottom: 8, padding: 10, background: D.bg, border: `1px solid ${D.border}`, borderRadius: 8, fontSize: 14, color: D.text, display: 'flex', flexDirection: 'column', gap: 8 }}>
                       <div>
                         This phone belongs to <strong>{quickAddConflict.match?.name || 'an existing customer'}</strong>
                         {quickAddConflict.match?.address ? ` at ${quickAddConflict.match.address}` : ''}.{' '}
@@ -6222,16 +6222,16 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                       <button type="button" disabled={quickAddSubmitting} onClick={() => submitQuickAdd(quickAddConfirmFlags(quickAddConflict))} style={{ padding: '10px 16px', background: D.action, color: D.actionInk, border: 'none', borderRadius: 6, fontSize: 14, fontWeight: 500, cursor: 'pointer', minHeight: 44, opacity: quickAddSubmitting ? 0.6 : 1 }}>
                         {quickAddConflict.code === 'DUPLICATE_PROFILE' ? 'Create duplicate profile' : 'Attach as additional property'}
                       </button>
-                      <button type="button" disabled={quickAddSubmitting} onClick={() => submitQuickAdd(quickAddConfirmFlags(quickAddConflict, { separateAccount: true }))} style={{ padding: '10px 16px', background: '#F4F4F5', color: '#18181B', border: 'none', borderRadius: 6, fontSize: 14, fontWeight: 500, cursor: 'pointer', minHeight: 44, opacity: quickAddSubmitting ? 0.6 : 1 }}>
+                      <button type="button" disabled={quickAddSubmitting} onClick={() => submitQuickAdd(quickAddConfirmFlags(quickAddConflict, { separateAccount: true }))} style={{ padding: '10px 16px', background: 'var(--surface-hover)', color: D.text, border: 'none', borderRadius: 6, fontSize: 14, fontWeight: 500, cursor: 'pointer', minHeight: 44, opacity: quickAddSubmitting ? 0.6 : 1 }}>
                         Create separate account
                       </button>
-                      <button type="button" disabled={quickAddSubmitting} onClick={() => setQuickAddConflict(null)} style={{ padding: '10px 16px', background: 'none', color: '#18181B', border: '1px solid #E4E4E7', borderRadius: 6, fontSize: 14, cursor: 'pointer', minHeight: 44 }}>
+                      <button type="button" disabled={quickAddSubmitting} onClick={() => setQuickAddConflict(null)} style={{ padding: '10px 16px', background: 'none', color: D.text, border: `1px solid ${D.border}`, borderRadius: 6, fontSize: 14, cursor: 'pointer', minHeight: 44 }}>
                         Cancel
                       </button>
                     </div>
                   )}
                   {newCallerBookMode && (
-                    <div role="group" aria-label="New caller booking" style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8, padding: 10, background: '#FAFAFA', border: '1px solid #E4E4E7', borderRadius: 8, fontSize: 14, color: '#18181B' }}>
+                    <div role="group" aria-label="New caller booking" style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8, padding: 10, background: D.bg, border: `1px solid ${D.border}`, borderRadius: 8, fontSize: 14, color: D.text }}>
                       <div>Book saves this visit with the address only. Nothing goes to the caller now: the call-recording agent adds the customer after the call and sends the confirmation.</div>
                       {newCallerLine?.cadence && newCallerLine.cadence !== 'one_time' && (
                         <div>This service repeats. Book saves the first visit only; the plan comes from the estimate once the customer is linked.</div>
@@ -6239,7 +6239,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                       {newCallerCallsFailed ? (
                         <div role="alert" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, color: D.red }}>
                           <span>The calls did not load. Book waits until they do.</span>
-                          <button type="button" onClick={() => setNewCallerCallsAttempt((n) => n + 1)} style={{ minHeight: 44, padding: '8px 14px', background: 'none', color: '#18181B', border: '1px solid #E4E4E7', borderRadius: 6, fontSize: 14, cursor: 'pointer' }}>
+                          <button type="button" onClick={() => setNewCallerCallsAttempt((n) => n + 1)} style={{ minHeight: 44, padding: '8px 14px', background: 'none', color: D.text, border: `1px solid ${D.border}`, borderRadius: 6, fontSize: 14, cursor: 'pointer' }}>
                             Try again
                           </button>
                         </div>
@@ -6269,9 +6269,9 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               )}
             </div>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: '#FFFFFF', borderRadius: 10, padding: 12, border: `1px solid #E4E4E7` }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: D.card, borderRadius: 10, padding: 12, border: `1px solid ${D.border}` }}>
               <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 500, color: '#18181B', fontSize: 14 }}>
+                <div style={{ fontWeight: 500, color: D.text, fontSize: 14 }}>
                   {selectedCustomer.firstName} {selectedCustomer.lastName}
                   {selectedCustomer.profileLabel && selectedCustomer.profileLabel !== 'Primary' && <span style={{ color: D.muted, fontWeight: 500 }}> · {selectedCustomer.profileLabel}</span>}
                 </div>
@@ -6296,7 +6296,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           )}
           {selectedCustomer && cancelCallNotice && <CancelCallNotice call={cancelCallNotice} />}
           {selectedCustomer && quickAddSaveNotice && (
-            <div role="status" style={{ fontSize: 14, color: '#18181B', marginTop: 10 }}>{quickAddSaveNotice}</div>
+            <div role="status" style={{ fontSize: 14, color: D.text, marginTop: 10 }}>{quickAddSaveNotice}</div>
           )}
           {selectedCustomer && partialCommitLocked && (
             <div role="status" style={{ fontSize: 14, color: D.muted, marginTop: 10 }}>
@@ -6342,7 +6342,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                         </div>
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-                        {chip && <span style={{ fontSize: 14, padding: '2px 8px', borderRadius: 6, background: '#F4F4F5', color: '#52525B', fontWeight: 500 }}>{chip}</span>}
+                        {chip && <span style={{ fontSize: 14, padding: '2px 8px', borderRadius: 6, background: 'var(--surface-hover)', color: D.muted, fontWeight: 500 }}>{chip}</span>}
                         {property.label && property.label !== 'Primary' && <span style={{ fontSize: 14, color: D.muted }}>{property.label}</span>}
                       </div>
                     </label>
@@ -6826,7 +6826,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     minHeight: 44,
                     display: 'flex',
                     alignItems: 'center',
-                    background: '#FFFFFF',
                     overflow: 'hidden',
                   }}>
                     <span style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{svc.name}</span>
@@ -6835,7 +6834,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     <div style={{ fontSize: 14, color: D.muted, textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 4 }}>Primary</div>
                   )}
                   {(svc.multiDay || Number(svc.duration) > 480) && (
-                    <div style={{ fontSize: 14, color: '#92400E', marginTop: 4, fontWeight: 500 }}>
+                    <div style={{ fontSize: 14, color: 'var(--waves-tint-warn-ink)', marginTop: 4, fontWeight: 500 }}>
                       Estimated {Math.round(((svc.estimatedOnSiteMinutes || svc.duration) / 60) * 10) / 10} hrs — consider splitting across multiple days
                     </div>
                   )}
@@ -7292,7 +7291,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           )}
 
           {tierCatalogBlocksSave && (
-            <div style={{ background: `${D.red}15`, border: `1px solid ${D.red}55`, borderRadius: 8, padding: 10, marginTop: 12, fontSize: 14, color: D.red, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ background: 'var(--waves-tint-alert-bg)', border: '1px solid var(--waves-tint-alert-border)', borderRadius: 8, padding: 10, marginTop: 12, fontSize: 14, color: D.red, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <span>
                 {discountCatalogStatus === 'failed'
                   ? `Couldn't load the discount list, so the WaveGuard ${selectedCustomer?.tier} discount can't be filled in — retry before saving.`
@@ -7314,7 +7313,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             // this modal use. This banner carries the ONLY reason a save
             // is blocked and its only recovery action, on a surface that
             // is also used on mobile.
-            <div style={{ background: `${D.red}15`, border: `1px solid ${D.red}55`, borderRadius: 8, padding: 10, marginTop: 12, fontSize: 14, color: D.red, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ background: 'var(--waves-tint-alert-bg)', border: '1px solid var(--waves-tint-alert-border)', borderRadius: 8, padding: 10, marginTop: 12, fontSize: 14, color: D.red, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <span>{discountSaveBlockedReason}</span>
               {/* GitHub review round 3 P2: a LINE-vs-LINE conflict has no
                   single correct action this banner can safely take
@@ -7386,7 +7385,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                           key={`${groupKey(group)}-${i}`}
                           style={{
                             fontSize: 14, color: D.text, padding: '2px 8px',
-                            background: '#F4F4F5', border: `1px solid ${D.border}`,
+                            background: 'var(--surface-hover)', border: `1px solid ${D.border}`,
                             borderRadius: 4, whiteSpace: 'nowrap',
                           }}
                         >
@@ -7518,14 +7517,14 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             : appointmentDiscountPreview.total;
           const total = perVisit * finiteCount;
           return (
-            <div style={{ ...sectionStyle, background: collectPrepay ? '#F0FDF4' : undefined, border: collectPrepay ? '1px solid #BBF7D0' : undefined, borderRadius: 8, padding: collectPrepay ? 14 : undefined }}>
+            <div style={{ ...sectionStyle, background: collectPrepay ? 'var(--waves-tint-success-bg)' : undefined, border: collectPrepay ? '1px solid var(--waves-tint-success-border)' : undefined, borderRadius: 8, padding: collectPrepay ? 14 : undefined }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
                 <input type="checkbox" checked={collectPrepay} disabled={partialCommitLocked} onChange={(e) => { setCollectPrepay(e.target.checked); if (e.target.checked) { setBillAsAnnualPrepay(false); setBillAsManualPrepay(false); } }} />
-                <span style={{ fontSize: 14, fontWeight: 500, color: '#18181B' }}>Collect prepayment{billAsAnnualPrepay ? ' in person (turns off the annual-prepay invoice)' : ''}</span>
+                <span style={{ fontSize: 14, fontWeight: 500, color: D.text }}>Collect prepayment{billAsAnnualPrepay ? ' in person (turns off the annual-prepay invoice)' : ''}</span>
               </label>
               {collectPrepay && (
                 <div style={{ marginTop: 10 }}>
-                  <div style={{ fontSize: 14, color: '#52525B', marginBottom: 8 }}>
+                  <div style={{ fontSize: 14, color: D.muted, marginBottom: 8 }}>
                     {finiteCount} visits &times; ${perVisit.toFixed(2)} = <strong>${total.toFixed(2)}</strong>
                   </div>
                   <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
@@ -7536,9 +7535,9 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                         onClick={() => setPrepayMethod(m)}
                         style={{
                           padding: '4px 10px', borderRadius: 6, fontSize: 14, fontWeight: 500,
-                          border: prepayMethod === m ? `1.5px solid ${D.text}` : '1px solid #D4D4D8',
-                          background: prepayMethod === m ? D.bg : '#fff',
-                          color: prepayMethod === m ? D.text : '#52525B',
+                          border: prepayMethod === m ? `1.5px solid ${D.text}` : `1px solid ${D.border}`,
+                          background: prepayMethod === m ? D.bg : D.card,
+                          color: prepayMethod === m ? D.text : D.muted,
                           cursor: 'pointer',
                         }}
                       >
@@ -7551,7 +7550,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     placeholder="Note (optional)"
                     value={prepayNote}
                     onChange={(e) => setPrepayNote(e.target.value)}
-                    style={{ width: '100%', padding: '6px 10px', borderRadius: 6, border: '1px solid #D4D4D8', fontSize: 16 }}
+                    style={{ ...inputStyle, padding: '6px 10px', borderRadius: 6 }}
                   />
                 </div>
               )}
@@ -7617,7 +7616,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             <textarea id="new-appt-customer-notes" value={customerNotes} onChange={e => setCustomerNotes(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }} />
           </div>
           <div style={{ marginBottom: 12 }}>
-            <label htmlFor="new-appt-internal-notes" style={{ ...labelStyle, color: D.amber }}>Internal Notes (Admin only)</label>
+            <label htmlFor="new-appt-internal-notes" style={{ ...labelStyle, color: D.muted }}>Internal Notes (Admin only)</label>
             <textarea id="new-appt-internal-notes" value={internalNotes} onChange={e => setInternalNotes(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }} />
           </div>
           <OnSiteContactFields hidden={newCallerBookMode} value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(selectedCustomer)} autoTextsEnabled={onsiteAutoTextsEnabled} mode="create" disabled={saving} idPrefix="new-appt-onsite" />
@@ -7625,7 +7624,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           {!newCallerBookMode && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 14 }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 44 }}>
-              <input type="checkbox" checked={sendSms} onChange={e => setSendSms(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.green }} />
+              <input type="checkbox" checked={sendSms} onChange={e => setSendSms(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.teal }} />
               <span style={{ fontSize: 14, color: D.text }}>Send confirmation SMS</span>
             </label>
             {cardLinkAvailable && (inPersonAvailable ? (
@@ -7643,7 +7642,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                       value={option.value}
                       checked={(cardHere ? 'here' : (sendCardLink ? 'text' : 'none')) === option.value}
                       onChange={() => { setCardHere(option.value === 'here'); setSendCardLink(option.value === 'text'); }}
-                      style={{ width: 18, height: 18, marginTop: 2, accentColor: D.green }}
+                      style={{ width: 18, height: 18, marginTop: 2, accentColor: D.teal }}
                     />
                     <span style={{ display: 'flex', flexDirection: 'column' }}>
                       <span style={{ fontSize: 14, color: D.text }}>{option.label}</span>
@@ -7654,7 +7653,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               </fieldset>
             ) : (
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 44 }}>
-                <input type="checkbox" checked={sendCardLink} onChange={e => setSendCardLink(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.green }} />
+                <input type="checkbox" checked={sendCardLink} onChange={e => setSendCardLink(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.teal }} />
                 <span style={{ fontSize: 14, color: D.text }}>Text card-on-file link (Auto Pay setup)</span>
               </label>
             ))}
