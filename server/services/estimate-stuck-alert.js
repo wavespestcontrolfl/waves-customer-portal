@@ -533,12 +533,31 @@ function parseEstData(raw) {
   }
 }
 
+function legacyProposalLineSum(proposal) {
+  const buildingLines = (Array.isArray(proposal.buildings) ? proposal.buildings : [])
+    .flatMap((b) => (Array.isArray(b?.lineItems) ? b.lineItems : []));
+  const programLines = Array.isArray(proposal.programs) ? proposal.programs : [];
+  const corrective = Array.isArray(proposal.correctiveWork) ? proposal.correctiveWork : [];
+  let sum = 0;
+  for (const line of [...buildingLines, ...programLines, ...corrective]) {
+    if (!line || typeof line !== 'object') continue;
+    const val = [line.amount, line.price, line.total, line.annual, line.monthly, line.perVisit, line.unitPrice]
+      .map(Number)
+      .find((v) => Number.isFinite(v) && v > 0);
+    if (val) sum += val;
+  }
+  return Math.round(sum * 100) / 100;
+}
+
 function commercialProposalTotal(row) {
   const proposal = parseEstData(row?.estimate_data)?.proposal;
   if (!proposal || typeof proposal !== 'object') return 0;
-  const { normalizeProposal, computeProposalTotals } = require('./estimate-proposal');
-  const totals = computeProposalTotals(normalizeProposal(row));
-  return Number(totals?.firstYearTotal || 0);
+  try {
+    const { normalizeProposal, computeProposalTotals } = require('./estimate-proposal');
+    const total = Number(computeProposalTotals(normalizeProposal(row))?.firstYearTotal || 0);
+    if (total > 0) return total;
+  } catch { /* malformed proposal falls back to safe positive-line scan below */ }
+  return legacyProposalLineSum(proposal);
 }
 
 function draftHasPrice(row) {

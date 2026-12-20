@@ -366,7 +366,8 @@ async function checkPaymentsAndQuotes(conn, nowDate, loadDrafts = loadActionable
   if (drafts.length > 0) {
     const ids = drafts.map((d) => String(d.id)).sort().join(',');
     const total = drafts.reduce((sum, d) => {
-      const val = num(d.proposalTotal) > 0 ? num(d.proposalTotal) : ((num(d.annualTotal) + num(d.oneTimeTotal)) || num(d.monthlyTotal));
+      const recurring = num(d.annualTotal) > 0 ? num(d.annualTotal) : num(d.monthlyTotal) * 12;
+      const val = num(d.proposalTotal) > 0 ? num(d.proposalTotal) : recurring + num(d.oneTimeTotal);
       return sum + val;
     }, 0);
     items.push({
