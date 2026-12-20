@@ -57,12 +57,12 @@ export default function AvailabilityStrip({ availability, currentDate, currentSt
 // server says so (`roadLimit`), and the one line sits under the legend. No
 // line = the legend alone.
 export function EstimateLegend({ roadLimit }) {
-  const legend = <div style={{ color: '#52525B' }}>~ = straight-line estimate, not a road time.</div>;
+  const legend = <div style={{ color: 'var(--text-secondary, #475569)' }}>~ = straight-line estimate, not a road time.</div>;
   if (!roadLimit) return legend;
   return (
     <div>
       {legend}
-      <div data-testid="road-limit-note" style={{ color: '#52525B' }}>{roadLimit}</div>
+      <div data-testid="road-limit-note" style={{ color: 'var(--text-secondary, #475569)' }}>{roadLimit}</div>
     </div>
   );
 }
