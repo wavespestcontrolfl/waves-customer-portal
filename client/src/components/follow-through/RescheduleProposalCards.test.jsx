@@ -101,7 +101,7 @@ describe('reschedule proposal review', () => {
     await screen.findByText(/^Requested time identified from transcript: /);
     expect(screen.getByText(/Please move it to one Thursday afternoon/)).toBeInTheDocument();
     expect(screen.getByText(/Verify the speaker attribution/)).toBeInTheDocument();
-    expect(screen.getByText(/Customer primary phone: \+15555550176/)).toBeInTheDocument();
+    expect(screen.getByText(/Customer primary phone: \(555\) 555-0176/)).toBeInTheDocument();
   });
 
   it('requires an explicit ambiguous appointment, previews exact series times, then applies the bound preview', async () => {
@@ -203,7 +203,7 @@ describe('reschedule proposal review', () => {
     expect(screen.getByRole('button', { name: 'Preview change' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Apply change' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent(window, new Event('focus'));
     await waitFor(() => expect(screen.getByLabelText('Appointment discussed for Synthetic Caller')).toHaveValue(''));
     expect(screen.getByRole('button', { name: 'Preview change' })).toBeDisabled();
   });
@@ -216,7 +216,7 @@ describe('reschedule proposal review', () => {
     expect(select).toHaveValue('');
     fireEvent.change(select, { target: { value: FIRST.id } });
     expect(screen.getByRole('button', { name: 'Preview change' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent(window, new Event('focus'));
     await screen.findByRole('option', { name: /200 Test Lane/ });
     expect(select).toHaveValue(FIRST.id);
     expect(screen.queryByRole('button', { name: 'Apply change' })).not.toBeInTheDocument();
@@ -231,7 +231,7 @@ describe('reschedule proposal review', () => {
     selectSecond();
     fireEvent.click(screen.getByRole('button', { name: 'Preview change' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('The preview was incomplete. Refresh and try again.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The preview was incomplete. Try again.');
     expect(screen.queryByRole('button', { name: 'Apply change' })).not.toBeInTheDocument();
   });
 
@@ -309,7 +309,7 @@ describe('reschedule proposal review', () => {
     expect(await screen.findByRole('button', { name: 'Apply change' })).toBeEnabled();
   });
 
-  it('suspends focus refresh while a preview is open and lets explicit Refresh invalidate it', async () => {
+  it('suspends focus refresh while a preview is open, until another appointment is chosen', async () => {
     adminFetch.mockImplementation(async (url) => url.endsWith('/preview') ? PREVIEW : FEED);
     render(<RescheduleProposalCards ui={ui} />);
     await screen.findByLabelText('Appointment discussed for Synthetic Caller');
@@ -320,9 +320,10 @@ describe('reschedule proposal review', () => {
 
     fireEvent(window, new Event('focus'));
     expect(adminFetch).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
-    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(LIST));
+    fireEvent.change(screen.getByLabelText('Appointment discussed for Synthetic Caller'), { target: { value: FIRST.id } });
     expect(screen.queryByRole('button', { name: 'Apply change' })).not.toBeInTheDocument();
+    fireEvent(window, new Event('focus'));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(LIST));
   });
 
   it('fences an older list read when a review action starts', async () => {
@@ -337,7 +338,7 @@ describe('reschedule proposal review', () => {
     render(<RescheduleProposalCards ui={ui} />);
     await screen.findByLabelText('Appointment discussed for Synthetic Caller');
     selectSecond();
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent(window, new Event('focus'));
     await waitFor(() => expect(releaseRead).toBeTypeOf('function'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Preview change' }));
@@ -363,6 +364,17 @@ describe('reschedule proposal review', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('No appointment changed.');
   });
 
+  it('dismisses only after the page asked', async () => {
+    adminFetch.mockImplementation(async (url) => url.endsWith('/dismiss') ? { dismissed: true } : FEED);
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    render(<RescheduleProposalCards ui={ui} confirm={confirm} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss proposal' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith('Dismiss the reschedule request from Synthetic Caller? No appointment changes.', { confirmLabel: 'Dismiss' }));
+    expect(adminFetch.mock.calls.some(([url]) => url.endsWith('/dismiss'))).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss proposal' }));
+    await waitFor(() => expect(adminFetch.mock.calls.filter(([url]) => url.endsWith('/dismiss'))).toHaveLength(1));
+  });
+
   it('keeps loaded pages and re-reads them on refresh', async () => {
     const nextRow = { ...ROW, id: 'proposal-2', first_name: 'Second', candidates: [{ ...FIRST, id: 'visit-c' }] };
     adminFetch.mockImplementation(async (url) => url.endsWith('offset=100')
@@ -373,7 +385,7 @@ describe('reschedule proposal review', () => {
     await screen.findByText('Reschedule request · Second Caller');
     adminFetch.mockClear();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent(window, new Event('focus'));
     await waitFor(() => expect(adminFetch.mock.calls.map(([url]) => url)).toEqual([LIST, '/admin/call-recordings/proposals?offset=100']));
     expect(screen.getByText('Reschedule request · Synthetic Caller')).toBeInTheDocument();
     expect(screen.getByText('Reschedule request · Second Caller')).toBeInTheDocument();
@@ -418,7 +430,7 @@ it('blocks append while a multi-page replacement refresh is in flight', async ()
   await screen.findByText('Reschedule request · Second Caller');
   refreshing = true;
   adminFetch.mockClear();
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  fireEvent(window, new Event('focus'));
   const more = screen.getByRole('button', { name: 'Load more proposals' });
   expect(more).toBeDisabled();
   fireEvent.click(more);
@@ -449,7 +461,7 @@ it.each([['2027-03-14', '01:00', '1:00 AM–3:00 AM ET'], ['2027-11-07', '00:00'
   fireEvent.click(screen.getByRole('button', { name: 'Preview change' }));
   await screen.findByRole('button', { name: 'Apply change' });
   expect(screen.getByText(/^Requested time identified from transcript:/)).toHaveTextContent(label);
-  expect(screen.getByText(/Customer primary phone:/)).toHaveTextContent(ROW.phone);
+  expect(screen.getByText(/Customer primary phone:/)).toHaveTextContent('(555) 555-0176');
 });
 
 it('previews a cancel proposal via /preview-cancel and pins /confirm-cancel to its preview_hash', async () => {

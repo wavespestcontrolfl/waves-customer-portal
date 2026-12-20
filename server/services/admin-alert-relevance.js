@@ -701,19 +701,22 @@ function addRecipient(recipients, key, id) {
   recipients.get(key).add(id);
 }
 
+const CUSTOMER_PHONE_COLS = ['phone', 'secondary_phone', 'service_contact_phone', 'service_contact2_phone', 'service_contact3_phone'];
+
 async function loadCustomersByPhoneKey(conn, phoneKeys) {
   const { phoneIdentityKey } = require('../utils/phone');
   const { phoneIdentitySql } = require('./sms-response-policy');
   const customersByPeer = new Map();
   if (!phoneKeys.length) return customersByPeer;
   const keySet = new Set(phoneKeys);
+  const matchClause = CUSTOMER_PHONE_COLS.map((col) => `${phoneIdentitySql(col)} = ANY(?)`).join(' OR ');
   const matched = await conn('customers').whereNull('deleted_at')
-    .whereRaw(`(${phoneIdentitySql('phone')} = ANY(?) OR ${phoneIdentitySql('secondary_phone')} = ANY(?))`, [phoneKeys, phoneKeys])
-    .select('id', 'phone', 'secondary_phone');
+    .whereRaw(`(${matchClause})`, CUSTOMER_PHONE_COLS.map(() => phoneKeys))
+    .select('id', ...CUSTOMER_PHONE_COLS);
   for (const c of matched) {
     const cid = String(c.id);
-    for (const rawPhone of [c.phone, c.secondary_phone]) {
-      const peer = phoneIdentityKey(rawPhone);
+    for (const col of CUSTOMER_PHONE_COLS) {
+      const peer = phoneIdentityKey(c[col]);
       if (!peer || !keySet.has(peer)) continue;
       const list = customersByPeer.get(peer) || [];
       if (!list.includes(cid)) customersByPeer.set(peer, [...list, cid]);

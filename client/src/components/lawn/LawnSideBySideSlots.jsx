@@ -8,7 +8,9 @@ import { Button } from "../ui";
 import { shotIsFull } from "../../lib/lawn-photo-shots";
 import { slotSatisfied } from "./lawnPhotoRequirement";
 
-const PILL_OUTLINE = "!rounded-full !uppercase !tracking-[0.3px] !border !border-[#111111]";
+import "./lawn-assessment-controls.css";
+
+const PILL_OUTLINE = "lawn-assessment-action lawn-assessment-outline";
 
 function formatShortDate(day) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day || ""))) return "";

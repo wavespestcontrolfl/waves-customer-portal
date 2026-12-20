@@ -5,6 +5,7 @@ const db = require('../models/db');
 const { auditServiceCatalogChange, auditServicePackageChange } = require('./audit-log');
 const { inferCloseoutDefaults } = require('./service-closeout-requirements');
 const { refreshCatalogNames } = require('./service-catalog-names');
+const { assertCurrentCopy, nextVersion, recordChanged } = require('../utils/record-version');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const { filterAndRankServices } = require('../../shared/service-search.cjs');
 const logger = require('./logger');
@@ -723,6 +724,25 @@ async function createService(data, { audit } = {}) {
   }).then(refreshAfterCatalogWrite);
 }
 
+// Writes a prepared update with its audit event. The UPDATE checks that the row is still the copy
+// this update was prepared from, for a write that landed in between: a row lock taken first can
+// deadlock with a capacity certification (see deactivateService).
+async function writeServiceUpdate(before, update, { references, audit }) {
+  return db.transaction(async (trx) => {
+    const [row] = await trx('services').where({ id: before.id })
+      .whereRaw("date_trunc('milliseconds', updated_at) = ?::timestamptz", [before.updated_at])
+      .update(update).returning('*');
+    if (!row) throw recordChanged('service');
+    const changeType = before.is_archived && row.is_archived === false
+      ? 'reactivate'
+      : !before.is_archived && row.is_archived === true
+        ? 'archive'
+        : 'update';
+    await writeCatalogAudit(changeType, { before, after: row, references, audit, trx });
+    return row;
+  });
+}
+
 /**
  * Update an existing service
  */
@@ -730,6 +750,9 @@ async function updateService(id, data, { audit } = {}) {
   validateServicePayload(data, { partial: true });
   const before = await db('services').where({ id }).first();
   if (!before) return null;
+  // Before the values are judged, so a form on an older copy never gets a price or duration error
+  // about a limit it cannot see.
+  assertCurrentCopy('service', before, data.expected_updated_at);
   if (data.service_key !== undefined && data.service_key !== before.service_key) {
     throw validationError('Service key cannot be changed after creation');
   }
@@ -758,7 +781,7 @@ async function updateService(id, data, { audit } = {}) {
   // JSONB columns — must be objects/arrays/null, not strings
   const jsonbKeys = new Set(['requires_certification', 'default_equipment', 'default_products']);
 
-  const update = { updated_at: new Date() };
+  const update = { updated_at: nextVersion(before) };
   for (const key of allowed) {
     if (data[key] !== undefined) {
       let val = data[key];
@@ -838,18 +861,8 @@ async function updateService(id, data, { audit } = {}) {
     update.is_active = false;
   }
 
-  return db.transaction(async (trx) => {
-    const [row] = await trx('services').where({ id }).update(update).returning('*');
-    if (row) {
-      const changeType = before.is_archived && row.is_archived === false
-        ? 'reactivate'
-        : !before.is_archived && row.is_archived === true
-          ? 'archive'
-          : 'update';
-      await writeCatalogAudit(changeType, { before, after: row, references: archiveReferences, audit, trx });
-    }
-    return row;
-  }).then(refreshAfterCatalogWrite);
+  return writeServiceUpdate(before, update, { references: archiveReferences, audit })
+    .then(refreshAfterCatalogWrite);
 }
 
 // A renamed/created catalog service should display under its new name
@@ -860,6 +873,8 @@ async function updateService(id, data, { audit } = {}) {
 // The additional trap-check catalog price also feeds customer estimate copy.
 // Wait for that one bridge refresh before acknowledging the admin write so a
 // quote created immediately afterward cannot snapshot the previous price.
+//
+// The screen shows the answer in its list, so it carries the durations the list shows.
 async function refreshAfterCatalogWrite(row) {
   refreshCatalogNames().catch((err) => {
     logger.error(`[service-library] catalog-name cache refresh failed: ${err.message}`);
@@ -872,13 +887,13 @@ async function refreshAfterCatalogWrite(row) {
       logger.error('[service-library] rodent extra-check pricing bridge refresh failed');
     }
   }
-  return row;
+  return withSchedulingDuration(row);
 }
 
 /**
  * Soft-delete (deactivate)
  */
-async function deactivateService(id, { audit } = {}) {
+async function deactivateService(id, { opened, audit } = {}) {
   // Reference guard and archive write share ONE transaction with the catalog
   // row locked (codex #3581). What the lock guarantees: concurrent archives
   // of the same row serialize, and the check + write see one consistent
@@ -900,11 +915,12 @@ async function deactivateService(id, { audit } = {}) {
     await require('./scheduling/catalog-lock').lockCatalogForWrite(trx);
     const before = await trx('services').where({ id }).forUpdate().first();
     if (!before) return null;
+    assertCurrentCopy('service', before, opened);
     const references = await getServiceReferences(before, trx);
     if (references?.blocking_total > 0) {
       throw conflictError('Service is still referenced and cannot be archived', { references });
     }
-    const [row] = await trx('services').where({ id }).update({ is_active: false, is_archived: true, updated_at: new Date() }).returning('*');
+    const [row] = await trx('services').where({ id }).update({ is_active: false, is_archived: true, updated_at: nextVersion(before) }).returning('*');
     if (row) await writeCatalogAudit('archive', { before, after: row, references, audit, trx });
     return row;
   }).then(refreshAfterCatalogWrite);

@@ -152,4 +152,27 @@ describe("DictationButton with server dictation on", () => {
     expect(browserMic).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Send")).toBeEnabled();
   });
+
+  it("shows Starting… status while the mic is opening and cancels cleanly via × without starting", async () => {
+    let resolveStream;
+    const stop = vi.fn();
+    navigator.mediaDevices.getUserMedia.mockImplementationOnce(() => new Promise((r) => { resolveStream = r; }));
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      if (String(url).endsWith("/availability")) return { ok: true, json: async () => ({ available: true }) };
+      throw new Error("should not upload");
+    }));
+    render(<DictationButton onAppend={vi.fn()} title="Dictate" />);
+    const mic = await screen.findByRole("button", { name: "Dictate" });
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(mic);
+    expect(await screen.findByTestId("dictation-starting-status")).toHaveTextContent("Starting…");
+    expect(screen.getByRole("button", { name: "Starting microphone…" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel dictation" }));
+    expect(screen.queryByTestId("dictation-starting-status")).toBeNull();
+    await act(async () => { resolveStream({ getTracks: () => [{ stop }] }); });
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Stop dictation" })).toBeNull();
+  });
 });

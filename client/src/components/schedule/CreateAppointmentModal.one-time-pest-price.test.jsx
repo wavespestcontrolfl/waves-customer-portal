@@ -65,8 +65,8 @@ function installFetch({ quote, properties = () => json({ properties: [] }) }) {
 }
 
 async function addService(query, name) {
-  if (!screen.queryByPlaceholderText('Search services')) fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
-  const box = screen.queryByPlaceholderText('Search services') || screen.getByPlaceholderText('Search to add service');
+  if (!screen.queryByLabelText('Search services')) fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
+  const box = screen.queryByLabelText('Search services') || screen.getByLabelText('Search to add service');
   fireEvent.change(box, { target: { value: query } });
   fireEvent.click(await screen.findByRole('button', { name }));
 }
@@ -81,7 +81,7 @@ const settle = (ms = 40) => act(async () => { await new Promise((r) => setTimeou
 
 async function switchToOtherCustomer() {
   fireEvent.click(screen.getByLabelText('Clear selected customer'));
-  fireEvent.change(screen.getByPlaceholderText('Search by name or phone...'), { target: { value: 'Bob' } });
+  fireEvent.change(screen.getByLabelText('Search customers by name or phone'), { target: { value: 'Bob' } });
   fireEvent.click(await screen.findByRole('button', { name: /Bob Barker/i }));
 }
 
@@ -180,7 +180,7 @@ describe('the one-time pest hint', () => {
     await act(async () => { releaseA(json({ price: 238 })); await new Promise((r) => setTimeout(r, 30)); });
     expect(hint()).toBeNull();
     // Selecting another customer: A's late 238 stays out, B's own answer shows.
-    fireEvent.change(screen.getByPlaceholderText('Search by name or phone...'), { target: { value: 'Bob' } });
+    fireEvent.change(screen.getByLabelText('Search customers by name or phone'), { target: { value: 'Bob' } });
     fireEvent.click(await screen.findByRole('button', { name: /Bob Barker/i }));
     await waitFor(() => expect(hint()?.textContent).toBe('System one-time price for this home: $199 (list price)'));
   });

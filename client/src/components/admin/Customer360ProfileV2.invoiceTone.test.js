@@ -6,8 +6,8 @@ const DAY = 86400000;
 
 describe("invoiceStatusTone (F0068)", () => {
   it("reads paid and prepaid as strong, draft and void as neutral", () => {
-    expect(invoiceStatusTone({ status: "paid" }, NOW)).toBe("strong");
-    expect(invoiceStatusTone({ status: "prepaid" }, NOW)).toBe("strong");
+    expect(invoiceStatusTone({ status: "paid" }, NOW)).toBe("accent");
+    expect(invoiceStatusTone({ status: "prepaid" }, NOW)).toBe("accent");
     expect(invoiceStatusTone({ status: "draft" }, NOW)).toBe("neutral");
     expect(invoiceStatusTone({ status: "void" }, NOW)).toBe("neutral");
   });

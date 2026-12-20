@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <AdminDispatchPage>— top-level dispatcher surface at /admin/dispatch.
  * Dispatch workspaces, rendered as one centered pill:

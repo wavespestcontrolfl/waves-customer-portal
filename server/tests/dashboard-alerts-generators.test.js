@@ -388,7 +388,7 @@ describe('Action Inbox generators', () => {
       count: 2,
       amount: 512.5,
       members: ['cust-a', 'cust-b'],
-      href: '/admin/billing-recovery',
+      href: '/admin/billing-recovery?tab=at-risk',
     });
 
     listAtRiskMrrAccounts.mockResolvedValue([]);

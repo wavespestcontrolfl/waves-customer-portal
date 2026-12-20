@@ -4,7 +4,7 @@ import RescheduleProposalCards from '../follow-through/RescheduleProposalCards';
 const fieldUi = {
   Card: ({ children }) => <article className="tf-card tf-card-main space-y-2">{children}</article>,
   Text: ({ children, tone }) => <p className={tone === 'alert' ? 'tf-alert tf-error' : tone === 'muted' ? 'tf-muted' : undefined}>{tone === 'title' ? <strong>{children}</strong> : children}</p>,
-  Button: ({ secondary, ...props }) => <button {...props} type="button" className={`tf-button${secondary ? '' : ' tf-primary'}`} />,
+  Button: ({ secondary, quiet: _adminLook, ...props }) => <button {...props} type="button" className={`tf-button${secondary ? '' : ' tf-primary'}`} />,
   Select: (props) => <select {...props} className="tf-button max-w-full" />,
   Link: (props) => <a {...props} className="tf-button" />,
 };

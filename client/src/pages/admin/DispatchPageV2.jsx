@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { showScheduleSaveNotice } from '../../components/schedule/ScheduleSaveNotice';
 import { useRecentDays, usePhoneListReturn, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
@@ -480,7 +481,7 @@ function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, 
       {children}
     </PhoneScheduleDay>
   );
-  const arrow = "min-w-11 h-11 px-3 md:min-w-8 md:h-8 md:px-2.5 rounded-sm border-hairline border-solid border-zinc-300 bg-white text-zinc-700 text-14 u-focus-ring hover:bg-zinc-50 inline-flex items-center justify-center flex-shrink-0";
+  const arrow = "min-w-11 min-h-11 px-3 waves-seg-btn rounded-sm text-14 u-focus-ring";
   return (
     <>
       <div className="flex justify-center items-center gap-1.5 mb-4 flex-wrap">
@@ -488,7 +489,7 @@ function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, 
         <span className="u-nums text-14 font-medium text-zinc-900 text-center px-2 md:min-w-[220px]">{dateHeader}</span>
         <button type="button" onClick={() => shiftDate(1)} className={arrow} title="Next">Next</button>
         {!isToday(date) && (
-          <Button size="sm" variant="secondary" onClick={() => setDate(formatDateISO(new Date()))}>Today</Button>
+          <Button density="comfortable" variant="ghost" className="min-h-11" onClick={() => setDate(formatDateISO(new Date()))}>Today</Button>
         )}
         {children}
       </div>
@@ -508,8 +509,8 @@ function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, 
           {["day", "week"].map((mode) => (
             <button type="button" key={mode} aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}
               className={cn(
-                "ui-btn-secondary inline-flex items-center justify-center text-14 font-medium px-2 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors",
-                viewMode === mode ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-ink-secondary border-zinc-300",
+                "inline-flex items-center justify-center text-14 font-medium px-2 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors",
+                viewMode === mode ? "waves-pill-selected" : "waves-seg-btn",
               )}>
               {mode === "day" ? "Day" : "Week"}
             </button>
@@ -523,7 +524,7 @@ function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, 
 function ScheduleBlockButton({ verifiedRole, onClick }) {
   if (verifiedRole !== "admin") return null;
   return (
-    <Button size="sm" variant="secondary" onClick={onClick}>
+    <Button density="comfortable" variant="primary" className="min-h-11 w-full sm:w-auto" onClick={onClick}>
       Block Time
     </Button>
   );
@@ -532,7 +533,7 @@ function ScheduleBlockButton({ verifiedRole, onClick }) {
 function RainOutRouteButton({ verifiedRole, enabled, activeTab, viewMode, onClick }) {
   if (verifiedRole !== "admin" || enabled !== true || activeTab !== "board" || viewMode !== "day") return null;
   return (
-    <Button size="sm" variant="secondary" onClick={onClick}>
+    <Button density="comfortable" variant="primary" className="min-h-11 w-full sm:w-auto" onClick={onClick}>
       Rain-Out Route
     </Button>
   );
@@ -1700,7 +1701,7 @@ export default function DispatchPageV2({
       <div role="alert" hidden={!bookingLinkFailed}>
         <div className="flex items-center gap-2 mb-3 text-14 text-alert-fg">
           Could not load this customer. Return to Messages and try Book visit again.
-          <Button type="button" variant="secondary" className="min-h-11" onClick={() => setBookingLinkFailed(false)}>Dismiss</Button>
+          <Button type="button" variant="ghost" density="comfortable" className="min-h-11" onClick={() => setBookingLinkFailed(false)}>Dismiss</Button>
         </div>
       </div>
       {/* "↻ Sync AI Data" — right-aligned, only visible on non-board sub-tabs,
@@ -1712,7 +1713,7 @@ export default function DispatchPageV2({
         <div className="hidden md:flex justify-end mb-4">
           {" "}
           <Button
-            variant="secondary"
+            variant="primary" density="comfortable"
             onClick={syncDispatchAI}
             disabled={syncing}
           >
@@ -2386,13 +2387,14 @@ export default function DispatchPageV2({
           // MobileAppointmentDetailSheet (z-[100], base of the schedule sheet
           // ladder 100/105/110/115). It participates in that ladder — raising
           // it to the z-[120] modal contract would bury its own child sheets.
-          className="fixed inset-0 z-[100] bg-black/40 overflow-y-auto"
+          className="ui-dialog fixed inset-0 z-[100] bg-black/40 overflow-y-auto"
           onClick={closeProjectEditor}
         >
           <div
-            className="max-w-4xl mx-auto min-h-full sm:min-h-0 bg-white sm:bg-transparent my-0 sm:my-6 px-0 sm:px-4 box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+            className="max-w-4xl mx-auto min-h-full sm:min-h-0 bg-[var(--surface-primary,#fff)] sm:bg-transparent my-0 sm:my-6 px-0 sm:px-4 box-border pb-[env(safe-area-inset-bottom)]"
             onClick={(e) => e.stopPropagation()}
           >
+            <div aria-hidden="true" className="sticky top-0 z-20 h-[env(safe-area-inset-top,0px)] bg-[var(--surface-primary,#fff)]" />
             {/* cancelled/no_show retirements aren't "closed" to
                 projectCompletionIsClosed (it only knows completed/closed) —
                 gate the handoff on the terminal visit set too, or the pill
@@ -2403,9 +2405,7 @@ export default function DispatchPageV2({
                 String(continueProjectService.status),
               ) && (
               <div className="flex justify-end mb-2">
-                <button
-                  type="button"
-                  className="h-9 rounded-full bg-white border border-hairline border-solid border-zinc-200 text-14 font-medium text-ink-primary px-4"
+                <Button variant="primary" density="comfortable" className="w-full min-h-11"
                   onClick={() => {
                     // Pest-completion parity: appointment actions (cancel /
                     // no-show / reschedule / rain-out / price edit) for the
@@ -2422,11 +2422,11 @@ export default function DispatchPageV2({
                   }}
                 >
                   Details
-                </button>
+                </Button>
               </div>
             )}
             {projectTypesFailed && (
-              <ActionFeedback error className="bg-surface-card p-3" onRetry={() => setProjectTypesRetry((n) => n + 1)}>
+              <ActionFeedback error className="bg-[var(--surface-primary,#fff)] p-3" onRetry={() => setProjectTypesRetry((n) => n + 1)}>
                 Could not load report fields.
               </ActionFeedback>
             )}

@@ -2,12 +2,16 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/audit-log', () => ({
   auditServiceCatalogChange: jest.fn(async () => ({})),
   auditServicePackageChange: jest.fn(async () => ({})),
+  ipFromReq: () => null,
+  uaFromReq: () => null,
 }));
 
 const db = require('../models/db');
 const { auditServiceCatalogChange } = require('../services/audit-log');
 const serviceLibrary = require('../services/service-library');
 const { validatePackagePayload, assertPackagePriceRange } = serviceLibrary.__private;
+const archiveRoute = require('../routes/admin-services').stack
+  .find((layer) => layer.route?.path === '/:id' && layer.route.methods.delete).route.stack.at(-1).handle;
 const pricingBridge = require('../services/pricing-engine/db-bridge');
 
 function serviceRow(overrides = {}) {
@@ -42,6 +46,7 @@ function countQuery(count) {
 function servicesQuery(before, after) {
   const query = {
     where: jest.fn(() => query),
+    whereRaw: jest.fn(() => query),
     forUpdate: jest.fn(() => query),
     first: jest.fn(async () => before),
     update: jest.fn(() => ({
@@ -73,11 +78,13 @@ describe('service library guardrails', () => {
     const query = servicesQuery(before, before);
     db.mockImplementation(() => query);
     try {
-      await serviceLibrary.updateService(before.id, { name: 'Renamed', default_duration_minutes: duration,
+      const saved = await serviceLibrary.updateService(before.id, { name: 'Renamed', default_duration_minutes: duration,
         ...(fullForm ? { min_duration_minutes: 30, max_duration_minutes: 40 } : {}) });
       const patch = query.update.mock.calls[0][0];
       if (duration === 30) {
         for (const key of ['default_duration_minutes', 'min_duration_minutes', 'max_duration_minutes', 'scheduling_duration_policy']) expect(patch).not.toHaveProperty(key);
+        // The answer shows what the list shows, not the stored 60.
+        expect(saved).toMatchObject({ min_duration_minutes: 30, default_duration_minutes: 30, max_duration_minutes: 40 });
       } else expect(patch).toMatchObject({ min_duration_minutes: 30, default_duration_minutes: 40,
         max_duration_minutes: 40, scheduling_duration_policy: null });
     } finally {
@@ -196,6 +203,61 @@ describe('service library guardrails', () => {
       ip_address: '127.0.0.1',
       user_agent: 'jest',
     }));
+  });
+
+  test('a save from an older copy is refused before its values are judged', async () => {
+    const query = servicesQuery(serviceRow({ max_duration_minutes: 45, updated_at: new Date('2026-12-19T15:00:00.456Z') }));
+    db.mockImplementation(() => query);
+
+    // 60 minutes was allowed on the copy this form shows; the limit has since moved to 45.
+    await expect(serviceLibrary.updateService('service-1', { default_duration_minutes: 60, expected_updated_at: '2026-12-19T14:00:00.000Z' }))
+      .rejects.toMatchObject({ status: 409, code: 'record_changed' });
+    for (const malformed of ['yesterday', '', null, 0, false]) {
+      await expect(serviceLibrary.updateService('service-1', { base_price: 50, expected_updated_at: malformed }))
+        .rejects.toMatchObject({ status: 400, message: 'expected_updated_at must be a date' });
+    }
+    expect(query.update).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['names the copy it was opened on', { expected_updated_at: '2026-12-19T15:00:00.456Z' }],
+    ['names no copy, from a page that was open before this check', {}],
+  ])('a save that loses a race is refused by the UPDATE, with no audit event: it %s', async (_case, opened) => {
+    const read = new Date('2026-12-19T15:00:00.456Z');
+    const query = servicesQuery(serviceRow({ updated_at: read }), undefined); // the UPDATE matches no row
+    db.mockImplementation(() => query);
+
+    await expect(serviceLibrary.updateService('service-1', { base_price: 50, ...opened }))
+      .rejects.toMatchObject({ status: 409, code: 'record_changed' });
+    expect(query.whereRaw).toHaveBeenCalledWith(expect.stringContaining('updated_at'), [read]);
+    expect(auditServiceCatalogChange).not.toHaveBeenCalled();
+  });
+
+  test('an archive from an older copy is refused, and the route says why', async () => {
+    const query = servicesQuery(serviceRow({ updated_at: new Date('2026-12-19T15:00:00.456Z') }), serviceRow({ is_archived: true }));
+    db.mockImplementation((table) => (table === 'services' ? query : countQuery(0)));
+    const archive = async (opened) => {
+      const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; } };
+      await archiveRoute({ params: { id: 'service-1' }, body: { expected_updated_at: opened }, headers: {} }, res, (err) => { throw err; });
+      return res;
+    };
+
+    expect(await archive('2026-12-19T14:00:00.000Z')).toMatchObject({
+      statusCode: 409, body: { error: expect.stringContaining('changed since you opened it'), code: 'record_changed' },
+    });
+    expect(query.update).not.toHaveBeenCalled();
+    expect(await archive('2026-12-19T15:00:00.456Z')).toMatchObject({ statusCode: 200, body: { success: true } });
+    expect(await archive('yesterday')).toMatchObject({ statusCode: 400, body: { error: 'expected_updated_at must be a date' } });
+  });
+
+  test('a write is always later than the copy before it, even within the same millisecond', async () => {
+    const last = new Date(Date.now() + 60_000); // ahead of the clock, as after another write this instant
+    const query = servicesQuery(serviceRow({ updated_at: last }), serviceRow());
+    db.mockImplementation((table) => (table === 'services' ? query : countQuery(0)));
+
+    await serviceLibrary.updateService('service-1', { base_price: 50 });
+    await serviceLibrary.deactivateService('service-1');
+    expect(query.update.mock.calls.map(([patch]) => patch.updated_at - last)).toEqual([1, 1]);
   });
 
   test('audits archived service restoration as a reactivation', async () => {

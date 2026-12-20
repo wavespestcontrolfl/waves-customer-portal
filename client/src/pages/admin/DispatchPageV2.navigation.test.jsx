@@ -417,10 +417,10 @@ it('opens the selected visit from the target day instead of editing the partial 
   });
   render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
   await screen.findByText(/Earlier day/);
-  fireEvent.change(screen.getByLabelText('Search clients for upcoming appointments'), { target: { value: 'House' } });
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'House' } });
   fireEvent.click(await screen.findByRole('button', { name: /Quarterly service.*22 Sample Way/ }));
   expect(await screen.findByText('Complete details fresh')).toBeInTheDocument();
-  expect(screen.getByLabelText('Search clients for upcoming appointments')).toHaveValue('');
+  expect(screen.getByRole('searchbox', { name: 'Search' })).toHaveValue('');
 });
 
 function MissingAppointmentLink() {

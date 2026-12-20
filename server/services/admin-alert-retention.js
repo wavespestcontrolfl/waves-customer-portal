@@ -152,22 +152,30 @@ const KEEP_OPEN_ACTIVE_OVERLAP_SQL = "COALESCE(COALESCE(category, '') = 'schedul
 const isKeptActiveOverlap = (row, meta) => row.category === 'schedule_conflict'
   || (row.category === 'schedule' && Array.isArray(meta?.conflicting_visit_ids) && meta.conflicting_visit_ids.length > 0)
   || String(meta?.dedupeKey || '').startsWith('same-start-visits:');
-// Regulatory emails, security alerts, accepted recurring plan schedule reviews, and unanswered
-// missed calls stay open past 72 quiet hours up to the 30-day age30 ceiling (owner ruling 2026-12-19).
-const KEEP_OPEN_CRITICAL_OPS_SQL = "COALESCE(COALESCE(category, '') = 'missed_call'"
+// Regulatory emails, security alerts, accepted recurring plan schedule reviews, unanswered
+// missed calls, low-rating reviews, re-service requests, stuck bookings, and new commercial
+// bid invites stay open past 72 quiet hours up to the 30-day age30 ceiling (owner 2026-12-19, 2026-12-20).
+const KEEP_OPEN_CRITICAL_OPS_SQL = "COALESCE(COALESCE(category, '') IN ('missed_call', 'review_low_rating', 'estimate_stuck')"
   + " OR (COALESCE(category, '') = 'email_alert' AND (COALESCE(metadata->>'triggerKey', '') = 'regulatory_email_alert' OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'email-regulatory:')))"
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'api-alert-email-')"
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'content-approval-unauth')"
   + " OR COALESCE(metadata->>'doneWhen', '') = 'security_alert_reviewed'"
-  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'accepted-schedule:'), FALSE)";
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'accepted-schedule:')"
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'reservice-booked:')"
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'bid-desk:new:'), FALSE)";
+const CRITICAL_OPS_CATEGORIES = new Set(['missed_call', 'review_low_rating', 'estimate_stuck']);
+const CRITICAL_OPS_PREFIXES = [
+  'api-alert-email-',
+  'content-approval-unauth',
+  'accepted-schedule:',
+  'reservice-booked:',
+  'bid-desk:new:',
+];
 const isKeptCriticalOps = (row, meta) => {
   const dedupeKey = String(meta?.dedupeKey || '');
-  return row.category === 'missed_call'
-    || (row.category === 'email_alert' && (meta?.triggerKey === 'regulatory_email_alert' || dedupeKey.startsWith('email-regulatory:')))
-    || dedupeKey.startsWith('api-alert-email-')
-    || dedupeKey.startsWith('content-approval-unauth')
-    || meta?.doneWhen === 'security_alert_reviewed'
-    || dedupeKey.startsWith('accepted-schedule:');
+  if (CRITICAL_OPS_CATEGORIES.has(row.category) || meta?.doneWhen === 'security_alert_reviewed') return true;
+  if (row.category === 'email_alert' && (meta?.triggerKey === 'regulatory_email_alert' || dedupeKey.startsWith('email-regulatory:'))) return true;
+  return CRITICAL_OPS_PREFIXES.some((prefix) => dedupeKey.startsWith(prefix));
 };
 // Who closes, and in what words, by rule: expireBatch is the one writer for both policies.
 const DONE_BY = { age30: RETENTION_BY, fyi7: RETENTION_BY, quiet72: QUIET_BY };

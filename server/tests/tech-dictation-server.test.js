@@ -461,6 +461,44 @@ describe('server dictation endpoint', () => {
     });
   });
 
+  test('logs bounded privacy-safe capture telemetry headers and drops invalid values', async () => {
+    const logger = require('../services/logger');
+    await withServer(async (baseUrl) => {
+      const form1 = new FormData();
+      form1.append('audio', new Blob(['opus-bytes'], { type: 'audio/webm' }), 'dictation.webm');
+      const res1 = await fetch(`${baseUrl}/api/tech/dictation`, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer tech',
+          'X-Dictation-Tap-Start-Ms': '142',
+          'X-Dictation-Sample-Rate': '48000',
+          'X-Dictation-Audio-Ec': '1',
+        },
+        body: form1,
+      });
+      expect(res1.status).toBe(200);
+      const okLine = logger.info.mock.calls.map(([l]) => l).find((l) => l.includes('ok=true'));
+      expect(okLine).toContain('tapStartMs=142 sampleRate=48000 ec=1');
+
+      logger.info.mockClear();
+      const form2 = new FormData();
+      form2.append('audio', new Blob(['opus-bytes'], { type: 'audio/webm' }), 'dictation.webm');
+      const res2 = await fetch(`${baseUrl}/api/tech/dictation`, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer tech',
+          'X-Dictation-Tap-Start-Ms': 'bad-value',
+          'X-Dictation-Sample-Rate': '9999999',
+          'X-Dictation-Audio-Ec': 'Adam-iPhone',
+        },
+        body: form2,
+      });
+      expect(res2.status).toBe(200);
+      const badLine = logger.info.mock.calls.map(([l]) => l).find((l) => l.includes('ok=true'));
+      expect(badLine).not.toMatch(/\btapStartMs=|\bsampleRate=|\bec=|Adam/);
+    });
+  });
+
   test('paid endpoint is rate-limited per caller bucket', async () => {
     await withServer(async (baseUrl) => {
       let last;

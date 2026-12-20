@@ -9,10 +9,11 @@
 // browser.
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import useSpeechDictation from '../../hooks/useSpeechDictation';
+import { captureTelemetryOption } from '../../hooks/serverDictation';
 import useVoiceFill from '../../hooks/useVoiceFill';
 import { lawnRowWatch, planLawnVoiceFill, planVoiceFill, unresolvedChecks } from '../../lib/fast-complete-voice-plan';
 import { Button, Textarea } from '../ui';
-import { RecordingStatusPill } from './DictationButton';
+import { RecordingStatusPill, StartingStatusPill } from './DictationButton';
 import NoteDictationAssist, { joinNoteText } from './NoteDictationAssist';
 import { dropMoneyChange, mergeMoneyWarnings, mergeSuggestions, replaceSuggestionWord } from '../admin/SmsDictationAssist';
 import '../../styles/tech-workflow.css';
@@ -58,8 +59,8 @@ export function useVoiceFillSheet({ enabled, request, serviceId, sheet }) {
   }, []);
 
   // The recording, once: a fill that answers is applied, nothing else is.
-  const onClip = useCallback(async (blob, durationSeconds) => {
-    const result = await fillFromClip(blob, durationSeconds);
+  const onClip = useCallback(async (blob, durationSeconds, captureMeta) => {
+    const result = await fillFromClip(blob, durationSeconds, captureMeta);
     if (result) apply(result);
   }, [fillFromClip, apply]);
 
@@ -178,12 +179,12 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
     return setState((p) => ({ ...p, error: '', retrying: false }));
   }, [onText]);
 
-  const onClip = useCallback(async (blob, durationSeconds) => {
+  const onClip = useCallback(async (blob, durationSeconds, captureMeta) => {
     if (!blob || !blob.size) return;
     setState((p) => ({ ...p, error: '', retrying: true }));
     try {
       const form = buildNoteClipForm(blob, durationSeconds);
-      const data = await request(`/admin/dispatch/${encodeURIComponent(serviceId)}/fast-complete/voice-fill/dictation`, { method: 'POST', body: form });
+      const data = await request(`/admin/dispatch/${encodeURIComponent(serviceId)}/fast-complete/voice-fill/dictation`, { method: 'POST', body: form, ...captureTelemetryOption(captureMeta) });
       if (!refs.current.mounted) return;
       setPendingClip(null);
       applyResponse(data);
@@ -191,7 +192,7 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
       if (!refs.current.mounted) return;
       if (err?.status === 404) { setPendingClip(null); setState({ error: '', unavailable: true, retrying: false }); return; }
       const retryable = !err?.status || err.status >= 500 || err.status === 408 || err.status === 429;
-      setPendingClip(retryable ? { blob, durationSeconds } : null);
+      setPendingClip(retryable ? { blob, durationSeconds, captureMeta } : null);
       setState({ error: NOTE_CLIP_ERROR, unavailable: false, retrying: false });
     }
   }, [request, serviceId, applyResponse]);
@@ -207,7 +208,7 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
       if (!pendingClip || state.retrying) return;
       refs.current.manualRetry = true;
       refs.current.onPendingChange?.(true);
-      void onClip(pendingClip.blob, pendingClip.durationSeconds).finally(finishRetry);
+      void onClip(pendingClip.blob, pendingClip.durationSeconds, pendingClip.captureMeta).finally(finishRetry);
     },
     discardPending: () => { setPendingClip(null); setState((p) => ({ ...p, error: '', retrying: false })); },
     undo: assist.undo, useRaw: () => restore(assist.undo?.rawNote), undoLast: () => restore(assist.undo?.prevNote),
@@ -523,16 +524,16 @@ function MicIcon() {
   );
 }
 
-function micLabel({ listening, uploading, filling }) {
-  if (filling) return 'Filling from your words…';
-  if (uploading) return 'Filling from your words…';
+function micLabel({ starting, listening, uploading, filling }) {
+  if (filling || uploading) return 'Filling from your words…';
+  if (starting && !listening) return 'Starting microphone…';
   return listening ? 'Tap when you are done' : 'Tell me what you did';
 }
 
 // The mic always records and sends the clip to our own transcriber (owner ruling
 // 2026-10-03): never the browser's speech recognition. Nothing is kept here.
 function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
-  const { listening, recording, supported, toggle, abandon, starting, uploading, audioLevel, elapsedSeconds } = useSpeechDictation(null, { clipHandler: onClip });
+  const { listening, recording, supported, toggle, cancel, abandon, starting, uploading, audioLevel, elapsedSeconds } = useSpeechDictation(null, { clipHandler: onClip });
   // A clip still being recorded or sent would miss the save.
   const pending = starting || listening || uploading;
   useEffect(() => {
@@ -541,19 +542,21 @@ function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
   }, [pending, onPendingChange]);
 
   const canCancel = Boolean(recording && typeof abandon === 'function');
+  const isStarting = Boolean(starting && !recording);
   useEffect(() => {
-    if (!canCancel) return undefined;
+    if (!canCancel && !isStarting) return undefined;
     const onKeyDown = (event) => {
       if (event.key !== 'Escape' || event.isComposing) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      abandon();
+      if (isStarting) cancel();
+      else abandon();
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [canCancel, abandon]);
+  }, [canCancel, isStarting, cancel, abandon]);
 
-  const label = micLabel({ listening, uploading, filling });
+  const label = micLabel({ starting: isStarting, listening, uploading, filling });
   return (
     <section className="tech-visit-choice-section">
       {supported && (
@@ -564,11 +567,17 @@ function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
           onClick={toggle}
           disabled={locked || filling || uploading}
           aria-pressed={listening}
-          aria-busy={filling || uploading || undefined}
+          aria-busy={isStarting || filling || uploading || undefined}
         >
           <MicIcon />
           {label}
         </Button>
+      )}
+      {isStarting && (
+        <div className="mt-2 flex items-center gap-2">
+          <StartingStatusPill onCancel={cancel} migrated />
+          <span className="tech-visit-muted">Starting microphone… tap × or Esc to cancel</span>
+        </div>
       )}
       {canCancel && (
         <div className="mt-2 flex items-center gap-2">

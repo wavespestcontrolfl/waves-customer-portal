@@ -1253,28 +1253,38 @@ export function collectibleBill(result) {
   return owed && !linkWent ? { invoiceId: result.invoiceId, invoiceToken: result.invoiceToken || null, amount } : null;
 }
 
+// An accepted tender can still be pending. Some card flows return only an
+// intent ID, which does not tell us whether the invoice has settled.
+function paymentSummary(receipt) {
+  if (receipt?.status === 'processing') return 'Payment processing.';
+  if (receipt?.covered_by_credit) return 'Covered by account credit.';
+  if (receipt?.status === 'paid') return 'Payment collected.';
+  if (receipt?.method === 'cash' || receipt?.method === 'check') return 'Payment recorded.';
+  return 'Payment submitted. Check the invoice for status.';
+}
+
 // Collect it on the spot via the role-scoped MobilePaymentSheet (owner ruling
 // 2026-11-04: technicians take cards only — Tap to Pay / Card on File — never
 // the public /pay/:token page which offers bank ACH transfer).
 export function CollectPayment({ result, service = null, onCollected = null, onPaymentOpen = null }) {
   const bill = useMemo(() => collectibleBill(result), [result]);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [collected, setCollected] = useState(false);
+  const [paymentMessage, setPaymentMessage] = useState('');
   useEffect(() => {
     onPaymentOpen?.(sheetOpen);
     return () => { onPaymentOpen?.(false); };
   }, [sheetOpen, onPaymentOpen]);
   if (!bill) return null;
-  if (collected) {
+  if (paymentMessage) {
     return (
       <div data-testid="fast-complete-collect">
-        <p className="tech-visit-muted" role="status">Payment collected.</p>
+        <p className="tech-visit-muted" role="status">{paymentMessage}</p>
       </div>
     );
   }
   const paymentService = service || { id: result?.serviceId || 'visit' };
-  const handlePaid = () => {
-    setCollected(true);
+  const handlePaid = (receipt) => {
+    setPaymentMessage(paymentSummary(receipt));
     setSheetOpen(false);
     onCollected?.();
   };

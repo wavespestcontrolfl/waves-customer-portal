@@ -31,13 +31,12 @@ describe("Admin billing failure and draft boundaries", () => {
     vi.stubGlobal("fetch", fetch);
     renderRecovery();
     await screen.findByText("Visits couldn't be loaded.");
-    const uninvoiced = within(screen.getByText("Uninvoiced").parentElement);
-    expect(uninvoiced.queryByText("$0.00")).not.toBeInTheDocument();
-    expect(screen.queryByText("No uninvoiced visits in this window.")).not.toBeInTheDocument();
+    expect(screen.queryByText("0 visits · 0 customers · $0.00")).not.toBeInTheDocument();
+    expect(screen.queryByText(/No uninvoiced visits/)).not.toBeInTheDocument();
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await screen.findByText("No uninvoiced visits in this window.");
-    expect(uninvoiced.getByText("$0.00")).toBeInTheDocument();
+    await screen.findByText("No uninvoiced visits in the last 90 days.");
+    expect(screen.getByText("0 visits · 0 customers · $0.00")).toBeInTheDocument();
     expect(fetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
   });
 
@@ -68,7 +67,7 @@ describe("Admin billing failure and draft boundaries", () => {
     expect(JSON.parse(write[1].body)).toEqual({ display_name: "Example payer", company_name: "", ap_email: "", ap_phone: "", billing_address_line1: "", billing_city: "", billing_state: "", billing_zip: "", payment_terms: "net30", requires_po: false, tax_exempt: false, tax_exempt_cert: "", notes: "Keep this draft", active: true });
   });
 
-  it.each(["change window", "mark free"])("clears a previous Bill failure when the operator chooses to %s", async (nextAction) => {
+  it.each(["show older visits", "mark free"])("clears a previous Bill failure when the operator chooses to %s", async (nextAction) => {
     const fetch = vi.fn(async (url, options) => {
       if (options?.method === "POST") return url.endsWith("/bill") ? response({ error: "Invoice failed" }, 503) : response({ ok: true });
       if (url.includes("/leaks?")) return response({ summary: {}, leaks: [{ scheduled_service_id: "visit-a", customer: "Avery Example", price: 120, billable: true }] });
@@ -79,8 +78,8 @@ describe("Admin billing failure and draft boundaries", () => {
     renderRecovery();
     fireEvent.click(await screen.findByRole("button", { name: "Create draft", exact: true }));
     await screen.findByText("Avery Example: Invoice failed");
-    if (nextAction === "change window") {
-      fireEvent.change(screen.getByLabelText("Visit window"), { target: { value: "60" } });
+    if (nextAction === "show older visits") {
+      fireEvent.click(screen.getByRole("button", { name: "Show older visits" }));
       await screen.findByRole("button", { name: "Create draft", exact: true });
     } else {
       fireEvent.click(screen.getByRole("button", { name: "Mark free", exact: true }));

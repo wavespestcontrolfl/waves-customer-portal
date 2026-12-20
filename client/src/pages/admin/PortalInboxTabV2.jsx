@@ -6,12 +6,6 @@ import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { uuid } from "../../utils/ibSession";
 import { formatETDateTime } from "../../lib/timezone";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
-import {
-  fetchPortalInbox,
-  PORTAL_KIND_LABEL,
-  portalItemCustomerName,
-  portalItemSnippet,
-} from "../../lib/unified-inbox-channels";
 
 // Communications -> Portal tab. Lists what customers asked
 // for inside the customer portal and nobody answered: portal chat hand-offs and
@@ -24,13 +18,16 @@ import {
 // answers a chat, a request or a customer's portal message inside the customer
 // portal, and a customer's own portal message is a fourth kind of item.
 
-export { fetchPortalInbox, PORTAL_KIND_LABEL, portalItemCustomerName, portalItemSnippet };
-const KIND_LABEL = PORTAL_KIND_LABEL;
+const KIND_LABEL = { chat: "Chat", request: "Request", booking: "Booking not finished", message: "Message" };
 const HANDLED_NOTE = "Handled in Communications → Portal";
 const RATE_LIMITED = "You're going too fast — try again in a few seconds.";
 const REPLY_KINDS = ["chat", "request", "message"];
 const REPLY_MAX = 2000;
-const customerName = portalItemCustomerName;
+
+function customerName(customer) {
+  const name = [customer?.firstName, customer?.lastName].filter(Boolean).join(" ");
+  return name || "Customer";
+}
 
 function formatWhen(value) {
   const d = new Date(value);
@@ -282,12 +279,7 @@ function PortalReply({ item, answerByText, onSent, onCancel }) {
         density="comfortable"
         aria-label="Answer in the portal"
       />
-      <div
-        className={shownByText
-          ? "rounded-md border px-3 py-2 text-14 font-medium waves-tint-warn"
-          : "text-14 text-ink-secondary"}
-        data-testid="portal-reply-delivery-notice"
-      >
+      <div className="text-14 text-ink-secondary">
         {/* GATE_PORTAL_ANSWER_TEXT (the server's answerByText): where the answer's words go, before Send. */}
         {shownByText
           ? "We text them your answer as soon as you send it, at any hour. If no text can go, we email it."
@@ -308,13 +300,12 @@ function PortalReply({ item, answerByText, onSent, onCancel }) {
 
 const DETAILS = { chat: ChatDetails, request: RequestDetails, booking: BookingDetails, message: MessageDetails };
 
-function InboxRow({ item, busy, error, replies, answerByText, defaultReplying, onHandled, onReply, onOpenCustomer, onSent }) {
+function InboxRow({ item, busy, error, replies, answerByText, onHandled, onReply, onOpenCustomer, onSent }) {
   const Details = DETAILS[item.kind];
   const hasCustomer = Boolean(item.customer?.id);
   const canReply = Boolean(replyHref(item.customer));
   const canPortalReply = replies && hasCustomer && REPLY_KINDS.includes(item.kind);
-  const [replying, setReplying] = useState(Boolean(defaultReplying));
-  const showReply = canPortalReply && replying;
+  const [replying, setReplying] = useState(false);
   return (
     <div className="py-4 first:pt-0 last:pb-0" data-testid={`portal-row-${item.kind}-${item.id}`}>
       <div className="flex items-center gap-2 flex-wrap">
@@ -324,7 +315,7 @@ function InboxRow({ item, busy, error, replies, answerByText, defaultReplying, o
       </div>
       <Details item={item} />
       <div className="u-mobile-slider mt-3 flex gap-2 md:flex-wrap">
-        {canPortalReply && !showReply && (
+        {canPortalReply && !replying && (
           <Button type="button" density="comfortable" variant="primary" onClick={() => setReplying(true)}>
             Reply in portal
           </Button>
@@ -342,7 +333,7 @@ function InboxRow({ item, busy, error, replies, answerByText, defaultReplying, o
           Open customer
         </Button>
       </div>
-      {showReply && <PortalReply item={item} answerByText={answerByText} onSent={onSent} onCancel={() => setReplying(false)} />}
+      {replying && <PortalReply item={item} answerByText={answerByText} onSent={onSent} onCancel={() => setReplying(false)} />}
       {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
     </div>
   );
@@ -405,7 +396,7 @@ function OlderLine({ older, cutoff, onClosed, children }) {
 
 // onCount(n): tells the page how many items are open in the last 14 days, so
 // the tab label stays in step as rows are handled. onMutate: refreshes cross-tab badges after mutations.
-export default function PortalInboxTabV2({ onCount, onMutate, initialReplyKey }) {
+export default function PortalInboxTabV2({ onCount, onMutate }) {
   const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState("");
@@ -425,7 +416,7 @@ export default function PortalInboxTabV2({ onCount, onMutate, initialReplyKey })
     const seq = ++loadSeq.current;
     handledSinceLoad.current = 0;
     setLoadError("");
-    return fetchPortalInbox()
+    return adminFetch("/admin/portal-inbox")
       .then((d) => {
         if (seq !== loadSeq.current) return;
         const items = d.items || [];
@@ -562,7 +553,6 @@ export default function PortalInboxTabV2({ onCount, onMutate, initialReplyKey })
                   error={rowErrors[rowKey(item)]}
                   replies={data.replies}
                   answerByText={data.answerByText}
-                  defaultReplying={initialReplyKey === rowKey(item)}
                   onHandled={handle}
                   onReply={reply}
                   onOpenCustomer={openCustomer}
