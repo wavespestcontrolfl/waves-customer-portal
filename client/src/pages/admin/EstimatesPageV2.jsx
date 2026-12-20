@@ -42,6 +42,7 @@ import {
 } from "./EstimatePage";
 import { LeadsSection } from "./LeadsTabs";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 const EstimateToolViewV2 = lazyPanel(() => import("./EstimateToolViewV2"));
 import {
   EstimateSendProvider,
@@ -5463,7 +5464,7 @@ function EstimatesWorkspace() {
       density={activeTab === "new" ? "legacy" : "comfortable"}
       className="mx-auto max-w-[1400px] text-ui-body text-ink-primary"
     >
-      {" "}
+      <MobileActionScope>
       <PipelineCommandHeader
         activeTab={activeTab}
         onTabChange={selectTab}
@@ -5531,7 +5532,7 @@ function EstimatesWorkspace() {
           />
         </Suspense>
       )}
-    </UiSurface>
+    </MobileActionScope></UiSurface>
   );
 }
 export default function EstimatesPageV2() {

@@ -4,6 +4,7 @@ import {
   ActionFeedback, Badge, Button, Card, CardBody, Checkbox, Dialog, DialogBody,
   DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, Textarea, UiSurface,
 } from "../../components/ui";
+import { MobileCreateAction } from "../../components/admin/AdminMobileActionSlot";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -224,7 +225,7 @@ export default function CredentialsPage({ embedded = false }) {
   return <UiSurface density="comfortable" className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 className={embedded ? "text-18 font-medium text-zinc-900" : "text-16 font-medium text-zinc-900"}>Credentials</h2>
-      <Button onClick={(event) => openForm(event)}>+ Add Credential</Button>
+      <MobileCreateAction onClick={(event) => openForm(event)}>+ Add Credential</MobileCreateAction>
     </div>
     {error && <div className="flex flex-wrap items-center gap-3"><ActionFeedback error>{error}</ActionFeedback><Button variant="secondary" onClick={load}>Retry</Button></div>}
     {actionError && !showForm && archiveTarget === null && <ActionFeedback error>{actionError}</ActionFeedback>}
