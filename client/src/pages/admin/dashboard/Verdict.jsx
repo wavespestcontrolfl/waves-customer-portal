@@ -1,32 +1,23 @@
+// admin-ui-standard: v1
 import { cn } from "../../../components/ui";
-
-// Red remains reserved for a failing verdict; other verdicts use neutral ink.
-const TONE_DOT = {
-  good: "#52525B",
-  warn: "#71717A",
-  bad: "#C8312F",
-  neutral: "#9CA3AF",
-};
 
 // The card-footer answer to "What happened?" and "What should I do?" — every
 // major dashboard card renders one. `verdict` comes from a pure builder in
 // scorecard-metrics.js ({ happened, action, tone, caveat? }); null hides the
 // block entirely (the card's own empty state covers the nothing-to-judge case).
-export default function Verdict({ verdict, className }) {
+// Red is for a failing verdict only.
+export default function Verdict({ verdict }) {
   if (!verdict) return null;
   return (
-    <div className={cn("mt-3 pt-3 border-t border-hairline border-zinc-200", className)}>
-      <div className="flex items-start gap-2">
-        <span
-          className="w-2 h-2 rounded-full mt-1 shrink-0"
-          style={{ background: TONE_DOT[verdict.tone] || TONE_DOT.neutral }}
-          aria-hidden="true"
-        />
-        <div className="min-w-0 text-ui-caption">
-          <p className="text-ink-secondary">{verdict.happened}</p>
-          <p className="mt-1 text-zinc-900 font-medium">Do next: {verdict.action}</p>
-          {verdict.caveat && <p className="mt-1 text-ink-tertiary">{verdict.caveat}</p>}
-        </div>
+    <div className="mt-3 flex items-start gap-2 border-0 border-t border-solid border-[var(--border-default)] pt-3 text-ui-caption">
+      <span
+        className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", verdict.tone === "bad" ? "bg-alert-fg" : "bg-[var(--text-tertiary)]")}
+        aria-hidden="true"
+      />
+      <div className="min-w-0">
+        <p className="m-0 text-ink-secondary">{verdict.happened}</p>
+        <p className="m-0 mt-1 font-medium text-zinc-900">Do next: {verdict.action}</p>
+        {verdict.caveat && <p className="m-0 mt-1 text-ink-secondary">{verdict.caveat}</p>}
       </div>
     </div>
   );

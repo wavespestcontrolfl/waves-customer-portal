@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { Card, CardBody, UiSurface, cn } from "../../../components/ui";
 import {
   EmptyState,
@@ -123,9 +124,9 @@ export function KpiTile({ label, value, sub, alert, chart, metricKey, historyKey
           alertResolved
             ? "text-alert-fg"
             : warn
-              ? "text-amber-600"
+              ? "text-[var(--waves-tint-warn-ink)]"
               : tone === "good"
-                ? "text-emerald-600"
+                ? "text-[var(--waves-tint-success-ink)]"
                 : "text-zinc-900",
         )}
       >

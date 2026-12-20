@@ -11,7 +11,7 @@ const root = path.resolve(__dirname, '../..');
 const output = path.join(root, '.tmp/admin-dashboard-foundation');
 
 const coreKpis = {
-  periodLabel: 'Month to date',
+  periodLabel: 'This month',
   momentum: { mrr: { net: 125, new: 180, churned: 55 }, customers: { net: 2, new: 3, lost: 1 } },
   sales: { conversion: 50, booked: 3, leads: 6, avgResponseMin: 12, callToBooking: 20, inboundCalls: 15 },
   service: { completionRate: 80, completed: 4, scheduled: 5, callbackRate: 0, callbacks: 0 },
@@ -19,7 +19,6 @@ const coreKpis = {
   financial: { grossMarginWeighted: 55, grossMarginAvg: 52, revPerJob: 120, jobsDone: 4, rpmh: 118 },
   retention: { pct: 98, lost: 1 }, ar: { days: 12, open: 2660, overdueCount: 5 },
   quality: { nps: null, csatAvg: null, csatResponses: 0 }, leaderboard: [], membershipsSold: 1,
-  deposits: { onHand: 240, onHandCount: 2, collectedPeriod: 400 },
 };
 
 function dashboardFixture(api, method = 'GET') {
@@ -54,8 +53,8 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/revenue/overview') return { byServiceLine: [] };
   if (api === '/admin/dashboard/churn-reasons') return { reasons: [], totals: { customers: 0, mrr: 0 } };
   if (api === '/admin/command-center/stale-visits') return { visits: [], total: 0 };
-  if (api === '/admin/dashboard/calls-by-source') return { sources: [], period: { label: 'Month to date' } };
-  if (api === '/admin/dashboard/leads-by-source') return { sources: [], period: { label: 'Month to date' } };
+  if (api === '/admin/dashboard/calls-by-source') return { sources: [], period: { label: 'This month' } };
+  if (api === '/admin/dashboard/leads-by-source') return { sources: [], period: { label: 'This month' } };
   if (api === '/admin/dashboard/channel-mix') return { channels: [] };
   if (api === '/admin/dashboard/lead-funnel') return { sources: [], totals: {} };
   if (api === '/admin/dashboard/channel-roi') return { sources: [] };
@@ -154,8 +153,8 @@ async function main() {
     assert.deepEqual(result.smallText, [], `${name}: readable text below 14px`);
     assert.deepEqual(result.shortControls, [], `${name}: controls below 44px`);
     assert.equal(result.overflow, false, `${name}: page overflow`);
-    const expectedTitleSize = page.viewportSize().width < 768 ? 18 : 22;
-    assert.equal(result.titleSize, expectedTitleSize, `${name}: page title size`);
+    // On a phone the app's top bar shows the title, so the page heading is hidden there.
+    if (page.viewportSize().width >= 768) assert.equal(result.titleSize, 22, `${name}: page title size`);
     const file = path.join(output, `${name}.png`);
     await page.screenshot({ path: file, fullPage: true });
     report.screenshots.push(path.relative(root, file));
@@ -171,7 +170,7 @@ async function main() {
 
     const desktop = await openPage(1440);
     await desktop.goto(`${server.baseUrl}/admin/dashboard`);
-    await desktop.getByRole('heading', { name: /Good (morning|afternoon|evening), Fixture/, level: 1 }).waitFor();
+    await desktop.getByRole('heading', { name: 'Dashboard', level: 1 }).waitFor();
     await desktop.getByRole('heading', { name: 'Today', level: 2 }).waitFor();
     await verify(desktop, 'dashboard-desktop-1440');
     await desktop.getByLabel('Describe a metric').fill('Revenue this month');
@@ -193,12 +192,12 @@ async function main() {
 
     const mobile = await openPage(390);
     await mobile.goto(`${server.baseUrl}/admin/dashboard`);
-    await mobile.getByRole('heading', { name: /Good (morning|afternoon|evening), Fixture/, level: 1 }).waitFor();
+    await mobile.getByRole('navigation', { name: 'Dashboard sections' }).waitFor();
     await mobile.getByRole('button', { name: 'Profit', exact: true }).click();
     await mobile.getByRole('heading', { name: 'Profit', level: 2 }).waitFor();
     await Promise.all([
       mobile.waitForResponse((response) => response.url().includes('/api/admin/dashboard/core-kpis?period=qtd')),
-      mobile.getByLabel('Period').selectOption('qtd'),
+      mobile.getByRole('button', { name: 'This quarter', exact: true }).click(),
     ]);
     await verify(mobile, 'dashboard-mobile-390');
 
