@@ -1404,7 +1404,7 @@ async function getOutstandingBalances(input) {
     over_60_amount: sumDue(pastDue(60)),
     avg_days_open: openDays.length ? Math.round(openDays.reduce((sum, days) => sum + days, 0) / openDays.length) : null,
     aging,
-    top_balances: invoices.slice(0, 15).map((row) => ({
+    top_balances: invoices.slice(0, 15).map((row, i) => ({
       invoice_id: row.id,
       customer_id: row.customer_id,
       customer: `${row.first_name} ${row.last_name}`,
@@ -1414,6 +1414,7 @@ async function getOutstandingBalances(input) {
       status: row.status,
       created: row.created_at,
       due_date: row.due_date,
+      days_past_due: aged[i].daysPastDue,
     })),
     excluded_internal_customers: INTERNAL_TEST_CUSTOMERS,
   };

@@ -47,7 +47,6 @@ describe("RecurringPlansToggleCard", () => {
         recurringPlansBridge={recurringPlansBridge}
         mrrTrend={mrrTrend}
         mrrBridge={mrrBridge}
-        kpis={{ momentum: { mrr: { net: 50, new: 50, churned: 0 } } }}
         pending={{}}
         onRetry={vi.fn()}
       />,
@@ -57,6 +56,8 @@ describe("RecurringPlansToggleCard", () => {
     expect(screen.getByText("Recurring plans movement")).toBeInTheDocument();
     expect(screen.getByText(/249 active plans/)).toBeInTheDocument();
     expect(screen.getByText(/distinct from snapshot-exact monthly-dues MRR/)).toBeInTheDocument();
+    // The sentence under the chart counts the same plans as the movement card beside it.
+    expect(screen.getByText(/\$300 new recurring revenue vs \$80 lost this month — net \+\$220\./)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Monthly dues (MRR)" }));
     expect(screen.getByText("MRR trend")).toBeInTheDocument();

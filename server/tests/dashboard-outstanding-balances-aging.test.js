@@ -51,6 +51,9 @@ describe('get_outstanding_balances aging', () => {
     expect(result.aging).toEqual(expect.objectContaining({
       current: 647, days_30: 350, days_60: 129, days_90: 0, days_120: 0, days_120_plus: 996, days_90_plus: 996,
     }));
+    expect(result.top_balances.map((row) => [row.invoice_id, row.days_past_due])).toEqual([
+      ['due-today', 0], ['due-today-string', 0], ['no-due-date', 0], ['16-days', 16], ['60-days', 60], ['145-days', 145],
+    ]);
     // A bill due today is not overdue.
     expect(result.total_overdue).toBe(1475);
     // The 60-day alert starts where the 61-90 bucket does.

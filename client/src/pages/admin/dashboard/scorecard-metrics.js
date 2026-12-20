@@ -208,14 +208,14 @@ export function mrrVerdict(mrr) {
   // A dead-flat period isn't "pure growth" — say so plainly.
   if (!(mrr.new > 0) && !(mrr.churned > 0)) {
     return {
-      happened: "No recurring-revenue movement this period — nothing new sold, nothing lost.",
+      happened: "No recurring-revenue movement this month — nothing new sold, nothing lost.",
       action: "Flat MRR only compounds if you add to it — check the Growth tab for the channel to feed.",
       tone: "neutral",
     };
   }
-  const happened = `${usd(mrr.new || 0)} new recurring revenue vs ${usd(mrr.churned || 0)} lost — net ${mrr.net >= 0 ? "+" : "−"}${usd(Math.abs(mrr.net))}.`;
+  const happened = `${usd(mrr.new || 0)} new recurring revenue vs ${usd(mrr.churned || 0)} lost this month — net ${mrr.net >= 0 ? "+" : "−"}${usd(Math.abs(mrr.net))}.`;
   if (mrr.net < 0) {
-    return { happened, action: "Churn outran new sales this period — check the Action Inbox's at-risk MRR list before selling more.", tone: "bad" };
+    return { happened, action: "Churn outran new sales this month — check the at-risk accounts in Billing Recovery before selling more.", tone: "bad" };
   }
   if ((mrr.churned || 0) > 0) {
     return { happened, action: "Growing, but churn is nibbling — worth a look at why the lost accounts left.", tone: "good" };
@@ -251,7 +251,7 @@ export function mrrBridgeVerdict(m) {
     return {
       happened,
       action: churnLed
-        ? `Churn drove the loss (${m.churned.count} account${m.churned.count === 1 ? "" : "s"}) — work the Action Inbox at-risk list before chasing new sales.`
+        ? `Churn drove the loss (${m.churned.count} account${m.churned.count === 1 ? "" : "s"}) — work the at-risk accounts in Billing Recovery before chasing new sales.`
         : "Downgrades drove the loss — call the contracted accounts; a save beats a new sale.",
       tone: "bad",
     };

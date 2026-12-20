@@ -123,7 +123,6 @@ export default function RetentionSection({
         recurringPlansBridge={recurringPlansBridge}
         mrrTrend={mrrTrend}
         mrrBridge={mrrBridge}
-        kpis={kpis}
         pending={pending}
         onRetry={onRetry}
         isMobile={isMobile}
