@@ -234,7 +234,7 @@ describe('Pipeline queue navigation', () => {
     await screen.findByRole('button', { name: 'QA Prospect' });
     fireEvent.click(screen.getByRole('button', { name: 'Board', exact: true }));
     const card = screen.getByText('QA Prospect', { exact: true }).closest('[draggable="true"]');
-    const lostHeading = screen.getAllByText('lost', { exact: true }).find((element) => element.tagName === 'SPAN');
+    const lostHeading = within(screen.getByLabelText('Lead board')).getByText('Lost');
     const lostColumn = lostHeading.parentElement.parentElement;
     const values = new Map();
     const dataTransfer = {

@@ -5431,27 +5431,20 @@ function EstimatesWorkspace() {
       moveId: "",
     });
   }, [activeTab, hasPrefill]);
-  const selectTab = useCallback(
-    (key) => {
-      const leadsPart = LEADS_PARTS.includes(key) ? key : "";
-      const tab = leadsPart ? "leads" : key;
-      setNewLeadRequest(0);
-      setActiveTab(tab);
-      const next = new URLSearchParams(searchParams);
-      PREFILL_PARAM_KEYS.forEach((k) => next.delete(k));
-      // A bell link to Follow-Up also names its lead. The Leads tab then opens on the whole list, not on that one lead.
-      if (leadsPartFromParams(next)) next.delete("lead");
-      next.delete("leadsTab");
-      next.delete("followup");
-      if (key === "leads") next.delete("tab");
-      else next.set("tab", tab);
-      if (leadsPart) next.set("leadsTab", leadsPart);
-      setSearchParams(next, {
-        replace: false,
-      });
-    },
-    [searchParams, setSearchParams],
-  );
+  const selectTab = useCallback((key) => {
+    const leadsPart = LEADS_PARTS.includes(key) ? key : "";
+    const tab = leadsPart ? "leads" : key;
+    setNewLeadRequest(0);
+    setActiveTab(tab);
+    const next = new URLSearchParams(searchParams);
+    [...PREFILL_PARAM_KEYS, "leadsTab", "followup"].forEach((k) => next.delete(k));
+    // A bell link to Follow-Up also names its lead. The Leads tab then opens on the whole list, not on that one lead.
+    if (leadsPartFromParams(searchParams)) next.delete("lead");
+    if (key === "leads") next.delete("tab");
+    else next.set("tab", tab);
+    if (leadsPart) next.set("leadsTab", leadsPart);
+    setSearchParams(next, { replace: false });
+  }, [searchParams, setSearchParams]);
   return (
     <UiSurface
       density={activeTab === "new" ? "legacy" : "comfortable"}
@@ -5459,8 +5452,7 @@ function EstimatesWorkspace() {
     >
       <MobileActionScope>
       <PipelineCommandHeader
-        activeTab={activeTab}
-        leadsPart={leadsPartFromParams(searchParams)}
+        activeTab={activeTab} leadsPart={leadsPartFromParams(searchParams)}
         onTabChange={selectTab}
         onNewLead={() => setNewLeadRequest((value) => value + 1)}
       />
