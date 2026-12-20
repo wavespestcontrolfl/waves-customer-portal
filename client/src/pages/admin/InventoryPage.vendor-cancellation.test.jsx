@@ -142,6 +142,14 @@ describe('Record vendor cancellation', () => {
     await waitFor(() => expect(queueLoads()).toBeGreaterThan(loadsBefore));
   });
 
+  it('an order cancelled with the vendor no longer reads as ordered', async () => {
+    installFetch({ requests: [{ ...ORDERED_REQUEST, status: 'cancelled', order: { ...ORDER, revokedAt: '2026-11-07T15:00:00.000Z', outstanding: false } }] });
+    mount();
+    expect(await screen.findByText('Vendor order cancelled · #SO-1001')).toBeInTheDocument();
+    expect(screen.queryByText(/Ordered automatically/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Record vendor cancellation' })).not.toBeInTheDocument();
+  });
+
   it('a 409 shows its message and keeps the dialog open', async () => {
     installFetch({ record: () => reply({ error: 'This order changed after the Restock tab loaded. Reload it and check the order again.', code: 'order_changed' }, 409) });
     mount();

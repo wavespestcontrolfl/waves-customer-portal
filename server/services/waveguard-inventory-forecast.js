@@ -3,6 +3,7 @@ const logger = require('./logger');
 const { buildPlanForService, customerBillingModeColumnExists } = require('./waveguard-plan-engine');
 const { savepointScope } = require('../utils/savepoint-read');
 const { etDateString, addETDays, validCalendarDate } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const { describeInventoryConversion } = require('./inventory-units');
 const { lawnPlanProgramApplies } = require('./lawn-completion-defaults');
 
@@ -71,13 +72,14 @@ function forecastPriority(status, firstShortDate) {
 }
 
 // The per-visit row a planned line adds under its product (names and place only; the amounts are added by the caller).
+// The day goes out as text: a DATE column reads back as a Date, and those compare in weekday order ("Fri" before "Thu").
 function appointmentOf({ item, service, plan, customerName, amount, amountUnit, inventoryUnit }) {
   return {
     serviceId: service.id,
     customerId: service.customer_id,
     customerName,
     serviceType: service.service_type,
-    scheduledDate: service.scheduled_date,
+    scheduledDate: dateOnlyString(service.scheduled_date),
     city: service.city,
     waveguardTier: service.waveguard_tier,
     protocolWindowTitle: plan?.protocol?.structured?.window?.title || plan?.closeout?.protocolWindowTitle || null,
