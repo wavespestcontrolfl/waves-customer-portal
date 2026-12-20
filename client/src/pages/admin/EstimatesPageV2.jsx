@@ -5392,7 +5392,8 @@ function EstimatesWorkspace() {
       if (!justStrippedEstimateId) setActiveTab("leads");
       return;
     }
-    if (hasIncoming) setPrefill(incoming);
+    // "New estimate" without details means a blank one, also while a saved quote is open.
+    if (hasIncoming || initialTab === "new") setPrefill(incoming);
     setActiveTab(hasIncoming ? "new" : initialTab || "estimates");
     if (linkedFilterParam && !hasTabParam) {
       strippedEstimateIdRef.current = true;
