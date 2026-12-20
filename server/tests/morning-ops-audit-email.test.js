@@ -380,21 +380,23 @@ describe('Morning Ops & Money Audit Email', () => {
         { id: 'd-older-priced', customer_id: 'c1', customer_phone: '9415550001', address: '100 Main St, Bradenton, FL 34205', created_at: '2026-12-16T10:00:00Z', annual_total: 450, onetime_total: 0, monthly_total: 0 },
         { id: 'd-newer-zero', customer_id: 'c1', customer_phone: '9415550001', address: '100 Main St, Bradenton, FL 34205', created_at: '2026-12-17T10:00:00Z', annual_total: 0, onetime_total: 0, monthly_total: 0 },
         { id: 'd-comm', customer_id: 'c2', customer_phone: '9415550002', address: '200 Plaza Blvd, Sarasota, FL 34231', created_at: '2026-12-16T10:00:00Z', annual_total: 0, onetime_total: 0, monthly_total: 0, estimate_data: { proposal: { buildings: [{ name: 'Bldg A', lineItems: [{ service: 'Pest', frequency: 'monthly', unitPrice: 100 }] }], correctiveWork: [{ label: 'Termite', amount: 250 }] } } },
-        { id: 'd-legacy-amt', customer_id: 'c3', customer_phone: '9415550003', address: '300 Oak St, Sarasota, FL 34231', created_at: '2026-12-16T10:00:00Z', annual_total: 0, onetime_total: 0, monthly_total: 0, estimate_data: { proposal: { buildings: [null, { lineItems: [null, { amount: 250 }] }] } } },
+        { id: 'd-legacy-amt', customer_id: 'c3', customer_phone: '9415550003', address: '300 Oak St, Sarasota, FL 34231', created_at: '2026-12-16T10:00:00Z', annual_total: 0, onetime_total: 0, monthly_total: 0, estimate_data: { proposal: { buildings: [null, { lineItems: [null, { frequency: 'one_time', amount: 250 }, { frequency: 'monthly', unitPrice: 100 }] }], correctiveWork: [{ label: 'Trap', amount: 50 }] } } },
+        { id: 'd-disabled-prop', customer_id: 'c4', customer_phone: '9415550004', address: '400 Bay Rd, Sarasota, FL 34231', created_at: '2026-12-16T10:00:00Z', annual_total: 480, onetime_total: 150, monthly_total: 0, show_one_time_option: true, estimate_data: { proposal: { enabled: false, buildings: [{ lineItems: [{ frequency: 'monthly', unitPrice: 100 }] }] } } },
       ],
       [],
       SAMPLE_DATE,
       null,
       { pricedOnly: true },
     );
-    expect(filtered.map((d) => d.id)).toEqual(['d-older-priced', 'd-comm', 'd-legacy-amt']);
+    expect(filtered.map((d) => d.id)).toEqual(['d-older-priced', 'd-comm', 'd-legacy-amt', 'd-disabled-prop']);
     expect(filtered.find((d) => d.id === 'd-comm').proposalTotal).toBe(1450);
-    expect(filtered.find((d) => d.id === 'd-legacy-amt').proposalTotal).toBe(250);
+    expect(filtered.find((d) => d.id === 'd-legacy-amt').proposalTotal).toBe(1500);
+    expect(filtered.find((d) => d.id === 'd-disabled-prop')).toMatchObject({ proposalTotal: 0, showOneTimeOption: true });
 
     const loadDrafts = jest.fn(async () => [
       { id: 'd-zero', needsPrice: true, oneTimeTotal: 0, annualTotal: 0, monthlyTotal: 0, proposalTotal: 0 },
-      { id: 'd-b', needsPrice: false, oneTimeTotal: 250, annualTotal: 400, monthlyTotal: 0, proposalTotal: 0 },
-      { id: 'd-m', needsPrice: false, oneTimeTotal: 100, annualTotal: 0, monthlyTotal: 50, proposalTotal: 0 },
+      { id: 'd-opt', needsPrice: false, oneTimeTotal: 150, annualTotal: 480, monthlyTotal: 0, showOneTimeOption: true, proposalTotal: 0 },
+      { id: 'd-m', needsPrice: false, oneTimeTotal: 100, annualTotal: 0, monthlyTotal: 50, showOneTimeOption: false, proposalTotal: 0 },
       { id: 'd-c', needsPrice: false, oneTimeTotal: 0, annualTotal: 0, monthlyTotal: 0, proposalTotal: 1450 },
     ]);
     const mockConn = { raw: jest.fn(async () => ({ rows: [{ cnt: 0 }] })) };
@@ -403,8 +405,8 @@ describe('Morning Ops & Money Audit Email', () => {
     expect(res.items).toHaveLength(1);
     expect(res.items[0]).toMatchObject({
       bucket: 'adam',
-      title: '3 unsent quote drafts >24h ($2,800)',
-      dollarImpact: 2800,
+      title: '3 unsent quote drafts >24h ($2,630)',
+      dollarImpact: 2630,
     });
 
     const emptyRes = await checkPaymentsAndQuotes(mockConn, SAMPLE_DATE, async () => [
