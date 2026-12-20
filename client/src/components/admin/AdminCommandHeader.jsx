@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useContext, useEffect, useRef, useState } from "react";
 import AdminSectionNav from "./AdminSectionNav";
 import { AdminMobileTitleContext } from "./AdminMobileTitleContext";
@@ -131,9 +132,9 @@ const PHONE_TITLE_ALIASES = {
   Matching: "Price match",
 };
 
-function usePhoneHeadingClass(title, headingLevel, subtitle) {
+function usePhoneHeadingClass(title, headingLevel) {
   const phoneTitle = useContext(AdminMobileTitleContext);
-  if (!phoneTitle || !title || headingLevel !== 1 || subtitle) return "";
+  if (!phoneTitle || !title || headingLevel !== 1) return "";
   return phoneTitle === title || PHONE_TITLE_ALIASES[phoneTitle] === title
     ? "waves-repeat-heading"
     : "";
@@ -151,7 +152,6 @@ function orderHeaderActions(actions, action) {
 export default function AdminCommandHeader(rawProps) {
   const {
     title,
-    subtitle,
     icon: Icon,
     action,
     actions,
@@ -187,7 +187,7 @@ export default function AdminCommandHeader(rawProps) {
   const overflowMenuRef = useRef(null);
   useDismissMenu(overflowOpen, setOverflowOpen, overflowTriggerRef, overflowMenuRef);
 
-  const phoneHeadingClass = usePhoneHeadingClass(title, headingLevel, subtitle);
+  const phoneHeadingClass = usePhoneHeadingClass(title, headingLevel);
   const controlCount = orderedActions.length + sectionCount + secondarySections.length;
   if (phoneHeadingClass && controlCount === 0) return <h1 className="sr-only">{title}</h1>;
 
@@ -245,7 +245,6 @@ export default function AdminCommandHeader(rawProps) {
             <div className="ui-command-icon h-8 w-8 md:h-9 md:w-9 rounded-sm bg-zinc-900 text-white flex items-center justify-center flex-shrink-0">
               {Icon && <Icon size={17} strokeWidth={1.9} aria-hidden />}
             </div>
-            <div className="min-w-0">
             <Heading
               className={cn(
                 "m-0 min-w-0 font-medium tracking-normal text-zinc-900",
@@ -258,18 +257,18 @@ export default function AdminCommandHeader(rawProps) {
             >
               {title}
             </Heading>
-            {subtitle && <p className="m-0 mt-1 text-14 font-normal text-ink-secondary">{subtitle}</p>}
-            </div>
           </div>
           {orderedActions.length > 0 && (
-            <div className="ui-command-actions">
+            <div className={cn("ui-command-actions", orderedActions.every((item) => item.variant === "ghost") && "ui-command-way-out")}>
               {orderedActions.map((item) => {
                 const ActionIcon = item.icon;
                 return (
                   <Button
                     key={item.key || item.label}
                     density="comfortable"
-                    variant={item.variant || "primary"}
+                    // Every header action is a yellow button; only a quiet
+                    // "ghost" way out differs (phone-first standard, rule 2).
+                    variant={item.variant === "ghost" ? "ghost" : "primary"}
                     className={cn("ui-command-action", item.className)}
                     onClick={item.onClick}
                     disabled={item.disabled}

@@ -388,7 +388,7 @@ export default function TypedDecisionsReviewPage({ embedded = false } = {}) {
 
   return (
     <UiSurface density="comfortable" className="min-h-full space-y-4 text-zinc-800">
-      {!embedded && <AdminCommandHeader title="Typed decisions" subtitle="Label each model's typed answers against the baselines." />}
+      {!embedded && <AdminCommandHeader title="Typed decisions" />}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="flex items-center gap-2">
           <label htmlFor="typed-status" className="text-14 font-medium text-ink-secondary">Status</label>
