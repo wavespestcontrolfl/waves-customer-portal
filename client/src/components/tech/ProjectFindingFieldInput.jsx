@@ -1,7 +1,7 @@
 import { renderWithDidYouMean } from '../admin/DidYouMean';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import AddressAutocomplete from '../AddressAutocomplete';
-import { adminFetch } from '../../lib/adminFetch';
+import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
 import { computePretreatChemistry } from '../../lib/termitePretreatRates';
 import DictationButton from './DictationButton';
 
@@ -127,6 +127,11 @@ function buildProductOptions(products = [], fallbackOptions = []) {
   return options;
 }
 
+function optionNamed(options, text) {
+  const label = String(text || '').trim().toLowerCase();
+  return options.find((option) => option.label.toLowerCase() === label);
+}
+
 function SearchableProductInput({
   id,
   name,
@@ -150,9 +155,13 @@ function SearchableProductInput({
     .slice(0, 8);
   const showOptions = focused && filtered.length > 0;
   const handleValueChange = (nextValue) => {
-    onChange(nextValue);
-    const exactMatch = options.find((option) => option.label.toLowerCase() === String(nextValue || '').trim().toLowerCase());
-    if (exactMatch?.product) onProductSelect?.(exactMatch.product);
+    const picked = optionNamed(options, nextValue);
+    const product = picked?.product || null;
+    const previous = optionNamed(options, value)?.product || null;
+    // The catalog's spelling, unless a space shows that a longer name is being typed.
+    const name = picked && !/\s$/.test(nextValue) ? picked.label : nextValue;
+    onChange(name);
+    if (product !== previous) onProductSelect?.({ name, product, previous });
   };
 
   return (
@@ -280,7 +289,7 @@ function InlineChipsInput({ id, name, value, onChange, options = [], T }) {
               fontSize: 14,
               fontWeight: 500,
               cursor: 'pointer',
-              whiteSpace: 'nowrap',
+              overflowWrap: 'anywhere',
             }}
           >
             {option}
@@ -529,25 +538,7 @@ function noDictationInputProps(field = {}) {
 
 function CustomerSearchInput({ id, name, value, onChange, placeholder, inputStyle, field, T }) {
   const [focused, setFocused] = useState(false);
-  const [results, setResults] = useState([]);
-  const query = String(value || '').trim();
-
-  useEffect(() => {
-    if (!focused || query.length < 2) {
-      setResults([]);
-      return undefined;
-    }
-    const timeout = setTimeout(async () => {
-      try {
-        const response = await adminFetch(`/admin/customers?search=${encodeURIComponent(query)}&limit=8&suggest=1`);
-        const body = await response.json();
-        setResults((body.customers || body || []).slice(0, 8));
-      } catch {
-        setResults([]);
-      }
-    }, 220);
-    return () => clearTimeout(timeout);
-  }, [focused, query]);
+  const { results, failed } = useCustomerSuggestions(value, focused);
 
   return (
     <div style={{ position: 'relative' }} data-own-mic="true">
@@ -564,6 +555,9 @@ function CustomerSearchInput({ id, name, value, onChange, placeholder, inputStyl
         {...noDictationInputProps(field)}
         style={{ ...inputStyle, ...themedInputStyle(T) }}
       />
+      {focused && failed && (
+        <div role="status" style={{ marginTop: 6, fontSize: 14, color: T.muted }}>Couldn't search customers. Try again.</div>
+      )}
       {focused && results.length > 0 && (
         <div style={themedPopoverStyle(T)}>
           {renderWithDidYouMean(results, (customer, index) => {
@@ -613,6 +607,24 @@ export function hasCatalogBackedProjectFields(fields = []) {
 export function normalizeApplicationRows(value) {
   if (!Array.isArray(value)) return [];
   return value.filter((row) => row && typeof row === 'object' && !Array.isArray(row));
+}
+
+const PRODUCT_FACTS = [
+  ['epa_registration', (product) => product?.epa_reg_number || product?.epaRegNumber || ''],
+  ['active_ingredient', (product) => product?.active_ingredient || product?.activeIngredient || ''],
+];
+
+// The EPA number and active ingredient print beside the product on a state certificate, so they
+// follow it. A catalog product sets both, blank when none is on file (the applicator's ID follows
+// the same rule). A typed name that is not in the catalog takes back what the last product filled in.
+export function productFacts(fields, values, { product, previous }) {
+  const facts = {};
+  for (const [key, read] of PRODUCT_FACTS) {
+    if (!fields?.some((field) => field.key === key)) continue;
+    if (product) facts[key] = read(product);
+    else if (read(previous) && values[key] === read(previous)) facts[key] = '';
+  }
+  return facts;
 }
 
 function rowChemistryInputs(row = {}) {
@@ -671,21 +683,10 @@ function ApplicationsRepeaterInput({ field, id, name, value, onChange, inputStyl
     onChange(next);
   };
 
-  const handleRowProductSelect = (index, product) => {
-    const productName = productLabel(product);
-    const epaRegistration = product?.epa_reg_number || product?.epaRegNumber || '';
-    const activeIngredient = product?.active_ingredient || product?.activeIngredient || '';
-    const next = rows.map((row, i) => {
-      if (i !== index) return row;
-      const picked = {
-        ...row,
-        product_name: productName || row.product_name || '',
-        ...(epaRegistration ? { epa_registration: epaRegistration } : {}),
-        ...(activeIngredient ? { active_ingredient: activeIngredient } : {}),
-      };
-      return applyRowChemistry(row, picked);
-    });
-    onChange(next);
+  const handleRowProductSelect = (index, change) => {
+    onChange(rows.map((row, i) => (i === index
+      ? applyRowChemistry(row, { ...row, product_name: change.name, ...productFacts(subFields, row, change) })
+      : row)));
   };
 
   const addRow = () => onChange([...rows, {}]);
@@ -752,7 +753,7 @@ function ApplicationsRepeaterInput({ field, id, name, value, onChange, inputStyl
                       onChange={(nextValue) => updateRow(index, subField.key, nextValue)}
                       inputStyle={inputStyle}
                       products={products}
-                      onProductSelect={(product) => handleRowProductSelect(index, product)}
+                      onProductSelect={(change) => handleRowProductSelect(index, change)}
                       palette={palette}
                       appearance={appearance}
                     />

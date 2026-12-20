@@ -19,10 +19,11 @@ import {
   wdoSectionTwoIssueClient,
 } from '../../lib/wdoReportFields';
 import { computePretreatChemistry } from '../../lib/termitePretreatRates';
-import ProjectFindingFieldInput, { hasCatalogBackedProjectFields } from './ProjectFindingFieldInput';
+import ProjectFindingFieldInput, { hasCatalogBackedProjectFields, productFacts } from './ProjectFindingFieldInput';
 import DictationButton from './DictationButton';
 import useDictationPending from '../../hooks/dictationPending';
 import useModalFocus from '../../hooks/useModalFocus';
+import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
 import {
   useCustomerCards,
   chargeableCardOnFile,
@@ -58,7 +59,6 @@ const ROBOTO_FONT = "'Roboto', Arial, sans-serif";
  *   theme                      'dark' (default, tech portal) | 'light' (admin portal)
  *   onClose, onCreated         modal callbacks
  *   defaultCustomerId          pre-fill customer (e.g. from a scheduled service)
- *   defaultServiceRecordId     link back to the visit being documented
  *   defaultScheduledServiceId  link back to the scheduled visit
  *   allowAiDraft               admin-only report writer helper
  *
@@ -73,8 +73,8 @@ const ROBOTO_FONT = "'Roboto', Arial, sans-serif";
  * - Type-specific findings: each project type has its own field set.
  *   Confirm switching type mid-flow doesn't leak findings from the
  *   previous type into the saved payload.
- * - defaultServiceRecordId / defaultScheduledServiceId linking:
- *   verify these get persisted on the server side so the project can
+ * - defaultScheduledServiceId linking:
+ *   verify it gets persisted on the server side so the project can
  *   later be tied back to the originating visit.
  * - Theme prop: the dual dark/light theme uses a PALETTES dispatch.
  *   Confirm an unknown theme value falls back gracefully (don't crash
@@ -428,7 +428,7 @@ function mergeSuggestionsIntoFindings(current, suggestions, overwrite = false) {
 
 export default function CreateProjectModal({
   onClose, onCreated, onPendingPhotosChange,
-  defaultCustomerId, defaultServiceRecordId, defaultScheduledServiceId,
+  defaultCustomerId, defaultScheduledServiceId,
   defaultCustomerLabel,
   defaultProjectDate,
   // The linked visit's NET price (estimated_price = final price after line
@@ -528,7 +528,7 @@ export default function CreateProjectModal({
     ? `${cardOnFileTitle(savedCard).replace(/\s+\d{4}$/, '')} •••• ${savedCard.last_four}`
     : '';
   const [customerQuery, setCustomerQuery] = useState('');
-  const [customerResults, setCustomerResults] = useState([]);
+  const { results: customerResults, failed: customerSearchFailed } = useCustomerSuggestions(customerQuery);
   const [customerLabel, setCustomerLabel] = useState(defaultCustomerLabel || '');
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   // Tracks the most recently requested prefill client so a slow, stale
@@ -559,7 +559,7 @@ export default function CreateProjectModal({
   const scheduledApplicationAutoFillRef = useRef(null);
   const [projectDate, setProjectDate] = useState(
     dateInputValueFrom(defaultProjectDate)
-    || (defaultServiceRecordId || defaultScheduledServiceId ? '' : todayDateInput())
+    || (defaultScheduledServiceId ? '' : todayDateInput())
   );
   const [title, setTitle] = useState('');
   const [serviceSearch, setServiceSearch] = useState('');
@@ -707,9 +707,7 @@ export default function CreateProjectModal({
     : 'all';
   const draftScope = defaultScheduledServiceId
     ? `sched_${defaultScheduledServiceId}`
-    : defaultServiceRecordId
-      ? `rec_${defaultServiceRecordId}`
-      : `new_${allowedTypesScope}`;
+    : `new_${allowedTypesScope}`;
   const draftKey = `waves_project_draft_${draftScope}`;
   const draftReadyRef = useRef(false);
   const [savedDraft, setSavedDraft] = useState(null);
@@ -850,20 +848,6 @@ export default function CreateProjectModal({
       .catch(() => { /* non-blocking: search result may already have enough */ });
     return () => { cancelled = true; };
   }, [customerId, selectedCustomer?.id]);
-
-  // Debounced customer search
-  useEffect(() => {
-    if (!customerQuery || customerQuery.length < 2) { setCustomerResults([]); return; }
-    const t = setTimeout(async () => {
-      try {
-        const r = await adminFetch(`/admin/customers?search=${encodeURIComponent(customerQuery)}&limit=8&suggest=1`);
-        const d = await r.json();
-        const list = (d.customers || d || []).slice(0, 8);
-        setCustomerResults(list);
-      } catch { /* ignore */ }
-    }, 250);
-    return () => clearTimeout(t);
-  }, [customerQuery]);
 
   // Debounced Service Library search for the report title. This mirrors the
   // appointment booking service picker so report names can match real services.
@@ -1277,19 +1261,10 @@ export default function CreateProjectModal({
     }));
   }
 
-  function handleProductSelect(fieldKey, product) {
+  // The name itself already came in through handleFindingChange.
+  function handleProductSelect(change) {
     userDirtyRef.current = true;
-    const productName = product?.name || product?.product_name || '';
-    const epaRegistration = product?.epa_reg_number || product?.epaRegNumber || '';
-    const activeIngredient = product?.active_ingredient || product?.activeIngredient || '';
-    const hasEpaField = typeCfg?.findingsFields?.some(field => field.key === 'epa_registration');
-    const hasActiveIngredientField = typeCfg?.findingsFields?.some(field => field.key === 'active_ingredient');
-    setFindings(prev => ({
-      ...prev,
-      [fieldKey]: productName || prev[fieldKey] || '',
-      ...(hasEpaField && epaRegistration ? { epa_registration: epaRegistration } : {}),
-      ...(hasActiveIngredientField && activeIngredient ? { active_ingredient: activeIngredient } : {}),
-    }));
+    setFindings(prev => ({ ...prev, ...productFacts(typeCfg?.findingsFields, prev, change) }));
   }
 
   function fillWdoAddressFromCustomer() {
@@ -1516,7 +1491,6 @@ export default function CreateProjectModal({
       const fd = new FormData();
       if (customerId) fd.append('customer_id', customerId);
       if (createdProject?.id) fd.append('project_id', createdProject.id);
-      if (defaultServiceRecordId) fd.append('service_record_id', defaultServiceRecordId);
       if (defaultScheduledServiceId) fd.append('scheduled_service_id', defaultScheduledServiceId);
       if (started.address) fd.append('property_address', started.address);
       fd.append('previous_treatment_photo', file);
@@ -1616,7 +1590,6 @@ export default function CreateProjectModal({
     setError(null);
     try {
       const usingDefaultCustomerLink = defaultCustomerId && customerId === defaultCustomerId;
-      const serviceRecordId = usingDefaultCustomerLink ? defaultServiceRecordId || null : null;
       const scheduledServiceId = usingDefaultCustomerLink ? defaultScheduledServiceId || null : null;
       let data = createdProject ? { project: createdProject } : null;
       if (!data) {
@@ -1629,7 +1602,6 @@ export default function CreateProjectModal({
             title: title || null,
             findings,
             recommendations: recommendations || null,
-            service_record_id: serviceRecordId,
             scheduled_service_id: scheduledServiceId,
             ...(projectType === WDO_PROJECT_TYPE && wdoPropertyProfile ? { property_profile: wdoPropertyProfile } : {}),
             ...(projectType === WDO_PROJECT_TYPE && wdoHistory ? { wdo_history: wdoHistory } : {}),
@@ -2645,6 +2617,9 @@ export default function CreateProjectModal({
                   placeholder="Search by name, phone, or email"
                   style={inputStyle}
                 />
+                {customerSearchFailed && (
+                  <div role="status" style={{ marginTop: 6, fontSize: 14, color: P.muted }}>Couldn't search customers. Try again.</div>
+                )}
                 {customerResults.length > 0 && (
                   <div style={{
                     marginTop: 6, background: theme === 'light' ? P.card : P.bg, borderRadius: 8,
@@ -2795,7 +2770,6 @@ export default function CreateProjectModal({
                   key={customerId || 'none'}
                   projectId={createdProject?.id || null}
                   customerId={customerId}
-                  serviceRecordId={defaultServiceRecordId}
                   scheduledServiceId={defaultScheduledServiceId}
                   propertyAddress={findings.property_address || formatCustomerAddress(selectedCustomer)}
                   findings={findings}
@@ -2934,7 +2908,7 @@ export default function CreateProjectModal({
                     )}
                     inputStyle={inputStyle}
                     products={productCatalog}
-                    onProductSelect={(product) => handleProductSelect(field.key, product)}
+                    onProductSelect={handleProductSelect}
                     palette={P}
                     appearance={theme}
                   />
