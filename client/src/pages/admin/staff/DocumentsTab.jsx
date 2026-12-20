@@ -87,7 +87,7 @@ function DocumentsHeader({ docsArchived, showArchived, onToggleArchived, onUploa
         <button
           onClick={onToggleArchived}
           aria-pressed={showArchived}
-          style={sBtn(D.card, D.text)}
+          style={sBtn("transparent", D.muted)}
         >
           {showArchived ? "Show active" : "Show archived"}
         </button>
@@ -906,7 +906,7 @@ export function DocumentsTab({
                   </div>{" "}
                 </div>{" "}
               </div>{" "}
-              <div
+              <div className={docsArchived ? "staff-document-pair" : "u-mobile-slider"}
                 style={{
                   display: "flex",
                   gap: 6,
@@ -918,31 +918,14 @@ export function DocumentsTab({
                 {" "}
                 <button
                   onClick={() => handleDownload(doc)}
-                  style={{
-                    padding: "5px 12px",
-                    background: tint(D.teal),
-                    border: "none",
-                    borderRadius: 6,
-                    color: D.teal,
-                    fontSize: 14,
-                    fontWeight: 500,
-                    cursor: "pointer",
-                  }}
+                  style={sBtn(D.teal, D.white)}
                 >
                   Download
                 </button>{" "}
                 {docsArchived ? (
                   <button
                     onClick={() => handleRestore(doc)}
-                    style={{
-                      padding: "5px 12px",
-                      background: "transparent",
-                      border: `1px solid ${D.border}`,
-                      borderRadius: 6,
-                      color: D.text,
-                      fontSize: 14,
-                      cursor: "pointer",
-                    }}
+                    style={sBtn(D.teal, D.white)}
                   >
                     Restore
                   </button>
@@ -961,15 +944,7 @@ export function DocumentsTab({
                             : "",
                         });
                       }}
-                      style={{
-                        padding: "5px 12px",
-                        background: "transparent",
-                        border: `1px solid ${D.border}`,
-                        borderRadius: 6,
-                        color: D.muted,
-                        fontSize: 14,
-                        cursor: "pointer",
-                      }}
+                      style={sBtn(D.teal, D.white)}
                     >
                       Edit
                     </button>{" "}
