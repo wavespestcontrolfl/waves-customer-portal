@@ -456,11 +456,15 @@ function FloatingAssistBar({ host, failedClip, uploading, onRetry, onDiscardRetr
 
 function buildBoxDictationContext(pageData, pinned, focused) {
   const activeEl = pinned || focused;
-  const attrCustomerId = activeEl?.getAttribute?.("data-dictation-customer-id");
-  const attrPhone = activeEl?.getAttribute?.("data-dictation-phone");
+  const attr = (name) => activeEl?.getAttribute?.(name) || undefined;
+  const customerId = attr("data-dictation-customer-id");
+  const phone = attr("data-dictation-phone");
+  if (attr("data-dictation-channel") === "sms") {
+    return { customerId, phone, serviceId: undefined, channel: "sms" };
+  }
   return {
-    customerId: attrCustomerId ? String(attrCustomerId) : (pageData?.customer_id ? String(pageData.customer_id) : undefined),
-    phone: attrPhone ? String(attrPhone) : undefined,
+    customerId: customerId || (pageData?.customer_id ? String(pageData.customer_id) : undefined),
+    phone,
     serviceId: pageData?.appointment_id ? String(pageData.appointment_id) : undefined,
     channel: detectDictationChannel(activeEl, pageData),
   };
@@ -532,13 +536,15 @@ function useBoxUndo(setNotice) {
     const result = insertDictatedText(el, text, selection);
     if (!result.ok) setNotice(NOTICES[result.reason]);
     else if (text) setUndoEntry({ el, prevValue, afterValue: el?.value ?? "", rawValue: null, snippet: text, selection, context, tidied: false });
+    return result.ok;
   }, [setNotice]);
   const applyPendingInsert = useCallback(() => {
     if (!pendingInsert) return;
     const { el, text, context } = pendingInsert;
-    setPendingInsert(null);
     const prev = el?.value ?? "";
-    insertNow(el, text, el ? { start: prev.length, end: prev.length, value: prev } : null, context);
+    if (insertNow(el, text, el ? { start: prev.length, end: prev.length, value: prev } : null, context)) {
+      setPendingInsert(null);
+    }
   }, [insertNow, pendingInsert]);
   const handleUndo = useCallback(() => {
     if (!undoEntry) return;
@@ -603,7 +609,8 @@ function FocusedBoxMicInner() {
   const micHost = pickMicHost(useAnchorAfter(show ? target : null, show), busy, host);
 
   const onTap = useCallback(() => {
-    if (!activeCapture && !dict.uploading && !tidying && focused) {
+    if (tidying) return;
+    if (!activeCapture && !dict.uploading && focused) {
       sessionRef.current = { el: focused, selection: readSelection(focused), context: buildBoxDictationContext(pageData, null, focused) };
       setPinned(focused);
     }
@@ -623,7 +630,7 @@ function FocusedBoxMicInner() {
   return (
     <>
       {show && micHost ? (
-        <MicButton micRef={micRef} host={micHost} place={place} starting={dict.starting} listening={dict.recording} uploading={dict.uploading} liveText={dict.liveText} audioLevel={dict.audioLevel} elapsedSeconds={dict.elapsedSeconds} onTap={onTap} onCancel={dict.abandon} />
+        <MicButton micRef={micRef} host={micHost} place={place} starting={dict.starting} listening={dict.recording} uploading={dict.uploading || tidying} liveText={dict.liveText} audioLevel={dict.audioLevel} elapsedSeconds={dict.elapsedSeconds} onTap={onTap} onCancel={dict.abandon} />
       ) : null}
       {assist}
       <UndoToast undoEntry={undoEntry} notice={notice} failedClip={dict.failedClip} pendingInsert={pendingInsert} tidyAvailable={dict.tidyAvailable} tidying={tidying} onTidy={handleTidy} onUseRaw={handleUseRaw} onUndo={handleUndo} />
