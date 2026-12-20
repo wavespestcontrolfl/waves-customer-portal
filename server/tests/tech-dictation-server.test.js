@@ -401,6 +401,21 @@ describe('server dictation endpoint', () => {
           text: 'Hi Sara, move it to Wednesday.',
           cleaned: true,
           rawText: 'Um hi Sarah, move it to Tuesday no wait Wednesday.',
+          money: { changes: [], ambiguous: [] },
+        });
+
+        // Tidy returns refreshed money warnings matching updated casing on the tidied text.
+        mockCleanup.mockResolvedValueOnce({ text: 'Sixty dollars per application.', cleaned: true });
+        const moneyRefresh = await fetch(`${baseUrl}/api/tech/dictation/tidy`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'um sixty dollars per application' }),
+        });
+        expect(await moneyRefresh.json()).toEqual({
+          text: 'Sixty dollars per application.',
+          cleaned: true,
+          rawText: 'um sixty dollars per application',
+          money: { changes: [{ from: 'Sixty dollars', to: '$60', kind: 'words' }], ambiguous: [] },
         });
 
         // Tidy rejects spoken-money mutations and returns original text unchanged.
@@ -410,7 +425,11 @@ describe('server dictation endpoint', () => {
           headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: 'The price is sixty dollars.' }),
         });
-        expect(await moneyMut.json()).toEqual({ text: 'The price is sixty dollars.', cleaned: false });
+        expect(await moneyMut.json()).toEqual({
+          text: 'The price is sixty dollars.',
+          cleaned: false,
+          money: { changes: [{ from: 'sixty dollars', to: '$60', kind: 'words' }], ambiguous: [] },
+        });
 
         // Tidy scrubs payment card numbers BEFORE calling the cleanup provider and never returns raw card digits.
         mockCleanup.mockClear();

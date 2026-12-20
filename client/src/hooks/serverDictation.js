@@ -156,7 +156,7 @@ function parseClipAnswer(data) {
 }
 
 /** Optional 1-tap Tidy cleanup via POST /api/tech/dictation/tidy (behind GATE_DICTATION_CLEANUP). */
-export async function tidyDictationText(text, { customerId, serviceId, phone, channel } = {}, token) {
+export async function tidyDictationText(text, { customerId, serviceId, phone, channel } = {}, token, signal) {
   if (!token || !String(text || "").trim()) return null;
   const ids = new URLSearchParams();
   if (customerId) ids.set("customer_id", String(customerId));
@@ -173,6 +173,7 @@ export async function tidyDictationText(text, { customerId, serviceId, phone, ch
       method: "POST",
       headers,
       body: JSON.stringify({ text: String(text) }),
+      ...(signal ? { signal } : {}),
     });
     if (!r.ok) return null;
     const data = await r.json().catch(() => null);

@@ -190,8 +190,9 @@ router.post('/tidy', (req, res, next) => (gateOn() && tidyGateOn() ? next() : re
       const { text: respelled } = respellRecordName(base, recordName || {});
       const finalText = scrubPansDetailed(channel === 'sms' ? normalizeSmsPunctuation(respelled) : respelled).text.trim();
       const cleaned = !moneyChanged && cleanupRes.cleaned && finalText !== raw;
+      const suggestions = suggestionsForChannel(channel, finalText, recordName, cleanupContext);
       logger.info(`[server-dictation] tidy tech=${req.technicianId} channel=${channel} rawChars=${raw.length} outChars=${finalText.length} cleaned=${cleaned} totalMs=${Date.now() - totalStart}`);
-      return res.json({ text: finalText, cleaned, ...(cleaned ? { rawText: raw } : {}) });
+      return res.json({ ...dictationAnswer(finalText, { rawText: raw, cleaned, suggestions }), cleaned });
     } catch (err) { return next(err); }
   });
 
@@ -199,6 +200,11 @@ const hasMoneyNotes = (m) => Boolean(m && (m.changes.length || m.ambiguous.lengt
 const moneySignature = (m) => JSON.stringify([m.changes.map((c) => c.to), m.ambiguous.map((a) => a.heard)]);
 
 const SUGGESTION_CHANNELS = new Set(['sms', 'tech_note']);
+
+function suggestionsForChannel(channel, text, recordName, cleanupContext) {
+  if (!SUGGESTION_CHANNELS.has(channel)) return [];
+  return buildDictationSuggestions(text, { recordName, customerNames: cleanupContext?.customerNames });
+}
 
 async function finalizeDictationTranscript(heard, { channel = 'general', recordName = null, cleanupContext = null } = {}) {
   if (channel === 'search') return dictationAnswer(heard, { rawText: heard, cleaned: false });
@@ -208,9 +214,7 @@ async function finalizeDictationTranscript(heard, { channel = 'general', recordN
   if (fixes.length) logger.info(`[server-dictation] record name respelled count=${fixes.length}`);
   const finalText = channel === 'sms' ? normalizeSmsPunctuation(respelled) : respelled;
   const cleaned = formatted !== heard;
-  const suggestions = SUGGESTION_CHANNELS.has(channel)
-    ? buildDictationSuggestions(finalText, { recordName, customerNames: cleanupContext?.customerNames })
-    : [];
+  const suggestions = suggestionsForChannel(channel, finalText, recordName, cleanupContext);
   return dictationAnswer(finalText, { rawText: heard, cleaned, rawMoney, suggestions });
 }
 

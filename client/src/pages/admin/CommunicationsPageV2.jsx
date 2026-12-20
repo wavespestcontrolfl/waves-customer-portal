@@ -1856,7 +1856,7 @@ export function SmsTab({
   const smsDict = useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody, disabled: sending });
   const { listening, supported: dictationSupported, toggle: toggleDictation, cancel: cancelDictation, starting: dictationStarting } = smsDict.dictation;
   // The mic is open, opening or its clip is being transcribed: words are on the way, so Send waits.
-  const hearing = listening || dictationStarting || smsDict.dictation.uploading;
+  const hearing = smsDict.hearing;
   // Leaving the tab ends the mic: a recording stops (its words still land), and
   // a mic still waiting for the permission prompt never starts in the hidden tab.
   useEffect(() => {
@@ -4424,7 +4424,7 @@ export function SmsTab({
               <Button
                 variant={listening ? "danger" : "secondary"}
                 onClick={toggleDictation}
-                disabled={rewritingSms || smsDict.dictation.uploading}
+                disabled={rewritingSms || smsDict.busy}
                 aria-busy={smsDict.dictation.uploading || undefined}
                 aria-label={smsDict.dictation.uploading ? "Transcribing" : listening ? "Stop dictation" : "Start voice dictation"}
                 title={smsDict.dictation.uploading ? "Transcribing" : listening ? "Stop dictation" : "Start voice dictation"}

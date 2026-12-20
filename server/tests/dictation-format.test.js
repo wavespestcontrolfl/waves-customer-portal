@@ -44,6 +44,9 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(formatDictationNumbers('Used twenty-five point five gallons')).toBe('Used 25.5 gallons');
     expect(formatDictationNumbers('Used twenty five point five gallons')).toBe('Used 25.5 gallons');
     expect(formatDictationNumbers('Used one hundred point five gallons')).toBe('Used one hundred point five gallons');
+    expect(formatDictationNumbers('At this point two treatments should be enough')).toBe('At this point 2 treatments should be enough');
+    expect(formatDictationNumbers('At this point five ounces is enough')).toBe('At this point 5 ounces is enough');
+    expect(formatDictationNumbers('The entry point five feet above the ground')).toBe('The entry point 5 feet above the ground');
     expect(formatDictationNumbers('See you tomorrow morning at seven thirty AM.')).toBe('See you tomorrow morning at seven thirty AM.');
     expect(formatDictationNumbers('See you tomorrow morning at seven thirty-five.')).toBe('See you tomorrow morning at seven thirty-five.');
     expect(formatDictationNumbers('Used one and a half gallons in fifteen minutes')).toBe('Used 1.5 gallons in 15 minutes');
@@ -76,5 +79,18 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('We cannot treat Tuesday, no wait Wednesday at the usual time', 'We cannot treat Wednesday at the usual time.')).toBe(true);
     // Verified staff/customer names must never mutate commitments ("may" -> "will" when a staff member is named Will).
     expect(validateProtectedFacts('We may be there at noon.', 'We will be there at noon.', { verifiedNames: ['Will'] })).toBe(false);
+    // Leading decimal points must never turn into whole numbers (".5 ounces" -> "5 ounces").
+    expect(validateProtectedFacts('Apply .5 ounces per gallon.', 'Apply 5 ounces per gallon.')).toBe(false);
+    expect(validateProtectedFacts('Apply .5 ounces per gallon.', 'Apply .5 ounces per gallon.')).toBe(true);
+    // Self-corrections only drop the corrected value, never preceding qualifiers like "after" or factual phrases like "no wait times".
+    expect(validateProtectedFacts('We can come after Tuesday, no wait Wednesday.', 'We can come Wednesday.')).toBe(false);
+    expect(validateProtectedFacts('We can come after Tuesday, no wait Wednesday.', 'We can come after Wednesday.')).toBe(true);
+    expect(validateProtectedFacts('We have no wait times this week.', 'We have wait times this week.')).toBe(false);
+    expect(validateProtectedFacts('We have no wait times this week.', 'We have times this week.')).toBe(false);
+    expect(validateProtectedFacts('See you at 2 PM, no wait 3 PM.', 'See you at 2 PM, wait 3 PM.')).toBe(false);
+    // Negative signs on dollar amounts and numbers must never disappear.
+    expect(validateProtectedFacts('Your balance is -$50.', 'Your balance is $50.')).toBe(false);
+    expect(validateProtectedFacts('Your balance is -$50.', 'Your balance is -$50.')).toBe(true);
+    expect(validateProtectedFacts('Credit (-$50.) applied.', 'Credit ($50.) applied.')).toBe(false);
   });
 });

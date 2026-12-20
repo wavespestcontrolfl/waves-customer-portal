@@ -68,42 +68,62 @@ export function replaceSuggestionWord(text, found, replacement) {
   return re.test(text) ? text.replace(re, replacement) : text.replace(found, replacement);
 }
 
-function useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, setMsgBody }) {
+function pruneMoneyForBody(money, body) {
+  if (!money) return null;
+  const text = String(body || "");
+  const changes = (money.changes || []).filter((c) => c?.from && text.includes(c.from));
+  const ambiguous = (money.ambiguous || []).filter((a) => a?.heard && text.includes(a.heard));
+  return changes.length || ambiguous.length ? { changes, ambiguous } : null;
+}
+
+function useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, setMsgBody, onTidied }) {
   const [tidying, setTidying] = useState(false);
   const reqIdRef = useRef(0);
-  useEffect(() => { reqIdRef.current += 1; setTidying(false); }, [selectedCustomerId, toNumber]);
+  const abortRef = useRef(null);
+  const cancelPending = useCallback(() => {
+    reqIdRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
+  useEffect(() => () => cancelPending(), [cancelPending]);
+  useEffect(() => { cancelPending(); setTidying(false); }, [cancelPending, selectedCustomerId, toNumber]);
+  useEffect(() => { if (!undo) { cancelPending(); setTidying(false); } }, [cancelPending, undo]);
   const tidyLast = useCallback(async () => {
     if (!undo || undo.tidied || tidying || !undo.snippet) return;
-    const reqId = reqIdRef.current + 1;
-    reqIdRef.current = reqId;
     const targetUndo = undo;
+    if (msgBodyRef.current !== targetUndo.afterBody) {
+      setUndo(null);
+      return;
+    }
+    cancelPending();
+    const reqId = reqIdRef.current;
+    const controller = new AbortController();
+    abortRef.current = controller;
     setTidying(true);
     try {
       const res = await tidyDictationText(
         targetUndo.snippet,
         { customerId: selectedCustomerId, phone: toNumber, channel: "sms" },
         readToken(),
+        controller.signal,
       );
-      if (reqIdRef.current !== reqId || !res?.text || String(msgBodyRef.current || "") !== targetUndo.afterBody) return;
-      const changed = res.text !== targetUndo.snippet;
-      const { text: nextBody } = changed
-        ? spliceComposerWithCaret(targetUndo.prevBody, targetUndo.start, targetUndo.end, res.text)
-        : { text: targetUndo.afterBody };
-      if (changed) {
-        msgBodyRef.current = nextBody;
-        setMsgBody(nextBody);
+      if (reqIdRef.current !== reqId || !res?.text || msgBodyRef.current !== targetUndo.afterBody) return;
+      if (res.text === targetUndo.snippet) {
+        setUndo({ ...targetUndo, tidied: true });
+        return;
       }
-      setUndo({
-        ...targetUndo,
-        afterBody: nextBody,
-        rawBody: changed ? targetUndo.afterBody : targetUndo.rawBody,
-        snippet: res.text,
-        tidied: true,
-      });
+      const { text: nextBody } = spliceComposerWithCaret(targetUndo.prevBody, targetUndo.start, targetUndo.end, res.text);
+      msgBodyRef.current = nextBody;
+      setMsgBody((prev) => (String(prev || "") === targetUndo.afterBody ? nextBody : prev));
+      setUndo({ ...targetUndo, afterBody: nextBody, rawBody: targetUndo.afterBody, snippet: res.text, tidied: true });
+      onTidied(nextBody, res);
     } finally {
-      if (reqIdRef.current === reqId) setTidying(false);
+      if (reqIdRef.current === reqId) {
+        abortRef.current = null;
+        setTidying(false);
+      }
     }
-  }, [msgBodyRef, selectedCustomerId, setMsgBody, setUndo, tidying, toNumber, undo]);
+  }, [cancelPending, msgBodyRef, onTidied, selectedCustomerId, setMsgBody, setUndo, tidying, toNumber, undo]);
   return { tidying, tidyLast };
 }
 
@@ -112,55 +132,32 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
   const [undo, setUndo] = useState(null);
   const [money, setMoney] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
-  const msgBodyRef = useRef(msgBody);
-  msgBodyRef.current = msgBody;
+  const msgBodyRef = useRef(String(msgBody || ""));
+  msgBodyRef.current = String(msgBody || "");
 
-  const insertAtCursor = useCallback((snippet, options) => {
+  const insertAtCursor = useCallback((snippet, opts = {}) => {
     if (!snippet) return;
-    const opts = options || {};
     const el = smsComposerRef.current;
     const start = el ? el.selectionStart : null;
     const end = el ? el.selectionEnd : start;
-    const base = el ? el.value : String(msgBodyRef.current || "");
+    const base = el ? el.value : msgBodyRef.current;
     const { text: nextBody, caret } = spliceComposerWithCaret(base, start, end, snippet);
     msgBodyRef.current = nextBody;
-    if (opts.preserveUndo) {
-      setUndo({
-        prevBody: base,
-        afterBody: nextBody,
-        snippet,
-        start,
-        end,
-        rawBody: opts.rawSnippet && opts.rawSnippet !== snippet ? spliceComposerText(base, start, end, opts.rawSnippet) : null,
-        tidied: false,
-      });
-    }
+    const rawBody = opts.rawSnippet && opts.rawSnippet !== snippet ? spliceComposerText(base, start, end, opts.rawSnippet) : null;
+    setUndo(opts.preserveUndo ? { prevBody: base, afterBody: nextBody, snippet, start, end, rawBody, tidied: false } : null);
     setMsgBody(nextBody);
     if (opts.moveCaret) restoreCaret(el, caret);
   }, [setMsgBody, smsComposerRef]);
 
-  const insertParagraphBreak = useCallback(() => {
-    if (disabled) return;
-    insertAtCursor("\n\n", { moveCaret: true });
-  }, [disabled, insertAtCursor]);
+  const insertParagraphBreak = useCallback(() => { if (!disabled) insertAtCursor("\n\n", { moveCaret: true }); }, [disabled, insertAtCursor]);
+  const clearTransient = useCallback(() => setUndo(null), []);
 
-  const clearTransient = useCallback(() => {
-    setUndo(null);
-  }, []);
-
+  useEffect(() => { setUndo(null); setMoney(null); setSuggestions([]); }, [selectedCustomerId, toNumber]);
   useEffect(() => {
-    setUndo(null);
-    setMoney(null);
-    setSuggestions([]);
-  }, [selectedCustomerId, toNumber]);
-
-  useEffect(() => {
-    if (!String(msgBody || "").trim()) {
-      setUndo(null);
-      setMoney(null);
-      setSuggestions([]);
-    }
-  }, [msgBody]);
+    const body = String(msgBody || "");
+    if (!body.trim()) { setUndo(null); setMoney(null); setSuggestions([]); }
+    else if (undo && body !== undo.afterBody) setUndo(null);
+  }, [msgBody, undo]);
 
   const dictation = useSpeechDictation((text, meta) => {
     if (text) insertAtCursor(text, { rawSnippet: meta?.rawText || null, preserveUndo: true });
@@ -168,23 +165,38 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     if (meta?.suggestions?.length) setSuggestions((prev) => mergeSuggestions(prev, meta.suggestions));
   }, { dictationContext: { customerId: selectedCustomerId, phone: toNumber, channel: "sms" } });
 
-  const { tidying, tidyLast } = useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, setMsgBody });
+  const handleTidied = useCallback((nextBody, res) => {
+    setMoney((prev) => mergeMoneyWarnings(pruneMoneyForBody(prev, nextBody), res?.money));
+    setSuggestions((prev) => mergeSuggestions(prev.filter((s) => nextBody.includes(s.found)), res?.suggestions));
+  }, []);
+  const { tidying, tidyLast } = useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, setMsgBody, onTidied: handleTidied });
+  const busy = Boolean(dictation.uploading || tidying);
+  const hearing = Boolean(dictation.listening || dictation.starting || busy);
+  const restoreBody = (body) => {
+    setMsgBody(body);
+    setMoney((prev) => pruneMoneyForBody(prev, body));
+    setSuggestions((prev) => prev.filter((s) => body.includes(s.found)));
+  };
 
   return {
-    dictation, undo, tidying, money, suggestions, insertParagraphBreak,
-    breakDisabled: Boolean(disabled), clearTransient, tidyLast,
+    dictation, undo, tidying, busy, hearing, money, suggestions, insertParagraphBreak,
+    breakDisabled: Boolean(disabled || tidying), clearTransient, tidyLast,
     dismissMoney: () => setMoney(null),
     applyMoneyChange: (c) => {
+      if (!msgBodyRef.current.includes(c.from)) return;
+      setUndo(null);
       setMsgBody((prev) => String(prev || "").replace(c.from, c.to));
       setMoney((prev) => dropMoneyChange(prev, c));
     },
     applySuggestion: (item, option) => {
+      if (replaceSuggestionWord(msgBodyRef.current, item.found, option) === msgBodyRef.current) return;
+      setUndo(null);
       setMsgBody((prev) => replaceSuggestionWord(String(prev || ""), item.found, option));
       setSuggestions((prev) => prev.filter((s) => s.found !== item.found));
     },
     dismissSuggestion: (found) => setSuggestions((prev) => prev.filter((s) => s.found !== found)),
-    useRaw: () => { if (undo?.rawBody) setMsgBody(undo.rawBody); setUndo(null); },
-    undoLast: () => { if (undo) setMsgBody(undo.prevBody); setUndo(null); },
+    useRaw: () => { if (undo?.rawBody) restoreBody(undo.rawBody); setUndo(null); },
+    undoLast: () => { if (undo) restoreBody(undo.prevBody); setUndo(null); },
   };
 }
 
@@ -300,27 +312,16 @@ function SmsLivePreviewBar({ dictation }) {
 function SmsUndoBar({ undo, showTidy, tidying, busy, onTidy, onUseRaw, onUndo }) {
   if (!undo) return null;
   const locked = busy || tidying;
+  const linkCls = "appearance-none border-0 bg-transparent py-1 px-0 cursor-pointer underline hover:text-zinc-900 disabled:opacity-50";
   return (
     <div className="mt-2 flex flex-wrap items-center gap-3 text-12 text-ink-secondary" data-testid="dictation-undo-bar">
       {showTidy && (
-        <button
-          type="button"
-          data-testid="dictation-tidy-btn"
-          className="rounded-sm border border-zinc-300 bg-white px-2.5 py-1 text-12 font-medium text-zinc-900 hover:bg-zinc-50 disabled:opacity-50"
-          disabled={locked}
-          onClick={onTidy}
-        >
+        <button type="button" data-testid="dictation-tidy-btn" className="rounded-sm border border-zinc-300 bg-white px-2.5 py-1 text-12 font-medium text-zinc-900 hover:bg-zinc-50 disabled:opacity-50" disabled={locked} onClick={onTidy}>
           {tidying ? "Tidying…" : "Tidy"}
         </button>
       )}
-      {undo.rawBody && (
-        <button type="button" className="appearance-none border-0 bg-transparent py-1 px-0 cursor-pointer underline hover:text-zinc-900 disabled:opacity-50" disabled={locked} onClick={onUseRaw}>
-          Use raw text
-        </button>
-      )}
-      <button type="button" className="appearance-none border-0 bg-transparent py-1 px-0 cursor-pointer underline hover:text-zinc-900 disabled:opacity-50" disabled={locked} onClick={onUndo}>
-        Undo dictation
-      </button>
+      {undo.rawBody && <button type="button" className={linkCls} disabled={locked} onClick={onUseRaw}>Use raw text</button>}
+      <button type="button" className={linkCls} disabled={locked} onClick={onUndo}>Undo dictation</button>
     </div>
   );
 }

@@ -96,29 +96,26 @@ const FRACTION_RULES = [
   [/\bone[-\s]half\b/gi, '1/2'],
 ];
 
-const MIXED_HALF_RE = /\b((?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[-\s])?(?:one|two|three|four|five|six|seven|eight|nine)|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+and\s+a\s+half\b/gi;
+const DECIMAL_UNIT_NOUNS = 'percent|gallons?|gals?|ounces?|oz|pounds?|lbs?|feet|ft|inches?';
 const DIGIT_TOKEN_PAT = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)';
 const COMPOUND_TENS_PAT = '(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\\s-]+(?:one|two|three|four|five|six|seven|eight|nine)';
 const PREV_WORD_PAT = `(?:${COMPOUND_TENS_PAT}|[a-z]+(?:-[a-z]+)?|\\d+)`;
-const DECIMAL_UNIT_RE = new RegExp(`(?:\\b(${PREV_WORD_PAT})\\s+)?\\bpoint\\s+(${DIGIT_TOKEN_PAT}(?:\\s+${DIGIT_TOKEN_PAT}){0,3})\\s+(percent|${UNIT_NOUNS})\\b`, 'gi');
-const LARGE_SCALE_WORD_RE = /^(?:hundred|thousand|million|billion)$/;
-const CODE_TOKEN_PAT = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|pound|hash|star|asterisk)';
-const ACCESS_CODE_RE = new RegExp(`\\b((?:gate|door|garage|lockbox|keypad|access|security|alarm|pin)\\s+code(?:\\s+is)?\\s+)(${CODE_TOKEN_PAT}(?:[\\s-]+${CODE_TOKEN_PAT}){2,7})\\b`, 'gi');
-const HOUR_PAT = '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)';
-const MIN_PAT = '(?:fifteen|thirty|forty[-\\s]five|forty|ten|twenty[-\\s]five|twenty|fifty|oh\\s+five|o\\s+five)';
-const COMPOUND_MIN_TRAIL = '(?![-\\s]+(?:one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|fifty|a\\.?m\\.?|p\\.?m\\.?|o\'clock))';
-const PERIOD_AT_TIME_RE = new RegExp(`\\b(morning|afternoon|evening)\\s+(at|around|by|before|after)\\s+(${HOUR_PAT})(?!\\s+(?:${MIN_PAT})\\s*(?:a\\.?m\\.?|p\\.?m\\.?|o'clock))(?:\\s+(${MIN_PAT}))?\\b${COMPOUND_MIN_TRAIL}`, 'gi');
-const TIME_IN_PERIOD_RE = new RegExp(`\\b(at|around|by|before|after)\\s+(${HOUR_PAT})(?:\\s+(${MIN_PAT}))?\\s+in\\s+the\\s+(morning|afternoon|evening)\\b`, 'gi');
-const TIME_RANGE_RE = new RegExp(`\\b(${HOUR_PAT})\\s+to\\s+(${HOUR_PAT})\\s+(tomorrow\\s+|this\\s+)?(morning|afternoon|evening)\\b`, 'gi');
-const HOUR_MIN_RE = new RegExp(`\\b(at|around|by|before|after)\\s+(${HOUR_PAT})\\s+(${MIN_PAT})\\b${COMPOUND_MIN_TRAIL}`, 'gi');
-const NUM_WORD_PAT = '(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[-\\s](?:one|two|three|four|five|six|seven|eight|nine))?|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|two|three|four|five|six|seven|eight|nine)';
-const QTY_UNIT_RE = new RegExp(`(?<!\\bpoint(?:\\s+${DIGIT_TOKEN_PAT}){0,3}\\s+)\\b(${NUM_WORD_PAT})\\s+(${UNIT_NOUNS})\\b`, 'gi');
+const DECIMAL_UNIT_RE = new RegExp(`(?:\\b(${PREV_WORD_PAT})\\s+)?\\bpoint\\s+(${DIGIT_TOKEN_PAT}(?:\\s+${DIGIT_TOKEN_PAT}){0,3})\\s+(${DECIMAL_UNIT_NOUNS})\\b`, 'gi');
+const BARE_DECIMAL_LEAD_IN_RE = /^(?:apply|applied|use|used|using|mix|mixed|add|added|put|spray|sprayed|treat|treated|measure|measured|at|of|to|with|about|around|roughly|approximately|just|only|under|over|is|was|are|were|be|per|and|or|plus|minus|down|rate|solution|concentrate)$/;
 
-function formatMinute(min) {
-  if (!min) return '';
-  const key = min.toLowerCase().replace(/\s+/g, ' ');
-  const m = MINUTE_WORDS[key] || MINUTE_WORDS[min.toLowerCase()];
-  return m ? `:${m}` : '';
+function replaceSpokenDecimals(text) {
+  return text.replace(DECIMAL_UNIT_RE, (match, prevWord, seq, unit) => {
+    const digits = seq.toLowerCase().split(/\s+/).map((w) => DIGIT_WORDS[w] ?? '').join('');
+    if (!digits) return match;
+    const suffix = unit.toLowerCase() === 'percent' ? '%' : ` ${unit}`;
+    if (!prevWord) return `0.${digits}${suffix}`;
+    const lowerPrev = prevWord.toLowerCase();
+    if (/^\d+$/.test(prevWord)) return `${prevWord}.${digits}${suffix}`;
+    if (lowerPrev === 'zero') return `0.${digits}${suffix}`;
+    const parsedInt = parseSmallNumber(prevWord);
+    if (parsedInt != null) return `${parsedInt}.${digits}${suffix}`;
+    return BARE_DECIMAL_LEAD_IN_RE.test(lowerPrev) ? `${prevWord} 0.${digits}${suffix}` : match;
+  });
 }
 
 function formatDictationNumbers(rawText) {
@@ -126,45 +123,87 @@ function formatDictationNumbers(rawText) {
   if (!text) return text;
 
   // 1. Mixed half quantities: "one and a half gallons" -> "1.5 gallons", "twenty-one and a half" -> "21.5"
-  text = text.replace(MIXED_HALF_RE, (match, n) => {
-    const val = parseSmallNumber(n);
-    return val != null ? `${val}.5` : match;
-  });
+  text = text.replace(
+    /\b((?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[-\s])?(?:one|two|three|four|five|six|seven|eight|nine)|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+and\s+a\s+half\b/gi,
+    (match, n) => {
+      const val = parseSmallNumber(n);
+      return val != null ? `${val}.5` : match;
+    },
+  );
 
   // 2. Common fractions: "Two thirds" -> "2/3"
   for (const [re, out] of FRACTION_RULES) text = text.replace(re, out);
 
-  // 3. Spoken decimals before percent or measurement units
-  text = text.replace(DECIMAL_UNIT_RE, (match, prevWord, seq, unit) => {
-    const digits = seq.toLowerCase().split(/\s+/).map((w) => DIGIT_WORDS[w] ?? '').join('');
-    if (!digits) return match;
-    const suffix = unit.toLowerCase() === 'percent' ? '%' : ` ${unit}`;
-    if (!prevWord) return `0.${digits}${suffix}`;
-    const lowerPrev = prevWord.toLowerCase();
-    if (LARGE_SCALE_WORD_RE.test(lowerPrev)) return match;
-    if (/^\d+$/.test(prevWord)) return `${prevWord}.${digits}${suffix}`;
-    if (lowerPrev === 'zero') return `0.${digits}${suffix}`;
-    const parsedInt = parseSmallNumber(prevWord);
-    return parsedInt != null ? `${parsedInt}.${digits}${suffix}` : `${prevWord} 0.${digits}${suffix}`;
-  });
+  // 3. Spoken decimals before percent or continuous measurement units ("point five ounces" -> "0.5 ounces")
+  text = replaceSpokenDecimals(text);
 
   // 4. Gate / door / lockbox / keypad / access codes (preserves leading zeros + #/*)
-  text = text.replace(ACCESS_CODE_RE, (_, prefix, seq) => `${prefix}${seq.toLowerCase().split(/[\s-]+/).map((w) => DIGIT_WORDS[w] ?? '').join('')}`);
+  const codeToken = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|pound|hash|star|asterisk)';
+  text = text.replace(
+    new RegExp(`\\b((?:gate|door|garage|lockbox|keypad|access|security|alarm|pin)\\s+code(?:\\s+is)?\\s+)(${codeToken}(?:[\\s-]+${codeToken}){2,7})\\b`, 'gi'),
+    (_, prefix, seq) => {
+      const code = seq.toLowerCase().split(/[\s-]+/).map((w) => DIGIT_WORDS[w] ?? '').join('');
+      return `${prefix}${code}`;
+    },
+  );
 
   // 5. Clock times with explicit AM/PM context (NEVER invent AM/PM when unstated)
-  text = text.replace(PERIOD_AT_TIME_RE, (_, period, prep, hr, min) => `${period} ${prep} ${HOUR_WORDS[hr.toLowerCase()]}${formatMinute(min)} ${period.toLowerCase() === 'morning' ? 'AM' : 'PM'}`);
-  text = text.replace(TIME_IN_PERIOD_RE, (_, prep, hr, min, period) => `${prep} ${HOUR_WORDS[hr.toLowerCase()]}${formatMinute(min)} ${period.toLowerCase() === 'morning' ? 'AM' : 'PM'}`);
-  text = text.replace(TIME_RANGE_RE, (_, h1, h2, dayMod = '', period) => `${HOUR_WORDS[h1.toLowerCase()]}-${HOUR_WORDS[h2.toLowerCase()]} ${period.toLowerCase() === 'morning' ? 'AM' : 'PM'} ${dayMod}${period}`);
-  text = text.replace(HOUR_MIN_RE, (match, prep, hr, min) => {
-    const m = formatMinute(min);
-    return m ? `${prep} ${HOUR_WORDS[hr.toLowerCase()]}${m}` : match;
-  });
+  const hourPat = '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)';
+  const minPat = '(?:fifteen|thirty|forty[-\\s]five|forty|ten|twenty[-\\s]five|twenty|fifty|oh\\s+five|o\\s+five)';
+
+  // "morning at seven [thirty]" / "afternoon at two [thirty]" / "evening at six"
+  const compoundMinTrail = '(?![-\\s]+(?:one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|fifty|a\\.?m\\.?|p\\.?m\\.?|o\'clock))';
+  text = text.replace(
+    new RegExp(`\\b(morning|afternoon|evening)\\s+(at|around|by|before|after)\\s+(${hourPat})(?!\\s+(?:${minPat})\\s*(?:a\\.?m\\.?|p\\.?m\\.?|o'clock))(?:\\s+(${minPat}))?\\b${compoundMinTrail}`, 'gi'),
+    (_, period, prep, hr, min) => {
+      const h = HOUR_WORDS[hr.toLowerCase()];
+      const m = min ? `:${MINUTE_WORDS[min.toLowerCase().replace(/\s+/g, ' ')] || MINUTE_WORDS[min.toLowerCase()]}` : '';
+      const meridiem = period.toLowerCase() === 'morning' ? 'AM' : 'PM';
+      return `${period} ${prep} ${h}${m} ${meridiem}`;
+    },
+  );
+
+  // "at seven [thirty] in the morning/afternoon/evening"
+  text = text.replace(
+    new RegExp(`\\b(at|around|by|before|after)\\s+(${hourPat})(?:\\s+(${minPat}))?\\s+in\\s+the\\s+(morning|afternoon|evening)\\b`, 'gi'),
+    (_, prep, hr, min, period) => {
+      const h = HOUR_WORDS[hr.toLowerCase()];
+      const m = min ? `:${MINUTE_WORDS[min.toLowerCase().replace(/\s+/g, ' ')] || MINUTE_WORDS[min.toLowerCase()]}` : '';
+      const meridiem = period.toLowerCase() === 'morning' ? 'AM' : 'PM';
+      return `${prep} ${h}${m} ${meridiem}`;
+    },
+  );
+
+  // Time ranges with explicit period: "seven to nine tomorrow morning" -> "7-9 AM tomorrow morning"
+  text = text.replace(
+    new RegExp(`\\b(${hourPat})\\s+to\\s+(${hourPat})\\s+(tomorrow\\s+|this\\s+)?(morning|afternoon|evening)\\b`, 'gi'),
+    (_, h1, h2, dayMod = '', period) => {
+      const meridiem = period.toLowerCase() === 'morning' ? 'AM' : 'PM';
+      return `${HOUR_WORDS[h1.toLowerCase()]}-${HOUR_WORDS[h2.toLowerCase()]} ${meridiem} ${dayMod}${period}`;
+    },
+  );
+
+  // Explicit hour+minute without period: "at seven thirty" -> "at 7:30" (no AM/PM invented)
+  text = text.replace(
+    new RegExp(`\\b(at|around|by|before|after)\\s+(${hourPat})\\s+(${minPat})\\b${compoundMinTrail}`, 'gi'),
+    (_, prep, hr, min) => {
+      const h = HOUR_WORDS[hr.toLowerCase()];
+      const m = MINUTE_WORDS[min.toLowerCase().replace(/\s+/g, ' ')] || MINUTE_WORDS[min.toLowerCase()];
+      return m ? `${prep} ${h}:${m}` : _;
+    },
+  );
 
   // 6. Quantities with explicit units: "fifteen minutes" -> "15 minutes"
-  return text.replace(QTY_UNIT_RE, (match, numStr, unit) => {
-    const val = parseSmallNumber(numStr);
-    return val != null ? `${val} ${unit}` : match;
-  });
+  const numWordPat = '(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[-\\s](?:one|two|three|four|five|six|seven|eight|nine))?|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|two|three|four|five|six|seven|eight|nine)';
+  text = text.replace(
+    new RegExp(`(?<!\\b(?:hundred|thousand|million|billion)\\s+point(?:\\s+${DIGIT_TOKEN_PAT}){0,3}\\s+)\\b(${numWordPat})\\s+(${UNIT_NOUNS})\\b`, 'gi'),
+    (match, numStr, unit) => {
+      const val = parseSmallNumber(numStr);
+      return val != null ? `${val} ${unit}` : match;
+    },
+  );
+
+  return text;
 }
 
 /** Keep SMS punctuation GSM-7 safe (160 chars/segment) without stripping accented names like José. */
@@ -177,66 +216,93 @@ function normalizeSmsPunctuation(text) {
     .replace(/\u00A0/g, ' ');
 }
 
-const PROTECTED_NUM_RE = /(?:\$\d[\d,]*(?:\.\d+)?|\b\d+(?:[.:/]\d+)*%?#?\*?)/g;
+const PROTECTED_NUM_RE = /(?:[-−]?\$[-−]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)|(?<!\w)[-−]?\.\d+%?|(?<!\w)[-−]\d+(?:[.:/]\d+)*%?#?\*?|\b\d+(?:[.:/]\d+)*%?#?\*?)/g;
 const NEGATION_WORD_LIST = "not|never|no|none|cannot|nothing|neither|nor|without|don't|doesn't|didn't|won't|can't|couldn't|shouldn't|wouldn't|isn't|aren't|wasn't|weren't|hasn't|haven't|hadn't|mustn't|ain't|dont|doesnt|didnt|wont|cant|couldnt|shouldnt|wouldnt|isnt|arent|wasnt|werent";
-const NEGATION_RE = new RegExp(`\\b(?:${NEGATION_WORD_LIST})\\b`, 'gi');
 const SINGLE_NEGATION_RE = new RegExp(`^(?:${NEGATION_WORD_LIST})$`, 'i');
 const COMMITMENT_WORD_RE = /^(?:may|might|could|should|would|can|will|shall|must|did|do|does|was|were|is|are|been|have|has|had|treat|spray|charge|refund|cancel|promise|guarantee)$/i;
+const NO_CORRECTION_PREV_RE = /^(?:with|there|there's|zero|a|an|the|of|for|in|on|at|to|by|from|and|or|but|if|when|while|after|before)$/i;
+const NO_WAIT_NOUN_RE = /^(?:time|times|list|lists|period|periods|room|rooms|fee|fees|delay|delays)$/i;
 const NAME_LEAD_IN_RE = /^(?:hi|hey|hello|dear|thanks|thank|mr|mrs|ms|miss|dr|with|for|from|ask|tell|call|text|email|named)$/i;
 const FILLER_WORDS = new Set(['um', 'uh', 'er', 'erm', 'ah', 'uhh', 'umm', 'hmm', 'like']);
-const SELF_CORRECTION_MARKERS = [
-  ['no', 'wait'],
-  ['no', 'actually'],
-  ['no', 'sorry'],
-  ['no', 'make', 'that'],
-  ['no', 'scratch', 'that'],
-  ['scratch', 'that'],
-];
+const CORRECTION_PAIR_UNITS = new Set(['am', 'pm', 'percent', 'gallon', 'gallons', 'gal', 'gals', 'ounce', 'ounces', 'oz', 'pound', 'pounds', 'lb', 'lbs', 'minute', 'minutes', 'min', 'mins', 'hour', 'hours', 'hr', 'hrs', 'day', 'days', 'week', 'weeks', 'month', 'months', 'dollar', 'dollars']);
+const NUMERIC_TOKEN_RE = /^(?:-?\$?-?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[.:/]\d+)*%?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)$/;
+const SELF_CORRECTION_MARKERS = [['no', 'wait'], ['no', 'actually'], ['no', 'sorry'], ['no', 'make', 'that'], ['no', 'scratch', 'that'], ['scratch', 'that']];
 
-const SELF_CORRECTION_NO_RE = /\bno,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)\b/gi;
-const DISCARDED_NUM_BEFORE_CORRECTION_RE = /(?:\$\d[\d,]*(?:\.\d+)?|\b\d+(?:[.:/]\d+)*%?#?\*?)(?:\s*(?:am|pm))?\s*,?\s*(?:no,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)|actually,?\s+(?:make\s+that|let'?s\s+do)?|scratch\s+that)/gi;
+const DISCARDED_NUM_BEFORE_CORRECTION_RE = /(?:[-−]?\$[-−]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)|(?<!\w)[-−]?\.\d+%?|(?<!\w)[-−]\d+(?:[.:/]\d+)*%?#?\*?|\b\d+(?:[.:/]\d+)*%?#?\*?)(?:\s*(?:am|pm))?\s*,?\s*(?:no,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)|actually,?\s+(?:make\s+that|let'?s\s+do)?|scratch\s+that)/gi;
 
-function countFactualNegations(text) {
-  return (String(text || '').replace(SELF_CORRECTION_NO_RE, '').match(NEGATION_RE) || []).length;
+function cleanWordToken(tok, caseSensitive = false) {
+  const leadRe = caseSensitive ? /^[^A-Za-z0-9$#*.-]+/ : /^[^a-z0-9$#*.-]+/;
+  const trailRe = caseSensitive ? /[^A-Za-z0-9%#*]+$/ : /[^a-z0-9%#*]+$/;
+  return tok
+    .replace(leadRe, '')
+    .replace(/^-+(?![$\d]|\.\d)/, '')
+    .replace(/^\.+(?=\D|$)/, '')
+    .replace(trailRe, '');
 }
 
 function tokenizeWords(text) {
   return String(text || '')
     .toLowerCase()
     .replace(/[\u2018\u2019]/g, "'")
-    .split(/[\s—–-]+/)
-    .map((tok) => tok.replace(/^[^a-z0-9$#*]+|[^a-z0-9%#*]+$/g, ''))
+    .replace(/\u2212/g, '-')
+    .split(/[\s—–]+/)
+    .flatMap((part) => part.split(/(?<=[a-z0-9])-(?=[a-z0-9])/))
+    .map((tok) => cleanWordToken(tok, false))
     .filter(Boolean);
 }
 
 function tokenizeRawWords(text) {
   return String(text || '')
     .replace(/[\u2018\u2019]/g, "'")
-    .split(/[\s—–-]+/)
-    .map((tok) => tok.replace(/^[^A-Za-z0-9$#*]+|[^A-Za-z0-9%#*]+$/g, ''))
+    .replace(/\u2212/g, '-')
+    .split(/[\s—–]+/)
+    .flatMap((part) => part.split(/(?<=[A-Za-z0-9])-(?=[A-Za-z0-9])/))
+    .map((tok) => cleanWordToken(tok, true))
     .filter(Boolean);
 }
 
-function markSelfCorrectionSpans(tokens) {
-  const skippable = new Set();
+function findSelfCorrectionSpans(tokens) {
+  const spans = [];
   for (let i = 0; i < tokens.length; i += 1) {
     const marker = SELF_CORRECTION_MARKERS.find((seq) => seq.every((w, k) => tokens[i + k] === w));
     if (!marker) continue;
-    for (let k = 0; k < marker.length; k += 1) skippable.add(i + k);
-    for (let back = 1; back <= 2 && i - back >= 0; back += 1) {
-      const prev = tokens[i - back];
-      if (SINGLE_NEGATION_RE.test(prev) || COMMITMENT_WORD_RE.test(prev)) break;
-      skippable.add(i - back);
-    }
+    const markerEnd = i + marker.length;
+    if (i === 0 || markerEnd >= tokens.length) continue;
+    const prev = tokens[i - 1];
+    if (SINGLE_NEGATION_RE.test(prev) || COMMITMENT_WORD_RE.test(prev) || NO_CORRECTION_PREV_RE.test(prev)) continue;
+    if (marker[0] === 'no' && marker[1] === 'wait' && NO_WAIT_NOUN_RE.test(tokens[markerEnd])) continue;
+    const hasPairUnit = i >= 2 && CORRECTION_PAIR_UNITS.has(prev) && NUMERIC_TOKEN_RE.test(tokens[i - 2]);
+    spans.push({ start: hasPairUnit ? i - 2 : i - 1, end: markerEnd, markerStart: i });
   }
-  return skippable;
+  return spans;
 }
 
-function canSkipSlice(tokens, from, to, correctionSpans) {
-  for (let idx = from; idx < to; idx += 1) {
-    if (correctionSpans.has(idx) || FILLER_WORDS.has(tokens[idx])) continue;
-    if (tokens[idx] === 'you' && idx + 1 < to && tokens[idx + 1] === 'know') {
+function countFactualNegations(tokens, correctionSpans = []) {
+  const markerIndices = new Set();
+  for (const s of correctionSpans) {
+    for (let idx = s.markerStart; idx < s.end; idx += 1) markerIndices.add(idx);
+  }
+  let count = 0;
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (!markerIndices.has(i) && SINGLE_NEGATION_RE.test(tokens[i])) count += 1;
+  }
+  return count;
+}
+
+function canSkipSlice(tokens, from, to, correctionByStart) {
+  let idx = from;
+  while (idx < to) {
+    const spanEnd = correctionByStart.get(idx);
+    if (spanEnd != null && spanEnd <= to) {
+      idx = spanEnd;
+      continue;
+    }
+    if (FILLER_WORDS.has(tokens[idx])) {
       idx += 1;
+      continue;
+    }
+    if (tokens[idx] === 'you' && idx + 1 < to && tokens[idx + 1] === 'know') {
+      idx += 2;
       continue;
     }
     return false;
@@ -293,43 +359,45 @@ function isVerifiedNameReplacement(rawTokens, lowerTokens, idx, afterTok, nameSe
  * self-corrections. Any reordered or substituted content word (such as moving
  * "Do not" between clauses or turning "may" into "will") is rejected.
  */
-function preservesWordOrder(before, after, verifiedNames = []) {
-  const b = tokenizeWords(before);
-  const rawB = tokenizeRawWords(before);
-  const a = tokenizeWords(after);
+function preservesWordOrder(b, rawB, a, spans, verifiedNames) {
   if (!a.length) return false;
-  const correctionSpans = markSelfCorrectionSpans(b);
+  const correctionByStart = new Map(spans.map((s) => [s.start, s.end]));
   const nameSet = buildNameSet(verifiedNames);
   let j = 0;
   for (const tok of a) {
     let matched = -1;
-    for (let k = j; k < b.length; k += 1) {
-      if ((b[k] === tok || isVerifiedNameReplacement(rawB, b, k, tok, nameSet)) && canSkipSlice(b, j, k, correctionSpans)) {
+    let k = j;
+    while (k < b.length) {
+      if ((b[k] === tok || isVerifiedNameReplacement(rawB, b, k, tok, nameSet)) && canSkipSlice(b, j, k, correctionByStart)) {
         matched = k;
         break;
       }
-      if (b[k] === 'you' && b[k + 1] === 'know') { k += 1; continue; }
-      if (!correctionSpans.has(k) && !FILLER_WORDS.has(b[k])) break;
+      const spanEnd = correctionByStart.get(k);
+      if (spanEnd != null) { k = spanEnd; continue; }
+      if (b[k] === 'you' && b[k + 1] === 'know') { k += 2; continue; }
+      if (!FILLER_WORDS.has(b[k])) break;
+      k += 1;
     }
     if (matched < 0) return false;
     j = matched + 1;
   }
-  return canSkipSlice(b, j, b.length, correctionSpans);
+  return canSkipSlice(b, j, b.length, correctionByStart);
 }
 
 /**
  * Rejects an LLM cleanup output if it silently dropped or mutated any numeric
- * token (dollar amounts, gate codes, times, fractions, percentages), dropped a
- * negation, or reordered/substituted non-filler words ("Do not treat front.
- * Treat back." -> "Treat front. Do not treat back.").
+ * token (dollar amounts, signs, gate codes, times, fractions, percentages),
+ * dropped a negation, or reordered/substituted non-filler words ("Do not treat
+ * front. Treat back." -> "Treat front. Do not treat back.").
  */
 function validateProtectedFacts(before, after, { verifiedNames = [] } = {}) {
   const b = String(before || '');
   const a = String(after || '');
   if (!a.trim()) return false;
 
-  const beforeNums = b.replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, '').match(PROTECTED_NUM_RE) || [];
-  const afterNums = a.match(PROTECTED_NUM_RE) || [];
+  const normNum = (tok) => tok.replace(/\u2212/g, '-');
+  const beforeNums = (b.replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, '').match(PROTECTED_NUM_RE) || []).map(normNum);
+  const afterNums = (a.match(PROTECTED_NUM_RE) || []).map(normNum);
   const afterCounts = new Map();
   for (const tok of afterNums) afterCounts.set(tok, (afterCounts.get(tok) || 0) + 1);
   for (const tok of beforeNums) {
@@ -338,11 +406,12 @@ function validateProtectedFacts(before, after, { verifiedNames = [] } = {}) {
     afterCounts.set(tok, n - 1);
   }
 
-  const beforeNegs = countFactualNegations(b);
-  const afterNegs = countFactualNegations(a);
-  if (afterNegs < beforeNegs) return false;
+  const beforeTokens = tokenizeWords(b);
+  const afterTokens = tokenizeWords(a);
+  const correctionSpans = findSelfCorrectionSpans(beforeTokens);
+  if (countFactualNegations(afterTokens) < countFactualNegations(beforeTokens, correctionSpans)) return false;
 
-  return preservesWordOrder(b, a, verifiedNames);
+  return preservesWordOrder(beforeTokens, tokenizeRawWords(b), afterTokens, correctionSpans, verifiedNames);
 }
 
 function formatDictationDeterministic(rawText, { channel = 'general' } = {}) {

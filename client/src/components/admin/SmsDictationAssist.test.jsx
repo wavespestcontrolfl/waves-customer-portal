@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import SmsDictationAssist, { useSmsComposerDictation } from './SmsDictationAssist';
@@ -143,5 +143,112 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Use raw text' }));
     expect(textarea).toHaveValue('Hello world um see you tomorrow at 7 AM');
+  });
+
+  test('clears Undo and Tidy after a programmatic edit (paragraph break or suggestion) so Tidy cannot fire on stale state', async () => {
+    mockDictationState = { ...mockDictationState, tidyAvailable: true };
+
+    render(<ComposerHarness />);
+    const textarea = screen.getByLabelText('SMS body');
+    textarea.focus();
+    textarea.setSelectionRange(11, 11);
+
+    await waitFor(() => expect(typeof lastTranscriptCallback).toBe('function'));
+    lastTranscriptCallback('Hi Toma, see you at 7 AM', {
+      suggestions: [{ found: 'Toma', options: ['Thomas'] }],
+    });
+
+    await waitFor(() => expect(screen.getByTestId('dictation-tidy-btn')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Thomas' }));
+    await waitFor(() => expect(screen.queryByTestId('dictation-tidy-btn')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Undo dictation' })).toBeNull();
+    expect(textarea).toHaveValue('Hello world Hi Thomas, see you at 7 AM');
+
+    // A paragraph break after dictation also invalidates Undo/Tidy.
+    lastTranscriptCallback('all set');
+    await waitFor(() => expect(screen.getByTestId('dictation-tidy-btn')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Paragraph' }));
+    await waitFor(() => expect(screen.queryByTestId('dictation-tidy-btn')).toBeNull());
+  });
+
+  test('unmounting while Tidy is in flight aborts the request and never writes to an external draft store', async () => {
+    localStorage.setItem('waves_admin_token', 'staff-jwt');
+    let resolveFetch;
+    const fetchMock = vi.fn(() => new Promise((resolve) => { resolveFetch = resolve; }));
+    vi.stubGlobal('fetch', fetchMock);
+    mockDictationState = { ...mockDictationState, tidyAvailable: true };
+
+    const externalWrites = [];
+    function ExternalDraftHarness() {
+      const [msgBody, setMsgBodyState] = useState('Hello');
+      const smsComposerRef = useRef(null);
+      const setMsgBody = useCallback((next) => {
+        setMsgBodyState((prev) => {
+          const val = typeof next === 'function' ? next(prev) : next;
+          externalWrites.push(val);
+          return val;
+        });
+      }, []);
+      const dict = useSmsComposerDictation({
+        selectedCustomerId: 'cust-1',
+        toNumber: '+19415550100',
+        msgBody,
+        smsComposerRef,
+        setMsgBody,
+      });
+      return (
+        <div>
+          <textarea ref={smsComposerRef} aria-label="SMS body" value={msgBody} onChange={(e) => setMsgBody(e.target.value)} />
+          <SmsDictationAssist dict={dict} />
+        </div>
+      );
+    }
+
+    const { unmount } = render(<ExternalDraftHarness />);
+    await waitFor(() => expect(typeof lastTranscriptCallback).toBe('function'));
+    lastTranscriptCallback('um see you soon');
+    await waitFor(() => expect(screen.getByTestId('dictation-tidy-btn')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('dictation-tidy-btn'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const writesBeforeUnmount = externalWrites.length;
+    const abortSignal = fetchMock.mock.calls[0][1]?.signal;
+
+    unmount();
+    expect(abortSignal?.aborted).toBe(true);
+
+    resolveFetch({ ok: true, json: async () => ({ text: 'See you soon.', cleaned: true }) });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(externalWrites.length).toBe(writesBeforeUnmount);
+  });
+
+  test('Tidy refreshes money warnings so Use $60 replaces capitalized tidied text', async () => {
+    localStorage.setItem('waves_admin_token', 'staff-jwt');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        text: 'Sixty dollars per application.',
+        cleaned: true,
+        money: { changes: [{ from: 'Sixty dollars', to: '$60' }], ambiguous: [] },
+      }),
+    }));
+    mockDictationState = { ...mockDictationState, tidyAvailable: true };
+
+    render(<ComposerHarness />);
+    const textarea = screen.getByLabelText('SMS body');
+    fireEvent.change(textarea, { target: { value: '' } });
+
+    await waitFor(() => expect(typeof lastTranscriptCallback).toBe('function'));
+    lastTranscriptCallback('um sixty dollars per application', {
+      money: { changes: [{ from: 'sixty dollars', to: '$60' }], ambiguous: [] },
+    });
+
+    await waitFor(() => expect(textarea).toHaveValue('um sixty dollars per application'));
+    fireEvent.click(await screen.findByTestId('dictation-tidy-btn'));
+    await waitFor(() => expect(textarea).toHaveValue('Sixty dollars per application.'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use $60' }));
+    await waitFor(() => expect(textarea).toHaveValue('$60 per application.'));
   });
 });
