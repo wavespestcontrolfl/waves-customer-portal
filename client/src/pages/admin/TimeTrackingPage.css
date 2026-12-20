@@ -1,4 +1,7 @@
 html.admin-app {
+  --staff-action: var(--waves-gold);
+  --staff-action-border: var(--waves-gold-border);
+  --staff-action-ink: var(--waves-gold-ink);
   --staff-bg: #f3f7fa;
   --staff-card: #ffffff;
   --staff-subtle: #edf5fb;

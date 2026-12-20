@@ -1,3 +1,4 @@
+import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import DocumentEditor from './DocumentEditor';
@@ -15,10 +16,10 @@ function DocumentFilters({ search, onSearch, kind, onKind, at, onAt, canManage }
   return (
     <div style={{ ...compactBox, display: 'grid', gap: 10 }}>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: 10 }}>
-        <label style={compactFieldStyle}>
-          <span style={{ fontWeight: 600, color: D.accent }}>Search documents</span>
-          <input type="search" style={inputStyle} value={search} onChange={e => onSearch(e.target.value)} placeholder="PTO, vehicle release, complaints…" />
-        </label>
+        <span className="relative block min-w-0 self-end">
+          <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary" />
+          <input type="search" aria-label="Search documents" enterKeyHint="search" style={{ ...inputStyle, paddingLeft: 40, fontSize: 16 }} value={search} onChange={e => onSearch(e.target.value)} />
+        </span>
         <label style={compactFieldStyle}>
           <span style={{ fontWeight: 600, color: D.accent }}>Document type</span>
           <select style={inputStyle} value={kind} onChange={e => onKind(e.target.value)}>
@@ -32,11 +33,11 @@ function DocumentFilters({ search, onSearch, kind, onKind, at, onAt, canManage }
       {canManage && (
         <div style={{ display: 'grid', gap: 8 }}>
           <div style={{ ...row, justifyContent: 'space-between' }}>
-            <button type="button" style={{ ...buttonStyle, padding: '6px 12px', minHeight: 40, fontSize: 14 }} aria-expanded={showHistory} onClick={() => setShowHistory(v => !v)}>
+            <button type="button" style={{ ...buttonStyle, padding: '6px 12px', minHeight: 44, fontSize: 14 }} aria-expanded={showHistory} onClick={() => setShowHistory(v => !v)}>
               {showHistory ? 'Hide history filter' : at ? 'History filter (active)' : 'History filter'}
             </button>
             {at && (
-              <button type="button" style={{ ...buttonStyle, padding: '6px 12px', minHeight: 40, fontSize: 14 }} onClick={() => onAt('')}>
+              <button type="button" style={{ ...buttonStyle, padding: '6px 12px', minHeight: 44, fontSize: 14 }} onClick={() => onAt('')}>
                 Clear date
               </button>
             )}
