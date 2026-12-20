@@ -34,6 +34,7 @@ import {
   ProductNameButton,
   ProductStock,
   adminFetch,
+  unitText,
 } from "./inventoryCompactHelpers";
 import ProductStockPanel from "./ProductStockPanel";
 import {
@@ -56,12 +57,6 @@ import {
   Field,
   cn,
 } from "../../components/ui";
-// One key per Manual Adjustment draft: the server applies a draft once, so a
-// repeat send (a double tap, a retry after a lost reply) never adds stock twice.
-function newAdjustmentKey() {
-  return globalThis.crypto?.randomUUID?.()
-    ?? `adj-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-}
 function safeExternalHref(value) {
   try {
     const url = new URL(String(value || ""));
@@ -3908,70 +3903,6 @@ function ExpandedProduct({
   const [vendorId, setVendorId] = useState(vendors[0]?.id || "");
   const [price, setPrice] = useState("");
   const [qty, setQty] = useState("");
-  const [stockSaves, setStockSaves] = useState(0);
-  const [adjustForm, setAdjustForm] = useState(() => ({
-    movementType: "restock",
-    quantity: "",
-    unit: product.inventoryUnit || "oz",
-    lotNumber: "",
-    reason: "",
-    note: "",
-    idempotencyKey: newAdjustmentKey(),
-  }));
-  const [adjusting, setAdjusting] = useState(false);
-  const adjustingRef = useRef(false);
-  useEffect(() => {
-    setAdjustForm((f) => ({
-      ...f,
-      unit: product.inventoryUnit || f.unit || "oz",
-    }));
-  }, [product.inventoryUnit]);
-
-  const submitAdjustment = async () => {
-    // One send at a time: a second tap while the first is saving does nothing.
-    if (adjustingRef.current) return;
-    if (!adjustForm.quantity || !adjustForm.unit) {
-      showToast?.("Amount and unit required");
-      return;
-    }
-    adjustingRef.current = true;
-    setAdjusting(true);
-    try {
-      await adminFetch(`/admin/inventory/${product.id}/adjust`, {
-        method: "POST",
-        body: JSON.stringify({
-          ...adjustForm,
-          quantity: Number(adjustForm.quantity),
-        }),
-      });
-      showToast?.("Inventory adjusted");
-      setAdjustForm((f) => ({
-        ...f,
-        quantity: "",
-        lotNumber: "",
-        reason: "",
-        note: "",
-        idempotencyKey: newAdjustmentKey(),
-      }));
-      setStockSaves((n) => n + 1);
-      onInventoryChanged?.();
-    } catch (e) {
-      // A failure keeps the draft's key, so sending it again cannot apply it
-      // twice. A 409 ends the draft (its key was already saved with other
-      // values, or the save did not verify): start a new one, show the history.
-      if (e.status === 409) {
-        showToast?.("Not applied. Check Movement History: an earlier send of this adjustment may already be saved.");
-        setAdjustForm((f) => ({ ...f, quantity: "", idempotencyKey: newAdjustmentKey() }));
-        setStockSaves((n) => n + 1);
-        onInventoryChanged?.();
-      } else {
-        showToast?.(`Failed: ${e.message}`);
-      }
-    } finally {
-      adjustingRef.current = false;
-      setAdjusting(false);
-    }
-  };
   const queueRefresh = async (vendorPricing) => {
     try {
       const data = await adminFetch(
@@ -4011,7 +3942,7 @@ function ExpandedProduct({
           Stock:{" "}
           <span>
             {product.inventoryOnHand != null
-              ? <>{product.inventoryOnHand} {product.inventoryUnit}</>
+              ? <>{product.inventoryOnHand} {unitText(product.inventoryUnit)}</>
               : "not set"}
           </span>
         </span>
@@ -4019,7 +3950,7 @@ function ExpandedProduct({
           <span className="text-ink-secondary">
             Low at:{" "}
             <span className="text-zinc-900">
-              {product.lowStockThreshold} {product.inventoryUnit}
+              {product.lowStockThreshold} {unitText(product.inventoryUnit)}
             </span>
           </span>
         )}
@@ -4195,98 +4126,11 @@ function ExpandedProduct({
         </div>
       )}{" "}
       {canAuthor && (
-        <ProductStockPanel product={product} saves={stockSaves}>
-          <Card className="p-3">
-            {" "}
-            <div className="text-ui-body text-ink-secondary mb-[8px]">
-              Manual Adjustment
-            </div>{" "}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-[8px]">
-              {" "}
-              <Select
-                value={adjustForm.movementType}
-                onChange={(e) =>
-                  setAdjustForm((f) => ({
-                    ...f,
-                    movementType: e.target.value,
-                  }))
-                }
-              >
-                {" "}
-                <option value="restock">Restock</option>{" "}
-                <option value="correction">Correction</option>{" "}
-                <option value="damaged_lost">Damaged/Lost</option>{" "}
-              </Select>{" "}
-              <div className="flex gap-[6px]">
-                {" "}
-                <Input
-                  value={adjustForm.quantity}
-                  onChange={(e) =>
-                    setAdjustForm((f) => ({
-                      ...f,
-                      quantity: e.target.value,
-                    }))
-                  }
-                  type="number"
-                  step="0.0001"
-                  placeholder="Amount"
-                  className="w-full"
-                />{" "}
-                <Input
-                  value={adjustForm.unit}
-                  onChange={(e) =>
-                    setAdjustForm((f) => ({
-                      ...f,
-                      unit: e.target.value,
-                    }))
-                  }
-                  placeholder="unit"
-                  className="w-[70px]"
-                />{" "}
-              </div>{" "}
-              <Input
-                value={adjustForm.lotNumber}
-                onChange={(e) =>
-                  setAdjustForm((f) => ({
-                    ...f,
-                    lotNumber: e.target.value,
-                  }))
-                }
-                placeholder="Lot number"
-              />{" "}
-              <Input
-                value={adjustForm.reason}
-                onChange={(e) =>
-                  setAdjustForm((f) => ({
-                    ...f,
-                    reason: e.target.value,
-                  }))
-                }
-                placeholder="Reason"
-              />{" "}
-              <Input
-                value={adjustForm.note}
-                onChange={(e) =>
-                  setAdjustForm((f) => ({
-                    ...f,
-                    note: e.target.value,
-                  }))
-                }
-                placeholder="Note"
-                className="col-span-full"
-              />{" "}
-            </div>{" "}
-            <Button
-              onClick={submitAdjustment}
-              variant="primary"
-              className="mt-[8px] w-full"
-              disabled={adjusting}
-            >
-              {adjusting ? "Applying…" : "Apply Adjustment"}
-            </Button>{" "}
-          </Card>
-        </ProductStockPanel>
+        <ProductStockPanel
+          product={product}
+          showToast={showToast}
+          onInventoryChanged={onInventoryChanged}
+        />
       )}
     </div>
   );

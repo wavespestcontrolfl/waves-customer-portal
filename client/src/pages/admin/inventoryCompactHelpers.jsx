@@ -38,8 +38,10 @@ export function LoadRetry({ what, error, onRetry }) {
 }
 
 const formatStatCount = (value) => (value == null ? "—" : String(value));
+// Units are stored the way the server spells them (fl_oz). People read "fl oz".
+export const unitText = (unit) => String(unit || "").replace(/_/g, " ");
 const formatStockText = (p) =>
-  p.inventoryOnHand == null ? "—" : `${p.inventoryOnHand}${p.inventoryUnit ? ` ${p.inventoryUnit}` : ""}`;
+  p.inventoryOnHand == null ? "—" : `${p.inventoryOnHand} ${unitText(p.inventoryUnit)}`.trim();
 const isOpenOrUnknown = (value) => value == null || value > 0;
 
 export function ProductNameButton({ product, expanded, canAuthor }) {

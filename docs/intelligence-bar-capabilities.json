@@ -24335,12 +24335,12 @@
       "status": "unmapped"
     },
     {
-      "id": "908c564144c266ec4cd84096",
-      "module": "InventoryPage.jsx",
+      "id": "ad6190f533164d77b414daa8",
+      "module": "ProductStockPanel.jsx",
       "ui": {
-        "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 3291,
-        "handler": "submitAdjustment"
+        "file": "client/src/pages/admin/ProductStockPanel.jsx",
+        "line": 59,
+        "handler": "save"
       },
       "operation": {
         "method": "POST",
@@ -24349,7 +24349,7 @@
       },
       "baselineFingerprint": "_BmD2SkFWZAlZQsl8So_OFFIvyDsEPg2jrIRPgES97Y",
       "status": "partially_verified",
-      "reviewedFingerprint": "_BmD2SkFWZAlZQsl8So_OFFIvyDsEPg2jrIRPgES97Y",
+      "reviewedFingerprint": "NTqXd0GydhW-5Rc0psz0Xr22iKGriZy7vnsL4RVkPdU",
       "tools": [
         "adjust_stock"
       ],
@@ -24370,7 +24370,8 @@
       "evidence": [
         "server/tests/intelligence-bar-inventory-db.test.js",
         "client/src/pages/admin/InventoryPage.ib-refresh.test.jsx",
-        "docs/intelligence-bar-inventory-workflows.md"
+        "docs/intelligence-bar-inventory-workflows.md",
+        "client/src/pages/admin/InventoryPage.stock-count.test.jsx"
       ]
     },
     {
