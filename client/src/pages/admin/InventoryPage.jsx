@@ -437,16 +437,18 @@ function LawnFactsTab({ showToast }) {
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
   const [statusFilter, setStatusFilter] = useState("all");
+  const [loadError, setLoadError] = useState(null);
   const load = useCallback(() => {
     setLoading(true);
     adminFetch("/admin/inventory/lawn-outline-facts")
       .then((data) => {
         setFacts(data.facts || []);
         setSummary(data.summary || null);
+        setLoadError(null);
       })
-      .catch((err) => showToast(`Load failed: ${err.message}`))
+      .catch((err) => setLoadError(err.message))
       .finally(() => setLoading(false));
-  }, [showToast]);
+  }, []);
   useEffect(() => {
     load();
   }, [load]);
@@ -532,6 +534,7 @@ function LawnFactsTab({ showToast }) {
   };
   if (loading)
     return <ActionFeedback>Loading lawn product facts...</ActionFeedback>;
+  if (loadError) return <LoadRetry what="lawn product facts" error={loadError} onRetry={load} />;
   const visibleFacts =
     statusFilter === "all"
       ? facts
@@ -543,14 +546,14 @@ function LawnFactsTab({ showToast }) {
     <div>
       <Card className="p-5 mb-3 grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-[12px]">
         {[
-          ["Protocol Products", summary?.total || 0],
-          ["Approved", summary?.approved || 0],
-          ["Ready", summary?.ready_to_approve || 0],
-          ["Needs Facts", summary?.needs_facts || 0],
-          ["Missing", summary?.missing_product || 0],
-        ].map(([label, value]) => (
+          ["Protocol Products", "total"],
+          ["Approved", "approved"],
+          ["Ready", "ready_to_approve"],
+          ["Needs Facts", "needs_facts"],
+          ["Missing", "missing_product"],
+        ].map(([label, key]) => (
           <div key={label}>
-            <div className="text-22 font-medium text-zinc-900 u-nums">{value}</div>
+            <div className="text-22 font-medium text-zinc-900 u-nums">{summary?.[key] || 0}</div>
             <div className="text-ui-body text-ink-secondary">{label}</div>
           </div>
         ))}
@@ -558,14 +561,10 @@ function LawnFactsTab({ showToast }) {
 
       {missingFieldEntries.length > 0 && (
         <Card className="p-5 mb-3">
-          <div className="text-ui-body font-medium text-zinc-900 mb-[10px]">
-            Most Common Readiness Gaps
-          </div>
+          <div className="text-ui-body font-medium text-zinc-900 mb-[10px]">Most Common Readiness Gaps</div>
           <div className="flex gap-[8px] flex-wrap">
             {missingFieldEntries.map(([field, count]) => (
-              <Badge key={field} tone="warn">
-                {field} · {count}
-              </Badge>
+              <Badge key={field} tone="warn">{field} · {count}</Badge>
             ))}
           </div>
         </Card>
@@ -795,13 +794,17 @@ function LawnContentModulesTab({ showToast }) {
   const [selectedKey, setSelectedKey] = useState("all");
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
+  const [loadError, setLoadError] = useState(null);
   const load = useCallback(() => {
     setLoading(true);
     adminFetch("/admin/service-outlines/content-modules")
-      .then((data) => setModules(data.modules || []))
-      .catch((err) => showToast(`Load failed: ${err.message}`))
+      .then((data) => {
+        setModules(data.modules || []);
+        setLoadError(null);
+      })
+      .catch((err) => setLoadError(err.message))
       .finally(() => setLoading(false));
-  }, [showToast]);
+  }, []);
   useEffect(() => {
     load();
   }, [load]);
@@ -847,19 +850,12 @@ function LawnContentModulesTab({ showToast }) {
   };
   if (loading)
     return <ActionFeedback>Loading lawn content modules...</ActionFeedback>;
+  if (loadError) return <LoadRetry what="lawn content" error={loadError} onRetry={load} />;
   return (
     <div>
       <Card className="p-5 mb-3">
         <div className="flex justify-between gap-[12px] flex-wrap items-center">
-          <div>
-            <div className="text-18 font-medium text-zinc-900">
-              Lawn Outline Content Library
-            </div>
-            <div className="text-ui-body text-ink-secondary mt-[4px]">
-              These approved modules power the public page, estimate packet, and
-              service-report language.
-            </div>
-          </div>
+          <div className="text-18 font-medium text-zinc-900">Lawn Outline Content Library</div>
           <Select
             value={selectedKey}
             onChange={(e) => setSelectedKey(e.target.value)}
@@ -1647,19 +1643,24 @@ function WaveGuardForecastTab({
   const [loading, setLoading] = useState(true);
   const loadSequence = useRef(0);
   const [creatingId, setCreatingId] = useState("");
+  const [loadError, setLoadError] = useState(null);
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
     setLoading(true);
     try {
       const data = await adminFetch(`/admin/inventory/waveguard-forecast?days=${encodeURIComponent(days)}`);
-      if (sequence === loadSequence.current) setForecast(data.forecast || null);
+      if (sequence !== loadSequence.current) return;
+      setForecast(data.forecast || null);
+      setLoadError(null);
     } catch (err) {
-      if (sequence === loadSequence.current)
-        showToast(`Forecast failed: ${err.message}`);
+      if (sequence !== loadSequence.current) return;
+      // The old window's counts must not stand as the new window's.
+      setForecast(null);
+      setLoadError(err.message);
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [days, showToast]);
+  }, [days]);
   useEffect(() => {
     void load();
     return () => {
@@ -1737,31 +1738,13 @@ function WaveGuardForecastTab({
       {forecast && (
         <div className="flex gap-[10px] flex-wrap mb-[14px]">
           {[
-            {
-              label: "Appointments",
-              value: forecast.serviceCount || 0,
-            },
-            {
-              label: "Products",
-              value: forecast.productCount || 0,
-            },
-            {
-              label: "Short",
-              value: counts.short || 0,
-              // Main: red when short, green (no kit equivalent) otherwise.
-              tone: counts.short > 0 ? "alert" : "neutral",
-            },
-            {
-              label: "Warnings",
-              value: counts.warning || 0,
-              tone: counts.warning > 0 ? "warn" : "neutral",
-            },
-            {
-              label: "Unit Review",
-              value: counts.unit_mismatch || 0,
-              tone: counts.unit_mismatch > 0 ? "warn" : "neutral",
-            },
-          ].map((item) => (
+            { label: "Appointments", value: forecast.serviceCount },
+            { label: "Products", value: forecast.productCount },
+            // Main: red when short, green (no kit equivalent) otherwise.
+            { label: "Short", value: counts.short, alarm: "alert" },
+            { label: "Warnings", value: counts.warning, alarm: "warn" },
+            { label: "Unit Review", value: counts.unit_mismatch, alarm: "warn" },
+          ].map(({ label, value = 0, alarm }) => ({ label, value, tone: value > 0 ? alarm : undefined })).map((item) => (
             <Card
               key={item.label}
               className={cn(
@@ -1789,6 +1772,8 @@ function WaveGuardForecastTab({
 
       {loading ? (
         <ActionFeedback>Building forecast...</ActionFeedback>
+      ) : loadError ? (
+        <LoadRetry what="the forecast" error={loadError} onRetry={load} />
       ) : products.length === 0 ? (
         <div className="text-ink-secondary text-ui-body">
           No forecasted WaveGuard product demand in this window.
@@ -2161,17 +2146,19 @@ function UnitReviewTab({ showToast }) {
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState("");
   const [drafts, setDrafts] = useState({});
+  const [loadError, setLoadError] = useState(null);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const result = await adminFetch("/admin/inventory/unit-review?days=7");
       setData(result);
+      setLoadError(null);
     } catch (err) {
-      showToast(`Unit review failed: ${err.message}`);
+      setLoadError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, []);
   useEffect(() => {
     load();
   }, [load]);
@@ -2206,21 +2193,18 @@ function UnitReviewTab({ showToast }) {
   return (
     <Card className="p-5 mb-3">
       <div className="flex justify-between gap-[12px] flex-wrap mb-[14px]">
-        <div>
-          <h3 className="m-0 text-zinc-900">Inventory unit review</h3>
-          <p className="[margin:4px_0_0] text-ink-secondary text-ui-body">
-            Clean up unsupported, missing, and ambiguous inventory units before
-            they affect forecast or closeout math.
-          </p>
-        </div>
+        <h3 className="m-0 text-zinc-900">Inventory unit review</h3>
         <Button onClick={load} disabled={loading} variant="secondary">
           Refresh
         </Button>
       </div>
 
+      {data.forecastError && <p className="m-0 mb-[12px] text-warn-fg text-ui-body">Lawn schedule: {data.forecastError}</p>}
       {loading ? (
         <ActionFeedback>Loading unit review...</ActionFeedback>
-      ) : products.length === 0 && forecastRows.length === 0 ? (
+      ) : loadError ? (
+        <LoadRetry what="the unit review" error={loadError} onRetry={load} />
+      ) : products.length === 0 && forecastRows.length === 0 && !data.forecastError ? (
         <div className="text-zinc-900 text-ui-body">
           No inventory unit issues found.
         </div>
@@ -3013,6 +2997,7 @@ function RestockRequestsTab({
   // unpinned render. A saved request always includes its terminal state.
   const queueStatus = requestId ? "all" : status;
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const loadSequence = useRef(0);
   const [receivingId, setReceivingId] = useState("");
   const [receiveDrafts, setReceiveDrafts] = useState({});
@@ -3068,28 +3053,33 @@ function RestockRequestsTab({
     setLoading(true);
     try {
       const data = await adminFetch(`/admin/inventory/restock-requests?status=${encodeURIComponent(queueStatus)}${requestId ? `&requestId=${encodeURIComponent(requestId)}` : ""}`);
-      if (sequence === loadSequence.current) {
-        setRequests(data.requests || []);
-      }
+      if (sequence !== loadSequence.current) return;
+      setRequests(data.requests || []);
+      setLoadError(null);
     } catch (err) {
-      if (sequence === loadSequence.current)
-        showToast(`Failed to load restock requests: ${err.message}`);
+      if (sequence === loadSequence.current) setLoadError(err.message);
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [queueStatus, showToast, requestId]);
+  }, [queueStatus, requestId]);
 
   useEffect(() => {
     void load();
     return () => {
       loadSequence.current += 1;
     };
-  }, [load, refreshId]);
+  }, [load, refreshId, ordersRefreshId]);
 
   async function runAction(request, action, { confirm = false, fingerprint = null } = {}) {
+    const draft = receiveDrafts[request.id] || {};
+    // A box the admin cleared is not "the full order": the server fills in an amount only when none was typed.
+    if (action === "receive" && (draft.unit === "" || (draft.quantity !== undefined && !(Number(draft.quantity) > 0)))) {
+      showToast("Enter the amount and unit received");
+      return;
+    }
     setReceivingId(request.id);
+    setAlreadyCounted((open) => open && { ...open, error: null });
     try {
-      const draft = receiveDrafts[request.id] || {};
       await adminFetch(`/admin/inventory/restock-requests/${request.id}/action`, {
         method: "POST",
         body: JSON.stringify({
@@ -3097,9 +3087,7 @@ function RestockRequestsTab({
           // Only what the admin actually typed: with no draft the server's locked read picks the
           // figure the automatic order actually bought (packages round up), else the requested
           // amount — a row loaded before the order placed must not send a stale quantity.
-          quantity: draft.quantity || null,
-          unit: draft.unit || null,
-          note: draft.note || null,
+          ...draft,
           ...(confirm ? { confirm: true } : {}),
           ...(fingerprint ? { confirmFingerprint: fingerprint } : {}),
         }),
@@ -3110,20 +3098,23 @@ function RestockRequestsTab({
           receive: "Stock received.",
           mark_ordered: "Marked ordered",
           close_counted: "Closed. Stock was not changed.",
-        }[action] || "Request cancelled",
+          cancel: "Request cancelled",
+        }[action],
       );
-      await load();
+      setReceiveDrafts(({ [request.id]: _sent, ...others }) => others);
       setOrdersRefreshId((n) => n + 1);
-      onUpdate && onUpdate();
+      onUpdate?.();
     } catch (err) {
-      const said = err.details?.error || err.message;
       if (err.code === "already_counted_by_receipt") {
-        setAlreadyCounted({ request, message: said, fingerprint: err.details?.receiptFingerprint });
+        setAlreadyCounted({ request, message: err.message, fingerprint: err.details?.receiptFingerprint });
       } else if (err.code === "receipts_changed") {
         // Every listed receipt was undone while the dialog was open: nothing is counted any more.
         setAlreadyCounted(null);
-        showToast(said);
-        await load();
+        showToast(err.message);
+        setOrdersRefreshId((n) => n + 1);
+      } else if (alreadyCounted) {
+        // The page message would sit behind the open warning.
+        setAlreadyCounted({ ...alreadyCounted, error: err.message });
       } else {
         showToast(`Failed: ${err.message}`);
       }
@@ -3134,20 +3125,11 @@ function RestockRequestsTab({
   return (
     <>
       {canAuthor && (
-        <StickerMuleAutoOrderCard
-          showToast={showToast}
-          refreshId={refreshId}
-          ordersRefreshId={ordersRefreshId}
-        />
+        <StickerMuleAutoOrderCard showToast={showToast} refreshId={refreshId} ordersRefreshId={ordersRefreshId} />
       )}
       <Card className="p-5 mb-3">
         <div className="flex justify-between gap-[12px] flex-wrap mb-[14px]">
-          <div>
-            <h3 className="m-0 text-zinc-900">Restock requests</h3>
-          <p className="[margin:4px_0_0] text-ink-secondary text-ui-body">
-            Product requests for inventory needs.
-          </p>
-        </div>
+          <h3 className="m-0 text-zinc-900">Restock requests</h3>
         {requestId ? (
           <Button
             type="button"
@@ -3180,6 +3162,8 @@ function RestockRequestsTab({
       </div>
       {loading ? (
         <ActionFeedback>Loading restock requests...</ActionFeedback>
+      ) : loadError ? (
+        <LoadRetry what="restock requests" error={loadError} onRetry={load} />
       ) : requests.length === 0 ? (
         <div className="text-ink-secondary text-ui-body">
           No restock requests in this view.
@@ -3278,6 +3262,7 @@ function RestockRequestsTab({
         <AlreadyCountedDialog
           request={alreadyCounted.request}
           message={alreadyCounted.message}
+          error={alreadyCounted.error}
           busy={receivingId === alreadyCounted.request.id}
           onClose={() => setAlreadyCounted(null)}
           onCloseCounted={() => runAction(alreadyCounted.request, "close_counted", { fingerprint: alreadyCounted.fingerprint })}
@@ -3484,28 +3469,24 @@ function RestockActionCell({
       <div className="grid gap-[6px] min-w-[220px]">
         <div className="grid grid-cols-[1fr_80px] gap-[6px]">
           <Input
+            type="number" inputMode="decimal" min="0" step="any" aria-label="Amount received"
             value={
               draft.quantity ??
               request.order?.orderedQuantity ??
               request.requestedQuantity ??
               ""
             }
-            onChange={(e) =>
-              setDraft({
-                quantity: e.target.value,
-              })
-            }
-            placeholder="Qty"
+            onChange={(e) => setDraft({ quantity: e.target.value })}
           />
 
           <Input
+            aria-label="Unit received"
             value={draft.unit ?? request.unit ?? request.inventoryUnit ?? ""}
             onChange={(e) =>
               setDraft({
                 unit: e.target.value,
               })
             }
-            placeholder="Unit"
           />
         </div>
         <div className="flex flex-wrap gap-[6px]">

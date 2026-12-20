@@ -20272,7 +20272,7 @@
       "module": "InventoryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 2863,
+        "line": 3088,
         "handler": "runAction"
       },
       "operation": {
@@ -20284,7 +20284,7 @@
       "status": "partially_verified",
       "previousBaselineFingerprint": "zL9hRS80DwF4vAmsVXLbxdoFoFd9Pe5UiogwLpLUcIY",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "reviewedFingerprint": "XQ4EAN3H_gCS13dVR969rF0iFiPKdvP7z-NaXCrhxeg",
+      "reviewedFingerprint": "huVzSL34oytICVCq29kPuJlSx9IFTsQphq03JFfvRiM",
       "tools": [
         "update_restock_request"
       ],
@@ -20305,7 +20305,8 @@
       "evidence": [
         "server/tests/intelligence-bar-inventory-db.test.js",
         "client/src/pages/admin/InventoryPage.ib-refresh.test.jsx",
-        "docs/intelligence-bar-inventory-workflows.md"
+        "docs/intelligence-bar-inventory-workflows.md",
+        "client/src/pages/admin/InventoryPage.restock-receive.test.jsx"
       ]
     },
     {
