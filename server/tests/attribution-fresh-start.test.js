@@ -47,20 +47,20 @@ describe('resolveAttributionFreshStart', () => {
 });
 
 describe('applyAttributionFreshStart', () => {
-  const win = { from: '2026-01-01', to: '2026-07-02', label: 'Year to Date' };
+  const win = { from: '2026-01-01', to: '2026-07-02', label: 'This year' };
 
   test('floors a window that reaches before the baseline and labels the clip', () => {
     const floored = applyAttributionFreshStart(win, '2026-07-01');
     expect(floored.from).toBe('2026-07-01');
     expect(floored.to).toBe('2026-07-02');
     expect(floored.freshStart).toBe('2026-07-01');
-    expect(floored.label).toBe('Year to Date (data since 2026-07-01)');
+    expect(floored.label).toBe('This year (data since Jul 1, 2026)');
     // input window is not mutated
     expect(win.from).toBe('2026-01-01');
   });
 
   test('leaves a window starting on/after the baseline untouched', () => {
-    const mtd = { from: '2026-07-01', to: '2026-07-02', label: 'Month to Date' };
+    const mtd = { from: '2026-07-01', to: '2026-07-02', label: 'This month' };
     expect(applyAttributionFreshStart(mtd, '2026-07-01')).toBe(mtd);
     const later = { from: '2026-07-02', to: '2026-07-02', label: 'Today' };
     expect(applyAttributionFreshStart(later, '2026-07-01')).toBe(later);
@@ -73,10 +73,10 @@ describe('applyAttributionFreshStart', () => {
   });
 
   test('also clips an explicit custom lookback (?from=) — pre-baseline data is known-wrong under any window', () => {
-    const custom = { from: '2026-06-01', to: '2026-07-02', label: 'Since 2026-06-01' };
+    const custom = { from: '2026-06-01', to: '2026-07-02', label: 'Since Jun 1, 2026' };
     const floored = applyAttributionFreshStart(custom, '2026-07-01');
     expect(floored.from).toBe('2026-07-01');
-    expect(floored.label).toBe('Since 2026-06-01 (data since 2026-07-01)');
+    expect(floored.label).toBe('Since Jun 1, 2026 (data since Jul 1, 2026)');
   });
 
   test('a label-less window (the reconciliation script shape) clips + stamps without minting a bogus label', () => {

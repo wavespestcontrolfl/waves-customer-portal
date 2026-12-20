@@ -63,6 +63,7 @@ export default function ServiceSearchResults({
           border: `1px solid ${border}`,
           borderRadius: 8,
           maxHeight: 280,
+          overflowWrap: 'anywhere',
           overflowY: 'auto',
           WebkitOverflowScrolling: 'touch',
         }}
@@ -86,7 +87,7 @@ export default function ServiceSearchResults({
                 cursor: 'pointer',
                 borderBottom: `1px solid ${border}`,
                 fontSize: 14,
-                color: '#18181B',
+                color: text,
                 minHeight: 48,
                 display: 'flex',
                 alignItems: 'center',
@@ -95,13 +96,11 @@ export default function ServiceSearchResults({
               }}
             >
               <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <span style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {svc.name}
-                </span>
+                <span style={{ fontWeight: 500 }}>{svc.name}</span>
                 <ServicePickerSubtitle service={svc} style={{ color: muted }} />
               </span>
               {price != null && (
-                <span style={{ color: text, fontFamily: priceFontStack, fontSize: 12, whiteSpace: 'nowrap' }}>
+                <span style={{ color: text, fontFamily: priceFontStack, fontSize: 14, whiteSpace: 'nowrap' }}>
                   ${Number(price).toFixed(2)}
                 </span>
               )}

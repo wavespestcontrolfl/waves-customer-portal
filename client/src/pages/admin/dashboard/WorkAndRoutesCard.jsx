@@ -1,6 +1,6 @@
+// admin-ui-standard: v1
 import { UiSurface } from "../../../components/ui";
 import { EmptyState, fmtInt, fmtMoney } from "../../../components/dashboard/charts";
-import FormulaNote from "./FormulaNote";
 
 // Work and routes (/admin/dashboard/ops-buyer-metrics), read live. Four blocks: how much the business leans on the
 // owner, revenue per route day, how full the next 28 days of routes are (planning only), and the return-visit rate.
@@ -15,19 +15,18 @@ const HOURS_SOURCE = {
   stops_standard: "estimated from completed stops (no time-clock shifts)",
 };
 
-function Block({ title, value, unit, lines = [], note, basis }) {
+function Block({ title, value, unit, lines = [], note }) {
   return (
     <div>
-      <div className="text-ui-caption font-medium text-ink-secondary">{title}</div>
+      <div className="text-14 font-medium text-ink-secondary">{title}</div>
       <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
         <span className="text-28 font-medium u-nums text-zinc-900">{value}</span>
-        {unit && <span className="text-ui-body text-ink-secondary">{unit}</span>}
+        {unit && <span className="text-14 text-ink-secondary">{unit}</span>}
       </div>
       {lines.map((line) => (
-        <div key={line} className="mt-1 text-ui-caption text-ink-secondary">{line}</div>
+        <div key={line} className="mt-1 text-14 text-ink-secondary">{line}</div>
       ))}
-      {note && <div className="mt-1 text-ui-caption font-medium text-ink-secondary">{note}</div>}
-      {basis && <FormulaNote summary="Basis">{basis}</FormulaNote>}
+      {note && <div className="mt-1 text-14 font-medium text-ink-secondary">{note}</div>}
     </div>
   );
 }
@@ -35,8 +34,8 @@ function Block({ title, value, unit, lines = [], note, basis }) {
 function Unavailable({ title, reason }) {
   return (
     <div>
-      <div className="text-ui-caption font-medium text-ink-secondary">{title}</div>
-      <div className="mt-1 text-ui-body text-ink-secondary">{reason ? `Unavailable. ${reason}` : "Unavailable. Try again shortly."}</div>
+      <div className="text-14 font-medium text-ink-secondary">{title}</div>
+      <div className="mt-1 text-14 text-ink-secondary">{reason ? `Unavailable. ${reason}` : "Unavailable. Try again shortly."}</div>
     </div>
   );
 }
@@ -53,12 +52,11 @@ function OwnerBlock({ owner }) {
       value={hours(hoursRow.last4Weeks)}
       unit="per week, last 4 weeks"
       lines={[
-        `Last 4 weeks ${HOURS_SOURCE[hoursRow.sources?.last4Weeks] || "source unknown"}`,
+        `Hours ${HOURS_SOURCE[hoursRow.sources?.last4Weeks] || "source unknown"}`,
         `${hours(hoursRow.last12Weeks)} per week over the last 12 weeks · ${HOURS_SOURCE[hoursRow.sources?.last12Weeks] || "source unknown"}`,
         `${pct(share.share)} of the last 12 months' stops done by someone other than the owner`
           + (share.ownerStops != null ? ` (${fmtInt(share.otherStops)} of ${fmtInt(share.ownerStops + share.otherStops)})` : ""),
       ]}
-      basis={`${hoursRow.basis || ""} ${share.basis || ""}`.trim()}
     />
   );
 }
@@ -76,7 +74,6 @@ function RevenueBlock({ data }) {
         `${money(quarter.revenuePerRouteDay)} over the last 90 days`,
         `${fmtInt(year.routeDays || 0)} route days in 12 months, ${fmtInt(quarter.routeDays || 0)} in 90 days`,
       ]}
-      basis={data.basis}
     />
   );
 }
@@ -93,7 +90,6 @@ function FillBlock({ data }) {
           + `(${data.stopsPerFullDay} stops is a full day)`,
       ]}
       note={data.label}
-      basis={data.basis}
     />
   );
 }
@@ -106,7 +102,6 @@ function ReturnBlock({ data }) {
       value={pct(data.rate)}
       unit="last 12 months"
       lines={[`${fmtInt(data.returnVisits || 0)} callbacks and free returns over ${fmtInt(data.completedStops || 0)} completed stops`]}
-      basis={data.basis}
     />
   );
 }

@@ -22,7 +22,7 @@ const data = {
       ret90: null, cac: null,
     },
   ],
-  caveats: ["Open >7d is the live backlog today.", "Cost per new customer could not be loaded right now."],
+  caveats: ["Cost per new customer uses lead data from Jul 1, 2026; the other columns use the full period.", "Cost per new customer could not be loaded right now."],
 };
 
 describe("ServiceLineTiles", () => {
@@ -37,7 +37,7 @@ describe("ServiceLineTiles", () => {
     expect(within(pest).getByText("75%")).toBeInTheDocument();
     expect(within(pest).getByText("6/8 kept")).toBeInTheDocument();
     expect(within(pest).getByText("$50")).toBeInTheDocument();
-    expect(screen.getByText("Open >7d is the live backlog today.")).toBeInTheDocument();
+    expect(screen.getByText("Cost per new customer uses lead data from Jul 1, 2026; the other columns use the full period.")).toBeInTheDocument();
     expect(screen.getByText(/could not be loaded right now/)).toBeInTheDocument();
   });
 
@@ -60,7 +60,7 @@ describe("ServiceLineTiles", () => {
   test("shows a retry button when the feed failed", () => {
     const retry = vi.fn();
     render(<ServiceLineTiles data={null} pending={false} onRetry={retry} />);
-    expect(screen.getByRole("alert")).toHaveTextContent("unavailable");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load service line numbers.");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(retry).toHaveBeenCalledOnce();
   });

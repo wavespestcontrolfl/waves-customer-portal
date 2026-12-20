@@ -406,7 +406,28 @@ describe('photo mutations flag a signed WDO signature stale', () => {
       expect(body.signature_stale).toBe(true);
       const sigWrite = projects.update.mock.calls.find(([arg]) => arg && arg.wdo_signature);
       expect(sigWrite).toBeDefined();
-      expect(JSON.parse(sigWrite[0].wdo_signature).content_stale).toBe(true);
+      expect(JSON.parse(sigWrite[0].wdo_signature)).toMatchObject({ content_stale: true, photos_stale: true });
+    });
+  });
+
+  test('a photo change is recorded even when a text edit already made the signature stale', async () => {
+    // Otherwise putting the text back would clear the flag with the new photo pages unseen.
+    const signature = JSON.stringify({ image: 'data:image/png;base64,AA==', signer_name: 'A', content_stale: true });
+    const projects = chain({ first: jest.fn().mockResolvedValue(wdoProject({ wdo_signature: signature })) });
+    const photos = chain({
+      first: jest.fn().mockResolvedValue({ id: 'photo-1', project_id: 'project-1', caption: 'Old caption', category: 'wdo_evidence' }),
+      update: jest.fn().mockResolvedValue(1),
+    });
+    mockTables({ projects, project_photos: photos });
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/projects/project-1/photos/photo-1`, {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ caption: 'Frass at garage door frame' }),
+      });
+      expect(res.status).toBe(200);
+      const sigWrite = projects.update.mock.calls.find(([arg]) => arg && arg.wdo_signature);
+      expect(JSON.parse(sigWrite[0].wdo_signature).photos_stale).toBe(true);
     });
   });
 

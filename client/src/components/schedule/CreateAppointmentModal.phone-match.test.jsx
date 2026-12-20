@@ -90,7 +90,7 @@ async function fillCaller(phoneValue = '941-555-0199') {
 }
 
 async function addService() {
-  fireEvent.change(screen.getByPlaceholderText('Search services'), { target: { value: 'Quarterly' } });
+  fireEvent.change(screen.getByLabelText('Search services'), { target: { value: 'Quarterly' } });
   fireEvent.click(await screen.findByRole('button', { name: /Quarterly Pest Control/i }));
 }
 
@@ -219,7 +219,7 @@ describe('New customer phone match', () => {
     const fetcher = installFetch({ catalog: [{ id: 'svc-m', service_key: 'mosquito_one_time', name: 'One-Time Mosquito Treatment', billing_type: 'one_time', base_price: 0, default_duration_minutes: 30 }] });
     mount();
     await fillCaller();
-    fireEvent.change(screen.getByPlaceholderText('Search services'), { target: { value: 'Mosquito' } });
+    fireEvent.change(screen.getByLabelText('Search services'), { target: { value: 'Mosquito' } });
     fireEvent.click(await screen.findByRole('button', { name: /One-Time Mosquito Treatment/i }));
     const save = screen.getByRole('button', { name: 'Schedule appointment' });
     await waitFor(() => expect(save.disabled).toBe(false));

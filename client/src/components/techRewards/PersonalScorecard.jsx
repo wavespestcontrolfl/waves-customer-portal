@@ -34,8 +34,13 @@ function pilotEnabled(ladder) {
   return ladder?.gateEnabled === true && ladder.pilotActive === true;
 }
 
+function nextPlanGoal(ladder) {
+  return ladder?.plansToNextTier > 0 ? ladder.effectivePlans90d + ladder.plansToNextTier : null;
+}
+
 function Sales({ ladder, commission, revealed }) {
   const live = pilotEnabled(ladder);
+  const pending = ladder?.hasLadderEvents === false;
   return <>
     {ladder ? <>
       <div className="personal-hero">
@@ -49,15 +54,17 @@ function Sales({ ladder, commission, revealed }) {
             'Rates vary by service. Commission follows eligible payments collected.'}</span>
       </div>
       <Card className="grid gap-3 p-4">
+        {pending ? <strong>Plan progress will appear after your first verified sale.</strong> : <>
         <strong className="text-ui-title">{ladder.tierLabel} · {live ? 'Plan tier' : 'Pilot preview'}</strong>
         <span>{ladder.effectivePlans90d} qualifying plans in 90 days</span>
-        <Track value={ladder.effectivePlans90d} goal={ladder.effectivePlans90d + ladder.plansToNextTier} />
+        <Track value={ladder.effectivePlans90d} goal={nextPlanGoal(ladder) ?? ladder.effectivePlans90d} />
         <strong>{nextPlanLabel(ladder)}</strong>
+        </>}
         {LADDER_RUNGS.map(rung => <div key={rung.key} className="personal-row">
           <span>{rung.label} · {rung.range} plans</span><strong>{rung.rate}</strong>
         </div>)}
-        <span className="text-ink-secondary">Only verified recurring plans you sold count. Service caps and quality rules apply.</span>
-        {ladder.activePlans90d != null && <span>{ladder.activePlans90d} active · {ladder.earlyCancels90d} early cancellations deducted</span>}
+        <span className="text-ink-secondary">Only verified recurring plans you sold count. Lawn and tree &amp; shrub plans cap at 13%. Commercial and one-time sales stay at 10%.</span>
+        {!pending && ladder.activePlans90d != null && <span>{ladder.activePlans90d} active · {ladder.earlyCancels90d} early cancellations deducted</span>}
       </Card>
     </> : <Card className="p-4">Sales tier data is unavailable for this month.</Card>}
     {revealed && <>
@@ -103,6 +110,11 @@ function Reviews({ reviews, revealed, notice }) {
 }
 
 function SeasonProgress({ busySeason, revealed }) {
+  if (busySeason.planPending) return <>
+    <span>{busySeason.goldMonths} / 6 Gold</span>
+    <Track value={busySeason.goldMonths} goal={busySeason.requiredGoldMonths} />
+    <span>Seasonal award pending plan confirmation.</span>
+  </>;
   if (busySeason.eligible === false) return <span>Busy-season top prize starts Mar 2027.</span>;
   const status = busySeason.paidCents != null ? 'Paid' : busySeason.status === 'running' ? 'In progress'
     : busySeason.status === 'upcoming' ? 'Upcoming' : busySeason.qualified ? 'Qualified' : 'Not qualified';
@@ -128,8 +140,9 @@ function Bonuses({ board, months, revealed, privateDetails, history }) {
     </div>
     <Card className="grid gap-3 p-4">
       <strong>Monthly score bonus</strong>
+      {moneyThisMonth.planPending ? <span>Bonus estimates will appear once Waves verifies your signed rewards plan.</span> :
       <span>{moneyThisMonth.monthlyBonusPaid ? 'Paid on your paycheck.' : moneyThisMonth.monthlyBonusEligible === false
-        ? 'Monthly score bonuses begin Jan 2027.' : monthly.status === 'closed' ? 'Month closed' : 'In progress · Silver at 80, Gold at 90'}</span>
+        ? 'Monthly score bonuses begin Jan 2027.' : monthly.status === 'closed' ? 'Month closed' : 'In progress · Silver at 80, Gold at 90'}</span>}
       {history}
       <strong className="personal-row">Busy season · March–August {busySeason.year}</strong>
       <SeasonProgress busySeason={busySeason} revealed={revealed} />
@@ -174,16 +187,16 @@ function Milestones({ board, months, go }) {
   const { reviews, leanV3 } = board;
   const ladder = leanV3?.salesLadder;
   const nextGoal = reviews.stepReached || !reviews.stepThresholdCount ? reviews.monthlyCapCount : reviews.stepThresholdCount;
-  const planGoal = ladder?.plansToNextTier > 0 ? ladder.effectivePlans90d + ladder.plansToNextTier : null;
+  const pending = ladder?.hasLadderEvents === false;
   const active = pilotEnabled(ladder);
   return <>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <strong className="text-ui-title">My milestones</strong><span className="text-ink-secondary">As of {dayLabel(board.asOf)}</span>
     </div>
     <div className="grid gap-3 lg:grid-cols-3">
-      <Milestone title="Commission" icon={TrendingUp} value={ladder?.effectivePlans90d} goal={planGoal}
+      <Milestone title="Commission" icon={TrendingUp} value={pending ? null : ladder?.effectivePlans90d} goal={nextPlanGoal(ladder)}
         note={ladder ? `90 days · ${active ? 'Pilot active' : 'Pilot preview'}` : 'View my sales'}
-        detail={ladder && nextPlanLabel(ladder)} onClick={() => go('Sales')} />
+        detail={pending ? 'Awaiting verified plans' : ladder && nextPlanLabel(ladder)} onClick={() => go('Sales')} />
       <Milestone title="Review bonus" icon={Star} value={reviews.countedCount} goal={nextGoal}
         note="Confirmed this month" detail={reviews.stepReached ? 'Higher rate reached' : reviews.stepThresholdCount && `Rate changes at ${reviews.stepThresholdCount} reviews`} onClick={() => go('Reviews')} />
       <Milestone title="My bonuses" icon={Gift} value={months} goal={months > 3 ? null : 3}

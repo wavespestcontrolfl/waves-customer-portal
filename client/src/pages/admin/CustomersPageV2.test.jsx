@@ -177,20 +177,20 @@ describe('CustomersPageV2 workflow state', () => {
     expect(reads()).toHaveLength(3);
   });
 
-  it('clears URL-backed filters while preserving search and sort on compact phone, and exposes saved views in filters View section when enabled', async () => {
+  it('clears the popup filters while preserving list, search and sort on compact phone, and exposes saved views in filters View section when enabled', async () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     const reads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/admin/customers?'));
     render(
-      <MemoryRouter initialEntries={['/admin/customers?healthRisk=at_risk&homeNotes=missing&savedViews=1']}>
+      <MemoryRouter initialEntries={['/admin/customers?healthRisk=at_risk&savedViews=1']}>
         <VerifiedDirectory remountable />
       </MemoryRouter>,
     );
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     const controls = within(screen.getByRole('region', { name: 'Customers controls' }));
     const filterBtn = controls.getByRole('button', { name: 'Filter customers' });
-    expect(filterBtn).toHaveTextContent('Filters');
-    expect(filterBtn).toHaveTextContent('2');
+    expect(filterBtn).toHaveTextContent(/^Filters$/);
+    expect(screen.getByRole('tab', { name: 'At risk' })).toHaveAttribute('aria-selected', 'true');
     expect(controls.getByText('1 result')).toBeVisible();
 
     const field = controls.getByRole('searchbox', { name: 'Customers search' });
@@ -199,6 +199,9 @@ describe('CustomersPageV2 workflow state', () => {
 
     fireEvent.click(filterBtn);
     const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Gold' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'No card' }));
+    await waitFor(() => expect(filterBtn).toHaveTextContent('2'));
     fireEvent.click(dialog.getByRole('button', { name: 'View' }));
     expect(dialog.getByRole('button', { name: 'Customers saved views' })).toBeVisible();
     fireEvent.change(dialog.getByLabelText('Customers sort'), { target: { value: 'desc' } });
@@ -210,14 +213,12 @@ describe('CustomersPageV2 workflow state', () => {
       const lastUrl = String(reads().at(-1)[0]);
       expect(lastUrl).toContain('search=Avery');
       expect(lastUrl).toContain('order=desc');
-      expect(lastUrl).not.toContain('healthRisk=');
-      expect(lastUrl).not.toContain('homeNotes=');
+      expect(lastUrl).not.toContain('tier=');
+      expect(lastUrl).not.toContain('cards=');
     });
     expect(field).toHaveValue('Avery');
     expect(filterBtn).not.toHaveTextContent('2');
     expect(controls.queryByRole('button', { name: 'Clear filters' })).toBeNull();
-    expect(screen.getByTestId('directory-url').textContent).not.toContain('healthRisk');
-    expect(screen.getByTestId('directory-url').textContent).not.toContain('homeNotes');
   });
 
   it('opens the directory next tick once and still debounces typing', async () => {
@@ -287,10 +288,12 @@ describe('CustomersPageV2 workflow state', () => {
     expect(dialog.getByText('Tier')).toBeInTheDocument();
     expect(dialog.queryByText('Cards on file')).not.toBeInTheDocument();
     expect(dialog.queryByText('Status')).not.toBeInTheDocument();
-    expect(dialog.queryByRole('button', { name: 'Has Balance' })).not.toBeInTheDocument();
+    // Who owes money or is at risk is for the office: no lists and no status words for a technician.
+    expect(screen.queryByRole('tablist', { name: 'Customer lists' })).not.toBeInTheDocument();
+    expect(fetch.mock.calls.some(([url]) => /searchStatus=|section=/.test(String(url)))).toBe(false);
   });
 
-  it('keeps the cards, status and balance filters for an admin while hiding Map from the header', async () => {
+  it('gives an admin the lists as one row and the cards filter in the popup, while hiding Map from the header', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
@@ -299,23 +302,52 @@ describe('CustomersPageV2 workflow state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
     expect(dialog.getByText('Cards on file')).toBeInTheDocument();
-    expect(dialog.getByText('Status')).toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: 'Has Balance' })).toBeInTheDocument();
-    expect(dialog.getByText('House notes')).toBeInTheDocument();
-    fireEvent.click(dialog.getByRole('button', { name: 'Missing note' }));
-    await waitFor(() => {
-      const urls = fetch.mock.calls.map(([u]) => String(u));
-      expect(urls.some((u) => u.includes('/admin/customers?') && u.includes('homeNotes=missing'))).toBe(true);
-    });
-    const beforeClear = fetch.mock.calls.length;
-    fireEvent.click(dialog.getByRole('button', { name: 'Clear all' }));
-    await waitFor(() => {
-      const laterUrls = fetch.mock.calls.slice(beforeClear).map(([u]) => String(u));
-      expect(laterUrls.some((u) => u.includes('/admin/customers?') && !u.includes('homeNotes='))).toBe(true);
-    });
+    expect(dialog.queryByText('Status')).not.toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
+    const lists = within(screen.getByRole('tablist', { name: 'Customer lists' }));
+    expect(lists.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['All', 'Active', 'Leads', 'Owes', 'At risk', 'No house note', 'Past']);
+    const last = () => new URL(String(fetch.mock.calls.filter(([u]) => String(u).includes('/admin/customers?')).at(-1)[0]), 'http://x').searchParams;
+    expect(last().get('searchStatus')).toBe('1');
+    expect(last().get('section')).toBeNull();
+    fireEvent.click(lists.getByRole('tab', { name: 'Owes' }));
+    await waitFor(() => expect(last().get('section')).toBe('owes'));
+    expect(last().get('page')).toBe('1');
+    fireEvent.click(lists.getByRole('tab', { name: 'All' }));
+    await waitFor(() => expect(last().get('section')).toBeNull());
   });
 
-  it('synchronizes the house-notes filter when URL navigation adds or removes ?homeNotes=', async () => {
+  it.each(['Owes', 'At risk'])('keeps the %s list when staff tap it after the alert link opened At risk', async (name) => {
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+    render(<MemoryRouter initialEntries={['/admin/customers?healthRisk=at_risk']}><VerifiedDirectory remountable /></MemoryRouter>);
+    expect(await screen.findByRole('tab', { name: 'At risk' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name }));
+    await waitFor(() => expect(screen.getByTestId('directory-url').textContent).not.toContain('healthRisk'));
+    expect(screen.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('keeps At risk when a saved view of the same list replaces the alert link', async () => {
+    storeCustomerViews({ search: '' }, [{ id: 'risk', name: 'Risk', state: { search: 'Named', section: 'at_risk' } }]);
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+    render(<MemoryRouter initialEntries={['/admin/customers?savedViews=1&healthRisk=at_risk']}><VerifiedDirectory remountable /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Customers saved views' }));
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Customers saved view' }), { target: { value: 'risk' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use view' }));
+    await waitFor(() => expect(screen.getByTestId('directory-url')).not.toHaveTextContent('healthRisk'));
+    await act(async () => {}); // the page reacts to its new address
+    expect(screen.getByRole('searchbox', { name: 'Customers search' })).toHaveValue('Named');
+    expect(screen.getByRole('tab', { name: 'At risk' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('resets the search but keeps the list that the alert link opened', async () => {
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+    render(<MemoryRouter initialEntries={['/admin/customers?healthRisk=at_risk']}><VerifiedDirectory remountable /></MemoryRouter>);
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Customers search' }), { target: { value: 'Avery' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+    await waitFor(() => expect(screen.getByRole('searchbox', { name: 'Customers search' })).toHaveValue(''));
+    expect(screen.getByRole('tab', { name: 'At risk' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('opens and leaves the No house note list when URL navigation adds or removes ?homeNotes=', async () => {
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     function NavHarness() {
       const navigate = useNavigate();
@@ -329,13 +361,13 @@ describe('CustomersPageV2 workflow state', () => {
     render(<MemoryRouter initialEntries={['/admin/customers?homeNotes=missing']}><NavHarness /></MemoryRouter>);
     await waitFor(() => {
       const urls = fetch.mock.calls.map(([u]) => String(u));
-      expect(urls.some((u) => u.includes('/admin/customers?') && u.includes('homeNotes=missing'))).toBe(true);
+      expect(urls.some((u) => u.includes('/admin/customers?') && u.includes('section=no_house_note'))).toBe(true);
     });
     const beforeNav = fetch.mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: 'Bare customers' }));
     await waitFor(() => {
       const laterUrls = fetch.mock.calls.slice(beforeNav).map(([u]) => String(u));
-      expect(laterUrls.some((u) => u.includes('/admin/customers?') && !u.includes('homeNotes='))).toBe(true);
+      expect(laterUrls.some((u) => u.includes('/admin/customers?') && !u.includes('section='))).toBe(true);
     });
   });
 
@@ -348,7 +380,7 @@ describe('CustomersPageV2 workflow state', () => {
     const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
     expect(dialog.queryByText('House notes')).not.toBeInTheDocument();
     const urls = fetch.mock.calls.map(([u]) => String(u));
-    expect(urls.some((u) => u.includes('homeNotes='))).toBe(false);
+    expect(urls.some((u) => /homeNotes=|section=/.test(u))).toBe(false);
   });
 
   // A search can match one of a customer's other homes; the server then sends it as matchedHomeAddress.
@@ -444,7 +476,7 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.getByTestId('did-you-mean')).toBeInTheDocument();
   });
 
-  it('opens the churn alert with the at-risk filter and preserves manual changes on profile return', async () => {
+  it('opens the churn alert on the At risk list, keeps the list staff choose next through a profile, and a fresh visit starts at All', async () => {
     const requests = [];
     vi.stubGlobal('fetch', vi.fn((url) => {
       const parsed = new URL(String(url), 'http://fixture.invalid');
@@ -454,28 +486,23 @@ describe('CustomersPageV2 workflow state', () => {
     }));
     render(<MemoryRouter initialEntries={['/admin/customers?customer360=workspace&healthRisk=at_risk']}><RemountableDirectory /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    expect(requests.every((params) => params.get('healthRisk') === 'at_risk')).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }));
-    expect(screen.getByLabelText('Health / churn risk')).toHaveValue('at_risk');
-    fireEvent.change(screen.getByLabelText('Health / churn risk'), { target: { value: 'low' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    await waitFor(() => expect(requests.at(-1).get('healthRisk')).toBe('low'));
-    fireEvent.click(screen.getByRole('button', { name: 'Open Avery Customer customer profile' }));
-    fireEvent.click(screen.getByRole('button', { name: 'All customers', exact: true }));
-    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }));
-    expect(screen.getByLabelText('Health / churn risk')).toHaveValue('low');
-    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
-    await waitFor(() => expect(requests.at(-1).has('healthRisk')).toBe(false));
+    expect(requests.every((params) => params.get('section') === 'at_risk')).toBe(true);
+    const selected = () => screen.getByRole('tab', { selected: true });
+    expect(selected()).toHaveTextContent('At risk');
+    fireEvent.click(screen.getByRole('tab', { name: 'Active' }));
+    await waitFor(() => expect(requests.at(-1).get('section')).toBe('active'));
     expect(screen.getByTestId('directory-url')).toHaveTextContent('?customer360=workspace');
     expect(screen.getByTestId('directory-url')).not.toHaveTextContent('healthRisk');
+    fireEvent.click(screen.getByRole('button', { name: 'Open Avery Customer customer profile' }));
+    fireEvent.click(screen.getByRole('button', { name: 'All customers', exact: true }));
+    expect(selected()).toHaveTextContent('Active');
     fireEvent.click(screen.getByRole('button', { name: 'Remount directory' }));
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }));
-    expect(screen.getByLabelText('Health / churn risk')).toHaveValue('');
-    expect(requests.at(-1).has('healthRisk')).toBe(false);
+    expect(selected()).toHaveTextContent('All');
+    expect(requests.at(-1).has('section')).toBe(false);
   });
 
-  it('clears an explicit URL health risk when history returns to a bare Customers URL', async () => {
+  it('opens and leaves the At risk list as history moves between the alert link and the bare Customers URL', async () => {
     const requests = [];
     vi.stubGlobal('fetch', vi.fn((url) => {
       const parsed = new URL(String(url), 'http://fixture.invalid');
@@ -488,13 +515,19 @@ describe('CustomersPageV2 workflow state', () => {
     </MemoryRouter>);
 
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    expect(requests.at(-1).get('healthRisk')).toBe('at_risk');
+    expect(requests.at(-1).get('section')).toBe('at_risk');
     fireEvent.click(screen.getByRole('button', { name: 'Bare customers' }));
-    await waitFor(() => expect(requests.at(-1).has('healthRisk')).toBe(false));
+    await waitFor(() => expect(requests.at(-1).has('section')).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
+    fireEvent.change(dialog.getByLabelText('Health / churn risk'), { target: { value: 'low' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(requests.at(-1).get('healthRisk')).toBe('low'));
     fireEvent.click(screen.getByRole('button', { name: 'Risk history back' }));
-    await waitFor(() => expect(requests.at(-1).get('healthRisk')).toBe('at_risk'));
+    await waitFor(() => expect(requests.at(-1).get('section')).toBe('at_risk'));
+    expect(requests.at(-1).has('healthRisk')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Risk history forward' }));
-    await waitFor(() => expect(requests.at(-1).has('healthRisk')).toBe(false));
+    await waitFor(() => expect(requests.at(-1).has('section')).toBe(false));
   });
 
   it.each([
@@ -732,7 +765,7 @@ describe('CustomersPageV2 workflow state', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
     let dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
-    fireEvent.click(dialog.getByRole('button', { name: 'All', exact: true }));
+    fireEvent.click(dialog.getByRole('button', { name: 'All Tiers', exact: true }));
     await screen.findByRole('button', { name: 'Open Page 1 Customer customer profile' });
     expect(requestedPages).toEqual([1, 2, 1]);
     fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
@@ -769,7 +802,7 @@ describe('CustomersPageV2 workflow state', () => {
   it('hydrates remembered settings before the first request, sanitizes columns, and persists current paging on remount', async () => {
     storeCustomerViews({
       search: 'Remembered',
-      filterStage: 'active_customer',
+      section: 'active',
       healthFilters: { healthRisk: 'low' },
       page: 3,
       pageSize: 25,
@@ -793,7 +826,7 @@ describe('CustomersPageV2 workflow state', () => {
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(requests).toHaveLength(1);
     expect(Object.fromEntries(requests[0])).toMatchObject({
-      search: 'Remembered', stage: 'active_customer', healthRisk: 'low', page: '3', limit: '25',
+      search: 'Remembered', section: 'active', healthRisk: 'low', page: '3', limit: '25',
     });
     expect(screen.getByRole('columnheader', { name: /Customer/ })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Attention' })).toBeInTheDocument();
@@ -815,10 +848,11 @@ describe('CustomersPageV2 workflow state', () => {
     });
   });
 
-  it('lets an explicit health-risk URL win, then removes it when a named view without risk is applied', async () => {
+  it('lets the alert link win over the saved list, then leaves it when a named view is applied', async () => {
     storeCustomerViews(
       {
-        search: '',
+        search: 'Avery',
+        filterTier: 'Gold',
         healthFilters: { healthRisk: 'low' },
         page: 4,
         pageSize: 25,
@@ -844,7 +878,9 @@ describe('CustomersPageV2 workflow state', () => {
     </MemoryRouter>);
 
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    expect(Object.fromEntries(requests[0])).toMatchObject({ healthRisk: 'at_risk', page: '1', limit: '25' });
+    expect(Object.fromEntries(requests[0])).toMatchObject({ section: 'at_risk', page: '1', limit: '25' });
+    // The alert counts everyone at risk: nothing staff looked for before may hide one of them.
+    expect(['search', 'tier', 'healthRisk'].filter((key) => requests[0].has(key))).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Customers saved views' }));
     fireEvent.change(await screen.findByRole('combobox', { name: 'Customers saved view' }), {
       target: { value: 'all-healthy' },
@@ -854,8 +890,8 @@ describe('CustomersPageV2 workflow state', () => {
     await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({
       search: 'Named', page: '1', limit: '50',
     }));
-    expect(requests.at(-1).has('healthRisk')).toBe(false);
-    expect(screen.getByTestId('directory-url')).not.toHaveTextContent('healthRisk');
+    expect(requests.at(-1).has('section')).toBe(false);
+    await waitFor(() => expect(screen.getByTestId('directory-url')).not.toHaveTextContent('healthRisk'));
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await waitFor(() => expect(requests.at(-1).get('page')).toBe('2'));
     fireEvent.click(screen.getByRole('button', { name: 'Customers saved views' }));
@@ -867,7 +903,7 @@ describe('CustomersPageV2 workflow state', () => {
     const beforeRemount = requests.length;
     fireEvent.click(screen.getByRole('button', { name: 'Remount directory' }));
     await waitFor(() => expect(requests.length).toBeGreaterThan(beforeRemount));
-    expect(requests.at(-1).has('healthRisk')).toBe(false);
+    expect(requests.at(-1).has('section')).toBe(false);
   });
 
   it('pages and sorts server requests with shared controls by default', async () => {
@@ -1178,9 +1214,9 @@ describe('CustomersPageV2 workflow state', () => {
     fireEvent.change(searchbox, { target: { value: 'Avery' } });
     fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
-    fireEvent.click(dialog.getByRole('button', { name: 'At Risk' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Gold' }));
     fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
-    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({ search: 'Avery', stage: 'at_risk', page: '1' }));
+    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({ search: 'Avery', tier: 'Gold', page: '1' }));
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await waitFor(() => expect(requests.at(-1).get('page')).toBe('2'));
 
@@ -1190,7 +1226,7 @@ describe('CustomersPageV2 workflow state', () => {
       expect(Object.fromEntries(requests.at(-1))).toMatchObject({ page: '1', limit: '100' });
     });
     expect(requests.at(-1).has('search')).toBe(false);
-    expect(requests.at(-1).has('stage')).toBe(false);
+    expect(requests.at(-1).has('tier')).toBe(false);
     expect(screen.getByTestId('directory-url')).toHaveTextContent('tableControls=1');
     expect(screen.getByTestId('directory-url')).toHaveTextContent('customer360=workspace');
   });

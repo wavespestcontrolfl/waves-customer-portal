@@ -10,12 +10,10 @@ import { createVisitReview, visitReviewPayload } from "./LawnVisitReview";
 import { derivePreSprayPhotoBrief, formatComparisonTag } from "./derivePreSprayPhotoBrief";
 import { Button, Input, Select, UiSurface } from "../ui";
 
-// The full form's mobile page tokens (SchedulePage CompletionPanel): buttons are
-// 999px pills, uppercase with 0.3px spacing, the secondary one an ink outline;
-// fields are 12px-radius with a 1px #E5E5E5 hairline; cards 16px. The shared
-// primitives are zinc, so these override (!) their radius, border and case.
-const PILL = "!rounded-full !uppercase !tracking-[0.3px]";
-const PILL_OUTLINE = `${PILL} !border !border-[#111111]`;
+import "./lawn-assessment-controls.css";
+
+const PILL = "lawn-assessment-action";
+const PILL_OUTLINE = `${PILL} lawn-assessment-outline`;
 const FIELD = "!rounded-[12px] !border !border-[#E5E5E5]";
 import LawnLastVisitScores from "./LawnLastVisitScores";
 import { SHOTS as LAWN_SHOTS, addPhotos as addLawnPhotos, assignShotZone, describeAddResult, dropStalePicks, pickOptions, pickedKey, setLabelPick, planFileReads } from "../../lib/lawn-photo-shots";
