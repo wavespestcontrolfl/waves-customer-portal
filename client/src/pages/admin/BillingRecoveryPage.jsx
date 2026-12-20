@@ -614,7 +614,7 @@ export default function BillingRecoveryPage() {
         right={
           <label>
             <span className="sr-only">Visit window</span>
-            <Select className="money-window-select" value={scope.days} onChange={(e) => setScope({ days: Number(e.target.value) })}>
+            <Select className="money-window-select" value={scope.days} onChange={(e) => { setActionNotice((notice) => (notice?.error ? null : notice)); setScope({ days: Number(e.target.value) }); }}>
               <option value={30}>Visits · 30 days</option>
               <option value={60}>Visits · 60 days</option>
               <option value={90}>Visits · 90 days</option>
