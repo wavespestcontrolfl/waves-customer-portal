@@ -307,9 +307,12 @@ describe('Morning Ops & Money Audit Email', () => {
     expect(day2.allKeys).not.toContain('zero-urgent-4');
   });
 
-  test('urgent calls and promises resolve names, preserve unknown callers separately, and dedupe duplicate customer rows', () => {
+  test('urgent calls and promises resolve names, reject code-shaped spoken values, preserve unknown callers separately, and dedupe duplicate customer rows', () => {
     expect(displayPersonName({ first_name: 'Sam', last_name: 'Tester' })).toBe('Sam T.');
     expect(displayPersonName({ extracted_caller_name: 'Robin Sample' })).toBe('Robin S. (caller said)');
+    expect(displayPersonName({ first_name: 'Unknown', last_name: 'Caller', extracted_caller_name: 'Robin Sample' })).toBe('Robin S. (caller said)');
+    expect(displayPersonName({ extracted_caller_name: '#4829' })).toBe('Unknown caller');
+    expect(displayPersonName({ extracted_caller_name: 'Gate 9911' })).toBe('Unknown caller');
     expect(displayPersonName({})).toBe('Unknown caller');
 
     const mapped = mapBriefHoldsAndPromises({
@@ -367,9 +370,19 @@ describe('Morning Ops & Money Audit Email', () => {
       ],
       overduePromises: [],
     });
-    expect(sixOfficePlusCommercial.filter((i) => i.bucket === 'office')).toHaveLength(5);
+    expect(sixOfficePlusCommercial.filter((i) => i.bucket === 'office')).toHaveLength(6);
     expect(sixOfficePlusCommercial.filter((i) => i.bucket === 'adam')).toHaveLength(1);
     expect(sixOfficePlusCommercial.find((i) => i.bucket === 'adam').title).toBe('Commercial quote: Morgan B.');
+    const composedOverflow = composeMorningOpsAuditEmail({
+      checks: [makeCheck('holds_promises_comms', 'Holds', sixOfficePlusCommercial)],
+      isFriday: false,
+      priorState: { baselineDate: '2026-12-18', seenKeys: [] },
+      autoDispatchNote: 'Auto-Dispatch ok',
+      nowDate: SAMPLE_DATE,
+    });
+    expect(composedOverflow.subject).toMatch(/^FIX 7 /);
+    expect(composedOverflow.text).toContain('OFFICE (VIRGINIA) DOES (6):');
+    expect(composedOverflow.text).toContain('+1 more in portal');
   });
 
   test('checkPaymentsAndQuotes reuses canonical unsent-draft loader with pricedOnly pre-dedupe and stored totals', async () => {

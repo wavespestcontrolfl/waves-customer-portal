@@ -12,7 +12,8 @@ const { resolveGeo } = require('./auto-dispatch/geo');
 const { ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX, CONSULTATION_SERVICE_TYPE_SQL_REGEX } = require('./no-cost-visit-types');
 const { MONTHLY_LANE_SQL } = require('./billing-lane');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
-const { loadOwnerExceptionBrief, TRIAGE_REASON_LABELS, PROMISE_KIND_LABELS } = require('./owner-exception-brief');
+const { loadOwnerExceptionBrief, TRIAGE_REASON_LABELS, PROMISE_KIND_LABELS, safeSpokenCallerName } = require('./owner-exception-brief');
+const { realName } = require('./admin-alert-names');
 const { findRecentSpendWriteBreaches } = require('./spend-write-guard');
 const { listParkedZelleReviewSummary } = require('./zelle-parked-review');
 const { loadActionableUnsentDrafts } = require('./estimate-stuck-alert');
@@ -44,10 +45,9 @@ const shortPayerName = (raw) => {
   return parts.length === 1 ? parts[0] : shortName(parts[0], parts[parts.length - 1]);
 };
 const displayPersonName = (row) => {
-  if (String(row?.first_name || '').trim() || String(row?.last_name || '').trim()) {
-    return shortName(row.first_name, row.last_name);
-  }
-  const spoken = String(row?.extracted_caller_name || '').trim();
+  const known = realName(row);
+  if (known) return shortPayerName(known);
+  const spoken = safeSpokenCallerName(row?.extracted_caller_name);
   return spoken ? `${shortPayerName(spoken)} (caller said)` : 'Unknown caller';
 };
 const shortETDateTag = (ts) => {
@@ -483,35 +483,33 @@ function dedupeOverduePromises(promises = []) {
   return [...grouped.values()];
 }
 
+const moreTag = (n) => (n > 0 ? ` (+${n} more)` : '');
+
 function mapBriefHoldsAndPromises(brief) {
+  if (!brief) return [];
   const items = [];
-  const dedupedCalls = dedupeUrgentCalls(brief?.urgentCalls || []);
-  const adamCalls = dedupedCalls.filter((g) => g.row.reason_code === 'commercial_requires_quote').slice(0, 5);
-  const officeCalls = dedupedCalls.filter((g) => g.row.reason_code !== 'commercial_requires_quote').slice(0, 5);
-  for (const { row: c, extraCount } of [...adamCalls, ...officeCalls]) {
+  for (const { row: c, extraCount } of dedupeUrgentCalls(brief.urgentCalls || [])) {
     const isCommercial = c.reason_code === 'commercial_requires_quote';
     const heading = TRIAGE_HEADINGS[c.reason_code] || 'Urgent call';
     const reason = TRIAGE_REASON_LABELS[c.reason_code] || 'Urgent call follow-up';
-    const more = extraCount > 0 ? ` (+${extraCount} more)` : '';
     items.push({
       key: `urgent-call:${c.id}`,
       bucket: isCommercial ? 'adam' : 'office',
       title: `${heading}: ${displayPersonName(c)}`,
-      detail: `${reason}${shortETDateTag(c.created_at)}${more}`,
+      detail: `${reason}${shortETDateTag(c.call_at || c.created_at)}${moreTag(extraCount)}`,
       dollarImpact: 0,
       urgent48h: true,
       priorityPin: PINNED_TRIAGE_REASONS.has(c.reason_code),
       link: '/admin/communications',
     });
   }
-  for (const { row: p, extraCount } of dedupeOverduePromises(brief?.overduePromises || []).slice(0, 5)) {
+  for (const { row: p, extraCount } of dedupeOverduePromises(brief.overduePromises || [])) {
     const label = PROMISE_KIND_LABELS[p.kind] || String(p.kind || 'follow_up').replace(/_/g, ' ');
-    const more = extraCount > 0 ? ` (+${extraCount} more)` : '';
     items.push({
       key: `overdue-promise:${p.id}`,
       bucket: 'office',
       title: `Overdue Waves promise: ${displayPersonName(p)}`,
-      detail: `${label} past due${shortETDateTag(p.effective_due_at || p.created_at)}${more}`,
+      detail: `${label} past due${shortETDateTag(p.effective_due_at || p.created_at)}${moreTag(extraCount)}`,
       dollarImpact: 0,
       urgent48h: true,
       link: '/admin/communications',

@@ -13,8 +13,17 @@
  * or descriptions (prevents gate/access codes from ever leaking into email).
  */
 const { RULE_PRICE_FIX, PENNY_ROUNDING_TOLERANCE_CENTS } = require('./data-hygiene/integrity-phase3');
-const { WAVES_KINDS, effectiveDueSql, staleAiRowSql, quietCallSql } = require('./call-commitments');
+const { WAVES_KINDS, effectiveDueSql, staleAiRowSql, quietCallSql, isMissingName } = require('./call-commitments');
+const { realName } = require('./admin-alert-names');
 const { etDateString } = require('../utils/datetime-et');
+
+const SAFE_SPOKEN_NAME_RE = /^[A-Za-z][A-Za-z'.-]*(?:\s+[A-Za-z][A-Za-z'.-]*){0,3}$/;
+
+function safeSpokenCallerName(raw) {
+  const s = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!s || s.length > 50 || !SAFE_SPOKEN_NAME_RE.test(s) || isMissingName(s)) return null;
+  return s;
+}
 
 const URGENT_TRIAGE_REASONS = [
   'commercial_requires_quote',
@@ -116,7 +125,7 @@ function buildTriageQuery(overdueCutoff, nowDate, triageLookbackDays) {
     : null;
   const lookback = days ? new Date(nowDate.getTime() - days * 24 * 60 * 60 * 1000) : null;
   const ageClause = lookback
-    ? `AND (t.reason_code IN ('commercial_requires_quote', 'prior_complaint_unresolved') OR t.created_at >= ?)`
+    ? `AND (t.reason_code IN ('commercial_requires_quote', 'prior_complaint_unresolved') OR COALESCE(cl.created_at, t.created_at) >= ?)`
     : '';
   const bindings = lookback
     ? [URGENT_TRIAGE_REASONS, overdueCutoff, lookback]
@@ -125,6 +134,7 @@ function buildTriageQuery(overdueCutoff, nowDate, triageLookbackDays) {
     WITH base AS (
       SELECT DISTINCT ON ((t.reason_code = 'commercial_requires_quote'), COALESCE(t.call_log_id::text, 'row:' || t.id::text))
              t.id, t.call_log_id, t.reason_code, t.created_at,
+             COALESCE(cl.created_at, t.created_at) AS call_at,
              COALESCE(t.related_customer_id, cl.customer_id) AS resolved_customer_id,
              c.first_name, c.last_name,
              NULLIF(TRIM(COALESCE(cl.ai_extraction_enriched #>> '{caller,name_full}', '')), '') AS extracted_caller_name,
@@ -143,22 +153,22 @@ function buildTriageQuery(overdueCutoff, nowDate, triageLookbackDays) {
         ${ageClause}
       ORDER BY (t.reason_code = 'commercial_requires_quote'), COALESCE(t.call_log_id::text, 'row:' || t.id::text),
                CASE t.reason_code WHEN 'after_hours_emergency' THEN 0 WHEN 'prior_complaint_unresolved' THEN 1 WHEN 'commercial_requires_quote' THEN 2 ELSE 3 END,
-               t.created_at DESC
+               COALESCE(cl.created_at, t.created_at) DESC
     ),
     grouped AS (
       SELECT *,
-             ROW_NUMBER() OVER (PARTITION BY is_commercial, COALESCE('cust:' || resolved_customer_id::text || ':' || reason_code, 'row:' || id::text) ORDER BY prio, created_at DESC) AS grp_rn,
+             ROW_NUMBER() OVER (PARTITION BY is_commercial, COALESCE('cust:' || resolved_customer_id::text || ':' || reason_code, 'row:' || id::text) ORDER BY prio, call_at DESC) AS grp_rn,
              (COUNT(*) OVER (PARTITION BY is_commercial, COALESCE('cust:' || resolved_customer_id::text || ':' || reason_code, 'row:' || id::text)) - 1)::int AS extra_count
       FROM base
     ),
     ranked AS (
-      SELECT *, ROW_NUMBER() OVER (PARTITION BY is_commercial ORDER BY prio, created_at DESC) AS section_rn
+      SELECT *, ROW_NUMBER() OVER (PARTITION BY is_commercial ORDER BY prio, call_at DESC) AS section_rn
       FROM grouped WHERE grp_rn = 1
     )
-    SELECT id, call_log_id, reason_code, created_at, resolved_customer_id, first_name, last_name, extracted_caller_name, extra_count
+    SELECT id, call_log_id, reason_code, created_at, call_at, resolved_customer_id, first_name, last_name, extracted_caller_name, extra_count
     FROM ranked
     WHERE section_rn <= ${MAX_LINES_PER_BUCKET}
-    ORDER BY prio, created_at DESC
+    ORDER BY prio, call_at DESC
   `;
   return { sql, bindings };
 }
@@ -289,9 +299,10 @@ function formatPriceEntry(price) {
 }
 
 function formatBriefWho(row) {
-  const full = [row?.first_name, row?.last_name].filter(Boolean).join(' ').trim();
+  const full = realName(row);
   if (full) return full;
-  return row?.extracted_caller_name ? `${row.extracted_caller_name} (caller said)` : '';
+  const spoken = safeSpokenCallerName(row?.extracted_caller_name);
+  return spoken ? `${spoken} (caller said)` : '';
 }
 
 function buildBriefEntries(brief) {
@@ -346,6 +357,7 @@ module.exports = {
   PROMISE_KIND_LABELS,
   summarizePriceProposals,
   dedupeByCallId,
+  safeSpokenCallerName,
   loadOwnerExceptionBrief,
   renderOwnerExceptionSection,
 };

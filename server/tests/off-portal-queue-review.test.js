@@ -241,7 +241,7 @@ describe('3. Owner exception brief — dedupe, money split, and read-only safety
     expect(queries[1].sql).toMatch(/PARTITION BY is_commercial ORDER BY prio/);
     expect(queries[1].sql).toMatch(/WHERE grp_rn = 1/);
     expect(queries[2].sql).toMatch(/WHERE grp_rn = 1/);
-    expect(queries[1].sql).toMatch(/t\.reason_code IN \('commercial_requires_quote', 'prior_complaint_unresolved'\) OR t\.created_at >=/);
+    expect(queries[1].sql).toMatch(/t\.reason_code IN \('commercial_requires_quote', 'prior_complaint_unresolved'\) OR COALESCE\(cl\.created_at, t\.created_at\) >=/);
     expect(queries[1].bindings).toHaveLength(3);
 
     // 5. Shared call with complaint + commercial quote preserves BOTH, and 8 repeat promises for one customer do NOT starve the next customer
