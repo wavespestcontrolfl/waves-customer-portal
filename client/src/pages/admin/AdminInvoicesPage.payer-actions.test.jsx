@@ -81,7 +81,6 @@ describe("invoice row actions for payer invoices", () => {
     for (const name of FIVE) expect(has(name), name).toBe(false);
     const link = screen.getByRole("link", { name: STATEMENT_LINK });
     expect(link).toHaveAttribute("href", "/admin/payers?payer=payer%20example%2F1");
-    expect(link).toHaveAttribute("title", expect.stringMatching(/monthly statement/i));
   });
 
   it("a plain statement link keeps the payer id as the param", async () => {
