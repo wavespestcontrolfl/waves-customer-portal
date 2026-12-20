@@ -236,6 +236,17 @@ function trackSettingsTab(leafKey) {
   });
 }
 
+const SETTINGS_PANELS = {
+  "link-library": LinkLibraryTab,
+  "integrations": IntegrationsTab,
+  "gates": FeatureGatesTab,
+  "service-reports": ServiceCoverageSettingsTab,
+  "blackout-days": BlackoutDaysTab,
+  "day-start": DayStartTab,
+  "kpi-targets": KpiTargetsSettingsTab,
+  "operating-costs": OperatingCostsSettingsTab,
+};
+
 export default function SettingsPage() {
   const [searchParams] = useSearchParams();
   const [health, setHealth] = useState(null);
@@ -354,6 +365,7 @@ export default function SettingsPage() {
   // General at once: the redirect effect above runs only after this render,
   // and by then the leaf would have mounted and fired its owner-only read.
   const shownTab = !isAdminRole && OWNER_ONLY_SETTINGS_LEAVES.includes(tab) ? "general" : tab;
+  const Panel = SETTINGS_PANELS[shownTab];
   const activeGroup =
     visibleGroups.find((g) => g.tabs.includes(shownTab)) || visibleGroups[0];
 
@@ -422,23 +434,25 @@ export default function SettingsPage() {
             </CardBody>
           </Card>
           <AccountProfileCard user={user} />
-          <Card>
-            <CardHeader><CardTitle>WaveGuard tiers</CardTitle></CardHeader>
-            <CardBody className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {[
-                { tier: "Bronze", discount: "0%" },
-                { tier: "Silver", discount: "10%" },
-                { tier: "Gold", discount: "15%" },
-                { tier: "Platinum", discount: "20%" },
-              ].map((t) => (
-                <div key={t.tier} className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-3 text-center">
-                  <div className="font-medium text-zinc-900">{t.tier}</div>
-                  <div className="mt-1 text-ui-caption text-ink-secondary">{t.discount} discount</div>
-                </div>
-              ))}
-            </CardBody>
-          </Card>
-          {user?.role === "admin" && (
+          {isAdminRole && (
+            <Card>
+              <CardHeader><CardTitle>WaveGuard tiers</CardTitle></CardHeader>
+              <CardBody className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                {[
+                  { tier: "Bronze", discount: "0%" },
+                  { tier: "Silver", discount: "10%" },
+                  { tier: "Gold", discount: "15%" },
+                  { tier: "Platinum", discount: "20%" },
+                ].map((t) => (
+                  <div key={t.tier} className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-3 text-center">
+                    <div className="font-medium text-zinc-900">{t.tier}</div>
+                    <div className="mt-1 text-ui-caption text-ink-secondary">{t.discount} discount</div>
+                  </div>
+                ))}
+              </CardBody>
+            </Card>
+          )}
+          {isAdminRole && (
             <Card>
               <CardBody>
                 <Link to="/admin/settings/pest-pressure" className="flex min-h-11 items-center justify-between gap-3 rounded-sm no-underline u-focus-ring">
@@ -460,16 +474,9 @@ export default function SettingsPage() {
           )}
         </div>
       )}
-      {shownTab === "link-library" && <LinkLibraryTab />}
-      {shownTab === "integrations" && <IntegrationsTab />}
-      {shownTab === "gates" && <FeatureGatesTab />}
-      {shownTab === "service-reports" && <ServiceCoverageSettingsTab />}
-      {shownTab === "blackout-days" && <BlackoutDaysTab />}
-      {shownTab === "day-start" && <DayStartTab />}
-      {shownTab === "kpi-targets" && <KpiTargetsSettingsTab />}
-      {shownTab === "operating-costs" && <OperatingCostsSettingsTab />}
+      {Panel && <Panel />}
       {shownTab === "system" && <SystemTab health={health} />}
-      {shownTab === "usage" && <PortalUsageTab canAdmin={user?.role === "admin"} />}
+      {shownTab === "usage" && <PortalUsageTab canAdmin={isAdminRole} />}
     </UiSurface>
   );
 }
