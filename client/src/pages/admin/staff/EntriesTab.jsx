@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import useIsMobile from "../../../hooks/useIsMobile";
 import useModalFocus from "../../../hooks/useModalFocus";
+import { AdminMobileAction } from "../../../components/admin/AdminMobileActionSlot";
 import {
   etDateString, etDatetimeLocalValue, etDatetimeLocalToISO, formatETTime, formatETDate, formatETDateTime,
 } from "../../../lib/timezone";
@@ -16,7 +17,19 @@ import {
 // =============================================================================
 const AUTO_CLOCK_IN_SOURCES = new Set(["truck_gps", "geofence_auto"]);
 
-export function EntriesTab({ showToast, onOpenApprovals }) {
+function EntriesAddAction({ mobileActionTarget, onAdd }) {
+  return (
+    <AdminMobileAction target={mobileActionTarget} onClick={onAdd} label="Add missed shift">
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
+        <button onClick={onAdd} style={sBtn(D.teal, D.white)}>
+          Add missed shift
+        </button>
+      </div>
+    </AdminMobileAction>
+  );
+}
+
+export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = null }) {
   const [entries, setEntries] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -135,11 +148,7 @@ export function EntriesTab({ showToast, onOpenApprovals }) {
 
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
-        <button onClick={() => setAddOpen(true)} style={sBtn(D.teal, D.white)}>
-          Add missed shift
-        </button>
-      </div>
+      <EntriesAddAction mobileActionTarget={mobileActionTarget} onAdd={() => setAddOpen(true)} />
       {/* Filters */}
       <div
         style={{

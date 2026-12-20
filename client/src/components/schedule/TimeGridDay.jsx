@@ -1,3 +1,4 @@
+import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // Square-style day-view time grid for Dispatch.
 // Tech columns × 30-min time rows from 6 AM → 8 PM. Drag a block to a new (tech, time)
@@ -722,14 +723,12 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
           const customerId = service.customerId || service.customer_id;
           if (customerId) onViewCustomer?.(service);
         }}
-        className={cn(
-          'text-left text-14 leading-tight font-medium truncate u-focus-ring rounded-[3px]',
-          'text-inherit bg-transparent border-0 p-0 cursor-pointer'
-        )}
+        className="text-left text-14 leading-tight font-medium truncate u-focus-ring rounded-[3px] text-inherit bg-transparent border-0 p-0 cursor-pointer"
         title={(service.customerId || service.customer_id) ? 'Open customer profile' : undefined}
       >
         {service.customerName || 'Unassigned'}
       </button>
+      <VisitDetailsButton service={service} />
       {owesCompletion?.(service) && <CloseoutOwedChip />}
       {service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && effectiveHeight >= SLOT_HEIGHT * 2 && (
         <span
@@ -1259,6 +1258,7 @@ function AllDayStrip({ services, onEdit, onProtocol, onTreatmentPlan, onViewAudi
           >
             {svc.customerName || 'Unassigned'} · {serviceDisplayName(svc)}
           </button>
+          <VisitDetailsButton service={svc} />
           {owesCompletion?.(svc) && <CloseoutOwedChip onClick={() => onEdit?.(svc)} />}
           <DispatchReadinessStrip readiness={svc.readiness} onOpen={onProtocol ? () => onProtocol(svc) : null} compact />
           {isLawnService(svc) && onTreatmentPlan && (
@@ -1339,7 +1339,7 @@ function RailItem({ service, onEdit, onProtocol, onTreatmentPlan, onViewAudit, o
       style={{ background: statusBlockFill(service.status) || undefined, border: `1px solid ${statusBlockFill(service.status) || '#E4E4E7'}`, ...dragStyle }}
       title={`${service.customerName || 'Unassigned'} · ${serviceDisplayName(service)} · ${service.windowDisplay || timeLabel}${bulkSelectHint(onToggleSelect)}`}
     >
-      <div className="u-nums opacity-90 mb-0.5">{timeLabel}</div>
+      <div className="u-nums opacity-90 mb-0.5 flex items-center justify-between">{timeLabel}<VisitDetailsButton service={service} /></div>
       <button
         type="button"
         onPointerDown={(e) => e.stopPropagation()}

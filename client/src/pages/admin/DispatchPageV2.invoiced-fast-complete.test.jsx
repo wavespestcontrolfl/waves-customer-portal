@@ -16,7 +16,7 @@ import { adminFetch } from '../../utils/admin-fetch';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
 vi.mock('./SchedulePage', () => ({
-  CompletionPanel: ({ service }) => <div>Completion panel for {service.id}</div>,
+  CompletionPanel: ({ service }) => <div data-payment={service.checkoutInvoiceStatus}>Completion panel for {service.id}</div>,
   RescheduleModal: () => null,
   EditServiceModal: () => null,
   ProtocolPanel: () => null,
@@ -58,7 +58,12 @@ vi.mock('../../components/tech/FastCompleteSheet', () => ({
 vi.mock('../../components/schedule/MobileDispatchList', () => ({ default: ({ services = [], onEdit }) => <div>
   {services.map((service) => <button key={service.id} aria-label={`Open mobile ${service.id}`} onClick={() => onEdit(service)}>Mobile visit</button>)}
 </div> }));
-vi.mock('../../components/schedule/MobilePaymentSheet', () => ({ default: ({ invoiceId }) => <div>Payment sheet for {invoiceId}</div> }));
+let chargeResult;
+vi.mock('../../components/schedule/MobilePaymentSheet', () => ({
+  default: ({ invoiceId, onChargeSuccess, onClose }) => (
+    <button type="button" onClick={() => { onChargeSuccess(chargeResult); onClose(); }}>Payment sheet for {invoiceId}</button>
+  ),
+}));
 vi.mock('../../components/schedule/MobileAppointmentDetailSheet', () => ({ default: ({ service }) => <div>Details sheet for {service.id}</div> }));
 vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: () => <div>Day strip</div> }));
 vi.mock('../../hooks/useFeatureFlag', () => ({ useFeatureFlag: () => false, useFeatureFlagReady: () => ({ enabled: false, ready: true, known: true }) }));
@@ -118,6 +123,24 @@ describe('the lawn re-service sheet on admin Dispatch gets reserviceAsksEnabled'
     await open();
     const sheet = (await screen.findByText(SHEET_TEXT.lawn_reservice)).closest('[data-reservice-asks]');
     expect(sheet.getAttribute('data-reservice-asks')).toBe(expected);
+  });
+});
+
+describe('returning to completion from a successful payment', () => {
+  it.each([
+    ['saved bank', { status: 'processing', paymentIntentId: 'pi_bank' }, 'processing'],
+    ['account credit', { status: 'prepaid', covered_by_credit: true, paymentIntentId: null }, 'prepaid'],
+    ['saved card', { status: 'paid', paymentIntentId: 'pi_saved' }, 'paid'],
+    ['manual card', { paymentIntentId: 'pi_manual', amount: 80 }, 'paid'],
+    ['Tap to Pay', { paymentIntentId: 'pi_tap' }, 'paid'],
+  ])('keeps the %s result when the schedule still shows an open invoice', async (_method, result, status) => {
+    chargeResult = result;
+    mount([visit('tree_shrub', { checkoutInvoiceStatus: 'sent' })]);
+    await open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sheet completed' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Payment sheet for inv-fixture' }));
+    expect(await screen.findByText('Completion panel for svc-1')).toHaveAttribute('data-payment', status);
+    expect(screen.queryByText('Payment sheet for inv-fixture')).not.toBeInTheDocument();
   });
 });
 
