@@ -145,14 +145,14 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     // Shared, already-loaded KPI tiles remain available beside the held feed.
     expect(screen.queryByText("Loading metrics…")).not.toBeInTheDocument();
     await act(async () => fail(new Error("Offline")));
-    await screen.findByText(`${label} is unavailable.`);
+    await screen.findByText(`Could not load ${label}.`);
     expect(screen.queryByText(falseEmpty)).not.toBeInTheDocument();
     adminFetch.mockImplementation((url) => String(url).split("?")[0] === path
       ? Promise.resolve(value) : fetchFixture(url));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Try again" })[0]).toBeEnabled());
     fireEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]);
     await screen.findByText(loadedText);
-    expect(screen.queryByText(`${label} is unavailable.`)).not.toBeInTheDocument();
+    expect(screen.queryByText(`Could not load ${label}.`)).not.toBeInTheDocument();
   });
 
   it("mounts ONLY the active tab's section (Today first)", async () => {

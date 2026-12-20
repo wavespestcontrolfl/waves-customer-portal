@@ -586,7 +586,7 @@ describe("DashboardPageV2 sections", () => {
     adminFetch.mockImplementation((path, options) => path.includes("/ebitda-bridge")
       ? Promise.reject(new Error("Unavailable")) : fetchFixture(path, options));
     renderPage();
-    await screen.findByText("profitability is unavailable.");
+    await screen.findByText("Could not load profitability.");
     await act(async () => {});
     const retry = screen.getAllByRole("button", { name: "Try again" })[0];
     const completedCalls = adminFetch.mock.calls.length;
@@ -712,9 +712,9 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
 
     // Both failed cards stay on the page and say so.
-    expect(await screen.findByText("sales capture is unavailable.", {}, { timeout: 10000 })).toBeInTheDocument();
-    expect(screen.getByText("revenue by city is unavailable.")).toBeInTheDocument();
-    expect(screen.getByText("tech leaderboard is unavailable.")).toBeInTheDocument();
+    expect(await screen.findByText("Could not load sales capture.", {}, { timeout: 10000 })).toBeInTheDocument();
+    expect(screen.getByText("Could not load revenue by city.")).toBeInTheDocument();
+    expect(screen.getByText("Could not load tech leaderboard.")).toBeInTheDocument();
     for (const label of [
       "Google Reviews", "Call → Booking", "Net Plan Revenue", "Net Customers", "Retention",
       "Collection Rate", "AR Days", "Autopay Coverage", "Card Balance Owed",

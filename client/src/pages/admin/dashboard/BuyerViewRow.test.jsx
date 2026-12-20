@@ -77,14 +77,14 @@ describe("BuyerViewRow", () => {
       const data = { ...DATA };
       delete data[missing];
       render(<BuyerViewRow data={data} pending={false} />);
-      expect(screen.getByText("buyer view is unavailable.")).toBeInTheDocument();
+      expect(screen.getByText("Could not load buyer view.")).toBeInTheDocument();
       expect(screen.queryByText("Recurring share")).not.toBeInTheDocument();
     },
   );
 
   test("the old minimal shape {revenue, officeCost} is unavailable, not a crash", () => {
     render(<BuyerViewRow data={{ revenue: {}, officeCost: {} }} pending={false} />);
-    expect(screen.getByText("buyer view is unavailable.")).toBeInTheDocument();
+    expect(screen.getByText("Could not load buyer view.")).toBeInTheDocument();
   });
 
   test("a failed plan-revenue-kept query is that tile only", () => {
@@ -99,7 +99,7 @@ describe("BuyerViewRow", () => {
     expect(screen.getByText("Loading buyer view…")).toBeInTheDocument();
     expect(screen.queryByText("Recurring share")).not.toBeInTheDocument();
     rerender(<BuyerViewRow data={null} pending={false} onRetry={retry} />);
-    expect(screen.getByText("buyer view is unavailable.")).toBeInTheDocument();
+    expect(screen.getByText("Could not load buyer view.")).toBeInTheDocument();
     expect(screen.queryByText("Recurring share")).not.toBeInTheDocument();
   });
 
