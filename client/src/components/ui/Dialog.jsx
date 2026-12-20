@@ -40,7 +40,7 @@ export function Dialog({
     return () => setRegisteredTitleId((current) => current === id ? undefined : current);
   }, []);
 
-  useLockBodyScroll(open);
+  useLockBodyScroll(Boolean(open));
 
   if (!open) return null;
 

@@ -11,7 +11,7 @@ export function Sheet({ open, onClose, children, width = 'md', className, ariaLa
   const panelRef = useModalFocus(open, onClose);
   const density = useUiDensity();
 
-  useLockBodyScroll(open);
+  useLockBodyScroll(Boolean(open));
 
   if (!open && !keepMounted) return null;
 
