@@ -3895,12 +3895,24 @@ export function SmsTab({
     return true;
   });
 
-  const readChatPage = (phone, page, signal) => adminFetch(
-    `/admin/communications/log?limit=${SMS_LOG_PAGE_SIZE}&page=${page}&phone=${encodeURIComponent(phone)}`, { signal },
-  ).catch(() => null);
+  // One page of one chat, null when the read failed. It answers undefined when nobody waits for it any more:
+  // staff pressed Back, or a later read of the list or of another chat took its place.
+  const readChatPage = async (phone, page) => {
+    smsRequestRef.current?.abort();
+    const controller = new AbortController();
+    smsRequestRef.current = controller;
+    const data = await adminFetch(`/admin/communications/log?limit=${SMS_LOG_PAGE_SIZE}&page=${page}&phone=${encodeURIComponent(phone)}`,
+      { signal: controller.signal }).catch(() => null);
+    if (smsRequestRef.current !== controller) return undefined;
+    smsRequestRef.current = null;
+    setOpening(null);
+    setSmsRefreshing(false);
+    return controller.signal.aborted ? undefined : data;
+  };
   const loadOlderInChat = async (pages) => {
     const page = pages.page + 1;
     const data = await readChatPage(pages.phone, page);
+    if (data === undefined) return;
     if (!validLogPage(data)) {
       setSmsLoadError("Older messages could not be loaded. Try again.");
       return;
@@ -3943,19 +3955,12 @@ export function SmsTab({
   // A search loads only the texts that match. Read the whole chat before it
   // opens, so a text the search left out is never marked read unseen.
   const openFromSearch = async (thread) => {
-    smsRequestRef.current?.abort();
-    const controller = new AbortController();
-    smsRequestRef.current = controller;
     const text = smsLoadedScope.search.toLowerCase();
     const matchedId = thread.messages.find((m) => String(m.body || "").toLowerCase().includes(text))?.id;
     const open = { ...openingPreview(thread, location.key), matchedId };
     setOpening(open);
-    const data = await readChatPage(thread.contactPhone, 1, controller.signal);
-    if (smsRequestRef.current !== controller) return;
-    smsRequestRef.current = null;
-    setOpening(null);
-    setSmsRefreshing(false);
-    if (controller.signal.aborted) return;
+    const data = await readChatPage(thread.contactPhone, 1);
+    if (data === undefined) return;
     if (!validLogPage(data)) {
       setSmsLoadError("This conversation could not be loaded. Try again.");
       return;

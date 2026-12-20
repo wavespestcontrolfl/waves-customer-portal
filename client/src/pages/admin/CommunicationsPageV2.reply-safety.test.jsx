@@ -183,6 +183,24 @@ it("pages a chat opened from a search back through its own texts, not through th
   expect(screen.queryByRole("button", { name: "Load older SMS history" })).not.toBeInTheDocument();
 });
 
+it("drops older texts of a chat that arrive after staff moved on to another search", async () => {
+  const late = held();
+  readLog = (url) => {
+    const [phone, search, page] = ["phone", "search", "page"].map((key) => url.searchParams.get(key));
+    if (phone) return page === "2" ? late.promise : response({ messages: whole(), hasMore: true, page: 1 });
+    return response({ messages: search === "ants" ? messages.filter((m) => /Ants/.test(m.body)) : search ? [whole()[1]] : messages, hasMore: false, page: 1 });
+  };
+  await setup(); await searchFor("gate");
+  fireEvent.click(screen.getByText("Please check the gate")); await tick();
+  fireEvent.click(screen.getByRole("button", { name: "Load older SMS history" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  await searchFor("ants");
+  late.release(response({ messages: [inbound("a0", "The first text of all", alice, { createdAt: "2024-01-02T12:00:00Z" })], hasMore: false, page: 2 }));
+  await tick();
+  expect(screen.getByText("Ants in the kitchen")).toBeInTheDocument();
+  expect(screen.queryByText("The first text of all")).not.toBeInTheDocument();
+});
+
 it.each(["fails", "is left with Back"])("reads nothing when the whole chat from a search %s", async (how) => {
   const late = held();
   readLog = (url) => (url.searchParams.get("phone") ? late.promise
