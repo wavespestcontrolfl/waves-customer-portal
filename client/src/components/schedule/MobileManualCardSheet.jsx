@@ -18,6 +18,7 @@
 // /finalize (codex #5434 r1 P1) — the same contract as the customer pay
 // page. A one-off invoice saves nothing, shows nothing, attests nothing.
 
+import { buttonStyles } from '../ui/Button';
 import useModalFocus from '../../hooks/useModalFocus';
 import { ArrowLeft } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -248,7 +249,7 @@ export default function MobileManualCardSheet({
 
   return (
     <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Manual card payment"
-      className={`fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
+      className={`ui-dialog visit-sheet fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
       <div
         className="sticky top-0 bg-white flex items-center px-3"
         style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
@@ -257,15 +258,14 @@ export default function MobileManualCardSheet({
           type="button"
           onClick={back} disabled={processing}
           aria-label="Back"
-          className="flex items-center justify-center h-11 w-11 rounded-full u-focus-ring text-zinc-900 disabled:opacity-50"
-          style={{ background: '#F4F4F5' }}
+          className="flex items-center justify-center h-11 w-11 rounded-sm u-focus-ring text-zinc-900 disabled:opacity-50"
         >
           <ArrowLeft size={20} strokeWidth={2} />
         </button>
         <div className="flex-1" />
       </div>
 
-      <div className="px-5 pt-2 pb-10 mx-auto" style={{ maxWidth: 560 }}>
+      <div className="px-5 pt-2 pb-[calc(140px+env(safe-area-inset-bottom,0px))] mx-auto" style={{ maxWidth: 560 }}>
         <div
           className="text-zinc-900"
           style={{ fontSize: 56, fontWeight: 500, letterSpacing: '-0.02em', lineHeight: 1.05 }}
@@ -285,12 +285,12 @@ export default function MobileManualCardSheet({
         <div style={{ marginTop: 24 }}>
           <div ref={mountRef} style={{ minHeight: 180 }} />
           {initError && (
-            <div className="text-alert-fg" style={{ fontSize: 13, marginTop: 10 }}>
+            <div className="text-alert-fg" style={{ fontSize: 14, marginTop: 10 }}>
               {initError}
             </div>
           )}
           {formError && !initError && (
-            <div className="text-alert-fg" style={{ fontSize: 13, marginTop: 10 }}>
+            <div className="text-alert-fg" style={{ fontSize: 14, marginTop: 10 }}>
               {formError}
             </div>
           )}
@@ -314,15 +314,12 @@ export default function MobileManualCardSheet({
           type="button"
           onClick={chargeWhileHeld}
           disabled={!canCharge}
-          className="w-full rounded-full u-focus-ring"
+          className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
           style={{
             marginTop: 20,
             padding: '18px 24px',
             fontSize: 17,
             fontWeight: 500,
-            background: canCharge ? '#111111' : '#E5E5E5',
-            color: canCharge ? '#FFFFFF' : '#A3A3A3',
-            border: 'none',
           }}
         >
           {processing ? 'Charging…' : awaitingConfirm ? `Confirm & charge $${displayedTotal.toFixed(2)}` : 'Continue'}

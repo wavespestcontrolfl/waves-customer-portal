@@ -4,6 +4,7 @@
 // mints the invoice before this sheet opens, so the check payment must mark
 // that invoice paid for AR and completion-SMS branching.
 
+import { buttonStyles } from '../ui/Button';
 import useModalFocus from '../../hooks/useModalFocus';
 import { ArrowLeft } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -87,9 +88,9 @@ export default function MobileCheckTenderSheet({
 
   return (
     <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Check payment"
-      className={`fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white flex flex-col ${desktopVisible ? '' : 'md:hidden'}`}>
+      className={`ui-dialog visit-sheet fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white flex flex-col overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
       <div
-        className="flex items-center px-3 border-b border-hairline border-zinc-200"
+        className="shrink-0 flex items-center px-3 border-b border-hairline border-zinc-200"
         style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
         <button
@@ -106,7 +107,7 @@ export default function MobileCheckTenderSheet({
         <div className="w-11" />
       </div>
 
-      <div className="px-5 pt-6 pb-6" style={{ maxWidth: 560, width: '100%', alignSelf: 'center' }}>
+      <div className="px-5 pt-6 pb-[calc(140px+env(safe-area-inset-bottom,0px))]" style={{ maxWidth: 560, width: '100%', alignSelf: 'center' }}>
         <p
           className="text-center text-ink-secondary"
           style={{ fontSize: 15, lineHeight: 1.4, marginBottom: 20 }}
@@ -127,15 +128,12 @@ export default function MobileCheckTenderSheet({
           type="button"
           onClick={recorded ? finish : handleRecord}
           disabled={saving}
-          className="w-full u-focus-ring disabled:opacity-60"
+          className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
           style={{
-            marginTop: 0,
-            padding: '18px 24px',
+            marginTop: 12,
+            padding: '14px 24px',
             fontSize: 18,
             fontWeight: 500,
-            background: '#111111',
-            color: '#FFFFFF',
-            border: 'none',
           }}
         >
           {recorded ? 'Done' : saving ? 'Recording…' : 'Record Payment'}
@@ -146,7 +144,7 @@ export default function MobileCheckTenderSheet({
           </div>
         )}
         {error && (
-          <div className="text-alert-fg" style={{ fontSize: 13, marginTop: 10, textAlign: 'center' }}>
+          <div className="text-alert-fg" style={{ fontSize: 14, marginTop: 10, textAlign: 'center' }}>
             {error}
           </div>
         )}

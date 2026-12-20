@@ -33,6 +33,7 @@
 //   is idempotent on the (invoiceId, amount, method, externalRef) tuple
 //   so a network retry doesn't double-record.
 
+import { buttonStyles } from '../ui/Button';
 import { createPortal } from 'react-dom';
 import { X, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -191,7 +192,7 @@ function TapToPaySection({ offline, charging, checkingPayment = false, sendingIn
           type="button"
           onClick={onTapToPay}
           disabled={disabled}
-          className="w-full bg-zinc-900 text-white font-medium rounded-full u-focus-ring"
+          className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
           style={{ padding: '16px 20px', fontSize: 16, opacity: disabled ? 0.6 : 1 }}
         >
           {checkingPayment
@@ -202,7 +203,7 @@ function TapToPaySection({ offline, charging, checkingPayment = false, sendingIn
         </button>
         <div
           className="text-center text-ink-tertiary"
-          style={{ fontSize: 13, marginTop: 10 }}
+          style={{ fontSize: 14, marginTop: 10 }}
         >
           Powered by Stripe Terminal
         </div>
@@ -377,7 +378,7 @@ export default function MobilePaymentSheet({
         role="dialog"
         aria-modal="true"
         aria-label="Take payment"
-        className={`fixed inset-0 ${stackedOverSheet ? 'z-[1020]' : 'z-[110]'} bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}
+        className={`ui-dialog visit-sheet fixed inset-0 ${stackedOverSheet ? 'z-[1020]' : 'z-[110]'} bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}
       >
         {/* Header */}
         <div
@@ -393,67 +394,51 @@ export default function MobilePaymentSheet({
           >
             <X size={22} strokeWidth={1.75} />
           </button>
-          <div className="flex-1" />
+          <div className="flex-1 text-center text-16 font-semibold text-ink-primary">Take payment</div>
+          <div className="w-11" />
         </div>
 
-        <div className="px-5 pt-8 pb-10 mx-auto" style={{ maxWidth: 560 }}>
+        <div className="px-5 pt-5 pb-[calc(140px+env(safe-area-inset-bottom,0px))] mx-auto" style={{ maxWidth: 560 }}>
           {/* Amount */}
           <div
             className="text-zinc-900"
-            style={{ fontSize: 64, fontWeight: 400, letterSpacing: '-0.02em', lineHeight: 1 }}
+            style={{ fontSize: 'clamp(32px, 10vw, 44px)', fontWeight: 600, overflowWrap: 'anywhere', letterSpacing: '-0.02em', lineHeight: 1 }}
           >
             ${amount.toFixed(2)}
           </div>
-          <div
-            className="text-ink-tertiary"
-            style={{ fontSize: 14, marginTop: 10 }}
-          >
-            ${amount.toFixed(2)}
-          </div>
-
           {/* Tap to Pay card */}
           <TapToPaySection offline={offline} charging={charging} checkingPayment={checkingSafariPayment} onTapToPay={handleTapToPay} sendingInvoice={sendingInvoice} />
           {error && (
             <div
               className="text-alert-fg text-center"
-              style={{ fontSize: 13, marginTop: 8 }}
+              style={{ fontSize: 14, marginTop: 8 }}
             >
               {error}
             </div>
           )}
 
           {/* Tender rows */}
-          <div className="mt-6 bg-white">
+          <div className="mt-5 grid gap-3">
             {methods.map((m) => (
               <button
                 key={m.key}
                 type="button"
                 onClick={m.onClick}
                 disabled={checkoutBusy || m.disabled}
-                className={
-                  'w-full flex items-center justify-between py-4 border-b border-hairline border-zinc-200 text-left u-focus-ring bg-white ' +
-                  (m.disabled ? 'opacity-60 cursor-not-allowed' : 'active:bg-zinc-50')
-                }
+                className={buttonStyles({ density: 'comfortable', className: 'w-full justify-between gap-3 text-left' })}
               >
-                <span
-                  className={
-                    'font-medium ' +
-                    (m.disabled ? 'text-ink-tertiary' : 'text-zinc-900')
-                  }
-                  style={{ fontSize: 15 }}
-                >
+                <span className="text-16">
                   {m.label}
                 </span>
                 <div className="flex items-center gap-2">
                   {m.subtitle && (
                     <span
-                      className="text-ink-tertiary"
-                      style={{ fontSize: 14 }}
+                      className="text-right text-14"
                     >
                       {m.subtitle}
                     </span>
                   )}
-                  <ChevronRight size={16} className="text-ink-tertiary" />
+                  <ChevronRight size={16} aria-hidden />
                 </div>
               </button>
             ))}
@@ -510,6 +495,7 @@ export default function MobilePaymentSheet({
 
       {showCardOnFile && (
         <MobileCardOnFileSheet
+          sheetClassName="ui-dialog visit-sheet"
           desktopVisible={desktopVisible}
           stackedOverSheet={stackedOverSheet}
           service={service}

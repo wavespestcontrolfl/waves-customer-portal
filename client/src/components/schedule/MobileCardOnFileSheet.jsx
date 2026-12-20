@@ -15,6 +15,8 @@ import { CollectionHoldStatus } from "../admin/CollectionHoldNotice";
 import {
   ActionFeedback,
   Button,
+  buttonStyles,
+  cn,
   Dialog,
   DialogBody,
   DialogFooter,
@@ -96,7 +98,7 @@ function LegacyCardLoadState({ loading, readError, cardsCount, onRetry }) {
         <button
           type="button"
           onClick={onRetry}
-          className="mt-3 rounded-full bg-zinc-900 text-white font-medium u-focus-ring"
+          className={buttonStyles({ density: 'comfortable', className: 'mt-3' })}
           style={{ padding: "10px 20px", fontSize: 14 }}
         >
           Retry
@@ -118,6 +120,7 @@ export default function MobileCardOnFileSheet({
   desktopVisible = false,
   stackedOverSheet = false,
   presentation = "legacy",
+  sheetClassName,
   service,
   invoiceId,
   customerId,
@@ -400,7 +403,7 @@ export default function MobileCardOnFileSheet({
   return (
     <div
       ref={dialogRef} role="dialog" aria-modal="true" aria-label="Charge card on file"
-      className={`fixed inset-0 ${stackedOverSheet ? "z-[1025]" : "z-[115]"} bg-white overflow-y-auto ${desktopVisible ? "" : "md:hidden"}`}
+      className={cn(sheetClassName, `fixed inset-0 ${stackedOverSheet ? "z-[1025]" : "z-[115]"} bg-white overflow-y-auto ${desktopVisible ? "" : "md:hidden"}`)}
     >
       {/* Header — back button left, customer name centered. */}
       <div
@@ -415,8 +418,7 @@ export default function MobileCardOnFileSheet({
           onClick={onClose}
           disabled={chargePending}
           aria-label="Back"
-          className="flex items-center justify-center h-11 w-11 rounded-full u-focus-ring text-zinc-900 disabled:opacity-40"
-          style={{ background: "#F4F4F5" }}
+          className="flex items-center justify-center h-11 w-11 rounded-sm u-focus-ring text-zinc-900 disabled:opacity-40"
         >
           <ArrowLeft size={20} strokeWidth={2} />
         </button>
@@ -429,7 +431,7 @@ export default function MobileCardOnFileSheet({
         <div className="w-11" />
       </div>
 
-      <div className="px-4 pt-6 pb-10 mx-auto" style={{ maxWidth: 560 }}>
+      <div className="px-4 pt-6 pb-[calc(140px+env(safe-area-inset-bottom,0px))] mx-auto" style={{ maxWidth: 560 }}>
         <CollectionHoldStatus hold={collectionHold} variant="charge" />
         <LegacyCardLoadState
           loading={loading}
@@ -448,24 +450,21 @@ export default function MobileCardOnFileSheet({
             return (
               <div
                 key={c.id}
-                className="flex items-center justify-between"
-                style={{
-                  padding: "12px 0",
-                  borderBottom: "1px solid transparent",
-                }}
+                className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-zinc-200 p-4"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <span
                     aria-hidden
                     className="inline-flex items-center justify-center"
                     style={{
-                      width: 52,
+                      minWidth: 52,
+                      paddingInline: 6,
                       height: 34,
                       borderRadius: 6,
                       background: style.bg,
                       border: `1px solid ${style.border}`,
                       color: style.fg,
-                      fontSize: 11,
+                      fontSize: 14,
                       fontWeight: 500,
                       letterSpacing: 0.3,
                       flexShrink: 0,
@@ -475,7 +474,7 @@ export default function MobileCardOnFileSheet({
                   </span>
                   <div className="min-w-0">
                     <span
-                      className="font-medium text-zinc-900 truncate block"
+                      className="font-medium text-zinc-900 break-words block"
                       style={{ fontSize: 18 }}
                     >
                       {cardTitle(c)}
@@ -503,18 +502,11 @@ export default function MobileCardOnFileSheet({
                   type="button"
                   onClick={() => handleCharge(c)}
                   disabled={isCharging || anotherCharging}
-                  className="u-focus-ring"
+                  className={buttonStyles({ density: 'comfortable', className: 'shrink-0' })}
                   style={{
                     padding: "12px 24px",
                     fontSize: 16,
                     fontWeight: 500,
-                    borderRadius: 999,
-                    background:
-                      isCharging || anotherCharging ? "#E5E5E5" : "#111111",
-                    color:
-                      isCharging || anotherCharging ? "#A3A3A3" : "#FFFFFF",
-                    border: "none",
-                    flexShrink: 0,
                   }}
                 >
                   {chargeBlocked
@@ -530,7 +522,7 @@ export default function MobileCardOnFileSheet({
           <div
             role="alert"
             className="text-alert-fg"
-            style={{ fontSize: 13, marginTop: 12, textAlign: "center" }}
+            style={{ fontSize: 14, marginTop: 12, textAlign: "center" }}
           >
             {error}
           </div>

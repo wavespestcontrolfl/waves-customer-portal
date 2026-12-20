@@ -5,6 +5,7 @@
 // mints the invoice before this sheet opens, so cash needs to settle that
 // invoice instead of writing only a scheduled-service prepaid marker.
 
+import { buttonStyles } from '../ui/Button';
 import useModalFocus from '../../hooks/useModalFocus';
 import { ArrowLeft, Delete } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -117,9 +118,9 @@ export default function MobileCashTenderSheet({
 
   return (
     <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Cash payment"
-      className={`fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white flex flex-col ${desktopVisible ? '' : 'md:hidden'}`}>
+      className={`ui-dialog visit-sheet fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white flex flex-col overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
       <div
-        className="flex items-center px-3 border-b border-hairline border-zinc-200"
+        className="shrink-0 flex items-center px-3 border-b border-hairline border-zinc-200"
         style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
         <button
@@ -161,15 +162,12 @@ export default function MobileCashTenderSheet({
           type="button"
           onClick={recorded ? finish : handleTender}
           disabled={saving}
-          className="w-full u-focus-ring disabled:opacity-60"
+          className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
           style={{
-            marginTop: 0,
-            padding: '18px 24px',
+            marginTop: 12,
+            padding: '14px 24px',
             fontSize: 18,
             fontWeight: 500,
-            background: '#111111',
-            color: '#FFFFFF',
-            border: 'none',
           }}
         >
           {recorded ? 'Done' : saving ? 'Recording…' : 'Tender'}
@@ -180,19 +178,16 @@ export default function MobileCashTenderSheet({
           </div>
         )}
         {error && (
-          <div className="text-alert-fg" style={{ fontSize: 13, marginTop: 10, textAlign: 'center' }}>
+          <div className="text-alert-fg" style={{ fontSize: 14, marginTop: 10, textAlign: 'center' }}>
             {error}
           </div>
         )}
       </div>
 
-      {/* Spacer — numpad hugs the bottom */}
-      <div className="flex-1" />
-
       {/* Numpad */}
       <fieldset disabled={saving || !!recorded}
-        className="grid grid-cols-3 border-t border-hairline border-zinc-200"
-        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0)' }}
+        className="mx-auto mt-5 grid w-full max-w-[560px] grid-cols-3 gap-2 px-4"
+        style={{ paddingBottom: 'calc(140px + env(safe-area-inset-bottom, 0px))' }}
       >
         {['1','2','3','4','5','6','7','8','9'].map((d) => (
           <button
@@ -209,7 +204,7 @@ export default function MobileCashTenderSheet({
           type="button"
           onClick={() => pressDigit('00')}
           className="u-focus-ring"
-          style={{ ...keyStyle, background: '#E5E5E5' }}
+          style={{ ...keyStyle, background: 'var(--surface-active, ButtonFace)' }}
         >
           00
         </button>
@@ -226,7 +221,7 @@ export default function MobileCashTenderSheet({
           onClick={pressBackspace}
           aria-label="Backspace"
           className="u-focus-ring flex items-center justify-center"
-          style={{ ...keyStyle, background: '#E5E5E5' }}
+          style={{ ...keyStyle, background: 'var(--surface-active, ButtonFace)' }}
         >
           <Delete size={22} strokeWidth={1.75} />
         </button>
@@ -236,13 +231,12 @@ export default function MobileCashTenderSheet({
 }
 
 const keyStyle = {
-  height: 68,
+  height: 56,
   fontSize: 24,
   fontWeight: 500,
-  color: '#111111',
-  background: '#FFFFFF',
-  border: 'none',
-  borderRight: '1px solid #E5E5E5',
-  borderBottom: '1px solid #E5E5E5',
+  color: 'var(--text-primary, ButtonText)',
+  background: 'var(--surface-page, ButtonFace)',
+  border: '1px solid var(--border-default, ButtonBorder)',
+  borderRadius: 10,
   cursor: 'pointer',
 };
