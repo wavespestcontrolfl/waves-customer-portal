@@ -231,7 +231,7 @@ const thSt = {
   letterSpacing: "0.5px",
 };
 const thR = { ...thSt, textAlign: "right" };
-const recordRow = "ui-table-row max-[1100px]:!px-0";
+const recordRow = "ui-table-row max-[1100px]:!px-0 last:!border-b-0";
 const recordCell = "ui-table-cell max-[1100px]:!p-0 [overflow-wrap:anywhere]";
 const rowStyle = { borderBottom: `1px solid ${D.border}` };
 const tdSt = {
@@ -1720,15 +1720,7 @@ export default function ReferralsPageV2() {
                           <Badge status={r.status} />
                         </td>{" "}
                         <td className={recordCell} style={tdR}>
-                          {" "}
-                          <div
-                            className="u-mobile-slider"
-                            style={{
-                              display: "flex",
-                              gap: isMobile ? 8 : 4,
-                              justifyContent: "safe flex-end",
-                            }}
-                          >
+                          <div className="u-mobile-slider flex gap-2 sm:gap-1 [justify-content:safe_flex-end]">
                             {isAdmin && ["pending", "sms_failed"].includes(r.status) && (
                               <button
                                 onClick={() =>
@@ -1995,6 +1987,7 @@ export default function ReferralsPageV2() {
                       <td className={recordCell} style={tdR}>
                         {p.status === "pending" && (
                           <button
+                            className="w-full sm:w-auto"
                             onClick={() => handleApprovePayout(p.id)}
                             disabled={approvingId === p.id}
                             style={{
