@@ -539,7 +539,7 @@ function deriveGateCodesView({ onlyNeighborhood, tab, unplaced, unplacedFailed, 
 function GateCodesHeader({ sections, activeTab, onTabChange, busy, onNew, showSearch, search, onSearchChange, toast }) {
   return (
     <>
-      <AdminCommandHeader
+      <AdminCommandHeader hideSectionPicker
         variant="workspace"
         title="Neighborhood gate codes"
         icon={KeyRound}

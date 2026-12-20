@@ -30,6 +30,9 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
   --waves-shadow-panel: 0 1px 2px rgba(27, 44, 91, 0.04);
   --nav-tree-line: #cbd9e6;
   --nav-parent-open-bg: #eef4f9;
+  --visit-booked: var(--waves-ocean);
+  --visit-en-route: var(--waves-navy);
+  --visit-on-site: #065f46;
   --waves-ring-quality: #047857;
   --waves-ring-reports: #b45309;
   --waves-ring-gold: #b45309;
@@ -339,6 +342,10 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
     --waves-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3);
     --nav-tree-line: #363d48;
     --nav-parent-open-bg: #22262c;
+    --visit-booked: #0b6092;
+    --visit-en-route: #233d67;
+    --visit-on-site: #115441;
+    --visit-skipped: #3d2228;
     --waves-ring-quality: #34d399;
     --waves-ring-reports: #fbbf24;
     --waves-ring-gold: #fbbf24;
