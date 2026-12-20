@@ -49,6 +49,8 @@ const DayScorecardPanel = lazyPanel(() => import("../../components/dispatch/DayS
 const AreaCapacityLedgerPanel = lazyPanel(() => import("../../components/dispatch/AreaCapacityLedgerPanel"));
 const DispatchPageV2 = lazyPanel(() => import("./DispatchPageV2"));
 
+const ScheduleFollowUps = lazyPanel(() => import("./DispatchPageV2").then((m) => ({ default: m.ScheduleFollowUps })));
+
 const TAB_KEY = "tab";
 const TABS = {
   BOARD: "board",
@@ -130,6 +132,19 @@ function DispatchTabContent({ tab, handleOpenCloseout, setOpenCreateHandler }) {
   );
 }
 
+function adminDestination(params) {
+  const tab = params.get(TAB_KEY);
+  if (tab === "automation") return <AdminTabRedirect to="/admin/agents" tab="dispatch" />;
+  if (tab === TABS.SCHEDULE && ["follow-ups", "on-hold"].includes(params.get("view"))) {
+    return (
+      <Suspense fallback={<div role="status">Loading follow-ups…</div>}>
+        <ScheduleFollowUps />
+      </Suspense>
+    );
+  }
+  return null;
+}
+
 export default function AdminDispatchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const verifiedRole = useOutletContext()?.user?.role || getAdminUser()?.role;
@@ -207,9 +222,8 @@ export default function AdminDispatchPage() {
   }, []);
   const handleAddAppointment = () => openCreateRef.current?.();
 
-  if (isAdmin && searchParams.get(TAB_KEY) === "automation") {
-    return <AdminTabRedirect to="/admin/agents" tab="dispatch" />;
-  }
+  const destination = isAdmin && adminDestination(searchParams);
+  if (destination) return destination;
 
   return (
     <div

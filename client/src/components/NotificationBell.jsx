@@ -128,6 +128,10 @@ const ACTIVITY_FEED_LINK_RE = /^\/admin\/agents\?tab=activity\b/;
 function linkFor(n) {
   const link = n && n.link;
   if (!link) return link;
+  // Older daily bells still point at the day board.
+  if (n.category === 'billing' && parsedMetadata(n)?.subject?.id === 'forgotten-money-daily') {
+    return '/admin/dispatch?tab=schedule&view=follow-ups';
+  }
   if (n.category === 'ops_digest' && ACTIVITY_FEED_LINK_RE.test(link)) {
     return `${link}${link.includes('?') ? '&' : '?'}focus=${encodeURIComponent(n.id)}`;
   }

@@ -76,6 +76,13 @@ afterEach(() => {
 });
 
 describe('NotificationBell panel', () => {
+  it('routes old daily follow-up alerts to the office list, preserving other billing links', () => {
+    const old = { category: 'billing', link: '/admin/dispatch?tab=schedule&date=2026-12-18' };
+    expect(_test.linkFor({ ...old, metadata: { subject: { id: 'forgotten-money-daily' } } }))
+      .toBe('/admin/dispatch?tab=schedule&view=follow-ups');
+    expect(_test.linkFor(old)).toBe(old.link);
+  });
+
   it('opens the shared Today alert settings for staff only', async () => {
     const staffToken = (role) => `h.${btoa(JSON.stringify({ role })).replace(/=+$/, '')}.s`;
     try {
@@ -84,12 +91,15 @@ describe('NotificationBell panel', () => {
       fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
       const link = await screen.findByRole('link', { name: /notification settings/i });
       expect(link).toHaveAttribute('href', '/admin/today/more#notifications');
+      expect(screen.getByRole('button', { name: 'Schedule follow-ups' })).toBeVisible();
       cleanup();
       // AdminLayoutV2 mounts the same bell (type 'admin') for technicians.
       localStorage.setItem('waves_admin_token', staffToken('technician'));
       render(<NotificationBell type="admin" />);
       fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
       expect(await screen.findByRole('link', { name: /notification settings/i })).toHaveAttribute('href', '/admin/today/more#notifications');
+      expect(screen.queryByRole('button', { name: 'Schedule follow-ups' })).toBeNull();
+      expect(screen.queryByText('Schedule follow-ups')).toBeNull();
       cleanup();
       render(<NotificationBell type="customer" customerId="cust-1" />);
       fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
