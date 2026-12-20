@@ -324,4 +324,99 @@ jest.mock('../services/service-report/application-conditions', () => ({ fetchRec
       throw rollback;
     })).rejects.toBe(rollback);
   });
+
+  test('duplicate pending /assess with identical photos reuses the existing complete run without re-calling the LLM', async () => {
+    const router = require('../routes/admin-lawn-assessment');
+    const dedupeLayer = router.stack.find((layer) => !layer.route && layer.name === 'maybeReuseRecentAssess');
+    expect(dedupeLayer).toBeTruthy();
+    const customerId = await customer();
+    const [service] = await mockKnex('scheduled_services')
+      .insert({ customer_id: customerId, scheduled_date: '2026-12-19', service_type: 'Every 6 Weeks Lawn Care Service' })
+      .returning('*');
+    const callThroughDedupe = async (body) => {
+      const res = { status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() };
+      const req = { method: 'POST', body, technicianId: null, adminUser: { role: 'admin' } };
+      let passed = false;
+      await dedupeLayer.handle(req, res, (err) => { if (err) throw err; passed = true; });
+      if (passed) {
+        const next = jest.fn();
+        await assess(req, res, next);
+        if (next.mock.calls.length) throw next.mock.calls[0][0];
+      }
+      return { status: res.status.mock.calls[0]?.[0] || 200, body: res.json.mock.calls[0][0] };
+    };
+
+    const twoPhotos = [photo('YQ==', 'front'), photo('Yg==', 'close_up')];
+    dispatch.mockResolvedValueOnce({
+      ok: true,
+      json: complete({
+        findings: [finding({ photo_refs: [1, 2] })],
+        photo_quality: [{ photo: 1, quality: 'adequate', issue: '' }, { photo: 2, quality: 'adequate', issue: '' }],
+      }),
+      provider: 'gemini',
+      model: 'fixture-model',
+      usage: {},
+      failures: [],
+    });
+    const first = await callThroughDedupe({ customerId, serviceId: service.id, photos: twoPhotos, preSpray: true });
+    expect(first.status).toBe(200);
+    expect(first.body.reused).toBeUndefined();
+    expect(dispatch).toHaveBeenCalledTimes(1);
+
+    // Exact same photos + serviceId within 10 min -> reused, zero extra LLM calls, zero duplicate rows.
+    const second = await callThroughDedupe({ customerId, serviceId: service.id, photos: twoPhotos, preSpray: true });
+    expect(second.status).toBe(200);
+    expect(second.body.reused).toBe(true);
+    expect(second.body.assessment.id).toBe(first.body.assessment.id);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(await mockKnex('lawn_assessments').where({ customer_id: customerId, service_id: service.id })).toHaveLength(1);
+
+    // Adding a 3rd photo changes the fingerprint -> runs a fresh assessment.
+    const third = await callThroughDedupe({ customerId, serviceId: service.id, photos: [...twoPhotos, photo('Yw==', 'trouble')], preSpray: true });
+    expect(third.status).toBe(200);
+    expect(third.body.reused).toBeUndefined();
+    expect(third.body.assessment.id).not.toBe(first.body.assessment.id);
+    expect(dispatch).toHaveBeenCalledTimes(2);
+
+    // Changing technicianNotes text on the same 3 photos -> runs fresh (does not reuse stale note run).
+    const fourth = await callThroughDedupe({
+      customerId, serviceId: service.id, photos: [...twoPhotos, photo('Yw==', 'trouble')], technicianNotes: 'chinch bug damage near curb', preSpray: true,
+    });
+    expect(fourth.status).toBe(200);
+    expect(fourth.body.reused).toBeUndefined();
+    expect(dispatch).toHaveBeenCalledTimes(3);
+
+    // Same 3 photos + identical technicianNotes -> reuses the 4th run.
+    const fifth = await callThroughDedupe({
+      customerId, serviceId: service.id, photos: [...twoPhotos, photo('Yw==', 'trouble')], technicianNotes: 'chinch bug damage near curb', preSpray: true,
+    });
+    expect(fifth.status).toBe(200);
+    expect(fifth.body.reused).toBe(true);
+    expect(fifth.body.assessment.id).toBe(fourth.body.assessment.id);
+    expect(dispatch).toHaveBeenCalledTimes(3);
+  });
+
+  test('confirming an unavailable run promotes its unrated photos to customer_visible and sets Front hero', async () => {
+    const customerId = await customer();
+    dispatch.mockResolvedValue({ ok: false, reason: 'all_providers_failed', failures: [{ provider: 'gemini', reason: 'gemini_timeout' }] });
+    const { body } = await request({ customerId, photos: [photo('Yg==', 'close_up'), photo('YQ==', 'front'), photo('Yw==', 'trouble')] });
+    expect(body.aiAvailable).toBe(false);
+    const beforeRows = await mockKnex('lawn_assessment_photos').where({ assessment_id: body.assessment.id }).orderBy('photo_order');
+    expect(beforeRows.every((r) => !r.customer_visible)).toBe(true);
+
+    const out = await runs.confirmRun({
+      assessmentId: body.assessment.id,
+      adjustedScores: { turf_density: 82, weed_suppression: 85, color_health: 86, fungus_control: 84, thatch_level: 84, stress_damage: 83 },
+      propertyHistoryEnabled: false,
+      scoreValue: (v) => Number(v),
+      calculateOverallScore: () => 84,
+    }, mockKnex);
+
+    expect(out.confirmed).toBe(true);
+    const afterRows = await mockKnex('lawn_assessment_photos').where({ assessment_id: body.assessment.id }).orderBy('photo_order');
+    expect(afterRows.every((r) => r.customer_visible === true && r.quality_gate_passed === true)).toBe(true);
+    const frontRow = afterRows.find((r) => r.zone === 'front');
+    expect(frontRow.is_best_photo).toBe(true);
+    expect(out.assessment.best_photo_id).toBe(frontRow.id);
+  });
 });
