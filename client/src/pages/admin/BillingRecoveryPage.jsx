@@ -126,13 +126,20 @@ function ActionLink({ busy, children, ...link }) {
 }
 
 const isStatusOnly = (visit) => visit.leak_kind === "completed_no_service_record";
-// Nothing that makes an invoice until the prepay check works: a prepay bill may
-// already cover the visit.
-const isPrepayUnchecked = (visit) => !!visit.review_reasons?.includes("prepay_unchecked");
-// The server refuses Create draft and Mark free on a part-paid visit. Completing it
-// takes the payment off by itself; a finished one needs an invoice made by hand.
+// The server refuses Create draft and Mark free on a part-paid visit.
 const isPartPaid = (visit) => !!visit.review_reasons?.includes("partial_prepay");
-const needsHandInvoice = (visit) => isPartPaid(visit) && !isPrepayUnchecked(visit) && !isStatusOnly(visit) && !visit.prepay_invoice_number;
+
+// The step that moves a visit on. The order matters: nothing that makes an invoice
+// until the check for another bill works, then the visit's own completion, which
+// takes a part payment off by itself. A finished part-paid visit needs an invoice
+// made by hand, unless a prepay bill covers it.
+function nextStep(visit) {
+  if (visit.review_reasons?.includes("coverage_unchecked")) return "check";
+  if (isStatusOnly(visit)) return "complete";
+  if (visit.review_reasons?.includes("combined_invoice")) return "customer";
+  if (isPartPaid(visit)) return visit.prepay_invoice_number ? "elsewhere" : "by-hand";
+  return "draft";
+}
 
 function ReviewTags({ visit }) {
   const tags = reviewTags(visit);
@@ -142,18 +149,19 @@ function ReviewTags({ visit }) {
 }
 
 function BillAction({ visit, busy, billing, onBill, onCheckAgain }) {
-  if (isPrepayUnchecked(visit)) return (
+  const customer = encodeURIComponent(visit.customer_id);
+  const step = nextStep(visit);
+  if (step === "check") return (
     <Button variant="secondary" className="money-visit-primary-action" disabled={busy} onClick={onCheckAgain}>Check again</Button>
   );
-  if (isStatusOnly(visit)) return (
+  if (step === "complete") return (
     <ActionLink busy={busy} href={completionDeepLink(visit)} title="Opens this visit's completion on the dispatch day — completing it mints the service record and invoice">
       Open completion
     </ActionLink>
   );
-  if (needsHandInvoice(visit)) return (
-    <ActionLink busy={busy} href={`/admin/invoices?customerId=${encodeURIComponent(visit.customer_id)}`}>Open invoices</ActionLink>
-  );
-  if (isPartPaid(visit)) return null;
+  if (step === "customer") return <ActionLink busy={busy} href={`/admin/customers?customerId=${customer}`}>Open customer</ActionLink>;
+  if (step === "by-hand") return <ActionLink busy={busy} href={`/admin/invoices?customerId=${customer}`}>Open invoices</ActionLink>;
+  if (step === "elsewhere") return null;
   return (
             <Button
               variant="secondary"
@@ -199,7 +207,7 @@ function VisitRow({ visit, busy, billing, onBill, onCheckAgain, onFree, onElsewh
             Prepay bill {visit.prepay_invoice_number} covers this visit — mark it billed elsewhere on that bill, do not bill it again
           </div>
         )}
-        {needsHandInvoice(visit) && (
+        {nextStep(visit) === "by-hand" && (
           <div className="text-ui-caption text-alert-fg mt-1">
             {formatMoney(visit.prepaid)} of this visit is already paid — take it off the invoice you make in Invoices
           </div>

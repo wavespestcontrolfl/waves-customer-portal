@@ -135,7 +135,7 @@ describe("BillingRecoveryPage create draft step", () => {
 
   it.each([
     ["prepay_bill", { prepay_invoice_number: "WPC-TEST-0700" }, "Prepay bill WPC-TEST-0700 covers this visit, so a draft would bill it a second time."],
-    ["ended_prepay", { prepaid: 129 }, "Confirm the customer has not already paid for it."],
+    ["prepay_not_covering", { prepaid: 129 }, "it ended, or it is for another service or property. Confirm the customer has not already paid"],
     ["per_application", { billing_mode: "per_application", monthly_rate: 55 }, "Confirm completion billing really did miss this visit."],
     ["monthly", { monthly_rate: 55 }, "Has a monthly rate ($55.00)."],
     ["service_type", { service_type: "WDO Inspection" }, "Confirm this one should be billed."],
@@ -160,13 +160,15 @@ describe("BillingRecoveryPage create draft step", () => {
     ["a finished visit", {}, ["Create draft", "Billed elsewhere", "Mark free"]],
     ["a status-only visit", statusOnly, ["Open completion", "Mark free"]],
     ["a visit on a prepay bill", { ...prepayBill, review_reasons: ["prepay_bill"] }, ["Create draft", "Billed elsewhere", "Mark free"]],
-    ["a failed prepay check", { review_reasons: ["prepay_unchecked"] }, ["Check again", "Billed elsewhere", "Mark free"]],
-    ["a failed check on a prepay bill", { ...prepayBill, review_reasons: ["prepay_bill", "prepay_unchecked"] }, ["Check again", "Billed elsewhere", "Mark free"]],
-    ["a failed check on a status-only visit", { ...statusOnly, review_reasons: ["prepay_unchecked"] }, ["Check again", "Mark free"]],
+    ["a failed check for another bill", { review_reasons: ["coverage_unchecked"] }, ["Check again", "Billed elsewhere", "Mark free"]],
+    ["a failed check on a prepay bill", { ...prepayBill, review_reasons: ["prepay_bill", "coverage_unchecked"] }, ["Check again", "Billed elsewhere", "Mark free"]],
+    ["a failed check on a status-only visit", { ...statusOnly, review_reasons: ["coverage_unchecked"] }, ["Check again", "Mark free"]],
     ["a part-paid visit", { prepaid: 50, review_reasons: ["partial_prepay"] }, ["Open invoices", "Billed elsewhere"]],
     ["a part-paid visit on a prepay bill", { ...prepayBill, prepaid: 50, review_reasons: ["prepay_bill", "partial_prepay"] }, ["Billed elsewhere"]],
     ["a part-paid status-only visit", { ...statusOnly, prepaid: 50, review_reasons: ["partial_prepay"] }, ["Open completion"]],
-    ["a failed check on a part-paid visit", { prepaid: 50, review_reasons: ["prepay_unchecked", "partial_prepay"] }, ["Check again", "Billed elsewhere"]],
+    ["a visit whose combined invoice needs review", { review_reasons: ["combined_invoice"] }, ["Open customer", "Billed elsewhere", "Mark free"]],
+    ["a part-paid visit whose combined invoice needs review", { prepaid: 50, review_reasons: ["combined_invoice", "partial_prepay"] }, ["Open customer", "Billed elsewhere"]],
+    ["a failed check on a part-paid visit", { prepaid: 50, review_reasons: ["coverage_unchecked", "partial_prepay"] }, ["Check again", "Billed elsewhere"]],
   ])("offers %s only the steps that fit it", async (_state, extra, steps) => {
     mockReads({ review: [reviewVisit({ review_reasons: ["monthly"], ...extra })] });
     renderPage();
@@ -177,20 +179,21 @@ describe("BillingRecoveryPage create draft step", () => {
     expect(row.queryAllByText(/is already paid/).map((hint) => hint.textContent))
       .toEqual(byHand ? ["$50.00 of this visit is already paid — take it off the invoice you make in Invoices"] : []);
     if (byHand) expect(row.getByRole("link")).toHaveAttribute("href", "/admin/invoices?customerId=customer-2");
+    if (steps[0] === "Open customer") expect(row.getByRole("link")).toHaveAttribute("href", "/admin/customers?customerId=customer-2");
   });
 
-  it("checks the prepay again from the row, and offers the draft once the check works", async () => {
-    const fetchMock = mockReads({ review: [reviewVisit({ review_reasons: ["prepay_unchecked"] })] });
+  it("checks for another bill again from the row, and offers the draft once the check works", async () => {
+    const fetchMock = mockReads({ review: [reviewVisit({ review_reasons: ["coverage_unchecked"] })] });
     renderPage();
     const table = () => within(screen.getByRole("table", { name: "Needs review visits" }));
-    expect(await screen.findByText("Prepay check failed")).toBeInTheDocument();
+    expect(await screen.findByText("Check for another bill failed")).toBeInTheDocument();
     const answer = fetchMock.getMockImplementation();
     fetchMock.mockImplementation(async (url, options) => (String(url).includes("/leaks?")
       ? response({ ...payloads.leaks, leaks: [], needs_review: [reviewVisit({ review_reasons: ["monthly"], monthly_rate: 55 })] })
       : answer(url, options)));
     fireEvent.click(table().getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(table().getByRole("button", { name: "Create draft" })).toBeEnabled());
-    expect(screen.queryByText("Prepay check failed")).not.toBeInTheDocument();
+    expect(screen.queryByText("Check for another bill failed")).not.toBeInTheDocument();
     expect(posts(fetchMock)).toHaveLength(0);
   });
 

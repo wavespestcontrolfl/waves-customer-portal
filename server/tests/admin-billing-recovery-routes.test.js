@@ -509,6 +509,9 @@ describe('admin billing-recovery routes', () => {
       row('rodent', { billing_mode: 'per_application', prepaid_amount: '40.00', service_type: 'Rodent Trap Service' }),
       // Bill ignores a stale annual stamp, so this visit is not "part paid": it can still be billed here
       row('ended', { prepaid_amount: '40.00', prepaid_method: 'annual_prepay_invoice' }),
+      // billed on its trip's combined invoice, which was voided or could not be read: Bill refuses both
+      row('combined', { source_estimate_id: 'est-1', billing_mode: 'per_application', estimated_price: null, per_application_fee: '55.00' }),
+      row('combined-unread', { source_estimate_id: 'est-1', billing_mode: 'per_application', estimated_price: null, per_application_fee: '55.00' }),
       // coverage that cannot be read: neither an ended prepay nor a safe one-click leak
       row('unverified', { prepaid_amount: '40.00', prepaid_method: 'annual_prepay_invoice' }),
       row('unread', {}),
@@ -517,6 +520,11 @@ describe('admin billing-recovery routes', () => {
       .mockImplementation(async (visit, conn, { throwOnError } = {}) => {
         if (visit.id.startsWith('un') && throwOnError) throw new Error('coverage unverifiable');
         return false;
+      });
+    const verdict = jest.spyOn(require('../services/billing-lane'), 'siblingInvoiceCoverageVerdict')
+      .mockImplementation(async (visit) => {
+        if (visit.id === 'combined') return { status: 'needs_review' };
+        throw new Error('combined invoice unreadable');
       });
     db.mockImplementation((arg) => {
       if (typeof arg === 'object' && arg.ss) return makeQB({ rows });
@@ -532,12 +540,15 @@ describe('admin billing-recovery routes', () => {
       expect(Object.fromEntries(body.needs_review.map((r) => [r.scheduled_service_id, r.review_reasons]))).toEqual({
         'per-app': ['per_application'],
         rodent: ['partial_prepay', 'per_application', 'service_type'],
-        ended: ['ended_prepay'],
-        unverified: ['prepay_unchecked'],
-        unread: ['prepay_unchecked'],
+        ended: ['prepay_not_covering'],
+        combined: ['combined_invoice', 'per_application'],
+        'combined-unread': ['coverage_unchecked', 'per_application'],
+        unverified: ['coverage_unchecked'],
+        unread: ['coverage_unchecked'],
       });
     });
     covers.mockRestore();
+    verdict.mockRestore();
     delete db.schema;
   });
 
@@ -898,7 +909,7 @@ describe('admin billing-recovery routes', () => {
       // one term's coverage failed: its visits name no bill and say why; the other term still names its bill
       expect(body.leaks).toEqual([]);
       expect(pairs(body.needs_review)).toEqual([['ss-1', null], ['ss-2', null], ['ss-3', 'WPC-TEST-0647']]);
-      expect(body.needs_review.map((r) => r.review_reasons)).toEqual([['prepay_unchecked'], ['prepay_unchecked'], ['prepay_bill']]);
+      expect(body.needs_review.map((r) => r.review_reasons)).toEqual([['coverage_unchecked'], ['coverage_unchecked'], ['prepay_bill']]);
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('coverage of visit ss-1 by prepay term term-1 could not be read'));
 
       // the term read itself fails: no bill named anywhere
@@ -909,7 +920,7 @@ describe('admin billing-recovery routes', () => {
       const failed = await fetchLeaks();
       expect(failed.leaks).toEqual([]);
       expect(pairs(failed.needs_review)).toEqual([['ss-1', null], ['ss-2', null], ['ss-3', null]]);
-      expect(failed.needs_review.every((r) => r.review_reasons.includes('prepay_unchecked'))).toBe(true);
+      expect(failed.needs_review.every((r) => r.review_reasons.includes('coverage_unchecked'))).toBe(true);
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('unpaid prepay bills could not be read'));
     });
 
@@ -925,7 +936,7 @@ describe('admin billing-recovery routes', () => {
       try {
         const body = await fetchLeaks();
         expect(body.leaks).toEqual([]);
-        expect(body.needs_review.map((r) => r.review_reasons)).toEqual(rows.map(() => ['prepay_bill', 'prepay_unchecked']));
+        expect(body.needs_review.map((r) => r.review_reasons)).toEqual(rows.map(() => ['prepay_bill', 'coverage_unchecked']));
       } finally {
         covers.mockRestore();
       }
