@@ -25,7 +25,6 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/NeighborhoodGateCodesPage.jsx',
   'pages/admin/PhotoAssessmentDetailSheet.jsx',
   'pages/admin/PhotoAssessmentsPage.jsx',
-  'pages/admin/SmsUnifiedChannelsBar.jsx',
 ];
 
 const readSrc = (rel) => readFileSync(resolve(SRC_ROOT, rel), 'utf8');

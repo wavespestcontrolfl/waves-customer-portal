@@ -5,7 +5,6 @@ import { ActionFeedback, Badge, Button, buttonStyles, Card, CardBody, Textarea }
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { uuid } from "../../utils/ibSession";
 import { formatETDateTime } from "../../lib/timezone";
-import { fetchMessengerThreads, messengerThreadFromHash, resolveMessengerThreadId } from "../../lib/unified-inbox-channels";
 
 // Communications -> Messenger tab. The Facebook page's
 // Messenger threads, read into the portal every 3 minutes. A reply goes out
@@ -18,12 +17,18 @@ const WINDOW_NOTE = "Facebook allows a reply for 24 hours after the customer's l
 const REFRESH_MS = 60 * 1000;
 const SLOW_DOWN = "You're going too fast — try again in a few seconds.";
 
-export { fetchMessengerThreads };
-
 function formatWhen(value) {
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return "";
   return formatETDateTime(d, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function threadFromHash() {
+  try {
+    return new URLSearchParams(window.location.hash.replace(/^#/, "")).get("thread") || "";
+  } catch {
+    return "";
+  }
 }
 
 function ThreadRow({ thread, selected, onOpen }) {
@@ -175,13 +180,13 @@ function OpenThread({ detail, text, setText, onSend }) {
 // onCount(n): how many threads wait for an answer, so the tab label follows
 // the list as replies go out. onMutate: refreshes cross-tab badges after replies/reads.
 // routeHash: the page's router hash, so a link to another thread opens it while the tab is already showing.
-export default function MessengerTabV2({ onCount, onMutate, routeHash, initialThreadId }) {
+export default function MessengerTabV2({ onCount, onMutate, routeHash }) {
   // list: the loaded threads, whether older ones exist, and the server's count of threads
   // waiting for an answer (the whole inbox, not just the loaded page).
   const [list, setList] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [selectedId, setSelectedId] = useState(() => resolveMessengerThreadId(routeHash, initialThreadId));
+  const [selectedId, setSelectedId] = useState(threadFromHash);
   const [detail, setDetail] = useState(null);
   const [detailError, setDetailError] = useState("");
   const [drafts, setDrafts] = useState({});
@@ -195,7 +200,7 @@ export default function MessengerTabV2({ onCount, onMutate, routeHash, initialTh
     if (olderInFlight.current) return Promise.resolve();
     listSeq.current += 1;
     const seq = listSeq.current;
-    return fetchMessengerThreads()
+    return adminFetch("/admin/messenger/threads")
       .then((d) => {
         if (seq !== listSeq.current) return;
         setLoadError("");
@@ -295,18 +300,18 @@ export default function MessengerTabV2({ onCount, onMutate, routeHash, initialTh
   // while the tab stays open (the bell navigates by hash). Same guards as a click.
   useEffect(() => {
     const follow = () => {
-      const id = messengerThreadFromHash();
+      const id = threadFromHash();
       if (id && id !== picked.current) openThread(id);
     };
     if (selectedId) openThread(selectedId);
     window.addEventListener("hashchange", follow);
     return () => window.removeEventListener("hashchange", follow);
   }, []);
-  // A router navigation or unified-inbox selection opens that thread directly.
+  // A router navigation to another thread in the same page changes the location without a hashchange.
   useEffect(() => {
-    const id = resolveMessengerThreadId(routeHash, initialThreadId);
+    const id = threadFromHash();
     if (id && id !== picked.current) openThread(id);
-  }, [routeHash, initialThreadId, openThread]);
+  }, [routeHash, openThread]);
 
   // While the tab is open and visible, the list and the open thread refresh every minute, and
   // once when the page comes back into view. A refresh never touches the draft or the selection.
