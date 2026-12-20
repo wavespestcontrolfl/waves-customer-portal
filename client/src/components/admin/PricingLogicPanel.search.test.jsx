@@ -29,7 +29,10 @@ const RULES = [
   { service_key: "mosquito", tier_qualifier: true, max_discount_pct: null, flat_credit: "25.00" },
 ];
 // Newest first. Only the oldest edit is about rodents.
-const EDITS = [...Array(30).fill("pest_base"), "rodent_trapping"].map((config_key) => ({ config_key, changed_by: "Fixture operator", changed_at: "2026-09-12T12:00:00Z" }));
+const EDITS = [
+  ...Array(30).fill({ config_key: "pest_base", changed_by: "Fixture operator", changed_at: "2026-09-12T12:00:00Z" }),
+  { config_key: "rodent_trapping", changed_by: "Fixture operator", changed_at: "2026-08-04T02:30:00Z" }, // Aug 3 in Florida
+];
 // The server sends the newest entries only, unless it is asked for all.
 const newest = (rows, url, count) => url.endsWith("limit=all") ? rows : rows.slice(0, count);
 
@@ -85,8 +88,9 @@ describe("Prices list", () => {
     expect(screen.getByRole("heading", { level: 2, name: label })).toBeInTheDocument();
   });
 
-  it("shows the whole list for a line with no settings of its own, and drops the flag once a service is chosen", async () => {
-    renderPanel("?service=commercial_pest&focus=margin");
+  // The German roach price is not a setting on this page.
+  it.each(["commercial_pest", "german_roach"])("shows the whole list for a %s line, which has no settings here, and drops the flag once a service is chosen", async (key) => {
+    renderPanel(`?service=${key}&focus=margin`);
     expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Pest" }));
     expect(screen.getByTestId("search")).toHaveTextContent("?service=pest");
@@ -140,6 +144,15 @@ describe("Prices search", () => {
 });
 
 describe("Price history search", () => {
+  it("finds an edit by the Eastern date it shows, not by the UTC one", async () => {
+    renderPanel("?service=history");
+    await screen.findAllByText("pest_base");
+    search("aug 3");
+    expect(screen.getByText(/Aug 3, 2026/)).toBeInTheDocument();
+    search("aug 4");
+    expect(screen.queryByText("rodent_trapping")).not.toBeInTheDocument();
+  });
+
   it("finds every category the old dropdown listed and every edit, also those older than the newest ones", async () => {
     renderPanel("?service=history");
     const table = await screen.findByRole("table", { name: "Rule changes" });

@@ -22,6 +22,7 @@ import {
   TR,
 } from "../ui";
 import { matchesAllCatalogTokens, tokenizeCatalogText } from "../../lib/catalog-search";
+import { formatETDateTime } from "../../lib/timezone";
 
 const canEditPricing = () => getAdminUser()?.role === "admin";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -67,7 +68,7 @@ const SERVICE_OF_QUOTE_LINE = {
   rodent_bait: "rodent", rodent_bait_setup: "rodent", rodent_trapping: "rodent", rodent_sanitation: "rodent", rodent_dead_animal_removal: "rodent",
   one_time_pest: "one_time", one_time_lawn: "one_time", one_time_mosquito: "one_time", area_addon: "one_time",
   bora_care: "one_time", pre_slab_termidor: "one_time", pre_slab_termiticide: "one_time", trenching: "one_time",
-  exclusion: "one_time", flea: "one_time", stinging: "one_time", german_roach: "one_time", german_roach_initial: "one_time",
+  exclusion: "one_time", flea: "one_time", stinging: "one_time",
 };
 const serviceFromParam = (param) => SERVICE_LABELS[param] ? param : SERVICE_OF_QUOTE_LINE[param] || null;
 
@@ -94,10 +95,12 @@ const ruleRows = (data) => (data.rules || []).map((rule) => ({
   text: rowText("WaveGuard service discount rules tier qualifier max discount percent exclude flat credit min tier", rule.service_key, rule.max_discount_pct, rule.flat_credit, rule.flat_credit_min_tier, rule.notes),
 }));
 
-const formatDate = (value, includeSeconds = false) => value ? new Date(value).toLocaleString(undefined, {
+const formatDate = (value, includeSeconds = false) => value ? formatETDateTime(value, {
   year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
   second: includeSeconds ? "2-digit" : undefined,
 }) : "—";
+// Search reads a history entry as the page shows it, with its Eastern date.
+const inHistory = (entry, query) => matchesSearch(JSON.stringify({ ...entry, changed_at: formatDate(entry.changed_at, true) }), query);
 
 const formatValue = (value) => {
   if (value == null) return "—";
@@ -145,7 +148,7 @@ function ChangelogTab({ query }) {
   }, []);
   useEffect(() => { loadEntries(); }, [loadEntries]);
 
-  const found = entries.filter((entry) => matchesSearch(JSON.stringify(entry), query));
+  const found = entries.filter((entry) => inHistory(entry, query));
   return (
     <Card>
       <CardHeader><CardTitle className="text-16">Rule changes</CardTitle></CardHeader>
@@ -290,7 +293,7 @@ function AuditLog({ query, read }) {
     .catch((error) => setLoadError(error.message))), [read]);
   useEffect(() => { loadLogs(); }, [loadLogs]);
   if (loadError) return <ActionFeedback error onRetry={loadLogs}>Could not load recent changes: {loadError}</ActionFeedback>;
-  const found = query.trim() ? logs.filter((log) => matchesSearch(JSON.stringify(log), query)) : logs.slice(0, 30);
+  const found = query.trim() ? logs.filter((log) => inHistory(log, query)) : logs.slice(0, 30);
   if (found.length === 0) return null;
   return <Card><CardHeader><CardTitle className="text-16">Recent changes</CardTitle></CardHeader><CardBody className="divide-y divide-zinc-200">{found.map((log, index) => <div key={`${log.config_key}-${log.changed_at}-${index}`} className="py-2 text-ui-body text-ink-secondary"><span className="font-medium text-zinc-900 u-nums">{log.config_key}</span> changed by <span className="text-zinc-900">{log.changed_by || "admin"}</span> — <span className="u-nums">{formatDate(log.changed_at, true)}</span>{log.reason && <span> ({log.reason})</span>}</div>)}</CardBody></Card>;
 }
