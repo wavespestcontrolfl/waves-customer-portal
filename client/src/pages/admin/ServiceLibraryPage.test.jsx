@@ -260,6 +260,10 @@ describe("ServiceLibraryPage hub", () => {
     );
     renderServices();
     fireEvent.click(await screen.findByText(service.name));
+    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+      target: { value: "Renamed Service" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
 
     expect(

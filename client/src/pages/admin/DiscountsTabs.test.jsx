@@ -160,31 +160,149 @@ describe("DiscountsSection", () => {
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
   });
 
-  it("keeps the first feedback timer when a second message is shown", async () => {
-    vi.useFakeTimers();
+  describe("when the server refuses", () => {
+    const summer = { id: 7, discount_key: "summer", name: "Summer", discount_type: "percentage", amount: "8.00", is_active: true };
+    const writes = () => fetch.mock.calls.filter(([, options]) => options?.method);
+    function stubRefusal(error) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url, options) =>
+          options?.method
+            ? { ok: false, status: 400, json: async () => ({ error }) }
+            : { ok: true, json: async () => [summer] },
+        ),
+      );
+    }
+
+    it("shows why a save failed and keeps the edits open", async () => {
+      stubRefusal("Percentage discounts cannot exceed 100");
+      render(<DiscountsSection />);
+      fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      const amount = screen.getByRole("spinbutton", { name: "Amount (%)" });
+      fireEvent.change(amount, { target: { value: "120" } });
+      fireEvent.click(screen.getByRole("button", { name: "Update" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Percentage discounts cannot exceed 100");
+      expect(amount).toHaveValue(120);
+      expect(JSON.parse(writes()[0][1].body)).toEqual({ amount: "120" });
+    });
+
+    it("says when a discount could not be switched off", async () => {
+      stubRefusal("Discount is locked");
+      render(<DiscountsSection />);
+      fireEvent.click(await screen.findByRole("button", { name: "On" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Discount is locked");
+      expect(screen.getByRole("button", { name: "On" })).toBeEnabled();
+    });
+  });
+
+  it("never saves a dollar amount onto a discount someone else made a percentage", async () => {
+    const opened = { id: 7, discount_key: "summer", name: "Summer", discount_type: "fixed_amount", amount: "10.00", is_active: true, updated_at: "2026-12-19T15:00:00.000Z" };
+    const latest = { ...opened, discount_type: "percentage", updated_at: "2026-12-19T15:05:00.000Z" };
+    let row = opened;
+    const saves = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url) => {
-        if (String(url).endsWith("/admin/discounts/calculate")) {
-          throw new Error("down");
-        }
-        return { ok: true, json: async () => [] };
+      vi.fn(async (_url, options) => {
+        if (!options?.method) return { ok: true, json: async () => [row] };
+        const body = JSON.parse(options.body);
+        if (body.expected_updated_at !== row.updated_at)
+          return { ok: false, status: 409, json: async () => ({ error: "This discount changed since you opened it.", code: "record_changed" }) };
+        saves.push(body);
+        return { ok: true, json: async () => row };
       }),
     );
+    render(<DiscountsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    row = latest;
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Amount ($)" }), { target: { value: "50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
 
+    // The typed 50 cannot be sent again: loading the latest is the only way on.
+    expect(await screen.findByRole("alert")).toHaveTextContent("This discount changed since you opened it.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Load the latest" })).toBeEnabled());
+    expect(screen.queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Load the latest" }));
+    const amount = await screen.findByRole("spinbutton", { name: "Amount (%)" });
+    expect(amount).toHaveValue(10);
+    expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
+    expect(saves).toEqual([]);
+
+    fireEvent.change(amount, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(saves).toEqual([{ amount: "5", expected_updated_at: latest.updated_at }]));
+  });
+
+  it("lets a promo code that is already taken be corrected and saved again", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url, options) =>
+        options?.method
+          ? { ok: false, status: 409, json: async () => ({ error: "Discount key or promo code already exists" }) }
+          : { ok: true, json: async () => [{ id: 7, name: "Summer", discount_type: "percentage", amount: 8, is_active: true }] },
+      ),
+    );
+    render(<DiscountsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Code" }), { target: { value: "TAKEN" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("promo code already exists");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Update" })).toBeEnabled());
+    expect(screen.queryByRole("button", { name: "Load the latest" })).not.toBeInTheDocument();
+  });
+
+  it("opens no form while a discount is being switched", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url, options) =>
+        options?.method
+          ? new Promise(() => {})
+          : Promise.resolve({ ok: true, json: async () => [{ id: 7, name: "Summer", discount_type: "percentage", amount: 8, is_active: true }] }),
+      ),
+    );
+    render(<DiscountsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "On" }));
+    for (const name of ["+ New Discount", "Edit", "On"])
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+  });
+
+  it("creates one discount on a double tap", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url, options) =>
+        options?.method ? new Promise(() => {}) : Promise.resolve({ ok: true, json: async () => [] }),
+      ),
+    );
+    render(<DiscountsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "+ New Discount" }));
+    const create = screen.getByRole("button", { name: "Create" });
+    fireEvent.click(create);
+    fireEvent.click(create);
+    expect(fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+  });
+
+  it("keeps an error on screen and clears a confirmation after three seconds", async () => {
+    vi.useFakeTimers();
+    let refuse = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url, options) => {
+        if (!options?.method) return { ok: true, json: async () => [{ id: 7, name: "Summer", discount_type: "percentage", amount: 8, is_active: true }] };
+        if (refuse) throw new Error("down");
+        return { ok: true, json: async () => ({}) };
+      }),
+    );
     await act(async () => render(<DiscountsSection />));
-    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
-    await act(async () =>
-      fireEvent.click(screen.getByRole("button", { name: "Calculate" })),
-    );
-    expect(screen.getByText("Preview failed")).toBeInTheDocument();
+    const tapOn = () => act(async () => fireEvent.click(screen.getByRole("button", { name: "On" })));
+    await tapOn();
+    act(() => vi.advanceTimersByTime(10000));
+    expect(screen.getByRole("alert")).toHaveTextContent("Error: down");
 
-    act(() => vi.advanceTimersByTime(1000));
-    await act(async () =>
-      fireEvent.click(screen.getByRole("button", { name: "Calculate" })),
-    );
-    act(() => vi.advanceTimersByTime(2000));
-
-    expect(screen.queryByText("Preview failed")).not.toBeInTheDocument();
+    refuse = false;
+    await tapOn();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Summer is off")).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(3000));
+    expect(screen.queryByText("Summer is off")).not.toBeInTheDocument();
   });
 });

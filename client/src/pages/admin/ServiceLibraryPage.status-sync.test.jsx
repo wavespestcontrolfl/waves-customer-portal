@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,23 +13,37 @@ vi.mock("./LawnProtocolCommandCenterPage", () => ({ default: () => <div /> }));
 
 import ServiceLibraryPage from "./ServiceLibraryPage";
 
+const STALE = "This service changed since you opened it. Check the latest values, then make your change again.";
 let rows;
 let puts;
+let version;
 
-// Fake catalog: GET lists rows; PUT merges only the fields it carries.
+function writeRow(patch) {
+  version += 1;
+  rows[0] = { ...rows[0], ...patch, updated_at: new Date(Date.UTC(2026, 11, 19, 15, 0, version)).toISOString() };
+}
+
+// Fake catalog: GET lists rows; PUT merges only the fields it carries, and
+// refuses a save that was opened on an older copy.
 function stubCatalog(initial) {
+  version = 0;
   rows = [initial];
   puts = [];
+  writeRow({});
   vi.stubGlobal(
     "fetch",
     vi.fn(async (_url, options) => {
       if (options?.method === "PUT") {
-        const body = JSON.parse(options.body);
+        const { expected_updated_at: opened, ...body } = JSON.parse(options.body);
+        if (opened && opened !== rows[0].updated_at)
+          return { ok: false, status: 409, json: async () => ({ error: STALE, code: "record_changed" }) };
         puts.push(body);
-        rows[0] = { ...rows[0], ...body };
-        return { ok: true, json: async () => ({}) };
+        writeRow(body);
+        const row = rows[0];
+        return { ok: true, json: async () => row };
       }
-      return { ok: true, json: async () => ({ services: rows, total: rows.length }) };
+      const list = structuredClone({ services: rows, total: rows.length });
+      return { ok: true, json: async () => list };
     }),
   );
 }
@@ -52,6 +66,29 @@ async function openService() {
   fireEvent.click(await screen.findByText(base.name));
 }
 
+// Every request waits: handle() lets the server act on it, release() lets its reply arrive.
+function holdRequests() {
+  const server = fetch;
+  const held = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      (url, options) =>
+        new Promise((resolve) => {
+          let reply;
+          const handle = () => (reply ??= server(url, options));
+          held.push({ handle, release: () => act(async () => resolve(await handle())) });
+        }),
+    ),
+  );
+  return held;
+}
+
+function typeNameAndSave(name) {
+  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: name } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+}
+
 async function renameAndSave() {
   fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
     target: { value: "Renamed Service" },
@@ -68,6 +105,7 @@ describe("ServiceLibraryPage status sync", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("keeps a header deactivation when the form is saved afterwards", async () => {
@@ -104,6 +142,168 @@ describe("ServiceLibraryPage status sync", () => {
     expect(payload).not.toHaveProperty("is_archived");
     expect(payload).not.toHaveProperty("is_active");
     expect(rows[0].is_archived).toBe(false);
+  });
+
+  it("refuses an edit typed over an older copy until the latest is loaded", async () => {
+    stubCatalog({ ...base, is_taxable: false, base_price: "45.00", short_name: null });
+    await openService();
+    writeRow({ is_taxable: true, base_price: "55.00" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+      target: { value: "Renamed Service" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(STALE);
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Renamed Service");
+    expect(screen.queryByRole("button", { name: "Save Changes" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Load the latest" }));
+    await waitFor(() =>
+      expect(screen.getByRole("spinbutton", { name: "Price" })).toHaveValue(55),
+    );
+    expect(screen.getByRole("checkbox", { name: "Taxable" })).toBeChecked();
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(base.name);
+    expect(puts).toEqual([]);
+
+    expect(await renameAndSave()).toEqual({ name: "Renamed Service" });
+    expect(rows[0]).toMatchObject({ is_taxable: true, base_price: "55.00" });
+  });
+
+  it("keeps an unsaved edit when the header status is switched, and saves it after", async () => {
+    stubCatalog(base);
+    await openService();
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+      target: { value: "Renamed Service" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Active/ }));
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(puts).toEqual([{ is_active: false }, { name: "Renamed Service" }]));
+  });
+
+  it("never carries an unsaved price over someone else's through the header switch", async () => {
+    vi.spyOn(window, "alert").mockImplementation(() => {});
+    stubCatalog({ ...base, base_price: "45.00" });
+    await openService();
+    const price = screen.getByRole("spinbutton", { name: "Price" });
+    fireEvent.change(price, { target: { value: "50" } });
+    writeRow({ base_price: "55.00" });
+    fireEvent.click(screen.getByRole("button", { name: /Active/ }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Load the latest" }));
+    await waitFor(() => expect(price).toHaveValue(55));
+    expect(window.alert).toHaveBeenCalledWith(`Status update failed: ${STALE}`);
+    expect(puts).toEqual([]);
+  });
+
+  it("does not move an edit typed during a save onto a copy someone else saved next", async () => {
+    stubCatalog({ ...base, base_price: "45.00" });
+    await openService();
+    const catalogFetch = fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url, options) => {
+        if (!options?.method) writeRow({ base_price: "55.00" });
+        else fireEvent.change(screen.getByRole("spinbutton", { name: "Price" }), { target: { value: "50" } });
+        return catalogFetch(url, options);
+      }),
+    );
+    await renameAndSave();
+
+    expect(await screen.findByRole("button", { name: "Load the latest" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(STALE);
+    expect(puts).toEqual([{ name: "Renamed Service" }]);
+    expect(rows[0].base_price).toBe("55.00");
+  });
+
+  it("ignores a reload that was read before the latest save", async () => {
+    stubCatalog(base);
+    await openService();
+    const requests = holdRequests();
+    typeNameAndSave("First");
+    await requests[0].release();
+    await requests[1].handle();
+    typeNameAndSave("Second");
+    await requests[2].release();
+    await requests[3].release();
+    await requests[1].release();
+
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Second");
+    typeNameAndSave("Third");
+    await requests[4].release();
+    expect(puts).toEqual([{ name: "First" }, { name: "Second" }, { name: "Third" }]);
+  });
+
+  it("does not mistake its own save for someone else's when a reload reads it first", async () => {
+    stubCatalog(base);
+    await openService();
+    const requests = holdRequests();
+    fireEvent.click(screen.getByRole("button", { name: /Active/ }));
+    await requests[0].release();
+    typeNameAndSave("Renamed Service");
+    await requests[2].handle();
+    await requests[1].release();
+    await requests[2].release();
+    await requests[3].release();
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(rows[0]).toMatchObject({ name: "Renamed Service", is_active: false });
+  });
+
+  it("keeps the tablet form open when the latest copy has left the current view", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1000 });
+    stubCatalog(base);
+    await openService();
+    writeRow({ is_active: false });
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+      target: { value: "Renamed Service" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await screen.findByRole("alert");
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Renamed Service");
+
+    fireEvent.click(screen.getByRole("button", { name: "Load the latest" }));
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked(),
+    );
+  });
+
+  it("can put a duration back after saving a new one, before the list has reloaded", async () => {
+    stubCatalog({ ...base, default_duration_minutes: 60 });
+    await openService();
+    const catalogFetch = fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url, options) => (options?.method ? catalogFetch(url, options) : new Promise(() => {}))),
+    );
+    const duration = screen.getByRole("spinbutton", { name: "Duration (min)" });
+    for (const [count, minutes] of [[1, 45], [2, 60]]) {
+      fireEvent.change(duration, { target: { value: String(minutes) } });
+      fireEvent.click(await screen.findByRole("button", { name: "Save Changes" }));
+      await waitFor(() => expect(puts).toHaveLength(count));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled(),
+      );
+    }
+    expect(puts).toEqual([
+      { default_duration_minutes: 45 },
+      { default_duration_minutes: 60 },
+    ]);
+  });
+
+  it("sends a closeout rule only when it was really changed", async () => {
+    stubCatalog({ ...base, requires_customer_notice: false, closeout_requirements_source: "inferred_v1" });
+    await openService();
+    const notice = screen.getByRole("checkbox", { name: "Customer notice" });
+    fireEvent.click(notice);
+    fireEvent.click(notice);
+    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    fireEvent.click(notice);
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(puts).toEqual([{ requires_customer_notice: true }]));
   });
 
   it("still sends is_active when the form checkbox is changed", async () => {

@@ -119,7 +119,7 @@ router.put('/:id', async (req, res, next) => {
     res.json(service);
   } catch (err) {
     if (err.status === 400) return res.status(400).json({ error: err.message });
-    if (err.status === 409) return res.status(409).json({ error: err.message, references: err.references });
+    if (err.status === 409) return res.status(409).json({ error: err.message, references: err.references, code: err.code });
     if (err.code === '23505') return res.status(409).json({ error: 'Service key already exists' });
     res.status(500).json({ error: err.message || 'Failed to update service' });
   }

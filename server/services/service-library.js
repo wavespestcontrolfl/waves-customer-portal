@@ -5,6 +5,7 @@ const db = require('../models/db');
 const { auditServiceCatalogChange, auditServicePackageChange } = require('./audit-log');
 const { inferCloseoutDefaults } = require('./service-closeout-requirements');
 const { refreshCatalogNames } = require('./service-catalog-names');
+const { assertCurrentCopy, recordChanged } = require('../utils/record-version');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const { filterAndRankServices } = require('../../shared/service-search.cjs');
 const logger = require('./logger');
@@ -723,6 +724,27 @@ async function createService(data, { audit } = {}) {
   }).then(refreshAfterCatalogWrite);
 }
 
+// Writes a prepared update with its audit event. The UPDATE checks `opened` again, for a save that
+// landed in between: a row lock taken first can deadlock with a capacity certification
+// (see deactivateService).
+async function writeServiceUpdate(before, update, { opened, references, audit }) {
+  return db.transaction(async (trx) => {
+    const target = trx('services').where({ id: before.id });
+    if (opened) target.whereRaw("date_trunc('milliseconds', updated_at) = ?::timestamptz", [opened]);
+    const [row] = await target.update(update).returning('*');
+    if (!row && opened) throw recordChanged('service');
+    if (row) {
+      const changeType = before.is_archived && row.is_archived === false
+        ? 'reactivate'
+        : !before.is_archived && row.is_archived === true
+          ? 'archive'
+          : 'update';
+      await writeCatalogAudit(changeType, { before, after: row, references, audit, trx });
+    }
+    return row;
+  });
+}
+
 /**
  * Update an existing service
  */
@@ -730,6 +752,9 @@ async function updateService(id, data, { audit } = {}) {
   validateServicePayload(data, { partial: true });
   const before = await db('services').where({ id }).first();
   if (!before) return null;
+  // Before the values are judged, so a form on an older copy never gets a price or duration error
+  // about a limit it cannot see.
+  assertCurrentCopy('service', before, data.expected_updated_at);
   if (data.service_key !== undefined && data.service_key !== before.service_key) {
     throw validationError('Service key cannot be changed after creation');
   }
@@ -838,18 +863,8 @@ async function updateService(id, data, { audit } = {}) {
     update.is_active = false;
   }
 
-  return db.transaction(async (trx) => {
-    const [row] = await trx('services').where({ id }).update(update).returning('*');
-    if (row) {
-      const changeType = before.is_archived && row.is_archived === false
-        ? 'reactivate'
-        : !before.is_archived && row.is_archived === true
-          ? 'archive'
-          : 'update';
-      await writeCatalogAudit(changeType, { before, after: row, references: archiveReferences, audit, trx });
-    }
-    return row;
-  }).then(refreshAfterCatalogWrite);
+  return writeServiceUpdate(before, update, { opened: data.expected_updated_at, references: archiveReferences, audit })
+    .then(refreshAfterCatalogWrite);
 }
 
 // A renamed/created catalog service should display under its new name

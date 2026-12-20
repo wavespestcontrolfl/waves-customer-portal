@@ -198,6 +198,30 @@ describe('service library guardrails', () => {
     }));
   });
 
+  test('a save from an older copy is refused before its values are judged', async () => {
+    const query = servicesQuery(serviceRow({ max_duration_minutes: 45, updated_at: new Date('2026-12-19T15:00:00.456Z') }));
+    db.mockImplementation(() => query);
+
+    // 60 minutes was allowed on the copy this form shows; the limit has since moved to 45.
+    await expect(serviceLibrary.updateService('service-1', { default_duration_minutes: 60, expected_updated_at: '2026-12-19T14:00:00.000Z' }))
+      .rejects.toMatchObject({ status: 409, code: 'record_changed' });
+    expect(query.update).not.toHaveBeenCalled();
+    await expect(serviceLibrary.updateService('service-1', { base_price: 50, expected_updated_at: 'yesterday' }))
+      .rejects.toMatchObject({ status: 400 });
+  });
+
+  test('a save that loses a race after that check is refused by the UPDATE, with no audit event', async () => {
+    const opened = '2026-12-19T15:00:00.456Z';
+    const query = servicesQuery(serviceRow({ updated_at: new Date(opened) }), undefined); // the UPDATE matches no row
+    query.whereRaw = jest.fn(() => query);
+    db.mockImplementation(() => query);
+
+    await expect(serviceLibrary.updateService('service-1', { base_price: 50, expected_updated_at: opened }))
+      .rejects.toMatchObject({ status: 409, code: 'record_changed' });
+    expect(query.whereRaw).toHaveBeenCalledWith(expect.stringContaining('updated_at'), [opened]);
+    expect(auditServiceCatalogChange).not.toHaveBeenCalled();
+  });
+
   test('audits archived service restoration as a reactivation', async () => {
     const before = serviceRow({ is_active: false, is_archived: true });
     const after = serviceRow({ is_active: true, is_archived: false });

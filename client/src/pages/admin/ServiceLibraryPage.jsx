@@ -27,8 +27,9 @@ import {
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useIsMobile from "../../hooks/useIsMobile";
 import { SERVICE_CATEGORIES as CATEGORIES } from "../../constants/serviceCategories";
-import { omitUnchangedDurationFields } from "../../lib/serviceLibraryPayload";
+import { changedFields, keepEdits } from "../../lib/formChanges";
 import { DiscountsSection } from "./DiscountsTabs";
+import SaveActions from "./service-library/SaveActions";
 import { filterAndRankServices } from "@service-search";
 
 const LawnProtocolCommandCenterPage = lazyPanel(
@@ -46,7 +47,7 @@ async function aFetch(path, opts = {}) {
   });
   if (!r.ok) {
     const body = await r.json().catch(() => null);
-    throw new Error(body?.error || `HTTP ${r.status}`);
+    throw Object.assign(new Error(body?.error || `HTTP ${r.status}`), { code: body?.code });
   }
   return r.json();
 }
@@ -120,10 +121,12 @@ const CLOSEOUT_REQUIREMENT_FIELDS = [
   "required_photo_count",
   "requires_customer_signature",
   "requires_customer_notice",
-  "closeout_requirements_source",
 ];
 
 const SERVICE_SEARCH_PLACEHOLDER = "Search services...";
+
+const CHANGED_ELSEWHERE =
+  "This service changed since you opened it. Check the latest values, then make your change again.";
 
 function serviceSaveLabel(saving, isNew) {
   if (saving) return "Saving...";
@@ -243,46 +246,57 @@ function FormSection({ title, children }) {
   );
 }
 
-function ServiceForm({ svc, onSave, onCancel, isNew }) {
-  const originalService = useRef(svc);
-  const rawFormId = useId().replace(/:/g, "");
-  const fieldId = (key) => rawFormId + "-" + key;
-  const jsonForEdit = (value) => {
-    if (value === null || value === undefined || value === "") return "";
-    if (typeof value === "string") return value;
-    return JSON.stringify(value, null, 2);
-  };
-  const [form, setForm] = useState({
+function jsonForEdit(value) {
+  if (value === null || value === undefined || value === "") return "";
+  if (typeof value === "string") return value;
+  return JSON.stringify(value, null, 2);
+}
+
+function serviceFormValues(svc) {
+  return {
     ...EMPTY_SVC,
     ...svc,
     requires_certification: jsonForEdit(svc?.requires_certification),
     default_equipment: jsonForEdit(svc?.default_equipment),
     default_products: jsonForEdit(svc?.default_products),
-  });
+  };
+}
+
+function ServiceForm({ svc, version, onSave, onRefresh, onCancel, isNew }) {
+  const rawFormId = useId().replace(/:/g, "");
+  const fieldId = (key) => rawFormId + "-" + key;
+  const [form, setForm] = useState(() => serviceFormValues(svc));
+  // The values last read or saved. A save sends only what differs from them.
+  const [saved, setSaved] = useState(form);
+  const edits = changedFields(saved, form);
+  const unsaved = Object.keys(edits).length > 0;
+  const [outdated, setOutdated] = useState(false);
   const [closeoutTouched, setCloseoutTouched] = useState(false);
-  // Active checkbox changes not saved yet; a save sends is_active only then.
-  const activeEdits = useRef(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const set = (key, value) =>
     setForm((current) => ({ ...current, [key]: value }));
-  // The header toggle and Restore change the service outside this form:
-  // adopt the new status unless the operator edited the checkbox here.
+  // The catalog was read again. Edits move onto the new copy only when this pane's own save
+  // made it; someone else's copy has to be loaded, and the edit typed again.
   useEffect(() => {
-    if (isNew || activeEdits.current) return;
-    setForm((current) =>
-      current.is_active === svc.is_active
-        ? current
-        : { ...current, is_active: svc.is_active },
-    );
-  }, [isNew, svc?.is_active]);
+    // A reload that began before the last save can arrive after it.
+    if (isNew || svc.updated_at < version.current) return;
+    if (unsaved && svc.updated_at !== version.current) {
+      setError(CHANGED_ELSEWHERE);
+      setOutdated(true);
+      return;
+    }
+    const latest = serviceFormValues(svc);
+    setForm((current) => keepEdits(current, saved, latest));
+    setSaved(latest);
+    version.current = svc.updated_at;
+    setError("");
+    setOutdated(false);
+  }, [isNew, svc]);
+  // The server marks the closeout rules "manual" when one of them is sent.
   const setCloseout = (key, value) => {
     setCloseoutTouched(true);
-    setForm((current) => ({
-      ...current,
-      [key]: value,
-      closeout_requirements_source: "manual",
-    }));
+    set(key, value);
   };
 
   const submit = async () => {
@@ -290,28 +304,29 @@ function ServiceForm({ svc, onSave, onCancel, isNew }) {
       setError("Service name is required");
       return;
     }
+    const payload = isNew ? { ...form } : edits;
+    if (isNew) delete payload.closeout_requirements_source;
+    if (isNew && !closeoutTouched)
+      CLOSEOUT_REQUIREMENT_FIELDS.forEach((key) => delete payload[key]);
     setSaving(true);
     setError("");
     try {
-      const payload = isNew
-        ? { ...form }
-        : omitUnchangedDurationFields(form, originalService.current);
-      if (isNew && !closeoutTouched)
-        CLOSEOUT_REQUIREMENT_FIELDS.forEach((key) => delete payload[key]);
-      const sentActiveEdits = activeEdits.current;
-      if (!isNew) {
-        // Status is owned by the header controls; send it only when edited here.
-        delete payload.is_archived;
-        if (!sentActiveEdits) delete payload.is_active;
-      }
       await onSave(payload);
-      // A checkbox change made while this save ran is still unsaved.
-      activeEdits.current -= sentActiveEdits;
+      // An edit made while this save ran still differs, so it stays unsaved.
+      setSaved((current) => ({ ...current, ...payload }));
+      onRefresh?.();
     } catch (saveError) {
       setError(saveError.message || "Save failed");
+      setOutdated(saveError.code === "record_changed");
     } finally {
       setSaving(false);
     }
+  };
+  const loadLatest = () => {
+    setForm(saved);
+    setError("");
+    setOutdated(false);
+    onRefresh("Latest values loaded");
   };
 
   const input = (key, type = "text", extra = {}) => (
@@ -354,10 +369,7 @@ function ServiceForm({ svc, onSave, onCancel, isNew }) {
       name={key}
       label={label}
       checked={!!form[key]}
-      onChange={(event) => {
-        if (key === "is_active") activeEdits.current += 1;
-        set(key, event.target.checked);
-      }}
+      onChange={(event) => set(key, event.target.checked)}
     />
   );
   const closeoutChoice = (key, label) => (
@@ -562,16 +574,15 @@ function ServiceForm({ svc, onSave, onCancel, isNew }) {
         />
       </Field>
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div className="ui-record-actions">
-        <Button onClick={submit} loading={saving}>
-          {serviceSaveLabel(saving, isNew)}
-        </Button>
-        {onCancel && (
-          <Button variant="ghost" onClick={onCancel}>
-            Cancel
-          </Button>
-        )}
-      </div>
+      <SaveActions
+        outdated={outdated}
+        onLoadLatest={loadLatest}
+        label={serviceSaveLabel(saving, isNew)}
+        onSave={submit}
+        saving={saving}
+        disabled={!isNew && !unsaved}
+        onCancel={onCancel}
+      />
     </div>
   );
 }
@@ -721,6 +732,8 @@ function DetailPane({
   onUpdated,
   onDeleted,
 }) {
+  // updated_at of the copy the form stands on. The server refuses a save made on an older one.
+  const version = useRef(null);
   if (creating) {
     return (
       <div className="h-full min-h-0 overflow-y-auto">
@@ -894,31 +907,27 @@ function DetailPane({
     }
   };
 
-  const handleToggleActive = async () => {
+  // Every change made in this pane goes through here, so its own saves never refuse each other.
+  const write = async (data) => {
+    const row = await aFetch(`/admin/services/${svc.id}`, {
+      method: "PUT",
+      body: JSON.stringify({ ...data, expected_updated_at: version.current }),
+    });
+    version.current = row.updated_at;
+  };
+  const changeStatus = async (data, done, failed) => {
     try {
-      await aFetch(`/admin/services/${svc.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ is_active: !svc.is_active }),
-      });
-      onUpdated();
+      await write(data);
+      onUpdated(done);
     } catch (error) {
-      window.alert(
-        "Status update failed: " + (error?.message || "unknown error"),
-      );
+      window.alert(failed + ": " + (error?.message || "unknown error"));
+      if (error.code === "record_changed") onUpdated("");
     }
   };
-
-  const handleRestore = async () => {
-    try {
-      await aFetch(`/admin/services/${svc.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ is_archived: false, is_active: true }),
-      });
-      onUpdated("Restored");
-    } catch (error) {
-      window.alert("Restore failed: " + (error?.message || "unknown error"));
-    }
-  };
+  const handleToggleActive = () =>
+    changeStatus({ is_active: !svc.is_active }, "Saved", "Status update failed");
+  const handleRestore = () =>
+    changeStatus({ is_archived: false, is_active: true }, "Restored", "Restore failed");
 
   return (
     <div className="h-full min-h-0 overflow-y-auto" key={svc.id}>
@@ -958,13 +967,9 @@ function DetailPane({
         <ServiceForm
           key={svc.id}
           svc={svc}
-          onSave={async (data) => {
-            await aFetch(`/admin/services/${svc.id}`, {
-              method: "PUT",
-              body: JSON.stringify(data),
-            });
-            onUpdated();
-          }}
+          version={version}
+          onRefresh={onUpdated}
+          onSave={write}
         />
         <div className="mt-5 border-t border-hairline border-zinc-200 pt-4">
           {svc.is_archived ? (
@@ -1132,13 +1137,10 @@ export default function ServiceLibraryPage() {
     }, {}),
   };
 
-  const configuredViewPredicate = ownValue(
-    SERVICE_VIEW_PREDICATES,
-    selectedView,
-  );
-  const viewPredicate = configuredViewPredicate || (() => true);
+  const viewPredicate = ownValue(SERVICE_VIEW_PREDICATES, selectedView) || (() => true);
   const viewFiltered = filterAndRankServices(
-    services.filter(viewPredicate),
+    // The open service stays listed, so a change to it never closes its form on a tablet.
+    services.filter((service) => service.id === selectedId || viewPredicate(service)),
     search,
     { includeDescription: true },
   );
@@ -1402,6 +1404,7 @@ export default function ServiceLibraryPage() {
               aria-label="Service details"
             >
               <DetailPane
+                key={selectedId}
                 svc={showNew ? null : selectedSvc}
                 creating={showNew}
                 onSaveNew={handleCreate}

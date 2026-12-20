@@ -12,8 +12,15 @@ jest.mock('../services/logger', () => ({
   warn: jest.fn(),
   error: jest.fn(),
 }));
+jest.mock('../services/audit-log', () => ({
+  auditDiscountCatalogChange: jest.fn(async () => {}),
+  ipFromReq: () => null,
+  uaFromReq: () => null,
+}));
 
-const { __private } = require('../routes/admin-discounts');
+const db = require('../models/db');
+const discountsRouter = require('../routes/admin-discounts');
+const { __private } = discountsRouter;
 const { buildDiscountData, assertDiscountConsistency } = __private;
 
 describe('admin discount validation', () => {
@@ -112,6 +119,14 @@ describe('admin discount validation', () => {
     }, { generateKey: true })).toThrow(/require a service key or category filter/);
   });
 
+  test('refuses a blank amount in plain words instead of failing in the database', () => {
+    expect(() => buildDiscountData({ name: 'Summer Promo', discount_type: 'percentage', amount: '' }, { generateKey: true }))
+      .toThrow('Amount is required');
+    expect(() => assertDiscountConsistency({ discount_type: 'fixed_amount', ...buildDiscountData({ amount: '' }) }))
+      .toThrow('Amount is required');
+    expect(buildDiscountData({ name: 'Free visit', discount_type: 'free_service', amount: '', service_key_filter: 'wdo_inspection' }, { generateKey: true }).amount).toBe(0);
+  });
+
   test('parses naive promo expiry values as Eastern Time', () => {
     const data = buildDiscountData({
       name: 'Summer Promo',
@@ -121,5 +136,48 @@ describe('admin discount validation', () => {
     }, { generateKey: true });
 
     expect(data.promo_code_expiry.toISOString()).toBe('2026-07-01T16:00:00.000Z');
+  });
+});
+
+describe('saving a discount opened on an older copy', () => {
+  const row = {
+    id: 'discount-1', discount_key: 'sample', name: 'Sample', discount_type: 'percentage', amount: '5.00',
+    is_active: true, updated_at: new Date('2026-12-19T15:00:00.456Z'),
+  };
+  const { handle } = discountsRouter.stack
+    .find((layer) => layer.route?.path === '/:id' && layer.route.methods.put).route.stack.at(-1);
+  let written;
+
+  async function save(body) {
+    written = null;
+    const query = {
+      where: () => query,
+      forUpdate: () => query,
+      first: async () => row,
+      update: (data) => {
+        written = data;
+        return { returning: async () => [{ ...row, ...data }] };
+      },
+    };
+    db.transaction = async (run) => run(() => query);
+    const res = { statusCode: 200 };
+    res.status = (code) => { res.statusCode = code; return res; };
+    res.json = (payload) => { res.body = payload; return res; };
+    await handle({ params: { id: row.id }, body }, res, (err) => { throw err; });
+    return res;
+  }
+
+  test('a dollar amount never lands on a discount that is now a percentage', async () => {
+    const res = await save({ amount: 50, expected_updated_at: '2026-12-19T14:00:00.000Z' });
+    expect(res.statusCode).toBe(409);
+    expect(res.body).toEqual({ error: expect.stringContaining('changed since you opened it'), code: 'record_changed' });
+    expect(written).toBeNull();
+  });
+
+  test('a save of the current copy goes through, and so does a switch that sends no copy', async () => {
+    expect((await save({ amount: 50, expected_updated_at: row.updated_at.toISOString() })).statusCode).toBe(200);
+    expect(written).toMatchObject({ amount: 50 });
+    expect((await save({ is_active: false })).statusCode).toBe(200);
+    expect(written).toMatchObject({ is_active: false });
   });
 });

@@ -4300,22 +4300,6 @@
       }
     },
     {
-      "id": "190a351cf5811e72b05e4e57",
-      "module": "ServiceLibraryPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 1035,
-        "handler": "handleToggleActive"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/services/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "EIvg7lXkb_rbzBPmgB73ptu1h7cRwMcBvyPC9Ss41Yk",
-      "status": "unmapped"
-    },
-    {
       "id": "19177f9b4c914a921c9ab324",
       "module": "InventoryPage.jsx",
       "ui": {
@@ -6239,20 +6223,29 @@
       "status": "unmapped"
     },
     {
-      "id": "24f02a1b4f73ce6840d170e8",
+      "id": "74374ef91ad57eb796343848",
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 1392,
-        "handler": "DetailPane"
+        "line": 912,
+        "handler": "write"
       },
       "operation": {
         "method": "PUT",
         "endpoint": "/admin/services/:param",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "X4eRckr0Do32j28R_8voD4Zgn14xhFloVXjYcFxu6ew",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "s1dEivY0GpGt7PL14dcBbAE83mRy-ZFQepP3VzeoquU",
+      "evidence": [
+        "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx",
+        "server/tests/service-library-guardrails.test.js",
+        "server/tests/service-library-stale-save-postgres.test.js"
+      ],
+      "exception": {
+        "review": "Services -> Catalog: the form save, the Active switch and Restore now share one admin-only PUT (three rows before). The body carries only the edited fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since.",
+        "reason": "Admin-only catalog edit that can change prices and booking rules. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "250e253e45f27b40d33e9b60",
@@ -21541,22 +21534,6 @@
         "review": "PR fix/comms-secondary-tabs-templates-coach-push (2026-11-28): hardened existing admin UI request site with AbortController / load-error / stale-response guard; endpoint, method, and auth guards unchanged. Covered by client and server tests.",
         "reason": "Existing admin UI request hardened in place; no new endpoint or Intelligence Bar capability claimed."
       }
-    },
-    {
-      "id": "7fb21446dc87ba2d8f5a7714",
-      "module": "ServiceLibraryPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 1049,
-        "handler": "handleRestore"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/services/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "4ySV8n2fRAoQ0Y4dhSQmufZ3vPPOKpzYvPriI3aDjHY",
-      "status": "unmapped"
     },
     {
       "id": "7fb7f969a85aa412cefe2a55",
@@ -38528,7 +38505,7 @@
       "module": "DiscountsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/DiscountsTabs.jsx",
-        "line": 217,
+        "line": 222,
         "handler": "save"
       },
       "operation": {
@@ -38536,8 +38513,17 @@
         "endpoint": "/admin/discounts/:param",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "a9n7IXe_hJfozet22bxWEkB6hO-9f75lSqs4IWvPKFM",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "kejiE1XRn-Lw1Y4VuI52JmjzIEM4dVFuhsmo3UlAFU8",
+      "evidence": [
+        "client/src/pages/admin/DiscountsTabs.test.jsx",
+        "client/src/pages/admin/DiscountsTabs.promo-clear.test.jsx",
+        "server/tests/admin-discounts-validation.test.js"
+      ],
+      "exception": {
+        "review": "Discount form save (Services -> Discounts). Same admin-only PUT; the body now carries only the edited fields plus expected_updated_at, and the server answers 409 when the discount changed since the form opened.",
+        "reason": "Admin-only edit of discount amounts and rules. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "e205f21561d5bdb3a7f02e24",

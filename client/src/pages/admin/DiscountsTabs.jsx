@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActionFeedback,
   Badge,
@@ -23,6 +23,8 @@ import {
   TR,
   UiSurface,
 } from "../../components/ui";
+import { changedFields } from "../../lib/formChanges";
+import SaveActions from "./service-library/SaveActions";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -33,9 +35,12 @@ function af(path, opts = {}) {
       "Content-Type": "application/json",
     },
     ...opts,
-  }).then((response) => {
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return response.json();
+  }).then(async (response) => {
+    if (response.ok) return response.json();
+    const body = await response.json().catch(() => null);
+    throw Object.assign(new Error(body?.error || `HTTP ${response.status}`), {
+      code: body?.code,
+    });
   });
 }
 
@@ -101,6 +106,50 @@ function toETDateTimeLocal(value) {
   return `${part("year")}-${part("month")}-${part("day")}T${hour}:${part("minute")}`;
 }
 
+function discountFormValues(discount) {
+  const values = { ...EMPTY };
+  Object.keys(EMPTY).forEach((key) => {
+    if (discount[key] !== null && discount[key] !== undefined)
+      values[key] = discount[key];
+  });
+  values.promo_code_expiry = toETDateTimeLocal(values.promo_code_expiry);
+  return values;
+}
+
+const NULL_WHEN_BLANK = [
+  "promo_code",
+  "max_discount_dollars",
+  "min_service_count",
+  "min_subtotal",
+  "promo_code_max_uses",
+  "sort_order",
+];
+
+function withBlanksCleared(payload) {
+  const cleared = NULL_WHEN_BLANK.filter((key) => payload[key] === "");
+  return { ...payload, ...Object.fromEntries(cleared.map((key) => [key, null])) };
+}
+
+// An error stays until the next action; a confirmation clears itself.
+function useFeedback() {
+  const [message, setMessage] = useState(null);
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const show = (text) => {
+    clearTimeout(timer.current);
+    setMessage({ text });
+    timer.current = setTimeout(() => setMessage(null), 3000);
+  };
+  const showError = (error) => {
+    clearTimeout(timer.current);
+    setMessage({ text: `Error: ${error.message}`, error: true });
+  };
+  const feedback = message && (
+    <ActionFeedback error={message.error}>{message.text}</ActionFeedback>
+  );
+  return { feedback, show, showError };
+}
+
 function SectionLabel({ children }) {
   return (
     <h3 className="col-span-full border-t border-hairline border-zinc-200 pt-4 text-ui-body font-medium text-zinc-900">
@@ -127,9 +176,14 @@ function DiscountsSection() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [tab, setTab] = useState("catalog");
+  // The discount as it was read when the form opened; null for a new one.
   const [editing, setEditing] = useState(null);
+  const [saved, setSaved] = useState({});
   const [form, setForm] = useState({ ...EMPTY });
-  const [toast, setToast] = useState("");
+  const [outdated, setOutdated] = useState(false);
+  // "form", or the id of the discount being switched on or off.
+  const [pending, setPending] = useState(null);
+  const { feedback, show, showError } = useFeedback();
   const [previewCid, setPreviewCid] = useState("");
   const [previewSub, setPreviewSub] = useState("");
   const [previewResult, setPreviewResult] = useState(null);
@@ -141,13 +195,17 @@ function DiscountsSection() {
   const [custSearch, setCustSearch] = useState("");
 
   const load = useCallback(() => {
-    setLoading(true);
     setLoadError("");
     return af("/admin/discounts")
-      .then((data) => setDiscounts(Array.isArray(data) ? data : []))
+      .then((data) => {
+        const rows = Array.isArray(data) ? data : [];
+        setDiscounts(rows);
+        return rows;
+      })
       .catch((error) => {
         setDiscounts([]);
         setLoadError(error?.message || "Failed to load discounts");
+        return [];
       })
       .finally(() => setLoading(false));
   }, []);
@@ -156,28 +214,16 @@ function DiscountsSection() {
     load();
   }, [load]);
 
-  const show = (message) => {
-    setToast(message);
-    setTimeout(() => setToast(""), 3000);
-  };
-
   const save = async () => {
+    setPending("form");
     try {
-      const payload = { ...form };
-      if (!payload.promo_code) payload.promo_code = null;
-      [
-        "max_discount_dollars",
-        "min_service_count",
-        "min_subtotal",
-        "promo_code_max_uses",
-        "sort_order",
-      ].forEach((key) => {
-        if (payload[key] === "") payload[key] = null;
-      });
+      const payload = withBlanksCleared(
+        editing ? changedFields(saved, form) : form,
+      );
       if (editing) {
-        await af(`/admin/discounts/${editing}`, {
+        await af(`/admin/discounts/${editing.id}`, {
           method: "PUT",
-          body: JSON.stringify(payload),
+          body: JSON.stringify({ ...payload, expected_updated_at: editing.updated_at }),
         });
         show("Discount updated");
       } else {
@@ -189,31 +235,43 @@ function DiscountsSection() {
       }
       load();
       setTab("catalog");
-      setEditing(null);
-      setForm({ ...EMPTY });
     } catch (error) {
-      show(`Error: ${error.message}`);
+      showError(error);
+      setOutdated(error.code === "record_changed");
+    } finally {
+      setPending(null);
     }
   };
 
-  const toggleActive = async (d) => {
-    await af(`/admin/discounts/${d.id}`, {
-      method: "PUT",
-      body: JSON.stringify({ is_active: !d.is_active }),
-    });
-    load();
+  const loadLatest = async () => {
+    const latest = (await load()).find((discount) => discount.id === editing.id);
+    if (!latest) return setTab("catalog");
+    openForm(latest);
+    show("Latest values loaded");
   };
 
-  const startEdit = (discount) => {
-    const next = { ...EMPTY };
-    Object.keys(EMPTY).forEach((key) => {
-      if (discount[key] !== null && discount[key] !== undefined)
-        next[key] = discount[key];
-    });
-    if (next.promo_code_expiry)
-      next.promo_code_expiry = toETDateTimeLocal(next.promo_code_expiry);
-    setForm(next);
-    setEditing(discount.id);
+  const toggleActive = async (d) => {
+    setPending(d.id);
+    try {
+      await af(`/admin/discounts/${d.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ is_active: !d.is_active }),
+      });
+      show(`${d.name} is ${d.is_active ? "off" : "on"}`);
+      await load();
+    } catch (error) {
+      showError(error);
+    } finally {
+      setPending(null);
+    }
+  };
+
+  const openForm = (discount) => {
+    const values = discountFormValues(discount || EMPTY);
+    setEditing(discount);
+    setSaved(discount ? values : {});
+    setForm(values);
+    setOutdated(false);
     setTab("form");
   };
 
@@ -227,8 +285,8 @@ function DiscountsSection() {
         }),
       });
       setPreviewResult(result);
-    } catch {
-      show("Preview failed");
+    } catch (error) {
+      showError(error);
     }
   };
 
@@ -293,23 +351,11 @@ function DiscountsSection() {
   return (
     <UiSurface density="comfortable" className="space-y-4 text-ui-body text-zinc-900">
       <div className="ui-record-actions justify-end">
-        <Button
-          onClick={() => {
-            setEditing(null);
-            setForm({ ...EMPTY });
-            setTab("form");
-          }}
-        >
+        <Button disabled={pending !== null} onClick={() => openForm(null)}>
           + New Discount
         </Button>
       </div>
-      {toast && (
-        <ActionFeedback
-          error={toast.startsWith("Error") || toast === "Preview failed"}
-        >
-          {toast}
-        </ActionFeedback>
-      )}
+      {tab !== "form" && feedback}
       <Tabs variant="section" value={tab} onValueChange={setTab}>
         <TabList scrollable aria-label="Discount tools">
           {visibleTabs.map((item) => (
@@ -332,7 +378,13 @@ function DiscountsSection() {
                 <ActionFeedback error className="flex-1">
                   {loadError}
                 </ActionFeedback>
-                <Button variant="secondary" onClick={load}>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setLoading(true);
+                    load();
+                  }}
+                >
                   Retry
                 </Button>
               </CardBody>
@@ -438,7 +490,7 @@ function DiscountsSection() {
                         </TD>
                         <TD data-label="Active" align="center">
                           <Button
-                            variant="secondary"
+                            variant="secondary" disabled={pending !== null}
                             onClick={() => toggleActive(discount)}
                           >
                             {discount.is_active ? "On" : "Off"}
@@ -446,8 +498,8 @@ function DiscountsSection() {
                         </TD>
                         <TD data-label="Actions" align="right">
                           <Button
-                            variant="ghost"
-                            onClick={() => startEdit(discount)}
+                            variant="ghost" disabled={pending !== null}
+                            onClick={() => openForm(discount)}
                           >
                             Edit
                           </Button>
@@ -661,18 +713,16 @@ function DiscountsSection() {
                   />
                 </Field>
               </div>
-              <div className="ui-record-actions">
-                <Button onClick={save}>{editing ? "Update" : "Create"}</Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    setTab("catalog");
-                    setEditing(null);
-                  }}
-                >
-                  Cancel
-                </Button>
-              </div>
+              {feedback}
+              <SaveActions
+                outdated={outdated}
+                onLoadLatest={loadLatest}
+                label={editing ? "Update" : "Create"}
+                onSave={save}
+                saving={pending === "form"}
+                disabled={!Object.keys(changedFields(saved, form)).length}
+                onCancel={() => setTab("catalog")}
+              />
             </CardBody>
           </Card>
         </TabPanel>
