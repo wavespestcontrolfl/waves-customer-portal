@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { statusBlockClasses, statusBlockFill } from './visitBlockColors';
 import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
@@ -20,7 +21,7 @@ import {
   pointerWithin,
 } from '@dnd-kit/core';
 import { BookOpen, Leaf, ShieldCheck } from 'lucide-react';
-import { Badge, Button, cn } from '../ui';
+import { Badge, Button, cn, useConfirmDialog } from '../ui';
 import RescheduleConfirmModal from './RescheduleConfirmModal';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
 import {
@@ -1525,10 +1526,9 @@ export default function TimeGridDay({
   bookingHours = null, reminders, scheduleBlocks, onReminderStatusChange, onEditReminder, reminderBusyId,
 }) {
   const todayIso = todayETIso();
+  const [confirm, confirmDialog] = useConfirmDialog();
   const hourClock = useHourClock();
-  const handleCreateSlot = useCallback((slot) => {
-    onCreateSlot?.({ date, ...slot });
-  }, [onCreateSlot, date]);
+  const handleCreateSlot = useCallback((slot) => onCreateSlot?.({ date, ...slot }), [onCreateSlot, date]);
   const [optimistic, setOptimistic] = useState(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(null);
@@ -1721,7 +1721,7 @@ export default function TimeGridDay({
       // A refused collective-move ack carries a refreshed preview — the modal
       // re-renders it and stays open; nothing moved, nothing to revert.
       if (parseSeriesAckError(err)?.code === SERIES_ACK_REQUIRED) throw err;
-      alert('Reschedule failed: ' + apiErrorMessage(err));
+      showScheduleSaveNotice('Reschedule failed: ' + apiErrorMessage(err));
       setOptimistic(null);
       setPending(null);
     } finally {
@@ -1770,7 +1770,7 @@ export default function TimeGridDay({
       setOptimistic(null);
       onChange?.();
     } catch (err) {
-      alert('Resize failed: ' + err.message);
+      showScheduleSaveNotice('Resize failed: ' + err.message);
       setOptimistic(null);
     } finally {
       setBusy(false);
@@ -1799,7 +1799,7 @@ export default function TimeGridDay({
       );
       const unreadable = previews.filter((p) => p.status !== 'fulfilled').length;
       if (unreadable > 0) {
-        alert(`Couldn't read the recurring plan for ${unreadable} selected visit${unreadable === 1 ? '' : 's'} — nothing was moved. Try again.`);
+        showScheduleSaveNotice(`Couldn't read the recurring plan for ${unreadable} selected visit${unreadable === 1 ? '' : 's'} — nothing was moved. Try again.`);
         setBusy(false);
         return;
       }
@@ -1809,9 +1809,8 @@ export default function TimeGridDay({
         seriesAcks.set(recurring[i].id, seriesAckPayload(p.value));
         lines.push(`${recurring[i].customerName || 'Unassigned'} — ${seriesMoveSummary(p.value)}`);
       });
-      if (lines.length > 0 && !window.confirm(
-        `Recurring plans in this selection move with their later visits:\n\n${lines.join('\n')}\n\nMove all ${toMove.length} selected visit${toMove.length === 1 ? '' : 's'} to ${newDate}?`,
-      )) {
+      const question = `Recurring plans in this selection move with their later visits:\n\n${lines.join('\n')}\n\nMove all ${toMove.length} selected visit${toMove.length === 1 ? '' : 's'} to ${newDate}?`;
+      if (lines.length && !(await confirm(question, { confirmLabel: 'Move visits' }))) {
         setBusy(false);
         return;
       }
@@ -1845,7 +1844,7 @@ export default function TimeGridDay({
       );
       const failed = results.filter((result) => result.status === 'rejected');
       if (failed.length > 0) {
-        alert(
+        showScheduleSaveNotice(
           failed.length === results.length
             ? `Bulk reschedule failed for all ${results.length} appointments.`
             : `Bulk reschedule partially completed: ${results.length - failed.length} moved, ${failed.length} failed. The schedule has been refreshed.`,
@@ -1861,13 +1860,13 @@ export default function TimeGridDay({
       }
       clearSelection();
     } catch (err) {
-      alert('Bulk reschedule failed: ' + err.message);
+      showScheduleSaveNotice('Bulk reschedule failed: ' + err.message);
     } finally {
       setOptimistic(null);
       setBusy(false);
       onChange?.();
     }
-  }, [selection, allServices, date, onChange, clearSelection]);
+  }, [selection, allServices, date, onChange, clearSelection, confirm]);
 
   const handleBulkUnassign = useCallback(async () => {
     if (selection.size === 0) return;
@@ -1885,7 +1884,7 @@ export default function TimeGridDay({
       );
       const failed = results.filter((result) => result.status === 'rejected');
       if (failed.length > 0) {
-        alert(
+        showScheduleSaveNotice(
           failed.length === results.length
             ? `Bulk unassign failed for all ${results.length} appointments.`
             : `Bulk unassign partially completed: ${results.length - failed.length} unassigned, ${failed.length} failed. The schedule has been refreshed.`,
@@ -1893,7 +1892,7 @@ export default function TimeGridDay({
       }
       clearSelection();
     } catch (err) {
-      alert('Bulk unassign failed: ' + err.message);
+      showScheduleSaveNotice('Bulk unassign failed: ' + err.message);
     } finally {
       setOptimistic(null);
       setBusy(false);
@@ -1920,7 +1919,7 @@ export default function TimeGridDay({
       });
       clearSelection();
     } catch (err) {
-      alert('Separate failed: ' + friendlyServerError(err));
+      showScheduleSaveNotice('Separate failed: ' + friendlyServerError(err));
     } finally {
       setBusy(false);
       onChange?.();
@@ -1951,6 +1950,7 @@ export default function TimeGridDay({
       className="bg-white rounded-md overflow-hidden"
       style={{ border: '1px solid var(--border-default, #e4e4e7)' }}
     >
+      {confirmDialog}
       {weekStrip}
       <AllDayStrip services={allDay} onEdit={onEdit} onProtocol={onProtocol} onTreatmentPlan={onTreatmentPlan} onViewAudit={onViewAudit} owesCompletion={owesCompletion} onViewCustomer={onViewCustomer} />
       {showBulkBar && (
