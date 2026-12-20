@@ -1,6 +1,7 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Plus, Search, X } from "lucide-react";
-import { ActionFeedback, Badge, Button, Card, Input, UiSurface, cn } from "../../components/ui";
+import { ChevronRight, Plus, X } from "lucide-react";
+import { ActionFeedback, Badge, Button, Card, SearchInput, UiSurface, cn } from "../../components/ui";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 import ContractSendPanel from "./ContractSendPanel";
@@ -500,28 +501,28 @@ export default function DocumentTemplatesPage() {
         <div className={cn("min-w-0 space-y-3", mobileDetailOpen ? "hidden xl:block" : "block")}>
           <div className="flex items-center gap-2">
             <div className="relative min-w-0 flex-1">
-              <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-secondary" />
-              <Input
+              <SearchInput
+                className="[&_input]:!pr-12 [&_input::-webkit-search-cancel-button]:hidden"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 aria-label="Search templates"
-                placeholder="Search contracts…"
-                className="pl-9 pr-10"
               />
               {search && (
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="sm"
                   aria-label="Clear template search"
                   onClick={() => setSearch("")}
-                  className="absolute right-1 top-1/2 inline-flex min-h-[40px] min-w-[40px] -translate-y-1/2 items-center justify-center rounded-sm text-ink-secondary hover:text-zinc-900"
+                  className="absolute right-0 top-1/2 min-h-11 min-w-11 -translate-y-1/2 px-2 text-ink-secondary hover:text-zinc-900"
                 >
                   <X size={16} />
-                </button>
+                </Button>
               )}
             </div>
             <Button
               type="button"
-              variant="secondary"
+              variant="primary"
               size="sm"
               onClick={startNew}
               aria-label="New template"

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -7,7 +8,6 @@ import {
   MessageSquare,
   PenLine,
   RotateCcw,
-  Search,
   X,
   XCircle,
 } from "lucide-react";
@@ -24,6 +24,7 @@ import {
   DialogTitle,
   Field,
   Input,
+  SearchInput,
   Table,
   TBody,
   TD,
@@ -140,34 +141,34 @@ function RequestRowActions({ request, acting, thirdPartyEnabled, onDelivery, onR
   const isNonCustomer = isThirdParty || isLegacyUnverified;
   const allowDelivery = !isNonCustomer || (isThirdParty && thirdPartyEnabled);
   return (
-    <div className="flex flex-wrap gap-1.5">
+    <div className="u-mobile-slider flex md:flex-wrap gap-1.5">
       {canAct(request) && (
         <>
           {allowDelivery && (
-            <Button size="sm" variant="secondary" disabled={acting} onClick={() => onDelivery(request, "email")}>
+            <Button size="sm" variant="primary" disabled={acting} onClick={() => onDelivery(request, "email")}>
               <Mail size={13} className="mr-1" />
               Email
             </Button>
           )}
           {!isNonCustomer && (
-            <Button size="sm" variant="secondary" disabled={acting} onClick={() => onDelivery(request, "sms")}>
+            <Button size="sm" variant="primary" disabled={acting} onClick={() => onDelivery(request, "sms")}>
               <MessageSquare size={13} className="mr-1" />
               SMS
             </Button>
           )}
           {allowDelivery && (
-            <Button size="sm" variant="secondary" disabled={acting} onClick={() => onDelivery(request, "email", "reminder")}>
+            <Button size="sm" variant="primary" disabled={acting} onClick={() => onDelivery(request, "email", "reminder")}>
               <Bell size={13} className="mr-1" />
               Remind
             </Button>
           )}
           {allowDelivery && (
-            <Button size="sm" variant="secondary" disabled={acting} onClick={() => onReissue(request)} title="Creates a replacement link and invalidates any earlier link">
+            <Button size="sm" variant="primary" disabled={acting} onClick={() => onReissue(request)} title="Creates a replacement link and invalidates any earlier link">
               <RotateCcw size={13} className="mr-1" />
               New link
             </Button>
           )}
-          <Button size="sm" variant="danger" disabled={acting} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onCancel(request); }}>
+          <Button size="sm" variant="ghost" disabled={acting} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onCancel(request); }}>
             <XCircle size={13} className="mr-1" />
             Cancel
           </Button>
@@ -202,7 +203,7 @@ function SignedPdfButton({ request, disabled, onError }) {
     }
   };
   return (
-    <Button size="sm" variant="secondary" disabled={disabled} onClick={openPdf}>
+    <Button size="sm" variant="primary" disabled={disabled} onClick={openPdf}>
       Signed PDF
     </Button>
   );
@@ -218,10 +219,10 @@ function RequestsPager({ meta, shown, loading, onPage }) {
       </div>
       {meta.totalPages > 1 && (
         <div className="flex gap-2">
-          <Button size="sm" variant="secondary" disabled={loading || meta.page <= 1} onClick={() => onPage(meta.page - 1)}>
+          <Button size="sm" variant="primary" disabled={loading || meta.page <= 1} onClick={() => onPage(meta.page - 1)}>
             Previous
           </Button>
-          <Button size="sm" variant="secondary" disabled={loading || meta.page >= meta.totalPages} onClick={() => onPage(meta.page + 1)}>
+          <Button size="sm" variant="primary" disabled={loading || meta.page >= meta.totalPages} onClick={() => onPage(meta.page + 1)}>
             Next
           </Button>
         </div>
@@ -257,7 +258,7 @@ function CountersignDialog({ request, onClose, onConfirm }) {
         </Field>
       </DialogBody>
       <DialogFooter>
-        <Button variant="secondary" onClick={onClose}>Not yet</Button>
+        <Button variant="ghost" onClick={onClose}>Not yet</Button>
         <Button variant="primary" disabled={!ready} onClick={() => onConfirm(request, name)}>Countersign</Button>
       </DialogFooter>
     </Dialog>
@@ -447,23 +448,23 @@ export default function DocumentRequestsPage() {
     <UiSurface density="comfortable" className="mx-auto min-w-0 max-w-[1500px] text-ui-body">
       <div className="mb-3 space-y-2.5">
         <div className="relative min-w-0">
-          <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-secondary" />
-          <Input
+          <SearchInput
+            className="[&_input]:!pr-12 [&_input::-webkit-search-cancel-button]:hidden"
             value={search}
             onChange={(event) => { setSearch(event.target.value); setPage(1); }}
             aria-label="Search requests"
-            placeholder="Search customer, contract, phone, or email…"
-            className="pl-9 pr-10"
           />
           {search && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               aria-label="Clear"
               onClick={() => { setSearch(""); setPage(1); }}
-              className="absolute right-1 top-1/2 inline-flex min-h-[40px] min-w-[40px] -translate-y-1/2 items-center justify-center rounded-sm text-ink-secondary hover:text-zinc-900"
+              className="absolute right-0 top-1/2 min-h-11 min-w-11 -translate-y-1/2 px-2 text-ink-secondary hover:text-zinc-900"
             >
               <X size={16} />
-            </button>
+            </Button>
           )}
         </div>
 
@@ -506,7 +507,7 @@ export default function DocumentRequestsPage() {
             Replacement link ready
           </div>
           <div className="break-all text-ui-body text-ink-secondary">{latestLink}</div>
-          <Button size="sm" variant="secondary" className="mt-2" onClick={copyLatestLink}>
+          <Button size="sm" variant="primary" className="mt-2" onClick={copyLatestLink}>
             Copy
           </Button>
         </div>
@@ -566,7 +567,7 @@ export default function DocumentRequestsPage() {
                           ) : null}
                         </div>
                       </TD>
-                      <TD data-label="Actions">
+                      <TD>
                         <RequestRowActions
                           request={request}
                           acting={acting}
@@ -602,8 +603,8 @@ export default function DocumentRequestsPage() {
         <DialogHeader><DialogTitle>Cancel document request</DialogTitle></DialogHeader>
         <DialogBody>Cancel {cancelTarget?.title || "this document request"}?</DialogBody>
         <DialogFooter>
-          <Button variant="secondary" onClick={() => setCancelTarget(null)}>Keep request</Button>
-          <Button variant="danger" onClick={() => cancelRequest(cancelTarget)}>Cancel request</Button>
+          <Button variant="ghost" onClick={() => setCancelTarget(null)}>Keep request</Button>
+          <Button variant="primary" onClick={() => cancelRequest(cancelTarget)}>Cancel request</Button>
         </DialogFooter>
       </Dialog>
 
