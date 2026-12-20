@@ -222,6 +222,7 @@ describe('3. Owner exception brief — dedupe, money split, and read-only safety
     // 2. Triage query has no 14-day ceiling by default, joins call_log + customer COALESCE, and ranks emergencies/complaints first
     expect(queries[1].sql).not.toMatch(/t\.created_at >=/);
     expect(queries[1].sql).toMatch(/COALESCE\(t\.severity, 'blocking'\) <> 'advisory'/);
+    expect(queries[1].sql).toMatch(/t\.reason_code = 'after_hours_emergency' AND COALESCE\(t\.severity, 'blocking'\) = 'advisory'/);
     expect(queries[1].sql).toMatch(/LEFT JOIN call_log cl ON cl\.id = t\.call_log_id/);
     expect(queries[1].sql).toMatch(/COALESCE\(t\.related_customer_id, cl\.customer_id\)/);
     expect(queries[1].sql).toMatch(/WHEN 'after_hours_emergency' THEN 0/);

@@ -139,6 +139,7 @@ function buildTriageQuery(overdueCutoff, nowDate, triageLookbackDays) {
           (t.reason_code = 'commercial_requires_quote' AND COALESCE(t.severity, 'blocking') <> 'advisory')
           OR (t.reason_code <> 'commercial_requires_quote' AND t.created_at <= ?)
         )
+        AND NOT (t.reason_code = 'after_hours_emergency' AND COALESCE(t.severity, 'blocking') = 'advisory')
         ${ageClause}
       ORDER BY (t.reason_code = 'commercial_requires_quote'), COALESCE(t.call_log_id::text, 'row:' || t.id::text),
                CASE t.reason_code WHEN 'after_hours_emergency' THEN 0 WHEN 'prior_complaint_unresolved' THEN 1 WHEN 'commercial_requires_quote' THEN 2 ELSE 3 END,

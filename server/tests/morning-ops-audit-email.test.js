@@ -379,7 +379,7 @@ describe('Morning Ops & Money Audit Email', () => {
       [
         { id: 'd-older-priced', customer_id: 'c1', customer_phone: '9415550001', address: '100 Main St, Bradenton, FL 34205', created_at: '2026-12-16T10:00:00Z', annual_total: 450, onetime_total: 0, monthly_total: 0 },
         { id: 'd-newer-zero', customer_id: 'c1', customer_phone: '9415550001', address: '100 Main St, Bradenton, FL 34205', created_at: '2026-12-17T10:00:00Z', annual_total: 0, onetime_total: 0, monthly_total: 0 },
-        { id: 'd-comm', customer_id: 'c2', customer_phone: '9415550002', address: '200 Plaza Blvd, Sarasota, FL 34231', created_at: '2026-12-16T10:00:00Z', annual_total: 0, onetime_total: 0, monthly_total: 0, estimate_data: { proposal: { correctiveWork: [{ label: 'Termite', amount: 250 }] } } },
+        { id: 'd-comm', customer_id: 'c2', customer_phone: '9415550002', address: '200 Plaza Blvd, Sarasota, FL 34231', created_at: '2026-12-16T10:00:00Z', annual_total: 0, onetime_total: 0, monthly_total: 0, estimate_data: { proposal: { buildings: [{ name: 'Bldg A', lineItems: [{ service: 'Pest', frequency: 'monthly', unitPrice: 100 }] }], correctiveWork: [{ label: 'Termite', amount: 250 }] } } },
       ],
       [],
       SAMPLE_DATE,
@@ -387,13 +387,13 @@ describe('Morning Ops & Money Audit Email', () => {
       { pricedOnly: true },
     );
     expect(filtered.map((d) => d.id)).toEqual(['d-older-priced', 'd-comm']);
-    expect(filtered.find((d) => d.id === 'd-comm').proposalTotal).toBe(250);
+    expect(filtered.find((d) => d.id === 'd-comm').proposalTotal).toBe(1450);
 
     const loadDrafts = jest.fn(async () => [
       { id: 'd-zero', needsPrice: true, oneTimeTotal: 0, annualTotal: 0, monthlyTotal: 0, proposalTotal: 0 },
-      { id: 'd-b', needsPrice: false, oneTimeTotal: 250, annualTotal: 0, monthlyTotal: 0, proposalTotal: 0 },
+      { id: 'd-b', needsPrice: false, oneTimeTotal: 250, annualTotal: 400, monthlyTotal: 0, proposalTotal: 0 },
       { id: 'd-a', needsPrice: false, oneTimeTotal: 0, annualTotal: 436, monthlyTotal: 36.33, proposalTotal: 0 },
-      { id: 'd-c', needsPrice: false, oneTimeTotal: 0, annualTotal: 0, monthlyTotal: 0, proposalTotal: 250 },
+      { id: 'd-c', needsPrice: false, oneTimeTotal: 0, annualTotal: 0, monthlyTotal: 0, proposalTotal: 1450 },
     ]);
     const mockConn = { raw: jest.fn(async () => ({ rows: [{ cnt: 0 }] })) };
     const res = await checkPaymentsAndQuotes(mockConn, SAMPLE_DATE, loadDrafts);
@@ -401,8 +401,8 @@ describe('Morning Ops & Money Audit Email', () => {
     expect(res.items).toHaveLength(1);
     expect(res.items[0]).toMatchObject({
       bucket: 'adam',
-      title: '3 unsent quote drafts >24h ($936)',
-      dollarImpact: 936,
+      title: '3 unsent quote drafts >24h ($2,536)',
+      dollarImpact: 2536,
     });
 
     const emptyRes = await checkPaymentsAndQuotes(mockConn, SAMPLE_DATE, async () => [

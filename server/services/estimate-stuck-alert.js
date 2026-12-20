@@ -536,19 +536,9 @@ function parseEstData(raw) {
 function commercialProposalTotal(row) {
   const proposal = parseEstData(row?.estimate_data)?.proposal;
   if (!proposal || typeof proposal !== 'object') return 0;
-  const buildingLines = (Array.isArray(proposal.buildings) ? proposal.buildings : [])
-    .flatMap((b) => (Array.isArray(b?.lineItems) ? b.lineItems : []));
-  const programLines = Array.isArray(proposal.programs) ? proposal.programs : [];
-  const corrective = Array.isArray(proposal.correctiveWork) ? proposal.correctiveWork : [];
-  let sum = 0;
-  for (const line of [...buildingLines, ...programLines, ...corrective]) {
-    if (!line || typeof line !== 'object') continue;
-    const val = [line.amount, line.price, line.total, line.annual, line.monthly, line.perVisit, line.unitPrice]
-      .map(Number)
-      .find((v) => Number.isFinite(v) && v > 0);
-    if (val) sum += val;
-  }
-  return Math.round(sum * 100) / 100;
+  const { normalizeProposal, computeProposalTotals } = require('./estimate-proposal');
+  const totals = computeProposalTotals(normalizeProposal(row));
+  return Number(totals?.firstYearTotal || 0);
 }
 
 function draftHasPrice(row) {
