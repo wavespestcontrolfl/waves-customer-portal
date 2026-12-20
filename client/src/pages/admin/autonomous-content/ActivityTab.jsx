@@ -1,10 +1,9 @@
 import { AlertTriangle, CheckCircle2, RotateCcw, XCircle, RefreshCw, Search, FileText } from "lucide-react";
-import { Textarea, cn, CardBody } from "../../../components/ui";
+import { Button, Textarea, cn, CardBody } from "../../../components/ui";
 import { useMemo } from "react";
 import {
   Section,
   formatDate,
-  ActionBtn,
   DecisionButtons,
   gateTag,
   Tag,
@@ -44,7 +43,7 @@ function PipelineStatus({ selected }) {
               {Number.isFinite(remediation.rounds) ? ` · ${remediation.rounds} round(s)` : ""}
             </div>
           )}
-          {remediation?.park_reason && <div className="text-[#B42318]">Parked: {remediation.park_reason}</div>}
+          {remediation?.park_reason && <div className="text-[var(--waves-ring-alert)]">Parked: {remediation.park_reason}</div>}
         </div>
       </Section>
     )
@@ -78,7 +77,7 @@ function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, 
           rows={3}
         />
         <DecisionButtons
-          actions={[{ decision: "dismiss", label: "Dismiss", icon: XCircle, variant: "danger" }]}
+          actions={[{ decision: "dismiss", label: "Dismiss", icon: XCircle, variant: "ghost" }]}
           allowed={reviewActions}
           pending={actionPending}
           disabled={loading}
@@ -100,12 +99,12 @@ function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, 
         />
         <DecisionButtons
           actions={[
-            { decision: "requeue", label: "Requeue", icon: RotateCcw, variant: "secondary" },
+            { decision: "requeue", label: "Requeue", icon: RotateCcw },
             ...[
               { decision: "approve_trust_build", label: "Approve", icon: CheckCircle2 },
               { decision: "approve_named_competitor", label: "Approve & publish", icon: CheckCircle2 },
             ].filter(({ decision }) => reviewActions[`can_${decision}`]),
-            { decision: "dismiss", label: "Dismiss", icon: XCircle, variant: "danger" },
+            { decision: "dismiss", label: "Dismiss", icon: XCircle, variant: "ghost" },
           ]}
           allowed={reviewActions}
           pending={actionPending}
@@ -164,7 +163,7 @@ function GateSummary({ selected }) {
         <div>Comparison: {gateResult(gateSummary.comparison_ok)}</div>
         {gateSummary.comparison_ok === false &&
           comparisonFindings.slice(0, 4).map((finding, i) => (
-            <div key={`${finding.code}-${i}`} className="text-[#B42318]">
+            <div key={`${finding.code}-${i}`} className="text-[var(--waves-ring-alert)]">
               <span className="font-medium">
                 {finding.severity} {finding.code}
               </span>
@@ -198,7 +197,7 @@ function SeoCompletion({ seoCompletion }) {
             {seoFindings.slice(0, 6).map((finding) => (
               <div
                 key={`${finding.severity}-${finding.code}`}
-                className={cn("text-14 leading-snug", finding.severity === "P0" ? "text-[#B42318]" : "text-zinc-600")}
+                className={cn("text-14 leading-snug", finding.severity === "P0" ? "text-[var(--waves-ring-alert)]" : "text-zinc-600")}
               >
                 <span className="font-medium">
                   {finding.severity} {finding.code}
@@ -299,7 +298,7 @@ function ContentDetail({
 
       {draft.body_preview && (
         <Section title="Draft preview">
-          <div className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-md bg-[#FAF7EF] p-3 text-14 leading-relaxed text-zinc-800">
+          <div className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-md bg-[var(--surface-page)] p-3 text-14 leading-relaxed text-zinc-800">
             {draft.body || draft.body_preview}
           </div>
         </Section>
@@ -358,7 +357,7 @@ function ActivityList({
           Status{" "}
           <select
             aria-label="Activity status"
-            className="ml-2 rounded border border-zinc-200 p-2"
+            className="ml-2 min-h-11 rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface-primary)] p-2 text-base"
             value={status}
             onChange={(event) => {
               setStatus(event.target.value);
@@ -392,23 +391,21 @@ function ActivityList({
         </div>
       )}
       <div className="mt-3 flex items-center justify-between gap-2 text-14 text-zinc-600">
-        <ActionBtn
-          variant="secondary"
+        <Button
           disabled={loading || offset === 0}
           onClick={() => setOffset(Math.max(0, offset - 50))}
         >
           Previous
-        </ActionBtn>
+        </Button>
         <span>
           {items.length ? offset + 1 : 0}–{items.length ? offset + items.length : 0} of {data?.total || 0}
         </span>
-        <ActionBtn
-          variant="secondary"
+        <Button
           disabled={loading || offset + items.length >= (data?.total || 0)}
           onClick={() => setOffset(offset + 50)}
         >
           Next
-        </ActionBtn>
+        </Button>
       </div>
     </div>
   );

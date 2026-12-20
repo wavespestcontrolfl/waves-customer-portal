@@ -41,6 +41,18 @@ const D = {
   ice: "var(--waves-ice, #e3f5fd)",
   iceBorder: "var(--waves-ice-border, #b8e3fa)",
 };
+const selectedChoice = {
+  border: `1px solid ${D.iceBorder}`,
+  background: D.ice,
+  color: D.teal,
+  fontWeight: 600,
+};
+const unselectedChoice = {
+  border: `1px solid ${D.inputBorder}`,
+  background: D.card,
+  color: D.muted,
+  fontWeight: 500,
+};
 const MONO = "'JetBrains Mono', monospace";
 
 function af(path, opts = {}) {
@@ -531,7 +543,7 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
       <button
         onClick={() => setChosen(c)}
         disabled={busy}
-        style={{ ...btnSmall(D.card, D.teal), background: D.ice, border: `1px solid ${D.iceBorder}`, fontWeight: 600, ...touch(isMobile) }}
+        style={{ ...btnSmall(D.card, D.teal), ...selectedChoice, ...touch(isMobile) }}
       >
         Choose
       </button>
@@ -2245,19 +2257,7 @@ export default function ReferralsPageV2() {
                               padding: "6px 14px",
                               borderRadius: 10,
                               fontSize: 14,
-                              ...(s[f.key]
-                                ? {
-                                    border: `1px solid ${D.iceBorder}`,
-                                    background: D.ice,
-                                    color: D.teal,
-                                    fontWeight: 600,
-                                  }
-                                : {
-                                    border: `1px solid ${D.inputBorder}`,
-                                    background: D.card,
-                                    color: D.muted,
-                                    fontWeight: 500,
-                                  }),
+                              ...(s[f.key] ? selectedChoice : unselectedChoice),
                               cursor: isEditing ? "pointer" : "default",
                             }}
                           >
