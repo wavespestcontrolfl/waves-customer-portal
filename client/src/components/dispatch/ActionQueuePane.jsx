@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <ActionQueuePane> — right pane, action queue.
  *
@@ -64,32 +65,32 @@ export default function ActionQueuePane({ onOpenJob, onOpenCloseout, feedbackRet
   return (
     <aside className="w-full xl:w-80 xl:flex-shrink-0 bg-white xl:border-l border-hairline border-zinc-200 flex flex-col">
       <div className="px-4 py-3 border-b border-hairline border-zinc-200 flex items-center justify-between">
-        <h2 className="text-12 uppercase tracking-label font-medium text-ink-secondary">
+        <h2 className="text-14 font-medium text-ink-secondary">
           Action Queue
         </h2>
         <div className="flex items-center gap-2">
-          <span className="text-11 text-ink-tertiary tabular-nums">
+          <span className="text-14 text-ink-tertiary tabular-nums">
             {isTruncated ? `${alerts.length} / ${openTotal}` : openTotal}
           </span>
           <Button
-            size="sm"
-            variant="secondary"
+            density="comfortable"
+            variant="primary"
             onClick={handleClearAll}
             disabled={loading || clearing || alerts.length === 0}
-            className="h-7 px-2"
+            className="min-h-11 px-2"
           >
             {clearing ? 'Clearing...' : 'Clear'}
           </Button>
         </div>
       </div>
       {isTruncated && (
-        <div role="status" className="px-4 py-2 text-12 text-ink-secondary bg-zinc-50 border-b border-hairline border-zinc-200">
+        <div role="status" className="px-4 py-2 text-14 text-ink-secondary bg-zinc-50 border-b border-hairline border-zinc-200">
           Showing top {alerts.length} of {openTotal} open alerts. Resolve or decide cards to see more.
         </div>
       )}
       <div className="flex-1 overflow-y-auto p-3">
         {loading ? (
-          <div className="text-12 text-ink-tertiary px-1 py-2">
+          <div className="text-14 text-ink-tertiary px-1 py-2">
             Loading alerts…
           </div>
         ) : error ? (
@@ -98,23 +99,23 @@ export default function ActionQueuePane({ onOpenJob, onOpenCloseout, feedbackRet
               Failed to load alerts: {error}
             </ActionFeedback>
           ) : (
-            <div className="text-12 text-alert-fg px-1 py-2">
+            <div className="text-14 text-alert-fg px-1 py-2">
               Failed to load alerts: {error}
             </div>
           )
         ) : alerts.length === 0 ? (
-          <div className="text-12 text-ink-tertiary px-1 py-2">
+          <div className="text-14 text-ink-tertiary px-1 py-2">
             No active alerts.
           </div>
         ) : (
           <>
             {clearError && (
-              <div className="text-12 text-alert-fg px-1 pb-2">
+              <div className="text-14 text-alert-fg px-1 pb-2">
                 Clear failed: {clearError}
               </div>
             )}
             {clearNotice && (
-              <div role="status" className="text-12 text-ink-secondary px-1 pb-2">
+              <div role="status" className="text-14 text-ink-secondary px-1 pb-2">
                 {clearNotice}
               </div>
             )}

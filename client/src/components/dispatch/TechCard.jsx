@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <TechCard> — single roster card. Memoized via React.memo on the
  * triple [tech.id, tech.updated_at, tech.current_job_id]. Reason for
@@ -127,7 +128,7 @@ function TechCardImpl({ tech, jobs, selected, onSelect, isDropTarget }) {
       className={cn(
         'block w-full text-left mb-2 u-focus-ring rounded-md',
         'transition-shadow',
-        selected && 'ring-2 ring-zinc-900 ring-offset-1',
+        selected && 'ring-2 ring-[var(--waves-ocean)] ring-offset-1',
         // Drop-zone affordance while a job is being dragged from the map.
         // CSS-only hover highlight via the parent's data attribute would
         // be cleaner, but a prop keeps the contract explicit + makes
@@ -140,7 +141,7 @@ function TechCardImpl({ tech, jobs, selected, onSelect, isDropTarget }) {
       <Card
         className={cn(
           'cursor-pointer hover:bg-zinc-50',
-          selected && 'border-zinc-900',
+          selected && 'border-[var(--waves-ocean)]',
           !tech.out_today && isDropTarget && 'bg-zinc-50'
         )}
       >
@@ -154,7 +155,7 @@ function TechCardImpl({ tech, jobs, selected, onSelect, isDropTarget }) {
           ) : (
             <div
               aria-hidden
-              className="w-9 h-9 rounded-full bg-zinc-200 text-zinc-700 text-13 font-medium flex items-center justify-center flex-shrink-0"
+              className="w-9 h-9 rounded-full bg-zinc-200 text-zinc-700 text-14 font-medium flex items-center justify-center flex-shrink-0"
             >
               {initials}
             </div>
@@ -176,14 +177,14 @@ function TechCardImpl({ tech, jobs, selected, onSelect, isDropTarget }) {
               <span className={cn('inline-block w-1.5 h-1.5 rounded-full', dotColor)} />
               <span
                 className={cn(
-                  'text-11 uppercase tracking-label font-medium',
+                  'text-14 font-medium',
                   statusTextColor
                 )}
               >
                 {statusText}
               </span>
               {showEta ? (
-                <span className="text-11 uppercase tracking-label font-medium text-zinc-500">
+                <span className="text-14 font-medium text-zinc-500">
                   · {tech.eta_minutes} MIN
                 </span>
               ) : null}
@@ -191,12 +192,12 @@ function TechCardImpl({ tech, jobs, selected, onSelect, isDropTarget }) {
           </div>
         </div>
         <div
-          className="px-3 pt-2 text-12 text-ink-secondary truncate"
+          className="px-3 pt-2 text-14 text-ink-secondary truncate"
           title={currentJob ? currentJob.address : ''}
         >
           {addressLine}
         </div>
-        <div className="px-3 pt-1 pb-3 text-12 text-ink-tertiary flex items-center gap-1.5 min-w-0">
+        <div className="px-3 pt-1 pb-3 text-14 text-ink-tertiary flex items-center gap-1.5 min-w-0">
           <span className="flex-shrink-0">{tech.today_completed} / {tech.today_total} jobs</span>
           <span aria-hidden className="text-zinc-300">·</span>
           <span className={cn('truncate', gpsTone)} title={tech.location_updated_at || ''}>

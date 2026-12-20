@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <AlertCard> — single action queue card. Type-aware rendering
  * (tech_late / missed_photo / moa_violation get pretty layouts;
@@ -170,7 +171,7 @@ function GenericBody({ alert }) {
         )}
       </div>
       {alert.payload && Object.keys(alert.payload).length > 0 && (
-        <dl className="mt-1 text-12 text-ink-secondary">
+        <dl className="mt-1 text-14 text-ink-secondary">
           {Object.entries(alert.payload).map(([k, v]) => (
             <div key={k} className="flex gap-2">
               <dt className="text-ink-tertiary">{k}:</dt>
@@ -405,7 +406,7 @@ const TYPE_RENDERERS = {
 };
 
 // Header label for types that get a plain-English sentence instead of the
-// default uppercase type-slug treatment (text-14, not text-11 label case).
+// default type-slug treatment (text-14, not text-14 label case).
 const PRETTY_HEADER_LABEL = {
   [NOT_CLOSED_OUT_TYPE]: 'Visit not closed out',
   schedule_route_quality: 'Route needs review',
@@ -432,31 +433,31 @@ function AlertCardFooter({
     : { action: 'confirm_miss', label: 'This was a miss' };
 
   return (
-    <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-      {resolveError && <span className="text-11 text-alert-fg">{resolveError}</span>}
+    <div className="mt-2 flex flex-wrap items-stretch gap-2 [&>button]:min-h-11 [&>button]:flex-1 [&>button]:h-auto [&>button]:whitespace-normal">
+      {resolveError && <span className="basis-full text-14 text-alert-fg">{resolveError}</span>}
       {showOpenCloseout && (
-        <Button size="sm" variant="primary" onClick={() => onOpenCloseout(alert)}>
+        <Button density="comfortable" variant="primary" className="min-w-full" onClick={() => onOpenCloseout(alert)}>
           Open closeout
         </Button>
       )}
       {showOpenJob && (
-        <Button size="sm" variant="secondary" onClick={() => onOpenJob(alert.job_id)}>
+        <Button density="comfortable" variant="primary" onClick={() => onOpenJob(alert.job_id)}>
           Open job
         </Button>
       )}
       {canDecide && (
         <>
           <Button
-            size="sm"
-            variant="secondary"
+            density="comfortable"
+            variant="primary"
             onClick={() => onDecide(primaryDecision.action)}
             disabled={!!deciding}
           >
             {deciding === primaryDecision.action ? 'Saving…' : primaryDecision.label}
           </Button>
           <Button
-            size="sm"
-            variant="secondary"
+            density="comfortable"
+            variant="primary"
             onClick={() => onDecide('dismiss')}
             disabled={!!deciding}
           >
@@ -465,7 +466,7 @@ function AlertCardFooter({
         </>
       )}
       {onResolve && !isNotClosedOut && (
-        <Button size="sm" variant="secondary" onClick={onResolve} disabled={resolving}>
+        <Button density="comfortable" variant="primary" onClick={onResolve} disabled={resolving}>
           {resolving ? 'Resolving…' : 'Resolve'}
         </Button>
       )}
@@ -525,17 +526,17 @@ export default function AlertCard({ alert, onResolve, onOpenJob, onOpenCloseout,
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={cn(
-              'text-11 uppercase tracking-label font-medium',
+              'text-14 font-medium',
               SEVERITY_LABEL_COLOR[alert.severity] || SEVERITY_LABEL_COLOR.info
             )}
           >
             {alert.severity}
           </span>
-          <span className={cn('font-medium text-ink-tertiary truncate', PRETTY_HEADER_LABEL[alert.type] ? 'text-14' : 'text-11 uppercase tracking-label')}>
+          <span className={cn('font-medium text-ink-tertiary truncate', PRETTY_HEADER_LABEL[alert.type] ? 'text-14' : 'text-14 tracking-label')}>
             {PRETTY_HEADER_LABEL[alert.type] || (tracking ? 'Missing tracking' : alert.type)}
           </span>
         </div>
-        <span className="text-11 text-ink-tertiary flex-shrink-0">
+        <span className="text-14 text-ink-tertiary flex-shrink-0">
           {timeAgo(alert.created_at)}
         </span>
       </div>

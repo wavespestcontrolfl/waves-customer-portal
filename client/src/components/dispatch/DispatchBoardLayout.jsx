@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <DispatchBoardLayout> — pane shell for the dispatch board.
  *
@@ -62,10 +63,10 @@ export default function DispatchBoardLayout({ left, center, right }) {
             aria-selected={activePane === p.key}
             onClick={() => setActivePane(p.key)}
             className={cn(
-              'flex-1 py-2.5 text-14 uppercase tracking-label font-medium',
+              'flex-1 min-h-11 py-2 text-14 font-medium',
               'border-0 border-b-2 border-solid bg-transparent appearance-none cursor-pointer -mb-px transition-colors u-focus-ring',
               activePane === p.key
-                ? 'border-zinc-900 text-ink-primary'
+                ? 'border-[var(--waves-ocean)] text-[var(--waves-ocean)]'
                 : 'border-transparent text-ink-tertiary hover:text-ink-secondary'
             )}
           >
