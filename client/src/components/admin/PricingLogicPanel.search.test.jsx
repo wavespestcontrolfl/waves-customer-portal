@@ -118,12 +118,13 @@ describe("Prices search", () => {
   });
 
   it.each([
-    ["lawn 70", "Monthly lawn price brackets", ["5,000"]],
-    ["$64", "Monthly lawn price brackets", ["5,000"]],
-    ["st. augustine 10000", "Monthly lawn price brackets", ["10,000"]],
+    ["lawn 70", "Monthly lawn prices", ["5,000"]],
+    ["$64", "Monthly lawn prices", ["5,000"]],
+    ["st. augustine 10000", "Monthly lawn prices", ["10,000"]],
     ["palm discount", "Service discount rules", ["palm injection"]],
     ["10%", "Service discount rules", ["palm injection"]],
     ["waveguard discount", "Service discount rules", ["palm injection", "mosquito"]],
+    ["counts toward tier", "Service discount rules", ["palm injection", "mosquito"]],
   ])("finds %s in the table that holds it, and shows only the rows that match", async (text, name, rows) => {
     renderPanel();
     search(text);
@@ -146,26 +147,26 @@ describe("Prices search", () => {
 describe("Price history search", () => {
   it("finds an edit by the Eastern date it shows, not by the UTC one", async () => {
     renderPanel("?service=history");
-    await screen.findAllByText("pest_base");
+    await screen.findAllByText("pest base");
     search("aug 3");
     expect(screen.getByText(/Aug 3, 2026/)).toBeInTheDocument();
     search("aug 4");
-    expect(screen.queryByText("rodent_trapping")).not.toBeInTheDocument();
+    expect(screen.queryByText("rodent trapping")).not.toBeInTheDocument();
   });
 
   it("finds every category the old dropdown listed and every edit, also those older than the newest ones", async () => {
     renderPanel("?service=history");
-    const table = await screen.findByRole("table", { name: "Rule changes" });
+    const changes = await screen.findByRole("list", { name: "Rule changes" });
     for (const { category, summary } of CHANGES) {
       search(category);
-      expect(within(table).getByText(summary)).toBeInTheDocument();
-      expect(within(table).getAllByText(/^Entry \d$/)).toHaveLength(1);
+      expect(within(changes).getByText(summary)).toBeInTheDocument();
+      expect(within(changes).getAllByText(/^Entry \d$/)).toHaveLength(1);
     }
     search("");
-    expect(screen.getAllByText("pest_base")).toHaveLength(30);
-    expect(screen.queryByText("rodent_trapping")).not.toBeInTheDocument();
+    expect(screen.getAllByText("pest base")).toHaveLength(30);
+    expect(screen.queryByText("rodent trapping")).not.toBeInTheDocument();
     search("rodent trapping");
-    expect(screen.getByText("rodent_trapping")).toBeInTheDocument();
+    expect(screen.getByText("rodent trapping")).toBeInTheDocument();
     expect(screen.getByText("No rule changes match.")).toBeInTheDocument();
   });
 });

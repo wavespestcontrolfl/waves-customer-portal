@@ -53,7 +53,7 @@ describe("Pricing admin new UI foundation", () => {
     expect(screen.getByRole("heading", { name: "Pricing", level: 1 })).toBeInTheDocument();
     expect(view.container.querySelector('[data-ui-density="comfortable"]')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Lot SqFt"), { target: { value: "12500" } });
+    fireEvent.change(screen.getByLabelText("Lot sq ft"), { target: { value: "12500" } });
     fireEvent.click(screen.getByRole("button", { name: "Calculate" }));
     await waitFor(() => {
       const calls = fetch.mock.calls.filter(([url, options]) => url === "/api/admin/pricing-config/margin-check" && options?.method === "POST");
@@ -99,10 +99,10 @@ describe("Pricing admin new UI foundation", () => {
     expect(held[0].body.data).toEqual({ value: 42, enabled: true });
     expect(screen.getByRole("button", { name: "Margins" })).toHaveAttribute("aria-current", "page");
     expect(marginRequests()).toEqual([]);
-    expect(screen.getByLabelText("Lot SqFt")).toBeDisabled(); // the numbers must match the boxes
+    expect(screen.getByLabelText("Lot sq ft")).toBeDisabled(); // the numbers must match the boxes
     await held[0].land({ success: true });
     expect(await marginTable()).toBeVisible();
-    expect(screen.getByLabelText("Lot SqFt")).toBeEnabled();
+    expect(screen.getByLabelText("Lot sq ft")).toBeEnabled();
   });
 
   it("Margins waits just the same when it opens with the browser's Back button", async () => {
@@ -168,14 +168,14 @@ describe("Pricing admin new UI foundation", () => {
   it("an unsaved text edit is still there after a look at Margins", async () => {
     renderPricing("?service=global");
     await settingReady();
-    fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
-    fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: '{ "value": 44' } });
+    fireEvent.click(screen.getByRole("button", { name: "Edit as text" }));
+    fireEvent.change(screen.getByLabelText("Setting as text"), { target: { value: '{ "value": 44' } });
     fireEvent.click(screen.getByRole("button", { name: "Margins" }));
     expect(await screen.findByRole("table", { name: "Service margins" })).toBeVisible();
-    expect(screen.getByLabelText("Configuration JSON")).not.toBeVisible();
+    expect(screen.getByLabelText("Setting as text")).not.toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Prices" }));
-    expect(screen.getByLabelText("Configuration JSON")).toBeVisible();
-    expect(screen.getByLabelText("Configuration JSON")).toHaveValue('{ "value": 44');
+    expect(screen.getByLabelText("Setting as text")).toBeVisible();
+    expect(screen.getByLabelText("Setting as text")).toHaveValue('{ "value": 44');
   });
 
   it("no longer asks the server to sync job timing or list products and proposals", async () => {

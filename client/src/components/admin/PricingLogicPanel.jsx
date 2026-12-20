@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
@@ -74,7 +75,8 @@ const serviceFromParam = (param) => SERVICE_LABELS[param] ? param : SERVICE_OF_Q
 
 // Search reads "Pre-Slab", "pre_slab" and "preSlab" as the same words, and
 // "$1,295" as 1295. Every typed word has to match.
-const matchesSearch = (text, query) => matchesAllCatalogTokens(tokenizeCatalogText(text), tokenizeCatalogText(query.replace(/[$,]/g, "").replace(/([a-z])([A-Z])/g, "$1 $2")));
+const splitWords = (text) => String(text).replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2");
+const matchesSearch = (text, query) => matchesAllCatalogTokens(tokenizeCatalogText(text), tokenizeCatalogText(splitWords(query.replace(/[$,]/g, ""))));
 
 // The rows of the three price lists. `category` is the service that shows a row, and `text`
 // is what search reads in it: a share such as 0.15 also as "15%".
@@ -88,11 +90,11 @@ const settingRows = (data) => (data.configs || []).filter((config) => SERVICE_LA
 }));
 const lawnRows = (data) => Object.entries(data.tracks || {}).flatMap(([track, cells]) => [...new Set(cells.map((cell) => cell.sqft_bracket))].sort((a, b) => a - b).map((sqft) => {
   const prices = Object.fromEntries(cells.filter((cell) => cell.sqft_bracket === sqft).map((cell) => [cell.tier, cell.monthly_price]));
-  return { id: `${track} ${sqft}`, category: "lawn", track, sqft, prices, text: `Lawn monthly price brackets table ${LAWN_NAMES[track] || track} ${sqft} square feet applications per year ${JSON.stringify(prices)}` };
+  return { id: `${track} ${sqft}`, category: "lawn", track, sqft, prices, text: `Monthly lawn prices brackets table ${LAWN_NAMES[track] || track} ${sqft} sq ft square feet applications times a year ${JSON.stringify(prices)}` };
 }));
 const ruleRows = (data) => (data.rules || []).map((rule) => ({
   ...rule, id: `rule ${rule.service_key}`, category: "waveguard",
-  text: rowText("WaveGuard service discount rules tier qualifier max discount percent exclude flat credit min tier", rule.service_key, rule.max_discount_pct, rule.flat_credit, rule.flat_credit_min_tier, rule.notes),
+  text: rowText("WaveGuard service discount rules counts toward tier qualifier max discount no percent discount exclude flat credit min tier", rule.service_key, rule.max_discount_pct, rule.flat_credit, rule.flat_credit_min_tier, rule.notes),
 }));
 
 const formatDate = (value, includeSeconds = false) => value ? formatETDateTime(value, {
@@ -156,24 +158,21 @@ function ChangelogTab({ query }) {
         {loading ? <ActionFeedback>Loading rule changes...</ActionFeedback> : loadError ? <ActionFeedback error onRetry={loadEntries}>Could not load rule changes: {loadError}</ActionFeedback> : found.length === 0 ? (
           <p className="py-8 text-center text-ink-secondary">{entries.length === 0 ? "No rule changes yet." : "No rule changes match."}</p>
         ) : (
-          <Table className="min-w-[820px]" aria-label="Rule changes">
-            <THead><TR><TH>Changed at</TH><TH>Version</TH><TH>Category</TH><TH>Summary</TH><TH>Changed by</TH></TR></THead>
-            <TBody>{found.map((entry) => {
-              const open = expandedId === entry.id;
-              return <React.Fragment key={entry.id}>
-                <TR className="cursor-pointer" onClick={() => setExpandedId(open ? null : entry.id)} aria-expanded={open}>
-                  <TD nums>{formatDate(entry.changed_at)}</TD><TD nums>{entry.version_from}{entry.version_from !== entry.version_to ? ` → ${entry.version_to}` : ""}</TD><TD><Badge tone={CATEGORY_TONES[entry.category] || "neutral"}>{entry.category}</Badge></TD><TD className="font-medium">{entry.summary}</TD><TD>{entry.changed_by}</TD>
-                </TR>
-                {open && <TR><TD colSpan="5" className="bg-zinc-50 p-4">
-                  <div className="space-y-4">
-                    <div><div className="font-medium text-zinc-900">Rationale</div><p className="mt-1 text-ui-body text-zinc-700">{entry.rationale || "—"}</p></div>
-                    {Array.isArray(entry.affected_services) && entry.affected_services.length > 0 && <div><div className="font-medium text-zinc-900">Affected services</div><p className="mt-1 text-ui-body text-zinc-700">{entry.affected_services.join(", ")}</p></div>}
-                    {(entry.before_value != null || entry.after_value != null) && <div className="grid gap-3 md:grid-cols-2"><JsonBlock title="Before" value={entry.before_value} /><JsonBlock title="After" value={entry.after_value} /></div>}
-                  </div>
-                </TD></TR>}
-              </React.Fragment>;
-            })}</TBody>
-          </Table>
+          <ul className="m-0 list-none divide-y divide-zinc-200 p-0" aria-label="Rule changes">{found.map((entry) => {
+            const open = expandedId === entry.id;
+            const Chevron = open ? ChevronDown : ChevronRight;
+            return <li key={entry.id}>
+              <button type="button" aria-expanded={open} onClick={() => setExpandedId(open ? null : entry.id)} className="flex min-h-12 w-full items-start justify-between gap-3 py-3 text-left u-focus-ring">
+                <span className="min-w-0"><span className="block font-medium text-zinc-900">{entry.summary}</span><span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-secondary u-nums"><span>{formatDate(entry.changed_at)}</span><span>{entry.changed_by}</span><span>{entry.version_from}{entry.version_from !== entry.version_to ? ` → ${entry.version_to}` : ""}</span><Badge tone={CATEGORY_TONES[entry.category] || "neutral"}>{entry.category}</Badge></span></span>
+                <Chevron size={17} className="mt-0.5 shrink-0 text-ink-secondary" aria-hidden />
+              </button>
+              {open && <div className="space-y-4 pb-4">
+                <div><div className="font-medium text-zinc-900">Rationale</div><p className="mt-1 text-ui-body text-zinc-700">{entry.rationale || "—"}</p></div>
+                {Array.isArray(entry.affected_services) && entry.affected_services.length > 0 && <div><div className="font-medium text-zinc-900">Affected services</div><p className="mt-1 text-ui-body text-zinc-700">{entry.affected_services.join(", ")}</p></div>}
+                {(entry.before_value != null || entry.after_value != null) && <div className="grid gap-3 md:grid-cols-2"><JsonBlock title="Before" value={entry.before_value} /><JsonBlock title="After" value={entry.after_value} /></div>}
+              </div>}
+            </li>;
+          })}</ul>
         )}
       </CardBody>
     </Card>
@@ -184,7 +183,12 @@ function JsonBlock({ title, value }) {
   return <div><div className="mb-1 font-medium text-zinc-900">{title}</div><pre className="max-h-48 overflow-auto rounded-md border-hairline border-zinc-200 bg-white p-3 text-ui-body text-zinc-700 u-nums">{value == null ? "—" : prettyJson(value)}</pre></div>;
 }
 
-function EditCell({ value, disabled, locked, onSave }) {
+// The number shown is the number stored and typed: 0.35 reads 0.35, because some
+// of these are minutes or multipliers. `percent` is for the one column that only
+// holds a share.
+const showNumber = (value) => value.toLocaleString("en-US", { minimumFractionDigits: value % 1 ? 2 : 0, maximumFractionDigits: 6 });
+
+function EditCell({ value, percent, disabled, locked, onSave }) {
   const [draft, setDraft] = useState(null); // the typed text, or null while closed
   useEffect(() => { if (locked) setDraft(null); }, [locked]); // prices can change while locked
   const type = typeof value === "number" ? "number" : "text";
@@ -194,21 +198,21 @@ function EditCell({ value, disabled, locked, onSave }) {
     // A blank box is no edit, never a zero. A typed 0 is an edit.
     if (draft.trim() !== "" && !Number.isNaN(next) && next !== value) onSave(next);
   };
-  if (draft !== null) return <Input autoFocus type={type} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={finish} onKeyDown={(event) => { if (event.key === "Enter") finish(); if (event.key === "Escape") setDraft(null); }} className="min-w-20 text-right u-nums" />;
-  return <button type="button" disabled={disabled} aria-busy={locked} onClick={() => setDraft(String(value))} className="min-h-11 min-w-20 rounded-sm px-2 text-right text-ui-body text-zinc-900 u-focus-ring u-nums enabled:hover:bg-zinc-100 disabled:cursor-default aria-busy:opacity-50" title={canEditPricing() ? "Click to edit" : "Read-only — pricing edits are admin-only"}>{type === "number" ? (value < 1 && value > 0 ? `${(value * 100).toFixed(1)}%` : value.toLocaleString(undefined, { minimumFractionDigits: value % 1 ? 2 : 0, maximumFractionDigits: 4 })) : value}</button>;
+  if (draft !== null) return <Input autoFocus type={type} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={finish} onKeyDown={(event) => { if (event.key === "Enter") finish(); if (event.key === "Escape") setDraft(null); }} className="w-20 text-right u-nums" />;
+  return <button type="button" disabled={disabled} aria-busy={locked} onClick={() => setDraft(String(value))} className="min-h-11 min-w-11 rounded-sm px-2 text-right text-ui-body text-zinc-900 u-focus-ring u-nums enabled:hover:bg-zinc-100 disabled:cursor-default aria-busy:opacity-50" title={canEditPricing() ? "Click to edit" : "Read-only — pricing edits are admin-only"}>{percent ? `${showNumber(Number((value * 100).toFixed(4)))}%` : type === "number" ? showNumber(value) : value}</button>;
 }
 
 // One stored value: a switch for yes or no, a box for a number or a word, a dash
 // where nothing is stored. `locked` while prices are being read or saved.
-function ValueCell({ value: stored, label, locked, onSave }) {
+function ValueCell({ value: stored, label, percent, locked, onSave }) {
   const [sending, setSending] = useState(null);
   const value = sending ?? stored;
   if (value == null || typeof value === "object") return formatValue(value);
   const disabled = locked || !canEditPricing();
   const save = async (next) => { setSending(next); await onSave(next); setSending(null); };
   return typeof value === "boolean"
-    ? <Switch checked={value} disabled={disabled} aria-label={label} onChange={save} />
-    : <EditCell value={value} disabled={disabled} locked={locked} onSave={save} />;
+    ? <Switch checked={value} disabled={disabled} aria-label={label} onChange={save} className="justify-self-end" />
+    : <EditCell value={value} percent={percent} disabled={disabled} locked={locked} onSave={save} />;
 }
 
 function ConfigCard({ config, locked, onSave, draft, onDraft, only }) {
@@ -235,29 +239,29 @@ function ConfigCard({ config, locked, onSave, draft, onDraft, only }) {
     const first = array[0];
     if (typeof first !== "object" || Array.isArray(first)) return <pre className="overflow-auto rounded-md bg-zinc-50 p-3 text-ui-body text-zinc-700 u-nums">{JSON.stringify(array, null, 2)}</pre>;
     const columns = Object.keys(first);
-    return <Table className="min-w-[580px]"><THead><TR>{columns.map((column) => <TH key={column}>{column.replace(/_/g, " ")}</TH>)}</TR></THead><TBody>{array.map((row, rowIndex) => <TR key={`row-${rowIndex}`}>{columns.map((column) => <TD key={column}>{parentKey ? <ValueCell value={row[column]} label={`${column.replace(/_/g, " ")}, row ${rowIndex + 1}`} locked={locked} onSave={(value) => handlePathUpdate([...parentKey, rowIndex, column], value)} /> : formatValue(row[column])}</TD>)}</TR>)}</TBody></Table>;
+    return <Table layout="records" className="[&_td]:items-center [&_td]:!align-middle"><THead><TR>{columns.map((column) => <TH key={column} className="capitalize">{splitWords(column)}</TH>)}</TR></THead><TBody>{array.map((row, rowIndex) => <TR key={`row-${rowIndex}`}>{columns.map((column) => <TD key={column} data-label={splitWords(column)}>{parentKey ? <ValueCell value={row[column]} label={`${splitWords(column)}, row ${rowIndex + 1}`} locked={locked} onSave={(value) => handlePathUpdate([...parentKey, rowIndex, column], value)} /> : formatValue(row[column])}</TD>)}</TR>)}</TBody></Table>;
   };
 
   const renderValue = (key, value, parentPath = []) => {
     const path = [...parentPath, key];
-    if (Array.isArray(value)) return <div key={key} className="mb-3 border-l-2 border-zinc-200 pl-3"><div className="mb-2 font-medium capitalize text-zinc-900">{key.replace(/_/g, " ")}</div>{renderArray(value, path)}</div>;
-    if (typeof value === "object" && value !== null) return <div key={key} className="mb-3 border-l-2 border-zinc-200 pl-3"><div className="mb-2 font-medium capitalize text-zinc-900">{key.replace(/_/g, " ")}</div>{Object.entries(value).map(([nestedKey, nestedValue]) => renderValue(nestedKey, nestedValue, path))}</div>;
-    return <div key={key} className="flex min-h-11 items-center justify-between gap-3 border-b border-zinc-100 py-1"><span className="capitalize text-ink-secondary">{key.replace(/_/g, " ")}{!parentPath.length && fieldHelp(config.config_key, key) && <span className="mt-0.5 block text-ui-body normal-case text-ink-tertiary">{fieldHelp(config.config_key, key)}</span>}</span><ValueCell value={value} label={key.replace(/_/g, " ")} locked={locked} onSave={(nextValue) => handlePathUpdate(path, nextValue)} /></div>;
+    if (Array.isArray(value)) return <div key={key} className="mb-3 border-l-2 border-zinc-200 pl-3"><div className="mb-2 font-medium capitalize text-zinc-900">{splitWords(key)}</div>{renderArray(value, path)}</div>;
+    if (typeof value === "object" && value !== null) return <div key={key} className="mb-3 border-l-2 border-zinc-200 pl-3"><div className="mb-2 font-medium capitalize text-zinc-900">{splitWords(key)}</div>{Object.entries(value).map(([nestedKey, nestedValue]) => renderValue(nestedKey, nestedValue, path))}</div>;
+    return <div key={key} className="flex min-h-11 items-center justify-between gap-3 border-b border-zinc-100 py-1"><span className="capitalize text-ink-secondary">{splitWords(key)}{!parentPath.length && fieldHelp(config.config_key, key) && <span className="mt-0.5 block text-ui-body normal-case text-ink-tertiary">{fieldHelp(config.config_key, key)}</span>}</span><ValueCell value={value} label={splitWords(key)} locked={locked} onSave={(nextValue) => handlePathUpdate(path, nextValue)} /></div>;
   };
 
   const isObject = typeof data === "object" && data !== null && !Array.isArray(data);
   return <Card>
     <CardHeader className="flex flex-wrap items-center justify-between gap-3">
       <button type="button" onClick={() => setToggled(!expanded)} className="flex min-h-11 flex-1 items-center gap-2 text-left text-ui-body font-medium text-zinc-900 u-focus-ring" aria-expanded={expanded}>{expanded ? <ChevronDown size={17} aria-hidden /> : <ChevronRight size={17} aria-hidden />}{config.name}</button>
-      {expanded && canEditPricing() && <Button variant="secondary" size="sm" disabled={locked} onClick={() => onDraft(draft ? null : { text: JSON.stringify(data, null, 2), from: data })}>{draft ? "Structured" : "Raw JSON"}</Button>}
+      {expanded && canEditPricing() && !draft && <Button variant="ghost" disabled={locked} onClick={() => onDraft({ text: JSON.stringify(data, null, 2), from: data })}>Edit as text</Button>}
     </CardHeader>
-    {expanded && <CardBody className="space-y-3">{draft ? <><Textarea aria-label="Configuration JSON" value={draft.text} disabled={locked} onChange={(event) => onDraft({ ...draft, text: event.target.value })} rows={Math.min(20, draft.text.split("\n").length + 1)} className="u-nums" /><div className="flex gap-2"><Button onClick={handleRawSave} loading={locked}>Save</Button><Button variant="secondary" disabled={locked} onClick={() => onDraft(null)}>Cancel</Button></div></> : isObject ? Object.entries(data).map(([key, value]) => renderValue(key, value)) : Array.isArray(data) ? renderArray(data) : <pre className="overflow-auto rounded-md bg-zinc-50 p-3 text-ui-body text-zinc-700 u-nums">{JSON.stringify(data, null, 2)}</pre>}</CardBody>}
+    {expanded && <CardBody className="space-y-3">{draft ? <><Textarea aria-label="Setting as text" value={draft.text} disabled={locked} onChange={(event) => onDraft({ ...draft, text: event.target.value })} rows={Math.min(20, draft.text.split("\n").length + 1)} className="u-nums" /><div className="grid grid-cols-2 gap-2"><Button variant="ghost" className="w-full" disabled={locked} onClick={() => onDraft(null)}>Cancel</Button><Button className="w-full" onClick={handleRawSave} loading={locked}>Save</Button></div></> : isObject ? Object.entries(data).map(([key, value]) => renderValue(key, value)) : Array.isArray(data) ? renderArray(data) : <pre className="overflow-auto rounded-md bg-zinc-50 p-3 text-ui-body text-zinc-700 u-nums">{JSON.stringify(data, null, 2)}</pre>}</CardBody>}
   </Card>;
 }
 
 function LawnBracketsTab({ rows, save, locked }) {
   const [picked, setPicked] = useState("st_augustine");
-  const tiers = ["standard", "enhanced", "premium"];
+  const tiers = [["standard", 6], ["enhanced", 9], ["premium", 12]];
   const trackKeys = [...new Set(rows.map((row) => row.track))];
   // A search can leave out the grass that was open.
   const activeTrack = trackKeys.includes(picked) ? picked : trackKeys[0];
@@ -267,11 +271,11 @@ function LawnBracketsTab({ rows, save, locked }) {
           brackets: [{ sqft_bracket: sqft, tier, monthly_price: newPrice }],
         }),
       }));
-  if (rows.length === 0) return <ActionFeedback>No bracket data found. Run the pricing_config migration first.</ActionFeedback>;
-  return <Card><CardHeader><CardTitle className="text-16">Monthly price brackets</CardTitle></CardHeader><CardBody className="space-y-4">
-    <div className="flex flex-wrap gap-2" aria-label="Lawn type">{trackKeys.map((track) => <Button key={track} variant={activeTrack === track ? "primary" : "secondary"} aria-pressed={activeTrack === track} onClick={() => setPicked(track)}>{LAWN_NAMES[track] || track}</Button>)}</div>
+  if (rows.length === 0) return <ActionFeedback>No lawn prices found.</ActionFeedback>;
+  return <Card><CardHeader><CardTitle className="text-16">Monthly lawn prices</CardTitle></CardHeader><CardBody className="space-y-4">
+    <div className="u-scroll-strip flex gap-2" role="group" aria-label="Lawn type">{trackKeys.map((track) => <Button key={track} className="shrink-0" aria-pressed={activeTrack === track} onClick={() => setPicked(track)}>{LAWN_NAMES[track] || track}</Button>)}</div>
     {LAWN_TABLES_FOR_OLD_QUOTES.includes(activeTrack) && <p className="text-ui-body text-ink-secondary">This table prices only quotes made before the one-price lawn rule. New {LAWN_NAMES[activeTrack]} quotes use the St. Augustine table.</p>}
-    <Table key={activeTrack} className="min-w-[650px]" aria-label="Monthly lawn price brackets"><THead><TR><TH>Lawn SqFt</TH>{tiers.map((tier) => <TH key={tier} align="right">{tier === "standard" ? "6 applications / yr" : tier === "enhanced" ? "9 applications / yr" : "12 applications / yr"}</TH>)}</TR></THead><TBody>{rows.filter((row) => row.track === activeTrack).map((row) => <TR key={row.id}><TD nums>{row.sqft.toLocaleString()}</TD>{tiers.map((tier) => <TD key={tier} align="right"><span className="mr-1 text-ink-secondary">$</span><ValueCell value={numberOrNull(row.prices[tier])} locked={locked} onSave={(value) => handleCellUpdate(row.sqft, tier, value)} /></TD>)}</TR>)}</TBody></Table>
+    <Table key={activeTrack} aria-label="Monthly lawn prices"><THead><TR><TH className="!px-1">Sq ft</TH>{tiers.map(([tier, times]) => <TH key={tier} align="right" className="!px-1">{times} times a year</TH>)}</TR></THead><TBody>{rows.filter((row) => row.track === activeTrack).map((row) => <TR key={row.id}><TD nums className="!px-1 !py-1 !align-middle">{row.sqft.toLocaleString()}</TD>{tiers.map(([tier]) => <TD key={tier} align="right" className="!px-1 !py-1">{row.prices[tier] != null && <span className="text-ink-secondary">$</span>}<ValueCell value={numberOrNull(row.prices[tier])} locked={locked} onSave={(value) => handleCellUpdate(row.sqft, tier, value)} /></TD>)}</TR>)}</TBody></Table>
   </CardBody></Card>;
 }
 
@@ -280,8 +284,8 @@ function DiscountRulesTab({ rows, save, locked }) {
         method: "PUT",
         body: JSON.stringify({ [field]: value }),
       }));
-  if (rows.length === 0) return <ActionFeedback>No discount rules found. Run the pricing_config migration.</ActionFeedback>;
-  return <Card><CardHeader><CardTitle className="text-16">Service discount rules</CardTitle></CardHeader><CardBody><Table className="min-w-[900px]" aria-label="Service discount rules"><THead><TR><TH>Service</TH><TH align="center">Tier qualifier</TH><TH align="center">Max discount</TH><TH align="center">Exclude %</TH><TH align="center">Flat credit</TH><TH align="center">Min tier</TH><TH>Notes</TH></TR></THead><TBody>{rows.map((rule) => <TR key={rule.id}><TD className="font-medium capitalize">{rule.service_key.replace(/_/g, " ")}</TD><TD align="center"><ValueCell value={rule.tier_qualifier} label={`${rule.service_key} tier qualifier`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "tier_qualifier", value)} /></TD><TD align="center"><ValueCell value={numberOrNull(rule.max_discount_pct)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "max_discount_pct", value)} /></TD><TD align="center"><ValueCell value={rule.exclude_from_pct_discount} label={`${rule.service_key} exclude from percent discount`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "exclude_from_pct_discount", value)} /></TD><TD align="center"><ValueCell value={numberOrNull(rule.flat_credit)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "flat_credit", value)} /></TD><TD align="center" className="capitalize">{rule.flat_credit_min_tier || "—"}</TD><TD className="max-w-[240px] truncate text-ink-secondary" title={rule.notes || ""}>{rule.notes || "—"}</TD></TR>)}</TBody></Table></CardBody></Card>;
+  if (rows.length === 0) return <ActionFeedback>No discount rules found.</ActionFeedback>;
+  return <Card><CardHeader><CardTitle className="text-16">Service discount rules</CardTitle></CardHeader><CardBody><Table layout="records" className="[&_td]:items-center [&_td]:!align-middle" aria-label="Service discount rules"><THead><TR><TH>Service</TH><TH>Counts toward tier</TH><TH>Max discount</TH><TH>No percent discount</TH><TH>Flat credit</TH><TH>Min tier</TH><TH>Notes</TH></TR></THead><TBody>{rows.map((rule) => { const name = splitWords(rule.service_key); return <TR key={rule.id}><TD className="font-medium capitalize">{name}</TD><TD data-label="Counts toward tier"><ValueCell value={rule.tier_qualifier} label={`${name} counts toward tier`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "tier_qualifier", value)} /></TD><TD data-label="Max discount"><ValueCell percent value={numberOrNull(rule.max_discount_pct)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "max_discount_pct", value)} /></TD><TD data-label="No percent discount"><ValueCell value={rule.exclude_from_pct_discount} label={`${name} no percent discount`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "exclude_from_pct_discount", value)} /></TD><TD data-label="Flat credit"><ValueCell value={numberOrNull(rule.flat_credit)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "flat_credit", value)} /></TD><TD data-label="Min tier" className="capitalize max-[1100px]:text-right">{rule.flat_credit_min_tier || "—"}</TD><TD data-label="Notes" className="text-ink-secondary">{rule.notes || "—"}</TD></TR>; })}</TBody></Table></CardBody></Card>;
 }
 
 function AuditLog({ query, read }) {
@@ -295,7 +299,7 @@ function AuditLog({ query, read }) {
   if (loadError) return <ActionFeedback error onRetry={loadLogs}>Could not load recent changes: {loadError}</ActionFeedback>;
   const found = query.trim() ? logs.filter((log) => inHistory(log, query)) : logs.slice(0, 30);
   if (found.length === 0) return null;
-  return <Card><CardHeader><CardTitle className="text-16">Recent changes</CardTitle></CardHeader><CardBody className="divide-y divide-zinc-200">{found.map((log, index) => <div key={`${log.config_key}-${log.changed_at}-${index}`} className="py-2 text-ui-body text-ink-secondary"><span className="font-medium text-zinc-900 u-nums">{log.config_key}</span> changed by <span className="text-zinc-900">{log.changed_by || "admin"}</span> — <span className="u-nums">{formatDate(log.changed_at, true)}</span>{log.reason && <span> ({log.reason})</span>}</div>)}</CardBody></Card>;
+  return <Card><CardHeader><CardTitle className="text-16">Recent changes</CardTitle></CardHeader><CardBody className="divide-y divide-zinc-200">{found.map((log, index) => <div key={`${log.config_key}-${log.changed_at}-${index}`} className="py-2 text-ui-body text-ink-secondary"><span className="font-medium capitalize text-zinc-900 u-nums">{splitWords(log.config_key)}</span> changed by <span className="text-zinc-900">{log.changed_by || "admin"}</span> — <span className="u-nums">{formatDate(log.changed_at, true)}</span>{log.reason && <span> ({log.reason})</span>}</div>)}</CardBody></Card>;
 }
 
 function ServiceHeading({ label, onBack }) {
@@ -324,7 +328,7 @@ function PriceLists({ lists, service, inView, onRetry, locked, save, onSave, dra
   // of this list), so a row found by its old price does not vanish when that price changes.
   const [kept, setKept] = useState([]);
   if (!lists) return <ActionFeedback className="min-h-20">Loading prices...</ActionFeedback>;
-  const failures = [["prices", lists.settings], ["lawn brackets", lists.lawn, "lawn"], ["discount rules", lists.rules, "waveguard"]]
+  const failures = [["prices", lists.settings], ["lawn prices", lists.lawn, "lawn"], ["discount rules", lists.rules, "waveguard"]]
     .filter(([, list, owner]) => list.error && (!service || !owner || owner === service));
   const [settings, lawn, rules] = [lists.settings, lists.lawn, lists.rules].map((list) => list.rows.filter((row) => inView(row) || kept.includes(row.id)));
   const shown = [...settings, ...lawn, ...rules].map((row) => row.id);
