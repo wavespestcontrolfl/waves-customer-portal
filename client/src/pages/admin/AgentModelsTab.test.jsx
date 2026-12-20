@@ -335,7 +335,7 @@ describe("AgentModelsTab", () => {
     fireEvent.click(within(dialog).getAllByRole("button", { name: "Move" })[0]);
     fireEvent.click(within(dialog).getByRole("button", { name: "Pick the target model" }));
     dialog = await screen.findByRole("dialog");
-    fireEvent.change(within(dialog).getByPlaceholderText(/fable 5.1/), { target: { value: "next" } });
+    fireEvent.change(within(dialog).getByLabelText(/^(Search|Filter) /), { target: { value: "next" } });
     expect(await within(dialog).findByText("Claude Next")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Use" }));
     expect(await screen.findByText("Eligible")).toBeInTheDocument();
