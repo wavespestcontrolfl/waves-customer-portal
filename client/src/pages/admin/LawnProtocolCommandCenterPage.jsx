@@ -3,14 +3,12 @@ import { Link, useSearchParams } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import {
   AlertTriangle,
-  Beaker,
   BookOpen,
   Clock,
   CheckCircle2,
   ClipboardCheck,
   ExternalLink,
   Package,
-  Printer,
   RefreshCw,
   ShieldCheck,
   Sprout,
@@ -175,13 +173,13 @@ function BridgeList({ title, items }) {
 }
 
 const PROTOCOL_SECTIONS = [
-  { key: "mixing", label: "Mixing", Icon: Beaker },
-  { key: "mix-safety", label: "Mix safety", Icon: ShieldCheck },
-  { key: "truck-cards", label: "Truck cards", Icon: Printer },
-  { key: "overview", label: "Overview", Icon: Sprout },
-  { key: "products", label: "Products", Icon: Package },
-  { key: "bridges", label: "Instructions", Icon: BookOpen },
-  { key: "audit", label: "History", Icon: Clock },
+  { key: "mixing", label: "Mixing" },
+  { key: "mix-safety", label: "Mix safety" },
+  { key: "truck-cards", label: "Truck cards" },
+  { key: "overview", label: "Overview" },
+  { key: "products", label: "Products" },
+  { key: "bridges", label: "Instructions" },
+  { key: "audit", label: "History" },
 ];
 const PROTOCOL_TAB_KEYS = new Set(PROTOCOL_SECTIONS.map(({ key }) => key));
 // Tabs that load their own data and have no draft/publish actions.

@@ -2,22 +2,14 @@ import React, { useState, useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   Activity,
-  Building2,
-  CalendarOff,
   ChevronRight,
-  Clock,
-  DollarSign,
   KeyRound,
-  Link2,
-  MapPinned,
-  Plug,
   RotateCcw,
   Save,
   Server,
   Settings as SettingsIcon,
   ShieldCheck,
   Target,
-  ToggleLeft,
   X,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -189,27 +181,27 @@ const VALID_TABS = [
 // Tab state still holds the LEAF key (one of VALID_TABS); these groups only drive
 // which parent button is active and which leaf the parent jumps to.
 const SETTINGS_TAB_GROUPS = [
-  { key: "general", label: "General", Icon: Building2, tabs: ["general", "link-library"] },
-  { key: "integrations", label: "Integrations", Icon: Plug, tabs: ["integrations"] },
-  { key: "service-reports", label: "Reports", Icon: MapPinned, tabs: ["service-reports"] },
-  { key: "scheduling", label: "Scheduling", Icon: CalendarOff, tabs: ["blackout-days", "day-start"] },
-  { key: "financials", label: "Financials", Icon: Target, tabs: ["kpi-targets", "operating-costs"] },
-  { key: "advanced", label: "Advanced", Icon: ToggleLeft, tabs: ["gates", "system", "usage"] },
+  { key: "general", label: "General", tabs: ["general", "link-library"] },
+  { key: "integrations", label: "Integrations", tabs: ["integrations"] },
+  { key: "service-reports", label: "Reports", tabs: ["service-reports"] },
+  { key: "scheduling", label: "Scheduling", tabs: ["blackout-days", "day-start"] },
+  { key: "financials", label: "Financials", tabs: ["kpi-targets", "operating-costs"] },
+  { key: "advanced", label: "Advanced", tabs: ["gates", "system", "usage"] },
 ];
 
 // Per-leaf nav metadata for the sub-tab pill row.
 const SETTINGS_LEAF_META = {
-  general: { label: "General", Icon: Building2 },
-  "link-library": { label: "Links", Icon: Link2 },
-  integrations: { label: "Integrations", Icon: Plug },
-  "service-reports": { label: "Reporting", Icon: MapPinned },
-  "blackout-days": { label: "Blackouts", Icon: CalendarOff },
-  "day-start": { label: "Day start", Icon: Clock },
-  "kpi-targets": { label: "Targets", Icon: Target },
-  "operating-costs": { label: "Costs", Icon: DollarSign },
-  gates: { label: "Features", Icon: ToggleLeft },
-  system: { label: "System", Icon: Server },
-  usage: { label: "Usage", Icon: Activity },
+  general: { label: "General" },
+  "link-library": { label: "Links" },
+  integrations: { label: "Integrations" },
+  "service-reports": { label: "Reporting" },
+  "blackout-days": { label: "Blackouts" },
+  "day-start": { label: "Day start" },
+  "kpi-targets": { label: "Targets" },
+  "operating-costs": { label: "Costs" },
+  gates: { label: "Features" },
+  system: { label: "System" },
+  usage: { label: "Usage" },
 };
 
 // Owner-only leaves. Service Reports, Scheduling, KPI targets, Operating
@@ -387,7 +379,6 @@ export default function SettingsPage() {
             ? activeGroup.tabs.map((leafKey) => ({
                 key: leafKey,
                 label: SETTINGS_LEAF_META[leafKey]?.label || leafKey,
-                Icon: SETTINGS_LEAF_META[leafKey]?.Icon,
               }))
             : []
         }

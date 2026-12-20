@@ -2,12 +2,7 @@ import { useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
-  BarChart3,
-  CalendarRange,
-  Layers,
   Megaphone,
-  PhoneCall,
-  Sparkles,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import AdsGapRulePanel from "../../components/admin/AdsGapRulePanel";
@@ -82,32 +77,26 @@ const TABS = [
   {
     key: "ppc-dashboard",
     label: "Dashboard",
-    Icon: Megaphone,
   },
   {
     key: "overview",
     label: "Overview",
-    Icon: BarChart3,
   },
   {
     key: "call-bridge",
     label: "Bridge",
-    Icon: PhoneCall,
   },
   {
     key: "service-lines",
     label: "Services",
-    Icon: Layers,
   },
   {
     key: "advisor",
     label: "Advisor",
-    Icon: Sparkles,
   },
   {
     key: "capacity",
     label: "Capacity",
-    Icon: CalendarRange,
   },
 ];
 const UI_TABS = TABS.map((item) => ({

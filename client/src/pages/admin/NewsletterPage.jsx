@@ -43,13 +43,10 @@ import { CompactStatSummary, CompactStatItem } from "../../components/admin/Comp
 import {
   Users,
   Zap,
-  FileText,
-  TrendingUp,
   Upload,
   MapPin,
   MailPlus,
   Send,
-  ListFilter,
   Check,
   X,
   Star,
@@ -80,31 +77,26 @@ const TABS = [
     key: "dashboard",
     label: "Dashboard",
     desc: "Overview",
-    Icon: TrendingUp,
   },
   {
     key: "history",
     label: "History",
     desc: "Performance",
-    Icon: FileText,
   },
   {
     key: "subscribers",
     label: "Subscribers",
     desc: "Audience",
-    Icon: Users,
   },
   {
     key: "events",
     label: "Events",
     desc: "Inbox + sources",
-    Icon: ListFilter,
   },
   {
     key: "automations",
     label: "Automations",
     desc: "Drips",
-    Icon: Zap,
   },
 ];
 const TAB_BY_KEY = Object.fromEntries(TABS.map((t) => [t.key, t]));
@@ -121,25 +113,21 @@ const NEWSLETTER_TAB_GROUPS = [
   {
     key: "dashboard",
     label: "Dashboard",
-    Icon: TrendingUp,
     tabs: ["dashboard"],
   },
   {
     key: "history",
     label: "History",
-    Icon: FileText,
     tabs: ["history"],
   },
   {
     key: "automation",
     label: "Automation",
-    Icon: Zap,
     tabs: ["automations", "events"],
   },
   {
     key: "audience",
     label: "Audience",
-    Icon: Users,
     tabs: ["subscribers"],
   },
 ];
@@ -1384,7 +1372,6 @@ export default function NewsletterPage() {
           sections={NEWSLETTER_TAB_GROUPS.map((g) => ({
             key: g.key,
             label: groupBadgeLabel(g),
-            Icon: g.Icon,
           }))}
           activeKey={activeGroup.key}
           onSectionChange={(key) => {
@@ -1392,38 +1379,21 @@ export default function NewsletterPage() {
             if (g) setTab(g.tabs[0]);
           }}
           ariaLabel="Newsletter section"
+          secondarySections={
+            activeGroup.tabs.length > 1
+              ? activeGroup.tabs.filter((leafKey) => TAB_BY_KEY[leafKey]).map((leafKey) => ({
+                  key: leafKey,
+                  label: tabCounts[leafKey] != null
+                    ? `${TAB_BY_KEY[leafKey].label} (${Number(tabCounts[leafKey]).toLocaleString()})`
+                    : TAB_BY_KEY[leafKey].label,
+                }))
+              : []
+          }
+          secondaryActiveKey={tab}
+          onSecondaryChange={setTab}
           navGridClassName="grid-cols-2 md:grid-cols-4"
           variant="workspace"
         />
-        {/* Leaf sub-tab pill row — only when the active group has >1 leaf. */}
-        {activeGroup.tabs.length > 1 && (
-          <div className="my-4 flex flex-wrap justify-center gap-2">
-            {activeGroup.tabs.map((leafKey) => {
-              const leaf = TAB_BY_KEY[leafKey];
-              if (!leaf) return null;
-              const LeafIcon = leaf.Icon;
-              const active = tab === leafKey;
-              const badge =
-                tabCounts[leafKey] != null
-                  ? ` (${Number(tabCounts[leafKey]).toLocaleString()})`
-                  : "";
-              return (
-                <Button
-                  key={leafKey}
-                  type="button"
-                  onClick={() => setTab(leafKey)}
-                  aria-pressed={active}
-                >
-                  {LeafIcon && (
-                    <LeafIcon size={14} strokeWidth={1.9} aria-hidden />
-                  )}
-                  {leaf.label}
-                  {badge}
-                </Button>
-              );
-            })}
-          </div>
-        )}
         {/* Tab content */}
         {tab === "dashboard" && (
           <DashboardView

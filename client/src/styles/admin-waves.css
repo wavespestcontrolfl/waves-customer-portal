@@ -292,7 +292,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
 }
 /* Second section row: plain 14px words, no box, a thin underline on the selected one. */
 .admin-shell-v2 div.waves-section-row > nav.ui-workspace-nav.ui-workspace-subnav {
-  justify-content: flex-start; gap: 20px; padding: 0 8px; border: 0; border-radius: 0; background: transparent;
+  justify-content: safe center; gap: 20px; padding: 0 8px; border: 0; border-radius: 0; background: transparent;
 }
 .admin-shell-v2 .waves-section-row > nav.ui-workspace-nav.ui-workspace-subnav > .ui-workspace-nav-action {
   flex: 0 0 auto; padding: 0 4px; border-color: transparent; border-radius: 0; background: transparent;
@@ -469,6 +469,9 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
   }
   /* Main section rows are words only; size sets them above the second row (owner 2026-12-20). */
   .admin-shell-v2 .waves-section-row .ui-workspace-nav-action { font-size: 16px; }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .waves-section-row .ui-workspace-nav-action[aria-current="page"] {
+    background-color: transparent; border-color: transparent;
+  }
   .admin-shell-v2 nav[aria-label="Lead tools"] {
     display: grid;
     grid-template-columns: 1.2fr 1fr 1fr;

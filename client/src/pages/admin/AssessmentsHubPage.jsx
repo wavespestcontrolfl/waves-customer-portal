@@ -19,7 +19,7 @@
 import React, { Suspense, useState } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useSearchParams } from "react-router-dom";
-import { Camera, Leaf } from "lucide-react";
+import { Camera } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import PhotoAssessmentsPage from "./PhotoAssessmentsPage";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -31,8 +31,8 @@ const LawnAssessmentPanel = lazyPanel(() => import("./LawnAssessmentPanel"));
 const TAB_KEY = "tab";
 const TABS = { FUNNEL: "funnel", FIELD: "field" };
 const TAB_LIST = [
-  { key: TABS.FUNNEL, label: "Leads", Icon: Camera },
-  { key: TABS.FIELD, label: "Field", Icon: Leaf },
+  { key: TABS.FUNNEL, label: "Leads" },
+  { key: TABS.FIELD, label: "Field" },
 ];
 const VALID_TABS = TAB_LIST.map((t) => t.key);
 

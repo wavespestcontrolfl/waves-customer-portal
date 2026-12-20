@@ -3664,5 +3664,5 @@ Owner 2026-12-01 (Option A after a read-only historical replay of the linked che
 
 **Decision** The owner picked "no icon, size does the work" from four mock-ups. `AdminCommandHeader` no longer draws an icon in any section row. On phones the main row is 16px words with the 3px underline (the Schedule row, larger). The second row (`secondarySections`) is plain 14px words with a thin underline and no box, at every width. The desktop main row keeps its tray at 14px.
 **Known cost** Schedule's five admin sections are about 49px wider than a 390px phone at 16px, so that row scrolls sideways; the selected section is kept in view.
-**Not done yet** The `Icon:` entries still passed in section lists are unused data, and Social media, Newsletter and Reviews still draw their own second row of yellow icon buttons.
+**Also in this change** The unused `Icon:` entries were removed from the section lists. Social media, Newsletter and Reviews use the shared second row instead of their own yellow icon buttons. The money pages (Recovery, Banking, Taxes) follow the same rule. A short main row spreads across the full width; a second row is centred when it fits.
 **Revisit if** staff miss sections that start off screen on Schedule.

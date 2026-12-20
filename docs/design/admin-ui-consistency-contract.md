@@ -18,7 +18,7 @@ The owner runs the admin app from a phone. Every new, refreshed or audited `/adm
 6. **Search inputs say nothing.** Use `SearchInput`: `type="search"`, no placeholder, no visible label, `aria-label="Search"`.
 7. **Search before filters.** Make search match what a filter selected (status words, dates, amounts) and remove the filter. A filter that is a real work queue becomes a section in a swipe row.
 8. **One type scale and spacing.** Use the Typography and spacing sections below. No page-specific sizes.
-9. **One row of sections.** A page shows its sections directly in one swipe row. Old deep links keep working. Section rows are words only, never icons. The main row is 16px on phones with a 3px underline on the selected section. A second row under it (`secondarySections`) is plain 14px words with a thin underline, no box (owner 2026-12-20).
+9. **One row of sections.** A page shows its sections directly in one swipe row. Old deep links keep working. Section rows are words only, never icons. The main row is 16px on phones with a 3px underline on the selected section. A second row under it (`secondarySections`) is plain 14px words with a thin underline, no box. A short main row spreads across the full width and a short second row is centred; a long row scrolls (owner 2026-12-20).
 10. **Remove what is unused, with proof.** Grep for importers and callers first. Never delete data.
 11. **Everything works.** Trace each control from the screen through the route and service to the database and back, on synthetic data.
 12. **Fewer taps.** Prefer defaults, pre-filled values and direct actions over extra screens.

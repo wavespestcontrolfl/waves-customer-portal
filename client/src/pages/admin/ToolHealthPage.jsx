@@ -3,11 +3,8 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import {
   Activity,
-  CalendarDays,
   ChevronDown,
   ChevronRight,
-  Clock,
-  Timer,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
@@ -51,9 +48,9 @@ function adminFetch(path, options = {}) {
 }
 
 const TOOL_HEALTH_WINDOWS = [
-  { key: 1, label: "1h", Icon: Timer },
-  { key: 24, label: "24h", Icon: Clock },
-  { key: 24 * 7, label: "7d", Icon: CalendarDays },
+  { key: 1, label: "1h" },
+  { key: 24, label: "24h" },
+  { key: 24 * 7, label: "7d" },
 ];
 
 function statusLabel(status) {

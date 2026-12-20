@@ -8,7 +8,7 @@ import {
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useSearchParams } from "react-router-dom";
-import { Library, Percent, Plus, Sprout } from "lucide-react";
+import { Library, Plus } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import MobileServiceLibrary from "../../components/admin/MobileServiceLibrary";
 import {
@@ -1186,9 +1186,9 @@ export default function ServiceLibraryPage() {
   };
 
   const tabs = [
-    { key: "catalog", label: "Catalog", Icon: Library },
-    { key: "protocols", label: "Treatments", Icon: Sprout },
-    { key: "discounts", label: "Discounts", Icon: Percent },
+    { key: "catalog", label: "Catalog" },
+    { key: "protocols", label: "Treatments" },
+    { key: "discounts", label: "Discounts" },
   ];
 
   const selectView = (value) => {

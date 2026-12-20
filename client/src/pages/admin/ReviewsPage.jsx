@@ -3,14 +3,11 @@ import { CompactStatSummary, CompactStatDisclosure } from "../../components/admi
 import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
 import {
   Award,
-  Building2,
   CalendarDays,
-  MessageSquareText,
   CheckCircle2,
   Download,
   RefreshCw,
   Search,
-  Send,
   Star,
   UserCheck,
 } from "lucide-react";
@@ -44,27 +41,22 @@ const REVIEWS_LEAF_SECTIONS = [
   {
     key: "reviews",
     label: "Reviews",
-    Icon: Star,
   },
   {
     key: "gbp",
     label: "GBP",
-    Icon: Building2,
   },
   {
     key: "outreach",
     label: "Requests",
-    Icon: Send,
   },
   {
     key: "incentives",
     label: "Incentives",
-    Icon: Award,
   },
   {
     key: "drafts",
     label: "Tech-voice texts",
-    Icon: MessageSquareText,
   },
 ];
 
@@ -74,19 +66,16 @@ const REVIEWS_TAB_GROUPS = [
   {
     key: "reviews",
     label: "Reviews",
-    Icon: Star,
     tabs: ["reviews"],
   },
   {
     key: "outreach",
     label: "Outreach",
-    Icon: Send,
     tabs: ["outreach", "incentives", "drafts"],
   },
   {
     key: "gbp",
     label: "GBP",
-    Icon: Building2,
     tabs: ["gbp"],
   },
 ];
@@ -2536,7 +2525,6 @@ export default function ReviewsPage() {
         sections={REVIEWS_TAB_GROUPS.map((g) => ({
           key: g.key,
           label: g.label,
-          Icon: g.Icon,
         }))}
         activeKey={activeGroup.key}
         onSectionChange={(key) => {
@@ -2544,27 +2532,11 @@ export default function ReviewsPage() {
           if (g) setActiveTab(g.tabs[0]);
         }}
         ariaLabel="Reviews section"
+        secondarySections={activeGroup.tabs.length > 1 ? activeGroup.tabs.map((key) => ({ key, label: REVIEWS_LEAF_BY_KEY[key].label })) : []}
+        secondaryActiveKey={activeTab}
+        onSecondaryChange={setActiveTab}
         navGridClassName="grid-cols-1 md:grid-cols-3"
       />
-      {activeGroup.tabs.length > 1 && (
-        <div className="flex flex-wrap justify-center gap-[8px] mb-[16px]">
-          {activeGroup.tabs.map((key) => {
-            const leaf = REVIEWS_LEAF_BY_KEY[key];
-            const active = activeTab === key;
-            const LeafIcon = leaf.Icon;
-            return (
-              <Button
-                key={key}
-                type="button"
-                onClick={() => setActiveTab(key)} aria-pressed={active}
-              >
-                <LeafIcon size={14} strokeWidth={1.9} />
-                {leaf.label}
-              </Button>
-            );
-          })}
-        </div>
-      )}
       {/* ====================== TAB: REVIEWS ====================== */}
       {activeTab === "reviews" && (
         <div>
