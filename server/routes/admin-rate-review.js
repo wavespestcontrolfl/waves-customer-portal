@@ -156,11 +156,18 @@ router.put('/config', async (req, res) => {
   }
 });
 
+// Why "Prepare notices" left a line out, in plain words (null = not held).
+function noticeHoldLabel(row) {
+  const flag = (row.flags || []).find((f) => String(f).startsWith('notice_hold:'));
+  return flag ? rateReviewApply.HOLD_COPY[flag.slice('notice_hold:'.length)] || 'Held for review.' : null;
+}
+
 router.get('/batches/:key', async (req, res) => {
   const key = validBatchKey(req, res);
   if (!key) return;
   try {
-    res.json(await rateReview.getBatch(key));
+    const batch = await rateReview.getBatch(key);
+    res.json({ ...batch, rows: batch.rows.map((row) => ({ ...row, notice_hold_label: noticeHoldLabel(row) })) });
   } catch (err) {
     logger.error(`[admin-rate-review] read failed for ${key}: ${err.message}`);
     res.status(500).json({ error: 'Could not read the rate review batch' });

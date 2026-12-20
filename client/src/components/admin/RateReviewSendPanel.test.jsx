@@ -87,6 +87,15 @@ describe('RateReviewSendPanel', () => {
     expect(screen.queryByRole('button', { name: 'Prepare 5 notices' })).not.toBeInTheDocument();
   });
 
+  it('Prepare says how many lines were held and where the reason is', async () => {
+    mockAdminFetch.mockResolvedValue(preview({ unscheduled: 2 }));
+    render(<RateReviewSendPanel batchKey="2026-12" />);
+    const prepare = await screen.findByRole('button', { name: 'Prepare 2 notices' });
+    mockAdminFetch.mockResolvedValue({ ...preview(), created: 1, held: [{ rowId: 'r2', reason: 'rate_moved_since_ranking' }] });
+    fireEvent.click(prepare);
+    expect(await screen.findByText('1 notice ready to send; 1 line held, the table above says why.')).toBeInTheDocument();
+  });
+
   it('refreshKey change reads the send preview again', async () => {
     mockAdminFetch.mockResolvedValue(preview({ unscheduled: 0 }));
     const { rerender } = render(<RateReviewSendPanel batchKey="2026-12" refreshKey={0} />);

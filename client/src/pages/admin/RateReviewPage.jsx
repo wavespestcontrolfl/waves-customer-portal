@@ -12,6 +12,7 @@
 // owner digest (the ranking's POST …/digest), never a customer send.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { matchesAllCatalogTokens, tokenizeCatalogText } from "../../lib/catalog-search";
 import { adminFetch } from "../../utils/admin-fetch";
 import RateReviewSendPanel from "../../components/admin/RateReviewSendPanel";
 import {
@@ -159,8 +160,13 @@ const hasLetter = (row) => isNotice(row) && Number(row.delta_cents) > 0;
 const reviewDate = (row) => row.review_date || row.anniversary_date || null;
 const isMonthly = (row) => row.rate_unit === "month";
 const unitWord = (row) => (isMonthly(row) ? "month" : "application");
-const noticeCount = (n) => `${n} notice${n === 1 ? "" : "s"}`;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+// Everything the table says about a row in words, so one search box finds a
+// customer, a town, a service line ("lawn"), a cadence or a band ("under list").
+// "band b" counts as one word, or its letter would match every word that starts with b.
+const searchWords = (text) => tokenizeCatalogText(text.replace(/\bband\s+([a-d])\b/gi, "band$1"));
+const rowWords = (row) => searchWords([displayName(row), row.city, lineLabel(row.family_key), cadenceLabel(row.cadence), row.band && `band ${BAND_LABELS[row.band]}`].filter(Boolean).join(" "));
+const matchesSearch = (row, query) => matchesAllCatalogTokens(rowWords(row), searchWords(query), { wordStart: true });
 
 function summarize(rows) {
   const out = { notices: 0, noChange: 0, exceptions: 0, proposedAnnualCents: 0, approved: 0, sent: 0, green: 0, greenAnnualCents: 0 };
@@ -293,26 +299,18 @@ function Loading({ children }) {
   return <div role="status" className="text-ui-body text-ink-secondary min-h-[240px] py-10 text-center">{children}</div>;
 }
 
-function BatchControls({ batches, selectedKey, onSelectBatch, lineOptions, lineFilter, onLineFilter, bandFilter, onBandFilter, config, onCostBlock, approve, email, preview, feedback }) {
+function BatchControls({ batches, selectedKey, onSelectBatch, batchDisabled, query, onQuery, config, onCostBlock, approve, email, preview, feedback }) {
   return (
     <Card className="p-4 space-y-3">
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <Field label="Batch">
-          <Select value={selectedKey || ""} onChange={(e) => onSelectBatch(e.target.value)}>
+          {/* Locked during a send: leaving the batch would lose its result. */}
+          <Select value={selectedKey || ""} disabled={batchDisabled} onChange={(e) => onSelectBatch(e.target.value)}>
             {batches.map((b) => <option key={b.batch_key} value={b.batch_key}>{batchOptionLabel(b)}</option>)}
           </Select>
         </Field>
-        <Field label="Line">
-          <Select value={lineFilter} onChange={(e) => onLineFilter(e.target.value)}>
-            <option value="all">All lines</option>
-            {lineOptions.map((key) => <option key={key} value={key}>{lineLabel(key)}</option>)}
-          </Select>
-        </Field>
-        <Field label="Band">
-          <Select value={bandFilter} onChange={(e) => onBandFilter(e.target.value)}>
-            <option value="all">All bands</option>
-            {Object.entries(BAND_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </Select>
+        <Field label="Search">
+          <Input type="search" value={query} onChange={(e) => onQuery(e.target.value)} />
         </Field>
         <Field label="Cost block" help="The paragraph the letter prints under what changed this year.">
           <Button variant="secondary" className="w-full justify-between font-normal" onClick={onCostBlock}>
@@ -367,6 +365,7 @@ function ProposedInput({ row, disabled, draft, onDraft, onCommit }) {
   const monthly = isMonthly(row);
   const current = (Number(row.current_rate_cents) || 0) / 100;
   const proposed = (Number(row.proposed_rate_cents) || 0) / 100;
+  const stored = monthly || !Number.isInteger(proposed) ? proposed.toFixed(2) : String(proposed);
   return (
     <Input
       type="number"
@@ -375,7 +374,7 @@ function ProposedInput({ row, disabled, draft, onDraft, onCommit }) {
       step={monthly ? "0.01" : "1"}
       className="!w-[96px] ml-auto text-right u-nums"
       aria-label={`Proposed per ${unitWord(row)} for ${displayName(row)}`}
-      value={draft ?? (monthly ? proposed.toFixed(2) : String(Math.round(proposed)))}
+      value={draft ?? stored}
       disabled={disabled}
       onChange={(e) => onDraft(e.target.value)}
       onBlur={onCommit}
@@ -396,7 +395,7 @@ function LetterButton({ row, onLetter }) {
 
 function RateReviewRow({ row, batchLocked, saving, busy, draft, onDraft, onCommit, onToggle, onLetter }) {
   const name = displayName(row);
-  const locked = batchLocked || isLocked(row);
+  const locked = batchLocked || saving || isLocked(row);
   const included = row.status !== "skipped";
   const letterRow = hasLetter(row);
   const perMonth = isMonthly(row) && <span className="text-ink-tertiary">/mo</span>;
@@ -408,6 +407,7 @@ function RateReviewRow({ row, batchLocked, saving, busy, draft, onDraft, onCommi
         {Array.isArray(row.flags) && row.flags.includes("delivery_bounced") && (
           <Badge tone="warn" title="The letter bounced or was blocked. Fix the contact, then send again from Send letters.">Bounced — re-send</Badge>
         )}
+        {row.notice_hold_label && <div className="max-w-[260px] whitespace-normal text-warn-fg">Held: {row.notice_hold_label}</div>}
       </TD>
       <TD data-label="Line" className={NOWRAP}>{lineLabel(row.family_key)}</TD>
       <TD data-label="Cadence" className={NOWRAP}>{cadenceLabel(row.cadence)}</TD>
@@ -419,12 +419,12 @@ function RateReviewRow({ row, batchLocked, saving, busy, draft, onDraft, onCommi
       <TD data-label="$/hr (visits)" align="right" nums className={NUM}><RphCell row={row} /></TD>
       <TD data-label="Band" className={NOWRAP}><BandCell band={row.band} /></TD>
       <TD data-label="Proposed" align="right" className={NUM}>
-        <ProposedInput row={row} disabled={locked || row.band === "A" || saving} draft={draft} onDraft={onDraft} onCommit={onCommit} />
+        <ProposedInput row={row} disabled={locked || row.band === "A"} draft={draft} onDraft={onDraft} onCommit={onCommit} />
       </TD>
       <TD data-label="+ / yr" align="right" nums className={letterRow ? NUM : `${NUM} text-ink-tertiary`}>{letterRow ? signedDollars(row.annual_delta_cents) : "—"}</TD>
       <TD data-label="Include" className={NOWRAP}>
         <label className="inline-flex items-center gap-2">
-          <Checkbox checked={included} disabled={locked || saving} aria-label={`Include ${name}`} onChange={(e) => onToggle(e.target.checked)} />
+          <Checkbox checked={included} disabled={locked} aria-label={`Include ${name}`} onChange={(e) => onToggle(e.target.checked)} />
           <span className="text-ui-caption text-ink-tertiary">{included && !letterRow ? "no letter" : ""}</span>
         </label>
       </TD>
@@ -451,7 +451,7 @@ function BatchTable({ batch, totals, tableRows, visibleRows, unpricedCount, live
     meta.window_from && meta.window_to ? `anniversaries ${fmtRange(meta.window_from, meta.window_to)}` : null,
     noticeBy ? `notices by ${fmtDay(noticeBy, { year: false })}` : null,
   ].filter(Boolean).join(" · ");
-  const empty = tableRows.length === 0 ? "No accounts in this batch." : "No rows match these filters.";
+  const empty = tableRows.length === 0 ? "No accounts in this batch." : "No accounts match.";
   return (
     <Card className="p-0 overflow-hidden">
       <div className="px-4 py-2.5 border-b border-hairline border-zinc-200 flex items-center gap-2 flex-wrap">
@@ -509,6 +509,7 @@ function ExceptionRow({ row, disabled, busy, onInclude, onSkip }) {
         <span className="text-ink-secondary">{dollars(row.current_rate_cents)}</span>
         {" → "}
         <span className="font-medium text-zinc-900">{dollars(row.proposed_rate_cents)}</span>
+        {isMonthly(row) && <span className="text-ink-tertiary">/mo</span>}
         <span className="text-ink-tertiary"> · {signedDollars(row.annual_delta_cents)}/yr</span>
       </div>
       <div className="ui-record-actions">
@@ -519,14 +520,14 @@ function ExceptionRow({ row, disabled, busy, onInclude, onSkip }) {
   );
 }
 
-function ExceptionsCard({ rows, disabled, busyRow, onInclude, onSkip }) {
+function ExceptionsCard({ rows, total, disabled, busyRow, onInclude, onSkip }) {
   return (
     <Card className="p-0 overflow-hidden">
       <div className="px-4 py-2.5 border-b border-hairline border-zinc-200 flex items-center gap-2 flex-wrap">
-        <span className="text-ui-body font-medium text-zinc-900">Exceptions · {rows.length} · waiting for you</span>
+        <span className="text-ui-body font-medium text-zinc-900">Exceptions · {total} · waiting for you</span>
         <Badge tone="neutral">default: skip this cycle</Badge>
       </div>
-      {rows.length === 0 && <div className="text-ui-body text-ink-secondary py-6 text-center">No exceptions in this batch.</div>}
+      {rows.length === 0 && <div className="text-ui-body text-ink-secondary py-6 text-center">{total === 0 ? "No exceptions in this batch." : "No exceptions match."}</div>}
       {rows.map((row) => <ExceptionRow key={row.id} row={row} disabled={disabled} busy={busyRow === row.id} onInclude={onInclude} onSkip={onSkip} />)}
     </Card>
   );
@@ -584,7 +585,7 @@ function ApproveDialog({ open, onClose, batchKey, totals, earliest, approvalDige
     <Dialog open={open} onClose={onClose} size="md">
       <DialogHeader><DialogTitle>Approve {monthLabel(batchKey)} batch</DialogTitle></DialogHeader>
       <DialogBody className="space-y-3">
-        <div className="flex justify-between gap-3"><span className="text-ink-secondary">Notices</span><span className="u-nums text-right">{plural(totals.green, "customer")} · email letter + text pointer</span></div>
+        <div className="flex justify-between gap-3"><span className="text-ink-secondary">Rate changes</span><span className="u-nums text-right">{totals.green} in the whole batch</span></div>
         <div className="flex justify-between gap-3"><span className="text-ink-secondary">Effective</span><span className="text-right">each customer's first application on or after their anniversary{earliest ? ` (earliest ${fmtDay(earliest)})` : ""}</span></div>
         <div className="flex justify-between gap-3"><span className="text-ink-secondary">Proposed</span><span className="u-nums text-right">{signedDollars(totals.greenAnnualCents)} per year</span></div>
         <div className="flex justify-between gap-3"><span className="text-ink-secondary">Digest</span><span className="u-nums text-right">{shortDigest(approvalDigest)} · refuses if the list changes before send</span></div>
@@ -598,7 +599,7 @@ function ApproveDialog({ open, onClose, batchKey, totals, earliest, approvalDige
       </DialogBody>
       <DialogFooter>
         <Button variant="ghost" onClick={onClose} disabled={approving}>Cancel</Button>
-        <Button onClick={onApprove} loading={approving}>Approve {noticeCount(totals.green)}</Button>
+        <Button onClick={onApprove} loading={approving}>Approve {plural(totals.green, "rate change")}</Button>
       </DialogFooter>
     </Dialog>
   );
@@ -661,8 +662,9 @@ function BatchBody({ batch, batchError, loadingBatch, onRetry, totals, tableRows
 // The primary action, derived once: its label and whether it can run.
 function approveAction(totals, { ready, saving, batchLocked }) {
   if (batchLocked) return { label: "Batch sent", disabled: true };
-  if (totals.green === 0) return { label: totals.approved > 0 ? "Batch approved" : "Approve batch · send 0 notices", disabled: true };
-  return { label: `Approve batch · send ${noticeCount(totals.green)}`, disabled: !ready || saving };
+  if (totals.green === 0) return { label: totals.approved > 0 ? "Batch approved" : "Nothing to approve", disabled: true };
+  // Approving sends nothing, and it covers the batch, not the rows a search shows.
+  return { label: totals.green === 1 ? "Approve the 1 rate change" : `Approve all ${totals.green} rate changes`, disabled: !ready || saving };
 }
 
 const KNOBS_SAVED = "Settings saved. They apply to the next build; this batch keeps the values it was ranked with.";
@@ -691,8 +693,7 @@ export default function RateReviewPage({ embedded = false } = {}) {
   const [batchError, setBatchError] = useState(null);
   const [loadingBatch, setLoadingBatch] = useState(false);
   const [feedback, setFeedback] = useState(null); // { ok, text }
-  const [lineFilter, setLineFilter] = useState("all");
-  const [bandFilter, setBandFilter] = useState("all");
+  const [query, setQuery] = useState("");
   const [drafts, setDrafts] = useState({}); // rowId → typed amount
   const [busyRow, setBusyRow] = useState(null);
   const [approveOpen, setApproveOpen] = useState(false);
@@ -777,16 +778,8 @@ export default function RateReviewPage({ embedded = false } = {}) {
   const tableRows = useMemo(() => rows.filter((r) => r.status !== "exception" && !unpriced(r)), [rows]);
   const exceptionRows = useMemo(() => rows.filter((r) => r.status === "exception"), [rows]);
   const unpricedCount = useMemo(() => rows.filter(unpriced).length, [rows]);
-  const lineOptions = useMemo(() => [...new Set(tableRows.map((r) => r.family_key))], [tableRows]);
-  // A line filter the loaded batch does not offer would hide every row
-  // behind an "All lines" select — it falls back to all.
-  useEffect(() => {
-    if (lineFilter !== "all" && batch && !lineOptions.includes(lineFilter)) setLineFilter("all");
-  }, [batch, lineOptions, lineFilter]);
-  const visibleRows = useMemo(
-    () => tableRows.filter((r) => (lineFilter === "all" || r.family_key === lineFilter) && (bandFilter === "all" || r.band === bandFilter)),
-    [tableRows, lineFilter, bandFilter],
-  );
+  const visibleRows = useMemo(() => tableRows.filter((r) => matchesSearch(r, query)), [tableRows, query]);
+  const visibleExceptions = useMemo(() => exceptionRows.filter((r) => matchesSearch(r, query)), [exceptionRows, query]);
   const batchLocked = totals.sent > 0;
   const earliestAnniversary = useMemo(() => rows.filter(hasLetter).map(reviewDate).filter(Boolean).sort()[0] || null, [rows]);
   const saving = busyRow != null || sending;
@@ -893,7 +886,7 @@ export default function RateReviewPage({ embedded = false } = {}) {
     setSendRev((n) => n + 1);
     try {
       if (!stillSelected(key)) return;
-      const text = `Batch approved: ${noticeCount(data.approved)} marked approved (${signedDollars(data.annual_delta_cents)} per year). Nothing has been sent yet — use Send letters below the table.`;
+      const text = `Batch approved: ${plural(data.approved, "rate change")} marked approved (${signedDollars(data.annual_delta_cents)} per year). Nothing has been sent yet — use Send letters below the table.`;
       const reloaded = await reloadAfterWrite(key);
       if (stillSelected(key)) setFeedback({ ok: true, text: reloaded ? text : `${text} ${RELOAD_FAILED}` });
     } finally {
@@ -1015,11 +1008,9 @@ export default function RateReviewPage({ embedded = false } = {}) {
           batches={batches}
           selectedKey={selectedKey}
           onSelectBatch={selectBatch}
-          lineOptions={lineOptions}
-          lineFilter={lineFilter}
-          onLineFilter={setLineFilter}
-          bandFilter={bandFilter}
-          onBandFilter={setBandFilter}
+          batchDisabled={sending}
+          query={query}
+          onQuery={setQuery}
           config={config}
           onCostBlock={openCostBlock}
           approve={{ ...primary, loading: approving, onClick: () => setApproveOpen(true) }}
@@ -1037,11 +1028,11 @@ export default function RateReviewPage({ embedded = false } = {}) {
         totals={totals}
         tableRows={tableRows}
         visibleRows={visibleRows}
-        exceptionRows={exceptionRows}
+        exceptionRows={visibleExceptions}
         unpricedCount={unpricedCount}
         liveConfig={config}
         rowProps={rowProps}
-        exceptionProps={{ disabled: batchLocked || saving, busyRow, onInclude: includeException, onSkip: skipException }}
+        exceptionProps={{ total: exceptionRows.length, disabled: batchLocked || saving, busyRow, onInclude: includeException, onSkip: skipException }}
         sendProps={{ refreshKey: sendRev, disabled: busyRow != null || approving || savingSettings, onBusyChange: setSending, onChanged: reloadSelected }}
       />
 

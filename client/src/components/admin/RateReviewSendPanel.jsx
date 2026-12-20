@@ -98,9 +98,7 @@ function PanelBody({ state, error, view, onRetry }) {
 // when the page saved something the preview depends on (an approval, the
 // cost block), so the preview is read again.
 export default function RateReviewSendPanel({ batchKey, disabled = false, refreshKey = 0, onBusyChange, onChanged }) {
-  const [preview, setPreview] = useState(null);
-  const [state, setState] = useState("loading"); // loading | ready | off | error
-  const [error, setError] = useState("");
+  const [{ state, error, preview }, setRead] = useState({ state: "loading" }); // loading | ready | off | error
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
@@ -111,16 +109,12 @@ export default function RateReviewSendPanel({ batchKey, disabled = false, refres
   const load = useCallback(async () => {
     if (!batchKey) return;
     const seq = ++loadSeq.current;
-    setState("loading");
+    const show = (next) => { if (loadSeq.current === seq) setRead((now) => ({ ...now, ...next })); };
+    show({ state: "loading" });
     try {
-      const data = await adminFetch(`/admin/rate-review/batches/${batchKey}/send-preview`);
-      if (loadSeq.current !== seq) return;
-      setPreview(data);
-      setState("ready");
+      show({ state: "ready", preview: await adminFetch(`/admin/rate-review/batches/${batchKey}/send-preview`) });
     } catch (e) {
-      if (loadSeq.current !== seq) return;
-      if (e.status === 404) setState("off");
-      else { setError(e.message || "Could not load the send preview."); setState("error"); }
+      show(e.status === 404 ? { state: "off" } : { state: "error", error: e.message || "Could not load the send preview." });
     }
   }, [batchKey, refreshKey]);
 
@@ -135,7 +129,7 @@ export default function RateReviewSendPanel({ batchKey, disabled = false, refres
     setFeedback(null);
     try {
       const data = await adminFetch(`/admin/rate-review/batches/${batchKey}/schedule`, { method: "POST", body: JSON.stringify({}) });
-      setFeedback({ ok: true, text: `${plural(data.created || 0, "notice")} ready to send${data.held?.length ? `, ${data.held.length} held` : ""}.` });
+      setFeedback({ ok: true, text: `${plural(data.created || 0, "notice")} ready to send${data.held?.length ? `; ${plural(data.held.length, "line")} held, the table above says why` : ""}.` });
     } catch (e) {
       setFeedback({ ok: false, text: e.message || "Could not create the notices." });
     } finally {

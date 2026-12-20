@@ -178,7 +178,7 @@ describe("RateReviewPage", () => {
     expect(stat("Exceptions")).toHaveTextContent("1");
     // The monthly line's $1.33 × 12 brings cents into the sum: shown, never rounded away.
     expect(stat("Proposed")).toHaveTextContent("+$126.96");
-    expect(screen.getByRole("button", { name: "Approve batch · send 3 notices" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Approve all 3 rate changes" })).toBeEnabled();
 
     const table = screen.getByRole("table", { name: "Rate review rows" });
     expect(screen.getByText("4 accounts · anniversaries Jan 1–31, 2027 · notices by Dec 7")).toBeInTheDocument();
@@ -259,13 +259,19 @@ describe("RateReviewPage", () => {
     expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
   });
 
+  it("shows a stored amount with cents as it is, never rounded to another price", async () => {
+    rows = rows.map((r) => (r.id === ROW_B ? { ...r, current_rate_cents: 13050, proposed_rate_cents: 13050 } : r));
+    await renderLoaded();
+    expect(screen.getByLabelText("Proposed per application for Fixture Fournier")).toHaveValue(130.5);
+  });
+
   it("the Include checkbox toggles green ↔ skipped through one PUT", async () => {
     await renderLoaded();
     fireEvent.click(screen.getByLabelText("Include Fixture Whitfield"));
     await screen.findByText("Fixture Whitfield skipped this cycle.");
     expect(calls.find((c) => c.method === "PUT").body).toEqual({ status: "skipped" });
     expect(screen.getByLabelText("Include Fixture Whitfield")).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "Approve batch · send 2 notices" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve all 2 rate changes" })).toBeInTheDocument();
     // The whole batch is re-read after an edit (the digest covers every row).
     expect(batchGets).toBe(2);
 
@@ -276,15 +282,15 @@ describe("RateReviewPage", () => {
 
   it("approve: the dialog shows the digest, the confirm posts it, and the batch reloads as approved", async () => {
     await renderLoaded();
-    fireEvent.click(screen.getByRole("button", { name: "Approve batch · send 3 notices" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve all 3 rate changes" }));
     const dialog = await screen.findByRole("dialog", { name: "Approve January 2027 batch" });
-    expect(within(dialog).getByText("3 customers · email letter + text pointer")).toBeInTheDocument();
+    expect(within(dialog).getByText("3 in the whole batch")).toBeInTheDocument();
     expect(within(dialog).getByText("abcd-1234 · refuses if the list changes before send")).toBeInTheDocument();
     expect(within(dialog).getByText("+$126.96 per year")).toBeInTheDocument();
     expect(within(dialog).getByText(/earliest Jan 6, 2027/)).toBeInTheDocument();
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Approve 3 notices" }));
-    await screen.findByText("Batch approved: 2 notices marked approved (+$111 per year). Nothing has been sent yet — use Send letters below the table.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Approve 3 rate changes" }));
+    await screen.findByText("Batch approved: 2 rate changes marked approved (+$111 per year). Nothing has been sent yet — use Send letters below the table.");
     const post = calls.find((c) => c.method === "POST");
     expect(post.path).toMatch(/\/admin\/rate-review\/batches\/2027-01\/approve$/);
     expect(post.body).toEqual({ expectedDigest: DIGEST });
@@ -298,8 +304,8 @@ describe("RateReviewPage", () => {
   it("a stale digest is refused: the server's message shows and the batch reloads", async () => {
     await renderLoaded();
     approveStatus = 409;
-    fireEvent.click(screen.getByRole("button", { name: "Approve batch · send 3 notices" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Approve 3 notices" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve all 3 rate changes" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve 3 rate changes" }));
     await screen.findByText("The batch changed since this screen loaded — review it again before approving.");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await waitFor(() => expect(batchGets).toBe(2));
@@ -312,7 +318,7 @@ describe("RateReviewPage", () => {
     expect(calls.find((c) => c.method === "PUT")).toMatchObject({ path: expect.stringMatching(new RegExp(`/rows/${ROW_C}$`)), body: { status: "green", includeException: true } });
     expect(screen.getByText("No exceptions in this batch.")).toBeInTheDocument();
     expect(within(screen.getByRole("table", { name: "Rate review rows" })).getByText("Fixture Lima")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Approve batch · send 4 notices" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve all 4 rate changes" })).toBeInTheDocument();
   });
 
   it("while one row saves, every other row control is disabled and a draft typed before the save survives it", async () => {
@@ -332,7 +338,7 @@ describe("RateReviewPage", () => {
     expect(other).toBeDisabled();
     expect(screen.getByLabelText("Include Fixture Nguyen")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Include" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /^Approve batch/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Approve all 3 rate changes" })).toBeDisabled();
     release();
     await screen.findByText("Fixture Whitfield skipped this cycle.");
     expect(other).toBeEnabled();
@@ -355,9 +361,9 @@ describe("RateReviewPage", () => {
     fireEvent.change(screen.getByLabelText("Batch"), { target: { value: "2026-12" } });
     // The old batch is gone immediately, before the new one answers.
     expect(screen.queryByText("Fixture Whitfield")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Approve batch/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Nothing to approve" })).toBeDisabled();
     await screen.findByText("Could not read the rate review batch");
-    expect(screen.getByRole("button", { name: /^Approve batch/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Nothing to approve" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Email me this batch" })).toBeDisabled();
     release();
     // The save that finished late does not reload or show the January batch.
@@ -387,12 +393,12 @@ describe("RateReviewPage", () => {
   it("a successful approval whose reload fails is still reported as approved, with nothing stale left actionable", async () => {
     await renderLoaded();
     batchGetStatusAfterFirst = 500;
-    fireEvent.click(screen.getByRole("button", { name: "Approve batch · send 3 notices" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Approve 3 notices" }));
-    await screen.findByText("Batch approved: 2 notices marked approved (+$111 per year). Nothing has been sent yet — use Send letters below the table. The batch could not be reloaded — use Try again.");
+    fireEvent.click(screen.getByRole("button", { name: "Approve all 3 rate changes" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve 3 rate changes" }));
+    await screen.findByText("Batch approved: 2 rate changes marked approved (+$111 per year). Nothing has been sent yet — use Send letters below the table. The batch could not be reloaded — use Try again.");
     expect(screen.getByText("Could not read the rate review batch")).toBeInTheDocument();
     expect(screen.queryByText("Fixture Whitfield")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Approve batch/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Nothing to approve" })).toBeDisabled();
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
     // Try again re-reads the batch, now approved on the server.
     batchGetStatusAfterFirst = 200;
@@ -515,9 +521,9 @@ describe("RateReviewPage", () => {
   it("approving the batch tells the send panel to read its preview again", async () => {
     await renderLoaded();
     expect(screen.getByTestId("send-panel")).toHaveAttribute("data-refresh-key", "0");
-    fireEvent.click(screen.getByRole("button", { name: "Approve batch · send 3 notices" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Approve 3 notices" }));
-    await screen.findByText(/Batch approved: 2 notices marked approved/);
+    fireEvent.click(screen.getByRole("button", { name: "Approve all 3 rate changes" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve 3 rate changes" }));
+    await screen.findByText(/Batch approved: 2 rate changes marked approved/);
     expect(screen.getByTestId("send-panel")).toHaveAttribute("data-refresh-key", "1");
   });
 
@@ -526,7 +532,9 @@ describe("RateReviewPage", () => {
     const before = batchGets;
     await act(async () => { panelProps.current.onBusyChange(true); });
     expect(screen.getByLabelText("Include Fixture Whitfield")).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Approve batch · send 3 notices" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Approve all 3 rate changes" })).toBeDisabled();
+    // Leaving the batch mid-send would lose the send's result.
+    expect(screen.getByLabelText("Batch")).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Cost block" }));
     expect(screen.getByLabelText("Cap (%)")).toBeDisabled();
     await act(async () => { panelProps.current.onBusyChange(false); panelProps.current.onChanged(); });
@@ -587,28 +595,19 @@ describe("RateReviewPage", () => {
     // the newer load owns the screen: the older reload's late answer clears nothing
     expect(screen.getByText("Fixture Whitfield")).toBeInTheDocument();
     expect(screen.queryByText("Could not read the rate review batch")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Approve batch/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Approve all 2 rate changes" })).toBeEnabled();
   });
 
   it("a 409 on approve whose reload then fails leaves nothing stale actionable", async () => {
     await renderLoaded();
     approveStatus = 409;
     batchGetStatusAfterFirst = 500;
-    fireEvent.click(screen.getByRole("button", { name: "Approve batch · send 3 notices" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Approve 3 notices" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve all 3 rate changes" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve 3 rate changes" }));
     await screen.findByText("The batch changed since this screen loaded — review it again before approving.");
     await screen.findByText("Could not read the rate review batch");
     expect(screen.queryByText("Fixture Whitfield")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Approve batch/ })).toBeDisabled();
-  });
-
-  it("a line filter the next batch does not offer falls back to all lines", async () => {
-    await renderLoaded();
-    fireEvent.change(screen.getByLabelText("Line"), { target: { value: "lawn_care" } });
-    expect(screen.getByLabelText("Line")).toHaveValue("lawn_care");
-    fireEvent.change(screen.getByLabelText("Batch"), { target: { value: "2026-12" } });
-    await screen.findByText("No accounts in this batch.");
-    expect(screen.getByLabelText("Line")).toHaveValue("all");
+    expect(screen.getByRole("button", { name: "Nothing to approve" })).toBeDisabled();
   });
 
   it("closing the letter sheet before its request answers keeps it closed", async () => {
@@ -629,16 +628,40 @@ describe("RateReviewPage", () => {
     expect(screen.queryByRole("dialog", { name: "Letter preview" })).not.toBeInTheDocument();
   });
 
-  it("filters are client-side: Line and Band narrow the table without a request", async () => {
+  it.each([
+    ["nguyen", ["Fixture Nguyen"]],
+    ["lakewood ranch", ["Fixture Nguyen"]],
+    ["every 6 weeks", ["Fixture Nguyen"]],
+    // every choice the old Line and Band lists offered on these rows
+    ["lawn", ["Fixture Nguyen"]],
+    ["pest", ["Fixture Whitfield", "Fixture Fournier", "Fixture Okafor", "Fixture Lima"]],
+    ["band a", ["Fixture Fournier"]],
+    ["well priced", ["Fixture Fournier"]],
+    ["band b", ["Fixture Okafor", "Fixture Lima"]],
+    ["band c", ["Fixture Whitfield"]],
+    ["badly under", ["Fixture Nguyen"]],
+    ["pest under list", ["Fixture Whitfield"]],
+    ["zzz", []],
+  ])("search finds %s in the table and the exceptions without a request", async (text, expected) => {
     await renderLoaded();
     const requests = calls.length;
-    fireEvent.change(screen.getByLabelText("Line"), { target: { value: "lawn_care" } });
-    const table = screen.getByRole("table", { name: "Rate review rows" });
-    expect(within(table).getByText("Fixture Nguyen")).toBeInTheDocument();
-    expect(within(table).queryByText("Fixture Whitfield")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Band"), { target: { value: "A" } });
-    expect(within(table).getByText("No rows match these filters.")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: text } });
+    const names = ["Fixture Whitfield", "Fixture Fournier", "Fixture Nguyen", "Fixture Okafor", "Fixture Lima"];
+    expect(names.filter((name) => screen.queryByText(name)).sort()).toEqual([...expected].sort());
     expect(calls.length).toBe(requests);
+    // The approval still covers, and names, the whole batch.
+    expect(screen.getByRole("button", { name: "Approve all 3 rate changes" })).toBeEnabled();
+    expect(screen.getByText("Exceptions · 1 · waiting for you")).toBeInTheDocument();
+  });
+
+  it("says a monthly exception is per month, and why a line's notice was held", async () => {
+    rows = rows.map((r) => {
+      if (r.id === ROW_C) return { ...r, rate_unit: "month" };
+      return r.id === ROW_A ? { ...r, notice_hold_label: "The rate on file changed." } : r;
+    });
+    await renderLoaded();
+    expect(screen.getByText("Fixture Lima").closest("div.flex")).toHaveTextContent("$117 → $121/mo");
+    expect(screen.getByText("Held: The rate on file changed.")).toBeInTheDocument();
   });
 
   it("Settings is collapsed by default and saves only the changed knobs (dollars as cents) plus the cost block", async () => {
@@ -703,7 +726,7 @@ describe("RateReviewPage before the first batch", () => {
     fireEvent.change(screen.getByLabelText("Pass-through (%)"), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await screen.findByText(/Settings saved\./);
-    expect(screen.queryByRole("button", { name: /^Approve batch/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /approve/i })).not.toBeInTheDocument();
   });
 });
 
