@@ -1,9 +1,11 @@
+// admin-ui-standard: v1
 import "./customer-directory.css";
+import CallBridgeLink from "./CallBridgeLink";
 import CustomerHealthGrade from "./CustomerHealthGrade";
 import DidYouMean, { isApproximateRow } from "./DidYouMean";
 import { Children, Fragment, useEffect, useId, useRef, useState } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, MessageSquare, MoreHorizontal, Phone, ShieldCheck, Trash2 } from "lucide-react";
-import { Button, Table, THead, TBody, TR, TH, TD } from "../ui";
+import { Button, buttonStyles, Table, THead, TBody, TR, TH, TD } from "../ui";
 import { formatETDateOnly } from "../../lib/timezone";
 import { canMessageCustomer, useCustomerSms } from "./customer360/CustomerSmsPanel";
 
@@ -114,15 +116,11 @@ function DirectoryActions({ name, compact, descriptionId, children }) {
   );
 }
 
-export default function CustomerDirectoryTable({ customers, onOpen, onDelete, onCall, onMessage, canEdit, sortBy, sortDir, onSort, visibleColumns = ["customer", "property", "tier", "nextService", "attention", "actions"], compact = false }) {
+export default function CustomerDirectoryTable({ customers, onOpen, onDelete, canEdit, sortBy, sortDir, onSort, visibleColumns = ["customer", "property", "tier", "nextService", "attention", "actions"], compact = false }) {
   const root = useRef(null);
   const tableId = useId();
   const openCustomerSms = useCustomerSms();
   const handleMessage = (customer) => {
-    if (onMessage) {
-      onMessage(customer);
-      return;
-    }
     openCustomerSms?.(
       { id: customer.id, firstName: customer.firstName, lastName: customer.lastName, phone: customer.phone },
       { layout: "sheet" },
@@ -179,7 +177,6 @@ export default function CustomerDirectoryTable({ customers, onOpen, onDelete, on
         const name = formatCustomerName(customer);
         const propertyId = visible.has("property") && duplicateNames?.has(normalizeCustomerName(name))
           ? `${tableId}-property-${at}` : undefined;
-        const canCall = Boolean(customer.phone && onCall);
         const canMessage = Boolean(customer.phone && canMessageCustomer(customer, canEdit));
         return <Fragment key={customer.id}>
           {isApproximateRow(customer) && !isApproximateRow(customers[at - 1]) && <TR className="customer-directory-did-you-mean"><TD colSpan={visibleColumnCount} className="p-0"><DidYouMean /></TD></TR>}
@@ -194,7 +191,8 @@ export default function CustomerDirectoryTable({ customers, onOpen, onDelete, on
             <CustomerDirectoryCells customer={customer} visible={visible} compact={compact} propertyId={propertyId} />
             <TD className="customer-directory-actions">
               <DirectoryActions name={name} compact={compact} descriptionId={propertyId}>
-                {canCall && <Button variant="ghost" className="ui-menu-action" onClick={() => onCall(customer)}><Phone size={16} />Call via Waves</Button>}
+                {/* The call bridge is owner-only: no "Call via Waves" item for a technician. */}
+                {canEdit && <CallBridgeLink phone={customer.phone} customerName={name} customerIdHint={customer.id} aria-label={`Call ${name} via Waves`} styledButton stopPropagation={false} className={buttonStyles({ variant: "ghost", className: "ui-menu-action" })}><Phone size={16} />Call via Waves</CallBridgeLink>}
                 {canMessage && <Button variant="ghost" className="ui-menu-action" onClick={() => handleMessage(customer)}><MessageSquare size={16} />Messages</Button>}
                 {canEdit && <Button variant="ghost" className="ui-menu-action" onClick={() => onDelete(customer.id, name)}><Trash2 size={16} />Delete customer</Button>}
               </DirectoryActions>

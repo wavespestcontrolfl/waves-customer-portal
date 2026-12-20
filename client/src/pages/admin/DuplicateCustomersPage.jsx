@@ -1,10 +1,12 @@
+// admin-ui-standard: v1
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Copy } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import { Badge, Button, Card, CardBody, UiSurface, ActionFeedback, cn } from "../../components/ui";
+import { Badge, Button, Card, CardBody, UiSurface, ActionFeedback, useConfirmDialog } from "../../components/ui";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
+import { formatPhone } from "../../lib/formatPhone";
 
 function api(path, options = {}) {
   return rawAdminFetch(path, options).then(async (res) => {
@@ -14,7 +16,7 @@ function api(path, options = {}) {
   });
 }
 
-const TIER_TONE = { green: "strong", yellow: "neutral", red: "alert" };
+const TIER_TONE = { green: "accent", yellow: "neutral", red: "alert" };
 const TIER_LABEL = {
   green: "Auto-mergeable",
   yellow: "Needs review",
@@ -60,12 +62,6 @@ function displayName(customer) {
   return [customer?.first_name, customer?.last_name].filter(Boolean).join(" ").trim() || "Unknown";
 }
 
-function fmtPhone(value) {
-  const digits = String(value || "").replace(/\D/g, "").slice(-10);
-  if (digits.length !== 10) return value ? String(value) : "";
-  return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
-}
-
 function visitsText(count) {
   if (count == null) return null;
   return count === 0 ? "no upcoming visits" : `${count} upcoming visit${count === 1 ? "" : "s"}`;
@@ -77,7 +73,7 @@ function visitsText(count) {
 // so the copy never promises to save a number there is none to save.
 function carrySentence(status, customer, { past, shared = false }) {
   const name = displayName(customer);
-  const phone = fmtPhone(customer?.phone);
+  const phone = formatPhone(customer?.phone);
   if (status === "carried") {
     return past
       ? `${name}’s number${phone ? ` ${phone}` : ""} is saved as a contact on the kept customer, so their next call finds this account. It is held from automated texts — it has not agreed to receive them.`
@@ -160,21 +156,21 @@ function CustomerLine({ customer, isWinner, showPhone = false, matched = null, p
       <div className="flex flex-wrap items-center gap-2">
         <Link
           to={`/admin/customers?customerId=${encodeURIComponent(customer.id)}`}
-          className="break-words text-ui-body font-medium text-zinc-900 underline-offset-2 hover:underline u-focus-ring"
+          className="break-words text-ui-body font-medium text-ink-primary underline-offset-2 hover:underline u-focus-ring"
         >
           {displayName(customer)}
         </Link>
-        {isWinner && <Badge tone="strong">Keep</Badge>}
+        {isWinner && <Badge tone="accent">Keep</Badge>}
         {customer.has_stripe && <Badge tone="neutral">Stripe</Badge>}
         {customer.has_portal_login && <Badge tone="neutral">Portal login</Badge>}
       </div>
       {showPhone && (
         <div className="u-nums break-words text-ui-body text-ink-secondary">
-          {[phoneState === "none" ? "No phone on file" : (fmtPhone(customer.phone) || "No phone on file"), visitsText(customer.upcoming_visits)].filter(Boolean).join(" · ")}
+          {[phoneState === "none" ? "No phone on file" : (formatPhone(customer.phone) || "No phone on file"), visitsText(customer.upcoming_visits)].filter(Boolean).join(" · ")}
         </div>
       )}
       {matched && matched.via === "property" && (
-        <div className="break-words text-ui-body text-zinc-900">
+        <div className="break-words text-ui-body text-ink-primary">
           Matched at {fmtAddress(matched)} (saved property)
         </div>
       )}
@@ -206,6 +202,7 @@ export default function DuplicateCustomersPage() {
   const [actionError, setActionError] = useState("");
   const [toast, setToast] = useState("");
   const [actionKey, setActionKey] = useState("");
+  const [confirm, confirmDialog] = useConfirmDialog();
 
   const loadSeq = useRef(0);
   const foregroundRead = useRef(0);
@@ -250,8 +247,8 @@ export default function DuplicateCustomersPage() {
   }, [load]);
   useVisiblePageRefresh(() => load({ background: true }), { intervalMs: 60000, enabled: !loading && !actionKey });
 
-  const runAction = async ({ key, endpoint, body, confirmText, successText, onResult }) => {
-    if (confirmText && !window.confirm(confirmText)) return;
+  const runAction = async ({ key, endpoint, body, confirmText, confirmLabel, successText, onResult }) => {
+    if (!(await confirm(confirmText, { title: confirmLabel, confirmLabel }))) return;
     loadSeq.current += 1;
     setActionKey(key);
     setActionError("");
@@ -279,40 +276,40 @@ export default function DuplicateCustomersPage() {
       // The two review-only sections carry the phone-carry result and show a
       // phone line on every card.
       const reviewOnly = sameAddress || sameName;
-      // Same-address cards: the premise the pair matched on, per member.
-      const keptMatched = sameAddress ? (group.candidates[0]?.evidence?.matched_address?.winner || null) : null;
+      const pairKind = reviewOnly ? { kind } : {};
+      // Same-address cards: the premise the pair matched on, per member. No other kind has one.
+      const keptMatched = group.candidates[0]?.evidence?.matched_address?.winner;
       return (
-      <Card key={sameAddress ? `same-address:${group.winner.id}` : (sameName ? `same-name:${group.winner.id}` : group.winner.id)}>
+      <Card key={group.winner.id}>
         <CardBody>
           {sameName ? (
             <div className="mb-2 flex items-center gap-2">
               <span className="text-ui-caption font-medium text-ink-secondary">Same name</span>
-              <span className="break-words text-ui-body font-medium text-zinc-900">{displayName(group.winner)}</span>
+              <span className="break-words text-ui-body font-medium text-ink-primary">{displayName(group.winner)}</span>
             </div>
           ) : sameAddress ? (
             <div className="mb-2 flex items-center gap-2">
               <span className="text-ui-caption font-medium text-ink-secondary">Same address</span>
-              <span className="break-words text-ui-body font-medium text-zinc-900">
+              <span className="break-words text-ui-body font-medium text-ink-primary">
                 {(keptMatched ? fmtAddress(keptMatched) : [group.winner.address_line1, group.winner.address_line2, group.winner.city, group.winner.zip].filter(Boolean).join(", ")) || "Address on a saved property"}
               </span>
             </div>
           ) : (
             <div className="mb-2 flex items-center gap-2">
               <span className="text-ui-caption font-medium text-ink-secondary">Shared phone</span>
-              <span className="u-nums text-ui-body font-medium text-zinc-900">
+              <span className="u-nums text-ui-body font-medium text-ink-primary">
                 ({group.phone10.slice(0, 3)}) {group.phone10.slice(3, 6)}-{group.phone10.slice(6)}
               </span>
             </div>
           )}
 
           <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2">
-            <CustomerLine customer={group.winner} isWinner showPhone={reviewOnly} fullAddress={sameName} matched={keptMatched} phoneState={reviewOnly ? group.candidates[0]?.evidence?.phones?.winner : null} />
+            <CustomerLine customer={group.winner} isWinner showPhone={reviewOnly} fullAddress={sameName} matched={keptMatched} phoneState={group.candidates[0]?.evidence?.phones?.winner} />
           </div>
 
           <div className="grid gap-2">
             {group.candidates.map(({ customer, tier, reasons, evidence }) => {
-              const matchedAddress = sameAddress ? (evidence?.matched_address?.loser || null) : null;
-              const keptHere = sameAddress ? (evidence?.matched_address?.winner || null) : null;
+              const { winner: keptHere, loser: matchedAddress } = evidence?.matched_address || {};
               const acting = actionKey.startsWith(`${customer.id}:`);
               // Every positive address disagreement (street, unit, ZIP,
               // city) is a potential second property worth preserving.
@@ -336,7 +333,7 @@ export default function DuplicateCustomersPage() {
                       this column to slivers; md:basis-auto restores the
                       side-by-side row once there is width for both */}
                   <div className="min-w-0 basis-full flex-1 md:basis-auto">
-                    <CustomerLine customer={customer} showPhone={reviewOnly} fullAddress={sameName} matched={matchedAddress} phoneState={reviewOnly ? evidence?.phones?.loser : null} />
+                    <CustomerLine customer={customer} showPhone={reviewOnly} fullAddress={sameName} matched={matchedAddress} phoneState={evidence?.phones?.loser} />
                     {keptHere && keptMatched && fmtAddress(keptHere) !== fmtAddress(keptMatched) && (
                       <div className="break-words text-ui-body text-ink-secondary">
                         Kept customer matched this one at {fmtAddress(keptHere)}
@@ -352,24 +349,23 @@ export default function DuplicateCustomersPage() {
                       ))}
                     </div>
                   </div>
-                  <div className={cn("flex shrink-0 flex-wrap items-center gap-2")}>
+                  <div className="grid w-full grid-cols-2 gap-2 [&>:last-child:nth-child(odd)]:col-span-2 md:flex md:w-auto md:shrink-0">
                     {/* Address-conflict candidates must go through
                         "Merge + keep address" — the server 409s a plain
                         merge so the second service address isn't lost. */}
                     {tier !== "red" && (!addressConflict || sameName) && (
                       <Button
-                        size="sm"
-                        variant="secondary"
                         disabled={acting}
                         onClick={() => runAction({
                           key: `${customer.id}:merge`,
                           endpoint: "/admin/customer-duplicates/merge",
-                          body: { winnerId: group.winner.id, loserId: customer.id, ...(sameAddress ? { kind: "same_address" } : {}), ...(sameName ? { kind: "same_name" } : {}) },
+                          body: { winnerId: group.winner.id, loserId: customer.id, ...pairKind },
                           confirmText: sameName
                             ? sameNameConfirm(customer, group.winner, evidence, { keepAddress: false })
                             : sameAddress
                               ? sameAddressConfirm(customer, group.winner, evidence)
                               : `Merge ${displayName(customer)} into ${displayName(group.winner)}? All history moves to the kept customer.`,
+                          confirmLabel: "Merge into kept",
                           ...(reviewOnly
                             ? {
                               onResult: (res) => {
@@ -386,16 +382,15 @@ export default function DuplicateCustomersPage() {
                     )}
                     {tier !== "red" && addressConflict && customer.address_line1 && (
                       <Button
-                        size="sm"
-                        variant="secondary"
                         disabled={acting}
                         onClick={() => runAction({
                           key: `${customer.id}:link`,
                           endpoint: "/admin/customer-duplicates/link-as-property",
-                          body: { winnerId: group.winner.id, loserId: customer.id, ...(sameAddress ? { kind: "same_address" } : {}), ...(sameName ? { kind: "same_name" } : {}) },
+                          body: { winnerId: group.winner.id, loserId: customer.id, ...pairKind },
                           confirmText: sameName
                             ? sameNameConfirm(customer, group.winner, evidence, { keepAddress: true })
                             : `Merge ${displayName(customer)} into ${displayName(group.winner)} and keep ${customer.address_line1} as an additional property?`,
+                          confirmLabel: "Merge + keep address",
                           // The merge can commit while the property write
                           // fails — never claim the address was saved
                           // unless the server says it was.
@@ -411,7 +406,6 @@ export default function DuplicateCustomersPage() {
                       </Button>
                     )}
                     <Button
-                      size="sm"
                       variant="ghost"
                       disabled={acting}
                       onClick={() => runAction({
@@ -419,6 +413,7 @@ export default function DuplicateCustomersPage() {
                         endpoint: "/admin/customer-duplicates/dismiss",
                         body: { customerIdA: group.winner.id, customerIdB: customer.id },
                         confirmText: `Mark ${displayName(customer)} and ${displayName(group.winner)} as NOT duplicates? This pair won't be flagged again.`,
+                        confirmLabel: "Not a duplicate",
                         successText: "Dismissed",
                       })}
                     >
@@ -436,20 +431,12 @@ export default function DuplicateCustomersPage() {
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
+      {confirmDialog}
       <AdminCommandHeader
         variant="workspace"
         title="Duplicate customers"
         icon={Copy}
       />
-
-      <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-ink-secondary">
-        Groups share a phone number. Merging keeps the highlighted row, repoints all history
-        (calls, leads, estimates, invoices) onto it, and retires the duplicate — every merge is
-        journaled, and eligible ones can be undone from Recent merges below. Undo only reverts
-        untouched merges: account activity since the merge, or merges that fold colliding
-        records, make them Not undoable. “Link as property” also saves the duplicate’s address
-        as an additional property on the kept customer.
-      </div>
 
       {readError && <ActionFeedback error onRetry={actionKey ? undefined : load} className="mb-3">{readError}</ActionFeedback>}
       {actionError && <ActionFeedback error className="mb-3">{actionError}</ActionFeedback>}
@@ -470,16 +457,7 @@ export default function DuplicateCustomersPage() {
 
       {(sameAddressGroups.length > 0 || sameAddressError) && (
         <div className="mt-4">
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <span className="text-ui-caption font-medium text-ink-secondary">Same address, different phone</span>
-            <span className="text-ui-body text-ink-secondary">review only · never merged automatically</span>
-          </div>
-          <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-ink-secondary">
-            These customers live at the same address but have different phone numbers — often a
-            family member who called from their own phone. Merging keeps the highlighted row and
-            saves the other person’s phone as a contact on it, so their next call finds the account.
-            If they are separate households, choose Not a duplicate.
-          </div>
+          <h2 className="mb-2 text-16 font-semibold text-ink-primary">Same address, different phone</h2>
           {sameAddressError && <ActionFeedback error className="mb-3">{sameAddressError}</ActionFeedback>}
           <div className="grid gap-3">
             {sameAddressGroups.map((group) => renderGroupCard(group, "same_address"))}
@@ -489,18 +467,7 @@ export default function DuplicateCustomersPage() {
 
       {(sameNameGroups.length > 0 || sameNameError) && (
         <div className="mt-4">
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <span className="text-ui-caption font-medium text-ink-secondary">Same name, different phone and address</span>
-            <span className="text-ui-body text-ink-secondary">review only · never merged automatically</span>
-          </div>
-          <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-ink-secondary">
-            These customers have the same first and last name but a different phone number and
-            address — often one person who called from a new number, or whose address was typed
-            wrong on an old record. Check both addresses and phones before you merge. Merge into
-            kept keeps the highlighted customer’s address and saves the other person’s phone as a
-            contact on it; Merge + keep address also saves the other address as an additional
-            property. If they are different people, choose Not a duplicate.
-          </div>
+          <h2 className="mb-2 text-16 font-semibold text-ink-primary">Same name, different phone and address</h2>
           {sameNameError && <ActionFeedback error className="mb-3">{sameNameError}</ActionFeedback>}
           <div className="grid gap-3">
             {sameNameGroups.map((group) => renderGroupCard(group, "same_name"))}
@@ -510,10 +477,7 @@ export default function DuplicateCustomersPage() {
 
       {(merges.length > 0 || mergesError) && (
         <div className="mt-4">
-          <div className="mb-2 flex items-center gap-2">
-            <span className="text-ui-caption font-medium text-ink-secondary">Recent merges</span>
-            <span className="text-ui-body text-ink-secondary">last {merges.length} · journaled · eligible merges can be undone</span>
-          </div>
+          <h2 className="mb-2 text-16 font-semibold text-ink-primary">Recent merges</h2>
           {mergesError && <ActionFeedback error className="mb-3">{mergesError}</ActionFeedback>}
           {merges.length > 0 && (
           <Card>
@@ -526,15 +490,15 @@ export default function DuplicateCustomersPage() {
                   >
                     <div className="min-w-0 basis-full flex-1 md:basis-auto">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-ui-body font-medium text-zinc-900">{merge.loserName}</span>
+                        <span className="text-ui-body font-medium text-ink-primary">{merge.loserName}</span>
                         <span className="text-ui-body text-ink-secondary">merged into</span>
                         <Link
                           to={`/admin/customers?customerId=${encodeURIComponent(merge.winnerId)}`}
-                          className="text-ui-body font-medium text-zinc-900 underline-offset-2 hover:underline u-focus-ring"
+                          className="text-ui-body font-medium text-ink-primary underline-offset-2 hover:underline u-focus-ring"
                         >
                           {merge.winnerName}
                         </Link>
-                        <Badge tone={merge.tier === "green" ? "strong" : "neutral"}>
+                        <Badge>
                           {merge.tier === "green" ? "Auto" : "Manual"}
                         </Badge>
                       </div>
@@ -551,7 +515,6 @@ export default function DuplicateCustomersPage() {
                         <span className="text-ui-body text-ink-secondary">Undone</span>
                       ) : merge.revertible ? (
                         <Button
-                          size="sm"
                           variant="ghost"
                           disabled={actionKey === `${merge.journalId}:revert`}
                           onClick={() => runAction({
@@ -559,6 +522,7 @@ export default function DuplicateCustomersPage() {
                             endpoint: `/admin/customer-duplicates/merges/${merge.journalId}/revert`,
                             body: {},
                             confirmText: `Undo this merge? ${merge.loserName} will be restored as a separate customer and their history moved back.`,
+                            confirmLabel: "Undo merge",
                             // The revert can commit while some rows stayed on
                             // the kept customer — report the partial outcome.
                             onResult: (res) => {

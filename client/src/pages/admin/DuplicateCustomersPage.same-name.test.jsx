@@ -63,9 +63,18 @@ const renderPage = () => render(<MemoryRouter><DuplicateCustomersPage /></Memory
 const posts = () => rawAdminFetch.mock.calls.filter(([, options]) => options?.method === "POST");
 const loserCard = async () => (await screen.findAllByRole("link", { name: "Robin Sampleton" }))[1].closest("div.rounded-sm");
 
+// Taps a button on the card, answers the confirm window, and returns what the window said.
+async function tapAndAnswer(card, name, yes = true) {
+  fireEvent.click(within(card).getByRole("button", { name }));
+  const dialog = await screen.findByRole("dialog", { name });
+  const said = dialog.textContent;
+  fireEvent.click(within(dialog).getByRole("button", { name: yes ? name : "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  return said;
+}
+
 beforeEach(() => {
   rawAdminFetch.mockReset();
-  vi.spyOn(window, "confirm").mockReturnValue(true);
 });
 afterEach(() => {
   cleanup();
@@ -83,8 +92,7 @@ it("shows no same-name section when the API does not send one (gate off)", async
 it("lists same-name groups under their own heading with both phones and both addresses on the cards", async () => {
   mockApi({ list: withSameName });
   renderPage();
-  expect(await screen.findByText("Same name, different phone and address", { selector: "span.text-ui-caption" })).toBeInTheDocument();
-  expect(screen.getByText("review only · never merged automatically")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Same name, different phone and address" })).toBeInTheDocument();
   expect(screen.getByText("Same name")).toBeInTheDocument();
   expect(screen.getByText("(941) 555-0101 · 2 upcoming visits")).toBeInTheDocument();
   expect(screen.getByText("(941) 555-0202 · no upcoming visits")).toBeInTheDocument();
@@ -108,12 +116,11 @@ it("Merge into kept names the kind, says which address stays and which is not sa
   mockApi({ list: withSameName });
   renderPage();
   const card = await loserCard();
-  fireEvent.click(within(card).getByRole("button", { name: "Merge into kept" }));
+  const confirmText = await tapAndAnswer(card, "Merge into kept");
   await waitFor(() => expect(posts()).toHaveLength(1));
   const [path, options] = posts()[0];
   expect(path).toBe("/admin/customer-duplicates/merge");
   expect(JSON.parse(options.body)).toEqual({ winnerId: "sn-winner", loserId: "sn-loser", kind: "same_name" });
-  const confirmText = window.confirm.mock.calls[0][0];
   expect(confirmText).toContain("keeps 1584 Sample Crest Loop, Sarasota, 34231");
   expect(confirmText).toContain("15-84 Sample Crest Loop, Sarasota, 34231 is NOT saved");
   expect(confirmText).toContain("phone number is saved as a contact");
@@ -125,12 +132,12 @@ it("Merge + keep address posts to link-as-property with the kind and says the ot
   mockApi({ list: withSameName });
   renderPage();
   const card = await loserCard();
-  fireEvent.click(within(card).getByRole("button", { name: "Merge + keep address" }));
+  const said = await tapAndAnswer(card, "Merge + keep address");
   await waitFor(() => expect(posts()).toHaveLength(1));
   const [path, options] = posts()[0];
   expect(path).toBe("/admin/customer-duplicates/link-as-property");
   expect(JSON.parse(options.body)).toEqual({ winnerId: "sn-winner", loserId: "sn-loser", kind: "same_name" });
-  expect(window.confirm.mock.calls[0][0]).toContain("15-84 Sample Crest Loop, Sarasota, 34231 is saved as an additional property");
+  expect(said).toContain("15-84 Sample Crest Loop, Sarasota, 34231 is saved as an additional property");
   expect(await screen.findByText(/Merged — address saved as a property\. .*is saved as a contact/)).toBeInTheDocument();
 });
 
@@ -138,7 +145,7 @@ it("a merge with no free contact slot tells the office to add the number by hand
   mockApi({ list: withSameName, mergeResult: { ok: true, journalId: "j1", phoneCarry: { status: "no_free_slot" } } });
   renderPage();
   const card = await loserCard();
-  fireEvent.click(within(card).getByRole("button", { name: "Merge into kept" }));
+  await tapAndAnswer(card, "Merge into kept");
   expect(await screen.findByText(/no free contact slot — add \(941\) 555-0202 to them manually/)).toBeInTheDocument();
 });
 
@@ -146,7 +153,7 @@ it("link-as-property that could not save the address says so", async () => {
   mockApi({ list: withSameName, mergeResult: { ok: true, journalId: "j1", propertyLinked: false, phoneCarry: { status: "carried", slot: 1 } } });
   renderPage();
   const card = await loserCard();
-  fireEvent.click(within(card).getByRole("button", { name: "Merge + keep address" }));
+  await tapAndAnswer(card, "Merge + keep address");
   expect(await screen.findByText(/the address could NOT be saved as a property/)).toBeInTheDocument();
 });
 
@@ -168,7 +175,7 @@ it("Not a duplicate on a same-name pair uses the existing dismiss endpoint with 
   mockApi({ list: withSameName });
   renderPage();
   const card = await loserCard();
-  fireEvent.click(within(card).getByRole("button", { name: "Not a duplicate" }));
+  await tapAndAnswer(card, "Not a duplicate");
   await waitFor(() => expect(posts()).toHaveLength(1));
   const [path, options] = posts()[0];
   expect(path).toBe("/admin/customer-duplicates/dismiss");
@@ -179,7 +186,7 @@ it("an ordinary phone-group merge is unchanged: no kind in the body", async () =
   mockApi({ list: withSameName, mergeResult: { ok: true, journalId: "j2" } });
   renderPage();
   const card = (await screen.findByText("Phone Loser")).closest("div.rounded-sm");
-  fireEvent.click(within(card).getByRole("button", { name: "Merge into kept" }));
+  await tapAndAnswer(card, "Merge into kept");
   await waitFor(() => expect(posts()).toHaveLength(1));
   expect(JSON.parse(posts()[0][1].body)).toEqual({ winnerId: "p-winner", loserId: "p-loser" });
 });
@@ -203,8 +210,8 @@ it("the same-address section and the same-name section render side by side", asy
     },
   });
   renderPage();
-  expect(await screen.findByText("Same address, different phone", { selector: "span.text-ui-caption" })).toBeInTheDocument();
-  expect(screen.getByText("Same name, different phone and address", { selector: "span.text-ui-caption" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Same address, different phone" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Same name, different phone and address" })).toBeInTheDocument();
 });
 
 const withEvidence = (evidenceChanges, customerChanges = {}, winnerChanges = {}) => {
@@ -225,9 +232,7 @@ it("a kept customer with no address takes the other address: the confirm says so
   renderPage();
   const card = await loserCard();
   expect(within(card).queryByRole("button", { name: "Merge + keep address" })).toBeNull();
-  fireEvent.click(within(card).getByRole("button", { name: "Merge into kept" }));
-  await waitFor(() => expect(window.confirm).toHaveBeenCalled());
-  const text = window.confirm.mock.calls[0][0];
+  const text = await tapAndAnswer(card, "Merge into kept");
   expect(text).toContain("has no address on file, so 15-84 Sample Crest Loop, Sarasota, 34231 becomes their address");
   expect(text).not.toContain("NOT saved");
   expect(text).not.toContain("additional property");
@@ -237,12 +242,11 @@ it("when the kept customer has an address the confirm says the other one is NOT 
   mockApi({ list: withEvidence({ address_outcome: "kept" }) });
   renderPage();
   const card = await loserCard();
-  fireEvent.click(within(card).getByRole("button", { name: "Merge into kept" }));
-  await waitFor(() => expect(window.confirm).toHaveBeenCalledTimes(1));
-  expect(window.confirm.mock.calls[0][0]).toContain("is NOT saved");
-  fireEvent.click(within(card).getByRole("button", { name: "Merge + keep address" }));
-  await waitFor(() => expect(window.confirm).toHaveBeenCalledTimes(2));
-  expect(window.confirm.mock.calls[1][0]).toContain("is saved as an additional property");
+  const kept = await tapAndAnswer(card, "Merge into kept", false);
+  expect(kept).toContain("is NOT saved");
+  const property = await tapAndAnswer(card, "Merge + keep address", false);
+  expect(property).toContain("is saved as an additional property");
+  expect(posts()).toHaveLength(0);
 });
 
 it("a merge from a record with no address says nothing about saving an address", async () => {
@@ -252,9 +256,7 @@ it("a merge from a record with no address says nothing about saving an address",
   });
   renderPage();
   const card = await loserCard();
-  fireEvent.click(within(card).getByRole("button", { name: "Merge into kept" }));
-  await waitFor(() => expect(window.confirm).toHaveBeenCalled());
-  const text = window.confirm.mock.calls[0][0];
+  const text = await tapAndAnswer(card, "Merge into kept");
   expect(text).toContain("keeps 1584 Sample Crest Loop, Sarasota, 34231.");
   expect(text).not.toContain("NOT saved");
 });
@@ -278,17 +280,15 @@ it("a loser with no phone: the confirm says no number is saved, and a full conta
   mockApi({ list: withEvidence({ phone_state: "one_missing", phones: { winner: "usable", loser: "none" }, phone_carry: { status: "not_applicable" } }, { phone: "" }) });
   renderPage();
   const card = await loserCard();
-  fireEvent.click(within(card).getByRole("button", { name: "Merge into kept" }));
-  await waitFor(() => expect(window.confirm).toHaveBeenCalled());
-  expect(window.confirm.mock.calls[0][0]).toContain("has no usable phone number on file, so no number is saved");
-  expect(window.confirm.mock.calls[0][0]).not.toContain("is saved as a contact");
+  const said = await tapAndAnswer(card, "Merge into kept");
+  expect(said).toContain("has no usable phone number on file, so no number is saved");
+  expect(said).not.toContain("is saved as a contact");
 });
 
 it("no free contact slot: the confirm warns the phone will NOT be saved", async () => {
   mockApi({ list: withEvidence({ phone_carry: { status: "no_free_slot" } }) });
   renderPage();
   const card = await loserCard();
-  fireEvent.click(within(card).getByRole("button", { name: "Merge into kept" }));
-  await waitFor(() => expect(window.confirm).toHaveBeenCalled());
-  expect(window.confirm.mock.calls[0][0]).toContain("will NOT be saved");
+  const said = await tapAndAnswer(card, "Merge into kept");
+  expect(said).toContain("will NOT be saved");
 });
