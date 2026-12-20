@@ -45,7 +45,7 @@ describe("call source history", () => {
     expect(screen.getByText("9:00 PM")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sort by received, descending" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Search calls by name or phone" }), { target: { value: "missing" } });
-    expect(await screen.findByText("No matching calls.")).toBeInTheDocument();
+    expect(await screen.findByText("No calls found.")).toBeInTheDocument();
     expect(screen.getByText("inbound calls", { exact: true })).toHaveTextContent("267 inbound calls");
     expect(writes).toEqual([]);
   });
@@ -334,10 +334,10 @@ describe("CallLogTabV2 call history load failure", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows an error with Retry instead of 'No calls recorded yet.', then lists calls on Retry", async () => {
+  it("shows an error with Retry instead of 'No calls found.', then lists calls on Retry", async () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
     expect(await screen.findByText("Call history could not load.")).toBeInTheDocument();
-    expect(screen.queryByText("No calls recorded yet.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No calls found.")).not.toBeInTheDocument();
 
     callsUp = true;
     const before = callsRequests;

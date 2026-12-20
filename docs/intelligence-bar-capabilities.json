@@ -27672,7 +27672,7 @@
       "module": "CallLogTabV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CallLogTabV2.jsx",
-        "line": 806,
+        "line": 868,
         "handler": "handleCall"
       },
       "operation": {
@@ -27682,10 +27682,10 @@
       },
       "baselineFingerprint": "RGwACq6cnY0zO_LEXLw9VXkXNiaeVPGHBZoHtz7-gTA",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "KTSFiF_WvtV073W8U_0h1q4MnPHDRBYmKE1j9jugsgE",
+      "reviewedFingerprint": "TmT9aSodtPT1mE5t1-7Soi-QhAwHN_2XLt2SQ2an734",
       "exception": {
-        "review": "Search Pack PR 2b (2026-12-02): passes optional customerIdHint on existing manual call POST when dialing a secondary/service-contact number",
-        "reason": "Manual bridge-call POST already accepts soft customerIdHint on the server (customerKnownByNumber) when dialing an alternate phone on file; passing it avoids a 400 mismatch when an alternate contact is picked. No new endpoint or Intelligence Bar capability is added."
+        "review": "Admin audit, Calls behaviour fixes (2026-12-19): the dial request no longer names a From number",
+        "reason": "Same manual bridge call POST, behind the same click. The server already ignored the client's From number and picks the caller ID itself. No new endpoint or Intelligence Bar write."
       }
     },
     {
@@ -34978,7 +34978,7 @@
       "module": "CallLogTabV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CallLogTabV2.jsx",
-        "line": 624,
+        "line": 901,
         "handler": "handleCallBack"
       },
       "operation": {
@@ -34987,7 +34987,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "XM9tZkkcZEITv9Y2NK72o9eHsQhIFpgjgQkjrWm2E0o",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "YIgS3SiLnHo4aOeMes9H-GneUQxmLwvFX7HljMHKSOc",
+      "exception": {
+        "review": "Admin audit, Calls behaviour fixes (2026-12-19): the dial request no longer names a From number",
+        "reason": "Same manual bridge call POST, behind the same click. The server already ignored the client's From number and picks the caller ID itself. No new endpoint or Intelligence Bar write."
+      }
     },
     {
       "id": "ce89c5daef8de5c920fdd680",
