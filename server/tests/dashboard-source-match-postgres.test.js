@@ -182,15 +182,17 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
 
   test('call booking rate counts only the bookings that came in by phone', async () => {
     const at = parseETDateTime('2003-02-11T12:00');
-    const lead = (channel, status) => trx('leads').insert({
-      first_name: 'Synthetic', last_name: 'Fixture', first_contact_at: at, first_contact_channel: channel, status,
+    const lead = (channel, status, leadType = null) => trx('leads').insert({
+      first_name: 'Synthetic', last_name: 'Fixture', first_contact_at: at, first_contact_channel: channel, status, lead_type: leadType,
     });
     await lead('call', 'won');
-    await lead('website_quote', 'won');
+    await lead('phone', 'won');
+    await lead(null, 'won', 'voicemail'); // an older phone lead carries only the lead type
+    await lead('website_quote', 'won', 'inbound_call'); // came in on the web, a call was linked later
     await lead('call', 'new');
     await trx('call_log').insert(['a', 'b', 'c', 'd'].map(() => ({ direction: 'inbound', created_at: at })));
     const { sales } = await computeCoreKpis('custom', { from: '2003-02-11', to: '2003-02-11' });
-    expect(sales).toMatchObject({ error: null, leads: 3, booked: 2, bookedFromCalls: 1, inboundCalls: 4, callToBooking: 25 });
+    expect(sales).toMatchObject({ error: null, leads: 5, booked: 4, bookedFromCalls: 3, inboundCalls: 4, callToBooking: 75 });
   });
 
   test('the EBITDA bridge leaves the test account out', async () => {

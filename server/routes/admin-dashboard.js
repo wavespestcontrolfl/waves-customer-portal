@@ -108,6 +108,7 @@ function excludeInternalLeads(qb, aliasPrefix = '') {
 // analytics and the alerts service so the definitions can't drift; see
 // services/lead-statuses.js for the rationale.
 const { scopeToProspects } = require('../services/lead-statuses');
+const { isCallOriginLead } = require('../services/lead-source-evidence');
 
 // ET-calendar period helpers — these back every dashboard KPI window.
 function startOfMonth(d = new Date()) { return etMonthStart(d); }
@@ -528,7 +529,7 @@ async function queryCoreLeadMetrics(start, endDate) {
     ).select(
       db.raw("COUNT(*) as total"),
       db.raw("COUNT(*) FILTER (WHERE status = 'won') as booked"),
-      db.raw("COUNT(*) FILTER (WHERE status = 'won' AND first_contact_channel = 'call') as booked_calls"),
+      db.raw("JSON_AGG(JSON_BUILD_OBJECT('first_contact_channel', first_contact_channel, 'lead_type', lead_type)) FILTER (WHERE status = 'won') as booked_origins"),
       // MEDIAN (P50), not AVG — a handful of stale/abandoned leads with a
       // huge or never-stamped response made the mean read ~17h when the
       // typical response is ~25m. PERCENTILE_CONT ignores NULLs natively.
@@ -539,7 +540,7 @@ async function queryCoreLeadMetrics(start, endDate) {
     return {
       leads,
       booked,
-      bookedFromCalls: parseInt(leadAgg?.booked_calls || 0),
+      bookedFromCalls: (leadAgg?.booked_origins || []).filter(isCallOriginLead).length,
       conversion: leads > 0 ? Math.round((booked / leads) * 1000) / 10 : null,
       // Keyed avgResponseMin for the client/snapshot, but it's the MEDIAN now
       // (!= null, not truthy, so a legit 0-minute median isn't dropped).
@@ -752,7 +753,7 @@ async function queryCoreMomentum(start, endDate, lost, lostMRR) {
 // GATE_CALLBACK_SOURCE_TECH (census M9): credit callbacks to the technician whose visit was corrected.
 async function applyCallbackSourceTechCredit(leaderboard, start, endDate) {
   const { callbackCreditByTechnician } = require('../services/callback-credit');
-  const credit = await callbackCreditByTechnician(db, { start, endDate });
+  const credit = await callbackCreditByTechnician(db, { start, endDate, excludeInternalTests: true });
   const ids = [...credit.keys()].filter((id) => id != null);
   const names = new Map((ids.length ? await db('technicians').whereIn('id', ids).select('id', 'name') : [])
     .map((t) => [String(t.id), t.name]));
