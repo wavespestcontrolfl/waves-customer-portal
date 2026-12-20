@@ -28,6 +28,8 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
   ),
 }));
 
+vi.mock("./ReportArchivePanel", () => ({ default: () => <div>Past service reports workspace</div> }));
+
 vi.mock("../../components/protocols/ProtocolGlancePanel", () => ({
   default: () => <div>Shared protocol library workspace</div>,
 }));
@@ -147,7 +149,7 @@ describe("AdminDispatchPage", () => {
   it("exposes Board, Schedule, and Protocols only for an admin", () => {
     renderSchedule("/admin/dispatch?tab=schedule");
 
-    for (const label of ["Board", "Schedule", "Protocols"]) {
+    for (const label of ["Board", "Schedule", "Protocols", "Reports"]) {
       expect(screen.getByRole("button", { name: label })).not.toHaveClass("hidden");
     }
     for (const retired of ["Scores", "Capacity", "Scorecard"]) {
@@ -166,18 +168,24 @@ describe("AdminDispatchPage", () => {
     expect(screen.getByRole("button", { name: "Board" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("gives a technician Schedule and Protocols only and falls retired deep links back to Schedule", async () => {
+  it("gives a technician Schedule, Protocols and Reports only and falls retired deep links back to Schedule", async () => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     renderSchedule("/admin/dispatch?tab=revenue");
 
     for (const label of ["Board", "Matching", "Booking", "Insights", "Scores", "Capacity", "Scorecard"]) {
       expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
     }
-    for (const label of ["Schedule", "Protocols"]) {
+    for (const label of ["Schedule", "Protocols", "Reports"]) {
       expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
     }
     expect(await screen.findByText(/Dispatch workspace:/)).toBeInTheDocument();
     expect(screen.queryByText("Dispatch board workspace")).not.toBeInTheDocument();
+  });
+  it("opens the past service reports for a technician", async () => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
+    renderSchedule("/admin/dispatch?tab=reports");
+    expect(await screen.findByText("Past service reports workspace")).toBeVisible();
+    expect(screen.queryByText(/Dispatch workspace:/)).not.toBeInTheDocument();
   });
   it("renders Protocols outside DispatchPageV2 with no search bar above the Schedule tabs", async () => {
     renderSchedule("/admin/dispatch?tab=protocols");
