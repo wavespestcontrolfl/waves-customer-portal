@@ -336,6 +336,56 @@ describe("MobileServiceLibrary", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 
+  it.each([
+    ["discounts", { discount_type: "fixed_amount", amount: "50.00" }, ["Back", "Add"], undefined],
+    ["services", { pricing_type: "variable" }, ["Archived", "Categories"], true],
+  ])("lets nothing else on the %s screen be tapped while a save runs", async (view, fields, others, headerLocked) => {
+    const rows = ["First fixture", "Second fixture"].map((name, index) => (
+      { id: `fixture-${index}`, name, is_active: true, updated_at: "2026-12-19T15:00:00.000Z", ...fields }
+    ));
+    let answerSave;
+    vi.stubGlobal("fetch", vi.fn((_url, options) => {
+      if (options?.method === "PUT") {
+        return new Promise((resolve) => {
+          answerSave = () => resolve({ ok: true, json: async () => ({}) });
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => (view === "services" ? { services: rows, total: 2 } : rows) });
+    }));
+    const header = vi.fn();
+    render(<MobileServiceLibrary initialView={view} onSecondaryNav={header} />);
+    fireEvent.click(await screen.findByRole("button", { name: /First fixture/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    for (const name of [/Second fixture/, ...others]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    expect(header.mock.calls.at(-1)?.[0]?.actions[0].disabled).toBe(headerLocked);
+    await act(async () => answerSave());
+    await waitFor(() => expect(screen.getByRole("button", { name: /Second fixture/ })).toBeEnabled());
+    expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
+  });
+
+  it("opens a service without a duration as a blank, and sends nothing until something is edited", async () => {
+    const service = { id: "fixture", name: "Fixture Foam Service", default_duration_minutes: null, pricing_type: "variable", is_active: true, updated_at: "2026-12-19T15:00:00.000Z" };
+    const saves = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url, options) => {
+      if (options?.method === "PUT") saves.push(JSON.parse(options.body));
+      return { ok: true, json: async () => ({ services: [service], total: 1 }) };
+    }));
+    render(<MobileServiceLibrary initialView="services" />);
+    const row = await screen.findByRole("button", { name: /Fixture Foam Service/ });
+    fireEvent.click(row);
+    expect(screen.getByRole("spinbutton", { name: "Duration (min)" })).toHaveValue(null);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(saves).toEqual([]);
+
+    fireEvent.click(row);
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saves).toEqual([{ name: "Renamed", expected_updated_at: service.updated_at }]));
+  });
+
   it("hands Add Service to the shared header on catalog subview, closes expanded rows, and clears on subview changes", async () => {
     const service = {
       id: "fixture-service",

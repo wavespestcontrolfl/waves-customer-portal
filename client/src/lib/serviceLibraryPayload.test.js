@@ -16,6 +16,8 @@ describe("buildMobileServicePayload", () => {
     expect(buildMobileServicePayload({ ...opened, name: " Renamed " })).toEqual({ name: "Renamed" });
     expect(buildMobileServicePayload({ ...opened, duration: "40" })).toEqual({ default_duration_minutes: 40 });
     expect(buildMobileServicePayload({ ...opened, duration: "" })).toEqual({ default_duration_minutes: null });
+    const noDuration = { ...service, default_duration_minutes: null };
+    expect(buildMobileServicePayload({ ...opened, originalService: noDuration, duration: "" })).toEqual({});
   });
 
   it("leaves the price of a variable service alone, and sends an edited fixed one", () => {

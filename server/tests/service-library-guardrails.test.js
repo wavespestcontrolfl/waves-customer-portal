@@ -222,6 +222,16 @@ describe('service library guardrails', () => {
     expect(auditServiceCatalogChange).not.toHaveBeenCalled();
   });
 
+  test('a write is always later than the copy before it, even within the same millisecond', async () => {
+    const last = new Date(Date.now() + 60_000); // ahead of the clock, as after another write this instant
+    const query = servicesQuery(serviceRow({ updated_at: last }), serviceRow());
+    db.mockImplementation((table) => (table === 'services' ? query : countQuery(0)));
+
+    await serviceLibrary.updateService('service-1', { base_price: 50 });
+    await serviceLibrary.deactivateService('service-1');
+    expect(query.update.mock.calls.map(([patch]) => patch.updated_at - last)).toEqual([1, 1]);
+  });
+
   test('audits archived service restoration as a reactivation', async () => {
     const before = serviceRow({ is_active: false, is_archived: true });
     const after = serviceRow({ is_active: true, is_archived: false });

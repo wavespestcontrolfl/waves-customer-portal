@@ -5,7 +5,7 @@ const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../midd
 const DiscountEngine = require('../services/discount-engine');
 const logger = require('../services/logger');
 const { parseETDateTime } = require('../utils/datetime-et');
-const { assertCurrentCopy } = require('../utils/record-version');
+const { assertCurrentCopy, nextVersion } = require('../utils/record-version');
 const { attachDiscountCatalogClassification } = require('../services/discount-catalog-classifier');
 const { auditDiscountCatalogChange, ipFromReq, uaFromReq } = require('../services/audit-log');
 const { discountStackingLive } = require('../config/feature-gates');
@@ -110,7 +110,7 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
       const merged = { ...before, ...data };
       if (merged.discount_type === 'free_service') data.amount = 0;
       assertDiscountConsistency({ ...merged, ...data });
-      data.updated_at = new Date();
+      data.updated_at = nextVersion(before);
       const [updated] = await trx('discounts').where({ id: req.params.id }).update(data).returning('*');
       await auditDiscountCatalogChange({
         ...auditContext(req),
@@ -140,7 +140,7 @@ router.delete('/:id', requireAdmin, async (req, res, next) => {
       const before = await trx('discounts').where({ id: req.params.id }).forUpdate().first();
       if (!before) return null;
       const [updated] = await trx('discounts').where({ id: req.params.id })
-        .update({ is_active: false, updated_at: new Date() }).returning('*');
+        .update({ is_active: false, updated_at: nextVersion(before) }).returning('*');
       await auditDiscountCatalogChange({
         ...auditContext(req),
         discount_id: updated.id,

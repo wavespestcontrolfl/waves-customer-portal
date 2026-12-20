@@ -332,6 +332,7 @@ function DiscountsView({ onBack }) {
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState(null);
   const [creating, setCreating] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const formatAmount = (d) => {
     const amt = Number(d.amount || 0);
@@ -358,7 +359,8 @@ function DiscountsView({ onBack }) {
   );
 
   return (
-    <div className="mx-auto max-w-[640px] pb-10">
+    // While a save runs, nothing else here can be tapped, so its answer always finds the same list and form.
+    <fieldset disabled={saving} className="m-0 mx-auto min-w-0 max-w-[640px] border-0 p-0 pb-10">
       <Header
         title="Discounts"
         centerTitle
@@ -378,6 +380,8 @@ function DiscountsView({ onBack }) {
         <div className="mb-3">
           <DiscountEditPanel
             discount={null}
+            saving={saving}
+            setSaving={setSaving}
             onCancel={() => setCreating(false)}
             onSaved={async () => {
               await load();
@@ -440,6 +444,8 @@ function DiscountsView({ onBack }) {
                 {isOpen && (
                   <DiscountEditPanel
                     discount={d}
+                    saving={saving}
+                    setSaving={setSaving}
                     onLoadLatest={load}
                     onCancel={() => setExpandedId(null)}
                     onSaved={() => load().then(() => setExpandedId(null))}
@@ -450,7 +456,7 @@ function DiscountsView({ onBack }) {
           })}
         </div>
       )}
-    </div>
+    </fieldset>
   );
 }
 
@@ -462,7 +468,7 @@ const DISCOUNT_TYPES = [
   { value: "free_service", label: "Free service" },
 ];
 
-function DiscountEditPanel({ discount, onLoadLatest, onCancel, onSaved }) {
+function DiscountEditPanel({ discount, saving, setSaving, onLoadLatest, onCancel, onSaved }) {
   const isNew = !discount?.id;
   const availableDiscountTypes = DISCOUNT_TYPES.filter(
     (type) =>
@@ -477,7 +483,6 @@ function DiscountEditPanel({ discount, onLoadLatest, onCancel, onSaved }) {
     discount?.amount != null ? String(discount.amount) : "0",
   );
   const [isActive, setIsActive] = useState(discount?.is_active !== false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [outdated, setOutdated] = useState(false);
 
@@ -506,6 +511,7 @@ function DiscountEditPanel({ discount, onLoadLatest, onCancel, onSaved }) {
     } catch (err) {
       setError(err.message || "Save failed");
       setOutdated(err.code === "record_changed");
+    } finally {
       setSaving(false);
     }
   };
@@ -607,7 +613,7 @@ function ServiceCatalogActions({ showAdd = true, onAdd, onOpenCategories, creati
   );
 }
 
-function useMobileCatalogHeaderAction(onSecondaryNav, setCreating, setExpandedId) {
+function useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setExpandedId) {
   const onAdd = useCallback(() => {
     setCreating(true);
     setExpandedId(null);
@@ -621,11 +627,12 @@ function useMobileCatalogHeaderAction(onSecondaryNav, setCreating, setExpandedId
           label: "Add Service",
           icon: Plus,
           onClick: onAdd,
+          disabled: saving,
         },
       ],
     });
     return () => onSecondaryNav(null);
-  }, [onSecondaryNav, onAdd]);
+  }, [onSecondaryNav, onAdd, saving]);
   return onAdd;
 }
 
@@ -640,7 +647,8 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
   const [expandedId, setExpandedId] = useState(null);
   const [status, setStatus] = useState("active");
   const [creating, setCreating] = useState(false);
-  const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, setCreating, setExpandedId);
+  const [saving, setSaving] = useState(false);
+  const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setExpandedId);
   // The list is hidden while it is read, and only the newest read counts, so the service under an
   // open editor never changes.
   const fetchShown = useCallback(() => fetchAllServices(STATUS_PARAMS[status]), [status]);
@@ -668,7 +676,8 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
     : [...services].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
 
   return (
-    <div className="mx-auto max-w-[640px] pb-10">
+    // While a save runs, nothing else here can be tapped, so its answer always finds the same list and form.
+    <fieldset disabled={saving} className="m-0 mx-auto min-w-0 max-w-[640px] border-0 p-0 pb-10">
       <ServiceCatalogActions
         showAdd={!onSecondaryNav}
         creating={creating}
@@ -680,6 +689,8 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
         <div className="mb-3">
           <ServiceEditPanel
             service={null}
+            saving={saving}
+            setSaving={setSaving}
             onCancel={() => setCreating(false)}
             onSaved={async () => {
               setCreating(false);
@@ -782,6 +793,8 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
                 {isOpen && (
                   <ServiceEditPanel
                     service={s}
+                    saving={saving}
+                    setSaving={setSaving}
                     onLoadLatest={load}
                     onCancel={() => setExpandedId(null)}
                     onSaved={() => load().then(() => setExpandedId(null))}
@@ -792,7 +805,7 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
           })}
         </div>
       )}
-    </div>
+    </fieldset>
   );
 }
 
@@ -802,14 +815,13 @@ const PRICING_TYPES = [
   { value: "quoted", label: "Quoted" },
 ];
 
-function ServiceEditPanel({ service, onLoadLatest, onCancel, onSaved }) {
+function ServiceEditPanel({ service, saving, setSaving, onLoadLatest, onCancel, onSaved }) {
   const isNew = !service?.id;
   const isArchived = !!service?.is_archived;
   const [name, setName] = useState(service?.name || "");
+  // Some services have no duration on purpose, so a stored blank opens as a blank.
   const [duration, setDuration] = useState(
-    service?.default_duration_minutes != null
-      ? String(service.default_duration_minutes)
-      : "60",
+    String((isNew ? 60 : service.default_duration_minutes) ?? ""),
   );
   const [pricingType, setPricingType] = useState(
     service?.pricing_type || "variable",
@@ -834,7 +846,6 @@ function ServiceEditPanel({ service, onLoadLatest, onCancel, onSaved }) {
     !!service?.requires_customer_notice,
   );
   const [closeoutTouched, setCloseoutTouched] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [outdated, setOutdated] = useState(false);
   const toggleCloseout = (setter, value) => {
@@ -858,6 +869,7 @@ function ServiceEditPanel({ service, onLoadLatest, onCancel, onSaved }) {
     } catch (err) {
       setError(err.message || "Save failed");
       setOutdated(err.code === "record_changed");
+    } finally {
       setSaving(false);
     }
   };

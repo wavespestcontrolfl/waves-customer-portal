@@ -19,4 +19,9 @@ function assertCurrentCopy(what, row, opened) {
   if (openedAt !== new Date(row.updated_at).getTime()) throw recordChanged(what);
 }
 
-module.exports = { assertCurrentCopy, recordChanged };
+// The `updated_at` for a write on this row: always a later one, even in the same millisecond.
+function nextVersion(row) {
+  return new Date(Math.max(Date.now(), new Date(row.updated_at ?? 0).getTime() + 1));
+}
+
+module.exports = { assertCurrentCopy, nextVersion, recordChanged };

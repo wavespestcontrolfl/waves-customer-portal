@@ -332,7 +332,7 @@ describe("DiscountsSection", () => {
       expect(screen.getByRole("button", { name })).toBeDisabled();
   });
 
-  it("creates one discount on a double tap", async () => {
+  it("creates one discount on a double tap, and keeps the form until the server has answered", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((_url, options) =>
@@ -345,6 +345,7 @@ describe("DiscountsSection", () => {
     fireEvent.click(create);
     fireEvent.click(create);
     expect(fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 
   it("keeps an error on screen and clears a confirmation after three seconds", async () => {

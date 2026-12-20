@@ -5,7 +5,7 @@ const db = require('../models/db');
 const { auditServiceCatalogChange, auditServicePackageChange } = require('./audit-log');
 const { inferCloseoutDefaults } = require('./service-closeout-requirements');
 const { refreshCatalogNames } = require('./service-catalog-names');
-const { assertCurrentCopy, recordChanged } = require('../utils/record-version');
+const { assertCurrentCopy, nextVersion, recordChanged } = require('../utils/record-version');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const { filterAndRankServices } = require('../../shared/service-search.cjs');
 const logger = require('./logger');
@@ -783,7 +783,7 @@ async function updateService(id, data, { audit } = {}) {
   // JSONB columns — must be objects/arrays/null, not strings
   const jsonbKeys = new Set(['requires_certification', 'default_equipment', 'default_products']);
 
-  const update = { updated_at: new Date() };
+  const update = { updated_at: nextVersion(before) };
   for (const key of allowed) {
     if (data[key] !== undefined) {
       let val = data[key];
@@ -919,7 +919,7 @@ async function deactivateService(id, { audit } = {}) {
     if (references?.blocking_total > 0) {
       throw conflictError('Service is still referenced and cannot be archived', { references });
     }
-    const [row] = await trx('services').where({ id }).update({ is_active: false, is_archived: true, updated_at: new Date() }).returning('*');
+    const [row] = await trx('services').where({ id }).update({ is_active: false, is_archived: true, updated_at: nextVersion(before) }).returning('*');
     if (row) await writeCatalogAudit('archive', { before, after: row, references, audit, trx });
     return row;
   }).then(refreshAfterCatalogWrite);

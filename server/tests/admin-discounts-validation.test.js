@@ -148,15 +148,15 @@ describe('saving a discount opened on an older copy', () => {
     .find((layer) => layer.route?.path === '/:id' && layer.route.methods.put).route.stack.at(-1);
   let written;
 
-  async function save(body) {
+  async function save(body, current = row) {
     written = null;
     const query = {
       where: () => query,
       forUpdate: () => query,
-      first: async () => row,
+      first: async () => current,
       update: (data) => {
         written = data;
-        return { returning: async () => [{ ...row, ...data }] };
+        return { returning: async () => [{ ...current, ...data }] };
       },
     };
     db.transaction = async (run) => run(() => query);
@@ -179,5 +179,11 @@ describe('saving a discount opened on an older copy', () => {
     expect(written).toMatchObject({ amount: 50 });
     expect((await save({ is_active: false })).statusCode).toBe(200);
     expect(written).toMatchObject({ is_active: false });
+  });
+
+  test('a write is always later than the copy before it, even within the same millisecond', async () => {
+    const last = new Date(Date.now() + 60_000); // ahead of the clock, as after another write this instant
+    await save({ amount: 50 }, { ...row, updated_at: last });
+    expect(written.updated_at - last).toBe(1);
   });
 });
