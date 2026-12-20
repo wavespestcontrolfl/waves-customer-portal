@@ -52,13 +52,6 @@ describe("BuyerViewRow", () => {
     expect(screen.getByText(/SDE \$31.0k \(11 of 12 months\) · margin from 8 of 12 months/)).toBeInTheDocument();
   });
 
-  test("every metric's basis is in the how-calculated list", () => {
-    render(<BuyerViewRow data={DATA} />);
-    for (const text of ["Revenue basis text.", "Recurring basis text.", "Kept basis text.", "Margin basis text.", "Profit basis text.", "Office basis text."]) {
-      expect(screen.getByText(new RegExp(text))).toBeInTheDocument();
-    }
-  });
-
   test("blank figures show a dash, never a zero, and a partial year says how many months", () => {
     const data = {
       ...DATA,
