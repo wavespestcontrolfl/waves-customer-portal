@@ -20,7 +20,7 @@ const inbound = (id, body, phone = "+19415550100") => ({
   id, from: phone, to: line, direction: "inbound", body, isRead: true,
   createdAt: "2024-07-01T12:00:00Z",
 });
-let messages, failLog, failStats, hasMore, loadLog;
+let messages, failLog, hasMore, loadLog;
 const attachment = { url: "https://example.invalid/gate.png", key: "fixture/gate", fileName: "gate.png", size: 4, mimeType: "image/png", attachmentToken: "fixture-token" };
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 const tick = async (ms = 350) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -46,7 +46,7 @@ beforeEach(() => {
     static revokeObjectURL = vi.fn();
   });
   messages = [inbound("a", "Please check the gate")];
-  failLog = false; failStats = false; hasMore = false; loadLog = null;
+  failLog = false; hasMore = false; loadLog = null;
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     const parsed = new URL(String(url), "http://localhost");
     if (parsed.pathname.endsWith("/log")) {
@@ -54,7 +54,6 @@ beforeEach(() => {
       return failLog ? response({ error: "Unavailable" }, 503) : response({ messages, hasMore, page: Number(parsed.searchParams.get("page")) });
     }
     if (parsed.pathname.endsWith("/blocked-numbers")) return response({ numbers: [] });
-    if (parsed.pathname.endsWith("/stats")) return failStats ? response({ error: "Unavailable" }, 503) : response({});
     if (parsed.pathname.endsWith("/attach")) return response({ attachments: [attachment] });
     if (parsed.pathname.endsWith("/sms")) return response({ sent: true, providerMessageId: "SMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" });
     if (parsed.pathname.endsWith("/drafts/approval-a")) return response({ id: "approval-a", draftResponse: "Original reply", recipientPhone: "+19415550100", customerPhone: "+19415550100", customerId: "customer-a", resolvedFromNumber: "+19415550199" });
@@ -100,28 +99,15 @@ it("pauses polling while hidden or on another channel and refreshes on return", 
   expect(logRequests()).toHaveLength(initialCalls + 2);
 });
 
-it("polls messages without repeating statistics and blocklist queries", async () => {
+it("polls messages without repeating the blocklist query", async () => {
   setup(); await tick();
   const callsTo = (path) => fetch.mock.calls.filter(([url]) => String(url).endsWith(path));
   await tick(90000);
   fireEvent(document, new Event("visibilitychange")); await tick();
   expect(logRequests()).toHaveLength(5);
-  expect(callsTo("/stats")).toHaveLength(1);
   expect(callsTo("/blocked-numbers")).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "Refresh messages" })); await tick();
-  expect(callsTo("/stats")).toHaveLength(2);
   expect(callsTo("/blocked-numbers")).toHaveLength(2);
-});
-
-it("keeps an active statistics filter available to clear after its refresh fails", async () => {
-  setup(); await tick();
-  fireEvent.click(screen.getByRole("button", { name: /Sent This Month/ }));
-  expect(screen.queryByText("Please check the gate")).not.toBeInTheDocument();
-  failStats = true;
-  fireEvent.click(screen.getByRole("button", { name: "Refresh messages" })); await tick();
-  expect(screen.getByRole("alert")).toHaveTextContent("Activity counts are unavailable");
-  fireEvent.click(screen.getByRole("button", { name: /Sent This Month/ }));
-  expect(screen.getByText("Please check the gate")).toBeInTheDocument();
 });
 
 it("requires a recipient before composing text, media, or a scheduled send", async () => {

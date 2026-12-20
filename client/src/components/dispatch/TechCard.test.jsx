@@ -28,12 +28,9 @@ describe('out_today (Codex P2 on PR #4678)', () => {
     };
     render(<TechCard tech={tech} jobs={jobs} selected={false} onSelect={vi.fn()} isDropTarget={false} />);
 
-    // "Out" appears twice — the Badge and the status line both render the
-    // literal text "Out" — so assert the count instead of a single match,
-    // and confirm neither the live status word nor the ETA leaked through.
-    expect(screen.getAllByText('Out')).toHaveLength(2);
-    expect(screen.queryByText('en_route')).toBeNull();
-    expect(screen.queryByText(/MIN/)).toBeNull();
+    expect(screen.getByText('Out')).toBeInTheDocument();
+    expect(screen.queryByText('En route')).toBeNull();
+    expect(screen.queryByText(/min/i)).toBeNull();
     expect(screen.queryByText(/123 Main St/)).toBeNull();
     expect(screen.getByText('—')).toBeInTheDocument();
   });
@@ -54,7 +51,7 @@ describe('out_today (Codex P2 on PR #4678)', () => {
     render(<TechCard tech={tech} jobs={jobs} selected={false} onSelect={vi.fn()} isDropTarget={false} />);
 
     // Still reads "Out" (the roster status), but the address is live, not "—".
-    expect(screen.getAllByText('Out')).toHaveLength(2);
+    expect(screen.getByText('Out')).toBeInTheDocument();
     expect(screen.getByText(/123 Main St/)).toBeInTheDocument();
     expect(screen.queryByText('—')).toBeNull();
   });
@@ -92,8 +89,8 @@ describe('out_today (Codex P2 on PR #4678)', () => {
     };
     render(<TechCard tech={tech} jobs={jobs} selected={false} onSelect={vi.fn()} isDropTarget={false} />);
 
-    expect(screen.getByText('en_route')).toBeInTheDocument();
-    expect(screen.getByText(/12 MIN/)).toBeInTheDocument();
+    expect(screen.getByText('En route')).toBeInTheDocument();
+    expect(screen.getByText(/12 min/)).toBeInTheDocument();
     expect(screen.getByText(/123 Main St/)).toBeInTheDocument();
     expect(screen.queryByText('Out')).toBeNull();
   });

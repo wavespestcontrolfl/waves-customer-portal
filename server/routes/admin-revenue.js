@@ -35,6 +35,7 @@ function getPeriodDates(period, dateStr) {
 // revenue IB tools + the dashboard margin-by-line card); still re-exported at
 // the bottom of this module for the existing turf regression tests.
 const { classifyServiceLine } = require('../services/service-line');
+const { whereNotInternalTestCustomer } = require('../services/internal-test-customers');
 
 // GET /api/admin/revenue/overview
 router.get('/overview', async (req, res, next) => {
@@ -54,14 +55,14 @@ router.get('/overview', async (req, res, next) => {
       prevStart = `${year - 1}-${String(month).padStart(2, '0')}-01`;
     }
 
-    const services = await db('service_records')
+    const services = await db('service_records').modify(whereNotInternalTestCustomer, 'service_records.customer_id')
       .where('service_date', '>=', start).where('service_date', '<=', end)
       .where('status', 'completed')
       .leftJoin('technicians', 'service_records.technician_id', 'technicians.id')
       .leftJoin('customers', 'service_records.customer_id', 'customers.id')
       .select('service_records.*', 'technicians.name as tech_name', 'customers.waveguard_tier', 'customers.monthly_rate as cust_monthly');
 
-    const prevServices = await db('service_records')
+    const prevServices = await db('service_records').modify(whereNotInternalTestCustomer, 'service_records.customer_id')
       // Half-open bounds keep the first day of this period out of both totals.
       .where('service_date', '>=', prevStart).where('service_date', '<', start)
       .where('status', 'completed');

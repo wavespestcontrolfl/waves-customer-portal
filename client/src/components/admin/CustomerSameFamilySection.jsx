@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button } from "../ui";
+import { ActionFeedback, Button } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
 
 // "Same family" link between customer profiles (owner 2026-11-04). Staff group
@@ -127,6 +127,7 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
   const [query, setQuery] = useState("");
   const [results, setResults] = useState(null);
   const [searchFailed, setSearchFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [picked, setPicked] = useState(null);
 
   useEffect(() => {
@@ -151,7 +152,7 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
         if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [customerId, refreshToken]);
+  }, [customerId, refreshToken, attempt]);
 
   useEffect(() => {
     const term = query.trim();
@@ -236,9 +237,7 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
       </div>
 
       {loading && <div className="text-ui-label text-ink-secondary">Loading…</div>}
-      {loadErr && (
-        <div className="px-2 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">{loadErr}</div>
-      )}
+      {loadErr && <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>{loadErr}</ActionFeedback>}
 
       {!loading && !loadErr && (
         <FamilyMembers

@@ -1,6 +1,6 @@
 // Admin audit 12-19, Inventory > Products against real PostgreSQL (one rolled-back transaction per test): what a
-// delete takes with it. A mock cannot show that the foreign keys cascade, or that a refused delete keeps the vendor
-// prices. Synthetic rows only.
+// delete takes with it and what a counted total saves. A mock cannot show that the foreign keys cascade, or that a
+// refused delete keeps the vendor prices. Synthetic rows only.
 // CI runs a DB suite only when it carries this exact line (tests.yml greps for it).
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
@@ -121,5 +121,15 @@ postgres('Inventory products (live Postgres)', () => {
     expect(res.statusCode).toBe(409);
     expect(res.body.error).toContain(`has ${label}.`);
     expect(await exists(product)).toBe(true);
+  });
+
+  test.each([[0, 0], [7, 7], [14.25, 14.25]])('a counted total of %p leaves exactly that on hand', async (setTotal, expected) => {
+    const product = await addProduct();
+    const res = await call('post', '/:productId/adjust', { params: { productId: product.id }, body: { movementType: 'correction', setTotal, unit: 'oz', reason: 'Count' } });
+    expect(res.statusCode).toBe(200);
+    const after = await trx('products_catalog').where({ id: product.id }).first('inventory_on_hand');
+    expect(Number(after.inventory_on_hand)).toBe(expected);
+    const movement = await trx('product_inventory_movements').where({ product_id: product.id }).first();
+    expect([Number(movement.stock_before), Number(movement.stock_after)]).toEqual([10, expected]);
   });
 });

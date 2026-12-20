@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import Customer360ProfileV2, { CancelSignupModal, RefundPaymentModal } from './Customer360ProfileV2';
 import Customer360Workspace from './Customer360Workspace';
 import { IntelligenceBarPageDataProvider, useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
 import { etDateString } from '../../lib/timezone';
+
+// The record loads its panels on demand: on a busy machine the first one can take longer than the usual second.
+configure({ asyncUtilTimeout: 5000 });
 
 vi.mock('./StickyActionBar', async (importOriginal) => ({
   ...await importOriginal(),

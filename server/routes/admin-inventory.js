@@ -33,6 +33,12 @@ const { lawnProtocols } = require('../services/lawn-program');
 const { validateRule } = require('../services/service-report/lawn-watering-rule');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
+// The writes below save who made a change from req.adminUser. Sign-in names that
+// person req.technician, so without this every one of them saved "admin" or nobody.
+router.use((req, _res, next) => {
+  req.adminUser = { id: req.technicianId, name: req.technician?.name };
+  next();
+});
 // 2026-08-25 role lockdown: technicians keep DAY-TO-DAY stock operations —
 // product list, movements, stock adjustments, service-usage logging, and
 // the planning reads (forecast / unit review / restock). Everything touching
@@ -2599,7 +2605,7 @@ router.post('/approvals/:id/reject', async (req, res, next) => {
     // price and catalog winner already applied.
     const claimed = await db('price_approvals').where({ id: req.params.id, status: 'pending' }).update({
       status: 'rejected', reviewed_by: req.adminUser?.name || 'admin',
-      reviewed_at: new Date(), notes: req.body.notes || null,
+      reviewed_at: new Date(), ...(req.body?.notes ? { notes: req.body.notes } : {}),
     });
     if (!claimed) return res.status(409).json({ error: 'Approval was already decided; refresh the queue' });
     res.json({ success: true });
@@ -2793,7 +2799,7 @@ router.post('/:productId/adjust', async (req, res, next) => {
   try {
     const body = req.body || {};
     const result = await inventoryOperations.adjustStock(req.params.productId, {
-      movementType: body.movementType || 'correction', quantity: body.quantity, unit: body.unit,
+      movementType: body.movementType || 'correction', quantity: body.quantity, setTotal: body.setTotal, unit: body.unit,
       lotNumber: body.lotNumber, reason: body.reason, note: body.note,
     }, { actorId: req.technicianId, source: 'admin_manual_adjustment', allowConversion: false, idempotencyKey: body.idempotencyKey });
     res.json({ success: true, product: mapProduct(result.product), movement: result.movement, ...(result.replayed ? { replayed: true } : {}) });
@@ -2989,7 +2995,8 @@ router.post('/aliases', async (req, res, next) => {
 // =========================================================================
 router.get('/stats', async (req, res, next) => {
   try {
-    const [productStats] = await db('products_catalog').select(
+    const [productStats] = await db('products_catalog')
+      .where(req.techRole === 'admin' ? {} : { tech_selectable: true }).select(
       db.raw('COUNT(*) as total_products'),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = false) as priced"),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = true) as needs_price"),
@@ -3086,6 +3093,12 @@ router.get('/waveguard-forecast', async (req, res, next) => {
 // A technician's request may ask for at most this many standard packs.
 const TECH_RESTOCK_MAX_PACKS = 20;
 
+// The vendor and order number in this refusal are the owner's (owner 2026-10-03, "narrow").
+function withoutOrderDetails(err) {
+  if (err.code === 'auto_order_live') err.message = 'An order for this product is already out. Tell the office if you need it sooner.';
+  throw err;
+}
+
 // POST /waveguard-forecast/:productId/restock-request — save projected demand.
 router.post('/waveguard-forecast/:productId/restock-request', async (req, res, next) => {
   try {
@@ -3128,7 +3141,8 @@ router.post('/waveguard-forecast/:productId/restock-request', async (req, res, n
         requestedQuantity: quantity, ...(standard.unit ? { unit: standard.unit } : {}),
         priority: 'high', allowDuplicate: false,
         reason: `Job card: ${standard.name} (visit ${visitId.slice(0, 8)})`,
-      }, { actorId: req.technicianId, actorName: req.technician?.name || null, source: 'waveguard_inventory_forecast' });
+      }, { actorId: req.technicianId, actorName: req.technician?.name || null, source: 'waveguard_inventory_forecast' })
+        .catch(withoutOrderDetails);
       return res.json({ success: true, existing: result.existing, restockRequest: result.restockRequest });
     }
     const result = await inventoryOperations.createRestockRequest(req.params.productId, {

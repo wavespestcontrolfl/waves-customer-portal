@@ -99,12 +99,13 @@ async function submitReporterAlert({ outboxKey, category, note, serviceId, setSt
     await postSosAlert(payload);
     const remaining = readJsonStorage(outboxKey, []).filter((item) => item.incidentId !== payload.incidentId);
     writeJsonStorage(outboxKey, remaining);
-    setStatus('Alert recorded in office bell. Call Adam or the office now if urgent.');
+    setStatus({ text: 'Alert recorded in office bell. Call Adam or the office now if urgent.' });
     return true;
   } catch {
-    setStatus(saved
-      ? 'Offline — office has not received this alert yet. Saved on phone to retry; call now.'
-      : 'Alert could not be saved. Call 911, Adam, or the office directly now.');
+    // No signal, a server fault and an expired sign-in all end here: the office knows nothing yet.
+    setStatus({ error: true, retry: saved, text: saved
+      ? 'The office has not received this alert yet. It is saved on this phone. Call now.'
+      : 'Alert could not be saved. Call 911, Adam, or the office directly now.' });
     return false;
   }
 }
@@ -114,7 +115,7 @@ export default function useEmergencySosOutbox({ active = true, enabled = true, r
   const metaKey = metaKeyFor(reporterId);
   const [sdsList, setSdsList] = useState(() => (enabled ? readJsonStorage(SDS_CACHE_KEY, []) : []));
   const [fieldLead, setFieldLead] = useState(() => (enabled ? readJsonStorage(metaKey, null) : null));
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(null);
   const [sending, setSending] = useState(false);
 
   useEffect(() => {
@@ -122,7 +123,7 @@ export default function useEmergencySosOutbox({ active = true, enabled = true, r
   }, [enabled, metaKey]);
 
   const flushOutbox = useCallback(
-    () => flushReporterOutbox(outboxKey, () => setStatus('Queued alert recorded in office bell. Call Adam or the office if urgent.')),
+    () => flushReporterOutbox(outboxKey, () => setStatus({ text: 'Queued alert recorded in office bell. Call Adam or the office if urgent.' })),
     [outboxKey],
   );
 
@@ -158,7 +159,7 @@ export default function useEmergencySosOutbox({ active = true, enabled = true, r
 
   const sendOfficeAlert = useCallback(async ({ category, note }) => {
     setSending(true);
-    setStatus('');
+    setStatus(null);
     try {
       return await submitReporterAlert({ outboxKey, category, note, serviceId, setStatus });
     } finally {
@@ -166,5 +167,5 @@ export default function useEmergencySosOutbox({ active = true, enabled = true, r
     }
   }, [outboxKey, serviceId]);
 
-  return { sdsList, fieldLead, status, sending, sendOfficeAlert };
+  return { sdsList, fieldLead, status, sending, sendOfficeAlert, retryAlert: flushOutbox };
 }

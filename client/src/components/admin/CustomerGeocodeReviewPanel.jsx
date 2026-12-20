@@ -459,7 +459,6 @@ function useGeocodeReview({ customerId, onResolved, refreshToken, onDraftActiveC
         return;
       }
       if (saveError.status === 409) {
-        const conflictMessage = saveError.message || "This review changed elsewhere.";
         await load({ preserveDraft: true });
         if (!current()) return;
         // The refreshed queue can legitimately omit this customer (e.g. another
@@ -480,16 +479,17 @@ function useGeocodeReview({ customerId, onResolved, refreshToken, onDraftActiveC
           setActiveId(record.customer.id);
         }
         setConflictId(record.customer.id);
-        setError(`${conflictMessage}${/[.!?]$/.test(conflictMessage) ? "" : "."} Your entries are preserved, but saving is paused until you review the latest address and pin.`);
+        setError(`${saveError.message.replace(/[.!?]?$/, ".")} Your entries are preserved, but saving is paused until you review the latest address and pin.`);
       } else {
         // Retry commits pending before ensureCustomerGeocoded, and every
         // action does a final getReviewDetail after commit — so a non-409,
         // non-404 failure here can still arrive after the server committed.
         // Reload the authoritative queue rather than assert the save
-        // definitely failed.
+        // definitely failed. Only a 400 is refused before anything is written:
+        // that one says what was wrong.
         await load({ preserveDraft: true });
         if (!current()) return;
-        setError("Address review may not have saved. The latest record is loaded; check it before trying again.");
+        setError(saveError.status === 400 ? saveError.message : "Address review may not have saved. The latest record is loaded; check it before trying again.");
       }
     } finally {
       if (current()) setSavingId(null);

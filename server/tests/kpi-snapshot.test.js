@@ -90,7 +90,8 @@ describe('recordKpiSnapshot', () => {
     expect(byMetric.recurring_autopay_pct).toBe(73.1);
     expect(byMetric.autopay_pct).toBeUndefined();
     expect(byMetric.net_customers).toBe(5);
-    expect(byMetric.net_mrr).toBe(412.5);
+    expect(byMetric.net_plan_revenue).toBe(412.5);
+    expect(byMetric.net_mrr).toBeUndefined();
   });
 
   test('an unavailable metric is stored as null, not 0', async () => {

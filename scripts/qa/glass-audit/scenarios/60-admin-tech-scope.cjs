@@ -65,7 +65,6 @@ const staticGets = (user) => ({
   '/api/admin/projects/types': { types: [] },
   '/api/admin/technicians': { technicians: [{ id: TECH_USER.id, name: TECH_USER.name, role: 'technician' }] },
   '/api/admin/users': { users: [] },
-  '/api/admin/communications/stats': { sms: 0, calls: 0, email: 0 },
   '/api/admin/communications/conversations': { conversations: [], total: 0 },
   '/api/admin/communications/link-library': { links: [] },
   '/api/admin/kpi-targets': { targets: {} },

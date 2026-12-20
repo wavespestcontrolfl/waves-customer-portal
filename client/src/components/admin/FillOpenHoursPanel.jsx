@@ -15,7 +15,7 @@ function candidateActionUrl(item, block) {
   if (item.kind === "lapsed_customer") {
     return `/admin/customers?customerId=${encodeURIComponent(item.customerId || item.id)}`;
   }
-  return `/admin/estimates?estimateId=${encodeURIComponent(item.id)}`;
+  return `/admin/pipeline?tab=estimates&selectedQuote=${encodeURIComponent(item.id)}`;
 }
 
 function candidateActionLabel(kind) {

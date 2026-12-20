@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getAdminAuthToken } from "../../lib/adminAuth";
 import { formatGenericTag } from "../../lib/approved-product-generics";
 import { SPRAYERS, formatMixAmount, partTankOptions, sprayersForMixRates } from "../../lib/protocol-mix-amounts";
@@ -143,13 +143,16 @@ function LawnSection({ selectedKey, selectedMonth, safetyRules, onPlanChange }) 
     return () => controller.abort();
   }, []);
 
-  useEffect(() => {
+  // The tank sheet and Full SOP must lose the last selection together, before paint.
+  useLayoutEffect(() => {
+    setMixPlan(null);
+    onPlanChange(null);
+    setMixError("");
+    setMixLoading(true);
     const controller = new AbortController();
     const params = new URLSearchParams({ track: selectedKey, month: String(selectedMonth), lawnSqft: String(lawnSqft || 0) });
     if (equipmentSystemId) params.set("equipmentSystemId", equipmentSystemId);
     if (selectedConditionalIds.length) params.set("selectedConditionalProductIds", selectedConditionalIds.join(","));
-    setMixLoading(true);
-    setMixError("");
     protocolFetch(`/admin/protocols/lawn-mix?${params.toString()}`, controller.signal)
       .then((d) => { if (!controller.signal.aborted) { setMixPlan(d); onPlanChange(d); } })
       .catch((err) => { if (!controller.signal.aborted) { setMixPlan(null); onPlanChange(null); setMixError(err?.message || "Could not load lawn mix plan."); } })
@@ -168,6 +171,11 @@ function LawnSection({ selectedKey, selectedMonth, safetyRules, onPlanChange }) 
         <label className="block space-y-1"><span className="block text-[14px] font-bold pg-heading">Treatment area (sq ft)</span><input type="number" min="0" step="500" aria-label="Treatment area" value={lawnSqft} onChange={(e) => setLawnSqft(e.target.value)} className="pg-input px-3 tabular-nums" /></label>
         <div className="pg-tile p-3"><div className="text-[14px] font-bold pg-muted">Tank coverage</div><div className="mt-1 text-[14px] tabular-nums">{coverage.length ? coverage.map((l) => <div key={l}>{l}</div>) : fallback}</div></div>
       </div>
+      {!displayPlan && safetyRules.length > 0 && (
+        <ul aria-label="Safety rules" className="pg-danger p-4 list-inside list-disc">
+          {safetyRules.map((rule, i) => <li key={i}>{rule}</li>)}
+        </ul>
+      )}
       {mixError && <div role="alert" className="pg-danger p-3 font-bold pg-danger-text">{mixError}</div>}
       {displayPlan && <LawnConditionalPicker items={displayPlan.items} selectedIds={selectedConditionalIds} onToggle={toggleConditional} />}
       {mixLoading ? <div className="pg-card p-4 pg-muted">Loading</div> : (displayPlan && <ProtocolTankSheet plan={displayPlan} safetyRules={safetyRules} />)}
@@ -296,7 +304,8 @@ function useSearchPrefetch(programs, query, catalogItems, cacheRef, setProgramCa
       return [item.key, payload.track || payload.program];
     })).then((results) => {
       const entries = results.filter((r) => r.status === "fulfilled" && r.value[1]).map((r) => r.value);
-      if (entries.length) setProgramCache((prev) => { const next = new Map(prev); entries.forEach(([k, v]) => next.set(k, v)); return next; });
+      // A directly selected program may have finished while this search was pending.
+      if (entries.length) setProgramCache((prev) => new Map([...entries, ...prev]));
     });
   }, [programs, query, catalogItems, cacheRef, setProgramCache, reloadKey]);
 }

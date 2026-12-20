@@ -1,4 +1,3 @@
-// admin-ui-standard: v1
 import { Button } from '../ui';
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';

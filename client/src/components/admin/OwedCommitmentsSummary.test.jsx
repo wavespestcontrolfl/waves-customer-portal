@@ -47,6 +47,16 @@ describe.each(["call", "sms"])("OwedCommitmentsSummary %s", (source) => {
     expect(screen.queryByText("Call A back")).toBeNull();
     expect(screen.getByText("Call B back")).toBeInTheDocument();
   });
+
+  it("offers Try again when the list does not load", async () => {
+    fetch.mockImplementationOnce(async () => new Response(JSON.stringify({ error: "Server busy" }), { status: 503 }));
+    render(<OwedCommitmentsSummary customerId="A" source={source} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Server busy");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    pending.A();
+    expect(await screen.findByText("Call A back")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });
 
 it("shows the effective callback deadline on the customer summary", async () => {
@@ -112,7 +122,6 @@ describe("SMS follow-up controls", () => {
     vi.stubGlobal("fetch", vi.fn(async () => response({ commitments: [report], enabled: false })));
     render(<OwedCommitmentsSummary customerId="customer-1" source="sms" />);
     await screen.findByText("Send the inspection report");
-    expect(screen.queryByText(/Mark done after verifying completion/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Mark done" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
   });

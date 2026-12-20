@@ -8,7 +8,7 @@
 // its reason), and Send posts the preview's digest: if the list or the cost
 // block changed in between, the server refuses and the panel reloads.
 // Dark behind GATE_RATE_REVIEW — every route answers 404 while it is off.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { adminFetch } from "../../utils/admin-fetch";
 import {
   ActionFeedback, Badge, Button, Card, CardBody, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle,
@@ -98,23 +98,23 @@ function PanelBody({ state, error, view, onRetry }) {
 // when the page saved something the preview depends on (an approval, the
 // cost block), so the preview is read again.
 export default function RateReviewSendPanel({ batchKey, disabled = false, refreshKey = 0, onBusyChange, onChanged }) {
-  const [preview, setPreview] = useState(null);
-  const [state, setState] = useState("loading"); // loading | ready | off | error
-  const [error, setError] = useState("");
+  const [{ state, error, preview }, setRead] = useState({ state: "loading" }); // loading | ready | off | error
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
+  // Only the newest read may land: an approval, a prepare and a cost block save
+  // can each start one, and an older answer would show a list that is gone.
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
     if (!batchKey) return;
-    setState("loading");
+    const seq = ++loadSeq.current;
+    const show = (next) => { if (loadSeq.current === seq) setRead((now) => ({ ...now, ...next })); };
+    show({ state: "loading" });
     try {
-      const data = await adminFetch(`/admin/rate-review/batches/${batchKey}/send-preview`);
-      setPreview(data);
-      setState("ready");
+      show({ state: "ready", preview: await adminFetch(`/admin/rate-review/batches/${batchKey}/send-preview`) });
     } catch (e) {
-      if (e.status === 404) setState("off");
-      else { setError(e.message || "Could not load the send preview."); setState("error"); }
+      show(e.status === 404 ? { state: "off" } : { state: "error", error: e.message || "Could not load the send preview." });
     }
   }, [batchKey, refreshKey]);
 
@@ -129,7 +129,7 @@ export default function RateReviewSendPanel({ batchKey, disabled = false, refres
     setFeedback(null);
     try {
       const data = await adminFetch(`/admin/rate-review/batches/${batchKey}/schedule`, { method: "POST", body: JSON.stringify({}) });
-      setFeedback({ ok: true, text: `${plural(data.created || 0, "notice")} ready to send${data.held?.length ? `, ${data.held.length} held` : ""}.` });
+      setFeedback({ ok: true, text: `${plural(data.created || 0, "notice")} ready to send${data.held?.length ? `; ${plural(data.held.length, "line")} held, the table above says why` : ""}.` });
     } catch (e) {
       setFeedback({ ok: false, text: e.message || "Could not create the notices." });
     } finally {

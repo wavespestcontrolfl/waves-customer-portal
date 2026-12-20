@@ -29,6 +29,25 @@ export function isDeliveryEmailUncertain(delivery) {
   return Boolean(delivery && delivery.channels && delivery.channels.email && delivery.channels.email.uncertain);
 }
 
+// A send with no clean answer (a dropped connection, a server error part way) may still have
+// reached the customer. Only a refusal (4xx) or the server's own "nothing was sent" proves it
+// did not, so only those may leave a send button on screen.
+export function sendMayHaveGoneOut(error) {
+  if (error?.definiteNotSent === true || error?.payload?.code === "nothing_sent") return false;
+  return !(error?.status >= 400 && error.status < 500);
+}
+
+// Who gets what from an invoice + report send. When a third party pays, the server sends the
+// invoice and pay link to that payer and the report alone to the customer.
+export function invoiceDeliveryNote(preview, reportNoun) {
+  const routing = preview?.email_routing;
+  if (!routing?.payer_billed) return `The customer receives the invoice, payment link, and ${reportNoun} now.`;
+  const invoice = routing.payer
+    ? `The invoice goes to ${routing.payer}, who pays for this service.`
+    : "A third party pays for this service, but has no email address on file for the invoice.";
+  return `${invoice} The customer gets only the ${reportNoun}.`;
+}
+
 export function postSendDeliveryAllowsAutoClose(
   delivery,
   { holdReport = false } = {},

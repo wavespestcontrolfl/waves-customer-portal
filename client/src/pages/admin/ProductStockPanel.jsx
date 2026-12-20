@@ -1,11 +1,128 @@
-// Stock history inside an expanded Inventory product, beside the adjustment
-// form. Movement rows carry costs, so the page renders this for an admin only
+// Stock inside an expanded Inventory product: one form for a restock, a
+// physical count, a correction or a loss, and the history those saves add to.
+// Movement rows carry costs, so the page renders this for an admin only
 // (owner 2026-10-03, "narrow").
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Card } from "../../components/ui";
+import { Button, Card, Field, Input, Select } from "../../components/ui";
 import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
 import { formatETDate } from "../../lib/timezone";
-import { LoadRetry, adminFetch } from "./inventoryCompactHelpers";
+import { LoadRetry, adminFetch, unitText } from "./inventoryCompactHelpers";
+
+// One key per draft: the server applies a draft once, so a repeat send (a
+// double tap, a retry after a lost reply) never moves the stock twice.
+function newAdjustmentKey() {
+  return globalThis.crypto?.randomUUID?.()
+    ?? `adj-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+const newDraft = (movementType = "restock", unit = "") => ({
+  movementType, unit, quantity: "", lotNumber: "", reason: "", note: "", idempotencyKey: newAdjustmentKey(),
+});
+
+// A count is what is on the shelf: the server works out the change from the
+// stock it holds at that moment. Every other type sends the change itself.
+function adjustmentBody({ movementType, quantity, ...draft }, stockUnit) {
+  const body = { ...draft, unit: stockUnit || draft.unit };
+  return movementType === "count"
+    ? { ...body, movementType: "correction", setTotal: Number(quantity) }
+    : { ...body, movementType, quantity: Number(quantity) };
+}
+
+function draftProblem({ movementType, quantity, unit }, stockUnit) {
+  if (quantity === "" || !(stockUnit || unit)) return "Amount and unit required";
+  if (movementType === "count" && Number(quantity) < 0) return "A count must be zero or more";
+  return "";
+}
+
+// What the save leaves on hand, worked out as the server does it.
+function stockAfter(onHand, { movementType, quantity }) {
+  if (quantity === "") return null;
+  const amount = Number(quantity);
+  if (movementType === "count") return amount;
+  return Number(((onHand ?? 0) + (movementType === "damaged_lost" ? -amount : amount)).toFixed(4));
+}
+
+function useStockDraft({ product, showToast, onSaved }) {
+  const [draft, setDraft] = useState(() => newDraft());
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const save = async () => {
+    // One send at a time: a second tap while the first is saving does nothing.
+    if (savingRef.current) return;
+    const problem = draftProblem(draft, product.inventoryUnit);
+    if (problem) {
+      showToast?.(problem);
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      await adminFetch(`/admin/inventory/${product.id}/adjust`, {
+        method: "POST",
+        body: JSON.stringify(adjustmentBody(draft, product.inventoryUnit)),
+      });
+      showToast?.(draft.movementType === "count" ? "Count saved" : "Inventory adjusted");
+      setDraft(newDraft(draft.movementType, draft.unit));
+      await onSaved();
+    } catch (e) {
+      // A failure keeps the draft's key, so sending it again cannot apply it
+      // twice. A 409 ends the draft (its key was already saved with other
+      // values, or the save did not verify): start a new one, show the history.
+      if (e.status !== 409) {
+        showToast?.(`Failed: ${e.message}`);
+        return;
+      }
+      showToast?.("Not applied. Check Movement History: an earlier send of this adjustment may already be saved.");
+      setDraft((d) => ({ ...d, quantity: "", idempotencyKey: newAdjustmentKey() }));
+      await onSaved();
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+  return { draft, setDraft, saving, save };
+}
+
+function StockAdjustment({ product, showToast, onSaved }) {
+  const { draft, setDraft, saving, save } = useStockDraft({ product, showToast, onSaved });
+  const set = (field) => (e) => setDraft((d) => ({ ...d, [field]: e.target.value }));
+  const { inventoryOnHand: onHand, inventoryUnit: stockUnit } = product;
+  const isCount = draft.movementType === "count";
+  const after = stockAfter(onHand, draft);
+  return (
+    <Card className="p-3">
+      <div className="text-ui-body text-ink-secondary mb-[8px]">Manual Adjustment</div>
+      <div className="grid grid-cols-2 gap-[8px]">
+        <Field label="Type" className="col-span-full">
+          <Select value={draft.movementType} onChange={set("movementType")}>
+            <option value="restock">Restock</option>
+            <option value="count">Count (set total)</option>
+            <option value="correction">Correction</option>
+            <option value="damaged_lost">Damaged/Lost</option>
+          </Select>
+        </Field>
+        {/* The server takes the product's own stock unit and refuses any other,
+            so a unit is asked for only when the product has none yet. An iPhone
+            decimal pad has no minus key, and a correction can be negative. */}
+        <Field label={`${isCount ? "Counted total" : "Amount"}${stockUnit ? ` (${unitText(stockUnit)})` : ""}`} className={stockUnit ? "col-span-full" : ""}>
+          <Input value={draft.quantity} onChange={set("quantity")} type="number" step="0.0001"
+            inputMode={draft.movementType === "correction" ? undefined : "decimal"} />
+        </Field>
+        {!stockUnit && <Field label="Unit"><Input value={draft.unit} onChange={set("unit")} /></Field>}
+        {after != null && (
+          <div className="col-span-full text-ui-body u-nums">
+            On hand {onHand ?? "not set"} → <strong>{after}</strong> {unitText(stockUnit || draft.unit)}
+          </div>
+        )}
+        <Field label="Lot number"><Input value={draft.lotNumber} onChange={set("lotNumber")} /></Field>
+        <Field label="Reason"><Input value={draft.reason} onChange={set("reason")} /></Field>
+        <Field label="Note" className="col-span-full"><Input value={draft.note} onChange={set("note")} /></Field>
+      </div>
+      <Button onClick={save} variant="primary" className="mt-[8px] w-full" disabled={saving}>
+        {saving ? "Applying…" : isCount ? "Save count" : "Apply Adjustment"}
+      </Button>
+    </Card>
+  );
+}
 
 const movementLabel = (type) =>
   type === "damaged_lost" ? "Damaged/Lost" : String(type || "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
@@ -16,7 +133,7 @@ function movementAmount({ stockBefore, stockAfter: left, quantity, unit }) {
   if (quantity == null) return "—";
   const moved = stockBefore == null || left == null ? 0 : Math.sign(left - stockBefore);
   const amount = moved ? `${moved > 0 ? "+" : "-"}${Math.abs(quantity)}` : quantity;
-  return `${amount} ${unit || ""}`.trim();
+  return `${amount} ${unitText(unit)}`.trim();
 }
 
 const MOVEMENTS_SHOWN = 10;
@@ -50,7 +167,7 @@ function MovementList({ movements }) {
   );
 }
 
-function useMovements(productId, refreshId, saves) {
+function useMovements(productId, refreshId) {
   const [state, setState] = useState({ movements: [], loading: true, error: null });
   const sequence = useRef(0);
   const load = useCallback(async () => {
@@ -69,17 +186,21 @@ function useMovements(productId, refreshId, saves) {
   useEffect(() => {
     void load();
     return () => { sequence.current += 1; };
-  }, [load, refreshId, saves]);
+  }, [load, refreshId]);
   return { ...state, load };
 }
 
-export default function ProductStockPanel({ product, saves, children }) {
+export default function ProductStockPanel({ product, showToast, onInventoryChanged }) {
   const { lastMutation } = useIntelligenceBarActions();
   const refreshId = lastMutation?.product_id === product.id ? lastMutation.id : null;
-  const { movements, loading, error, load } = useMovements(product.id, refreshId, saves);
+  const { movements, loading, error, load } = useMovements(product.id, refreshId);
+  const onSaved = async () => {
+    await load();
+    onInventoryChanged?.();
+  };
   return (
     <div className="grid grid-cols-1 md:grid-cols-[minmax(260px,380px)_minmax(0,1fr)] gap-[12px] mt-[14px]">
-      {children}
+      <StockAdjustment product={product} showToast={showToast} onSaved={onSaved} />
       <Card className="p-3 min-w-[0px]">
         <div className="text-ui-body text-ink-secondary mb-[8px]">Movement History</div>
         {loading && <div className="text-ink-secondary text-ui-body">Loading movements...</div>}

@@ -6,8 +6,12 @@ export function Table({ className, containerClassName, overflow = 'auto', layout
   const containerRef = useRef(null);
   const [scrollable, setScrollable] = useState(false);
   useEffect(() => {
+    if (overflow === 'visible') {
+      setScrollable(false);
+      return undefined;
+    }
     const container = containerRef.current;
-    const update = () => setScrollable(overflow !== 'visible' && container.scrollWidth > container.clientWidth + 1);
+    const update = () => setScrollable(container.scrollWidth > container.clientWidth + 1);
     update();
     if (typeof ResizeObserver === 'undefined') {
       window.addEventListener('resize', update);
