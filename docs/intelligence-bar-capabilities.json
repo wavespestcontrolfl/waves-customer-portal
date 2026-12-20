@@ -43297,7 +43297,7 @@
       "module": "email",
       "ui": {
         "file": "client/src/pages/admin/email/useEmailInbox.js",
-        "line": 283,
+        "line": 491,
         "handler": "handleDownloadAttachment"
       },
       "operation": {
@@ -43306,8 +43306,13 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "IZHJQsb0tf38AgcGvSRyqUXt9q3pM3DMigm9UMMJRwk",
-      "status": "unmapped",
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "status": "reviewed_unmapped",
+      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
+      "reviewedFingerprint": "2ND87Yyg3GBWkG5fOdjNx1Pn1foAT9ViVZ_GAfwEd_I",
+      "exception": {
+        "review": "Admin audit, Email behaviour fixes (2026-12-19)",
+        "reason": "Same attachment read behind the same click; the file is saved through the app's own share step on a phone. No write."
+      }
     },
     {
       "id": "fd2f37e3eb46be0adffb2f2e",
