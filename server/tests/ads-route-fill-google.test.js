@@ -319,3 +319,64 @@ describe('syncCampaignZipTargets', () => {
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('read-back mismatch'));
   });
 });
+
+describe('pauseCampaign with verifyReadback', () => {
+  beforeEach(() => {
+    mockCustomer.mutateResources = jest.fn().mockResolvedValue({});
+  });
+  afterEach(() => {
+    delete mockCustomer.mutateResources;
+  });
+
+  test('pauses an active campaign and verifies PAUSED on read-back', async () => {
+    mockCustomer.query
+      .mockResolvedValueOnce([{ campaign: { id: 9000000001, status: enums.CampaignStatus.ENABLED } }])
+      .mockResolvedValueOnce([{ campaign: { id: 9000000001, status: enums.CampaignStatus.PAUSED } }]);
+    const out = await GoogleAds.pauseCampaign('9000000001', { verifyReadback: true });
+    expect(out).toEqual({
+      success: true,
+      verified: true,
+      platformCampaignId: '9000000001',
+      status: 'paused',
+      previousStatus: 'active',
+    });
+    expect(mockCustomer.mutateResources).toHaveBeenCalledTimes(1);
+  });
+
+  test('no-ops without mutating when campaign is already PAUSED on Google', async () => {
+    mockCustomer.query.mockResolvedValueOnce([{ campaign: { id: 9000000001, status: enums.CampaignStatus.PAUSED } }]);
+    const out = await GoogleAds.pauseCampaign('9000000001', { verifyReadback: true });
+    expect(out).toEqual({
+      success: true,
+      noop: true,
+      verified: true,
+      platformCampaignId: '9000000001',
+      status: 'paused',
+      previousStatus: 'paused',
+    });
+    expect(mockCustomer.mutateResources).not.toHaveBeenCalled();
+  });
+
+  test('reports mutated + readbackFailed when campaign still reads ENABLED or read-back throws', async () => {
+    mockCustomer.query
+      .mockResolvedValueOnce([{ campaign: { id: 9000000001, status: enums.CampaignStatus.ENABLED } }])
+      .mockResolvedValueOnce([{ campaign: { id: 9000000001, status: enums.CampaignStatus.ENABLED } }]);
+    const mismatch = await GoogleAds.pauseCampaign('9000000001', { verifyReadback: true });
+    expect(mismatch).toEqual({
+      success: false,
+      mutated: true,
+      readbackFailed: true,
+      platformCampaignId: '9000000001',
+      status: 'unknown',
+      previousStatus: 'active',
+    });
+
+    mockCustomer.query
+      .mockResolvedValueOnce([{ campaign: { id: 9000000001, status: enums.CampaignStatus.ENABLED } }])
+      .mockRejectedValueOnce(new Error('timeout'));
+    const readbackErr = await GoogleAds.pauseCampaign('9000000001', { verifyReadback: true });
+    expect(readbackErr).toMatchObject({ success: false, mutated: true, readbackFailed: true });
+
+    expect(await GoogleAds.pauseCampaign('bad-id', { verifyReadback: true })).toBeNull();
+  });
+});
