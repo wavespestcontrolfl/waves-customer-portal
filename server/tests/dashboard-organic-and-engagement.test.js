@@ -181,6 +181,7 @@ describe('admin-dashboard /organic-traffic and /report-engagement routes', () =>
         expected: { usd: 16500, week_start: '2026-12-21' },
       },
       weeks: [{ week_start: '2026-12-07' }],
+      missing: [],
     });
     const res = await invokeGet('/cash-runway');
     expect(res.status).toBe(200);
@@ -192,5 +193,12 @@ describe('admin-dashboard /organic-traffic and /report-engagement routes', () =>
     });
     expect(res.body.weeks).toBeUndefined();
     expect(typeof res.body.fetched_at).toBe('string');
+  });
+
+  test.each(['balance_unavailable', 'card_balance_unavailable'])('GET /cash-runway sends no card balance when the forecast reports %s', async (kind) => {
+    mockLoadForecastInput.mockResolvedValueOnce({});
+    mockComputeForecast.mockReturnValueOnce({ opening: { bank_usd: 18500, card_owed_usd: 0, partial: true }, missing: [{ kind }] });
+    const res = await invokeGet('/cash-runway');
+    expect(res.body.opening).toEqual({ bank_usd: 18500, card_owed_usd: null, partial: true });
   });
 });

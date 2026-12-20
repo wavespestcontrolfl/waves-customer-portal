@@ -80,12 +80,10 @@ export default function FillOpenHoursPanel() {
   const toggle = () => {
     const next = !open;
     setOpen(next);
-    if (next && !board && !loading) {
-      void loadBoard("GET");
-    }
+    if (next && !board && !loading) void loadBoard("GET");
   };
 
-  const blocks = Array.isArray(board?.blocks) ? board.blocks : [];
+  const { blocks = [], fillError, winbackFailed } = board || {};
   const winbackAll = blocks.flatMap((b) => (Array.isArray(b.winbackCandidates) ? b.winbackCandidates : []));
   const expiredCount = winbackAll.filter((item) => item.kind === "expired_quote").length;
   const lapsedCount = winbackAll.filter((item) => item.kind === "lapsed_customer").length;
@@ -137,11 +135,12 @@ export default function FillOpenHoursPanel() {
               {error}
             </ActionFeedback>
           ) : null}
-          {board?.fillError ? (
-            <ActionFeedback error onRetry={() => void loadBoard("POST")} className="mb-3">
-              Could not match nearby quotes, leads, or visits right now ({board.fillError}).
-            </ActionFeedback>
-          ) : null}
+          {[
+            fillError && `Could not match nearby quotes, leads, or visits right now (${fillError}).`,
+            winbackFailed && "Expired quotes and lapsed customers could not be checked.",
+          ].filter(Boolean).map((text) => (
+            <ActionFeedback key={text} error onRetry={() => void loadBoard("POST")} className="mb-3">{text}</ActionFeedback>
+          ))}
           {loading && !board ? <ActionFeedback>Checking open route hours and nearby matches…</ActionFeedback> : null}
           {board && blocks.length === 0 ? (
             <p className="text-sm text-ink-secondary m-0">No open route blocks of 1+ hour in the next 7 days.</p>
@@ -177,7 +176,7 @@ export default function FillOpenHoursPanel() {
                     <Badge tone="neutral">{block.openSpan} open</Badge>
                   </div>
                   {items.length === 0 ? (
-                    board?.fillError && filter === "open" || (board?.fillError && filter === "all" && block.candidates.length === 0 && items.length === 0) ? null : (
+                    fillError || winbackFailed ? null : (
                       <p className="text-sm text-ink-secondary m-0">No close fit matched this block yet.</p>
                     )
                   ) : (

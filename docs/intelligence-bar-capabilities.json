@@ -47082,14 +47082,6 @@
           ]
         },
         {
-          "line": 1519,
-          "method": "GET",
-          "path": "/lead-source",
-          "guards": [
-            "dashboardCache"
-          ]
-        },
-        {
           "line": 1528,
           "method": "GET",
           "path": "/service-mix",
