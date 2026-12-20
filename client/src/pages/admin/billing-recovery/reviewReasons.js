@@ -2,16 +2,15 @@ import { fmtMoney } from "../../../lib/money";
 
 // Why the server wants a person to look before billing (`review_reasons`, from
 // reviewReasons in server/routes/admin-billing-recovery.js). `label` is the tag
-// on the visit's row; `check` is what to confirm before the draft is made. A
-// part-paid visit is not here: the server refuses its draft, so its row points
-// to Invoices instead.
+// on the visit's row; `check` is what to confirm before the draft is made. Two
+// reasons offer no draft: a part-paid visit (the server refuses it, so its row
+// points to Invoices) and a prepay check that failed (the row checks again).
 const REASONS = {
   prepay_bill: {
-    check: (visit) => `Prepay bill ${visit.prepay_invoice_number} already covers this visit. A draft would bill it a second time. Use Billed elsewhere instead.`,
+    check: (visit) => `Prepay bill ${visit.prepay_invoice_number} covers this visit, so a draft would bill it a second time. Use Billed elsewhere, unless that prepay bill is wrong.`,
   },
   prepay_unchecked: {
-    label: () => "Prepay not checked",
-    check: () => "The prepay check failed, so a prepay bill may already cover this visit. Reload the page to check again before billing.",
+    label: () => "Prepay check failed",
   },
   ended_prepay: {
     label: () => "Old annual prepay",

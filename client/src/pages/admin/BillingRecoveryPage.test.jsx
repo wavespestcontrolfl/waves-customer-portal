@@ -134,8 +134,7 @@ describe("BillingRecoveryPage create draft step", () => {
   };
 
   it.each([
-    ["prepay_bill", { prepay_invoice_number: "WPC-TEST-0700" }, "Prepay bill WPC-TEST-0700 already covers this visit. A draft would bill it a second time."],
-    ["prepay_unchecked", {}, "a prepay bill may already cover this visit"],
+    ["prepay_bill", { prepay_invoice_number: "WPC-TEST-0700" }, "Prepay bill WPC-TEST-0700 covers this visit, so a draft would bill it a second time."],
     ["ended_prepay", { prepaid: 129 }, "Confirm the customer has not already paid for it."],
     ["per_application", { billing_mode: "per_application", monthly_rate: 55 }, "Confirm completion billing really did miss this visit."],
     ["monthly", { monthly_rate: 55 }, "Has a monthly rate ($55.00)."],
@@ -153,6 +152,22 @@ describe("BillingRecoveryPage create draft step", () => {
     await waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
     expect(posts(fetchMock)[0]).toEqual(["/api/admin/billing-recovery/visit-2/bill", expect.objectContaining({ body: "{}" })]);
     expect(await screen.findByText("Draft invoice created. Review and send it from Invoices.")).toBeInTheDocument();
+  });
+
+  it("offers no draft while the prepay check has failed, and checks again from the row", async () => {
+    const fetchMock = mockReads({ review: [reviewVisit({ review_reasons: ["prepay_unchecked"] })] });
+    renderPage();
+    const table = () => within(screen.getByRole("table", { name: "Needs review visits" }));
+    await screen.findByText("Prepay check failed");
+    expect(table().queryByRole("button", { name: "Create draft" })).not.toBeInTheDocument();
+    const answer = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url, options) => (String(url).includes("/leaks?")
+      ? response({ ...payloads.leaks, leaks: [], needs_review: [reviewVisit({ review_reasons: ["monthly"], monthly_rate: 55 })] })
+      : answer(url, options)));
+    fireEvent.click(table().getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(table().getByRole("button", { name: "Create draft" })).toBeEnabled());
+    expect(screen.queryByText("Prepay check failed")).not.toBeInTheDocument();
+    expect(posts(fetchMock)).toHaveLength(0);
   });
 
   it("offers a part-paid visit only what the server accepts: an invoice by hand, or the bill that covers it", async () => {
@@ -281,23 +296,25 @@ describe("BillingRecoveryPage section reads", () => {
     const refresh = deferred();
     const fetchMock = mockReads();
     const answer = fetchMock.getMockImplementation();
-    // Completing a status-only visit makes its invoice, so its link counts as an action too.
+    // Completing a status-only visit makes its invoice, and a part-paid one is billed by hand, so their links count as actions too.
     const statusOnly = { ...payloads.leaks.leaks[0], scheduled_service_id: "visit-status-only", customer: "Status Customer", leak_kind: "completed_no_service_record", billable: false };
+    const partPaid = { ...payloads.leaks.needs_review[0], scheduled_service_id: "visit-part-paid", customer: "Part Paid Customer", review_reasons: ["partial_prepay"], prepaid: 50 };
     let leakCalls = 0;
     fetchMock.mockImplementation(async (url, options) => {
       if (!String(url).includes("/leaks?")) return answer(url, options);
-      return ++leakCalls === 2 ? refresh.promise : response({ ...payloads.leaks, leaks: [...payloads.leaks.leaks, statusOnly] });
+      return ++leakCalls === 2 ? refresh.promise : response({ ...payloads.leaks, leaks: [...payloads.leaks.leaks, statusOnly], needs_review: [...payloads.leaks.needs_review, partPaid] });
     });
     renderPage();
     expect(await screen.findByRole("link", { name: "Open completion" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open invoices" })).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "Create draft" })[0]);
     await waitFor(() => expect(leakCalls).toBe(2));
     expect(screen.getByText("Queue Customer")).toBeInTheDocument();
     expect(screen.getByText("Review Customer")).toBeInTheDocument();
-    for (const name of ["Create draft", "Billed elsewhere", "Mark free", "Open completion"]) {
+    for (const name of ["Create draft", "Billed elsewhere", "Mark free", "Open completion", "Open invoices"]) {
       for (const button of screen.getAllByRole("button", { name })) expect(button).toBeDisabled();
     }
-    expect(screen.queryByRole("link", { name: "Open completion" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Open (completion|invoices)$/ })).not.toBeInTheDocument();
     await act(async () => { refresh.resolve(response({ ...payloads.leaks, leaks: [] })); await refresh.promise; });
     await waitFor(() => expect(screen.queryByText("Queue Customer")).not.toBeInTheDocument());
     expect(screen.getByText("Review Customer")).toBeInTheDocument();

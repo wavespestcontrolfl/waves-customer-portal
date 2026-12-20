@@ -115,17 +115,13 @@ function openVisitDialog(event, open, visit) {
   open(visit);
 }
 
-// Completing the visit makes its invoice, so this link waits like the buttons do.
-function CompletionLink({ visit, busy }) {
-  if (busy) return <Button variant="secondary" className="money-visit-primary-action" disabled>Open completion</Button>;
+// A link that leads to this visit's invoice waits like the buttons do.
+function ActionLink({ busy, children, ...link }) {
+  if (busy) return <Button variant="secondary" className="money-visit-primary-action" disabled>{children}</Button>;
   return (
-            <a
-              href={completionDeepLink(visit)}
-              className={cn(buttonStyles({ variant: "secondary", density: "comfortable" }), "money-visit-primary-action")}
-              title="Opens this visit's completion on the dispatch day — completing it mints the service record and invoice"
-            >
-              Open completion
-            </a>
+    <a className={cn(buttonStyles({ variant: "secondary", density: "comfortable" }), "money-visit-primary-action")} {...link}>
+      {children}
+    </a>
   );
 }
 
@@ -133,6 +129,8 @@ const isStatusOnly = (visit) => visit.leak_kind === "completed_no_service_record
 // The server refuses Create draft and Mark free on a part-paid visit: only an
 // invoice made by hand applies the payment.
 const isPartPaid = (visit) => !!visit.review_reasons?.includes("partial_prepay");
+// No draft until the prepay check works: a prepay bill may already cover the visit.
+const isPrepayUnchecked = (visit) => !!visit.review_reasons?.includes("prepay_unchecked");
 
 function ReviewTags({ visit }) {
   const tags = reviewTags(visit);
@@ -141,15 +139,17 @@ function ReviewTags({ visit }) {
   );
 }
 
-function BillAction({ visit, busy, billing, onBill }) {
-  if (isStatusOnly(visit)) return <CompletionLink visit={visit} busy={busy} />;
+function BillAction({ visit, busy, billing, onBill, onCheckAgain }) {
+  if (isStatusOnly(visit)) return (
+    <ActionLink busy={busy} href={completionDeepLink(visit)} title="Opens this visit's completion on the dispatch day — completing it mints the service record and invoice">
+      Open completion
+    </ActionLink>
+  );
+  if (isPrepayUnchecked(visit)) return (
+    <Button variant="secondary" className="money-visit-primary-action" disabled={busy} onClick={onCheckAgain}>Check again</Button>
+  );
   if (isPartPaid(visit)) return (
-    <a
-      href={`/admin/invoices?customerId=${encodeURIComponent(visit.customer_id)}`}
-      className={cn(buttonStyles({ variant: "secondary", density: "comfortable" }), "money-visit-primary-action")}
-    >
-      Open invoices
-    </a>
+    <ActionLink busy={busy} href={`/admin/invoices?customerId=${encodeURIComponent(visit.customer_id)}`}>Open invoices</ActionLink>
   );
   return (
             <Button
@@ -165,7 +165,7 @@ function BillAction({ visit, busy, billing, onBill }) {
   );
 }
 
-function VisitRow({ visit, busy, billing, error, onBill, onFree, onElsewhere }) {
+function VisitRow({ visit, busy, billing, error, onBill, onCheckAgain, onFree, onElsewhere }) {
   const statusOnly = isStatusOnly(visit);
   const ago = daysSince(visit.completed_at);
   return (
@@ -207,7 +207,7 @@ function VisitRow({ visit, busy, billing, error, onBill, onFree, onElsewhere }) 
       <td className="money-visit-price">{visit.price == null ? "—" : formatMoney(visit.price)}</td>
       <td className="money-visit-actions-cell">
         <div className="money-visit-actions">
-          <BillAction visit={visit} busy={busy} billing={billing} onBill={onBill} />
+          <BillAction visit={visit} busy={busy} billing={billing} onBill={onBill} onCheckAgain={onCheckAgain} />
           {/* A status-only visit must finish its closeout first (the server refuses). */}
           {!statusOnly && (
             <button
@@ -237,7 +237,7 @@ function VisitRow({ visit, busy, billing, error, onBill, onFree, onElsewhere }) 
 }
 
 // `stale`: the rows may already be handled. Billing waits for a finished, good read.
-function VisitTable({ label, visits, stale, busyId, freeFor, elsewhereFor, rowError, onBill, onFree, onElsewhere }) {
+function VisitTable({ label, visits, stale, busyId, freeFor, elsewhereFor, rowError, onBill, onCheckAgain, onFree, onElsewhere }) {
   return (
     <table className="money-visit-table" aria-label={label}>
       <thead className="sr-only"><tr><th>Customer &amp; visit</th><th>Price</th><th>Action</th></tr></thead>
@@ -245,7 +245,7 @@ function VisitTable({ label, visits, stale, busyId, freeFor, elsewhereFor, rowEr
         <VisitRow key={visit.scheduled_service_id} visit={visit} busy={!!busyId || stale}
           billing={busyId === visit.scheduled_service_id && !freeFor && !elsewhereFor}
           error={rowError?.id === visit.scheduled_service_id ? rowError.message : null}
-          onBill={onBill} onFree={onFree} onElsewhere={onElsewhere} />
+          onBill={onBill} onCheckAgain={onCheckAgain} onFree={onFree} onElsewhere={onElsewhere} />
       ))}</tbody>
     </table>
   );
@@ -300,7 +300,7 @@ function VisitQueues({ read, onBill, onReview, ...rowProps }) {
           title="Needs review"
           right={read.current ? countLabel(review.length, "visit") : undefined}
         >
-          <VisitTable label="Needs review visits" visits={review} stale={!read.current} onBill={onReview} {...rowProps} />
+          <VisitTable label="Needs review visits" onCheckAgain={read.load} visits={review} stale={!read.current} onBill={onReview} {...rowProps} />
         </MoneySectionCard>
       )}
     </>
