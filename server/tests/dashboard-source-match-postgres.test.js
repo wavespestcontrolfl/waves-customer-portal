@@ -122,6 +122,8 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     const left = { active: false, pipeline_stage: 'churned', pipeline_stage_changed_at: new Date(), member_since: dayFromToday(-200) };
     await customer({ ...left, monthly_rate: null, churn_mrr: 65 }); // cancelled: the wind-down cleared the rate
     await customer({ ...left, monthly_rate: 40, churn_mrr: 40 }); // older cancellation that kept it: counted once
+    // Left months ago and moved to dormant now: lost then, not a second time now.
+    await customer({ ...left, pipeline_stage: 'dormant', churned_at: dayFromToday(-90), monthly_rate: null, churn_mrr: 70 });
     await customer({ monthly_rate: 59, member_since: today });
     await customer({ monthly_rate: 80, member_since: dayFromToday(-200), churn_mrr: 30 }); // came back: not a loss
     await customer({ ...testAccount(), ...left, monthly_rate: null, churn_mrr: 500 });

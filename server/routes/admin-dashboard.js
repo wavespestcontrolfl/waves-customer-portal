@@ -592,7 +592,8 @@ const PLAN_RATE_SQL = 'COALESCE(NULLIF(monthly_rate, 0), churn_mrr, 0)';
 // Cohort = converted before start, not deleted before start, and still active or churned/dormant on/after start.
 async function queryCoreRetention(start) {
   try {
-    const departedInWindow = `pipeline_stage_changed_at >= ${ET_MIDNIGHT_TS}`;
+    // The day a customer left, as recurring-plans-bridge.js reads it: a later move to dormant is not a second loss.
+    const departedInWindow = "COALESCE(churned_at, (pipeline_stage_changed_at AT TIME ZONE 'America/New_York')::date) >= ?";
     const cohort = () => db('customers')
       .modify(whereNotInternalTestCustomer, 'customers.id')
       .whereRaw(`${CONVERSION_DATE_SQL} < ?`, [start])
@@ -604,7 +605,7 @@ async function queryCoreRetention(start) {
           this.where('active', true).whereIn('pipeline_stage', CUSTOMER_STAGES);
         })
           .orWhere(function leftDuringWindow() {
-            this.whereIn('pipeline_stage', ['churned', 'dormant']).whereRaw(departedInWindow, [etDayStart(start)]);
+            this.whereIn('pipeline_stage', ['churned', 'dormant']).whereRaw(departedInWindow, [start]);
           });
       });
 
