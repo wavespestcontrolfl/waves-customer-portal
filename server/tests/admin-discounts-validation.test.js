@@ -144,11 +144,11 @@ describe('saving a discount opened on an older copy', () => {
     id: 'discount-1', discount_key: 'sample', name: 'Sample', discount_type: 'percentage', amount: '5.00',
     is_active: true, updated_at: new Date('2026-12-19T15:00:00.456Z'),
   };
-  const { handle } = discountsRouter.stack
-    .find((layer) => layer.route?.path === '/:id' && layer.route.methods.put).route.stack.at(-1);
+  const route = (method) => discountsRouter.stack
+    .find((layer) => layer.route?.path === '/:id' && layer.route.methods[method]).route.stack.at(-1).handle;
   let written;
 
-  async function save(body, current = row) {
+  async function save(body, current = row, method = 'put') {
     written = null;
     const query = {
       where: () => query,
@@ -163,7 +163,7 @@ describe('saving a discount opened on an older copy', () => {
     const res = { statusCode: 200 };
     res.status = (code) => { res.statusCode = code; return res; };
     res.json = (payload) => { res.body = payload; return res; };
-    await handle({ params: { id: row.id }, body }, res, (err) => { throw err; });
+    await route(method)({ params: { id: row.id }, body }, res, (err) => { throw err; });
     return res;
   }
 
@@ -178,6 +178,15 @@ describe('saving a discount opened on an older copy', () => {
     expect((await save({ amount: 50, expected_updated_at: row.updated_at.toISOString() })).statusCode).toBe(200);
     expect(written).toMatchObject({ amount: 50 });
     expect((await save({ is_active: false })).statusCode).toBe(200);
+    expect(written).toMatchObject({ is_active: false });
+  });
+
+  test('a delete follows the same rule', async () => {
+    const remove = (opened) => save({ expected_updated_at: opened }, row, 'delete');
+    expect(await remove('2026-12-19T14:00:00.000Z')).toMatchObject({ statusCode: 409, body: { code: 'record_changed' } });
+    expect(await remove('yesterday')).toMatchObject({ statusCode: 400, body: { error: 'expected_updated_at must be a date' } });
+    expect(written).toBeNull();
+    expect((await remove(row.updated_at.toISOString())).statusCode).toBe(200);
     expect(written).toMatchObject({ is_active: false });
   });
 

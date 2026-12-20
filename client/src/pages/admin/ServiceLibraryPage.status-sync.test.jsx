@@ -61,12 +61,13 @@ const base = {
   is_archived: false,
 };
 
-async function openService() {
+async function openService(view) {
   render(
     <MemoryRouter initialEntries={["/admin/service-library"]}>
       <ServiceLibraryPage />
     </MemoryRouter>,
   );
+  if (view) fireEvent.click(await screen.findByRole("button", { name: view }));
   fireEvent.click(await screen.findByText(base.name));
 }
 
@@ -88,7 +89,6 @@ function holdRequests() {
   return held;
 }
 
-// Saves wait their turn, so a request goes out just after the tap.
 const tap = (name) => act(async () => fireEvent.click(screen.getByRole("button", { name })));
 
 function typeNameAndSave(name) {
@@ -205,24 +205,24 @@ describe("ServiceLibraryPage status sync", () => {
     expect(puts).toEqual([]);
   });
 
-  it("does not move an edit typed during a save onto a copy someone else saved next", async () => {
+  it.each([
+    ["the list reloads", async () => {}],
+    ["the list reloads while a status switch runs", () => tap(/Active/)],
+  ])("does not move an edit onto a copy someone else saved when %s", async (_when, alongside) => {
+    vi.spyOn(window, "alert").mockImplementation(() => {});
     stubCatalog({ ...base, base_price: "45.00" });
     await openService();
-    const catalogFetch = fetch;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url, options) => {
-        if (!options?.method) writeRow({ base_price: "55.00" });
-        else fireEvent.change(screen.getByRole("spinbutton", { name: "Price" }), { target: { value: "50" } });
-        return catalogFetch(url, options);
-      }),
-    );
-    await renameAndSave();
+    const requests = holdRequests();
+    await typeNameAndSave("Renamed Service");
+    await requests[0].release();
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Price" }), { target: { value: "50" } });
+    writeRow({ base_price: "55.00" });
+    await alongside();
+    for (let next = 1; next < requests.length; next += 1) await requests[next].release();
 
-    expect(await screen.findByRole("button", { name: "Load the latest" })).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(STALE);
+    expect(screen.getByRole("button", { name: "Load the latest" })).toBeEnabled();
     expect(puts).toEqual([{ name: "Renamed Service" }]);
-    expect(rows[0].base_price).toBe("55.00");
   });
 
   it("ignores a reload that was read before the latest save", async () => {
@@ -262,24 +262,28 @@ describe("ServiceLibraryPage status sync", () => {
     expect(rows[0]).toMatchObject({ name: "Renamed Service", is_active: false });
   });
 
-  it("keeps a price put back during its own save, whatever an older reload shows first", async () => {
-    stubCatalog({ ...base, base_price: "45.00" });
+  it("follows a status switch when the save that ran beside its reload fails", async () => {
+    stubCatalog(base);
+    const catalogFetch = fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url, options) =>
+        options?.body?.includes("Refused")
+          ? { ok: false, status: 400, json: async () => ({ error: "That name is taken" }) }
+          : catalogFetch(url, options),
+      ),
+    );
     await openService();
-    const price = () => screen.getByRole("spinbutton", { name: "Price" });
     const requests = holdRequests();
     await tap(/Active/);
     await requests[0].release();
-    fireEvent.change(price(), { target: { value: "50" } });
-    await tap("Save Changes");
-    await requests[2].handle();
-    fireEvent.change(price(), { target: { value: "45" } });
-    // The reload after the switch now shows the 50, before the save has answered.
-    for (const next of [1, 2, 3]) await requests[next].release();
+    await typeNameAndSave("Refused Name");
+    for (const next of [1, 2]) await requests[next].release();
 
-    expect(price()).toHaveValue(45);
-    await tap("Save Changes");
-    await requests[4].release();
-    expect(puts).toEqual([{ is_active: false }, { base_price: 50 }, { base_price: 45 }]);
+    expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked();
+    expect(screen.getByRole("alert")).toHaveTextContent("That name is taken");
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Refused Name");
+    expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
   });
 
   it("does not call a status switch that has no answer yet someone else's change", async () => {
@@ -293,28 +297,29 @@ describe("ServiceLibraryPage status sync", () => {
     await requests[2].handle();
     await requests[1].release();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
 
     for (const next of [2, 3]) await requests[next].release();
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Second");
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
   });
 
-  it("saves both when the header is switched while the form is still saving", async () => {
-    vi.spyOn(window, "alert").mockImplementation(() => {});
-    stubCatalog(base);
-    await openService();
+  it.each([
+    ["a save", base, () => typeNameAndSave("Renamed Service")],
+    ["a status switch", base, () => tap(/Active/)],
+    ["an archive", base, () => tap("Archive service")],
+    ["a restore", { ...base, is_active: false, is_archived: true }, () => tap("Restore service")],
+  ])("locks the whole pane while %s runs, so no second write starts and nothing typed is lost", async (_what, row, start) => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    stubCatalog(row);
+    await openService(row.is_archived && /^Archived/);
     const requests = holdRequests();
-    await typeNameAndSave("Renamed Service");
-    await tap(/Active/);
-    expect(requests).toHaveLength(1);
-    await requests[0].release();
-    // The form's reload, then the switch that waited for the save.
-    for (let next = 1; next < requests.length; next += 1) await requests[next].release();
+    await start();
+    const pane = within(screen.getByRole("region", { name: "Service details" }));
+    for (const control of [pane.getByRole("textbox", { name: "Name" }), ...pane.getAllByRole("button")])
+      expect(control).toBeDisabled();
 
-    expect(puts).toEqual([{ name: "Renamed Service" }, { is_active: false }]);
-    expect(window.alert).not.toHaveBeenCalled();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await requests[0].release();
+    for (const box of pane.queryAllByRole("textbox", { name: "Name" })) expect(box).toBeEnabled();
   });
 
   it("archives only the copy on the screen, and shows the newer one when there is one", async () => {
@@ -331,21 +336,6 @@ describe("ServiceLibraryPage status sync", () => {
     await tap("Archive service");
     expect(rows[0].is_archived).toBe(true);
     expect(await screen.findByText("Archived")).toBeInTheDocument();
-  });
-
-  it("archives after a save that is still running, on the copy that save made", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    vi.spyOn(window, "alert").mockImplementation(() => {});
-    stubCatalog(base);
-    await openService();
-    const requests = holdRequests();
-    await typeNameAndSave("Renamed Service");
-    await tap("Archive service");
-    expect(requests).toHaveLength(1);
-    for (let next = 0; next < requests.length; next += 1) await requests[next].release();
-
-    expect(window.alert).not.toHaveBeenCalled();
-    expect(rows[0]).toMatchObject({ name: "Renamed Service", is_archived: true });
   });
 
   it("locks a new service while it is being created, so nothing typed then is lost", async () => {
@@ -480,35 +470,18 @@ describe("ServiceLibraryPage status sync", () => {
     expect(payload.is_active).toBe(true);
   });
 
-  it("keeps a checkbox change made while an earlier save is still running", async () => {
+  it("keeps a checkbox change made after a save, before the list has reloaded", async () => {
     stubCatalog(base);
-    const catalogFetch = fetch;
-    let releaseFirstPut;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url, options) => {
-        if (options?.method === "PUT" && !releaseFirstPut) {
-          await new Promise((resolve) => {
-            releaseFirstPut = resolve;
-          });
-        }
-        return catalogFetch(url, options);
-      }),
-    );
     await openService();
-    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
-      target: { value: "Renamed Service" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    await waitFor(() => expect(releaseFirstPut).toBeTypeOf("function"));
+    const requests = holdRequests();
+    await typeNameAndSave("Renamed Service");
+    await requests[0].release();
     fireEvent.click(screen.getByRole("checkbox", { name: "Active" }));
-    releaseFirstPut();
-    await waitFor(() => expect(puts).toHaveLength(1));
-    expect(puts[0]).not.toHaveProperty("is_active");
+    await requests[1].release();
+    expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Save Changes" }));
-    await waitFor(() => expect(puts).toHaveLength(2));
-    expect(puts[1].is_active).toBe(false);
-    expect(rows[0].is_active).toBe(false);
+    await tap("Save Changes");
+    await requests[2].release();
+    expect(puts).toEqual([{ name: "Renamed Service" }, { is_active: false }]);
   });
 });

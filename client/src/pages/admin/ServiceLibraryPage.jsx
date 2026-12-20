@@ -264,7 +264,7 @@ function serviceFormValues(svc) {
   };
 }
 
-function ServiceForm({ svc, version, waiting, onSave, onRefresh, onLoadLatest, onCancel, isNew }) {
+function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoadLatest, onCancel, isNew }) {
   const rawFormId = useId().replace(/:/g, "");
   const fieldId = (key) => rawFormId + "-" + key;
   const [form, setForm] = useState(() => serviceFormValues(svc));
@@ -272,29 +272,23 @@ function ServiceForm({ svc, version, waiting, onSave, onRefresh, onLoadLatest, o
   const [saved, setSaved] = useState(form);
   const edits = changedFields(saved, form);
   const unsaved = Object.keys(edits).length > 0;
-  const [outdated, setOutdated] = useState(false);
+  const [refused, setRefused] = useState(false);
+  // While a write runs, nobody can say yet whose copy a newer one is.
+  const outdated = refused || (unsaved && !saving && !isNew && svc.updated_at > version.current);
   const [closeoutTouched, setCloseoutTouched] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const message = outdated ? CHANGED_ELSEWHERE : error;
   const set = (key, value) =>
     setForm((current) => ({ ...current, [key]: value }));
-  // The catalog was read again. Edits move onto the new copy only when this pane's own save
-  // made it; someone else's copy has to be loaded, and the edit typed again. While a write has no
-  // answer yet, the copy may or may not hold it, so the read after the answer settles it.
+  // The form follows the newest copy. Edits move onto it only when this pane's own write made it;
+  // someone else's copy has to be loaded, and the edit typed again.
   useEffect(() => {
-    if (isNew || waiting.current) return;
-    if (unsaved && svc.updated_at !== version.current) {
-      setError(CHANGED_ELSEWHERE);
-      setOutdated(true);
-      return;
-    }
+    if (isNew || saving || outdated || svc.updated_at < version.current) return;
     const latest = serviceFormValues(svc);
     setForm((current) => keepEdits(current, saved, latest));
     setSaved(latest);
     version.current = svc.updated_at;
-    setError("");
-    setOutdated(false);
-  }, [isNew, svc]);
+  }, [isNew, saving, outdated, svc]);
   // The server marks the closeout rules "manual" when one of them is sent.
   const setCloseout = (key, value) => {
     setCloseoutTouched(true);
@@ -314,12 +308,11 @@ function ServiceForm({ svc, version, waiting, onSave, onRefresh, onLoadLatest, o
     setError("");
     try {
       await onSave(payload);
-      // An edit made while this save ran still differs, so it stays unsaved.
       setSaved((current) => ({ ...current, ...payload }));
       onRefresh?.();
     } catch (saveError) {
       setError(saveError.message || "Save failed");
-      setOutdated(saveError.code === "record_changed");
+      setRefused(saveError.code === "record_changed");
     } finally {
       setSaving(false);
     }
@@ -383,9 +376,8 @@ function ServiceForm({ svc, version, waiting, onSave, onRefresh, onLoadLatest, o
     />
   );
 
-  // A new service closes its form once it is saved, so nothing can be typed while that runs.
   return (
-    <fieldset disabled={isNew && saving} className="m-0 min-w-0 space-y-5 border-0 p-0">
+    <fieldset disabled={saving} className="m-0 min-w-0 space-y-5 border-0 p-0">
       <FormSection title="Definition">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Name" required>
@@ -575,7 +567,7 @@ function ServiceForm({ svc, version, waiting, onSave, onRefresh, onLoadLatest, o
           onChange={(event) => set("internal_notes", event.target.value)}
         />
       </Field>
-      {error && <ActionFeedback error>{error}</ActionFeedback>}
+      {message && <ActionFeedback error>{message}</ActionFeedback>}
       <SaveActions
         outdated={outdated}
         onLoadLatest={loadLatest}
@@ -726,37 +718,23 @@ function ServiceRows({
   });
 }
 
-// One service's writes. They go out one at a time, each on the copy the one before it made, so the
-// pane's own writes never refuse each other.
+// One service's writes. Each names the copy the form stands on, and the form moves on to the copy it made.
 function useServiceWrites(id) {
-  // updated_at of the copy the form stands on. The server refuses a write made on an older one.
+  // updated_at of that copy. The server refuses a write made on an older one.
   const version = useRef(null);
-  // How many of them have no answer yet.
-  const waiting = useRef(0);
-  const lastWrite = useRef(Promise.resolve());
-  const inTurn = (send) => {
-    waiting.current += 1;
-    lastWrite.current = lastWrite.current.then(send, send).finally(() => {
-      waiting.current -= 1;
+  const write = async (data) => {
+    const row = await aFetch(`/admin/services/${id}`, {
+      method: "PUT",
+      body: JSON.stringify({ ...data, expected_updated_at: version.current }),
     });
-    return lastWrite.current;
+    version.current = row.updated_at;
   };
-  const write = (data) =>
-    inTurn(async () => {
-      const row = await aFetch(`/admin/services/${id}`, {
-        method: "PUT",
-        body: JSON.stringify({ ...data, expected_updated_at: version.current }),
-      });
-      version.current = row.updated_at;
-    });
   const archive = () =>
-    inTurn(() =>
-      aFetch(`/admin/services/${id}`, {
-        method: "DELETE",
-        body: JSON.stringify({ expected_updated_at: version.current }),
-      }),
-    );
-  return { version, waiting, write, archive };
+    aFetch(`/admin/services/${id}`, {
+      method: "DELETE",
+      body: JSON.stringify({ expected_updated_at: version.current }),
+    });
+  return { version, write, archive };
 }
 
 function DetailPane({
@@ -768,7 +746,10 @@ function DetailPane({
   onLoadLatest,
   onDeleted,
 }) {
-  const { version, waiting, write, archive } = useServiceWrites(svc?.id);
+  const { version, write, archive } = useServiceWrites(svc?.id);
+  // The whole pane is locked while a write runs, so there is never a second one beside it, and
+  // nothing is typed that its answer does not know of.
+  const [saving, setSaving] = useState(false);
   const [formKey, setFormKey] = useState(0);
   if (creating) {
     return (
@@ -785,6 +766,8 @@ function DetailPane({
         <div className="p-4 sm:p-6">
           <ServiceForm
             svc={null}
+            saving={saving}
+            setSaving={setSaving}
             onSave={onSaveNew}
             onCancel={onCancelNew}
             isNew
@@ -935,32 +918,29 @@ function DetailPane({
       )
     )
       return;
-    try {
-      await archive();
-      onDeleted();
-    } catch (error) {
-      window.alert("Archive failed: " + (error?.message || "unknown error"));
-      if (error.code === "record_changed") onUpdated("");
-    }
+    sendFromPane(archive, onDeleted, "Archive failed");
   };
 
   // Once the latest copy is here, the form starts again from it.
   const loadLatest = async () => {
     if (await onLoadLatest()) setFormKey((key) => key + 1);
   };
-  const changeStatus = async (data, done, failed) => {
+  const sendFromPane = async (send, done, failed) => {
+    setSaving(true);
     try {
-      await write(data);
-      onUpdated(done);
+      await send();
+      done();
     } catch (error) {
       window.alert(failed + ": " + (error?.message || "unknown error"));
       if (error.code === "record_changed") onUpdated("");
+    } finally {
+      setSaving(false);
     }
   };
   const handleToggleActive = () =>
-    changeStatus({ is_active: !svc.is_active }, "Saved", "Status update failed");
+    sendFromPane(() => write({ is_active: !svc.is_active }), () => onUpdated("Saved"), "Status update failed");
   const handleRestore = () =>
-    changeStatus({ is_archived: false, is_active: true }, "Restored", "Restore failed");
+    sendFromPane(() => write({ is_archived: false, is_active: true }), () => onUpdated("Restored"), "Restore failed");
 
   return (
     <div className="h-full min-h-0 overflow-y-auto" key={svc.id}>
@@ -981,6 +961,7 @@ function DetailPane({
             <Button
               variant="secondary"
               onClick={handleToggleActive}
+              disabled={saving}
               title="Toggle active status"
             >
               {svc.is_active ? "● Active" : "○ Inactive"}
@@ -1001,18 +982,19 @@ function DetailPane({
           key={formKey}
           svc={svc}
           version={version}
-          waiting={waiting}
+          saving={saving}
+          setSaving={setSaving}
           onRefresh={onUpdated}
           onLoadLatest={loadLatest}
           onSave={write}
         />
         <div className="mt-5 border-t border-hairline border-zinc-200 pt-4">
           {svc.is_archived ? (
-            <Button variant="secondary" onClick={handleRestore}>
+            <Button variant="secondary" onClick={handleRestore} disabled={saving}>
               Restore service
             </Button>
           ) : (
-            <Button variant="danger" onClick={handleDelete}>
+            <Button variant="danger" onClick={handleDelete} disabled={saving}>
               Archive service
             </Button>
           )}

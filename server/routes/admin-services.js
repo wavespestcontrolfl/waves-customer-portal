@@ -132,7 +132,7 @@ router.delete('/:id', async (req, res, next) => {
     if (!service) return res.status(404).json({ error: 'Service not found' });
     res.json({ success: true, service });
   } catch (err) {
-    if (err.status === 409) return res.status(409).json({ error: err.message, references: err.references, code: err.code });
+    if (err.status === 400 || err.status === 409) return res.status(err.status).json({ error: err.message, references: err.references, code: err.code });
     next(err);
   }
 });

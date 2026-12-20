@@ -243,6 +243,7 @@ describe('service library guardrails', () => {
     });
     expect(query.update).not.toHaveBeenCalled();
     expect(await archive('2026-12-19T15:00:00.456Z')).toMatchObject({ statusCode: 200, body: { success: true } });
+    expect(await archive('yesterday')).toMatchObject({ statusCode: 400, body: { error: 'expected_updated_at must be a date' } });
   });
 
   test('a write is always later than the copy before it, even within the same millisecond', async () => {

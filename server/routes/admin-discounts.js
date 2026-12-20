@@ -139,6 +139,7 @@ router.delete('/:id', requireAdmin, async (req, res, next) => {
     const disc = await db.transaction(async (trx) => {
       const before = await trx('discounts').where({ id: req.params.id }).forUpdate().first();
       if (!before) return null;
+      assertCurrentCopy('discount', before, req.body?.expected_updated_at);
       const [updated] = await trx('discounts').where({ id: req.params.id })
         .update({ is_active: false, updated_at: nextVersion(before) }).returning('*');
       await auditDiscountCatalogChange({
@@ -155,7 +156,10 @@ router.delete('/:id', requireAdmin, async (req, res, next) => {
     if (!disc) return res.status(404).json({ error: 'Discount not found' });
     DiscountEngine.clearCache();
     res.json({ success: true, discount: disc });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err.status === 400 || err.status === 409) return res.status(err.status).json({ error: err.message, code: err.code });
+    next(err);
+  }
 });
 
 // POST /api/admin/discounts/:id/assign — assign discount to customer
