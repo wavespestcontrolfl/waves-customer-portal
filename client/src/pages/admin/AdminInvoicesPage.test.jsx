@@ -540,6 +540,9 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
     expect(
       batchSendToast({ sent_count: 0, total: 2, failed_count: 0, skipped_count: 2 }, "receipt"),
     ).toBe("Sent 0 of 2 receipts (2 skipped — already sent, sending now or not paid)");
+    expect(
+      batchSendToast({ sent_count: 1, total: 2, failed_count: 0, skipped_count: 1 }, "invoice"),
+    ).toBe("Sent 1 of 2 invoices (1 skipped — already sent or on its way)");
   });
 
   it("invoiceSentToast names a leg that did not go out, and only a leg that was meant to", () => {
@@ -631,6 +634,9 @@ describe("resendConflictMessage", () => {
     // real conflict for a deliberate Resend, not the first-delivery no-op.
     expect(resendConflictMessage({ code: "delivery_in_progress" })).toBe(
       "Invoice send blocked: a delivery is already in progress",
+    );
+    expect(resendConflictMessage({ code: "INVOICE_DELIVERY_OUTCOME_UNCERTAIN" })).toBe(
+      "No confirmation came back, so the invoice may have gone out. Check before you send it again.",
     );
     expect(resendConflictMessage({ code: "send_claim_lost" })).toBeNull();
     expect(resendConflictMessage(new Error("boom"))).toBeNull();

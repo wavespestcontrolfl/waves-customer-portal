@@ -1070,18 +1070,6 @@ router.delete('/:id/attachments/:attachmentId', requireAdmin, async (req, res, n
 });
 
 
-// An invoice row (status + delivery stamps) is a first delivery exactly
-// when it has never been delivered: still draft/scheduled, and no channel
-// has ever accepted it (sent_at/sms_sent_at/email_sent_at). Shared by every
-// batch/create send path so "first delivery" means the same thing
-// everywhere claimInvoiceForSend's alreadyDeliveredForFirstSend checks it.
-function isFirstDeliveryRow(row) {
-  return !!row
-    && ['draft', 'scheduled'].includes(row.status)
-    && !row.sent_at && !row.sms_sent_at && !row.email_sent_at;
-}
-
-
 // POST / — create invoice manually
 // Named so the Intelligence Bar's create_invoice card (createInvoiceFromBar, below) runs this very handler.
 function shouldReconcileSetupFeeAfterCreate(stampedEstimateId, ibApproved) {
@@ -1552,10 +1540,13 @@ router.post('/batch', requireAdmin, async (req, res, next) => {
 const BATCH_SEND_MAX = 25;
 
 // POST /batch/send — send multiple existing invoices via SMS + email
-// Body: { invoiceIds: string[] }, at most BATCH_SEND_MAX
+// Body: { invoiceIds: string[], resendIds?: string[] }, at most BATCH_SEND_MAX.
+// resendIds: the picked rows the operator confirmed will go out AGAIN. Every other row is a first delivery only, so a
+// list left open on a phone never repeats what another sender delivered since.
 router.post('/batch/send', requireAdmin, async (req, res, next) => {
   try {
-    const { invoiceIds } = req.body || {};
+    const { invoiceIds, resendIds } = req.body || {};
+    const confirmedResends = new Set(resendIds || []);
     if (!Array.isArray(invoiceIds) || invoiceIds.length === 0) {
       return res.status(400).json({ error: 'invoiceIds[] required' });
     }
@@ -1571,20 +1562,12 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
     const settled = [];
     const failed = [];
     const held = [];
+    const skipped = [];
 
     for (const invoiceId of invoiceIds) {
-      // Computed per invoice: this route sends existing rows, not fresh
-      // creates, so whether THIS is a first delivery depends on the row's
-      // own status/delivery stamps, not a blanket assumption. Declared
-      // outside the try so the catch below can gate its no-op-success
-      // handling on the SAME value (a genuine conflict on a
-      // non-first-delivery send must still fail the batch entry) — a
-      // lookup failure leaves it false, so its own error falls through to
-      // the ordinary failed-entry handling below, never a false no-op.
-      let firstDeliveryOnly = false;
+      // Shared with the catch below: a conflict on a confirmed resend must still fail the batch entry.
+      const firstDeliveryOnly = !confirmedResends.has(invoiceId);
       try {
-        const row = await db('invoices').where({ id: invoiceId }).first('status', 'sent_at', 'sms_sent_at', 'email_sent_at');
-        firstDeliveryOnly = isFirstDeliveryRow(row);
         const result = await InvoiceService.sendViaSMSAndEmail(invoiceId, { firstDeliveryOnly, operatorInitiated: true, holdExempt: 'operator', actorTechnicianId: req.technicianId || null });
         if (result.ok && (result.settled_zero_due || result.covered_by_credit)) {
           // covered_by_credit is the chokepoint's sibling settled flag
@@ -1636,21 +1619,13 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
           continue;
         }
         // A first delivery finding the invoice already owned by another
-        // live delivery is a no-op success, not a batch failure — same
+        // live delivery is a no-op, not a batch failure — same
         // treatment as /:id/send (round-6 P1 #4131). An explicit resend
         // hitting the same code is a real conflict — falls through to
         // failed below, matching /:id/send's non-first-delivery path.
         if (outcome?.type === 'noop') {
-          if (outcome.voided) settled.push({ invoiceId, code: outcome.code }); // its visit never ran: nothing went out
-          else {
-            sent.push({
-              invoiceId,
-              channels: { sms: false, email: false },
-              already_delivered: outcome.already_delivered,
-              queued_delivery: outcome.queued_delivery,
-              in_progress: outcome.in_progress,
-            });
-          }
+          // Voided: its visit never ran. Skipped: another sender delivered it, has it queued or is sending it now.
+          (outcome.voided ? settled : skipped).push({ invoiceId, code: outcome.code });
           continue;
         }
         logger.error(`[admin-invoices:batch-send] ${invoiceId}: ${err.message}`);
@@ -1664,10 +1639,12 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
       settled_count: settled.length,
       failed_count: failed.length,
       held_count: held.length,
+      skipped_count: skipped.length,
       sent,
       settled,
       failed,
       held,
+      skipped,
     });
   } catch (err) { next(err); }
 });

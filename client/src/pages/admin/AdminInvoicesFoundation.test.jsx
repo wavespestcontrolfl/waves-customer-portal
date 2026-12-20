@@ -1072,6 +1072,13 @@ describe("Invoice sends and results tell the truth", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Send 3" }));
     expect(window.confirm).toHaveBeenCalledWith("Send 3 invoices via SMS + email?\n\n2 already went out and will be sent again.");
     expect(requests.some(request => request.key === batchKey)).toBe(false);
+    // Only the two it named may go out again: the server treats the draft as a first delivery.
+    window.confirm.mockReturnValue(true);
+    overrides.set(batchKey, () => response({ total: 3, sent_count: 3 }));
+    fireEvent.click(screen.getByRole("button", { name: "Send 3" }));
+    await waitFor(() => expect(requests.find(request => request.key === batchKey)?.body).toEqual({
+      invoiceIds: rows.map(row => row.id), resendIds: ["invoice-sent", "invoice-unvoided"],
+    }));
   });
 
   it("lets nothing be picked from the old rows while a typed search has not loaded", async () => {

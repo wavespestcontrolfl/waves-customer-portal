@@ -465,33 +465,13 @@ describe('POST /admin/invoices/batch — sendImmediately\'s keyed retry is UNCON
   });
 });
 
-describe('POST /admin/invoices/batch/send — derives firstDeliveryOnly per invoice from its own row (round-6 P1 #4131)', () => {
+describe('POST /admin/invoices/batch/send — only a row the operator confirmed goes out again (round-6 P1 #4131)', () => {
   const FIRST_DELIVERY_ID = 'dddddddd-1111-4111-8111-111111111111';
   const RESEND_ID = 'eeeeeeee-1111-4111-8111-111111111111';
   const PARKED_ID = 'ffffffff-1111-4111-8111-111111111111';
 
   beforeEach(() => {
     jest.clearAllMocks();
-    db.mockImplementation((table) => {
-      if (table !== 'invoices') return qb();
-      return {
-        where: jest.fn(function (crit) { this._id = crit.id; return this; }),
-        first: jest.fn(async function () {
-          if (this._id === FIRST_DELIVERY_ID) {
-            return { status: 'draft', sent_at: null, sms_sent_at: null, email_sent_at: null };
-          }
-          if (this._id === PARKED_ID) {
-            // The audit's exact scenario: a parked row that ALSO carries a
-            // delivery stamp — isFirstDeliveryRow correctly derives false
-            // (it's not a first delivery), but the row is still parked
-            // under a stale-claim review hold, and this route never sets
-            // overridesReviewHold. It must be held, never sent.
-            return { status: 'scheduled', sent_at: null, sms_sent_at: new Date(), email_sent_at: null };
-          }
-          return { status: 'sent', sent_at: new Date(), sms_sent_at: new Date(), email_sent_at: null };
-        }),
-      };
-    });
     InvoiceService.sendViaSMSAndEmail.mockImplementation(async (invoiceId) => {
       if (invoiceId === PARKED_ID) {
         const e = new Error('Invoice is not sendable — parked under a stale-claim review hold (delivery unverified); an operator must review and resend');
@@ -502,11 +482,11 @@ describe('POST /admin/invoices/batch/send — derives firstDeliveryOnly per invo
     });
   });
 
-  test('a never-delivered invoice in the batch is sent with firstDeliveryOnly: true; an already-sent one with false', async () => {
+  test('only a confirmed resend may repeat a delivery; every other row is sent with firstDeliveryOnly: true', async () => {
     await withServer(async (baseUrl) => {
       const res = await fetch(`${baseUrl}/admin/invoices/batch/send`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ invoiceIds: [FIRST_DELIVERY_ID, RESEND_ID] }),
+        body: JSON.stringify({ invoiceIds: [FIRST_DELIVERY_ID, RESEND_ID], resendIds: [RESEND_ID] }),
       });
       expect(res.status).toBe(200);
       const calls = InvoiceService.sendViaSMSAndEmail.mock.calls;
@@ -525,6 +505,24 @@ describe('POST /admin/invoices/batch/send — derives firstDeliveryOnly per invo
     });
   });
 
+  // A list left open on a phone: the rows were drafts when it loaded, another sender has them now.
+  test.each(['already_delivered', 'queued_pay_link', 'delivery_in_progress'])('a row the operator did not confirm as a resend is skipped when it is no longer a first delivery (%s)', async (code) => {
+    InvoiceService.sendViaSMSAndEmail.mockImplementation(async (_id, { firstDeliveryOnly }) => {
+      if (firstDeliveryOnly) throw Object.assign(new Error('Invoice is no longer a first delivery'), { code });
+      return { ok: true, sms: { ok: true }, email: { ok: true } };
+    });
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/invoices/batch/send`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoiceIds: [RESEND_ID], resendIds: [] }),
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        sent_count: 0, failed_count: 0, held_count: 0, skipped_count: 1, sent: [], skipped: [{ invoiceId: RESEND_ID, code }],
+      });
+    });
+  });
+
   // The audit's exact scenario: a parked row that ALSO carries sms_sent_at
   // used to slip through as an ordinary resend (operatorInitiated:true
   // alone used to clear the hold). It must now be reported held, not sent.
@@ -532,7 +530,7 @@ describe('POST /admin/invoices/batch/send — derives firstDeliveryOnly per invo
     await withServer(async (baseUrl) => {
       const res = await fetch(`${baseUrl}/admin/invoices/batch/send`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ invoiceIds: [PARKED_ID] }),
+        body: JSON.stringify({ invoiceIds: [PARKED_ID], resendIds: [PARKED_ID] }),
       });
       expect(res.status).toBe(200);
       const body = await res.json();
@@ -543,8 +541,7 @@ describe('POST /admin/invoices/batch/send — derives firstDeliveryOnly per invo
       expect(body.failed).toEqual([]);
       expect(body.held).toMatchObject([{ invoiceId: PARKED_ID, code: 'stale_claim_review_hold' }]);
       const [, opts] = InvoiceService.sendViaSMSAndEmail.mock.calls[0];
-      // Derived correctly from the row's own stamps (not a first delivery)
-      // — the hold refusal is independent of that value entirely.
+      // Confirming a resend in a batch never clears the review hold.
       expect(opts.firstDeliveryOnly).toBe(false);
     });
   });

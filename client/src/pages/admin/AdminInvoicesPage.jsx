@@ -226,7 +226,7 @@ async function adminUpload(path, formData) {
 // statement); a "withdrawn to payer" invoice refuses every collection path.
 const INITIAL_SEND_STATUSES = new Set(["draft", "scheduled"]);
 const RESEND_STATUSES = new Set(["sent", "viewed", "overdue"]);
-// The server's isFirstDeliveryRow (routes/admin-invoices.js): nothing has gone out on any channel yet.
+// The server's alreadyDeliveredForFirstSend (services/invoice.js): nothing has gone out on any channel yet.
 // An unvoided draft keeps its delivery stamps, so the status alone does not say it.
 const isFirstDeliveryRow = (row) =>
   INITIAL_SEND_STATUSES.has(row.status) &&
@@ -941,8 +941,7 @@ export function repriceAllFreshDiscounts({
 // Batch /batch/send toast copy. sent_count + failed_count alone reads as
 // an unexplained shortfall when a row was held for review or settled
 // zero-due instead of sent (fourth audit gap #4131, round-3 P2) — those
-// two counts only exist on /batch/send, skipped_count only on
-// /batch/send-receipts. Exported for tests.
+// two counts only exist on /batch/send. Exported for tests.
 export function batchSendToast(result, noun) {
   const voided = (result.settled || []).filter(
     (row) => row.code === "INVOICE_VISIT_TERMINAL",
@@ -951,7 +950,12 @@ export function batchSendToast(result, noun) {
     [(result.settled_count || 0) - voided, "settled — nothing due"],
     [voided, "voided — the visit never happened"],
     [result.held_count, "held for review"],
-    [result.skipped_count, "skipped — already sent, sending now or not paid"],
+    [
+      result.skipped_count,
+      noun === "receipt"
+        ? "skipped — already sent, sending now or not paid"
+        : "skipped — already sent or on its way",
+    ],
     [result.failed_count, "failed"],
   ].filter(([count]) => count > 0);
   return (
@@ -1004,6 +1008,9 @@ export function resendConflictMessage(err) {
   }
   if (err?.code === "already_delivered") return "Invoice send blocked: this invoice was already delivered";
   if (err?.code === "delivery_in_progress") return "Invoice send blocked: a delivery is already in progress";
+  if (err?.code === "INVOICE_DELIVERY_OUTCOME_UNCERTAIN") {
+    return "No confirmation came back, so the invoice may have gone out. Check before you send it again.";
+  }
   return null;
 }
 
@@ -2393,13 +2400,13 @@ function InvoiceList({
       return;
     }
     // Rows on screen, so one opened from a link counts too. A paid row is picked for its receipt.
-    const again = rows.filter(
-      (i) => selected.has(i.id) && i.status !== "paid" && !isFirstDeliveryRow(i),
-    ).length;
+    const resendIds = rows
+      .filter((i) => selected.has(i.id) && i.status !== "paid" && !isFirstDeliveryRow(i))
+      .map((i) => i.id);
     if (
       !confirm(
         `Send ${ids.length} ${noun}${ids.length === 1 ? "" : "s"} via SMS + email?` +
-          (again ? `\n\n${again} already went out and will be sent again.` : ""),
+          (resendIds.length ? `\n\n${resendIds.length} already went out and will be sent again.` : ""),
       )
     )
       return;
@@ -2411,9 +2418,8 @@ function InvoiceList({
         : "/admin/invoices/batch/send";
       const result = await adminFetch(endpoint, {
         method: "POST",
-        body: JSON.stringify({
-          invoiceIds: ids,
-        }),
+        // Only the rows named above may go out again: this list can be hours old.
+        body: JSON.stringify({ invoiceIds: ids, resendIds }),
       });
       showToast(
         batchSendToast(result, noun),

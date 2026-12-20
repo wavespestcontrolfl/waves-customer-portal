@@ -321,6 +321,10 @@ async function sendInvoiceEmailCore(invoiceId, options = {}) {
   if (!invoice) return { ok: false, error: 'Invoice not found' };
   const previewOnly = options.previewOnly === true;
   const barApproved = Boolean(options.expectedEmailDigest);
+  // An office send, a bar send and an automated email-only sender with a live verifyOwner guard never discard
+  // provider-handoff provenance: a timeout after handoff began is 'uncertain', so the send holds the claim for review and
+  // says so, instead of reading as a failure that invites a duplicate email.
+  const preserveDeliveryOutcome = barApproved || options.operatorInitiated === true || typeof options.verifyOwner === 'function';
   const claimToken = options.claimToken || null;
   if (!previewOnly && (invoice.send_claim_token || null) !== claimToken) {
     return { ok: false, error: 'Invoice send claim changed; delivery not attempted', code: 'send_claim_lost' };
@@ -860,10 +864,6 @@ async function sendInvoiceEmailCore(invoiceId, options = {}) {
         return { ok: false, code: 'email_content_changed', deliveryOutcome: 'not_sent', recipient: recipientPayload,
           error: 'The invoice email changed after the card was shown; it was not sent' };
       }
-      // A bar send (or an automated email-only sender with a live verifyOwner guard) never
-      // discards provider-handoff provenance: a timeout after handoff began is 'uncertain',
-      // so the send holds the claim for review instead of inviting a duplicate email.
-      const preserveDeliveryOutcome = barApproved || typeof options.verifyOwner === 'function';
       if (barApproved || !canFallbackFromTemplateEmailError(err)) {
         logger.error(`[invoice-email] Template send failed for ${invoice.invoice_number}: ${err.message}`);
         return { ok: false, error: err.message, recipient: recipientPayload,
@@ -905,7 +905,6 @@ async function sendInvoiceEmailCore(invoiceId, options = {}) {
     return { ok: true, recipient: recipientPayload, payUrl, ...(ccList.length ? { cc: ccList } : {}) };
   } catch (err) {
     logger.error(`[invoice-email] Send failed for ${invoice.invoice_number}: ${err.message}`);
-    const preserveDeliveryOutcome = barApproved || typeof options.verifyOwner === 'function';
     return {
       ok: false,
       error: err.message,

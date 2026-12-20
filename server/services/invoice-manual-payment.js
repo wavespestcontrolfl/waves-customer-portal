@@ -411,7 +411,9 @@ async function sendInlineReceiptChannels(id, claim, via, database) {
     }
     if (emailDelivered || smsDelivered) await database('invoices').where({ id }).update({ receipt_sent_at: database.fn.now() });
   } finally {
-    await releaseOperatorReceiptClaim(claim, { emailDelivered, smsDelivered, smsResult, emailResult });
+    // A leg that may have arrived is never handed back to the automatic retry.
+    const holdForReconciliation = [emailResult, smsResult].some((leg) => leg?.deliveryOutcome === 'uncertain');
+    await releaseOperatorReceiptClaim(claim, { emailDelivered, smsDelivered, smsResult, emailResult, holdForReconciliation });
   }
   return { emailResult, smsResult };
 }

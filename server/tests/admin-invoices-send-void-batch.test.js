@@ -719,10 +719,6 @@ describe('POST /batch/send held vs. failed classification', () => {
   beforeEach(() => jest.clearAllMocks());
 
   test('a RESOLVED deposit_settlement_pending is reported held, never counted failed (Codex round-5 audit P1 #4131 slice 4)', async () => {
-    db.mockImplementation(() => ({
-      where: function where() { return this; },
-      first: async () => ({ status: 'scheduled', sent_at: null, sms_sent_at: null, email_sent_at: null }),
-    }));
     InvoiceService.sendViaSMSAndEmail.mockResolvedValue({
       ok: false, code: 'deposit_settlement_pending',
       error: 'Nothing is due on this invoice, but it could not be settled yet (invoice_delivery_in_flight) — not sent.',
@@ -739,11 +735,20 @@ describe('POST /batch/send held vs. failed classification', () => {
     });
   });
 
+  test('a send nobody confirmed (the provider timed out) is held for review, never counted failed', async () => {
+    InvoiceService.sendViaSMSAndEmail.mockResolvedValue({
+      ok: false, code: 'INVOICE_DELIVERY_OUTCOME_UNCERTAIN',
+      sms: { ok: false, error: 'no phone on file' }, email: { ok: false, error: 'timed out', deliveryOutcome: 'uncertain' },
+    });
+
+    await withServer(async (baseUrl) => {
+      const body = await (await post(baseUrl, '/batch/send', { invoiceIds: ['inv-1'] })).json();
+      expect(body).toMatchObject({ sent_count: 0, failed_count: 0, held_count: 1 });
+      expect(body.held).toEqual([{ invoiceId: 'inv-1', code: 'INVOICE_DELIVERY_OUTCOME_UNCERTAIN', reason: expect.stringContaining('may have gone out') }]);
+    });
+  });
+
   test('a safety-refused terminal void (INVOICE_VISIT_TERMINAL_UNVOIDED) is filed held, never counted failed (Codex round-6 audit P1 #4131)', async () => {
-    db.mockImplementation(() => ({
-      where: function where() { return this; },
-      first: async () => ({ status: 'scheduled', sent_at: null, sms_sent_at: null, email_sent_at: null }),
-    }));
     InvoiceService.sendViaSMSAndEmail.mockResolvedValue({
       ok: false, code: 'INVOICE_VISIT_TERMINAL_UNVOIDED', voided: false,
       error: 'Linked visit is terminal; delivery not attempted, but the invoice could not be safely voided yet — held for review',
@@ -767,10 +772,6 @@ describe('POST /batch/send held vs. failed classification', () => {
     // for this code (returned null), so it fell straight past the held
     // carve-out into the generic failed.push below — a completed, correct
     // cleanup counted as a batch failure.
-    db.mockImplementation(() => ({
-      where: function where() { return this; },
-      first: async () => ({ status: 'scheduled', sent_at: null, sms_sent_at: null, email_sent_at: null }),
-    }));
     InvoiceService.sendViaSMSAndEmail.mockResolvedValue({
       ok: false, code: 'INVOICE_VISIT_TERMINAL',
       error: 'Linked visit is terminal; delivery not attempted',
@@ -789,10 +790,6 @@ describe('POST /batch/send held vs. failed classification', () => {
   });
 
   test('a covered_by_credit resolved success is filed settled, never as sent with both channels false (round-8 audit P1 #4131 slice 4)', async () => {
-    db.mockImplementation(() => ({
-      where: function where() { return this; },
-      first: async () => ({ status: 'scheduled', sent_at: null, sms_sent_at: null, email_sent_at: null }),
-    }));
     InvoiceService.sendViaSMSAndEmail.mockResolvedValue({
       ok: true, covered_by_credit: true, sms: { ok: false }, email: { ok: false },
     });
@@ -809,10 +806,6 @@ describe('POST /batch/send held vs. failed classification', () => {
   });
 
   test('a genuine dual-channel failure (no recognized held code) still counts failed, unaffected by the held carve-out above', async () => {
-    db.mockImplementation(() => ({
-      where: function where() { return this; },
-      first: async () => ({ status: 'scheduled', sent_at: null, sms_sent_at: null, email_sent_at: null }),
-    }));
     InvoiceService.sendViaSMSAndEmail.mockResolvedValue({
       ok: false, sms: { ok: false, error: 'no phone on file' }, email: { ok: false, error: 'bounced' },
     });
@@ -828,10 +821,6 @@ describe('POST /batch/send held vs. failed classification', () => {
   });
 
   test('an invoice voided because its visit never ran is settled, never counted as sent', async () => {
-    db.mockImplementation(() => ({
-      where: function where() { return this; },
-      first: async () => ({ status: 'draft', sent_at: null, sms_sent_at: null, email_sent_at: null }),
-    }));
     InvoiceService.sendViaSMSAndEmail.mockRejectedValue(
       Object.assign(new Error('Linked visit is terminal; delivery not attempted'), { code: 'INVOICE_VISIT_TERMINAL' }),
     );

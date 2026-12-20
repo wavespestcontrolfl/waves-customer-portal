@@ -488,6 +488,19 @@ describe('recordManualPayment — settlement', () => {
     const out = await recordManualPayment('inv-1', { method: 'cash' });
     expect(out.receipt).toEqual({ email: { ok: true }, sms: expected });
     expect(ReceiptDeliveryQueue.recordOperatorReceiptDelivered.mock.calls.some(([, leg]) => leg === 'sms')).toBe(expected.ok);
+    // Only a leg that may have arrived is kept away from the automatic retry.
+    expect(ReceiptDeliveryQueue.releaseOperatorReceiptClaim).toHaveBeenCalledWith(
+      expect.anything(), expect.objectContaining({ holdForReconciliation: deliveryOutcome === 'uncertain' }),
+    );
+  });
+
+  test('a receipt email that may have arrived is not handed back to the automatic retry', async () => {
+    settle(openInvoice());
+    sendReceiptEmail.mockResolvedValueOnce({ ok: false, error: 'timed out', deliveryOutcome: 'uncertain' });
+    await recordManualPayment('inv-1', { method: 'cash', via: 'email' });
+    expect(ReceiptDeliveryQueue.releaseOperatorReceiptClaim).toHaveBeenCalledWith(
+      expect.anything(), expect.objectContaining({ emailDelivered: false, holdForReconciliation: true }),
+    );
   });
 
   test('the inline receipt holds the invoice\'s receipt-job claim around both legs and hands it back with the email outcome', async () => {
