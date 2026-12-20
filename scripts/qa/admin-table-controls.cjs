@@ -163,6 +163,17 @@ async function columns(page, report, label, optional, selector, container = null
   assert.ok(await page.locator(selector).count() > 0, "Show all restores the column");
 }
 
+// A phone shows no page-size box, so the size is picked at a wider screen first.
+async function choosePageSize(page, report, pager, size) {
+  const phone = report.width < 768, screenSize = page.viewportSize();
+  if (phone) {
+    assert.equal(await pager.getByRole("combobox").count(), 0, "A phone shows no page-size box");
+    await page.setViewportSize({ ...screenSize, width: 820 });
+  }
+  await pager.getByRole("combobox").selectOption(size);
+  if (phone) await page.setViewportSize(screenSize);
+}
+
 async function exerciseCustomers(page, server, report) {
   await page.goto(`${server.baseUrl}/admin/customers`, { waitUntil: "commit" });
   const customerSearch = page.getByRole("searchbox", { name: "Customers search" });
@@ -198,7 +209,7 @@ async function exerciseCustomers(page, server, report) {
   await columns(page, report, "Customers", "Property", '.customer-directory-table th[data-column="property"]', compactViewDialog);
   if (compactViewDialog) await closeCustomerFiltersIfOpen(page);
   const customerPager = page.getByRole("navigation", { name: "Customers pagination", exact: true });
-  await customerPager.getByRole("combobox").selectOption("25");
+  await choosePageSize(page, report, customerPager, "25");
   await customerPager.getByText("Page 1 of 3", { exact: true }).waitFor();
   await customerPager.getByRole("button", { name: "Next page" }).click();
   await page.getByRole("button", { name: "Open Customer Example 026 customer profile", exact: true }).waitFor();
@@ -206,8 +217,9 @@ async function exerciseCustomers(page, server, report) {
   await screenshot(page, report, "customers-pagination");
   await customerSearch.fill("Example 040");
   await page.getByRole("button", { name: "Open Customer Example 040 customer profile", exact: true }).waitFor();
-  await customerPager.getByText("Page 1 of 1", { exact: true }).waitFor();
-  assert.equal(await customerPager.getByRole("button", { name: "Next page" }).isDisabled(), true);
+  // Customer 040 is on page two as well, so the row alone does not prove that the search has answered.
+  await customerPager.getByText("1–1 of 1 exact matches", { exact: true }).waitFor();
+  assert.equal(await customerPager.getByRole("button", { name: "Next page" }).count(), 0, "One page has no page buttons");
   assert.ok(report.customerQueries.some((query) => query.page === "2" && query.limit === "25"));
   assert.ok(report.customerQueries.some((query) => query.page === "1" && query.search === "Example 040"));
   await customerSearch.fill("Nothing matches this fixture");
@@ -241,7 +253,7 @@ async function exerciseBids(page, server, report) {
   await screenshot(page, report, "bids-toolbar");
   await columns(page, report, "Bid Desk", "Buyer", '.bid-desk-table td[data-label="Buyer"]');
   const bidPager = page.getByRole("navigation", { name: "Bid Desk pagination", exact: true });
-  await bidPager.getByRole("combobox").selectOption("25");
+  await choosePageSize(page, report, bidPager, "25");
   await bidPager.getByRole("button", { name: "Next page" }).click();
   await page.getByRole("button", { name: "Open Example project 026", exact: true }).waitFor();
   await bidSearch.fill("project 002");
@@ -250,7 +262,7 @@ async function exerciseBids(page, server, report) {
   await page.getByRole("region", { name: "Bid Desk controls", exact: true }).getByLabel("Status", { exact: true }).selectOption("all");
   await bidSearch.fill("project 040");
   await page.getByRole("button", { name: "Open Example project 040", exact: true }).waitFor();
-  await bidPager.getByText("Page 1 of 1", { exact: true }).waitFor();
+  assert.equal(await bidPager.getByRole("button", { name: "Next page" }).count(), 0, "One page has no page buttons");
   await screenshot(page, report, "bids-filtered");
   for (const width of [320, 820, 1101]) {
     await page.setViewportSize({ width, height: 900 });
@@ -321,7 +333,7 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await search.waitFor({ timeout: 120000 });
   report.readiness = { ...report.readiness, [kind]: Date.now() - readinessStartedAt };
   await search.fill("Example");
-  await pager.getByRole("combobox").selectOption("25");
+  await choosePageSize(page, report, pager, "25");
   await pager.getByText(`Page 1 of ${spec.total}`, { exact: true }).waitFor();
   const columnScope = kind === "customers" && report.width < 768
     ? await openCustomerViewSection(page)
@@ -349,7 +361,7 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await pager.getByText(`Page 2 of ${spec.total}`, { exact: true }).waitFor();
   await page.getByRole("button", { name: spec.row, exact: true }).waitFor();
   assert.equal(await search.inputValue(), "Example");
-  assert.equal(await pager.getByRole("combobox").inputValue(), "25");
+  assert.equal(await pager.locator("select").inputValue(), "25");
   assert.equal(await page.locator(spec.column).count(), 0);
   await assertScroll(page, top, storageKey, `${kind} reload`);
   await screenshot(page, report, `${kind}-restored`);
@@ -432,7 +444,7 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await pager.getByText(`Page 2 of ${spec.total}`, { exact: true }).waitFor();
   await otherSearch.fill("No matching sample");
   assert.equal(await otherSearch.inputValue(), "No matching sample");
-  await pager.getByRole("combobox").selectOption("50");
+  await choosePageSize(page, report, pager, "50");
   await search.fill("No matching sample");
   await openViews(page, spec.label);
   await dialog.getByRole("combobox", { name: `${spec.label} saved view`, exact: true }).selectOption({ label: "Working list" });
@@ -443,7 +455,7 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await page.getByRole("button", {
     name: kind === "customers" ? "Open Customer Example 001 customer profile" : "Open Example project 001", exact: true,
   }).waitFor();
-  assert.equal(await pager.getByRole("combobox").inputValue(), "25");
+  assert.equal(await pager.locator("select").inputValue(), "25");
   assert.equal(await search.inputValue(), "Example");
   assert.equal(await page.locator(spec.column).count(), 0);
   report.geometry.push(await geometry(page, spec.label));
@@ -451,6 +463,8 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await openViews(page, spec.label);
   await dialog.getByRole("combobox").selectOption({ label: "Working list" });
   await dialog.getByRole("button", { name: "Delete view", exact: true }).click();
+  await page.getByRole("dialog", { name: "Confirmation", exact: true })
+    .getByRole("button", { name: "Delete view", exact: true }).click();
   await dialog.getByText("View deleted.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await otherSearch.fill("Example");
@@ -548,7 +562,7 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await page.reload();
   await search.waitFor();
   assert.equal(await search.inputValue(), "", "A different verified account starts with its own defaults");
-  assert.equal(await pager.getByRole("combobox").inputValue(), "100");
+  assert.equal(await pager.locator("select").inputValue(), "100");
   await openViews(page, spec.label);
   await dialog.getByText("No saved views yet.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");

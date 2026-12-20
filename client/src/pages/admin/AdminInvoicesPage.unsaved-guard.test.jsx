@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { BrowserRouter, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
@@ -88,6 +88,16 @@ async function openEditForm() {
   return notes;
 }
 
+// The page's own question, asked by its "Invoice list" button. Links, Back,
+// sign-out and closing the tab need an answer at once, so those keep the
+// browser's question (`window.confirm`).
+const question = () => within(screen.getByRole("dialog", { name: "Confirmation" }));
+async function answer(name) {
+  expect(question().getByText("Discard your unsaved invoice changes?")).toBeInTheDocument();
+  fireEvent.click(question().getByRole("button", { name }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+}
+
 function fireBeforeUnload() {
   const event = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(event);
@@ -105,11 +115,10 @@ afterEach(() => {
 describe("AdminInvoicesPage unsaved invoice guard", () => {
   it("keeps the form and its notes when the operator cancels the discard prompt", async () => {
     stubFetch();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const notes = await openCreateForm();
     fireEvent.change(notes, { target: { value: "Synthetic notes to keep" } });
     fireEvent.click(button("Invoice list"));
-    expect(confirm).toHaveBeenCalledWith("Discard your unsaved invoice changes?");
+    await answer("Cancel");
     expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Synthetic notes to keep");
     expect(screen.queryByRole("button", { name: "Create invoice", exact: true })).toBeNull();
   });
@@ -194,7 +203,6 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
   it("protects notes typed while the discount catalog is still loading", async () => {
     let releaseDiscounts;
     stubFetch({ discountsGate: new Promise((resolve) => { releaseDiscounts = resolve; }) });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(
       <MemoryRouter>
         <AdminInvoicesPage />
@@ -204,7 +212,7 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
     const notes = await screen.findByLabelText("Notes (optional)");
     fireEvent.change(notes, { target: { value: "Synthetic notes typed early" } });
     fireEvent.click(button("Invoice list"));
-    expect(confirm).toHaveBeenCalledWith("Discard your unsaved invoice changes?");
+    await answer("Cancel");
     // The late catalog must not absorb the typed notes into a clean baseline.
     await act(async () => { releaseDiscounts(); });
     expect(fireBeforeUnload().defaultPrevented).toBe(true);
@@ -213,32 +221,30 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
 
   it("shows the list when the operator accepts the discard prompt", async () => {
     stubFetch();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const notes = await openCreateForm();
     fireEvent.change(notes, { target: { value: "Synthetic notes to drop" } });
     fireEvent.click(button("Invoice list"));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    await answer("Discard");
     expect(await screen.findByRole("button", { name: "Create invoice", exact: true })).toBeInTheDocument();
     expect(screen.queryByLabelText("Notes (optional)")).toBeNull();
   });
 
   it("leaves a fresh empty create form without a prompt", async () => {
     stubFetch();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     await openCreateForm();
     fireEvent.click(button("Invoice list"));
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(await screen.findByRole("button", { name: "Create invoice", exact: true })).toBeInTheDocument();
   });
 
   it("stops warning once the typed work is cleared again", async () => {
     stubFetch();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const notes = await openCreateForm();
     fireEvent.change(notes, { target: { value: "x" } });
     fireEvent.change(notes, { target: { value: "" } });
     fireEvent.click(button("Invoice list"));
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByRole("button", { name: "Create invoice", exact: true })).toBeInTheDocument();
   });
 
   it("prevents a tab close or reload only while the form holds unsaved work", async () => {
@@ -253,18 +259,17 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
 
   it("removes the leave warning when the form unmounts", async () => {
     stubFetch();
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const notes = await openCreateForm();
     fireEvent.change(notes, { target: { value: "Synthetic unsaved notes" } });
     expect(fireBeforeUnload().defaultPrevented).toBe(true);
     fireEvent.click(button("Invoice list"));
+    await answer("Discard");
     await screen.findByRole("button", { name: "Create invoice", exact: true });
     expect(fireBeforeUnload().defaultPrevented).toBe(false);
   });
 
   it("does not warn on an edit form with nothing changed, and warns after an edit", async () => {
     const requests = stubFetch();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(
       <MemoryRouter>
         <AdminInvoicesPage />
@@ -273,13 +278,13 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
     await openEditForm();
     expect(fireBeforeUnload().defaultPrevented).toBe(false);
     fireEvent.click(button("Invoice list"));
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
 
     const editNotes = await openEditForm();
     fireEvent.change(editNotes, { target: { value: "Loaded notes, changed" } });
     expect(fireBeforeUnload().defaultPrevented).toBe(true);
     fireEvent.click(button("Invoice list"));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    await answer("Cancel");
     expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Loaded notes, changed");
     expect(requests.every((r) => r.method === "GET")).toBe(true);
   });
