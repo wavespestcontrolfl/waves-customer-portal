@@ -542,7 +542,7 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
   it("a receipt another send delivered, or will deliver, never reads as failed", () => {
     expect(paymentRecordedToast({ alreadySent: true }, { email: true, sms: true })).toEqual(["Payment recorded · receipt already sent", "ok"]);
     expect(noticeApplyReceiptNote({ alreadySent: true })).toBe(" — receipt already sent");
-    // The visit text carried the receipt, but its provider never answered.
+    // An earlier send ended without an answer from its provider.
     const unsure = { alreadySent: true, mayHaveArrived: true };
     expect(paymentRecordedToast(unsure, { email: true, sms: true })).toEqual([expect.stringContaining("may have arrived already"), "error"]);
     expect(noticeApplyReceiptNote(unsure)).toContain("may have arrived already");

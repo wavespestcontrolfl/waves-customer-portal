@@ -1653,8 +1653,8 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
 const RECEIPT_SKIP_REASONS = {
   notPaid: 'invoice_not_paid',
   inFlight: 'receipt_delivery_in_flight',
-  mayHaveArrived: 'receipt_may_have_arrived',
   alreadySent: 'receipt_already_sent',
+  mayHaveArrived: 'receipt_may_have_arrived',
 };
 const receiptSkipReason = (claim) => RECEIPT_SKIP_REASONS[Object.keys(RECEIPT_SKIP_REASONS).find((key) => claim[key])];
 

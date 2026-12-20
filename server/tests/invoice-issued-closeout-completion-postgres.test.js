@@ -139,7 +139,7 @@ describe('source contracts', () => {
     expect(provenance).toBeGreaterThan(paymentDeferral);
     expect(enrollment).toBeGreaterThan(provenance);
   });
-  test('GitHub r7 P2 set: ownership re-read after the gate, revertMerge takes the gate, batch receipts retry the closeout, post-commit failures are released for resume', () => {
+  test('GitHub r7 P2 set: ownership re-read after the gate, revertMerge takes the gate, post-commit failures are released for resume', () => {
     const completion = fs.readFileSync(path.join(__dirname, '../services/complete-scheduled-service.js'), 'utf8');
     // The gate, then the ownership re-read, then the mint lock and the invoice row.
     // Gate per observed owner, re-read until stable, then the mint lock and the invoice row.
@@ -154,11 +154,7 @@ describe('source contracts', () => {
     const rowsAt = revert.indexOf("const locked = await trx('customers').whereIn('id', [winnerId, loserId]).forUpdate()");
     expect(gateAt).toBeGreaterThan(-1);
     expect(rowsAt).toBeGreaterThan(gateAt);
-    const invoices = fs.readFileSync(path.join(__dirname, '../routes/admin-invoices.js'), 'utf8');
-    const batch = invoices.slice(invoices.indexOf("router.post('/batch/send-receipts'"), invoices.indexOf("router.post('/:id/send-receipt'"));
-    const retryAt = batch.indexOf("closeOutVisitForIssuedInvoice({ invoiceId, trigger: 'paid', actorTechnicianId: req.technicianId || null, recordHold: false })");
-    expect(retryAt).toBeGreaterThan(batch.indexOf("skipped.push({ invoiceId, reason: `status=${invoice.status}` })"));
-    expect(retryAt).toBeLessThan(batch.indexOf('sendReceiptEmail(invoiceId)'));
+    // Batch receipts retry the closeout too: admin-invoices-send-receipt-claim.test.js runs the batch and checks it.
   });
   test('GitHub r9: statement delivery + settlement run the closeout for linked children AFTER commit; the locked recheck re-resolves project ownership', () => {
     const email = fs.readFileSync(path.join(__dirname, '../services/payer-statement-email.js'), 'utf8');

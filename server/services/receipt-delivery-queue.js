@@ -539,9 +539,7 @@ async function claimReceiptJobForOperatorSend(invoiceId, { sawUnsent = false, re
       // delivers only the legs that operator chose, so it is no promise that
       // this caller's receipt goes out.
       if (job.status === 'running') return { inFlight: true, byOperator: String(job.locked_by || '').startsWith('operator:') };
-      if (await stampedSinceRead()) return { alreadySent: true };
-      const visitText = await summaryTextStarted();
-      if (visitText) return { alreadySent: true, ...(visitText === 'unknown_delivery' && { mayHaveArrived: true }) };
+      if (await stampedSinceRead() || await summaryTextStarted()) return { alreadySent: true };
       // A completed or failed job sends nothing more: no claim to hold. mayHaveArrived: the outcome of its last send is
       // unknown, so a batch of first receipts must not repeat it; a person who opens the invoice may.
       if (!QUEUED_STATUSES.includes(job.status)) return { id: null, finishedJobId: job.id, mayHaveArrived: job.last_error === HELD_RECEIPT_ERROR };

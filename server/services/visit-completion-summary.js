@@ -485,8 +485,7 @@ async function summaryLinkSendable(database, invoice, kind, recipientPhone) {
 // The summary's receipt-link text started (the provider request began) or was accepted: the
 // completion_sms effect is sent, or unknown with its pre-provider marker cleared. Read by the
 // operator receipt claim after it acquires the job row, which the summary's handoff holds through
-// its send, so the acceptance is visible before that lock is released. Returns that status ('sent' or 'unknown_delivery'), so a
-// caller can tell an accepted text from one the provider never answered for; false when no such text started.
+// its send, so the acceptance is visible before that lock is released.
 async function summaryLinkTextStarted(database, invoiceId, kind) {
   // An ordinary invoice (no closeout packet) never touches the packet tables.
   const packetId = (await database('invoices').where({ id: invoiceId }).first('visit_completion_packet_id'))?.visit_completion_packet_id;
@@ -500,8 +499,7 @@ async function summaryLinkTextStarted(database, invoiceId, kind) {
   const attempt = require('./visit-completion-packets').packetPayload(row).summaryLinkTextAttempt;
   if (attempt?.kind !== kind || attempt.invoiceId !== invoiceId) return false;
   const effect = await database('visit_effects').where({ visit_id: row.visit_id, effect_type: 'completion_sms' }).first('status', 'last_error');
-  const started = effect?.status === 'sent' || (effect?.status === 'unknown_delivery' && !VisitGroups.isHandoffPending(effect.last_error));
-  return started && effect.status;
+  return effect?.status === 'sent' || (effect?.status === 'unknown_delivery' && !VisitGroups.isHandoffPending(effect.last_error));
 }
 
 async function summaryReceiptTextHandled(database, invoice) {
