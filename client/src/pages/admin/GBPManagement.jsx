@@ -1184,7 +1184,7 @@ function ServicesTab({ loc, gbp, unread, onSave, showToast }) {
           {suggestions
             .filter((s) => !services.includes(s))
             .map((s, i) => (
-              <Button key={i} onClick={() => addService(s)} variant="secondary">
+              <Button key={i} onClick={() => addService(s)}>
                 {s}
               </Button>
             ))}
@@ -1681,7 +1681,7 @@ function BulkEditTab({ locations, unread, onSave, showToast }) {
           <span>Select Locations</span>{" "}
           <div className="flex gap-[8px] flex-wrap mt-[4px]">
             {" "}
-            <Button onClick={selectAll} variant="secondary">
+            <Button onClick={selectAll} aria-pressed={selectedLocs.size === locations.length}>
               {selectedLocs.size === locations.length
                 ? "Deselect All"
                 : "Select All"}

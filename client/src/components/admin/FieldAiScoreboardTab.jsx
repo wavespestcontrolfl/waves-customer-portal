@@ -134,7 +134,7 @@ function GrassLockCard({ grass, savingId, onConfirm, onRefresh }) {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {GRASS_CHOICES.map((g) => (
-                    <Button key={g.key} type="button" variant={lawn.currentGrass === g.key ? 'primary' : 'secondary'} disabled={savingId === lawn.customerId} onClick={() => onConfirm(lawn.customerId, g.key, lawn.confirmedAsOf ?? null)}>{g.label}</Button>
+                    <Button key={g.key} type="button" aria-pressed={lawn.currentGrass === g.key} disabled={savingId === lawn.customerId} onClick={() => onConfirm(lawn.customerId, g.key, lawn.confirmedAsOf ?? null)}>{g.label}</Button>
                   ))}
                 </div>
               </div>

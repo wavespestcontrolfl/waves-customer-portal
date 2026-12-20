@@ -284,7 +284,6 @@ function IntentModeCard({ row, busy, onToggle, onPromote, autoSendGateOff }) {
             disabled={busy}
             onClick={() => onToggle(row)}
             loading={busy}
-            variant="secondary"
             className="ml-auto"
           >
             {toggle.label}

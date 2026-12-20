@@ -9,7 +9,6 @@ import {
   FileText,
   Phone,
   RefreshCw,
-  Search,
   Send,
   Sparkles,
   X,
@@ -18,7 +17,7 @@ import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { useIntelligenceBar } from "../../hooks/useIntelligenceBar";
 import { adminFetch } from "../../utils/admin-fetch";
-import { cn, Button, Card, CardHeader, Input, Textarea, UiSurface, Dialog, DialogHeader, DialogTitle, DialogBody } from "../../components/ui";
+import { cn, Button, Card, CardHeader, Input, SearchInput, Textarea, UiSurface, Dialog, DialogHeader, DialogTitle, DialogBody } from "../../components/ui";
 import PendingActionsCard from "../../components/admin/PendingActionsCard";
 import { AttachIcon } from "../../components/admin/IntelligenceBarShell";
 import { EstimateSendProvider, useEstimateSend } from "../../components/admin/EstimateSendDialog";
@@ -143,20 +142,13 @@ function TinyFact({ label, value }) {
 function LeadPicker({ selectedId, leads, value, loading, disabled, onValueChange, onSelect }) {
   return (
     <div className="space-y-3 p-4">
-      <label className="block text-ui-body font-medium text-zinc-800" htmlFor="agent-lead-search">
-        Search open leads
-      </label>
-      <div className="relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" size={18} aria-hidden="true" />
-        <Input
-          id="agent-lead-search"
-          value={value}
-          onChange={(event) => onValueChange(event.target.value)}
-          disabled={disabled}
-          placeholder="Name, phone, address, or service"
-          className="pl-10"
-        />
-      </div>
+      <SearchInput
+        id="agent-lead-search"
+        aria-label="Search open leads"
+        value={value}
+        onChange={(event) => onValueChange(event.target.value)}
+        disabled={disabled}
+      />
       <div className="max-h-64 divide-y divide-zinc-100 overflow-y-auto rounded-sm border border-zinc-200">
         {loading && <div className="p-4 text-ui-body text-zinc-500">Loading leads…</div>}
         {!loading && leads.length === 0 && (
@@ -852,11 +844,6 @@ export default function AgentEstimatePage() {
             : []
         }
       />
-      <p className="mb-5 max-w-3xl text-ui-body leading-6 text-zinc-600">
-        <span className="font-medium text-zinc-500">Manual · gated.</span>{" "}
-        Pull a lead’s calls, texts, quote form, and recognized customer account into one evidence-backed estimate. Current services stay intact; the pricing engine prices additions; you preview and send.
-      </p>
-
       <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,0.55fr)]">
         <div className="min-w-0 space-y-4">
           <SectionCard title="1 · Choose a lead" subtitle="Open leads include new prospects and existing-customer expansion requests.">
