@@ -4772,18 +4772,19 @@ export function receiptDeliveryOutcome(res, requested) {
 // and did not go out is always named, never hidden behind the leg that did.
 // Both return [message, tone] for showToast. Exported for tests.
 export function invoiceSentToast(res, requested) {
-  const { recipient, cc } = res.email || {};
+  const sms = res.sms || {}, email = res.email || {};
+  const { recipient, cc, payerText } = email;
   const to = recipient?.email ? ` to ${recipient.email}` : "";
   const copies = cc?.length ? `, CC ${cc.join(", ")}` : "";
-  const payerText = res.email?.payerText;
-  const went = [res.sms?.ok && "SMS", res.email?.ok && `email${to}${copies}`, payerText?.ok && "payer text"]
-    .filter(Boolean)
-    .join(" + ");
-  const { problems } = receiptDeliveryOutcome({ ...res, payerText }, requested);
-  return [
-    `Invoice sent (${went})${problems && `. ${problems}`}`,
-    problems ? "error" : "ok",
-  ];
+  const went = [
+    sms.ok && "SMS",
+    email.ok && `email${to}${copies}`,
+    payerText?.ok && "payer text",
+    // Held for the morning: on its way, not failed.
+    sms.scheduled && "SMS queued for the send window",
+  ].filter(Boolean).join(" + ");
+  const { problems } = receiptDeliveryOutcome({ ...res, payerText }, { ...requested, sms: requested.sms && !sms.scheduled });
+  return [[`Invoice sent (${went})`, problems].filter(Boolean).join(". "), problems ? "error" : "ok"];
 }
 
 export function paymentRecordedToast(receipt, requested) {

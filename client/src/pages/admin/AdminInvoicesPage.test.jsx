@@ -557,6 +557,14 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
       .toEqual(["Invoice sent (email). SMS may have been delivered (timed out). Check before sending it again.", "error"]);
   });
 
+  it("invoiceSentToast says a text held for the send window is queued, not failed", () => {
+    const held = { ok: false, scheduled: true, error: "Outside the send window", code: "QUIET_HOURS_HOLD" };
+    expect(invoiceSentToast({ ok: true, sms: held, email: { ok: true } }, { email: true, sms: true }))
+      .toEqual(["Invoice sent (email + SMS queued for the send window)", "ok"]);
+    expect(invoiceSentToast({ ok: true, sms: held, email: { ok: false, error: "mailbox full" } }, { email: true, sms: true }))
+      .toEqual(["Invoice sent (SMS queued for the send window). Email failed: mailbox full.", "error"]);
+  });
+
   it("invoiceSentToast says what became of the payer's text when the popup named the number", () => {
     const toast = (payerText, named = true) =>
       invoiceSentToast({ ok: true, sms: { ok: false }, email: { ok: true, payerText } }, { email: true, sms: false, payerText: named });
