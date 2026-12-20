@@ -713,6 +713,8 @@ router.use('/assess', createRecentAssessDedupeMiddleware({
   visitAssessment,
   visitRuns,
   shotList,
+  visitAssessmentLive: () => require('../config/feature-gates').gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT'),
+  refereeLive: () => require('../config/feature-gates').lawnAssessmentRefereeLive(),
   shotListLive,
   labelPickLive,
   scoreScaleV2Live,

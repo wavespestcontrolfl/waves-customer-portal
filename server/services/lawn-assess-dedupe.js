@@ -50,13 +50,11 @@ function photoLabelsMatch(photos, storedPhotos, { labelPick, shotList }) {
   ));
 }
 
-function extractRecentAssessParams(req, parseAssessModes) {
+function extractRecentAssessParams(req, { parseAssessModes, visitAssessmentLive, refereeLive }) {
   if (req.method !== 'POST') return null;
   const body = req.body || {};
   const { preSprayMode, techScoringMode } = parseAssessModes(body);
-  const gates = require('../config/feature-gates');
-  const visitOn = gates.gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT');
-  if (!visitOn || techScoringMode) return null;
+  if (!visitAssessmentLive() || techScoringMode) return null;
   if (!body.customerId || !body.serviceId || !Array.isArray(body.photos) || !body.photos.length) return null;
   return {
     customerId: body.customerId,
@@ -65,7 +63,7 @@ function extractRecentAssessParams(req, parseAssessModes) {
     technicianNotes: body.technicianNotes,
     turfHeightIn: body.turfHeightIn,
     preSprayMode,
-    refereeLive: Boolean(gates.lawnAssessmentRefereeLive()),
+    refereeLive: Boolean(refereeLive()),
   };
 }
 
@@ -155,7 +153,7 @@ async function buildReusedAssessPayload(deps, {
 
 function createRecentAssessDedupeMiddleware(deps) {
   return async function maybeReuseRecentAssess(req, res, next) {
-    const params = extractRecentAssessParams(req, deps.parseAssessModes);
+    const params = extractRecentAssessParams(req, deps);
     if (!params) return next();
     try {
       const found = await findRecentMatchingPendingAssess(deps, req, params);
