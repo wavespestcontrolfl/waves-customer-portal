@@ -470,7 +470,7 @@ function entryStillMatches(entry) {
   return Boolean(entry?.el?.isConnected && entry.el.value === entry.afterValue);
 }
 
-function useBoxTidy({ undoEntry, setUndoEntry, dictationContext, mutatingRef }) {
+function useBoxTidy({ undoEntry, setUndoEntry, mutatingRef }) {
   const [tidying, setTidying] = useState(false);
   const reqIdRef = useRef(0);
   const abortRef = useRef(null);
@@ -492,7 +492,7 @@ function useBoxTidy({ undoEntry, setUndoEntry, dictationContext, mutatingRef }) 
     abortRef.current = controller;
     setTidying(true);
     try {
-      const res = await tidyDictationText(entry.snippet, dictationContext, readToken(), controller.signal);
+      const res = await tidyDictationText(entry.snippet, entry.context || {}, readToken(), controller.signal);
       if (reqIdRef.current !== reqId || !res?.text || !entryStillMatches(entry)) return;
       if (res.text === entry.snippet) { setUndoEntry({ ...entry, tidied: true }); return; }
       mutatingRef.current = true;
@@ -507,16 +507,16 @@ function useBoxTidy({ undoEntry, setUndoEntry, dictationContext, mutatingRef }) 
     } finally {
       if (reqIdRef.current === reqId) { abortRef.current = null; setTidying(false); }
     }
-  }, [cancelPending, dictationContext, mutatingRef, setUndoEntry, tidying, undoEntry]);
+  }, [cancelPending, mutatingRef, setUndoEntry, tidying, undoEntry]);
 
   return { tidying, handleTidy };
 }
 
-function useBoxUndo(dictationContext, setNotice) {
+function useBoxUndo(setNotice) {
   const [undoEntry, setUndoEntry] = useState(null);
   const [pendingInsert, setPendingInsert] = useState(null);
   const mutatingRef = useRef(false);
-  const { tidying, handleTidy } = useBoxTidy({ undoEntry, setUndoEntry, dictationContext, mutatingRef });
+  const { tidying, handleTidy } = useBoxTidy({ undoEntry, setUndoEntry, mutatingRef });
   useAutoClearNotice(undoEntry && !tidying ? undoEntry : null, setUndoEntry);
   useEffect(() => {
     const el = undoEntry?.el;
@@ -527,18 +527,18 @@ function useBoxUndo(dictationContext, setNotice) {
     el.addEventListener("input", onInput);
     return () => el.removeEventListener("input", onInput);
   }, [undoEntry]);
-  const insertNow = useCallback((el, text, selection) => {
+  const insertNow = useCallback((el, text, selection, context) => {
     const prevValue = el?.value ?? "";
     const result = insertDictatedText(el, text, selection);
     if (!result.ok) setNotice(NOTICES[result.reason]);
-    else if (text) setUndoEntry({ el, prevValue, afterValue: el?.value ?? "", rawValue: null, snippet: text, selection, tidied: false });
+    else if (text) setUndoEntry({ el, prevValue, afterValue: el?.value ?? "", rawValue: null, snippet: text, selection, context, tidied: false });
   }, [setNotice]);
   const applyPendingInsert = useCallback(() => {
     if (!pendingInsert) return;
-    const { el, text } = pendingInsert;
+    const { el, text, context } = pendingInsert;
     setPendingInsert(null);
     const prev = el?.value ?? "";
-    insertNow(el, text, el ? { start: prev.length, end: prev.length, value: prev } : null);
+    insertNow(el, text, el ? { start: prev.length, end: prev.length, value: prev } : null, context);
   }, [insertNow, pendingInsert]);
   const handleUndo = useCallback(() => {
     if (!undoEntry) return;
@@ -553,11 +553,15 @@ function useBoxUndo(dictationContext, setNotice) {
   return { undoEntry, pendingInsert, setPendingInsert, insertNow, applyPendingInsert, tidying, handleTidy, handleUseRaw, handleUndo };
 }
 
-function boxMicFlags(dict, tidying) {
+function boxMicFlags(dict, tidying, { pinned, focused, undoEl }) {
   const uploadMode = dict.supported && dict.mode === "upload";
   const activeCapture = dict.starting || dict.listening;
   const busy = uploadMode && (activeCapture || dict.uploading || tidying);
-  return { uploadMode, activeCapture, busy, holdBox: busy || Boolean(dict.failedClip) };
+  const holdBox = busy || Boolean(dict.failedClip);
+  const target = busy ? pinned : focused;
+  const hostEl = target || pinned || undoEl;
+  const actionBox = tidying ? undoEl : pinned;
+  return { uploadMode, activeCapture, busy, holdBox, target, hostEl, actionBox };
 }
 
 function FocusedBoxMicInner() {
@@ -567,52 +571,61 @@ function FocusedBoxMicInner() {
   const sessionRef = useRef(null);
   const [pinned, setPinned] = useState(null);
   const [notice, setNotice] = useState(null);
-  const dictationContext = buildBoxDictationContext(pageData, pinned, focused);
-  const { undoEntry, pendingInsert, setPendingInsert, insertNow, applyPendingInsert, tidying, handleTidy, handleUseRaw, handleUndo } = useBoxUndo(dictationContext, setNotice);
+  const busyRef = useRef(false);
+  const dictationContext = buildBoxDictationContext(pageData, busyRef.current ? pinned : null, focused || pinned);
+  const { undoEntry, pendingInsert, setPendingInsert, insertNow, applyPendingInsert, tidying, handleTidy, handleUseRaw, handleUndo } = useBoxUndo(setNotice);
 
   const onTranscript = useCallback((text) => {
     const session = sessionRef.current;
     if (!session) return;
     if (isBoxOpen(session.el) && session.selection && session.el.value !== session.selection.value && text) {
-      setPendingInsert({ el: session.el, text });
+      setPendingInsert({ el: session.el, text, context: session.context });
       return;
     }
-    insertNow(session.el, text, session.selection);
+    insertNow(session.el, text, session.selection, session.context);
   }, [insertNow, setPendingInsert]);
   const resendWanted = useCallback(() => canAcceptDictatedText(sessionRef.current?.el, sessionRef.current?.selection), []);
   const dict = useSpeechDictation(onTranscript, { dictationContext, resendWanted, inlineRetry: true });
-  const { uploadMode, activeCapture, busy, holdBox } = boxMicFlags(dict, tidying);
+  const { uploadMode, activeCapture, busy, holdBox, target, hostEl, actionBox } = boxMicFlags(dict, tidying, { pinned, focused, undoEl: undoEntry?.el });
+  busyRef.current = busy;
 
   const pendingId = useId();
   useEffect(() => { setDictationPending(pendingId, busy); return () => setDictationPending(pendingId, false); }, [busy, pendingId]);
   useEffect(() => { if (!holdBox) { sessionRef.current = null; setPinned(null); } }, [holdBox]);
   useAutoClearNotice(notice, setNotice);
   const holdNotice = useCallback(() => setNotice(NOTICES.wait), []);
-  useHoldActions(pinned, busy, holdNotice);
+  useHoldActions(actionBox, busy, holdNotice);
 
   const onGone = useAbandonOnGone(activeCapture, dict.uploading, dict.abandon, setNotice);
-  const target = holdBox ? pinned : focused;
   const place = useBoxPlace(target, holdBox ? onGone : undefined);
-  const host = hostFor(target);
+  const host = hostFor(hostEl);
   const show = Boolean(busy || (focused && place));
   const micHost = pickMicHost(useAnchorAfter(show ? target : null, show), busy, host);
 
   const onTap = useCallback(() => {
-    if (!sessionRef.current && focused) { sessionRef.current = { el: focused, selection: readSelection(focused) }; setPinned(focused); }
+    if (!activeCapture && !dict.uploading && !tidying && focused) {
+      sessionRef.current = { el: focused, selection: readSelection(focused), context: buildBoxDictationContext(pageData, null, focused) };
+      setPinned(focused);
+    }
     setPendingInsert(null);
     dict.toggle();
-  }, [dict, focused, setPendingInsert]);
+  }, [activeCapture, dict, focused, pageData, setPendingInsert, tidying]);
 
   useDictationShortcuts({ canStart: Boolean(uploadMode && !busy && focused && place), canStop: Boolean(uploadMode && activeCapture), onTap, onCancel: dict.abandon });
 
-  if (!uploadMode) return <Notice message={notice} host={host} />;
+  const assist = (
+    <>
+      <Notice message={notice} host={host} />
+      <FloatingAssistBar host={host} failedClip={dict.failedClip} uploading={dict.uploading} onRetry={dict.retryFailedClip} onDiscardRetry={dict.discardFailedClip} pendingInsert={pendingInsert} onApplyPending={applyPendingInsert} onDiscardPending={() => setPendingInsert(null)} />
+    </>
+  );
+  if (!uploadMode) return assist;
   return (
     <>
       {show && micHost ? (
         <MicButton micRef={micRef} host={micHost} place={place} starting={dict.starting} listening={dict.recording} uploading={dict.uploading} liveText={dict.liveText} audioLevel={dict.audioLevel} elapsedSeconds={dict.elapsedSeconds} onTap={onTap} onCancel={dict.abandon} />
       ) : null}
-      <Notice message={notice} host={host} />
-      <FloatingAssistBar host={host} failedClip={dict.failedClip} uploading={dict.uploading} onRetry={dict.retryFailedClip} onDiscardRetry={dict.discardFailedClip} pendingInsert={pendingInsert} onApplyPending={applyPendingInsert} onDiscardPending={() => setPendingInsert(null)} />
+      {assist}
       <UndoToast undoEntry={undoEntry} notice={notice} failedClip={dict.failedClip} pendingInsert={pendingInsert} tidyAvailable={dict.tidyAvailable} tidying={tidying} onTidy={handleTidy} onUseRaw={handleUseRaw} onUndo={handleUndo} />
     </>
   );

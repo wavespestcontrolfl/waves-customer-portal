@@ -153,7 +153,7 @@ function useFailedClipState(targetKey, mountedRef, capturing) {
   const save = useCallback((blob, durationSeconds, clip, err, canRetry) => {
     const retryable = Boolean(canRetry && isRetryableUploadError(err));
     const message = err?.unsent ? UNSENT_MESSAGE : (err?.message || UNSENT_MESSAGE);
-    ref.current = retryable ? { blob, durationSeconds, clip, retryable, message } : null;
+    ref.current = { blob: retryable ? blob : null, durationSeconds, clip, retryable, message };
     if (mountedRef.current) setFailedClip({ message, retryable });
   }, [mountedRef]);
   useEffect(() => {

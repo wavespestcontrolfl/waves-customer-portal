@@ -266,6 +266,46 @@ describe("FocusedBoxMic", () => {
     expect(headersSeen[0]["X-Dictation-Phone"]).toBe("+19415550123");
   });
 
+  it("targets a newly focused field after a failed clip, keeps 404 failure visible, and preserves original field context for Tidy", async () => {
+    const tidyUrls = [];
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      if (String(url).includes("/availability")) return { ok: true, json: async () => ({ available: true, tidyAvailable: true }) };
+      if (String(url).includes("/tidy")) {
+        tidyUrls.push(String(url));
+        return { ok: true, json: async () => ({ text: "Clean field two.", cleaned: true }) };
+      }
+      clipRequests.push(String(url));
+      return new Promise((r, reject) => { resolveClip = r; rejectClip = reject; });
+    }));
+    await mount(
+      <div>
+        <textarea aria-label="field one" data-dictation-customer-id="11111111-1111-4111-8111-111111111111" defaultValue="" />
+        <textarea aria-label="field two" data-dictation-customer-id="22222222-2222-4222-8222-222222222222" defaultValue="" />
+      </div>,
+    );
+    await focusBox("field one");
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Stop dictation" })); });
+    await waitFor(() => expect(clipRequests).toHaveLength(1));
+    await act(async () => { rejectClip(new TypeError("Load failed")); });
+    expect(await screen.findByTestId("focused-mic-retry-bar")).toBeInTheDocument();
+
+    // Switching to field two and starting a new recording targets field two (not field one).
+    await focusBox("field two");
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Stop dictation" })); });
+    await waitFor(() => expect(clipRequests).toHaveLength(2));
+    await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "um clean field two" }) }); });
+    await waitFor(() => expect(screen.getByLabelText("field two")).toHaveValue("um clean field two"));
+    expect(screen.getByLabelText("field one")).toHaveValue("");
+
+    // Focus back to field one before tapping Tidy: Tidy must still use field two's customer context.
+    await focusBox("field one");
+    await act(async () => { fireEvent.click(await screen.findByTestId("focused-mic-tidy")); });
+    await waitFor(() => expect(screen.getByLabelText("field two")).toHaveValue("Clean field two."));
+    expect(tidyUrls[0]).toContain("customer_id=22222222-2222-4222-8222-222222222222");
+  });
+
   it("shows timer, level meter, and Cancel button while recording; Cancel and Escape discard without uploading", async () => {
     stubServer({ available: true });
     await mount(<textarea aria-label="notes" defaultValue="Keep me" />);
