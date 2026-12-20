@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, configure, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render as renderView, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import Customer360ProfileV2, { CancelSignupModal, RefundPaymentModal } from './Customer360ProfileV2';
@@ -686,7 +686,7 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(screen.getByText('$1,125.00')).toBeInTheDocument();
     expect(screen.getByText('Per application', { exact: true })).toBeInTheDocument();
     expect(screen.queryByText('Monthly Rate', { exact: true })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: 'Details', exact: true }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Contacts', exact: true }));
     expect(screen.getByRole('button', { name: 'Recipients saved' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Billing recipient email'), { target: { value: 'new-billing@example.invalid' } });
     expect(screen.getByRole('button', { name: 'Save recipients' })).toBeEnabled();
@@ -715,8 +715,7 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(estimateParams.get('customerId')).toBe('customer-a');
     expect(estimateParams.get('customerName')).toBe('Avery Customer');
     expect(estimateParams.get('address')).toContain('Unit 4');
-    fireEvent.click(screen.getByRole('button', { name: 'More customer actions' }));
-    expect(screen.getByRole('link', { name: 'Book appointment', exact: true })).toHaveAttribute('href', '/admin/schedule?customer=customer-a');
+    expect(screen.getByRole('link', { name: 'Book appointment', exact: true })).toHaveAttribute('href', '/admin/dispatch?tab=schedule&customer=customer-a&chooseTime=1');
     expect(screen.getByRole('link', { name: 'Invoices', exact: true })).toHaveAttribute('href', '/admin/invoices?customer=customer-a');
     fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
     expect(screen.getByRole('dialog', { name: 'Edit customer' })).toBeInTheDocument();
@@ -727,21 +726,19 @@ describe('Customer360ProfileV2 profile state', () => {
   });
 
   it('keeps workspace history and admin actions unavailable to technicians', async () => {
-    vi.stubGlobal('fetch', vi.fn((url) => String(url).endsWith('/customer-a')
-      ? response(customerDetail('customer-a', 'Avery'))
-      : response({})));
+    const detail = customerDetail('customer-a', 'Avery');
+    detail.customer.phone = '+19415550100';
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).endsWith('/customer-a') ? response(detail) : response({})));
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" embedded />);
     await screen.findByRole('heading', { name: 'Avery Customer' });
     expect(screen.queryByRole('link', { name: 'Create estimate', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByText('Balance could not be verified.')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText('Why this status?'));
-    expect(screen.queryByRole('button', { name: 'View billing', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Book appointment', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Billing', exact: true })).not.toBeInTheDocument();
     expect(screen.getByRole('tabpanel', { name: 'Summary', exact: true })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /^(Manage invoices|All invoices)$/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'More customer actions' }));
-    expect(screen.queryByRole('link', { name: 'Book appointment', exact: true })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Customer actions' })).getAllByRole('button').map((button) => button.textContent)).toEqual(['Message']);
+    expect(screen.queryByRole('tab', { name: 'Documents', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Invoices', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit customer' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Prepay invoice' })).not.toBeInTheDocument();

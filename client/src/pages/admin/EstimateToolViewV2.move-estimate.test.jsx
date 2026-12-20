@@ -136,10 +136,12 @@ describe('new-home estimate setup-fee waiver in the builder', () => {
     expect(options).not.toHaveProperty('moveEstimateId');
   });
 
-  it('a move that fails to load keeps Generate off and offers a retry or a normal estimate, never a silent ordinary one', async () => {
+  it.each(['Try again', 'Start a normal estimate instead'])('a move that fails to load keeps Generate off until "%s"', async (choice) => {
     let attempts = 0;
-    fetch.mockImplementation((url) => {
+    const base = fetch.getMockImplementation();
+    fetch.mockImplementation((url, opts) => {
       const path = String(url);
+      if (path.endsWith('/calculate-estimate')) return base(url, opts);
       if (path.endsWith('/estimate-source')) {
         attempts += 1;
         return attempts === 1 ? response({ error: 'Could not load the move for an estimate' }, 500) : response(moveSource);
@@ -152,11 +154,22 @@ describe('new-home estimate setup-fee waiver in the builder', () => {
     const banner = await screen.findByTestId('move-estimate-banner');
     await waitFor(() => expect(banner).toHaveTextContent('Could not load the move for an estimate'));
     expect(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Start a normal estimate instead' }));
-    expect(onStartNew).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await screen.findByDisplayValue('123 Palm Ave, Venice, FL 34285');
-    expect(attempts).toBe(2);
+    fireEvent.change(screen.getByLabelText('Customer-visible notes'), { target: { value: 'Typed while the move failed' } });
+    fireEvent.click(screen.getByRole('button', { name: choice }));
+    if (choice === 'Try again') {
+      await screen.findByDisplayValue('123 Palm Ave, Venice, FL 34285');
+      expect(attempts).toBe(2);
+    } else {
+      expect(onStartNew).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('move-estimate-banner')).toBeNull();
+      expect(attempts).toBe(1);
+    }
     expect(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ })).not.toBeDisabled();
+    // Either way the quote stays with the customer, and text typed before the choice is kept.
+    if (choice !== 'Try again') expect(screen.getByLabelText('Customer-visible notes')).toHaveValue('Typed while the move failed');
+    fireEvent.change(screen.getByLabelText('Home Sq Ft'), { target: { value: '2000' } });
+    const options = await generate();
+    expect(options.existingCustomerId).toBe('cust-1');
+    expect(options.moveId).toBe(choice === 'Try again' ? 'move-1' : undefined);
   });
 });

@@ -1,8 +1,12 @@
+// admin-ui-standard: v1
 // Shared look for the staff auth pages (sign in, two-step, forgot, reset and
 // change password). They render outside AdminLayoutV2, so they keep inline
 // styles, but the values mirror the admin tokens in tailwind.config.js
 // (surface / ink / zinc / alert) so the first screen staff see matches the
 // admin they land in. Focus rings live in index.css (.admin-auth-page).
+
+// A direct sign-in visit never mounts AdminLayoutV2, which normally loads the gold tokens.
+import '../../styles/admin-waves.css';
 
 export const AUTH = {
   page: '#FAFAFA', // surface.page
@@ -12,7 +16,6 @@ export const AUTH = {
   control: '#D4D4D8', // zinc-300
   text: '#18181B', // ink.primary
   muted: '#52525B', // ink.secondary
-  onPrimary: '#FFFFFF',
   alertBg: '#FCEBEB', // alert.bg
   alertText: '#A32D2D', // alert.hover
 };
@@ -30,7 +33,7 @@ export const authPageStyle = {
 
 export const authTitleStyle = { fontSize: 22, fontWeight: 500, margin: 0, color: AUTH.text };
 export const authIntroStyle = { fontSize: 14, lineHeight: 1.5, color: AUTH.muted, margin: '8px 0 0' };
-export const authCardStyle = { background: AUTH.card, borderRadius: 8, padding: 28, border: `1px solid ${AUTH.border}` };
+export const authCardStyle = { background: AUTH.card, borderRadius: 14, padding: 28, border: `1px solid ${AUTH.border}` };
 export const authLabelStyle = { display: 'block', color: AUTH.text, fontSize: 14, fontWeight: 500, marginBottom: 6 };
 
 export const authInputStyle = {
@@ -56,10 +59,10 @@ export function authPrimaryButton(busy) {
     width: '100%',
     minHeight: 48,
     marginTop: 18,
-    border: `1px solid ${AUTH.text}`,
+    border: '1px solid var(--waves-gold-border)',
     borderRadius: 6,
-    background: AUTH.text,
-    color: AUTH.onPrimary,
+    background: 'var(--waves-gold)',
+    color: 'var(--waves-gold-ink)',
     fontSize: 14,
     fontWeight: 500,
     fontFamily: ADMIN_FONT,
@@ -71,10 +74,10 @@ export function authPrimaryButton(busy) {
 
 export const authSecondaryButton = {
   minHeight: 44,
-  border: `1px solid ${AUTH.control}`,
+  border: '1px solid var(--waves-gold-border)',
   borderRadius: 6,
-  background: AUTH.card,
-  color: AUTH.text,
+  background: 'var(--waves-gold)',
+  color: 'var(--waves-gold-ink)',
   fontSize: 14,
   fontWeight: 500,
   fontFamily: ADMIN_FONT,
@@ -83,6 +86,10 @@ export const authSecondaryButton = {
 
 // Text links and link-style buttons: primary ink, underlined, 44px target.
 export const authLinkStyle = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  minHeight: 44,
   color: AUTH.text,
   fontSize: 14,
   textDecoration: 'underline',

@@ -3,9 +3,11 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
+import { createRoot } from "react-dom/client";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EstimateToolViewV2 from "./EstimateToolViewV2";
+import LinePriceOverridesCard from "../../components/admin/LinePriceOverridesCard";
 
 vi.setConfig({ testTimeout: 30000 });
 vi.mock("../../components/admin/EstimateSendDialog", () => ({ useEstimateSend: () => vi.fn() }));
@@ -78,6 +80,21 @@ const calculateBodies = () => fetchMock.mock.calls
   .map(([, init]) => JSON.parse(init.body));
 
 describe("EstimateToolViewV2 Raise Price card (GATE_ESTIMATE_PRICE_RAISE)", () => {
+  it("stays open when it is opened the moment it appears", async () => {
+    // Outside act(), so the click lands after the first paint and before React runs the first effects.
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+    const host = document.body.appendChild(document.createElement("div"));
+    const painted = new Promise((resolve) => { new MutationObserver(resolve).observe(host, { childList: true }); });
+    const root = createRoot(host);
+    root.render(<LinePriceOverridesCard estimate={RAISE_RESULT} appliedOverrides={{}} generating={false} onApply={() => {}} />);
+    await painted;
+    host.querySelector("button").click();
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+    expect(document.getElementById("estimate-line-override-pest_control")).toBeInTheDocument();
+    root.unmount();
+    host.remove();
+  });
+
   it("opens Raise Price across recurring + one-time lines, blocks lower prices, and sends upward { raiseAmount, reason }", async () => {
     render(<MemoryRouter><EstimateToolViewV2 editEstimateId="qa-raise-estimate" /></MemoryRouter>);
     const openBtn = await screen.findByRole("button", { name: "Raise a line price" });

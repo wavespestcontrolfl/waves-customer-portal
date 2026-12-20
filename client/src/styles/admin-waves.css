@@ -251,14 +251,6 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
   --nav-tree-elbow-w: 14px;
   --nav-tree-elbow-y: 22px;
 }
-.admin-shell-v2 .office-menu-hint {
-  display: block;
-  font-size: 14px;
-  font-weight: 400;
-  line-height: 20px;
-  margin-top: 2px;
-  color: var(--text-secondary);
-}
 .admin-shell-v2 .office-menu .admin-nav-item:is(:hover, :active) {
   background: var(--surface-hover);
   color: var(--waves-ocean);

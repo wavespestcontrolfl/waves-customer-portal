@@ -19,7 +19,6 @@ const coreKpis = {
   financial: { grossMarginWeighted: 55, grossMarginAvg: 52, revPerJob: 120, jobsDone: 4, rpmh: 118 },
   retention: { pct: 98, lost: 1 }, ar: { days: 12, open: 2660, overdueCount: 5 },
   quality: { nps: null, csatAvg: null, csatResponses: 0 }, leaderboard: [], membershipsSold: 1,
-  deposits: { onHand: 240, onHandCount: 2, collectedPeriod: 400 },
 };
 
 function dashboardFixture(api, method = 'GET') {

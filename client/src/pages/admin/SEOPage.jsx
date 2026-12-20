@@ -13,6 +13,7 @@ import {
   UploadCloud,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import NamedSearchesTable from "../../components/admin/NamedSearchesTable";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import {
@@ -3058,7 +3059,7 @@ function LinkBuildingBoard({ canRun }) {
         </div>
         {canRun && (
           <div className="flex [gap:8px]">
-            <Button onClick={() => setAdding((a) => !a)}>+ Add prospect</Button>
+            <MobileCreateAction hideOnMobile={view === "approvals"} onClick={() => setAdding((a) => !a)}>+ Add prospect</MobileCreateAction>
             <Button onClick={runVerify} disabled={busy}>
               {busy ? "Verifying..." : "Verify now"}
             </Button>
@@ -3073,7 +3074,7 @@ function LinkBuildingBoard({ canRun }) {
 
       {/* Add form */}
       {view !== "approvals" && adding && canRun && (
-        <UiCard className="bg-white rounded-md [padding:14px] flex flex-wrap [gap:8px] items-center border-hairline border-zinc-200">
+        <MobileInlineFormReveal><UiCard className="bg-white rounded-md [padding:14px] flex flex-wrap [gap:8px] items-center border-hairline border-zinc-200">
           <Input
             placeholder="Prospect site/page URL (planned)"
             value={form.target_url}
@@ -3161,7 +3162,7 @@ function LinkBuildingBoard({ canRun }) {
           <Button onClick={addProspect} disabled={busy}>
             Save
           </Button>
-        </UiCard>
+        </UiCard></MobileInlineFormReveal>
       )}
 
       {/* Table */}
@@ -9536,7 +9537,7 @@ export default function SEOPage() {
       density="comfortable"
       className="seo-page mx-auto w-full max-w-[1400px] [&_a[href]]:inline-flex [&_a[href]]:min-h-11 [&_a[href]]:items-center"
     >
-      {" "}
+      <MobileActionScope>
       <AdminCommandHeader hideSectionPicker
         title="SEO"
         icon={Search}
@@ -9577,6 +9578,6 @@ export default function SEOPage() {
       {activeView === "actions" && <ActionsTab domain={PRIMARY_DOMAIN} />}
       {activeView === "indexation" && <IndexationTab domain={PRIMARY_DOMAIN} />}
       {activeView === "site-audit" && <SiteAuditTab />}
-    </UiSurface>
+    </MobileActionScope></UiSurface>
   );
 }

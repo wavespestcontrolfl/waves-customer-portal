@@ -42,6 +42,7 @@ import {
 } from "./EstimatePage";
 import { LeadsSection } from "./LeadsTabs";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 const EstimateToolViewV2 = lazyPanel(() => import("./EstimateToolViewV2"));
 import {
   EstimateSendProvider,
@@ -5392,7 +5393,8 @@ function EstimatesWorkspace() {
       if (!justStrippedEstimateId) setActiveTab("leads");
       return;
     }
-    if (hasIncoming) setPrefill(incoming);
+    // "New estimate" without details means a blank one, also while a saved quote is open.
+    if (hasIncoming || initialTab === "new") setPrefill(incoming);
     setActiveTab(hasIncoming ? "new" : initialTab || "estimates");
     if (linkedFilterParam && !hasTabParam) {
       strippedEstimateIdRef.current = true;
@@ -5463,7 +5465,7 @@ function EstimatesWorkspace() {
       density={activeTab === "new" ? "legacy" : "comfortable"}
       className="mx-auto max-w-[1400px] text-ui-body text-ink-primary"
     >
-      {" "}
+      <MobileActionScope>
       <PipelineCommandHeader
         activeTab={activeTab}
         onTabChange={selectTab}
@@ -5531,7 +5533,7 @@ function EstimatesWorkspace() {
           />
         </Suspense>
       )}
-    </UiSurface>
+    </MobileActionScope></UiSurface>
   );
 }
 export default function EstimatesPageV2() {

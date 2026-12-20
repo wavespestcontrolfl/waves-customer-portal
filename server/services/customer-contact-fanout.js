@@ -310,7 +310,7 @@ async function propagateCustomerNameChange({ before, after }, conn = db) {
   // Delivery/reminder emails address recipient_name; signed_name and the
   // legal *_snapshot columns are never rewritten (see header).
   counts.contracts += await conn('customer_contracts')
-    .where({ customer_id: customerId })
+    .where({ customer_id: customerId }).whereRaw("COALESCE(recipient_type, 'customer') = 'customer'")
     .whereNotIn('status', TERMINAL_CONTRACT_STATUSES)
     .whereRaw(`${NAME_KEY_SQL('recipient_name')} = ?`, [oldFullKey])
     .whereRaw('recipient_name IS DISTINCT FROM ?', [newFull.slice(0, 180)])
@@ -411,6 +411,7 @@ async function propagateCustomerPhoneChange({ before, after }, conn = db) {
   counts.contracts += await matchOld('recipient_phone')(
     conn('customer_contracts')
       .where({ customer_id: customerId })
+      .whereRaw("COALESCE(recipient_type, 'customer') = 'customer'")
       .whereNotIn('status', TERMINAL_CONTRACT_STATUSES)
   ).update({ recipient_phone: newPhone.slice(0, 40), updated_at: now });
 

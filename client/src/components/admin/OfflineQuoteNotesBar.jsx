@@ -87,7 +87,6 @@ export default function OfflineQuoteNotesBar({
   editEstimateId,
   form,
   onLoadNote,
-  pendingAutoLookupRef,
 }) {
   const offline = useOfflineStatus();
   const scope = quoteDraftStaffScope();
@@ -122,21 +121,15 @@ export default function OfflineQuoteNotesBar({
 
   const handleLoadNote = (note) => {
     const servicePatch = buildRestoredServicePatch(note);
-    if (note.address && pendingAutoLookupRef && !offline) {
-      pendingAutoLookupRef.current = String(note.address).trim();
-    }
-    // Always load through a full blank-quote reset so prior customerId/leadId/
-    // propertyId, linked-customer state, and missing contact fields never leak
-    // from another customer onto this offline note.
-    onLoadNote?.({
+    // The builder starts a fresh quote from the note, and looks the address up when there is a connection.
+    onLoadNote({
       customerName: note.customerName || '',
       customerPhone: note.customerPhone || '',
       customerEmail: note.customerEmail || '',
       address: note.address || '',
       notes: note.notes || '',
       ...servicePatch,
-    });
-    setStatusMessage('Loaded offline note into quote form. Run Generate Estimate online to price.');
+    }, offline ? '' : String(note.address || '').trim());
   };
 
   const handleRemoveNote = (noteId) => {

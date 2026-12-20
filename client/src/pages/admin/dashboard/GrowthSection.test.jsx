@@ -14,6 +14,11 @@ const props = {
   capAlloc: { channels: [] },
   organicTraffic: { gsc: {}, ga4: {} },
   serviceLines: { lines: [], caveats: [] },
+  revenueByCity: { cities: [], total: 0 },
+  callsBySource: { sources: [] },
+  leadsBySource: { sources: [] },
+  channelRoi: { sources: [] },
+  leadFunnel: { sources: [] },
   kpis: { sales: { conversion: 50, booked: 1, leads: 2 }, membershipsSold: 3 },
   salesCapture: { captured: 100, missed: 100, captureRate: 50, wonCount: 1, lostCount: 1 },
 };

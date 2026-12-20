@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useId, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import AuthenticatedCallAudio from './AuthenticatedCallAudio';
@@ -61,7 +62,7 @@ function ClaudeComposer({ n, copy, onSend, onClose }) {
         <button type="button" className="admin-bell-btn admin-bell-btn--primary waves-focus-ring" onClick={submit} disabled={sending}>
           {sending ? 'Sending\u2026' : 'Send'}
         </button>
-        <button type="button" className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring" onClick={onClose} disabled={sending}>
+        <button type="button" className="admin-bell-btn admin-bell-btn--ghost waves-focus-ring" onClick={onClose} disabled={sending}>
           Cancel
         </button>
       </div>
@@ -101,7 +102,7 @@ function MoreMenuPanel({
             <button
               type="button"
               aria-expanded={detailOpen}
-              className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring"
+              className="admin-bell-btn admin-bell-btn--ghost waves-focus-ring"
               onClick={onToggleDetail}
             >
               {detailOpen ? 'Hide full text' : 'Show full text'}
@@ -143,14 +144,15 @@ export function AdminVoicemailListen({ recordingId, isMobile, onListen }) {
         style={{ width: '100%', height: isMobile ? 44 : 36 }}
         buttonStyle={{
           padding: isMobile ? '0 14px' : '6px 13px',
-          minHeight: isMobile ? 44 : 36,
-          minWidth: isMobile ? 44 : undefined,
+          minHeight: 44,
+          minWidth: 44,
+          width: isMobile ? '100%' : undefined,
           borderRadius: 10,
           fontSize: 14,
           fontWeight: 600,
-          background: 'var(--bell-bg)',
-          color: 'var(--bell-text)',
-          border: '1px solid var(--bell-border-strong)',
+          background: 'var(--waves-gold)',
+          color: 'var(--waves-gold-ink)',
+          border: '1px solid var(--waves-gold)',
         }}
       />
     </div>
@@ -181,7 +183,7 @@ function ConfirmActionBar({ confirming, busy, busyId, onConfirm, onCancel }) {
         </button>
         <button
           type="button"
-          className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring"
+          className="admin-bell-btn admin-bell-btn--ghost waves-focus-ring"
           disabled={busy}
           onClick={(e) => { e.stopPropagation(); e.preventDefault(); onCancel(); }}
         >

@@ -29,7 +29,9 @@ function cacheRoute(ttlSeconds) {
     const key = `${userKey(req)}::${req.originalUrl}`;
     const hit = buckets.get(key);
     const now = Date.now();
-    if (hit && hit.expires > now) {
+    // A retry asks for a fresh read (fetch cache: "reload" sends no-cache): a cached 200 can hold a part that failed.
+    const fresh = /no-cache/i.test(req.headers['cache-control'] || '');
+    if (!fresh && hit && hit.expires > now) {
       res.setHeader('X-Cache', 'HIT');
       return res.status(hit.status).json(hit.body);
     }
