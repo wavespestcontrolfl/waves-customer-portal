@@ -62,10 +62,16 @@ function makeConn({
     }
     if (table === 'ad_service_attribution') {
       let mode = 'campaign';
+      let cols = [];
       const b = {
         where: () => b,
-        whereIn: (col) => { if (col === 'lead_id') mode = 'claimed'; else if (col === 'customer_id') mode = 'all'; return b; },
-        select: () => Promise.resolve(mode === 'claimed' ? claimedAttrRows : (mode === 'all' ? (allAttrRows || attrRows) : attrRows)),
+        whereIn: (col) => { if (col === 'lead_id') mode = 'byLead'; else if (col === 'customer_id') mode = 'byCust'; return b; },
+        select: (...c) => {
+          cols = c;
+          if (mode === 'byLead' && cols.length === 1 && cols[0] === 'lead_id') return Promise.resolve(claimedAttrRows);
+          if (mode === 'byLead' || mode === 'byCust') return Promise.resolve(allAttrRows || attrRows);
+          return Promise.resolve(attrRows);
+        },
       };
       return b;
     }
@@ -108,6 +114,7 @@ function makeConn({
 beforeEach(() => {
   jest.clearAllMocks();
   delete process.env.GATE_VISIT_HOLD;
+  routeFillCpa._clearPendingLatches();
 });
 
 describe('route-fill-cpa 90-day window & reset date validation', () => {
@@ -151,6 +158,31 @@ describe('route-fill-cpa cross-campaign first-touch, bridged winners, and existi
       spendRows: [{ cost: '850' }], attrRows: [sharedAttr[1]], allAttrRows: sharedAttr, customerRows: cust, invoiceRows: inv,
     }).conn, LAWN, { now: NOW });
     expect(lawnRes).toMatchObject({ tripped: true, wonCustomers: 0, recurringWonCustomers: 0, trigger: 'cpa_ceiling' });
+  });
+
+  test('first-touch ownership resolves linked lead customer_id when attribution row customer_id is null or stale, and ignores deleted leads', async () => {
+    const sharedAttr = [
+      { id: 'a-del', campaign_id: 'c-other', customer_id: 'cust-1', lead_id: 'lead-deleted', lead_date: '2026-12-01', created_at: '2026-12-01T10:00:00Z' },
+      { id: 'a-pest', campaign_id: 'c-pest', customer_id: null, lead_id: 'lead-pest', lead_date: '2026-12-05', created_at: '2026-12-05T14:00:00Z' },
+      { id: 'a-lawn', campaign_id: 'c-lawn', customer_id: null, lead_id: 'lead-lawn', lead_date: '2026-12-06', created_at: '2026-12-06T14:00:00Z' },
+    ];
+    const leads = [
+      { id: 'lead-deleted', customer_id: 'cust-1', deleted_at: '2026-12-02T00:00:00Z', status: 'qualified', is_qualified: true },
+      { id: 'lead-pest', customer_id: 'cust-1', deleted_at: null, status: 'qualified', is_qualified: true },
+      { id: 'lead-lawn', customer_id: 'cust-1', deleted_at: null, status: 'qualified', is_qualified: true },
+    ];
+    const cust = [{ id: 'cust-1', first_name: 'Ana', last_name: 'Buyer', phone: '+19415550101', email: 'a@example.com', created_at: '2026-12-05T14:00:00Z' }];
+    const inv = [{ customer_id: 'cust-1', paid_at: '2026-12-07T14:00:00Z', created_at: '2026-12-07T14:00:00Z' }];
+
+    const pestRes = await routeFillCpa.evaluateCpaGuard(makeConn({
+      spendRows: [{ cost: '400' }], attrRows: [sharedAttr[1]], allAttrRows: sharedAttr, leadRows: leads, customerRows: cust, invoiceRows: inv,
+    }).conn, PEST, { now: NOW });
+    expect(pestRes).toMatchObject({ tripped: false, wonCustomers: 1 });
+
+    const lawnRes = await routeFillCpa.evaluateCpaGuard(makeConn({
+      spendRows: [{ cost: '850' }], attrRows: [sharedAttr[2]], allAttrRows: sharedAttr, leadRows: leads, customerRows: cust, invoiceRows: inv,
+    }).conn, LAWN, { now: NOW });
+    expect(lawnRes).toMatchObject({ tripped: true, wonCustomers: 0, trigger: 'cpa_ceiling' });
   });
 
   test('bridged phone-call winner via source_call_log_id counts as wonCustomer and prevents false $300 zero-lead trip', async () => {
@@ -259,6 +291,23 @@ describe('route-fill-cpa integer-cent math, $500 early warning, and persistent l
       throw new Error(`Unexpected table ${table}`);
     };
     await expect(routeFillCpa.evaluateCpaGuard(brokenConn, PEST, { now: NOW })).rejects.toThrow('db timeout');
+
+    // Failed latch write preserves immediate stop, surfaces latchError, and retries persistence on the next tick even after spend rolls down!
+    const base = makeConn({ spendRows: [{ cost: '850.00' }] });
+    const failWriteConn = (table) => (table === 'system_settings'
+      ? {
+        where: () => ({ first: () => Promise.resolve(null) }),
+        insert: () => ({ onConflict: () => ({ merge: () => Promise.reject(new Error('settings write failed')) }) }),
+      }
+      : base.conn(table));
+    const trippedWithErr = await routeFillCpa.evaluateCpaGuard(failWriteConn, PEST, { now: NOW });
+    expect(trippedWithErr).toMatchObject({ tripped: true, trigger: 'zero_qualified_leads', latchError: 'settings write failed' });
+
+    const recovered = makeConn({ spendRows: [{ cost: '100.00' }] });
+    const retried = await routeFillCpa.evaluateCpaGuard(recovered.conn, PEST, { now: NOW });
+    expect(retried).toMatchObject({ tripped: true, latched: true, trigger: 'latched' });
+    expect(retried.latchError).toBeUndefined();
+    expect(JSON.parse(recovered.store[routeFillCpa.CPA_LATCH_KEY])['c-pest']).toMatchObject({ resetAt: null, trigger: 'zero_qualified_leads' });
   });
 
   test('$500 zero-win early warning fires composeAdminAlert-valid owner alert without tripping hard stop', async () => {

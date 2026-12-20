@@ -625,6 +625,7 @@ async function applyCpaGuards(conn, picked, portfolio, problems, now) {
         ? `CPA guard: $${cpaGuard.spend} spent with 0 qualified leads`
         : `CPA guard: $${cpaGuard.spend} spent with ${cpaGuard.wonCustomers} won customer(s) (> $${CPA_GUARD_MAX_COST_PER_WON_DOLLAR}/won)`;
       applyStopDecision(decision, 'cpa_guard', cpaGuard, reason);
+      if (cpaGuard.latchError) problems.push(`${campaign.campaign_name}: CPA latch failed to persist (${cpaGuard.latchError})`);
     } catch (err) {
       markGuardFailure(item, problems, `${campaign.campaign_name}: CPA guard check failed (${err.message})`);
     }
