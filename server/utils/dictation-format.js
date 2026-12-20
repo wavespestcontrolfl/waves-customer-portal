@@ -324,7 +324,7 @@ function isNameContext(rawTokens, lowerTokens, idx) {
 
 function isVerifiedNameReplacement(rawTokens, lowerTokens, idx, afterTok, nameSet) {
   const beforeTok = lowerTokens[idx];
-  if (!nameSet.has(afterTok) || !/^[a-z']{2,}$/.test(beforeTok)) return false;
+  if (!nameSet.has(afterTok) || nameSet.has(beforeTok) || !/^[a-z']{2,}$/.test(beforeTok)) return false;
   if (SINGLE_NEGATION_RE.test(beforeTok) || COMMITMENT_WORD_RE.test(beforeTok) || PROTECTED_NON_NAME_RE.test(beforeTok) || FILLER_WORDS.has(beforeTok)) return false;
   if (!isNameContext(rawTokens, lowerTokens, idx)) return false;
   const maxDist = Math.min(2, Math.max(1, Math.floor(Math.max(beforeTok.length, afterTok.length) / 3)));

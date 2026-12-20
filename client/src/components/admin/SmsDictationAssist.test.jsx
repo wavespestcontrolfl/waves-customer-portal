@@ -331,4 +331,40 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
     expect(replaceSuggestionWord("I sprayed at 1.5 ounces per gallon.", 'at 1', 'at 1 PM'))
       .toBe("I sprayed at 1.5 ounces per gallon.");
   });
+
+  test('money fix targets the standalone amount even when a larger amount precedes it, and Undo restores replaced-selection warnings', async () => {
+    render(<ComposerHarness />);
+    const textarea = screen.getByLabelText('SMS body');
+    fireEvent.change(textarea, { target: { value: '' } });
+    await waitFor(() => expect(typeof lastTranscriptCallback).toBe('function'));
+
+    lastTranscriptCallback('one hundred sixty dollars', {
+      money: { changes: [{ from: 'one hundred sixty dollars', to: '$160' }], ambiguous: [] },
+    });
+    await waitFor(() => expect(textarea).toHaveValue('one hundred sixty dollars'));
+
+    textarea.focus();
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    lastTranscriptCallback('plus sixty dollars', {
+      money: { changes: [{ from: 'sixty dollars', to: '$60' }], ambiguous: [] },
+    });
+    await waitFor(() => expect(textarea).toHaveValue('one hundred sixty dollars plus sixty dollars'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use $60' }));
+    await waitFor(() => expect(textarea).toHaveValue('one hundred sixty dollars plus $60'));
+    expect(screen.getByRole('button', { name: 'Use $160' })).toBeInTheDocument();
+
+    // Replacing a selected dictated amount and tapping Undo restores its warning too.
+    textarea.focus();
+    textarea.setSelectionRange(0, 25);
+    lastTranscriptCallback('fifty dollars', {
+      money: { changes: [{ from: 'fifty dollars', to: '$50' }], ambiguous: [] },
+    });
+    await waitFor(() => expect(textarea).toHaveValue('fifty dollars plus $60'));
+    expect(screen.queryByRole('button', { name: 'Use $160' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo dictation' }));
+    await waitFor(() => expect(textarea).toHaveValue('one hundred sixty dollars plus $60'));
+    expect(screen.getByRole('button', { name: 'Use $160' })).toBeInTheDocument();
+  });
 });
