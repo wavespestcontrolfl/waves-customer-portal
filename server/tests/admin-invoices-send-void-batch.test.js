@@ -719,10 +719,6 @@ describe('POST /batch/send held vs. failed classification', () => {
   beforeEach(() => jest.clearAllMocks());
 
   test('a RESOLVED deposit_settlement_pending is reported held, never counted failed (Codex round-5 audit P1 #4131 slice 4)', async () => {
-    db.mockImplementation(() => ({
-      where: function where() { return this; },
-      first: async () => ({ status: 'scheduled', sent_at: null, sms_sent_at: null, email_sent_at: null }),
-    }));
     InvoiceService.sendViaSMSAndEmail.mockResolvedValue({
       ok: false, code: 'deposit_settlement_pending',
       error: 'Nothing is due on this invoice, but it could not be settled yet (invoice_delivery_in_flight) — not sent.',
@@ -739,11 +735,20 @@ describe('POST /batch/send held vs. failed classification', () => {
     });
   });
 
+  test('a send nobody confirmed (the provider timed out) is held for review, never counted failed', async () => {
+    InvoiceService.sendViaSMSAndEmail.mockResolvedValue({
+      ok: false, code: 'INVOICE_DELIVERY_OUTCOME_UNCERTAIN',
+      sms: { ok: false, error: 'no phone on file' }, email: { ok: false, error: 'timed out', deliveryOutcome: 'uncertain' },
+    });
+
+    await withServer(async (baseUrl) => {
+      const body = await (await post(baseUrl, '/batch/send', { invoiceIds: ['inv-1'] })).json();
+      expect(body).toMatchObject({ sent_count: 0, failed_count: 0, held_count: 1 });
+      expect(body.held).toEqual([{ invoiceId: 'inv-1', code: 'INVOICE_DELIVERY_OUTCOME_UNCERTAIN', reason: expect.stringContaining('may have gone out') }]);
+    });
+  });
+
   test('a safety-refused terminal void (INVOICE_VISIT_TERMINAL_UNVOIDED) is filed held, never counted failed (Codex round-6 audit P1 #4131)', async () => {
-    db.mockImplementation(() => ({
-      where: function where() { return this; },
-      first: async () => ({ status: 'scheduled', sent_at: null, sms_sent_at: null, email_sent_at: null }),
-    }));
     InvoiceService.sendViaSMSAndEmail.mockResolvedValue({
       ok: false, code: 'INVOICE_VISIT_TERMINAL_UNVOIDED', voided: false,
       error: 'Linked visit is terminal; delivery not attempted, but the invoice could not be safely voided yet — held for review',
@@ -767,10 +772,6 @@ describe('POST /batch/send held vs. failed classification', () => {
     // for this code (returned null), so it fell straight past the held
     // carve-out into the generic failed.push below — a completed, correct
     // cleanup counted as a batch failure.
-    db.mockImplementation(() => ({
-      where: function where() { return this; },
-      first: async () => ({ status: 'scheduled', sent_at: null, sms_sent_at: null, email_sent_at: null }),
-    }));
     InvoiceService.sendViaSMSAndEmail.mockResolvedValue({
       ok: false, code: 'INVOICE_VISIT_TERMINAL',
       error: 'Linked visit is terminal; delivery not attempted',
@@ -789,10 +790,6 @@ describe('POST /batch/send held vs. failed classification', () => {
   });
 
   test('a covered_by_credit resolved success is filed settled, never as sent with both channels false (round-8 audit P1 #4131 slice 4)', async () => {
-    db.mockImplementation(() => ({
-      where: function where() { return this; },
-      first: async () => ({ status: 'scheduled', sent_at: null, sms_sent_at: null, email_sent_at: null }),
-    }));
     InvoiceService.sendViaSMSAndEmail.mockResolvedValue({
       ok: true, covered_by_credit: true, sms: { ok: false }, email: { ok: false },
     });
@@ -809,10 +806,6 @@ describe('POST /batch/send held vs. failed classification', () => {
   });
 
   test('a genuine dual-channel failure (no recognized held code) still counts failed, unaffected by the held carve-out above', async () => {
-    db.mockImplementation(() => ({
-      where: function where() { return this; },
-      first: async () => ({ status: 'scheduled', sent_at: null, sms_sent_at: null, email_sent_at: null }),
-    }));
     InvoiceService.sendViaSMSAndEmail.mockResolvedValue({
       ok: false, sms: { ok: false, error: 'no phone on file' }, email: { ok: false, error: 'bounced' },
     });
@@ -825,5 +818,65 @@ describe('POST /batch/send held vs. failed classification', () => {
       expect(body.failed_count).toBe(1);
       expect(body.failed[0]).toMatchObject({ invoiceId: 'inv-1', error: 'sms: no phone on file | email: bounced' });
     });
+  });
+
+  test('an invoice voided because its visit never ran is settled, never counted as sent', async () => {
+    InvoiceService.sendViaSMSAndEmail.mockRejectedValue(
+      Object.assign(new Error('Linked visit is terminal; delivery not attempted'), { code: 'INVOICE_VISIT_TERMINAL' }),
+    );
+
+    await withServer(async (baseUrl) => {
+      const response = await post(baseUrl, '/batch/send', { invoiceIds: ['inv-1'] });
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body).toMatchObject({ sent_count: 0, settled_count: 1, failed_count: 0, held_count: 0 });
+      expect(body.settled).toEqual([{ invoiceId: 'inv-1', code: 'INVOICE_VISIT_TERMINAL' }]);
+    });
+  });
+
+  describe('GET /:id/recipients on a payer invoice', () => {
+    const invoiceId = 'a1000000-0000-4000-8000-000000000001';
+    const rows = {
+      invoices: { id: invoiceId, customer_id: 'cust-1', payer_id: 7, payer_snapshot: { ap_email: 'ap@example.test' }, status: 'draft', total: '150.00' },
+      customers: { id: 'cust-1', first_name: 'Sam', phone: '+19415550111' },
+      payers: { active: true, ap_email: 'ap@example.test', ap_phone: '(941) 555-0123' },
+    };
+    const payerSmsPhone = async (over = {}) => {
+      db.mockImplementation((table) => {
+        const q = { where: () => q, select: () => q, first: async () => ({ ...rows[table], ...over[table] }) };
+        return q;
+      });
+      return withServer(async (baseUrl) => (await (await fetch(`${baseUrl}/admin/invoices/${invoiceId}/recipients`)).json()).payerSmsPhone);
+    };
+    beforeEach(() => { process.env.GATE_PAYER_INVOICE_SMS = 'true'; });
+    afterEach(() => { delete process.env.GATE_PAYER_INVOICE_SMS; });
+
+    test('names the payer number its text goes to', async () => {
+      await expect(payerSmsPhone()).resolves.toBe('+19415550123');
+    });
+
+    test.each([
+      ['the payer has no phone', { payers: { ap_phone: '' } }],
+      ['the payer number is the homeowner\'s own', { payers: { ap_phone: '941-555-0111' } }],
+      ['the payer is inactive', { payers: { active: false } }],
+      ['the invoice is on the payer\'s statement', { invoices: { payer_statement_id: 3 } }],
+    ])('names none when %s', async (_why, over) => {
+      await expect(payerSmsPhone(over)).resolves.toBeNull();
+    });
+
+    test('names none while payer texts are off', async () => {
+      delete process.env.GATE_PAYER_INVOICE_SMS;
+      await expect(payerSmsPhone()).resolves.toBeNull();
+    });
+  });
+
+  test.each([['/batch/send', 'invoices'], ['/batch/send-receipts', 'receipts']])('%s refuses more than 25 before anything is read or sent', async (path, noun) => {
+    await withServer(async (baseUrl) => {
+      const response = await post(baseUrl, path, { invoiceIds: Array.from({ length: 26 }, (_, i) => `inv-${i}`) });
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({ error: `Send at most 25 ${noun} at a time` });
+    });
+    expect(db).not.toHaveBeenCalled();
+    expect(InvoiceService.sendViaSMSAndEmail).not.toHaveBeenCalled();
   });
 });

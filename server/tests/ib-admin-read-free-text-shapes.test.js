@@ -676,7 +676,7 @@ MORE['/admin/invoices/:id'] = [
   ...under('active_payment_plan', PLAN_MORE),
   ...under('annual_prepay', ['id', 'status', 'monthlyRate', 'planLabel', 'termStart', 'termEnd', 'coverageMonths', 'coverageServiceType', 'coverageVisitCount', 'coverageCadence']),
   ...under('annual_prepay_term', ['id', 'status', 'monthlyRate', 'planLabel', 'prepayAmount', 'termStart', 'termEnd'])];
-MORE['/admin/invoices/:id/recipients'] = ['payerBilled', 'billingPreference.name', 'billingPreference.email'];
+MORE['/admin/invoices/:id/recipients'] = ['payerBilled', 'payerSmsPhone', 'billingPreference.name', 'billingPreference.email'];
 const LEAD_MORE = ['last_name', 'phone', 'email', 'address', 'city', 'zip', 'lead_type', 'urgency', 'is_residential', 'is_commercial', 'is_qualified', 'lead_source_id', 'source_type', 'estimate_id', 'customer_id', 'assigned_to',
   'monthly_value', 'initial_service_value', 'waveguard_tier', 'first_contact_at', 'response_time_minutes', 'next_follow_up_at', 'builder_warranty_expires_on', 'created_at', 'updated_at', 'disqualification_reason', 'builder_warranty_provider'];
 MORE['/admin/leads'] = [...under('leads.0', [...LEAD_MORE, 'first_name', 'status']), 'leads.0.estimate_status'];

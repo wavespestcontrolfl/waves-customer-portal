@@ -20,6 +20,7 @@ import {
   Store,
 } from "lucide-react";
 import ProductLabelReview from "../../components/admin/ProductLabelReview";
+import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import StickerMuleAutoOrderCard from "../../components/admin/StickerMuleAutoOrderCard";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
@@ -30,6 +31,7 @@ import {
   InventorySectionHeader,
   LoadRetry,
   ProductsSearchToolbar,
+  ProductForm,
   ProductNameButton,
   ProductStock,
   adminFetch,
@@ -113,7 +115,7 @@ const TAB_GROUPS = [
     key: "vendors",
     label: "Sourcing",
     Icon: Store,
-    tabs: ["price-sync", "approvals", "vendors", "scrape"],
+    tabs: ["price-sync", "approvals", "vendors"],
   },
   {
     key: "planning",
@@ -150,11 +152,6 @@ const LEAF_META = {
   vendors: {
     label: "Vendors",
     Icon: Store,
-  },
-  scrape: {
-    label: "Scraping",
-    heading: "Scraping",
-    Icon: ShieldCheck,
   },
   forecast: {
     label: "Forecast",
@@ -196,16 +193,15 @@ const LEAF_META = {
 };
 const ALL_LEAF_TABS = TAB_GROUPS.flatMap((g) => g.tabs);
 // A retired tab: a saved link opens the tab that holds the same facts.
-const RETIRED_TABS = { margins: "protocols" };
+const RETIRED_TABS = { margins: "protocols", scrape: "vendors" };
 
-// Vendor credentials, pricing sync/approvals, scrape health, and service
-// margins are owner-only (2026-08-25 role lockdown) — techs keep products,
+// Vendor credentials and pricing sync/approvals are owner-only
+// (2026-08-25 role lockdown) — techs keep products,
 // planning, content, and protocols. Server-gated in admin-inventory.js.
 const OWNER_ONLY_INVENTORY_TABS = new Set([
   "price-sync",
   "approvals",
   "vendors",
-  "scrape",
   // Content authoring (product registry copy, lawn facts/content modules)
   // is owner-only too — its PATCH/PUT surface 403s the technician role.
   "registry",
@@ -226,7 +222,6 @@ const HIDDEN_INVENTORY_TABS = new Set([
   "limits",
   "lawnFacts",
   "lawnContent",
-  "scrape",
   "unit-review",
   "registry",
 ]);
@@ -254,7 +249,6 @@ const PLAIN_TABS = {
   approvals: ApprovalsTab,
   limits: ReorderLimitsTab,
   "unit-review": UnitReviewTab,
-  scrape: ScrapeTab,
 };
 // The tab this role may open; anything else opens Products.
 const allowedTab = (requested, isAdminRole) => {
@@ -345,7 +339,7 @@ export default function InventoryPage() {
     <UiSurface
       density="comfortable"
       className="inv-compact mx-auto max-w-[1300px] text-ui-body text-ink-primary"
-    >
+    ><MobileActionScope>
       <InventorySectionHeader
         visibleTabs={visibleTabs}
         tab={tab}
@@ -411,7 +405,7 @@ export default function InventoryPage() {
           {toast}
         </ActionFeedback>
       )}
-    </UiSurface>
+    </MobileActionScope></UiSurface>
   );
 }
 function LawnFactsTab({ showToast }) {
@@ -2326,9 +2320,13 @@ function UnitReviewTab({ showToast }) {
 }
 
 // ══════════════════════════════════════════════════════════════
-// PRODUCTS TAB — with inline editing
+// PRODUCTS TAB
 // ══════════════════════════════════════════════════════════════
 const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", low_stock: "&stock=low" };
+const NEW_PRODUCT = {
+  name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "oz",
+  inventoryOnHand: "", inventoryUnit: "", lowStockThreshold: "",
+};
 export function ProductsTab({
   refreshId,
   onUpdate,
@@ -2380,16 +2378,27 @@ export function ProductsTab({
   // The values the open edit row started from (saveEdit sends only changes).
   const editStart = useRef({});
   const [vendors, setVendors] = useState([]);
-  const [newProduct, setNewProduct] = useState({
-    name: "",
-    category: "",
-    activeIngredient: "",
-    moaGroup: "",
-    defaultUnit: "oz",
-    inventoryOnHand: "",
-    inventoryUnit: "",
-    lowStockThreshold: "",
-  });
+  const [newProduct, setNewProduct] = useState(NEW_PRODUCT);
+  const [saving, setSaving] = useState(false);
+  const hasName = (form) => {
+    if (!form.name.trim()) showToast("Product name required");
+    return Boolean(form.name.trim());
+  };
+  const addProduct = async () => {
+    if (!hasName(newProduct)) return;
+    setSaving(true);
+    try {
+      await adminFetch("/admin/inventory", { method: "POST", body: JSON.stringify(newProduct) });
+      showToast("Product added");
+      setNewProduct(NEW_PRODUCT);
+      setShowAddForm(false);
+      reload();
+    } catch (e) {
+      showToast(`Failed: ${e.message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
   const [deleting, setDeleting] = useState(null);
   const [page, setPage] = useState(1);
   const [totalProducts, setTotalProducts] = useState(0);
@@ -2483,6 +2492,7 @@ export function ProductsTab({
     setEditForm(form);
   };
   const saveEdit = async (id) => {
+    if (!hasName(editForm)) return;
     // The row was filled from the list as it loaded, and a visit closeout
     // since then may have used stock, so an untouched count sent back would
     // undo that usage. Send only what changed; a changed count names the
@@ -2499,6 +2509,7 @@ export function ProductsTab({
     }
     if ("inventoryOnHand" in changes)
       changes.inventoryOnHandBefore = start.inventoryOnHand;
+    setSaving(true);
     try {
       await adminFetch(`/admin/inventory/${id}`, {
         method: "PUT",
@@ -2518,6 +2529,8 @@ export function ProductsTab({
         setEditing(null);
         load();
       }
+    } finally {
+      setSaving(false);
     }
   };
   if (loadError)
@@ -2551,166 +2564,9 @@ export function ProductsTab({
         onSelectTab={onSelectTab}
       />
       {canAuthor && showAddForm && (
-        <Card className="p-4 mb-[16px]">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 mb-[10px]">
-            New Product
-          </div>{" "}
-          <div className="grid gap-3 mb-[10px] md:grid-cols-3">
-            {" "}
-            <Field label="Product name" required>
-              <Input
-                value={newProduct.name}
-                onChange={(e) =>
-                  setNewProduct((p) => ({
-                    ...p,
-                    name: e.target.value,
-                  }))
-                }
-                placeholder="Product name"
-              />
-            </Field>{" "}
-            <Field label="Category">
-              <Input
-                value={newProduct.category}
-                onChange={(e) =>
-                  setNewProduct((p) => ({
-                    ...p,
-                    category: e.target.value,
-                  }))
-                }
-                placeholder="Category"
-              />
-            </Field>{" "}
-            <Field label="Active ingredient">
-              <Input
-                value={newProduct.activeIngredient}
-                onChange={(e) =>
-                  setNewProduct((p) => ({
-                    ...p,
-                    activeIngredient: e.target.value,
-                  }))
-                }
-                placeholder="Active ingredient"
-              />
-            </Field>{" "}
-          </div>{" "}
-          <div className="grid gap-3 md:grid-cols-3">
-            {" "}
-            <Field label="MOA/FRAC group">
-              <Input
-                value={newProduct.moaGroup}
-                onChange={(e) =>
-                  setNewProduct((p) => ({
-                    ...p,
-                    moaGroup: e.target.value,
-                  }))
-                }
-                placeholder="MOA/FRAC group"
-              />
-            </Field>{" "}
-            <Field label="Default unit">
-              <Select
-                value={newProduct.defaultUnit}
-                onChange={(e) =>
-                  setNewProduct((p) => ({
-                    ...p,
-                    defaultUnit: e.target.value,
-                  }))
-                }
-              >
-                {" "}
-                <option value="oz">oz</option>
-                <option value="ml">ml</option>
-                <option value="gal">gal</option>
-                <option value="lb">lb</option>
-                <option value="g">g</option>
-                <option value="each">each</option>{" "}
-              </Select>
-            </Field>{" "}
-            <div className="grid grid-cols-3 gap-2">
-              {" "}
-              <Field label="Stock">
-                <Input
-                  value={newProduct.inventoryOnHand}
-                  onChange={(e) =>
-                    setNewProduct((p) => ({
-                      ...p,
-                      inventoryOnHand: e.target.value,
-                    }))
-                  }
-                  type="number"
-                  step="0.0001"
-                  placeholder="Stock"
-                />
-              </Field>{" "}
-              <Field label="Unit">
-                <Input
-                  value={newProduct.inventoryUnit}
-                  onChange={(e) =>
-                    setNewProduct((p) => ({
-                      ...p,
-                      inventoryUnit: e.target.value,
-                    }))
-                  }
-                  placeholder="unit"
-                />
-              </Field>{" "}
-              <Field label="Low at">
-                <Input
-                  value={newProduct.lowStockThreshold}
-                  onChange={(e) =>
-                    setNewProduct((p) => ({
-                      ...p,
-                      lowStockThreshold: e.target.value,
-                    }))
-                  }
-                  type="number"
-                  step="0.0001"
-                  placeholder="low"
-                />
-              </Field>{" "}
-            </div>{" "}
-          </div>{" "}
-          <div className="flex gap-[6px] mt-[8px]">
-            {" "}
-            <Button
-              onClick={async () => {
-                if (!newProduct.name.trim()) {
-                  showToast("Product name required");
-                  return;
-                }
-                try {
-                  await adminFetch("/admin/inventory", {
-                    method: "POST",
-                    body: JSON.stringify(newProduct),
-                  });
-                  showToast("Product added");
-                  setNewProduct({
-                    name: "",
-                    category: "",
-                    activeIngredient: "",
-                    moaGroup: "",
-                    defaultUnit: "oz",
-                    inventoryOnHand: "",
-                    inventoryUnit: "",
-                    lowStockThreshold: "",
-                  });
-                  setShowAddForm(false);
-                  reload();
-                } catch (e) {
-                  showToast("Failed: " + e.message);
-                }
-              }}
-              variant="primary"
-              className="flex-[1]"
-            >
-              Save
-            </Button>{" "}
-            <Button onClick={() => setShowAddForm(false)} variant="secondary">
-              Cancel
-            </Button>{" "}
-          </div>{" "}
+        <Card className="mb-4">
+          <ProductForm title="New product" form={newProduct} setForm={setNewProduct} saving={saving}
+            onCancel={() => setShowAddForm(false)} onSave={addProduct} />
         </Card>
       )}
       <div className="inv-products-table-wrap">
@@ -2737,90 +2593,39 @@ export function ProductsTab({
           </THead>
           <TBody>
             {products.map((p) => {
-              const isEditing = editing === p.id;
-              const isExpanded = expanded === p.id && !isEditing;
-              const textCell = (field, width, shown) => isEditing ? (
-                <Input
-                  value={editForm[field]}
-                  onChange={(e) => setEditForm((f) => ({ ...f, [field]: e.target.value }))}
-                  onClick={(e) => e.stopPropagation()}
-                  className={width}
-                />
-              ) : shown;
+              if (editing === p.id) return (
+                <TR key={p.id} className="inv-expanded-row">
+                  <TD colSpan={11}>
+                    <ProductForm title={p.name} form={editForm} setForm={setEditForm} saving={saving}
+                      onCancel={() => setEditing(null)} onSave={() => saveEdit(p.id)} />
+                  </TD>
+                </TR>
+              );
+              const isExpanded = expanded === p.id;
               return [
                 <TR
                   key={p.id}
                   data-expanded={isExpanded}
-                  data-editing={isEditing}
-                  onClick={isEditing ? undefined : () => setExpanded(isExpanded ? null : p.id)}
-                  className={cn("inv-product-row", isEditing ? "cursor-default bg-zinc-100" : "cursor-pointer", isExpanded && "bg-zinc-50")}
+                  onClick={() => setExpanded(isExpanded ? null : p.id)}
+                  className={cn("inv-product-row cursor-pointer", isExpanded && "bg-zinc-50")}
                 >
                   <TD className="inv-cell-name font-medium text-zinc-900" data-label="Product">
-                    {textCell("name", "w-full", <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />)}
+                    <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />
                   </TD>
                   <TD className="inv-cell-category" data-label="Category">
-                    {textCell("category", "w-[100px]", <Badge tone="neutral">{p.category}</Badge>)}
+                    <Badge tone="neutral">{p.category}</Badge>
                   </TD>
                   <TD className="inv-cell-ingredient text-ink-secondary" data-label="Active Ingredient">
-                    {textCell("activeIngredient", "w-full", p.activeIngredient || "—")}
+                    {p.activeIngredient || "—"}
                   </TD>
                   <TD className="inv-cell-moa text-ink-secondary" data-label="MOA">
-                    {textCell("moaGroup", "w-[80px]", p.moaGroup || "—")}
+                    {p.moaGroup || "—"}
                   </TD>
                   <TD className="inv-cell-size" data-label="Size">
-                    {textCell("containerSize", "w-[80px]", p.containerSize || "—")}
+                    {p.containerSize || "—"}
                   </TD>
                   <TD nums className="inv-cell-stock" data-label="Stock">
-                    {isEditing ? (
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className="flex gap-[4px] inv-stock-edit-grid"
-                      >
-                        {" "}
-                        <Input
-                          aria-label="On hand"
-                          value={editForm.inventoryOnHand}
-                          onChange={(e) =>
-                            setEditForm((f) => ({
-                              ...f,
-                              inventoryOnHand: e.target.value,
-                            }))
-                          }
-                          type="number"
-                          step="0.0001"
-                          placeholder="Stock"
-                          className="w-[76px]"
-                        />{" "}
-                        <Input
-                          aria-label="Stock unit"
-                          value={editForm.inventoryUnit}
-                          onChange={(e) =>
-                            setEditForm((f) => ({
-                              ...f,
-                              inventoryUnit: e.target.value,
-                            }))
-                          }
-                          placeholder="unit"
-                          className="w-[56px]"
-                        />{" "}
-                        <Input
-                          aria-label="Low stock threshold"
-                          value={editForm.lowStockThreshold}
-                          onChange={(e) =>
-                            setEditForm((f) => ({
-                              ...f,
-                              lowStockThreshold: e.target.value,
-                            }))
-                          }
-                          type="number"
-                          step="0.0001"
-                          placeholder="low"
-                          className="w-[66px]"
-                        />{" "}
-                      </div>
-                    ) : (
-                      <ProductStock product={p} />
-                    )}
+                    <ProductStock product={p} />
                   </TD>
                   {canAuthor && (
                     <>
@@ -2848,24 +2653,7 @@ export function ProductsTab({
                       onClick={(e) => e.stopPropagation()}
                       className="flex flex-wrap gap-[4px]"
                     >
-                      {canAuthor &&
-                        (isEditing ? (
-                          <>
-                            {" "}
-                            <Button
-                              onClick={() => saveEdit(p.id)}
-                              variant="primary"
-                            >
-                              Save
-                            </Button>{" "}
-                            <Button
-                              onClick={() => setEditing(null)}
-                              variant="secondary"
-                            >
-                              Cancel
-                            </Button>{" "}
-                          </>
-                        ) : (
+                      {canAuthor && (
                           <>
                             {" "}
                             <Button
@@ -2882,7 +2670,7 @@ export function ProductsTab({
                               Delete
                             </Button>
                           </>
-                        ))}
+                        )}
                       {isExpanded && (
                         <Button type="button" variant="secondary" className="inv-mobile-close-btn" onClick={() => setExpanded(null)}>
                           Close
@@ -3274,14 +3062,6 @@ function RestockRequestsTab({
     </>
   );
 }
-
-// Main coloured a vendor's last scrape green/amber/red/muted; the kit has no
-// success tone, so completed reads in the default ink.
-function scrapeStatusTone(status) {
-  if (status === "failed") return "alert";
-  return status === "running" ? "warn" : "neutral";
-}
-
 // How an automatic order's outcome reads on the Restock tab: colour + label.
 function autoOrderSummary(order) {
   if (order.status === "placed") {
@@ -3868,20 +3648,6 @@ function ExpandedProduct({
   const [vendorId, setVendorId] = useState(vendors[0]?.id || "");
   const [price, setPrice] = useState("");
   const [qty, setQty] = useState("");
-  const queueRefresh = async (vendorPricing) => {
-    try {
-      const data = await adminFetch(
-        `/admin/inventory/${product.id}/pricing/refresh`,
-        {
-          method: "POST",
-          body: JSON.stringify({ vendorId: vendorPricing.vendorId }),
-        },
-      );
-      showToast?.(data.message || "Refresh queued");
-    } catch (e) {
-      showToast?.(`Refresh failed: ${e.message}`);
-    }
-  };
   return (
     <div className="p-[12px]">
       {" "}
@@ -4027,11 +3793,6 @@ function ExpandedProduct({
                   <span className="text-ink-secondary text-ui-body">
                     {new Date(vp.lastChecked).toLocaleDateString()}
                   </span>
-                )}
-                {canAuthor && (
-                  <Button onClick={() => queueRefresh(vp)} variant="secondary">
-                    Refresh
-                  </Button>
                 )}
               </div>
             ))}
@@ -4822,7 +4583,7 @@ function ProtocolsTab({
   const [editingRow, setEditingRow] = useState(null);
   const [editForm, setEditForm] = useState({});
   const [showAdd, setShowAdd] = useState(null);
-  const [adding, setAdding] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [newRow, setNewRow] = useState({
     productId: "",
     usageAmount: "",
@@ -4897,6 +4658,7 @@ function ProtocolsTab({
     });
   };
   const saveEdit = async (id) => {
+    setSaving(true);
     try {
       await adminFetch(`/admin/inventory/service-usage/${id}`, {
         method: "PUT",
@@ -4907,6 +4669,8 @@ function ProtocolsTab({
       load();
     } catch (e) {
       showToast(`Failed: ${e.message}`);
+    } finally {
+      setSaving(false);
     }
   };
   const [removing, setRemoving] = useState(null);
@@ -4921,7 +4685,7 @@ function ProtocolsTab({
       showToast("Select a product");
       return;
     }
-    setAdding(true);
+    setSaving(true);
     try {
       await adminFetch("/admin/inventory/service-usage", {
         method: "POST",
@@ -4949,7 +4713,7 @@ function ProtocolsTab({
     } catch (e) {
       showToast(`Failed: ${e.message}`);
     } finally {
-      setAdding(false);
+      setSaving(false);
     }
   };
   if (loadError) return <LoadRetry what="protocols" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
@@ -5000,10 +4764,10 @@ function ProtocolsTab({
       <ProtocolHealth lines={health?.lines || []} selected={serviceFilter} lineLabel={lineLabel} addOpen={Boolean(showAdd)}
         onSelect={selectLine} onAdd={openAddForLine} onShowMissing={highlightMissingCosts} />
       {!showNewService && (
-        <Button variant="primary" className="mb-3 w-full md:w-auto" onClick={() => setShowNewService(true)}>New service type</Button>
+        <MobileCreateAction variant="primary" className="mb-3 w-full md:w-auto" onClick={() => setShowNewService(true)}>New service type</MobileCreateAction>
       )}
       {showNewService && (
-        <Card className="mb-3 grid grid-cols-2 gap-2 p-4">
+        <MobileInlineFormReveal><Card className="mb-3 grid grid-cols-2 gap-2 p-4">
           <Field label="Service type" className="col-span-full">
             <Input value={newServiceType} onChange={(e) => setNewServiceType(e.target.value)} />
           </Field>
@@ -5019,19 +4783,13 @@ function ProtocolsTab({
           >
             Create
           </Button>
-        </Card>
+        </Card></MobileInlineFormReveal>
       )}
       {showAdd && !services.find((s) => s.serviceType === showAdd) && (
         <Card className="mb-3 p-4">
           <h2 className="inv-detail-title">{showAdd}</h2>
-          <AddProtocolRow
-            products={products}
-            newRow={newRow}
-            setNewRow={setNewRow}
-            unitOpts={unitOpts} adding={adding}
-            onAdd={() => addRow(showAdd)}
-            onCancel={() => setShowAdd(null)}
-          />
+          <UsageForm products={products} row={newRow} setRow={setNewRow} unitOpts={unitOpts} saving={saving} action="Add product"
+            onSave={() => addRow(showAdd)} onCancel={() => setShowAdd(null)} />
         </Card>
       )}
       {visibleServices.length === 0 && !showAdd && (
@@ -5047,40 +4805,14 @@ function ProtocolsTab({
         return (
           <Card
             key={svc.serviceType}
-            className={
-              highlightService
-                ? "p-5 mb-3 border-warn-fg ring-2 ring-warn-bg"
-                : "p-5 mb-3"
-            }
+            className={cn("mb-3 p-4", highlightService && "border-warn-fg ring-2 ring-warn-bg")}
           >
-            {" "}
-            <div className="flex justify-between items-center mb-[12px]">
-              {" "}
-              <div className="text-ui-body font-medium text-zinc-900">
-                {svc.serviceType}
-              </div>{" "}
-              <div className="flex gap-[8px] items-center">
-                {" "}
-                <div className="text-ui-body font-medium text-zinc-900">
-                  ${svc.totalCost.toFixed(2)}/app
-                </div>{" "}
-                <Button
-                  onClick={() => {
-                    setCostHighlightLine(null);
-                    setShowAdd(
-                      showAdd === svc.serviceType ? null : svc.serviceType,
-                    );
-                  }}
-                  variant="primary"
-                >
-                  + Product
-                </Button>{" "}
-              </div>{" "}
-            </div>{" "}
-            {/* overflow-x wrapper: phones scroll the wide table instead of
-                 clipping it; index.css adds the scroll-shadow affordance. */}
-            <div className="overflow-x-auto">
-              <Table className="w-full">
+            <div className="mb-3 flex items-baseline justify-between gap-3">
+              <h2 className="inv-detail-title !m-0">{svc.serviceType}</h2>
+              <span className="shrink-0 text-ui-body font-medium text-zinc-900 u-nums">${svc.totalCost.toFixed(2)}/app</span>
+            </div>
+            <div className="-mx-4">
+              <Table layout="records" aria-label={`${svc.serviceType} products`}>
                 <THead>
                   <TR>
                     {[
@@ -5090,7 +4822,6 @@ function ProtocolsTab({
                       "Best Price",
                       "Cost/App",
                       "Cost Source",
-                      "Primary",
                       "Notes",
                       "",
                     ].map((h) => (
@@ -5104,106 +4835,11 @@ function ProtocolsTab({
                       costHighlightLine === serviceLine &&
                       (p.costWarning || !p.costPerApp);
                     return editingRow === p.id ? (
-                      <TR key={p.id} className="bg-zinc-50">
-                        <TD className="font-medium">{p.productName}</TD>
-                        <TD>
-                          <div className="flex gap-[4px]">
-                            <Input
-                              value={editForm.usageAmount}
-                              onChange={(e) =>
-                                setEditForm((f) => ({
-                                  ...f,
-                                  usageAmount: e.target.value,
-                                }))
-                              }
-                              type="number"
-                              step="0.01"
-                              className="w-[60px]"
-                            />
-
-                            <Select
-                              value={editForm.usageUnit}
-                              onChange={(e) =>
-                                setEditForm((f) => ({
-                                  ...f,
-                                  usageUnit: e.target.value,
-                                }))
-                              }
-                              className="w-[70px]"
-                            >
-                              {unitOpts.map((u) => (
-                                <option key={u} value={u}>
-                                  {u}
-                                </option>
-                              ))}
-                            </Select>
-                          </div>
-                        </TD>
-                        <TD>
-                          <Input
-                            value={editForm.usagePer1000sf}
-                            onChange={(e) =>
-                              setEditForm((f) => ({
-                                ...f,
-                                usagePer1000sf: e.target.value,
-                              }))
-                            }
-                            type="number"
-                            step="0.001"
-                            placeholder="—"
-                            className="w-[70px]"
-                          />
-                        </TD>
-                        <TD nums>
-                          {p.bestPrice
-                            ? `$${parseFloat(p.bestPrice).toFixed(2)}`
-                            : "—"}
-                        </TD>
-                        <TD nums className="text-zinc-900">
-                          {p.costPerApp ? `$${p.costPerApp.toFixed(2)}` : "—"}
-                        </TD>
-                        <TD className="text-ink-secondary">
-                          {costSourceLabel(p)}
-                        </TD>
-                        <TD>
-                          <Checkbox
-                            aria-label={`Set ${p.productName} as primary`}
-                            checked={editForm.isPrimary}
-                            onChange={(e) =>
-                              setEditForm((f) => ({
-                                ...f,
-                                isPrimary: e.target.checked,
-                              }))
-                            }
-                          />
-                        </TD>
-                        <TD>
-                          <Input
-                            value={editForm.notes}
-                            onChange={(e) =>
-                              setEditForm((f) => ({
-                                ...f,
-                                notes: e.target.value,
-                              }))
-                            }
-                            className="w-full"
-                          />
-                        </TD>
-                        <TD className="w-[80px]">
-                          <div className="flex gap-[4px]">
-                            <Button
-                              onClick={() => saveEdit(p.id)}
-                              variant="primary"
-                            >
-                              Save
-                            </Button>
-                            <Button
-                              onClick={() => setEditingRow(null)}
-                              variant="secondary"
-                            >
-                              ×
-                            </Button>
-                          </div>
+                      <TR key={p.id}>
+                        <TD colSpan={8}>
+                          <h3 className="inv-detail-title">{p.productName}</h3>
+                          <UsageForm row={editForm} setRow={setEditForm} unitOpts={unitOpts} saving={saving} action="Save"
+                            onSave={() => saveEdit(p.id)} onCancel={() => setEditingRow(null)} />
                         </TD>
                       </TR>
                     ) : (
@@ -5215,40 +4851,21 @@ function ProtocolsTab({
                           {p.productName}{" "}
                           {p.isPrimary && <Badge tone="neutral">Primary</Badge>}
                         </TD>
-                        <TD nums>
-                          {p.usageAmount ?? "—"} {p.usageUnit}
+                        <TD nums data-label="Usage">{p.usageAmount ?? "—"} {unitText(p.usageUnit)}</TD>
+                        <TD nums data-label="Per 1000sf">{p.usagePer1000sf || "—"}</TD>
+                        <TD nums data-label="Best price">{p.bestPrice ? `$${parseFloat(p.bestPrice).toFixed(2)}` : "—"}</TD>
+                        <TD nums data-label="Cost/App">{p.costPerApp ? `$${p.costPerApp.toFixed(2)}` : "—"}</TD>
+                        <TD data-label="Cost source">
+                          <div>
+                            {costSourceLabel(p)}
+                            {p.costWarning && <div className="text-warn-fg">{p.costWarning}</div>}
+                          </div>
                         </TD>
-                        <TD nums>{p.usagePer1000sf || "—"}</TD>
-                        <TD nums>
-                          {p.bestPrice
-                            ? `$${parseFloat(p.bestPrice).toFixed(2)}`
-                            : "—"}
-                        </TD>
-                        <TD nums className="text-zinc-900">
-                          {p.costPerApp ? `$${p.costPerApp.toFixed(2)}` : "—"}
-                        </TD>
-                        <TD title={p.costWarning || ""}>
-                          {costSourceLabel(p)}
-                        </TD>
-                        <TD />
-                        <TD className="text-ink-secondary max-w-[200px] overflow-hidden whitespace-nowrap text-ellipsis">
-                          {p.notes || "—"}
-                        </TD>
-                        <TD className="w-[80px]">
-                          <div className="flex gap-[4px]">
-                            <Button
-                              onClick={() => startEdit(p)}
-                              variant="secondary"
-                            >
-                              Edit
-                            </Button>{" "}
-                            <Button
-                              aria-label={`Remove ${p.productName}`}
-                              onClick={() => setRemoving({ ...p, serviceType: svc.serviceType })}
-                              variant="danger"
-                            >
-                              ×
-                            </Button>{" "}
+                        <TD data-label="Notes" className="text-ink-secondary">{p.notes || "—"}</TD>
+                        <TD>
+                          <div className="grid grid-cols-2 gap-2">
+                            <Button variant="ghost" aria-label={`Remove ${p.productName}`} onClick={() => setRemoving({ ...p, serviceType: svc.serviceType })}>Remove</Button>
+                            <Button variant="primary" onClick={() => startEdit(p)}>Edit</Button>
                           </div>
                         </TD>
                       </TR>
@@ -5257,17 +4874,15 @@ function ProtocolsTab({
                 </TBody>
               </Table>
             </div>
-            {showAdd === svc.serviceType && (
-              <Card className="mt-[8px] p-3 bg-zinc-50">
-                <AddProtocolRow
-                  products={products}
-                  newRow={newRow}
-                  setNewRow={setNewRow}
-                  unitOpts={unitOpts} adding={adding}
-                  onAdd={() => addRow(svc.serviceType)}
-                  onCancel={() => setShowAdd(null)}
-                />{" "}
-              </Card>
+            {showAdd === svc.serviceType ? (
+              <div className="mt-3">
+                <UsageForm products={products} row={newRow} setRow={setNewRow} unitOpts={unitOpts} saving={saving} action="Add product"
+                  onSave={() => addRow(svc.serviceType)} onCancel={() => setShowAdd(null)} />
+              </div>
+            ) : (
+              <Button variant="primary" className="mt-3 w-full md:w-auto" onClick={() => { setCostHighlightLine(null); setShowAdd(svc.serviceType); }}>
+                Add product
+              </Button>
             )}
           </Card>
         );
@@ -5285,174 +4900,38 @@ function ProtocolsTab({
     </div>
   );
 }
-function AddProtocolRow({ products, newRow, setNewRow, unitOpts, adding, onAdd, onCancel }) {
-  const set = (key, value) => setNewRow((row) => ({ ...row, [key]: value }));
+// Adds a product to a service, or (without the product list) edits one that is there.
+function UsageForm({ products, row, setRow, unitOpts, saving, action, onSave, onCancel }) {
+  const set = (key, value) => setRow((prev) => ({ ...prev, [key]: value }));
   return (
     <div className="grid grid-cols-2 items-end gap-3 md:grid-cols-4">
-      <Field label="Product" className="col-span-full">
-        <Select value={newRow.productId} onChange={(e) => set("productId", e.target.value)}>
-          <option value="">Select...</option>
-          {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </Select>
-      </Field>
+      {products && (
+        <Field label="Product" className="col-span-full">
+          <Select value={row.productId} onChange={(e) => set("productId", e.target.value)}>
+            <option value="">Select...</option>
+            {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </Select>
+        </Field>
+      )}
       <Field label="Amount">
-        <Input type="number" inputMode="decimal" step="0.01" value={newRow.usageAmount} onChange={(e) => set("usageAmount", e.target.value)} />
+        <Input type="number" inputMode="decimal" step="0.01" value={row.usageAmount} onChange={(e) => set("usageAmount", e.target.value)} />
       </Field>
       <Field label="Unit">
-        <Select value={newRow.usageUnit} onChange={(e) => set("usageUnit", e.target.value)}>
+        <Select value={row.usageUnit} onChange={(e) => set("usageUnit", e.target.value)}>
           {unitOpts.map((u) => <option key={u} value={u}>{unitText(u)}</option>)}
         </Select>
       </Field>
       <Field label="Per 1000sf">
-        <Input type="number" inputMode="decimal" step="0.001" value={newRow.usagePer1000sf} onChange={(e) => set("usagePer1000sf", e.target.value)} />
+        <Input type="number" inputMode="decimal" step="0.001" value={row.usagePer1000sf} onChange={(e) => set("usagePer1000sf", e.target.value)} />
       </Field>
-      <Checkbox label="Primary" checked={newRow.isPrimary} onChange={(e) => set("isPrimary", e.target.checked)} />
+      <Checkbox label="Primary" checked={row.isPrimary} onChange={(e) => set("isPrimary", e.target.checked)} />
       <Field label="Notes" className="col-span-full">
-        <Input value={newRow.notes} onChange={(e) => set("notes", e.target.value)} />
+        <Input value={row.notes} onChange={(e) => set("notes", e.target.value)} />
       </Field>
       <div className="col-span-full grid grid-cols-2 gap-2">
         <Button variant="ghost" className="w-full" onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" className="w-full" disabled={adding} onClick={onAdd}>Add product</Button>
+        <Button variant="primary" className="w-full" disabled={saving} onClick={onSave}>{action}</Button>
       </div>
-    </div>
-  );
-}
-// ══════════════════════════════════════════════════════════════
-// SCRAPE HEALTH TAB
-// ══════════════════════════════════════════════════════════════
-function ScrapeTab({ showToast }) {
-  const [vendors, setVendors] = useState([]);
-  const [jobs, setJobs] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const load = async () => {
-    try {
-      const [vData, jData] = await Promise.all([
-        adminFetch("/admin/inventory/vendors"),
-        adminFetch("/admin/inventory/scrape-jobs"),
-      ]);
-      setVendors((vData.vendors || []).filter((v) => v.scrapingEnabled));
-      setJobs(jData.jobs || []);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(e?.message || "Request failed");
-    } finally {
-      setLoading(false);
-    }
-  };
-  useEffect(() => {
-    load();
-  }, []);
-  const triggerScrape = async (vendorId) => {
-    try {
-      const r = await adminFetch(
-        `/admin/inventory/scrape-jobs/${vendorId}/trigger`,
-        { method: "POST" },
-      );
-      showToast(r.message || "Scrape triggered");
-      load();
-    } catch (e) {
-      showToast(`Failed: ${e.message}`);
-    }
-  };
-  if (loadError) return <LoadRetry what="scrape data" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
-  if (loading) return <ActionFeedback>Loading scrape data...</ActionFeedback>;
-  return (
-    <div>
-      {" "}
-      <div className="text-ui-body font-medium text-zinc-900 mb-[16px]">
-        Vendor Scrape Status
-      </div>{" "}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-[10px] mb-[24px]">
-        {vendors.map((v) => {
-          return (
-            <Card key={v.id} className="p-5 mb-3 mb-[0px] text-center">
-              <div className="text-ui-body font-medium text-zinc-900 mb-[4px]">
-                {v.name}
-              </div>
-              <div className="text-ui-body text-ink-secondary mb-[8px]">
-                {v.productCount} products
-              </div>
-              <Badge tone={scrapeStatusTone(v.lastScrapeStatus)}>{v.lastScrapeStatus || "never"}</Badge>
-              <Button
-                onClick={() => triggerScrape(v.id)}
-                variant="primary"
-                className="mt-[8px] w-full"
-              >
-                Trigger Scrape
-              </Button>
-            </Card>
-          );
-        })}
-        {!vendors.length && (
-          <div className="text-ink-secondary col-span-full text-center p-[20px]">
-            No vendors with scraping enabled
-          </div>
-        )}
-      </div>{" "}
-      <div className="text-ui-body font-medium text-zinc-900 mb-[12px]">
-        Recent Scrape Jobs
-      </div>
-      {!jobs.length ? (
-        <Card className="p-5 mb-3 text-center p-[30px] text-ink-secondary">
-          No scrape jobs yet
-        </Card>
-      ) : (
-        // overflow-x wrapper: phones scroll the wide table instead of
-        // clipping it; index.css adds the scroll-shadow affordance.
-        <div className="overflow-x-auto">
-          <Table className="w-full">
-            <THead>
-              <TR>
-                {[
-                  "Vendor",
-                  "Status",
-                  "Products",
-                  "Updated",
-                  "New",
-                  "Errors",
-                  "Duration",
-                  "Date",
-                ].map((h) => (
-                  <TH key={h}>{h}</TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {jobs.map((j) => (
-                <TR key={j.id}>
-                  <TD className="font-medium">{j.vendor_name}</TD>
-                  <TD>
-                    <Badge
-                      tone={
-                        j.status === "failed"
-                          ? "alert"
-                          : j.status === "completed"
-                            ? "neutral"
-                            : "warn"
-                      }
-                    >
-                      {j.status}
-                    </Badge>
-                  </TD>
-                  <TD nums>{j.products_found}</TD>
-                  <TD nums>{j.prices_updated}</TD>
-                  <TD nums>{j.prices_new}</TD>
-                  <TD nums>{j.errors}</TD>
-                  <TD nums>
-                    {j.duration_ms
-                      ? `${(j.duration_ms / 1000).toFixed(1)}s`
-                      : "—"}
-                  </TD>
-                  <TD nums className="text-ink-secondary">
-                    {new Date(j.created_at).toLocaleString()}
-                  </TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        </div>
-      )}
     </div>
   );
 }

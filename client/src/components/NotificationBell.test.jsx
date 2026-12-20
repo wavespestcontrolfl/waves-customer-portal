@@ -2258,8 +2258,8 @@ describe('NotificationBell voicemail Listen', () => {
       render(<NotificationBell type="admin" />);
       fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
       const listen = await screen.findByRole('button', { name: 'Listen' });
-      expect(listen).toHaveStyle({ background: 'var(--bell-bg)', color: 'var(--bell-text)' });
-      expect(listen.style.minHeight).toBe(width === 390 ? '44px' : '36px');
+      expect(listen).toHaveStyle({ background: 'var(--waves-gold)', color: 'var(--waves-gold-ink)' });
+      expect(listen.style.minHeight).toBe('44px');
       fireEvent.click(listen);
       await waitFor(() => expect(screen.getByLabelText('Voicemail')).toHaveAttribute('src', 'blob:voicemail'));
       // The audio is sized at 100% of its box: a box with no height draws no controls (seen in the browser check).

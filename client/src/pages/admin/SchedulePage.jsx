@@ -1926,6 +1926,12 @@ const editorSections = [
   ["services", "Services"], ["location", "Address"], ["time", "Time"], ["notes", "Notes"],
 ];
 
+const editorAction = {
+  minHeight: 44, padding: "10px 12px", borderRadius: 10, cursor: "pointer",
+  background: "var(--waves-gold)", color: "var(--waves-gold-ink)",
+  border: "1px solid var(--waves-gold-border)", fontSize: 14, fontWeight: 600,
+};
+
 function AppointmentSections() {
   const jump = (button, key) => {
     const header = button.closest("[data-editor-header]");
@@ -1938,8 +1944,8 @@ function AppointmentSections() {
   return (
     <nav aria-label="Appointment sections" className="flex gap-1 mt-1">
       {editorSections.map(([key, text]) => (
-        <button key={key} type="button" className="min-h-11 flex-1 rounded-lg bg-[#E3F5FD] text-14 font-medium u-focus-ring"
-          style={{ color: "#04395E", border: "none", padding: "0 2px" }} onClick={event => jump(event.currentTarget, key)}>
+        <button key={key} type="button" className="min-h-11 flex-1 rounded-lg text-14 font-medium u-focus-ring"
+          style={{ background: "var(--waves-ice, #E3F5FD)", color: "var(--waves-ocean, #065A8C)", border: "1px solid var(--waves-ice-border, #B8E3FA)", padding: "0 4px" }} onClick={event => jump(event.currentTarget, key)}>
           {text}
         </button>
       ))}
@@ -1959,12 +1965,7 @@ function EditModalCompleteButton({ service, onComplete, busy }) {
       disabled={disabled}
       className="font-medium flex-1 md:flex-initial"
       style={{
-        padding: "11px 14px",
-        borderRadius: 4,
-        background: "#18181B",
-        color: "#fff",
-        border: "1px solid #18181B",
-        fontSize: 14,
+        ...editorAction,
         cursor: disabled ? "wait" : "pointer",
         opacity: disabled ? 0.6 : 1,
         whiteSpace: "nowrap",
@@ -1978,6 +1979,15 @@ function EditModalCompleteButton({ service, onComplete, busy }) {
 export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid, onComplete }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
+  const D = {
+    bg: "var(--surface-page)", card: "var(--surface-primary)", subtle: "var(--surface-hover)",
+    border: "var(--border-default)", inputBorder: "var(--border-strong)",
+    text: "var(--text-primary)", muted: "var(--text-secondary)", heading: "var(--waves-navy)",
+    teal: "var(--waves-ocean)", ice: "var(--waves-ice)", iceBorder: "var(--waves-ice-border)",
+    green: "var(--waves-tint-success-ink)", amber: "var(--waves-tint-warn-ink)", red: "var(--waves-ring-alert)",
+    successBg: "var(--waves-tint-success-bg)", successBorder: "var(--waves-tint-success-border)",
+    alertBg: "var(--waves-tint-alert-bg)", alertBorder: "var(--waves-tint-alert-border)",
+  };
   // Deploy-wide release gate (GATE_DISCOUNT_STACKING), read before any state
   // that consults it. Fails closed — off (or unconfirmed), this is exactly
   // the pre-lane modal until the owner flips it.
@@ -4514,34 +4524,40 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   };
 
   const labelStyle = {
-    fontSize: 12,
-    color: "#374151",
+    fontSize: 14,
+    color: D.muted,
     marginBottom: 6,
     display: "block",
     fontWeight: 500,
   };
   const inputStyle = {
     width: "100%",
-    padding: "11px 12px",
-    borderRadius: 4,
-    background: D.input,
-    color: "#111827",
+    minHeight: 44,
+    padding: "10px 12px",
+    borderRadius: 10,
+    background: D.card,
+    color: D.text,
     border: `1px solid ${D.inputBorder}`,
     fontSize: 16,
     outline: "none",
     boxSizing: "border-box",
   };
   const sectionStyle = {
-    background: "#fff",
+    background: D.card,
     border: `1px solid ${D.border}`,
-    borderRadius: 6,
+    borderRadius: 14,
+    boxShadow: "var(--waves-shadow-panel)",
     padding: 18,
     marginBottom: 16,
   };
+  const editorAlert = {
+    background: D.alertBg, border: `1px solid ${D.alertBorder}`, color: D.red,
+    borderRadius: 10, padding: 10, marginBottom: 14, fontSize: 14,
+  };
   const sectionTitleStyle = {
     fontSize: 18,
-    fontWeight: 500,
-    color: "#111827",
+    fontWeight: 600,
+    color: D.heading,
     margin: "0 0 14px",
   };
   const weekendRuleValue = skipWeekends ? weekendShift : "allow";
@@ -4615,11 +4631,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               alignItems: "center",
               justifyContent: "space-between",
               padding: "8px 14px",
-              background: "#F3F4F6",
+              background: D.subtle,
               borderBottom: `1px solid ${D.border}`,
             }}
           >
-            <span style={{ fontSize: 12, fontWeight: 500, color: D.muted }}>
+            <span style={{ fontSize: 14, fontWeight: 500, color: D.muted }}>
               {label || "Additional service"}
             </span>
             {onRemove && (
@@ -4632,12 +4648,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   : undefined}
                 className="font-medium"
                 style={{
-                  padding: "4px 10px",
+                  minHeight: 44,
+                  padding: "6px 10px",
                   borderRadius: 4,
-                  background: "#fff",
-                  color: "#B42318",
-                  border: "1px solid #FCA5A5",
-                  fontSize: 12,
+                  background: "transparent",
+                  color: D.red,
+                  border: `1px solid ${D.alertBorder}`,
+                  fontSize: 14,
                   cursor: removeLocked ? "not-allowed" : "pointer",
                   opacity: removeLocked ? 0.5 : 1,
                 }}
@@ -4654,16 +4671,16 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             gap: 12,
             alignItems: "start",
             padding: 14,
-            background: "#F9FAFB",
+            background: D.subtle,
           }}
         >
-          <div>
+          <div className="min-w-0 max-sm:col-span-full">
             <label style={labelStyle}>Service</label>
             {!picking ? (
               <div
                 style={{ display: "flex", alignItems: "center", gap: 10 }}
               >
-                <div style={{ flex: 1, fontSize: 14, color: "#111827" }}>
+                <div style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", fontSize: 14, color: D.text }}>
                   {serviceType || "Select service"}
                 </div>
                 <button
@@ -4674,15 +4691,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   }}
                   disabled={saving}
                   className="font-medium"
-                  style={{
-                    padding: "8px 10px",
-                    borderRadius: 4,
-                    background: "#fff",
-                    color: "#111827",
-                    border: `1px solid ${D.inputBorder}`,
-                    fontSize: 12,
-                    cursor: "pointer",
-                  }}
+                  style={editorAction}
                 >
                   Change
                 </button>
@@ -4695,7 +4704,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   border: `1px solid ${D.inputBorder}`,
                   borderRadius: 4,
                   padding: 6,
-                  background: "#fff",
+                  background: D.card,
                 }}
               >
                 {serviceGroups.map((rawGroup) => {
@@ -4724,10 +4733,10 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                           textAlign: "left",
                           padding: "8px 10px",
                           borderRadius: 4,
-                          background: isOpen ? "#EEF6FF" : "#fff",
-                          border: `1px solid ${D.border}`,
-                          color: "#111827",
-                          fontSize: 13,
+                          background: isOpen ? D.ice : D.card,
+                          border: `1px solid ${isOpen ? D.iceBorder : D.border}`,
+                          color: D.text,
+                          fontSize: 14,
                           cursor: "pointer",
                           display: "flex",
                           justifyContent: "space-between",
@@ -4741,7 +4750,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                             ({group.items.length})
                           </span>
                         </span>
-                        <span style={{ color: D.muted, fontSize: 11 }}>
+                        <span style={{ color: D.muted, fontSize: 14 }}>
                           {isOpen ? "v" : ">"}
                         </span>
                       </button>
@@ -4793,11 +4802,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                               className="font-medium"
                               style={{
                                 padding: "8px 10px",
-                                background: "#fff",
+                                background: D.card,
                                 border: `1px solid ${D.border}`,
                                 borderRadius: 4,
-                                color: "#111827",
-                                fontSize: 13,
+                                color: D.text,
+                                fontSize: 14,
                                 cursor: "pointer",
                                 textAlign: "left",
                               }}
@@ -4893,7 +4902,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     This and following appointments
                   </option>
                 </select>
-                <div style={{ fontSize: 12, color: D.muted, marginTop: 6 }}>
+                <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
                   Also covers visits the plan adds later. Applies to the main
                   service line only.
                   {serviceIsRecurringTemplate
@@ -4918,7 +4927,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 </div>
               ) : lineDiscount ? (
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <div style={{ flex: 1, fontSize: 14, color: "#111827", minWidth: 0 }}>
+                  <div style={{ flex: 1, fontSize: 14, color: D.text, minWidth: 0 }}>
                     <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {lineDiscount.name || "Discount"}
                     </div>
@@ -4952,9 +4961,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     style={{
                       padding: "8px 10px",
                       borderRadius: 4,
-                      background: "#fff",
-                      color: "#B42318",
-                      border: "1px solid #FCA5A5",
+                      background: "transparent",
+                      color: D.red,
+                      border: `1px solid ${D.alertBorder}`,
                       fontSize: 14,
                       cursor: "pointer",
                     }}
@@ -5003,16 +5012,17 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-appointment-title"
+      className="ui-dialog admin-shell-v2"
       tabIndex={-1}
       onClick={(event) => event.stopPropagation()}
       style={{
         position: "fixed",
         inset: 0,
-        background: "#F6F7F8",
+        background: D.bg,
         zIndex: 1000,
         display: "flex",
         flexDirection: "column",
-        color: "#111827",
+        color: D.text,
         fontFamily: "Roboto, Arial, sans-serif",
       }}
     >
@@ -5031,8 +5041,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             position: "sticky",
             top: 0,
             zIndex: 3,
-            background: "#fff",
+            background: D.card,
             borderBottom: `1px solid ${D.border}`,
+            boxShadow: "var(--waves-shadow-bar)",
             padding: isMobile ? "12px 16px" : "14px 20px",
             // Standalone/home-screen mode: keep the title/buttons below the
             // iOS status bar (viewport-fit=cover lets content run under it).
@@ -5043,7 +5054,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
           <div className="min-w-0 flex-1">
             {" "}
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-              <h2 id="edit-appointment-title" style={{ fontSize: isMobile ? 20 : 22, fontWeight: 700, color: "#111827", margin: 0 }}>
+              <h2 id="edit-appointment-title" style={{ fontSize: isMobile ? 20 : 22, fontWeight: 700, color: D.heading, margin: 0 }}>
                 Edit appointment
               </h2>
               {isMobile && (
@@ -5055,13 +5066,16 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     width: 44,
                     height: 44,
                     borderRadius: 4,
-                    background: "#fff",
-                    color: "#18181B",
-                    border: `1px solid ${D.inputBorder}`,
-                    fontSize: 20,
+                    background: "transparent",
+                    color: D.text,
+                    border: "none",
+                    fontSize: 22,
                     lineHeight: 1,
                     cursor: "pointer",
                     flex: "0 0 auto",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
                   }}
                   aria-label="Close"
                 >
@@ -5083,7 +5097,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               <span
                 data-testid="edit-appointment-status"
                 style={{
-                  color: (service.status === "cancelled" || service.status === "canceled" || service.status === "no_show") ? "#C8312F" : "#065A8C",
+                  color: (service.status === "cancelled" || service.status === "canceled" || service.status === "no_show") ? D.red : D.teal,
                   fontSize: 14,
                   fontWeight: 700,
                 }}
@@ -5093,11 +5107,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               <span style={{ color: D.muted }} aria-hidden="true">·</span>
               <span
                 style={{
-                  color: "#52525B",
+                  color: D.text,
                   fontSize: 14,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
+                  overflowWrap: "anywhere",
                   minWidth: 0,
                 }}
               >
@@ -5128,11 +5140,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   disabled={saving || cancelling}
                   className="font-medium flex-1 md:flex-initial"
                   style={{
-                    padding: "11px 14px",
+                    minHeight: 44,
+                    padding: "10px 14px",
                     borderRadius: 4,
-                    background: "#fff",
-                    color: "#C8312F",
-                    border: "1px solid #C8312F",
+                    background: "transparent",
+                    color: D.red,
+                    border: `1px solid ${D.alertBorder}`,
                     fontSize: 14,
                     cursor: saving || cancelling ? "wait" : "pointer",
                     opacity: saving || cancelling ? 0.6 : 1,
@@ -5147,12 +5160,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
                 className="font-medium flex-1 md:flex-initial"
                 style={{
-                  padding: "11px 14px",
-                  borderRadius: 4,
-                  background: "#111827",
-                  color: "#fff",
-                  border: "none",
-                  fontSize: 14,
+                  ...editorAction,
                   cursor: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
                   opacity: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
                   whiteSpace: "nowrap",
@@ -5165,12 +5173,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
                 className="font-medium flex-1 md:flex-initial"
                 style={{
-                  padding: "11px 14px",
-                  borderRadius: 4,
-                  background: "#fff",
-                  color: "#111827",
-                  border: `1px solid ${D.inputBorder}`,
-                  fontSize: 14,
+                  ...editorAction,
                   cursor: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
                   opacity: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
                   whiteSpace: "nowrap",
@@ -5186,12 +5189,15 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   width: 44,
                   height: 44,
                   borderRadius: 4,
-                  background: "#fff",
+                  background: "transparent",
                   color: D.muted,
-                  border: `1px solid ${D.inputBorder}`,
+                  border: "none",
                   fontSize: 22,
                   lineHeight: 1,
                   cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
                 }}
                 aria-label="Close"
               >
@@ -5200,7 +5206,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             </div>
           )}{" "}
         </div>
-        {saveError && <div ref={saveErrorRef} tabIndex={-1} role="alert" style={{ padding: "16px 20px", color: "#C8312F", background: "#fff", fontSize: 14 }}>{saveError}</div>}
+        {saveError && <div ref={saveErrorRef} tabIndex={-1} role="alert" style={{ padding: "16px 20px", color: D.red, background: D.alertBg, borderBottom: `1px solid ${D.alertBorder}`, fontSize: 14 }}>{saveError}</div>}
         <div
           className="grid grid-cols-1 md:[grid-template-columns:340px_1fr]"
           style={{
@@ -5222,7 +5228,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             {" "}
             <div
               style={{
-                fontSize: 13,
+                fontSize: 14,
                 fontWeight: 500,
                 color: D.muted,
                 marginBottom: 12,
@@ -5234,8 +5240,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               style={{
                 fontSize: 22,
                 fontWeight: 500,
-                color: "#111827",
+                color: D.heading,
                 marginBottom: 10,
+                overflowWrap: "anywhere",
               }}
             >
               {customerName}
@@ -5246,13 +5253,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 gap: 4,
                 marginBottom: 14,
                 fontSize: 14,
-                color: "#374151",
+                color: D.muted,
               }}
             >
               {customerPhone && (
                 <a
                   href={`tel:${customerPhone}`}
-                  style={{ color: "#111827", textDecoration: "none" }}
+                  style={{ color: D.text, textDecoration: "none" }}
                 >
                   {customerPhone}
                 </a>
@@ -5261,7 +5268,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 <a
                   href={`mailto:${customerEmail}`}
                   style={{
-                    color: "#111827",
+                    color: D.text,
                     textDecoration: "none",
                     wordBreak: "break-word",
                   }}
@@ -5277,19 +5284,14 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               <a
                 href={`/admin/customers?customerId=${encodeURIComponent(customerDetailsId)}`}
                 style={{
-                  display: "block",
+                  ...editorAction,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
                   boxSizing: "border-box",
                   width: "100%",
-                  padding: "10px 12px",
-                  borderRadius: 4,
-                  border: `1px solid ${D.inputBorder}`,
-                  background: "#fff",
-                  color: "#111827",
-                  fontSize: 13,
-                  fontWeight: 500,
                   textAlign: "center",
                   textDecoration: "none",
-                  cursor: "pointer",
                   marginBottom: 18,
                 }}
               >
@@ -5322,7 +5324,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     border: 0,
                     background: "transparent",
                     color: D.teal,
-                    fontSize: 12,
+                    fontSize: 14,
                     fontWeight: 500,
                     cursor: "pointer",
                   }}
@@ -5330,7 +5332,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   Add note
                 </button>{" "}
               </div>{" "}
-              <div style={{ fontSize: 13, color: D.muted }}>
+              <div style={{ fontSize: 14, color: D.muted }}>
                 {customer.notes ||
                   customer.customerNotes ||
                   "No customer notes"}
@@ -5362,7 +5364,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     border: 0,
                     background: "transparent",
                     color: D.teal,
-                    fontSize: 12,
+                    fontSize: 14,
                     fontWeight: 500,
                     cursor: "pointer",
                   }}
@@ -5374,13 +5376,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 cards.slice(0, 2).map((card, i) => (
                   <div
                     key={card.id || i}
-                    style={{ fontSize: 13, color: "#374151", marginBottom: 6 }}
+                    style={{ fontSize: 14, color: D.text, marginBottom: 6 }}
                   >
                     Card ending in {card.last4 || card.card_last4 || "----"}
                   </div>
                 ))
               ) : (
-                <div style={{ fontSize: 13, color: D.muted }}>
+                <div style={{ fontSize: 14, color: D.muted }}>
                   No cards on file
                 </div>
               )}
@@ -5399,7 +5401,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 return (
                   <div style={{ marginTop: 8 }}>
                     {state && (
-                      <div style={{ fontSize: 13, color: toneColor }}>
+                      <div style={{ fontSize: 14, color: toneColor }}>
                         {state.text}
                       </div>
                     )}
@@ -5412,7 +5414,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                           border: `1px solid ${D.border}`,
                           background: "transparent",
                           color: D.teal,
-                          fontSize: 12,
+                          fontSize: 14,
                           fontWeight: 500,
                           borderRadius: 6,
                           padding: "6px 10px",
@@ -5435,12 +5437,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 Appointment history
               </div>
               {customerLoading && (
-                <div style={{ fontSize: 13, color: D.muted }}>
+                <div style={{ fontSize: 14, color: D.muted }}>
                   Loading history...
                 </div>
               )}
               {!customerLoading && appointmentHistory.length === 0 && (
-                <div style={{ fontSize: 13, color: D.muted }}>
+                <div style={{ fontSize: 14, color: D.muted }}>
                   No appointment history
                 </div>
               )}
@@ -5456,14 +5458,14 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     {" "}
                     <div
                       style={{
-                        fontSize: 13,
+                        fontSize: 14,
                         fontWeight: 500,
-                        color: "#111827",
+                        color: D.text,
                       }}
                     >
                       {item.service_type || item.serviceType || "Service"}
                     </div>{" "}
-                    <div style={{ fontSize: 12, color: D.muted, marginTop: 2 }}>
+                    <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
                       {formatHistoryDate(
                         item.scheduled_date,
                         item.window_start,
@@ -5471,7 +5473,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     </div>
                     {item.status && (
                       <div
-                        style={{ fontSize: 12, color: "#027A48", marginTop: 2 }}
+                        style={{ fontSize: 14, color: D.green, marginTop: 2 }}
                       >
                         {item.status}
                       </div>
@@ -5494,10 +5496,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   gap: 8,
                   height: 36,
                   padding: "0 12px",
-                  borderRadius: 999,
-                  background: "#EEF6FF",
+                  borderRadius: 10,
+                  background: D.ice,
+                  border: `1px solid ${D.iceBorder}`,
                   color: D.teal,
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: 500,
                   marginBottom: 14,
                 }}
@@ -5538,7 +5541,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     value={selectedProperty ? [selectedProperty.address_line1, selectedProperty.address_line2].filter(Boolean).join(" ") : service.address || customer.address?.line1 || ""}
                     readOnly
                     className="font-medium"
-                    style={{ ...inputStyle, background: "#F9FAFB" }}
+                    style={{ ...inputStyle, background: D.subtle }}
                   />{" "}
                 </div>{" "}
                 <div
@@ -5556,7 +5559,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       value={selectedProperty ? selectedProperty.city || "" : service.city || customer.address?.city || ""}
                       readOnly
                       className="font-medium"
-                      style={{ ...inputStyle, background: "#F9FAFB" }}
+                      style={{ ...inputStyle, background: D.subtle }}
                     />{" "}
                   </div>{" "}
                   <div>
@@ -5566,7 +5569,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       value={selectedProperty ? selectedProperty.state || "" : service.state || customer.address?.state || "Florida"}
                       readOnly
                       className="font-medium"
-                      style={{ ...inputStyle, background: "#F9FAFB" }}
+                      style={{ ...inputStyle, background: D.subtle }}
                     />{" "}
                   </div>{" "}
                 </div>{" "}
@@ -5643,17 +5646,10 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 onClick={addServiceLine}
                 className="font-medium"
                 style={{
+                  ...editorAction,
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 6,
-                  padding: "9px 12px",
-                  borderRadius: 4,
-                  border: `1px dashed ${D.inputBorder}`,
-                  background: "#fff",
-                  color: "#111827",
-                  fontSize: 13,
-                  fontWeight: 500,
-                  cursor: "pointer",
                   marginBottom: 12,
                 }}
               >
@@ -5686,18 +5682,18 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     gap: 10,
                     padding: "10px 12px",
                     marginBottom: 12,
-                    background: "#DCFCE7",
-                    border: "1px solid #86EFAC",
+                    background: D.successBg,
+                    border: `1px solid ${D.successBorder}`,
                     borderRadius: 6,
                   }}
                 >
                   <div>
-                    <div style={{ fontSize: 13, fontWeight: 500, color: "#166534" }}>
+                    <div style={{ fontSize: 14, fontWeight: 500, color: D.green }}>
                       Prepaid ${Number(service.prepaidAmount).toFixed(2)}
                       {service.prepaidMethod ? ` · ${String(service.prepaidMethod).replace(/_/g, " ")}` : ""}
                     </div>
                     {service.prepaidSeriesContext?.totalCoveredVisits > 1 && (
-                      <div style={{ fontSize: 12, color: "#15803D", marginTop: 2 }}>
+                      <div style={{ fontSize: 14, color: D.green, marginTop: 2 }}>
                         Visit {service.prepaidSeriesContext.visitNumber || "?"} of {service.prepaidSeriesContext.totalVisitsInSeries}
                         {service.prepaidSeriesContext.futureCoveredVisits > 0
                           ? ` · ${service.prepaidSeriesContext.futureCoveredVisits} more covered`
@@ -5710,13 +5706,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     onClick={() => onMarkPrepaid?.(service)}
                     className="font-medium"
                     style={{
-                      padding: "8px 12px",
-                      borderRadius: 4,
-                      background: "#fff",
-                      color: "#166534",
-                      border: "1px solid #86EFAC",
-                      fontSize: 12,
-                      cursor: "pointer",
+                      ...editorAction,
                       whiteSpace: "nowrap",
                     }}
                   >
@@ -5738,15 +5728,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     type="button"
                     onClick={() => onMarkPrepaid(service)}
                     className="font-medium"
-                    style={{
-                      padding: "9px 12px",
-                      borderRadius: 4,
-                      border: `1px solid ${D.inputBorder}`,
-                      background: "#fff",
-                      fontSize: 13,
-                      fontWeight: 500,
-                      cursor: "pointer",
-                    }}
+                    style={editorAction}
                   >
                     Mark prepaid
                   </button>
@@ -5758,15 +5740,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   }
                   disabled={saving || visitDiscountsLocked}
                   className="font-medium"
-                  style={{
-                    padding: "9px 12px",
-                    borderRadius: 4,
-                    border: `1px solid ${D.inputBorder}`,
-                    background: "#fff",
-                    fontSize: 13,
-                    fontWeight: 500,
-                    cursor: "pointer",
-                  }}
+                  style={editorAction}
                 >
                   Add discount
                 </button>{" "}
@@ -5866,13 +5840,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               {stackingUnconfirmedBlocksSave && (
                 <div
                   style={{
-                    background: "#DC262615",
-                    border: "1px solid #DC262655",
-                    borderRadius: 8,
-                    padding: 10,
-                    marginBottom: 14,
-                    fontSize: 14,
-                    color: "#DC2626",
+                    ...editorAlert,
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
@@ -5887,8 +5855,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     onClick={retryStackingProbe}
                     style={{
                       background: "none",
-                      border: "1px solid #DC2626",
-                      color: "#DC2626",
+                      border: `1px solid ${D.alertBorder}`,
+                      color: D.red,
                       borderRadius: 6,
                       padding: "4px 10px",
                       fontSize: 14,
@@ -5902,17 +5870,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 </div>
               )}
               {!stackingUnconfirmedBlocksSave && moneyPreview?.error && (
-                <div
-                  style={{
-                    background: "#DC262615",
-                    border: "1px solid #DC262655",
-                    borderRadius: 8,
-                    padding: 10,
-                    marginBottom: 14,
-                    fontSize: 14,
-                    color: "#DC2626",
-                  }}
-                >
+                <div style={editorAlert}>
                   Could not confirm the totals this save would produce: {moneyPreview.error}.{" "}
                   {moneyPreviewBlocksSave
                     ? "Edit a discount field to retry, or reload before saving."
@@ -5923,7 +5881,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 <div
                   style={{
                     fontSize: 14,
-                    color: D.textMuted || D.textSecondary || "#6B7280",
+                    color: D.muted,
                     marginBottom: 14,
                   }}
                 >
@@ -5931,47 +5889,17 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 </div>
               )}
               {invalidPriceEntered && (
-                <div
-                  style={{
-                    background: "#DC262615",
-                    border: "1px solid #DC262655",
-                    borderRadius: 8,
-                    padding: 10,
-                    marginBottom: 14,
-                    fontSize: 14,
-                    color: "#DC2626",
-                  }}
-                >
+                <div style={editorAlert}>
                   A price must be a number of $0 or more. Fix the price before saving.
                 </div>
               )}
               {appointmentDiscountPriceMissing && (
-                <div
-                  style={{
-                    background: "#DC262615",
-                    border: "1px solid #DC262655",
-                    borderRadius: 8,
-                    padding: 10,
-                    marginBottom: 14,
-                    fontSize: 14,
-                    color: "#DC2626",
-                  }}
-                >
+                <div style={editorAlert}>
                   Enter the visit price to change or remove its discount.
                 </div>
               )}
               {lineDiscountPriceMissing && (
-                <div
-                  style={{
-                    background: "#DC262615",
-                    border: "1px solid #DC262655",
-                    borderRadius: 8,
-                    padding: 10,
-                    marginBottom: 14,
-                    fontSize: 14,
-                    color: "#DC2626",
-                  }}
-                >
+                <div style={editorAlert}>
                   A line has a discount selected but no price — enter a price for that line, or
                   remove the discount, before saving.
                 </div>
@@ -6042,7 +5970,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       justifyContent: "space-between",
                       gap: 40,
                       fontSize: 14,
-                      color: "#B42318",
+                      color: D.red,
                     }}
                   >
                     {" "}
@@ -6056,7 +5984,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     <div
                       style={{
                         minWidth: 220,
-                        fontSize: 12,
+                        fontSize: 14,
                         color: D.muted,
                       }}
                     >
@@ -6070,7 +5998,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     <div
                       style={{
                         minWidth: 220,
-                        fontSize: 12,
+                        fontSize: 14,
                         color: D.muted,
                       }}
                     >
@@ -6168,7 +6096,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   role="group"
                   aria-label="How to move this stop"
                   data-testid="combo-move-choice"
-                  style={{ marginTop: -2, marginBottom: 14, padding: "10px 12px", borderRadius: 6, background: "#F4F4F5", color: "#18181B", fontSize: 14, lineHeight: 1.5 }}
+                  style={{ marginTop: -2, marginBottom: 14, padding: "10px 12px", borderRadius: 10, background: D.subtle, border: `1px solid ${D.border}`, color: D.text, fontSize: 14, lineHeight: 1.5 }}
                 >
                   <div style={{ fontWeight: 600 }}>
                     This stop has {comboCount} services
@@ -6183,7 +6111,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     Separate: move only this service
                   </label>
                   {comboTogether && (service.isRecurring ?? service.is_recurring) ? (
-                    <div data-testid="combo-move-scope" style={{ color: "#52525B" }}>
+                    <div data-testid="combo-move-scope" style={{ color: D.muted }}>
                       Only this visit moves{comboTechChanged ? " and changes technician" : ""}. Later visits in the plan stay where they are{comboTechChanged ? ", with their technician" : ""}.
                     </div>
                   ) : null}
@@ -6214,21 +6142,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     data-testid="find-open-times-btn"
                     onClick={() => setOpenTimesRequested(true)}
                     style={{
+                      ...editorAction,
                       width: "100%",
-                      minHeight: 44,
-                      padding: "0 14px",
-                      borderRadius: 4,
-                      border: "1px solid #D4D4D8",
-                      background: "#FFFFFF",
-                      color: "#18181B",
-                      fontSize: 14,
-                      fontWeight: 700,
-                      cursor: "pointer",
                     }}
                   >
                     Find open times
                   </button>
-                  <div style={{ fontSize: 14, color: "#52525B", marginTop: 6 }}>
+                  <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
                     Runs route check only when moving this visit ($0 spent until tapped).
                   </div>
                 </div>
@@ -6236,17 +6156,17 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 <>
                   {!isTerminalVisit && openTimesRequested && !slotEdited && (
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
-                      <strong style={{ fontSize: 16, fontWeight: 700, color: "#18181B" }}>Open times</strong>
+                      <strong style={{ fontSize: 16, fontWeight: 700, color: D.heading }}>Open times</strong>
                       <button
                         type="button"
                         onClick={() => setOpenTimesRequested(false)}
                         style={{
-                          minHeight: 36,
+                          minHeight: 44,
                           padding: "0 12px",
                           borderRadius: 4,
-                          border: "1px solid #D4D4D8",
-                          background: "#F4F4F5",
-                          color: "#18181B",
+                          border: "none",
+                          background: "transparent",
+                          color: D.muted,
                           fontSize: 14,
                           fontWeight: 700,
                           cursor: "pointer",
@@ -6310,7 +6230,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     className="font-medium"
                     style={inputStyle}
                   />{" "}
-                  <div style={{ fontSize: 12, color: D.muted, marginTop: 6 }}>
+                  <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
                     Recorded duration for this completed visit — correct it
                     here if the on-site timer wasn&rsquo;t closed out on time.
                     Saving updates the report and job costing; no customer
@@ -6347,7 +6267,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         style={inputStyle}
                       />{" "}
                       <div
-                        style={{ fontSize: 11, color: D.muted, marginTop: 4 }}
+                        style={{ fontSize: 14, color: D.muted, marginTop: 4 }}
                       >
                         Exterior
                       </div>{" "}
@@ -6367,13 +6287,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         style={inputStyle}
                       />{" "}
                       <div
-                        style={{ fontSize: 11, color: D.muted, marginTop: 4 }}
+                        style={{ fontSize: 14, color: D.muted, marginTop: 4 }}
                       >
                         Interior
                       </div>{" "}
                     </div>{" "}
                   </div>{" "}
-                  <div style={{ fontSize: 12, color: D.muted, marginTop: 6 }}>
+                  <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
                     How long the report tells the customer to stay off treated
                     areas after this visit (0 removes the wait). Saving
                     updates the report and regenerates its PDF; no customer
@@ -6430,7 +6350,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   <div style={{ fontSize: 14, fontWeight: 500 }}>
                     Repeat
                   </div>{" "}
-                  <div style={{ fontSize: 12, color: D.muted }}>
+                  <div style={{ fontSize: 14, color: D.muted }}>
                     Create future appointments from this date
                   </div>{" "}
                 </div>{" "}
@@ -6441,7 +6361,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     border: `1px solid ${D.border}`,
                     borderRadius: 6,
                     padding: 14,
-                    background: "#F9FAFB",
+                    background: D.subtle,
                   }}
                 >
                   {" "}
@@ -6529,7 +6449,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         {countHint && (
                           <div
                             style={{
-                              fontSize: 12,
+                              fontSize: 14,
                               color: D.muted,
                               marginTop: 5,
                             }}
@@ -6651,7 +6571,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   {recurringPreview() && (
                     <div
                       style={{
-                        fontSize: 12,
+                        fontSize: 14,
                         color: D.muted,
                         display: "flex",
                         flexWrap: "wrap",
@@ -6663,9 +6583,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                           key={i}
                           style={{
                             padding: "3px 7px",
-                            background: "#EEF6FF",
-                            borderRadius: 999,
+                            background: D.ice,
+                            border: `1px solid ${D.iceBorder}`,
+                            borderRadius: 8,
                             color: D.teal,
+                            fontSize: 14,
                             fontWeight: 500,
                           }}
                         >
@@ -6696,11 +6618,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               {" "}
               <h2 data-editor-section="notes" tabIndex={-1} style={sectionTitleStyle}>Notes</h2>{" "}
               <label style={labelStyle}>Appointment notes</label>{" "}
-              <ScheduleAppointmentNoteField value={form.notes} service={service} disabled={saving} onChange={(v) => update("notes", v)} rows={5} className="font-medium" style={{ ...inputStyle, resize: "vertical" }} hintClassName="" hintStyle={{ fontSize: 12, color: D.muted, marginTop: 4 }} />{" "}
+              <ScheduleAppointmentNoteField value={form.notes} service={service} disabled={saving} onChange={(v) => update("notes", v)} rows={5} className="font-medium" style={{ ...inputStyle, resize: "vertical" }} hintClassName="" hintStyle={{ fontSize: 14, color: D.muted, marginTop: 4 }} />{" "}
               <div style={{ marginTop: 14 }}><OnSiteContactFields value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(customer)} autoTextsEnabled={Boolean(service.onsiteContactAutoTextsEnabled)} mode="edit" disabled={saving} idPrefix="edit-appt-onsite" /></div>
-              <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", marginTop: 14, padding: "11px 12px", background: "#F9FAFB", border: `1px solid ${D.border}`, borderRadius: 4 }}>{" "}
-                <input type="checkbox" checked={createInvoice} onChange={(e) => setCreateInvoice(e.target.checked)} style={{ width: 16, height: 16, accentColor: D.green }} />{" "}
-                <span style={{ fontSize: 13, color: "#111827", fontWeight: 500 }}>Create invoice on completion</span>{" "}
+              <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", marginTop: 14, minHeight: 44, padding: "10px 12px", background: D.subtle, border: `1px solid ${D.border}`, borderRadius: 10 }}>{" "}
+                <input type="checkbox" checked={createInvoice} onChange={(e) => setCreateInvoice(e.target.checked)} style={{ width: 16, height: 16, accentColor: D.teal }} />{" "}
+                <span style={{ fontSize: 14, color: D.text, fontWeight: 500 }}>Create invoice on completion</span>{" "}
               </label>
               <div style={{ marginTop: 14 }}>
                 <label style={labelStyle}>Bill to (third-party payer)</label>
@@ -6742,12 +6664,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     style={{
                       marginTop: 10,
                       padding: 12,
-                      background: "#F9FAFB",
+                      background: D.subtle,
                       border: `1px solid ${D.border}`,
                       borderRadius: 4,
                     }}
                   >
-                    <div style={{ fontSize: 13, color: "#111827", fontWeight: 500, marginBottom: 8 }}>
+                    <div style={{ fontSize: 14, color: D.heading, fontWeight: 600, marginBottom: 8 }}>
                       New payer
                     </div>
                     <label style={labelStyle}>Payer name *</label>
@@ -6779,7 +6701,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         className="font-medium"
                         style={inputStyle}
                       />
-                      <div style={{ fontSize: 12, color: D.muted, marginTop: 4 }}>
+                      <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
                         Without an email, invoices to this payer can’t be
                         delivered until one is added in Finance &rarr; Payers.
                       </div>
@@ -6795,7 +6717,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       />
                     </div>
                     {newPayerError && (
-                      <div style={{ fontSize: 12, color: D.red, marginTop: 8 }}>
+                      <div style={{ fontSize: 14, color: D.red, marginTop: 8 }}>
                         {newPayerError}
                       </div>
                     )}
@@ -6805,16 +6727,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         onClick={saveNewPayer}
                         disabled={newPayerSaving || !newPayer.displayName.trim()}
                         style={{
-                          padding: "8px 14px",
-                          background: D.teal,
-                          color: "#fff",
-                          border: "none",
-                          borderRadius: 4,
-                          fontSize: 13,
-                          fontWeight: 500,
+                          ...editorAction,
                           cursor: newPayerSaving ? "default" : "pointer",
                           opacity: newPayerSaving || !newPayer.displayName.trim() ? 0.6 : 1,
-                          minHeight: 44,
                         }}
                       >
                         {newPayerSaving ? "Saving…" : "Create & select"}
@@ -6829,9 +6744,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                           padding: "8px 14px",
                           background: "transparent",
                           color: D.muted,
-                          border: `1px solid ${D.border}`,
+                          border: "none",
                           borderRadius: 4,
-                          fontSize: 13,
+                          fontSize: 14,
                           cursor: "pointer",
                           minHeight: 44,
                         }}
@@ -6842,11 +6757,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   </div>
                 )}
                 {newPayerNotice && (
-                  <div style={{ fontSize: 12, color: D.teal, marginTop: 6 }}>
+                  <div style={{ fontSize: 14, color: D.teal, marginTop: 6 }}>
                     {newPayerNotice}
                   </div>
                 )}
-                <div style={{ fontSize: 12, color: D.muted, marginTop: 6 }}>
+                <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
                   {form.selfPayOverride
                     ? "Pinned to customer pays (self) for this visit — the account default payer is ignored."
                     : customer.payerId
@@ -6878,7 +6793,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         style={inputStyle}
                       />
                       {needsPo && (
-                        <div style={{ fontSize: 12, color: "#B45309", marginTop: 6 }}>
+                        <div style={{ fontSize: 14, color: D.amber, marginTop: 6 }}>
                           This payer usually requires a PO — consider adding one
                           before billing.
                         </div>
@@ -6907,9 +6822,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       minHeight: 44,
                       padding: "0 14px",
                       borderRadius: 4,
-                      background: "#fff",
-                      color: "#C8312F",
-                      border: "1px solid #C8312F",
+                      background: "transparent",
+                      color: D.red,
+                      border: `1px solid ${D.alertBorder}`,
                       fontSize: 14,
                       fontWeight: 700,
                       cursor: saving || cancelling ? "wait" : "pointer",
@@ -6930,7 +6845,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               position: "sticky",
               bottom: 0,
               zIndex: 3,
-              background: "#FFFFFF",
+              background: D.card,
               borderTop: `1px solid ${D.border}`,
               padding: "12px 16px",
               paddingBottom: "calc(12px + env(safe-area-inset-bottom, 0px))",
@@ -6944,14 +6859,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               onClick={() => handleSave({ takePayment: true })}
               disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
               style={{
-                minHeight: 44,
-                padding: "0 12px",
-                borderRadius: 4,
-                background: "#FFFFFF",
-                color: "#18181B",
-                border: `1px solid ${D.inputBorder}`,
-                fontSize: 14,
-                fontWeight: 700,
+                ...editorAction,
                 cursor: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
                 opacity: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
               }}
@@ -6963,14 +6871,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               onClick={() => handleSave()}
               disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
               style={{
-                minHeight: 44,
-                padding: "0 12px",
-                borderRadius: 4,
-                background: "#FFD700",
-                color: "#04395E",
-                border: "none",
-                fontSize: 14,
-                fontWeight: 700,
+                ...editorAction,
                 cursor: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
                 opacity: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
               }}
@@ -7003,12 +6904,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
             style={{
-              background: "#fff",
-              borderRadius: 8,
+              background: D.card,
+              color: D.text,
+              borderRadius: 14,
               padding: 24,
               maxWidth: 460,
               width: "100%",
-              border: `1px solid ${D.inputBorder}`,
+              border: `1px solid ${D.border}`,
               ...(isMobile
                 ? {
                     width: "100%",
@@ -7030,19 +6932,19 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             <div
               id="cancel-appointment-title"
               style={{
-                fontSize: 16,
+                fontSize: 18,
                 fontWeight: 500,
-                color: "#111827",
+                color: D.heading,
                 marginBottom: 8,
               }}
             >
               Cancel appointment
             </div>{" "}
-            <div style={{ fontSize: 13, color: D.muted, marginBottom: 16 }}>
+            <div style={{ fontSize: 14, color: D.muted, marginBottom: 16 }}>
               This appointment will be removed from your calendar and will
               appear as canceled in {customerName}&rsquo;s appointment history.
             </div>{" "}
-            {cancelError && <p role="alert" style={{ color: "#C8312F", fontSize: 14 }}>{cancelError}</p>}
+            {cancelError && <p role="alert" style={{ color: D.red, fontSize: 14 }}>{cancelError}</p>}
             {serviceHasSeries && (
               <div style={{ marginBottom: 14 }}>
                 {" "}
@@ -7085,7 +6987,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             >
               <div
                 style={{
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: 500,
                   letterSpacing: "0.04em",
                   textTransform: "uppercase",
@@ -7110,12 +7012,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 disabled={cancelling}
                 className="font-medium"
                 style={{
+                  minHeight: 44,
                   padding: "10px 14px",
                   borderRadius: 4,
-                  background: "#fff",
-                  color: "#111827",
-                  border: `1px solid ${D.inputBorder}`,
-                  fontSize: 13,
+                  background: "transparent",
+                  color: D.text,
+                  border: "none",
+                  fontSize: 14,
                   cursor: cancelling ? "wait" : "pointer",
                 }}
               >
@@ -7126,12 +7029,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 disabled={cancelling}
                 className="font-medium"
                 style={{
-                  padding: "10px 14px",
-                  borderRadius: 4,
-                  background: "#C8312F",
-                  color: "#fff",
-                  border: "none",
-                  fontSize: 13,
+                  ...editorAction,
                   cursor: cancelling ? "wait" : "pointer",
                   opacity: cancelling ? 0.6 : 1,
                 }}
@@ -9624,15 +9522,24 @@ const CP_M = {
   overlayBg: "var(--cp-overlay-bg, rgba(250, 250, 250, 0.96))",
   destructive: "var(--cp-error, #C2410C)",
 };
+
+const mobileDetailsStyle = {
+  height: 44, minWidth: 44, padding: "0 12px", whiteSpace: "nowrap", cursor: "pointer",
+  borderRadius: "var(--cp-btn-radius, 999px)",
+  background: "var(--cp-cta-bg, var(--cp-card, #FFFFFF))",
+  border: "1px solid var(--cp-cta-border, var(--cp-border, #E5E5E5))",
+  color: "var(--cp-cta-fg, var(--cp-text, #111111))",
+  fontSize: 14, fontWeight: "var(--cp-btn-weight, 500)",
+};
 const CP_FONT = "'Roboto', Arial, sans-serif";
 const CP_EYEBROW = {
   display: "block",
   fontFamily: CP_FONT,
-  fontSize: 11,
+  fontSize: 14,
   fontWeight: 500,
-  color: CP_M.ink4,
-  textTransform: "uppercase",
-  letterSpacing: "0.3px",
+  color: CP_M.ink3,
+  textTransform: "var(--cp-btn-transform, uppercase)",
+  letterSpacing: "var(--cp-btn-tracking, 0.3px)",
   marginBottom: 8,
 };
 
@@ -9703,7 +9610,7 @@ function CPChip({ selected, onClick, children, dot }) {
         color: selected ? CP_M.selectedFg : CP_M.ink,
         border: `1px solid ${selected ? CP_M.selectedBorder : CP_M.hairline}`,
         fontFamily: CP_FONT,
-        fontSize: 13,
+        fontSize: 14,
         fontWeight: 500,
         cursor: "pointer",
         display: "inline-flex",
@@ -10012,10 +9919,10 @@ export function TypedFindingsSection({
     marginBottom: 6,
   };
   const sectionHeaderStyle = {
-    fontSize: 12,
-    fontWeight: 500,
-    letterSpacing: "0.06em",
-    textTransform: "uppercase",
+    fontSize: 14,
+    fontWeight: 600,
+    letterSpacing: "var(--cp-btn-tracking, 0.06em)",
+    textTransform: "var(--cp-btn-transform, uppercase)",
     color: mutedColor,
     margin: "16px 0 8px",
     paddingBottom: 4,
@@ -19997,11 +19904,11 @@ export function CompletionPanel({
     const eyebrowStyle = {
       display: "block",
       fontFamily: font,
-      fontSize: 11,
+      fontSize: 14,
       fontWeight: 500,
-      color: M.ink4,
-      textTransform: "uppercase",
-      letterSpacing: "0.3px",
+      color: M.ink3,
+      textTransform: "var(--cp-btn-transform, uppercase)",
+      letterSpacing: "var(--cp-btn-tracking, 0.3px)",
       marginBottom: 8,
     };
     const mInput = {
@@ -20099,7 +20006,7 @@ export function CompletionPanel({
             fontFamily: font,
             overflowY: "auto",
             WebkitOverflowScrolling: "touch",
-            paddingTop: "env(safe-area-inset-top)",
+            paddingTop: 0,
             paddingBottom: "calc(160px + env(safe-area-inset-bottom))",
             paddingLeft: "env(safe-area-inset-left, 0px)",
             paddingRight: "env(safe-area-inset-right, 0px)",
@@ -20287,18 +20194,21 @@ export function CompletionPanel({
               </div>
             </div>
           )}
-          {/* Sticky top bar — Square pattern: ← · centered title · ⋯ */}
+          {/* Sticky top bar — Waves completion header with phone safe-area */}
           <div
             style={{
               position: "sticky",
               top: 0,
               zIndex: 2,
-              background: M.page,
-              padding: "12px 12px",
+              background: M.card,
+              borderBottom: `1px solid ${M.hairline}`,
+              boxShadow: "var(--waves-shadow-bar, none)",
+              padding: "10px 12px",
+              paddingTop: "calc(10px + env(safe-area-inset-top, 0px))",
               display: "flex",
               alignItems: "center",
               gap: 8,
-              height: 64,
+              minHeight: "calc(64px + env(safe-area-inset-top, 0px))",
               boxSizing: "border-box",
             }}
           >
@@ -20311,7 +20221,7 @@ export function CompletionPanel({
                 width: 44,
                 height: 44,
                 minWidth: 44,
-                borderRadius: "50%",
+                borderRadius: "var(--cp-btn-radius, 50%)",
                 background: M.muted,
                 border: "none",
                 cursor: "pointer",
@@ -20342,8 +20252,8 @@ export function CompletionPanel({
                 style={{
                   fontFamily: font,
                   fontSize: 17,
-                  fontWeight: 500,
-                  color: M.ink,
+                  fontWeight: 600,
+                  color: "var(--cp-title, var(--cp-text, #111111))",
                   whiteSpace: "nowrap",
                   overflow: "hidden",
                   textOverflow: "ellipsis",
@@ -20357,22 +20267,14 @@ export function CompletionPanel({
                 type="button"
                 onClick={() => onViewDetails(service)}
                 style={{
-                  height: 44,
-                  minWidth: 72,
-                  borderRadius: 999,
-                  background: M.card,
-                  border: `1px solid ${M.hairline}`,
-                  color: M.ink,
+                  ...mobileDetailsStyle,
                   fontFamily: font,
-                  fontSize: 13,
-                  fontWeight: 500,
-                  cursor: "pointer",
                 }}
               >
                 Details
               </button>
             ) : (
-              <div style={{ width: 36, height: 36 }} aria-hidden />
+              <div style={{ width: 44, height: 44 }} aria-hidden />
             )}
           </div>{" "}
           <div style={{ padding: 20, maxWidth: 560, margin: "0 auto" }}>
@@ -20408,7 +20310,7 @@ export function CompletionPanel({
                 >
                   Restore saved draft?
                 </div>{" "}
-                <div style={{ fontFamily: font, fontSize: 12, color: M.ink3 }}>
+                <div style={{ fontFamily: font, fontSize: 14, color: M.ink3 }}>
                   Saved{" "}
                   {savedDraft?.savedAt
                     ? new Date(savedDraft.savedAt).toLocaleString()
@@ -20427,14 +20329,14 @@ export function CompletionPanel({
                     disabled={isLawn
                       && lawnAssessmentReady === false
                       && !!savedDraft?.generatedReportText}
-                    style={{ ...primaryPill, height: 40, fontSize: 12 }}
+                    style={{ ...primaryPill, height: 44, fontSize: 14 }}
                   >
                     Restore
                   </button>{" "}
                   <button
                     type="button"
                     onClick={discardDraft}
-                    style={{ ...secondaryPill, height: 40, fontSize: 12 }}
+                    style={{ ...secondaryPill, height: 44, fontSize: 14 }}
                   >
                     Discard
                   </button>{" "}
@@ -20442,7 +20344,7 @@ export function CompletionPanel({
               </div>
             )}
             {/* Customer contact card — name + tap-to-navigate / call / email */}
-            <div style={{ marginBottom: 20, lineHeight: 1.5 }}>
+            <div style={{ marginBottom: 20, lineHeight: 1.5, overflowWrap: "anywhere" }}>
               {(service.customerId || service.customer_id) ? (
                 <a
                   href={`/admin/customers?customerId=${encodeURIComponent(service.customerId || service.customer_id)}`}
@@ -20477,7 +20379,7 @@ export function CompletionPanel({
                   href={directionsHref(service.address, service.gateWaypoint)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{ display: "block", fontFamily: font, fontSize: 13, color: M.ink, textDecoration: "underline", marginTop: 2 }}
+                  style={{ display: "block", fontFamily: font, fontSize: 14, color: M.ink, textDecoration: "underline", marginTop: 2 }}
                 >
                   {service.address}
                 </a>
@@ -20485,7 +20387,7 @@ export function CompletionPanel({
               {service.customerPhone ? (
                 <a
                   href={`tel:${service.customerPhone}`}
-                  style={{ display: "block", fontFamily: font, fontSize: 13, color: M.ink, textDecoration: "underline", marginTop: 2 }}
+                  style={{ display: "block", fontFamily: font, fontSize: 14, color: M.ink, textDecoration: "underline", marginTop: 2 }}
                 >
                   {service.customerPhone}
                 </a>
@@ -20493,7 +20395,7 @@ export function CompletionPanel({
               {customerEmail ? (
                 <a
                   href={`mailto:${customerEmail}`}
-                  style={{ display: "block", fontFamily: font, fontSize: 13, color: M.ink, textDecoration: "underline", marginTop: 2, wordBreak: "break-word" }}
+                  style={{ display: "block", fontFamily: font, fontSize: 14, color: M.ink, textDecoration: "underline", marginTop: 2, wordBreak: "break-word" }}
                 >
                   {customerEmail}
                 </a>
@@ -21573,7 +21475,7 @@ export function CompletionPanel({
                       >
                         {sp.displayName || sp.name}
                       </span>{" "}
-                      <span style={{ fontSize: 12, fontWeight: 500, color: M.ink3 }}>
+                      <span style={{ fontSize: 14, fontWeight: 500, color: M.ink3 }}>
                         {isPerBasisUnit(sp.rateUnit) ? "Rate" : sp.areaUnit === "sqft" ? "Rate /1k sq ft" : "Rate"}
                       </span>{" "}
                       <input
@@ -21586,7 +21488,7 @@ export function CompletionPanel({
                         style={{
                           ...mInput,
                           width: 84,
-                          height: 40,
+                          height: 44,
                           padding: "0 12px",
                         }}
                       />{" "}
@@ -21602,7 +21504,7 @@ export function CompletionPanel({
                         style={{
                           ...mInput,
                           width: 78,
-                          height: 40,
+                          height: 44,
                           padding: "0 12px",
                         }}
                       >
@@ -21623,7 +21525,7 @@ export function CompletionPanel({
                       </select>{" "}
                       {isPerGallonUnit(sp.rateUnit) ? (
                         <>
-                          <span style={{ fontSize: 12, fontWeight: 500, color: M.ink3 }}>
+                          <span style={{ fontSize: 14, fontWeight: 500, color: M.ink3 }}>
                             Gallons mixed
                           </span>{" "}
                           <input
@@ -21633,11 +21535,11 @@ export function CompletionPanel({
                             onChange={(e) =>
                               updateProduct(productRowId(sp), "carrierGallons", e.target.value)
                             }
-                            style={{ ...mInput, width: 84, height: 40, padding: "0 12px" }}
+                            style={{ ...mInput, width: 84, height: 44, padding: "0 12px" }}
                           />{" "}
                         </>
                       ) : null}
-                      <span style={{ fontSize: 12, fontWeight: 500, color: M.ink3 }}>
+                      <span style={{ fontSize: 14, fontWeight: 500, color: M.ink3 }}>
                         Total used
                       </span>{" "}
                       <input

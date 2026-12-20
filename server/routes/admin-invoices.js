@@ -447,10 +447,21 @@ function publicEmailRecipient(recipient) {
   };
 }
 
+// The payer's own number, when its pay-link text follows the accepted email (GATE_PAYER_INVOICE_SMS); null when no text goes.
+async function payerSmsPhoneFor(invoice, customer) {
+  const { payerTextInvoiceProblem, payerTextNumber } = require('../services/messaging/validators/payer-recipient');
+  if (!require('../config/feature-gates').payerInvoiceSmsLive() || payerTextInvoiceProblem(invoice)) return null;
+  const payer = await db('payers').where({ id: invoice.payer_id }).first('active', 'ap_phone');
+  return payerTextNumber(payer, customer).to || null;
+}
+
 async function getInvoiceDeliveryRecipients(invoiceId) {
   const invoice = await db('invoices')
     .where({ id: invoiceId })
-    .select('id', 'customer_id', 'invoice_number', 'payer_id', 'payer_snapshot', 'status', 'sent_at')
+    .select(
+      'id', 'customer_id', 'invoice_number', 'payer_id', 'payer_snapshot', 'status', 'sent_at',
+      'payer_statement_id', 'scheduled_send_error', 'total', 'credit_applied', 'amount_paid',
+    )
     .first();
   if (!invoice) return null;
 
@@ -484,6 +495,7 @@ async function getInvoiceDeliveryRecipients(invoiceId) {
         role: 'payer',
       },
       smsRecipient: null,
+      payerSmsPhone: await payerSmsPhoneFor(invoice, customer),
       emailRecipient: payerRcpt,
       billingPreference: {
         name: payerRcpt?.name || '',
@@ -592,6 +604,8 @@ router.get('/', async (req, res, next) => {
       from,
       to,
       sort,
+      // Rows that tie on date or amount keep one order, so "Load more" never skips or repeats one.
+      stableOrder: true,
     });
     // The Invoices page shows "Undo payment" only while GATE_UNDO_MANUAL_PAYMENT is on, and lets the amount be typed (a part payment) only
     // while GATE_PARTIAL_PAYMENTS is on.
@@ -1054,18 +1068,6 @@ router.delete('/:id/attachments/:attachmentId', requireAdmin, async (req, res, n
     res.json({ ok: true });
   } catch (err) { next(err); }
 });
-
-
-// An invoice row (status + delivery stamps) is a first delivery exactly
-// when it has never been delivered: still draft/scheduled, and no channel
-// has ever accepted it (sent_at/sms_sent_at/email_sent_at). Shared by every
-// batch/create send path so "first delivery" means the same thing
-// everywhere claimInvoiceForSend's alreadyDeliveredForFirstSend checks it.
-function isFirstDeliveryRow(row) {
-  return !!row
-    && ['draft', 'scheduled'].includes(row.status)
-    && !row.sent_at && !row.sms_sent_at && !row.email_sent_at;
-}
 
 
 // POST / — create invoice manually
@@ -1534,13 +1536,22 @@ router.post('/batch', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// One tap never messages more customers than this, for invoices or receipts.
+const BATCH_SEND_MAX = 25;
+
 // POST /batch/send — send multiple existing invoices via SMS + email
-// Body: { invoiceIds: string[] }
+// Body: { invoiceIds: string[], resendIds?: string[] }, at most BATCH_SEND_MAX.
+// resendIds: the picked rows the operator confirmed will go out AGAIN. Every other row is a first delivery only, so a
+// list left open on a phone never repeats what another sender delivered since.
 router.post('/batch/send', requireAdmin, async (req, res, next) => {
   try {
-    const { invoiceIds } = req.body || {};
+    const { invoiceIds, resendIds } = req.body || {};
+    const confirmedResends = new Set(resendIds || []);
     if (!Array.isArray(invoiceIds) || invoiceIds.length === 0) {
       return res.status(400).json({ error: 'invoiceIds[] required' });
+    }
+    if (invoiceIds.length > BATCH_SEND_MAX) {
+      return res.status(400).json({ error: `Send at most ${BATCH_SEND_MAX} invoices at a time` });
     }
 
     const sent = [];
@@ -1551,20 +1562,12 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
     const settled = [];
     const failed = [];
     const held = [];
+    const skipped = [];
 
-    for (const invoiceId of invoiceIds) {
-      // Computed per invoice: this route sends existing rows, not fresh
-      // creates, so whether THIS is a first delivery depends on the row's
-      // own status/delivery stamps, not a blanket assumption. Declared
-      // outside the try so the catch below can gate its no-op-success
-      // handling on the SAME value (a genuine conflict on a
-      // non-first-delivery send must still fail the batch entry) — a
-      // lookup failure leaves it false, so its own error falls through to
-      // the ordinary failed-entry handling below, never a false no-op.
-      let firstDeliveryOnly = false;
+    for (const invoiceId of new Set(invoiceIds)) {
+      // Shared with the catch below: a conflict on a confirmed resend must still fail the batch entry.
+      const firstDeliveryOnly = !confirmedResends.has(invoiceId);
       try {
-        const row = await db('invoices').where({ id: invoiceId }).first('status', 'sent_at', 'sms_sent_at', 'email_sent_at');
-        firstDeliveryOnly = isFirstDeliveryRow(row);
         const result = await InvoiceService.sendViaSMSAndEmail(invoiceId, { firstDeliveryOnly, operatorInitiated: true, holdExempt: 'operator', actorTechnicianId: req.technicianId || null });
         if (result.ok && (result.settled_zero_due || result.covered_by_credit)) {
           // covered_by_credit is the chokepoint's sibling settled flag
@@ -1616,22 +1619,13 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
           continue;
         }
         // A first delivery finding the invoice already owned by another
-        // live delivery is a no-op success, not a batch failure — same
+        // live delivery is a no-op, not a batch failure — same
         // treatment as /:id/send (round-6 P1 #4131). An explicit resend
         // hitting the same code is a real conflict — falls through to
         // failed below, matching /:id/send's non-first-delivery path.
         if (outcome?.type === 'noop') {
-          if (outcome.settled_zero_due || outcome.covered_by_credit) {
-            settled.push({ invoiceId, code: outcome.settled_zero_due ? 'settled_zero_due' : 'covered_by_credit' });
-          } else {
-            sent.push({
-              invoiceId,
-              channels: { sms: false, email: false },
-              already_delivered: outcome.already_delivered,
-              queued_delivery: outcome.queued_delivery,
-              in_progress: outcome.in_progress,
-            });
-          }
+          // Voided: its visit never ran. Skipped: another sender delivered it, has it queued or is sending it now.
+          (outcome.voided ? settled : skipped).push({ invoiceId, code: outcome.code });
           continue;
         }
         logger.error(`[admin-invoices:batch-send] ${invoiceId}: ${err.message}`);
@@ -1645,28 +1639,30 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
       settled_count: settled.length,
       failed_count: failed.length,
       held_count: held.length,
+      skipped_count: skipped.length,
       sent,
       settled,
       failed,
       held,
+      skipped,
     });
   } catch (err) { next(err); }
 });
 
-// POST /batch/send-receipts — resend receipts for multiple paid invoices.
+// POST /batch/send-receipts — first receipts for multiple paid invoices.
 // Same shape as /batch/send but gated to status='paid' (skipped otherwise)
-// and capped at BATCH_RECEIPT_MAX to prevent accidental mass-sends from
-// the Needs-receipt filter. Each invoice goes through the same email +
-// SMS pipeline as /:id/send-receipt so behavior matches single-send.
-const BATCH_RECEIPT_MAX = 25;
+// and capped at BATCH_SEND_MAX to prevent accidental mass-sends from
+// the Needs-receipt filter. That list offers only receipts nobody has sent,
+// so one that went out since it loaded is skipped. Each invoice goes through
+// the same email + SMS pipeline as /:id/send-receipt.
 router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
   try {
     const { invoiceIds } = req.body || {};
     if (!Array.isArray(invoiceIds) || invoiceIds.length === 0) {
       return res.status(400).json({ error: 'invoiceIds[] required' });
     }
-    if (invoiceIds.length > BATCH_RECEIPT_MAX) {
-      return res.status(400).json({ error: `Batch receipt send limited to ${BATCH_RECEIPT_MAX} invoices at a time` });
+    if (invoiceIds.length > BATCH_SEND_MAX) {
+      return res.status(400).json({ error: `Send at most ${BATCH_SEND_MAX} receipts at a time` });
     }
 
     const { sendReceiptEmail } = require('../services/invoice-email');
@@ -1675,7 +1671,7 @@ router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
     const failed = [];
     const skipped = [];
 
-    for (const invoiceId of invoiceIds) {
+    for (const invoiceId of new Set(invoiceIds)) {
       const invoice = await db('invoices').where({ id: invoiceId }).first();
       if (!invoice) {
         failed.push({ invoiceId, error: 'not found' });
@@ -1691,7 +1687,7 @@ router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
       let claim;
       try {
         // requirePaid: the status read above can be overtaken by an Undo of the payment; the claim re-reads it under the claim lock.
-        claim = await claimReceiptJobForOperatorSend(invoiceId, { sawUnsent: !invoice.receipt_sent_at, requirePaid: true });
+        claim = await claimReceiptJobForOperatorSend(invoiceId, { sawUnsent: true, requirePaid: true });
       } catch (err) {
         failed.push({ invoiceId, error: `receipt claim failed: ${err.message}` });
         continue;

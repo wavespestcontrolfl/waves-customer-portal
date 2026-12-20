@@ -9,13 +9,14 @@ import CustomersPageV2 from './CustomersPageV2';
 import { CustomerSmsProvider } from '../../components/admin/customer360/CustomerSmsPanel';
 
 vi.mock('../../components/admin/Customer360ProfileV2', () => ({
-  default: function Profile({ customerId, initialTab, onCustomerMutation, onDraftActiveChange, feedbackEnabled }) {
+  default: function Profile({ customerId, initialTab, onClose, onCustomerMutation, onDraftActiveChange, feedbackEnabled }) {
     const [tab, setTab] = React.useState(initialTab);
     // Stands in for the embedded address-review panel's own draft-active
     // signal (CustomerGeocodeReviewPanel -> useCustomerProfileNavigation),
     // which is what a real open draft reports through this same prop.
     const [draftOpen, setDraftOpen] = React.useState(false);
     return <div data-testid="customer-profile">Profile {customerId}
+      <button onClick={onClose}>All customers</button>
       <span data-testid="profile-active-tab">{tab}</span>
       <span data-testid="profile-feedback-enabled">{String(feedbackEnabled)}</span>
       <span data-testid="draft-open">{String(draftOpen)}</span>

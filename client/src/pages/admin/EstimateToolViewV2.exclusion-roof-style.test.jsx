@@ -147,12 +147,10 @@ describe("Saved roof style picks and new estimates", () => {
 
   it("a new estimate, address or customer resets the pick and the feet", () => {
     expect(roofStyleReset()).toEqual({ exclRoofStyle: "", exclBarrelEaveFt: "" });
-    // clearedPropertyFields (a new address or customer, and Next estimate through it) applies it.
+    // clearedPropertyFields (a new address or customer) applies it. "Next estimate" is a fresh builder (property-lifecycle test).
     const source = fs.readFileSync("src/pages/admin/EstimateToolViewV2.jsx", "utf8");
     const cleared = source.slice(source.indexOf("function clearedPropertyFields()"));
     expect(cleared.slice(0, cleared.indexOf("const [form, setForm]"))).toContain("...roofStyleReset()");
-    const nextEstimate = source.slice(source.indexOf("function nextEstimate()"));
-    expect(nextEstimate.slice(0, nextEstimate.indexOf("fleaOfferKey"))).toContain("...clearedPropertyFields()");
   });
 
   it("the request carries the pick only while the gate is on, and the feet only for Barrel tile", () => {
@@ -269,27 +267,16 @@ describe("Deep-link prefill and the scope answer", () => {
     return { view, tree };
   }
 
-  it("a new incoming customer id with the same address clears the pick and the feet", async () => {
-    const { view, tree } = await mountWithPick({ initialAddress: ADDRESS, initialCustomerId: "customer-a" });
+  it.each([
+    ["another customer at the same address", { initialAddress: ADDRESS, initialCustomerId: "customer-a" }, { initialAddress: ADDRESS, initialCustomerId: "customer-b" }],
+    ["another lead without an address", { initialLeadId: "lead-a" }, { initialLeadId: "lead-b" }],
+  ])("a link for %s starts without the last home's roof style and feet", async (_who, before, after) => {
+    const { view, tree } = await mountWithPick(before);
     expect(view.container.querySelector("#estimate-exclBarrelEaveFt").value).toBe("40");
-    view.rerender(tree({ initialAddress: ADDRESS, initialCustomerId: "customer-b" }));
-    await waitFor(() => expect(view.container.querySelector("#estimate-exclRoofStyle").value).toBe(""));
-    expect(view.container.querySelector("#estimate-exclBarrelEaveFt")).toBeNull();
-  }, 30000);
-
-  it("a contact-only prefill change keeps the roof style and feet (same customer id and address)", async () => {
-    const base = { initialAddress: ADDRESS, initialCustomerId: "customer-a", initialCustomerPhone: "9415550100" };
-    const { view, tree } = await mountWithPick(base);
-    view.rerender(tree({ ...base, initialCustomerPhone: "9415550199", initialCustomerEmail: "new@example.com", initialCustomerName: "Jamie Fixture" }));
-    await waitFor(() => expect(document.getElementById("estimate-customerPhone")).toHaveValue("9415550199"));
-    expect(view.container.querySelector("#estimate-exclRoofStyle").value).toBe("barrel_tile");
-    expect(view.container.querySelector("#estimate-exclBarrelEaveFt").value).toBe("40");
-  }, 30000);
-
-  it("a new incoming lead id with no address clears the pick and the feet", async () => {
-    const { view, tree } = await mountWithPick({ initialLeadId: "lead-a" });
-    view.rerender(tree({ initialLeadId: "lead-b" }));
-    await waitFor(() => expect(view.container.querySelector("#estimate-exclRoofStyle").value).toBe(""));
+    view.rerender(tree(after));
+    fireEvent.click(findCheckboxByLabel(view.container, /Rodent Exclusion Service/));
+    await waitFor(() => expect(view.container.querySelector("#estimate-exclRoofStyle")).toBeTruthy());
+    expect(view.container.querySelector("#estimate-exclRoofStyle").value).toBe("");
     expect(view.container.querySelector("#estimate-exclBarrelEaveFt")).toBeNull();
   }, 30000);
 

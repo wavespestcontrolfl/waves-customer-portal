@@ -101,6 +101,16 @@ function DocumentsHeader({ docsArchived, showArchived, onToggleArchived, onUploa
   );
 }
 
+function EmptyUploadAction({ mobileActionTarget, showArchived, onClick }) {
+  const isPhone = useIsMobile();
+  if (isPhone && mobileActionTarget && !showArchived) return null;
+  return (
+    <button onClick={onClick} style={sBtn(D.teal, D.white)}>
+      + Upload First Document
+    </button>
+  );
+}
+
 export function DocumentsTab({
   showToast,
   mobileActionTarget,
@@ -1007,12 +1017,11 @@ export function DocumentsTab({
             Upload SOPs, onboarding packets, offer letters, and other internal
             documents.
           </div>{" "}
-          <button
+          <EmptyUploadAction
+            mobileActionTarget={mobileActionTarget}
+            showArchived={showArchived}
             onClick={() => setShowUpload(true)}
-            style={sBtn(D.teal, D.white)}
-          >
-            + Upload First Document
-          </button>{" "}
+          />{" "}
         </div>
       ))}
     </div>

@@ -776,23 +776,6 @@ describe('deprecated client estimator pricing drift guards', () => {
     expect((adminToolViewSource.match(/Number\(E\.recurring\.monthlyTotal\) > 0 \|\|/g) || []).length).toBe(2);
   });
 
-  test('live admin nextEstimate clears customer, property, and draft identity', () => {
-    // Runtime coverage: EstimateToolViewV2.property-lifecycle.test.jsx,
-    // "clears the previous property and customer identity when starting the next estimate".
-    const at = adminToolViewSource.indexOf('function nextEstimate() {');
-    expect(at).toBeGreaterThan(0);
-    const end = adminToolViewSource.indexOf('async function reviewAndSend()', at);
-    const body = adminToolViewSource.slice(at, end);
-    expect(body).toContain('customerId: ""');
-    expect(body).toContain('...clearedPropertyFields()');
-    const clearAt = adminToolViewSource.indexOf('function clearedPropertyFields() {');
-    const clearEnd = adminToolViewSource.indexOf('\n  }\n', clearAt);
-    expect(adminToolViewSource.slice(clearAt, clearEnd)).toContain('propertyId: ""');
-    expect(body).toContain('setExistingCustomerMatch(null)');
-    expect(body).toContain('draftIdRef.current = null');
-    expect(body).toContain('setEditMode(null)');
-  });
-
   test('live admin property lookup discards superseded address results before applying them', () => {
     // Runtime coverage: EstimateToolViewV2.property-lookup.test.jsx,
     // "discards a response that was requested for a previous address"; and

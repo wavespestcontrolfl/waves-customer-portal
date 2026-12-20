@@ -219,6 +219,23 @@ describe("a setting that changed elsewhere", () => {
     expect(box).toHaveValue('{"trip":51}');
     expect(stored.setting).toEqual({ ...DATA, trip: 60 });
   });
+
+  it("keeps the text when its save is refused after the person has opened another category", async () => {
+    const held = heldAnswers();
+    await open("Constants", "trip");
+    fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
+    fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: '{"trip":51}' } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    openCategory("Pest");
+    await act(async () => held[0]({ error: CHANGED, data: DATA }, 409));
+    expect(await screen.findByText(/Cancel to see the current values/)).toBeInTheDocument();
+
+    await openFees();
+    expect(screen.getByLabelText("Configuration JSON")).toHaveValue('{"trip":51}');
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(cell("trip")).toHaveTextContent("50");
+  });
 });
 
 describe("rows replaced by a text save", () => {
@@ -234,7 +251,7 @@ describe("rows replaced by a text save", () => {
 
     openCategory("Pest");
     await openFees();
-    expectAllLocked(); // still the old rows
+    expect(screen.getByLabelText("Configuration JSON")).toBeDisabled(); // still the text, not the old rows
     await act(async () => held[0]());
     await unlocked();
     const row = screen.getByText("1,000").closest("tr");

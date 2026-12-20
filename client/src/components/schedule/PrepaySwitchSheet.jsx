@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // On-site "switch this customer to annual prepay" sheet (GATE_ONSITE_PREPAY_
 // SWITCH). The case it exists for: a customer who chose pay-per-application
 // inside the estimate changes their mind at the visit, and the office is
@@ -32,7 +33,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAdminPortalShellClass } from '../tech/fieldPortal';
-import { Button } from '../ui/Button';
+import { Button, useConfirmDialog } from '../ui';
 import MobilePaymentSheet from './MobilePaymentSheet';
 import { NOTICED_AMOUNT_DECLINED, sendWithNoticedAmountConfirm } from '../../lib/noticedRenewalAmount';
 import { holdReloadWhileSending, registerReloadHold } from '../../lib/reloadHolds';
@@ -129,6 +130,7 @@ function Shell({ children }) {
 }
 
 export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [preview, setPreview] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState('');
@@ -141,8 +143,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
   // race the success path past the activation gate.
   const tenderOutcomeClaimed = useRef(false);
   const mintingRef = useRef(false);
-  // A noticed-amount 409 that lands after the sheet closed must neither ask
-  // nor resend the switch.
+  // A late refusal or approval must not reopen a closed sheet or resend the switch.
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -209,15 +210,16 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
     await holdReloadWhileSending('prepay-switch', async () => {
       let result;
       try {
-        // ONE atomic server operation: CAS-void the superseded draft + mint
-        // the prepay invoice and term, all recomputed server-side under the
-        // locks. Collect-only — the response goes straight to the tender.
-        // A noticed renewal amount (annual rate review) asks staff once;
-        // confirm resends with acknowledgeNoticedAmount, cancel sends nothing.
+        // The server atomically replaces the draft with a prepay invoice and term.
+        // Only an approved renewal difference retries with acknowledgeNoticedAmount.
         result = await sendWithNoticedAmountConfirm((ack) => adminFetch(`/admin/schedule/${visitId}/prepay-switch`, {
           method: 'POST',
           body: JSON.stringify({ ...ack }),
-        }), (message) => mountedRef.current && window.confirm(message));
+        }), async (message) => {
+          if (!mountedRef.current) return false;
+          const accepted = await confirm(message, { confirmLabel: 'Charge it' });
+          return accepted && mountedRef.current;
+        });
       } catch (e) {
         if (e.code === NOTICED_AMOUNT_DECLINED) {
           // Declined before any write: nothing was voided or minted.
@@ -459,11 +461,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
           Complete the visit next: it cuts no invoice and texts the service report as covered by the annual
           prepaid plan.
         </div>
-        <Button density="touch" className="w-full !min-h-12" variant="ghost"
-          onClick={onClose}
-        >
-          Done
-        </Button>
+        <Button density="touch" className="w-full !min-h-12" variant="ghost" onClick={onClose}>Done</Button>
       </Shell>
     );
   }
@@ -499,10 +497,9 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
     );
   }
 
-  const busyNow = !!busy;
-
   return (
     <Shell>
+      {confirmDialog}
       <div className="text-zinc-900 font-medium" style={{ fontSize: 18, marginBottom: 2 }}>
         Switch to annual prepay
       </div>
@@ -559,17 +556,14 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
         <div className="text-alert-fg" style={{ fontSize: 14, marginBottom: 10 }}>{actionError}</div>
       )}
 
-      <Button density="touch" className="w-full !min-h-12"
-        disabled={busyNow}
-        onClick={() => mint()}
-      >
+      <Button density="touch" className="w-full !min-h-12" disabled={!!busy} onClick={mint}>
         {busy === 'charge' ? 'Creating…' : `Collect ${money(preview.prepayTotal)} now`}
       </Button>
       <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 8, textAlign: 'center' }}>
         Collecting now is the only on-site path — to send a pay-by-link invoice instead, use Customer 360 → Annual prepay.
       </div>
       <Button density="touch" className="w-full !min-h-12" variant="ghost"
-        disabled={busyNow}
+        disabled={!!busy}
         onClick={onClose}
       >
         Cancel

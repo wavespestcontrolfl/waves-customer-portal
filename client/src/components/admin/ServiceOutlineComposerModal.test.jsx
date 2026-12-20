@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ServiceOutlineComposerModal from './ServiceOutlineComposerModal';
 
@@ -33,7 +33,42 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+async function confirmRegeneration() {
+  const prompt = await screen.findByRole('dialog', { name: 'Confirmation' });
+  fireEvent.click(within(prompt).getByRole('button', { name: 'Regenerate' }));
+}
+
 describe('ServiceOutlineComposerModal', () => {
+  it('dismisses only the confirmation and keeps the outline open without regenerating', async () => {
+    const adminFetch = fakeAdminFetch();
+    const onClose = vi.fn();
+    render(<ServiceOutlineComposerModal estimate={ESTIMATE} adminFetch={adminFetch} onClose={onClose} />);
+    const regenerate = await screen.findByRole('button', { name: 'Regenerate' });
+    fireEvent.click(regenerate);
+    const prompt = await screen.findByRole('dialog', { name: 'Confirmation' });
+    fireEvent.keyDown(prompt, { key: 'Escape' });
+    expect(prompt).not.toBeInTheDocument();
+    expect(regenerate).toHaveFocus();
+    fireEvent.click(regenerate);
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Cancel' }));
+    expect(regenerate).toHaveFocus();
+    expect(adminFetch.mock.calls.some(([path]) => path.endsWith('/regenerate'))).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(regenerate, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('restores page scrolling when the outline and its confirmation unmount together', async () => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    const previousOverflow = document.body.style.overflow;
+    const { unmount } = render(<ServiceOutlineComposerModal estimate={ESTIMATE} adminFetch={fakeAdminFetch()} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Regenerate' }));
+    await screen.findByRole('dialog', { name: 'Confirmation' });
+    expect(document.body.style.overflow).toBe('hidden');
+    unmount();
+    expect(document.body.style.overflow).toBe(previousOverflow);
+  });
+
   it.each(['north_port_fl', 'sarasota_county_fl'])('regenerates a conflicting old outline with the verified %s jurisdiction', async (jurisdictionId) => {
     const adminFetch = vi.fn(async (path) => {
       if (path.endsWith('/preview')) return { summary: { jurisdictionId: 'north_port_fl' }, validation: {} };
@@ -44,13 +79,13 @@ describe('ServiceOutlineComposerModal', () => {
       };
       return { events: [] };
     });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<ServiceOutlineComposerModal estimate={ESTIMATE} adminFetch={adminFetch} onClose={() => {}} />);
     const choice = await screen.findByRole('combobox', { name: /which fertilizer rule/i });
     const regenerate = screen.getByRole('button', { name: 'Regenerate' });
     expect(regenerate).toBeDisabled();
     fireEvent.change(choice, { target: { value: jurisdictionId } });
     fireEvent.click(regenerate);
+    await confirmRegeneration();
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/service-outlines/lawn-packet/regenerate', expect.anything()));
     const [, request] = adminFetch.mock.calls.find(([path]) => path.endsWith('/regenerate'));
     expect(JSON.parse(request.body)).toMatchObject({ jurisdictionId, revokeOld: true });
@@ -71,9 +106,9 @@ describe('ServiceOutlineComposerModal', () => {
       };
       return { events: [] };
     });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<ServiceOutlineComposerModal estimate={ESTIMATE} adminFetch={adminFetch} onClose={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Regenerate' }));
+    await confirmRegeneration();
     expect(await screen.findByText(message)).toBeInTheDocument();
   });
 

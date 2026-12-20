@@ -1,7 +1,7 @@
+// admin-ui-standard: v1
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Inbox, AlertTriangle } from "lucide-react";
-import { Badge, Button, Card, CardBody, Textarea } from "../../components/ui";
+import { ActionFeedback, Badge, Button, buttonStyles, Card, CardBody, Textarea, useConfirmDialog } from "../../components/ui";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { uuid } from "../../utils/ibSession";
 import { formatETDateTime } from "../../lib/timezone";
@@ -119,12 +119,6 @@ function BookingDetails({ item }) {
       {item.service && <div className="text-14 font-medium text-zinc-900 mt-1" data-testid="booking-service">{item.service}</div>}
       <div className="text-14 text-ink-secondary mt-1" data-testid="booking-where">
         They left at the card step of an estimate without finishing.
-        {item.estimateId && (
-          <>
-            {" "}
-            <Link className="underline" to={`/admin/estimates?estimateId=${encodeURIComponent(item.estimateId)}`}>Open the estimate</Link>
-          </>
-        )}
       </div>
     </>
   );
@@ -216,7 +210,6 @@ function MessageDetails({ item }) {
           {item.aiReply.handOff
             ? <span className="font-medium">Waves AI told them the team will answer after 8 AM.</span>
             : (<><span className="font-medium">Waves AI answered:</span> {item.aiReply.body}</>)}
-          {" "}This item stays open until you answer or mark it handled.
         </div>
       )}
       <WholeThread threadId={item.id} />
@@ -285,7 +278,6 @@ function PortalReply({ item, answerByText, onSent, onCancel }) {
         rows={4}
         density="comfortable"
         aria-label="Answer in the portal"
-        placeholder="Write your answer. The customer reads it in their portal."
       />
       <div className="text-14 text-ink-secondary">
         {/* GATE_PORTAL_ANSWER_TEXT (the server's answerByText): where the answer's words go, before Send. */}
@@ -293,24 +285,23 @@ function PortalReply({ item, answerByText, onSent, onCancel }) {
           ? "We text them your answer as soon as you send it, at any hour. If no text can go, we email it."
           : "They get a notice in the Waves app, or an email with your answer when they don't have the app."}
       </div>
-      <div className="flex flex-wrap gap-2">
+      <div className="grid grid-cols-2 gap-2 sm:flex">
+        <Button type="button" density="comfortable" variant="ghost" disabled={sending} onClick={onCancel}>
+          Cancel
+        </Button>
         <Button type="button" density="comfortable" variant="primary" disabled={sending || !draft.trim()} onClick={send}>
           {sending ? "Sending…" : "Send in portal"}
         </Button>
-        <Button type="button" density="comfortable" variant="secondary" disabled={sending} onClick={onCancel}>
-          Cancel
-        </Button>
       </div>
-      {error && (
-        <div role="alert" className="flex items-center gap-2 text-14 text-alert-fg">
-          <AlertTriangle size={14} strokeWidth={1.75} aria-hidden /> {error}
-        </div>
-      )}
+      {error && <ActionFeedback error>{error}</ActionFeedback>}
     </div>
   );
 }
 
+const DETAILS = { chat: ChatDetails, request: RequestDetails, booking: BookingDetails, message: MessageDetails };
+
 function InboxRow({ item, busy, error, replies, answerByText, onHandled, onReply, onOpenCustomer, onSent }) {
+  const Details = DETAILS[item.kind];
   const hasCustomer = Boolean(item.customer?.id);
   const canReply = Boolean(replyHref(item.customer));
   const canPortalReply = replies && hasCustomer && REPLY_KINDS.includes(item.kind);
@@ -322,32 +313,28 @@ function InboxRow({ item, busy, error, replies, answerByText, onHandled, onReply
         <span className="text-14 font-medium text-zinc-900">{customerName(item.customer)}</span>
         <span className="text-14 text-ink-tertiary">{formatWhen(item.createdAt)}</span>
       </div>
-      {item.kind === "chat" && <ChatDetails item={item} />}
-      {item.kind === "request" && <RequestDetails item={item} />}
-      {item.kind === "booking" && <BookingDetails item={item} />}
-      {item.kind === "message" && <MessageDetails item={item} />}
-      <div className="flex flex-wrap gap-2 mt-3">
+      <Details item={item} />
+      <div className="u-mobile-slider mt-3 flex gap-2 md:flex-wrap">
         {canPortalReply && !replying && (
-          <Button type="button" density="comfortable" variant="secondary" onClick={() => setReplying(true)}>
+          <Button type="button" density="comfortable" variant="primary" onClick={() => setReplying(true)}>
             Reply in portal
           </Button>
         )}
-        <Button type="button" density="comfortable" variant="secondary" disabled={!canReply} title={canReply ? undefined : "No phone on file"} onClick={() => onReply(item)}>
+        <Button type="button" density="comfortable" variant="primary" disabled={!canReply} title={canReply ? undefined : "No phone on file"} onClick={() => onReply(item)}>
           Reply by text
-        </Button>
-        <Button type="button" density="comfortable" variant="secondary" disabled={!hasCustomer} onClick={() => onOpenCustomer(item)}>
-          Open customer
         </Button>
         <Button type="button" density="comfortable" variant="primary" disabled={busy} onClick={() => onHandled(item)}>
           {busy ? "Saving…" : "Mark handled"}
         </Button>
+        {item.kind === "booking" && item.estimateId && (
+          <Link className={buttonStyles({ density: "comfortable", className: "no-underline" })} to={`/admin/estimates?estimateId=${encodeURIComponent(item.estimateId)}`}>Open the estimate</Link>
+        )}
+        <Button type="button" density="comfortable" variant="primary" disabled={!hasCustomer} onClick={() => onOpenCustomer(item)}>
+          Open customer
+        </Button>
       </div>
       {replying && <PortalReply item={item} answerByText={answerByText} onSent={onSent} onCancel={() => setReplying(false)} />}
-      {error && (
-        <div role="alert" className="flex items-center gap-2 text-14 text-alert-fg mt-2">
-          <AlertTriangle size={14} strokeWidth={1.75} aria-hidden /> {error}
-        </div>
-      )}
+      {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
     </div>
   );
 }
@@ -357,7 +344,7 @@ const OLDER_FIELD = { chat: "chats", request: "requests", booking: "bookings", m
 
 function OlderLine({ older, cutoff, onClosed, children }) {
   const total = olderTotal(older);
-  const [confirming, setConfirming] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [closing, setClosing] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
@@ -365,6 +352,7 @@ function OlderLine({ older, cutoff, onClosed, children }) {
   if (!total && !done) return null;
 
   const closeThem = async () => {
+    if (!(await confirm("Close all older items? Complaints and cancellations stay open. Customers get no message.", { confirmLabel: "Close them" }))) return;
     setClosing(true);
     setError("");
     try {
@@ -372,8 +360,7 @@ function OlderLine({ older, cutoff, onClosed, children }) {
         method: "POST",
         body: JSON.stringify({ cutoff }),
       });
-      const closed = (res?.closed?.chats || 0) + (res?.closed?.requests || 0) + (res?.closed?.bookings || 0) + (res?.closed?.messages || 0);
-      setConfirming(false);
+      const closed = olderTotal({ chats: 0, requests: 0, ...res?.closed });
       setDone(`Closed ${plural(closed, "item", "items")}.`);
       onClosed();
     } catch (err) {
@@ -394,33 +381,15 @@ function OlderLine({ older, cutoff, onClosed, children }) {
               {older.bookings > 0 && <>{" "}and {plural(older.bookings, "booking not finished", "bookings not finished")}</>}
               {older.messages > 0 && <>{" "}and {plural(older.messages, "portal message", "portal messages")}</>}
             </span>
-            {!confirming && (
-              <Button type="button" density="comfortable" variant="secondary" onClick={() => setConfirming(true)}>
-                Close all older
-              </Button>
-            )}
+            <Button type="button" density="comfortable" variant="ghost" className="w-full sm:w-auto" disabled={closing} onClick={closeThem}>
+              {closing ? "Closing…" : "Close all older"}
+            </Button>
           </div>
-          {confirming && (
-            <div className="mt-3 flex flex-wrap items-center gap-3">
-              <span className="text-14 text-zinc-900">
-                Close all older items? Complaints and cancellations stay open. Customers get no message.
-              </span>
-              <Button type="button" density="comfortable" variant="primary" disabled={closing} onClick={closeThem}>
-                {closing ? "Closing…" : "Close them"}
-              </Button>
-              <Button type="button" density="comfortable" variant="secondary" disabled={closing} onClick={() => { setConfirming(false); setError(""); }}>
-                Cancel
-              </Button>
-            </div>
-          )}
-          {error && (
-            <div role="alert" className="flex items-center gap-2 text-14 text-alert-fg mt-2">
-              <AlertTriangle size={14} strokeWidth={1.75} aria-hidden /> {error}
-            </div>
-          )}
+          {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
           {children}
         </>
       )}
+      {confirmDialog}
     </div>
   );
 }
@@ -558,33 +527,22 @@ export default function PortalInboxTabV2({ onCount, onMutate }) {
   };
 
   return (
-    <div className="p-4 md:p-6 space-y-4">
-      <p className="text-14 text-ink-secondary">
-        What customers asked for in the customer portal and nobody answered yet. The last 14 days first, then anything older.
-      </p>
+    <div className="space-y-4">
       {data && data.total > data.items.length && (
         <p className="text-14 text-ink-secondary" role="status">
-          Showing {data.items.length} of {data.total}. The rest load as you handle these.
+          Showing {data.items.length} of {data.total}.
         </p>
       )}
       {sentNote && (
         <p className="text-14 text-zinc-900" role="status" data-testid="portal-sent-note">{sentNote}</p>
       )}
-      {loadError && (
-        <div role="alert" className="flex items-center justify-between gap-2 text-14 text-alert-fg bg-alert-bg border-hairline border-alert-fg/30 rounded-md px-3 py-2">
-          <span className="flex items-center gap-2"><AlertTriangle size={14} strokeWidth={1.75} aria-hidden /> {loadError}</span>
-          <Button type="button" density="comfortable" variant="secondary" onClick={load}>Retry</Button>
-        </div>
-      )}
+      {loadError && <ActionFeedback error onRetry={load}>{loadError}</ActionFeedback>}
       <Card>
         <CardBody>
           {!data && !loadError ? (
             <div className="p-8 text-center text-ink-tertiary text-14">Loading&hellip;</div>
           ) : data && data.items.length === 0 ? (
-            <div className="p-10 text-center">
-              <Inbox size={28} strokeWidth={1.5} className="mx-auto text-ink-disabled mb-2" aria-hidden />
-              <div className="text-14 text-ink-secondary">Nothing open from the last 14 days.</div>
-            </div>
+            <div className="p-8 text-center text-14 text-ink-secondary">Nothing open from the last 14 days.</div>
           ) : data ? (
             <div className="divide-y divide-zinc-200">
               {data.items.map((item) => (

@@ -1712,7 +1712,7 @@ router.get('/scheduled-service/:id/application-prefill', async (req, res, next) 
 // ---------------------------------------------------------------------------
 router.get('/', async (req, res, next) => {
   try {
-    const { status, project_type, customer_id, tech_id, limit = 100 } = req.query;
+    const { status, project_type, customer_id, tech_id, limit = 100, offset } = req.query;
 
     // Select project columns explicitly, excluding the heavy JSONB blobs the list
     // never needs (signature data URL up to 2MB, property profile, history) —
@@ -1735,10 +1735,11 @@ router.get('/', async (req, res, next) => {
       .select(
         ...lightSelect,
         ...blobFlags,
-        'c.first_name', 'c.last_name', 'c.city', 'c.state',
+        'c.first_name', 'c.last_name', 'c.address_line1', 'c.city', 'c.state',
         't.name as tech_name',
       )
       .orderBy('p.created_at', 'desc')
+      .orderBy('p.id') // a fixed order, so that pages neither repeat nor skip a report
       .limit(Math.min(Number(limit) || 100, 500));
 
     if (!isAdmin(req)) {
@@ -1759,6 +1760,7 @@ router.get('/', async (req, res, next) => {
     if (project_type) q = q.where('p.project_type', project_type);
     if (customer_id) q = q.where('p.customer_id', customer_id);
     if (tech_id) q = q.where('p.created_by_tech_id', tech_id);
+    if (parseInt(offset, 10) > 0) q = q.offset(parseInt(offset, 10));
 
     const rows = await q;
     if (!rows.length) return res.json({ projects: [] });

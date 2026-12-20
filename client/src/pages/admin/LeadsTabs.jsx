@@ -15,6 +15,7 @@ import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudi
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import { LeadVisitDisclosure } from "../../components/admin/SourceVisitLinks";
+import { MobileCreateAction } from "../../components/admin/AdminMobileActionSlot";
 import useIsMobile from "../../hooks/useIsMobile";
 import { useFeatureFlag } from "../../hooks/useFeatureFlag";
 import {
@@ -3713,8 +3714,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             Lead Sources ({sources.length})
           </h2>{" "}
           <div className="flex gap-[8px]">
-            {" "}
-            <Button
+            <MobileCreateAction
               onClick={() => {
                 setFormData({
                   source_type: "phone_tracking",
@@ -3724,7 +3724,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               }}
             >
               + Add Source
-            </Button>{" "}
+            </MobileCreateAction>{" "}
           </div>{" "}
         </div>{" "}
         <SourceReadFeedback

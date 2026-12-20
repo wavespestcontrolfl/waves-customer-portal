@@ -41,7 +41,7 @@ function AdminPushStrip({ enabling, error, onClick }) {
     <div className="admin-bell-push-strip">
       <div className="admin-bell-push-title">Get push notifications on this device</div>
       <div className="admin-bell-push-body">Banner alerts for customer texts, schedule changes, and visit updates.</div>
-      <button type="button" className="admin-bell-btn admin-bell-btn--primary waves-focus-ring" style={{ justifySelf: 'start' }} onClick={onClick} disabled={enabling}>
+      <button type="button" className="admin-bell-btn admin-bell-btn--primary waves-focus-ring" onClick={onClick} disabled={enabling}>
         {enabling ? 'Enabling\u2026' : 'Enable push'}
       </button>
       {error && <div className="admin-bell-error">{error}</div>}
@@ -198,7 +198,7 @@ function RecentlyDoneSection({
             </div>
           ))}
           {!doneLoading && (doneNext || retry) && (
-            <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring" onClick={() => loadDone({ more: Boolean(doneNext) })}>
+            <button type="button" className="admin-bell-btn admin-bell-btn--primary waves-focus-ring" onClick={() => loadDone({ more: Boolean(doneNext) })}>
               {retry ? 'Try again' : 'Load more done'}
             </button>
           )}
@@ -286,7 +286,7 @@ export default function AdminBellPanel({
         <h2 className="admin-bell-title">Notifications</h2>
         <div className="admin-bell-header-actions">
           {unreadCount > 0 && (
-            <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring" onClick={handleMarkAllRead} disabled={readState === 'saving'}>
+            <button type="button" className="admin-bell-btn admin-bell-btn--primary waves-focus-ring" onClick={handleMarkAllRead} disabled={readState === 'saving'}>
               Mark all read
             </button>
           )}
