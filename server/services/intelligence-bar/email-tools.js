@@ -448,14 +448,14 @@ async function getEmailThread({ thread_id, from_name, from_email, subject_search
 
 async function draftEmailReply(emailId, threadId, fromName, instructions, customerIds = []) {
   try {
-    // Find the email
+    const received = db('emails').whereRaw(NOT_A_DRAFT_SQL);
     let email;
     if (emailId) {
-      email = await db('emails').where('id', emailId).first();
+      email = await received.where('id', emailId).first();
     } else if (threadId) {
-      email = await db('emails').where('gmail_thread_id', threadId).whereRaw(NOT_A_DRAFT_SQL).orderBy('received_at', 'desc').first();
+      email = await received.where('gmail_thread_id', threadId).orderBy('received_at', 'desc').first();
     } else if (fromName) {
-      email = await scopeEmailCandidates(db('emails'), customerIds).whereILike('from_name', `%${fromName}%`).orderBy('received_at', 'desc').first();
+      email = await scopeEmailCandidates(received, customerIds).whereILike('from_name', `%${fromName}%`).orderBy('received_at', 'desc').first();
     }
     if (!email) return { error: 'Email not found' };
 

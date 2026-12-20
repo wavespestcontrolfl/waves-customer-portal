@@ -58,6 +58,21 @@ it("a reply to our own sent email goes on to the person we wrote to, at once or 
   expect(shown.to_address).toBe("Pat Sample <customer@example.com>");
 });
 
+it.each([
+  ["office@mailbox.example", "customer@example.com"],
+  ["Waves <Office@mailbox.example>, Pat Sample <customer@example.com>", "Waves <Office@mailbox.example>, Pat Sample <customer@example.com>"],
+])("a mail we sent to %s is answered to the person, never to ourselves alone", async (to_address, expected) => {
+  const email = {
+    id: "e5", gmail_thread_id: "t5", subject: "Website form", label_ids: ["SENT", "INBOX"],
+    from_address: "office@mailbox.example", reply_to: "customer@example.com", to_address,
+  };
+  const { result } = renderHook(() => useEmailEditor("u1"));
+  await act(async () => { result.current.setReplyDraft(email.id, "Thanks, we can come Tuesday."); });
+  await act(async () => { await result.current.handleReply(email, async () => {}); });
+
+  expect(JSON.parse(adminFetch.mock.calls.find(([url]) => url === "/api/admin/email/send")[1].body).to).toBe(expected);
+});
+
 it("an immediate reply names the replied-to email so the server can add In-Reply-To", async () => {
   const email = { id: "e2", from_address: "customer@example.com", subject: "Question", gmail_thread_id: "t2" };
   const { result } = renderHook(() => useEmailEditor("u1"));

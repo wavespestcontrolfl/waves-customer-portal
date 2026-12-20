@@ -69,6 +69,7 @@ jest.setTimeout(30000);
       mail('short-word', { body_text: 'We are going to rake by noon' }),
       mail('sent', { is_archived: true, label_ids: JSON.stringify(['SENT']), gmail_thread_id: 'thread-1', body_text: 'Sent words about palmetto' }),
       mail('draft', { is_archived: true, label_ids: JSON.stringify(['DRAFT']), gmail_thread_id: 'thread-1', body_text: 'Draft words about palmetto' }),
+      mail('draft-sent', { is_archived: true, label_ids: JSON.stringify(['DRAFT', 'SENT']) }),
       mail('html', { body_html: '<html><head><STYLE type="text/css"><!-- p > b { margin: 0 } --></style></head><body><a href="https://shop.example.invalid/track">Your <b>bromeliad</b> order</a><style>.x{}</style> shipped, kit 4.50 (new)</body></html>' }),
       mail('html-other', { body_html: '<p>Batch 4x50</p>Regards from the hibiscus club' }),
       mail('html-sent', { is_archived: true, label_ids: JSON.stringify(['SENT']), body_html: 'We moved the bromeliad bed.<br>See you Friday<div><br></div><div dir="ltr" class="gmail_signature">Example sender</div>' }),
@@ -135,6 +136,7 @@ jest.setTimeout(30000);
     };
     expect(await open('draft')).toBe(404);
     expect(await open('sent')).toBe(200);
+    expect(await open('draft-sent')).toBe(200);
     expect((await read({ is_archived: 'true', search: 'palmetto' })).emails[0].label_ids).toEqual(['SENT']);
   });
 

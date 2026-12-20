@@ -37,6 +37,7 @@ jest.mock('../services/llm-dispatch-metrics', () => {
 });
 
 const db = require('../models/db');
+const { NOT_A_DRAFT_SQL } = require('../services/email/label-sql');
 const { ledgerCallRejected } = require('../services/llm-dispatch-metrics');
 
 beforeEach(() => {
@@ -64,7 +65,11 @@ describe('draft_email_reply (email-tools.js)', () => {
     expect(ledgerCallRejected).toHaveBeenCalledWith(expect.anything(), 'invalid_output');
   });
 
-  test('the AI never reads a Gmail draft nobody sent as part of the conversation', async () => {
+  test.each([
+    ['the conversation', [null, 'thread-1', null]],
+    ['its own id', ['email-1', null, null]],
+    ['the name of the sender', [null, null, 'Sender']],
+  ])('the AI never answers or reads a Gmail draft nobody sent, looked up by %s', async (_, lookup) => {
     const reads = [];
     db.__rows = (q) => {
       if (!q.sql.includes('from "emails"')) return [];
@@ -72,10 +77,10 @@ describe('draft_email_reply (email-tools.js)', () => {
       return [EMAIL];
     };
     mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'Thanks.' }] });
-    await draftEmailReply(null, 'thread-1', null, null, []);
-    const byThread = reads.filter((sql) => sql.includes('"gmail_thread_id" = '));
-    expect(byThread).toHaveLength(2);
-    byThread.forEach((sql) => expect(sql).toContain("NOT jsonb_exists_any(COALESCE(label_ids, '[]'::jsonb), ARRAY['DRAFT'])"));
+    await draftEmailReply(...lookup, null, []);
+    const [found, conversation] = reads;
+    expect(conversation).toContain('"gmail_thread_id" = ');
+    [found, conversation].forEach((sql) => expect(sql).toContain(NOT_A_DRAFT_SQL));
   });
 
   test('a usable answer is not flagged', async () => {
