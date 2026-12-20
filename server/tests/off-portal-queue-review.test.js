@@ -237,7 +237,9 @@ describe('3. Owner exception brief — dedupe, money split, and read-only safety
     // 4. Optional triageLookbackDays caps routine quote/emergency calls while keeping commercial & complaint calls uncapped
     queries.length = 0;
     await ownerBrief.loadOwnerExceptionBrief(mockDb, now, { triageLookbackDays: 14 });
-    expect(queries[1].sql).toMatch(/PARTITION BY \(t\.reason_code = 'commercial_requires_quote'\)/);
+    expect(queries[1].sql).toMatch(/PARTITION BY is_commercial ORDER BY prio/);
+    expect(queries[1].sql).toMatch(/WHERE grp_rn = 1/);
+    expect(queries[2].sql).toMatch(/WHERE grp_rn = 1/);
     expect(queries[1].sql).toMatch(/t\.reason_code IN \('commercial_requires_quote', 'prior_complaint_unresolved'\) OR t\.created_at >=/);
     expect(queries[1].bindings).toHaveLength(3);
 

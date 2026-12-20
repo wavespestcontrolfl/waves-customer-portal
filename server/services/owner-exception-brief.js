@@ -122,17 +122,14 @@ function buildTriageQuery(overdueCutoff, nowDate, triageLookbackDays) {
     ? [URGENT_TRIAGE_REASONS, overdueCutoff, lookback]
     : [URGENT_TRIAGE_REASONS, overdueCutoff];
   const sql = `
-    SELECT id, call_log_id, reason_code, created_at, resolved_customer_id, first_name, last_name, extracted_caller_name
-    FROM (
-      SELECT t.id, t.call_log_id, t.reason_code, t.created_at,
+    WITH base AS (
+      SELECT DISTINCT ON ((t.reason_code = 'commercial_requires_quote'), COALESCE(t.call_log_id::text, 'row:' || t.id::text))
+             t.id, t.call_log_id, t.reason_code, t.created_at,
              COALESCE(t.related_customer_id, cl.customer_id) AS resolved_customer_id,
              c.first_name, c.last_name,
              NULLIF(TRIM(COALESCE(cl.ai_extraction_enriched #>> '{caller,name_full}', '')), '') AS extracted_caller_name,
-             CASE t.reason_code WHEN 'after_hours_emergency' THEN 0 WHEN 'prior_complaint_unresolved' THEN 1 WHEN 'commercial_requires_quote' THEN 2 ELSE 3 END AS prio,
-             ROW_NUMBER() OVER (
-               PARTITION BY (t.reason_code = 'commercial_requires_quote')
-               ORDER BY CASE t.reason_code WHEN 'after_hours_emergency' THEN 0 WHEN 'prior_complaint_unresolved' THEN 1 WHEN 'commercial_requires_quote' THEN 2 ELSE 3 END, t.created_at DESC
-             ) AS section_rn
+             (t.reason_code = 'commercial_requires_quote') AS is_commercial,
+             CASE t.reason_code WHEN 'after_hours_emergency' THEN 0 WHEN 'prior_complaint_unresolved' THEN 1 WHEN 'commercial_requires_quote' THEN 2 ELSE 3 END AS prio
       FROM triage_items t
       LEFT JOIN call_log cl ON cl.id = t.call_log_id
       LEFT JOIN customers c ON c.id = COALESCE(t.related_customer_id, cl.customer_id)
@@ -143,8 +140,23 @@ function buildTriageQuery(overdueCutoff, nowDate, triageLookbackDays) {
           OR (t.reason_code <> 'commercial_requires_quote' AND t.created_at <= ?)
         )
         ${ageClause}
-    ) ranked
-    WHERE section_rn <= 25
+      ORDER BY (t.reason_code = 'commercial_requires_quote'), COALESCE(t.call_log_id::text, 'row:' || t.id::text),
+               CASE t.reason_code WHEN 'after_hours_emergency' THEN 0 WHEN 'prior_complaint_unresolved' THEN 1 WHEN 'commercial_requires_quote' THEN 2 ELSE 3 END,
+               t.created_at DESC
+    ),
+    grouped AS (
+      SELECT *,
+             ROW_NUMBER() OVER (PARTITION BY is_commercial, COALESCE('cust:' || resolved_customer_id::text || ':' || reason_code, 'row:' || id::text) ORDER BY prio, created_at DESC) AS grp_rn,
+             (COUNT(*) OVER (PARTITION BY is_commercial, COALESCE('cust:' || resolved_customer_id::text || ':' || reason_code, 'row:' || id::text)) - 1)::int AS extra_count
+      FROM base
+    ),
+    ranked AS (
+      SELECT *, ROW_NUMBER() OVER (PARTITION BY is_commercial ORDER BY prio, created_at DESC) AS section_rn
+      FROM grouped WHERE grp_rn = 1
+    )
+    SELECT id, call_log_id, reason_code, created_at, resolved_customer_id, first_name, last_name, extracted_caller_name, extra_count
+    FROM ranked
+    WHERE section_rn <= ${MAX_LINES_PER_BUCKET}
     ORDER BY prio, created_at DESC
   `;
   return { sql, bindings };
@@ -221,28 +233,31 @@ async function loadOwnerExceptionBrief(conn, nowDate = new Date(), opts = {}) {
   const triageQuery = buildTriageQuery(overdueCutoff, nowDate, opts.triageLookbackDays);
   const triageRes = await conn.raw(triageQuery.sql, triageQuery.bindings);
 
-  // 3. Overdue real Waves promises (shared effectiveDueSql + staleAiRowSql + due/snooze lookback)
+  // 3. Overdue real Waves promises (grouped per customer+kind in SQL before LIMIT so repeat promises never crowd out other customers)
   const promiseRes = await conn.raw(`
-    SELECT cc.id, cc.call_log_id, cc.kind, cc.created_at,
-           (${dueExpr}) AS effective_due_at,
-           COALESCE(cl.customer_id, cc.email_customer_id, sl.customer_id) AS resolved_customer_id,
-           c.first_name, c.last_name,
-           NULLIF(TRIM(COALESCE(cl.ai_extraction_enriched #>> '{caller,name_full}', '')), '') AS extracted_caller_name
-    FROM call_commitments cc
-    LEFT JOIN call_log cl ON cl.id = cc.call_log_id
-    LEFT JOIN sms_log sl ON sl.id = cc.sms_log_id
-    LEFT JOIN customers c ON c.id = COALESCE(cl.customer_id, cc.email_customer_id, sl.customer_id)
-    WHERE cc.status = 'open'
-      AND cc.party = 'waves'
-      AND cc.kind = ANY(?::text[])
-      AND NOT ${staleAiRowSql('cc')}
-      AND ${quietCallSql('cl')} IS NOT TRUE
-      AND (${dueExpr}) IS NOT NULL
-      AND (${dueExpr}) <= ?
-      AND (cc.snoozed_until IS NULL OR cc.snoozed_until <= ?)
-      AND GREATEST(cc.created_at, (${dueExpr}), COALESCE(cc.snoozed_until, cc.created_at)) >= ?
-    ORDER BY (${dueExpr}) ASC
-    LIMIT 40
+    WITH base AS (
+      SELECT cc.id, cc.call_log_id, cc.kind, cc.created_at, (${dueExpr}) AS effective_due_at,
+             COALESCE(cl.customer_id, cc.email_customer_id, sl.customer_id) AS resolved_customer_id,
+             c.first_name, c.last_name,
+             NULLIF(TRIM(COALESCE(cl.ai_extraction_enriched #>> '{caller,name_full}', '')), '') AS extracted_caller_name
+      FROM call_commitments cc
+      LEFT JOIN call_log cl ON cl.id = cc.call_log_id
+      LEFT JOIN sms_log sl ON sl.id = cc.sms_log_id
+      LEFT JOIN customers c ON c.id = COALESCE(cl.customer_id, cc.email_customer_id, sl.customer_id)
+      WHERE cc.status = 'open' AND cc.party = 'waves' AND cc.kind = ANY(?::text[])
+        AND NOT ${staleAiRowSql('cc')} AND ${quietCallSql('cl')} IS NOT TRUE
+        AND (${dueExpr}) IS NOT NULL AND (${dueExpr}) <= ?
+        AND (cc.snoozed_until IS NULL OR cc.snoozed_until <= ?)
+        AND GREATEST(cc.created_at, (${dueExpr}), COALESCE(cc.snoozed_until, cc.created_at)) >= ?
+    ),
+    grouped AS (
+      SELECT *,
+             ROW_NUMBER() OVER (PARTITION BY COALESCE('cust:' || resolved_customer_id::text || ':' || kind, 'row:' || id::text) ORDER BY effective_due_at ASC) AS grp_rn,
+             (COUNT(*) OVER (PARTITION BY COALESCE('cust:' || resolved_customer_id::text || ':' || kind, 'row:' || id::text)) - 1)::int AS extra_count
+      FROM base
+    )
+    SELECT id, call_log_id, kind, created_at, effective_due_at, resolved_customer_id, first_name, last_name, extracted_caller_name, extra_count
+    FROM grouped WHERE grp_rn = 1 ORDER BY effective_due_at ASC LIMIT ${MAX_LINES_PER_BUCKET}
   `, [REAL_WAVES_PROMISE_KINDS, nowDate, nowDate, promiseLookback]);
 
   // 4. Pending SMS learning-loop prompt-fix proposals

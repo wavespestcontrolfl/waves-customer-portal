@@ -395,9 +395,15 @@ describe('Morning Ops & Money Audit Email', () => {
       { id: 'd-unmapped-custom', customer_id: 'c8', property_id: 'p8', address: '800 Coral Way, Sarasota, FL 34231', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 200 }, { service: 'custom_misc_work', name: 'Custom Attic Work', price: 400 }), total: 600 },
       // Kept: blank-address draft with property_id must NOT be suppressed by an unstamped visit lacking property_id
       { id: 'd-blank-addr-prop', customer_id: 'c9', property_id: 'p9-second', address: '', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 225 }), total: 225 },
+      // Kept: completed linked Waves Assessment must NOT suppress its unsent quote draft
+      { id: 'd-done-assess', customer_id: 'c10', property_id: 'p10', address: '1000 Cove Rd, Bradenton, FL 34205', created_at: '2026-12-16T12:00:00Z', estimate_data: { scheduled_service_id: '22222222-2222-2222-2222-222222222222', result: { oneTime: { items: [{ service: 'termite_bait', name: 'Termite Bait', price: 420 }] } } }, total: 420 },
+      // Kept: undelivered self-serve sibling or manual_accept without verified delivery must NOT suppress draft
+      { id: 'd-undelivered-sib', customer_id: 'c11', property_id: 'p11', address: '1100 Palm Way, Sarasota, FL 34231', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 240 }), total: 240 },
+      // Kept: draft with an unresolved quote-required termite line must NOT disappear after a pest-only completion
+      { id: 'd-quote-req', customer_id: 'c12', property_id: 'p12', address: '1200 River Rd, Parrish, FL 34219', created_at: '2026-12-16T12:00:00Z', estimate_data: { result: { oneTime: { items: [{ service: 'one_time_pest_control', name: 'One-Time Pest', price: 210 }, { service: 'termite_bait', name: 'Termite Bait', quoteRequired: true, price: 0 }] } } }, total: 210 },
       // Suppressed: pre-draft booking linked via estimate_data.scheduled_service_id to upcoming Waves Assessment
       { id: 'd-predraft-linked', customer_id: 'c6', property_id: 'p6', address: '600 Bay St, Bradenton, FL 34205', created_at: '2026-12-16T12:00:00Z', estimate_data: { scheduled_service_id: '11111111-1111-1111-1111-111111111111', result: { oneTime: { items: [{ service: 'termite_bait', name: 'Termite Bait', price: 450 }] } } }, total: 450 },
-      // Suppressed: genuine same-property + full-service replacement sent estimate
+      // Suppressed: genuine same-property + full-service verified delivered replacement estimate (created & delivered after draft)
       { id: 'd-dup-sent', customer_id: 'c4', property_id: 'p4', address: '400 Pine Rd, Sarasota, FL 34231', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 250 }), total: 250 },
       // Suppressed: genuine same-property + full-service completed one-time visit
       { id: 'd-done-same', customer_id: 'c5', property_id: 'p5', address: '500 Palm Ave, Parrish, FL 34219', created_at: '2026-12-16T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 210 }), total: 210 },
@@ -407,18 +413,21 @@ describe('Morning Ops & Money Audit Email', () => {
       { id: 'v2', customer_id: 'c2', property_id: 'pB', service_id: 'svc-otp', service_key: 'one_time_pest_control', is_recurring: false, status: 'completed', created_at: '2026-12-17T12:00:00Z' },
       { id: 'v5', customer_id: 'c5', property_id: 'p5', service_id: 'svc-otp', service_key: 'one_time_pest_control', is_recurring: false, status: 'completed', created_at: '2026-12-17T12:00:00Z' },
       { id: '11111111-1111-1111-1111-111111111111', customer_id: 'c6', property_id: 'p6', service_key: 'lawn_inspection', service_type: 'Waves Assessment', is_upcoming_consultation: true, status: 'scheduled', scheduled_date: '2026-12-22', created_at: '2026-12-17T12:00:00Z' },
+      { id: '22222222-2222-2222-2222-222222222222', customer_id: 'c10', property_id: 'p10', service_key: 'lawn_inspection', service_type: 'Waves Assessment', is_upcoming_consultation: false, status: 'completed', scheduled_date: '2026-12-17', created_at: '2026-12-16T13:00:00Z' },
       { id: 'v7', customer_id: 'c7', property_id: 'p7', service_id: 'svc-otp', service_key: 'one_time_pest_control', is_recurring: false, status: 'completed', created_at: '2026-12-17T12:00:00Z' },
       { id: 'v9', customer_id: 'c9', property_id: null, service_id: 'svc-otp', service_key: 'one_time_pest_control', is_recurring: false, status: 'completed', created_at: '2026-12-17T12:00:00Z', cust_address_line1: '900 Primary Ln', cust_city: 'Bradenton', cust_zip: '34205' },
+      { id: 'v12', customer_id: 'c12', property_id: 'p12', service_id: 'svc-otp', service_key: 'one_time_pest_control', is_recurring: false, status: 'completed', created_at: '2026-12-17T12:00:00Z' },
     ];
     const siblings = [
-      { id: 's-missing', customer_id: 'c3', property_id: null, address: '', customer_phone: '9415551111', created_at: '2026-12-17T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 220 }) },
-      { id: 's-diff-svc', customer_id: 'c1', property_id: 'p1', address: '100 Main St, Bradenton, FL 34205', created_at: '2026-12-17T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 210 }) },
-      { id: 's-partial', customer_id: 'c7', property_id: 'p7', address: '700 Gulf Dr, Sarasota, FL 34231', created_at: '2026-12-17T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 200 }) },
-      { id: 's-unmapped', customer_id: 'c8', property_id: 'p8', address: '800 Coral Way, Sarasota, FL 34231', created_at: '2026-12-17T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 200 }) },
-      { id: 's-dup', customer_id: 'c4', property_id: 'p4', address: '400 Pine Rd, Sarasota, FL 34231', created_at: '2026-12-17T12:00:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 250 }) },
+      { id: 's-missing', customer_id: 'c3', property_id: null, address: '', customer_phone: '9415551111', created_at: '2026-12-17T12:00:00Z', handed_off_at: '2026-12-17T12:05:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 220 }) },
+      { id: 's-diff-svc', customer_id: 'c1', property_id: 'p1', address: '100 Main St, Bradenton, FL 34205', created_at: '2026-12-17T12:00:00Z', handed_off_at: '2026-12-17T12:05:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 210 }) },
+      { id: 's-partial', customer_id: 'c7', property_id: 'p7', address: '700 Gulf Dr, Sarasota, FL 34231', created_at: '2026-12-17T12:00:00Z', handed_off_at: '2026-12-17T12:05:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 200 }) },
+      { id: 's-unmapped', customer_id: 'c8', property_id: 'p8', address: '800 Coral Way, Sarasota, FL 34231', created_at: '2026-12-17T12:00:00Z', handed_off_at: '2026-12-17T12:05:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 200 }) },
+      { id: 's-undelivered', customer_id: 'c11', property_id: 'p11', address: '1100 Palm Way, Sarasota, FL 34231', created_at: '2026-12-17T12:00:00Z', accepted_at: '2026-12-17T12:05:00Z', price_locked_by: 'manual_accept', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 240 }) },
+      { id: 's-dup', customer_id: 'c4', property_id: 'p4', address: '400 Pine Rd, Sarasota, FL 34231', created_at: '2026-12-17T12:00:00Z', handed_off_at: '2026-12-17T12:05:00Z', estimate_data: mkEstData({ service: 'one_time_pest_control', name: 'One-Time Pest', price: 250 }) },
     ];
     const kept = filterActionableDraftRows({ drafts, visits, siblings, serviceCatalog: catalog, todayEt: '2026-12-19' });
-    expect(kept.map((d) => d.id)).toEqual(['d-diff-svc', 'd-diff-prop', 'd-missing-addr', 'd-unrelated-assess', 'd-partial-bundle', 'd-unmapped-custom', 'd-blank-addr-prop']);
+    expect(kept.map((d) => d.id)).toEqual(['d-diff-svc', 'd-diff-prop', 'd-missing-addr', 'd-unrelated-assess', 'd-partial-bundle', 'd-unmapped-custom', 'd-blank-addr-prop', 'd-done-assess', 'd-undelivered-sib', 'd-quote-req']);
   });
 
   test('checkPaymentsAndQuotes returns clean empty list when no priced drafts >24h exist', async () => {

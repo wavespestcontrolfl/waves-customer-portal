@@ -469,8 +469,9 @@ function dedupeUrgentCalls(calls = []) {
   for (const c of calls) {
     const key = c.resolved_customer_id ? `cust:${c.resolved_customer_id}:${c.reason_code}` : `row:${c.id}`;
     const existing = grouped.get(key);
-    if (existing) existing.extraCount += 1;
-    else grouped.set(key, { row: c, extraCount: 0 });
+    const extra = Number(c.extra_count || 0);
+    if (existing) existing.extraCount += 1 + extra;
+    else grouped.set(key, { row: c, extraCount: extra });
   }
   return [...grouped.values()];
 }
@@ -480,11 +481,9 @@ function dedupeOverduePromises(promises = []) {
   for (const p of promises) {
     const key = p.resolved_customer_id ? `cust:${p.resolved_customer_id}:${p.kind}` : `row:${p.id}`;
     const existing = grouped.get(key);
-    if (existing) {
-      existing.extraCount += 1;
-    } else {
-      grouped.set(key, { row: p, extraCount: 0 });
-    }
+    const extra = Number(p.extra_count || 0);
+    if (existing) existing.extraCount += 1 + extra;
+    else grouped.set(key, { row: p, extraCount: extra });
   }
   return [...grouped.values()];
 }
