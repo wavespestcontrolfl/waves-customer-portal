@@ -39111,7 +39111,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 3501,
+        "line": 4973,
         "handler": "CommunicationsPageV2"
       },
       "operation": {
@@ -39119,17 +39119,16 @@
         "endpoint": "/admin/communications",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "q9RvrnoskXgjJBatHcC30q7HM4cAQx6_e2qb_rOkZo4",
-      "status": "unmapped",
-      "upstreamBaselineHistory": [
-        {
-          "fingerprint": "e63dBSfNaO3qb0hs6xuKbjPNpeM4qP6iCTecnLeL32E",
-          "source": {
-            "commit": "a2bb0bc49"
-          }
-        }
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "zEh9g1NIfEL1x6vEGv1D7UUEFKYynZTnwUCLbcgmnLw",
+      "evidence": [
+        "client/src/pages/admin/CommunicationsPageV2.usage-leaf.test.jsx",
+        "client/src/pages/admin/CommunicationsPageV2.technician-tabs.test.jsx"
       ],
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "exception": {
+        "review": "Messages page rendered-tab usage beacon (useRenderedTabBeacon with usageLeafFor), 2026-12-20: one direct tab per section, Portal and Messenger included.",
+        "reason": "Client page-view telemetry beacon only; not an operational action or Intelligence Bar capability."
+      }
     },
     {
       "id": "e619e821ea5cea7f7873596e",

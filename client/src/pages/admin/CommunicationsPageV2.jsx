@@ -117,21 +117,15 @@ import useLinkLibrary from "../../hooks/useLinkLibrary";
 import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines, buildCustomerLinkPrefill, CUSTOMER_LINK_NOTES, reviewEmailNote } from "../../lib/composerLinks";
 import {
   Bot,
-  FileText,
-  Inbox,
   Loader2,
   Link2,
-  Mail,
   MessageSquare,
-  MessagesSquare,
   Ban,
   Mic,
   MicOff,
   PhoneCall,
   ScanSearch,
   Sparkles,
-  Zap,
-  ClipboardList,
 } from "lucide-react";
 import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
@@ -417,73 +411,36 @@ function CallsPanelMount({ isAdmin, visited, active, mobileActionTarget }) {
   if (!isAdmin || !visited) return null;
   return <div hidden={!active}><CallLogTabV2 active={active} mobileActionTarget={active ? mobileActionTarget : null} /></div>;
 }
+// One row of direct tabs: where people write to us, then the work lists, then the setup parts.
+// Triage is reached by link only (owner 2026-12-01). A tab with a `summary` shows its count in the label.
 const TABS = [
-  // Only show primary tabs allowed by the verified role.
-  { key: "sms", label: "SMS", Icon: MessageSquare },
-  // Non-customer field emergency contact book (owner 2026-12-19): primary tab
-  // beside SMS for technicians, inside More for admins so the 4-tab admin bar
-  // stays uncrowded. Strictly isolated from customers, SMS search, and Twilio.
-  { key: "emergency", label: "Emergency", Icon: PhoneCall },
-  { key: "queue", label: "Queue", Icon: Inbox, adminOnly: true },
-  // Calls are owner-only (2026-10-02): a technician login gets no customer
-  // calls — no call list, audio or transcript. The server refuses the reads.
-  { key: "calls", label: "Calls", Icon: PhoneCall, adminOnly: true },
-  { key: "email", label: "Email", Icon: Mail, adminOnly: true },
-  // Open promises across calls (call_commitments) — staff-wide.
-  { key: "owed", label: "Promises", Icon: ClipboardList },
-  // Triage stays routable via #tab=triage for future office staff & alerts,
-  // but hidden from the visible menu strip (owner 2026-12-01).
-  { key: "triage", label: "Triage", Icon: Inbox, adminOnly: true, hiddenFromNav: true },
-  // Management tabs below are owner-only (2026-08-25 role lockdown).
-  {
-    key: "templates",
-    label: "Templates",
-    Icon: FileText,
-    adminOnly: true,
-  },
-  {
-    key: "call_routing",
-    label: "Routing",
-    Icon: Bot,
-    adminOnly: true,
-  },
-  {
-    key: "events",
-    label: "Automations",
-    Icon: Zap,
-    adminOnly: true,
-  },
+  { key: "sms", label: "SMS" },
+  { key: "calls", label: "Calls" },
+  { key: "email", label: "Email" },
+  // What customers asked for inside the customer portal and nobody answered.
+  { key: "portal", label: "Portal", Component: PortalInboxTabV2, summary: "/admin/portal-inbox/summary", countField: "count" },
+  // The Facebook page's Messenger threads; the server scopes a technician to their own customers.
+  { key: "messenger", label: "Messenger", Component: MessengerTabV2, summary: "/admin/messenger/summary", countField: "unanswered" },
+  { key: "queue", label: "Queue" },
+  { key: "owed", label: "Promises" },
+  { key: "templates", label: "Text templates" },
+  { key: "email_templates", label: "Email templates" },
+  { key: "events", label: "Automations" },
+  { key: "call_routing", label: "Routing" },
+  { key: "emergency", label: "Emergency" },
+  { key: "triage", label: "Triage", hiddenFromNav: true },
 ];
-const PRIMARY_TAB_KEYS = new Set(["sms", "queue", "calls", "email"]);
-function isPrimaryCommunicationsTab(item, isAdminRole) {
-  return PRIMARY_TAB_KEYS.has(item.key) || (!isAdminRole && item.key === "emergency");
-}
+// Everything else is owner-only (2026-08-25, calls 2026-10-02); the server refuses the reads too.
+// The emergency contact book sits beside SMS for technicians (owner 2026-12-19).
+const TECH_TABS = ["sms", "emergency", "messenger", "owed"].map((key) => TABS.find((tab) => tab.key === key));
+const INBOX_TABS = TABS.filter((tab) => tab.summary);
+
 function parseCommunicationsHashTab(hashValue, tabs) {
   const raw = String(hashValue || "").replace(/^#/, "");
-  if (!raw) return { nextTab: "sms", templateKind: null };
+  if (!raw) return "sms";
   const nextTab = new URLSearchParams(raw).get("tab");
   if (!nextTab) return null;
-  if (nextTab === "email_templates") return { nextTab: "templates", templateKind: "email" };
-  return {
-    nextTab: tabs.some((item) => item.key === nextTab) ? nextTab : "sms",
-    templateKind: nextTab === "templates" ? "sms" : null,
-  };
-}
-// The Portal and Messenger tabs. Each summary endpoint's count rides in the tab label. Listed in
-// nav-insertion order: `after` names the anchor tabs, the first one present wins.
-//  - Portal: what customers asked for inside the customer portal and nobody answered.
-//    Owner-only, right after Triage.
-//  - Messenger: the Facebook page's Messenger threads. Every staff role (the server
-//    scopes a technician to their own customers); right after Portal, else Triage, else SMS.
-const INBOX_TABS = [
-  { tab: { key: "portal", label: "Portal", Icon: MessagesSquare, adminOnly: true }, Component: PortalInboxTabV2, summary: "/admin/portal-inbox/summary", countField: "count", after: ["triage"] },
-  { tab: { key: "messenger", label: "Messenger", Icon: MessagesSquare }, Component: MessengerTabV2, summary: "/admin/messenger/summary", countField: "unanswered", after: ["portal", "triage", "sms"] },
-];
-// A tab placed right after the first of `anchors` that is in the nav.
-function insertTabAfter(tabs, tab, anchors) {
-  const index = anchors.map((key) => tabs.findIndex((t) => t.key === key)).find((i) => i >= 0);
-  const at = index === undefined ? 0 : index + 1;
-  return [...tabs.slice(0, at), tab, ...tabs.slice(at)];
+  return tabs.some((item) => item.key === nextTab) ? nextTab : "sms";
 }
 const SMS_LOG_PAGE_SIZE = 500;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -4920,21 +4877,13 @@ export function SmsTab({
 // ── Page ──────────────────────────────────────────────────────
 
 // Usage-beacon leaf for the rendered tab state (exported for tests).
-// Underscore keys (call_routing; the email_templates back-compat hash →
-// the email sub-view of Templates) canonicalize to the hyphenated slug
-// shape the tracking pipeline accepts, and the Templates sub-view reports
-// the DEEPEST rendered leaf, matching the nested-*Tab convention.
-export function usageLeafFor(tab, templateKind) {
-  const leaf = tab === "templates" && templateKind === "email" ? "email-templates" : tab;
-  return leaf.replace(/_/g, "-");
+// Underscore keys (call_routing, email_templates) take the hyphenated slug
+// shape the tracking pipeline accepts.
+export function usageLeafFor(tab) {
+  return tab.replace(/_/g, "-");
 }
 
-const TEMPLATE_KINDS = [
-  { key: "sms", label: "Text" },
-  { key: "email", label: "Mail" },
-];
-
-function useCommunicationsHashSync(tabs, tab, location, setTab, setTemplateKind) {
+function useCommunicationsHashSync(tabs, tab, location, setTab) {
   // A hash deep link (or stale state) to a hidden management tab must not
   // strand a non-admin on a blank/unauthorized view.
   useEffect(() => {
@@ -4944,9 +4893,7 @@ function useCommunicationsHashSync(tabs, tab, location, setTab, setTemplateKind)
   useEffect(() => {
     const applyHashTab = (hashValue) => {
       const parsed = parseCommunicationsHashTab(hashValue, tabs);
-      if (!parsed) return;
-      if (parsed.templateKind) setTemplateKind(parsed.templateKind);
-      setTab(parsed.nextTab);
+      if (parsed) setTab(parsed);
     };
     applyHashTab(location.hash || window.location.hash);
     const onHashChange = () => applyHashTab(window.location.hash);
@@ -4954,27 +4901,24 @@ function useCommunicationsHashSync(tabs, tab, location, setTab, setTemplateKind)
     return () => window.removeEventListener("hashchange", onHashChange);
     // Router transitions can skip an intermediate channel URL. A new query
     // with the same final hash still needs to synchronize the rendered tab.
-  }, [tabs, location, setTab, setTemplateKind]);
+  }, [tabs, location, setTab]);
 }
 
 export default function CommunicationsPageV2() {
   const location = useLocation();
   const navigate = useNavigate();
   const [tab, setTab] = useState(() => new URLSearchParams(location.hash.replace(/^#/, "")).get("tab") || "sms");
-  const [templateKind, setTemplateKind] = useState("sms");
   const [mobileActionSlot, setMobileActionSlot] = useState(null);
   // Server-verified role from the shell's Outlet context (never localStorage).
   const outletContext = useOutletContext();
   const isAdminRole = outletContext?.user?.role === "admin";
-  // Memoized by role: the hash-sync effect below depends on `tabs`, and a
-  // fresh array every render would re-run applyHashTab() after each tab
-  // click, snapping the user back to the deep-linked tab (codex P2).
+  const tabs = isAdminRole ? TABS : TECH_TABS;
   // counts: a tab's key is present once its one-time summary read answered (a failed read or a role
   // without the tab leaves it out, and the tab shows with no count). The tabs report later counts through
   // countSetters, which keep one identity for the life of the page.
   const [counts, setCounts] = useState({});
   const countSeqRef = useRef({});
-  const countSetters = useMemo(() => Object.fromEntries(INBOX_TABS.map(({ tab: { key } }) => [
+  const countSetters = useMemo(() => Object.fromEntries(INBOX_TABS.map(({ key }) => [
     key, (n) => {
       countSeqRef.current[key] = (countSeqRef.current[key] || 0) + 1;
       setCounts((prev) => (prev[key] === n ? prev : { ...prev, [key]: n }));
@@ -4986,36 +4930,26 @@ export default function CommunicationsPageV2() {
     return () => { mountedRef.current = false; };
   }, []);
   const refreshInboxCounts = useCallback(() => {
-    INBOX_TABS.filter(({ tab }) => isAdminRole || !tab.adminOnly).forEach(async ({ tab, summary, countField }) => {
-      const seq = (countSeqRef.current[tab.key] || 0) + 1;
-      countSeqRef.current[tab.key] = seq;
+    tabs.filter((item) => item.summary).forEach(async ({ key, summary, countField }) => {
+      const seq = (countSeqRef.current[key] || 0) + 1;
+      countSeqRef.current[key] = seq;
       try {
         const answer = await adminFetch(summary);
-        if (mountedRef.current && countSeqRef.current[tab.key] === seq) {
+        if (mountedRef.current && countSeqRef.current[key] === seq) {
           const n = Number(answer?.[countField]) || 0;
-          setCounts((prev) => (prev[tab.key] === n ? prev : { ...prev, [tab.key]: n }));
+          setCounts((prev) => (prev[key] === n ? prev : { ...prev, [key]: n }));
         }
       } catch {
         /* no count when the summary cannot be read */
       }
     });
-  }, [isAdminRole]);
+  }, [tabs]);
   useEffect(() => {
     refreshInboxCounts();
   }, [refreshInboxCounts]);
-  const tabs = useMemo(() => INBOX_TABS.reduce(
-    (nav, { tab, after }) => (!tab.adminOnly || isAdminRole ? insertTabAfter(nav, tab, after) : nav),
-    TABS.filter((t) => !t.adminOnly || isAdminRole),
-  ), [isAdminRole]);
-  // The count rides in the label (the nav has no badge slot); label changes do
-  // not change `tabs`, so the hash-sync effect below never re-runs for them.
-  const navSections = useMemo(
-    () => tabs.map((t) => (counts[t.key] > 0 ? { ...t, label: `${t.label} (${counts[t.key]})` } : t)),
-    [tabs, counts],
-  );
   const activeTab = tabs.some((item) => item.key === tab) ? tab : "sms";
   const SimpleTab = SIMPLE_TABS[activeTab];
-  const inboxTab = INBOX_TABS.find(({ tab: { key } }) => key === activeTab);
+  const InboxTab = INBOX_TABS.find(({ key }) => key === activeTab)?.Component;
   const smsParams = new URLSearchParams(location.search);
   const feedbackEnabled = smsParams.get("feedback") === "1";
   const smsTarget = ["thread", "message", "phone", "fromNumber", "draftId", "draft"].map((key) => smsParams.get(key) || "");
@@ -5036,39 +4970,24 @@ export default function CommunicationsPageV2() {
     navigate({ pathname: location.pathname, search: location.search, hash: `#${params}` });
   };
 
-  useCommunicationsHashSync(tabs, tab, location, setTab, setTemplateKind);
+  useCommunicationsHashSync(tabs, tab, location, setTab);
 
   // Record the leaf that actually renders, including role fallbacks and the
   // raw hash links from NotificationEventsTabV2 that bypass router navigation.
-  useRenderedTabBeacon("/admin/communications", usageLeafFor(activeTab, templateKind));
-
-  const visibleNavSections = useMemo(
-    () => navSections.filter((t) => !t.hiddenFromNav),
-    [navSections],
-  );
-  const primaryNavSections = useMemo(
-    () => visibleNavSections.filter((t) => isPrimaryCommunicationsTab(t, isAdminRole)),
-    [visibleNavSections, isAdminRole],
-  );
-  const overflowNavSections = useMemo(
-    () => visibleNavSections.filter((t) => !isPrimaryCommunicationsTab(t, isAdminRole)),
-    [visibleNavSections, isAdminRole],
-  );
+  useRenderedTabBeacon("/admin/communications", usageLeafFor(activeTab));
 
   const navigation = {
     title: "Communications", hideSectionPicker: true,
     icon: MessageSquare,
-    sections: primaryNavSections,
-    overflowSections: overflowNavSections,
-    overflowLabel: "More",
+    sections: tabs.filter((t) => !t.hiddenFromNav)
+      .map((t) => (counts[t.key] > 0 ? { ...t, label: `${t.label} (${counts[t.key]})` } : t)),
     activeKey: activeTab,
     onSectionChange: selectTab,
     ariaLabel: "Communications section",
-    navGridClassName: isAdminRole ? "grid-cols-2 md:grid-cols-5" : "grid-cols-2 md:grid-cols-4",
   };
 
   return (
-    <div className="bg-surface-page min-h-full font-sans text-zinc-900 max-w-[1300px] mx-auto">
+    <div className="min-h-full font-sans text-zinc-900 max-w-[1300px] mx-auto">
       {isAdminRole && <LiveCallPanelV2 />}
       <div ref={setMobileActionSlot} className="md:hidden comms-mobile-action-slot" />
       {isAdminRole && visitedTabs.has("email") && <div hidden={activeTab !== "email"}>
@@ -5076,29 +4995,16 @@ export default function CommunicationsPageV2() {
           <EmailPage key={outletContext.user.id} active={activeTab === "email"} navigation={navigation} />
         </Suspense>
       </div>}
-      {activeTab !== "email" && <AdminCommandHeader {...navigation}
-        secondarySections={tab === "templates" ? TEMPLATE_KINDS : []}
-        secondaryActiveKey={templateKind}
-        onSecondaryChange={setTemplateKind}
-        secondaryAriaLabel="Template kind"
-        secondaryNavGridClassName="grid-cols-2"
-      />}
+      {activeTab !== "email" && <AdminCommandHeader {...navigation} />}
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 isAdminRole={isAdminRole} />}
         {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} feedbackEnabled={feedbackEnabled} mobileActionTarget={mobileActionSlot} /></div>}
         <CallsPanelMount isAdmin={isAdminRole} visited={visitedTabs.has("calls")} active={activeTab === "calls"} mobileActionTarget={mobileActionSlot} />
         {SimpleTab && <SimpleTab />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
-        {inboxTab && <inboxTab.Component onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
-        {activeTab === "templates" && (
-          <>
-            {templateKind === "sms" ? (
-              <SmsTemplatesTabV2 />
-            ) : (
-              <EmailTemplatesPanelV2 mobileActionTarget={mobileActionSlot} routeHash={location.hash} />
-            )}
-          </>
-        )}
+        {InboxTab && <InboxTab onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
+        {activeTab === "templates" && <SmsTemplatesTabV2 />}
+        {activeTab === "email_templates" && <EmailTemplatesPanelV2 mobileActionTarget={mobileActionSlot} routeHash={location.hash} />}
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
       </Suspense>
     </div>
