@@ -99,8 +99,25 @@ describe("Pricing admin new UI foundation", () => {
     expect(held[0].body.data).toEqual({ value: 42, enabled: true });
     expect(screen.getByRole("button", { name: "Margins" })).toHaveAttribute("aria-current", "page");
     expect(marginRequests()).toEqual([]);
+    expect(screen.getByLabelText("Lot SqFt")).toBeDisabled(); // the numbers must match the boxes
     await held[0].land({ success: true });
     expect(await marginTable()).toBeVisible();
+    expect(screen.getByLabelText("Lot SqFt")).toBeEnabled();
+  });
+
+  it("closes an open proposal when the browser's Back button leaves Prices", async () => {
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options) => (String(url).includes("/pricing-proposals")
+      ? response({ proposals: [{ id: 7, config_key: "global_labor_rate", current_value: 35, proposed_value: 36, status: "pending" }] })
+      : answer(url, options)));
+    renderPricing("?area=margins");
+    await marginTable();
+    tap("Prices");
+    fireEvent.click(await screen.findByRole("button", { name: "Proposals" }));
+    fireEvent.click(await screen.findByText("global_labor_rate"));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Browser back"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
   it("Margins waits just the same when it opens with the browser's Back button", async () => {

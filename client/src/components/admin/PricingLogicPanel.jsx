@@ -507,7 +507,7 @@ export default function PricingLogicPanel({ open = true, lastRequest }) {
       {loadError && !OwnPage && <ActionFeedback error onRetry={retry}>Could not load pricing configuration: {loadError}</ActionFeedback>}
       {activeTab === "lawn" && <LawnBracketsTab {...saves} locked={locked} open={open} />}
       {activeTab === "waveguard" && <DiscountRulesTab {...saves} locked={locked} open={open} />}
-      {OwnPage && <OwnPage />}
+      {open && OwnPage && <OwnPage />}
       {!OwnPage && filteredConfigs.length > 0 && <div className="space-y-3"><h2 className="text-18 font-medium text-zinc-900">{activeTab === "waveguard" ? "Tier configuration" : activeTab === "lawn" ? "Lawn pricing config" : `${sectionLabel} configuration`}</h2>{filteredConfigs.map((config) => <ConfigCard key={config.config_key} config={config} locked={locked} onSave={saveData} draft={drafts[config.config_key]} onDraft={(draft) => setDrafts((all) => ({ ...all, [config.config_key]: draft }))} />)}</div>}
       {!OwnPage && !loadError && filteredConfigs.length === 0 && activeTab !== "lawn" && activeTab !== "waveguard" && <ActionFeedback>No configuration data for this category yet. Run the pricing_config migration to seed data.</ActionFeedback>}
       {["global", "waveguard", "lawn"].includes(activeTab) && <AuditLog open={open} />}
