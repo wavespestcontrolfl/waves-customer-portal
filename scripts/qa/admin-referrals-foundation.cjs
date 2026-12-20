@@ -16,7 +16,7 @@ const output = path.join(root, ".tmp/admin-referrals-foundation");
 const promoterFixture = {
   id: "promoter-1",
   first_name: "Morgan",
-  last_name: "Example",
+  lastName: "Example",
   customer_phone: "9415550101",
   referral_code: "MORGAN1",
   referral_link: "https://example.invalid/ref/MORGAN1",
@@ -31,8 +31,8 @@ const promoterFixture = {
 
 const referralFixture = {
   id: "referral-1",
-  referral_first_name: "Avery",
-  referral_last_name: "Example",
+  referral_firstName: "Avery",
+  referral_lastName: "Example",
   referral_phone: "9415550102",
   referral_email: "avery@example.invalid",
   promoter_first: "Morgan",
@@ -44,7 +44,7 @@ const referralFixture = {
 const payoutFixture = {
   id: "payout-1",
   first_name: "Morgan",
-  last_name: "Example",
+  lastName: "Example",
   amount_cents: 2500,
   method: "service_credit",
   status: "pending",
@@ -222,6 +222,9 @@ async function main() {
                 pendingPayouts: 1,
                 programROI: 3200,
               };
+      else if (api === "/tech/dictation/availability") body = { available: false };
+      else if (api === "/admin/referrals/thank-you-notes") body = { notes: [] };
+      else if (api === "/admin/referrals/inbound") body = { items: [], step2: false };
       else if (api === "/admin/referrals/promoters")
         body = { promoters: state.mode === "empty" ? [] : [promoterFixture] };
       else if (api === "/admin/referrals/queue") {
@@ -284,8 +287,8 @@ async function main() {
           customers: [
             {
               id: "customer-1",
-              first_name: "Avery",
-              last_name: "Example",
+              firstName: "Avery",
+              lastName: "Example",
               phone: "9415550102",
             },
           ],
@@ -403,13 +406,12 @@ async function main() {
           .map((node) => ({
             name: node.textContent.trim(),
             transform: getComputedStyle(node).textTransform,
-            spacing: getComputedStyle(node).letterSpacing,
           })),
       );
     for (const item of buttonCase) {
       check(
-        `${name} ${item.name} uses uppercase CTA styling`,
-        item.transform === "uppercase" && parseFloat(item.spacing) > 0,
+        `${name} ${item.name} keeps the authored button label`,
+        item.transform === "none",
       );
     }
     report.geometry.push({ name, measurements });
@@ -516,7 +518,7 @@ async function main() {
           const textStyle = getComputedStyle(node);
           const dotStyle = getComputedStyle(node.firstElementChild);
           return (
-            textStyle.color === "rgb(163, 45, 45)" &&
+            textStyle.color === "rgb(200, 49, 47)" &&
             dotStyle.backgroundColor === "rgb(200, 49, 47)"
           );
         }),
@@ -538,12 +540,12 @@ async function main() {
           .getByText("Active Promoters", { exact: true })
           .locator("..");
         check(
-          `${width} ordinary metrics use zinc ink`,
+          `${width} ordinary metrics use navy ink`,
           (await activeMetric
             .locator("div")
             .nth(1)
             .evaluate((node) => getComputedStyle(node).color)) ===
-            "rgb(9, 9, 11)",
+            "rgb(27, 44, 91)",
         );
         const pendingStatus = page
           .getByText("pending", { exact: true })
@@ -566,14 +568,14 @@ async function main() {
         await page.getByText("Conversion Funnel", { exact: true }).waitFor();
         const chartValue = page.getByText("2 conv / $50.00", { exact: true });
         check(
-          `${width} chart ink and bar use zinc without a gradient`,
+          `${width} chart uses green labels and navy bars without a gradient`,
           await chartValue.evaluate((node) => {
             const labelStyle = getComputedStyle(node);
             const bar = node.parentElement.nextElementSibling.firstElementChild;
             const barStyle = getComputedStyle(bar);
             return (
-              labelStyle.color === "rgb(63, 63, 70)" &&
-              barStyle.backgroundColor === "rgb(9, 9, 11)" &&
+              labelStyle.color === "rgb(4, 120, 87)" &&
+              barStyle.backgroundColor === "rgb(27, 44, 91)" &&
               barStyle.backgroundImage === "none"
             );
           }),
@@ -629,22 +631,22 @@ async function main() {
           ["Contacted", "Convert", "Reject"],
         );
         check(
-          `${width} neutral queue actions use light text on zinc`,
+          `${width} queue actions use navy text on gold`,
           queueContrast
             .filter(({ label }) => label !== "Reject")
             .every(
               ({ foreground, background }) =>
-                foreground === "rgb(255, 255, 255)" &&
-                ["rgb(24, 24, 27)", "rgb(63, 63, 70)"].includes(background),
+                foreground === "rgb(4, 57, 94)" &&
+                background === "rgb(255, 215, 0)",
             ),
         );
         const rejectContrast = queueContrast.find(
           ({ label }) => label === "Reject",
         );
         check(
-          `${width} Reject uses alert text on a white surface`,
-          rejectContrast.foreground === "rgb(163, 45, 45)" &&
-            rejectContrast.background === "rgb(255, 255, 255)",
+          `${width} Reject uses a quiet button`,
+          rejectContrast.foreground === "rgb(71, 85, 105)" &&
+            rejectContrast.background === "rgba(0, 0, 0, 0)",
         );
 
         await page
@@ -667,12 +669,12 @@ async function main() {
           .getByText("Convert Referral", { exact: true })
           .locator("..");
         await convertDialog
-          .getByPlaceholder("Search customer name or phone...", {
+          .getByLabel("Customer Search", {
             exact: true,
           })
           .fill("Avery");
         await convertDialog
-          .getByText("Avery Example (9415550102)", { exact: true })
+          .getByRole("button", { name: "Avery Example (9415550102)", exact: true })
           .click();
         await convertDialog.locator("select").selectOption("Gold");
         await convertDialog
@@ -718,7 +720,7 @@ async function main() {
           .getByRole("button", { name: "Promoters", exact: true })
           .click();
         await page
-          .getByPlaceholder("Search promoters...", { exact: true })
+          .getByLabel("Search promoters", { exact: true })
           .waitFor();
         const enrollTrigger = page.getByRole("button", {
           name: "Enroll Customer",
@@ -729,7 +731,7 @@ async function main() {
           .getByText("Enroll Customer as Promoter", { exact: true })
           .locator("..");
         await enrollDialog
-          .getByPlaceholder("Search customer name or phone...", {
+          .getByLabel("Search customers to enroll", {
             exact: true,
           })
           .fill("Avery");
@@ -738,7 +740,7 @@ async function main() {
             response.url().endsWith("/api/admin/referrals/enroll"),
           ),
           enrollDialog
-            .getByText("Avery Example (9415550102)", { exact: true })
+            .getByRole("button", { name: "Avery Example (9415550102)", exact: true })
             .click(),
         ]);
         assert.deepEqual(
@@ -768,9 +770,9 @@ async function main() {
           ["Approve"],
         );
         check(
-          `${width} Approve uses light text on zinc`,
-          approveContrast.foreground === "rgb(255, 255, 255)" &&
-            approveContrast.background === "rgb(63, 63, 70)",
+          `${width} Approve uses navy text on gold`,
+          approveContrast.foreground === "rgb(4, 57, 94)" &&
+            approveContrast.background === "rgb(255, 215, 0)",
         );
         await Promise.all([
           page.waitForResponse((response) =>
@@ -797,7 +799,7 @@ async function main() {
             const style = getComputedStyle(node);
             return (
               style.backgroundColor === "rgba(0, 0, 0, 0)" &&
-              style.borderTopColor === "rgb(113, 113, 122)"
+              style.borderTopColor === "rgb(71, 85, 105)"
             );
           }),
         );
@@ -817,7 +819,7 @@ async function main() {
           .locator("input")
           .fill("3000");
         await page
-          .getByRole("button", { name: "Disabled", exact: true })
+          .getByRole("button", { name: "Auto Credit: Disabled", exact: true })
           .click();
         await screenshot(page, `settings-edit-${width}`);
         await geometry(page, `settings-edit-${width}`);
@@ -859,7 +861,7 @@ async function main() {
           .getByRole("button", { name: "Promoters", exact: true })
           .click();
         await page
-          .getByPlaceholder("Search promoters...", { exact: true })
+          .getByLabel("Search promoters", { exact: true })
           .waitFor();
         check(
           `${width} promoters table has no rows when empty`,
@@ -888,7 +890,7 @@ async function main() {
           .getByRole("button", { name: "Promoters", exact: true })
           .click();
         await page
-          .getByPlaceholder("Search promoters...", { exact: true })
+          .getByLabel("Search promoters", { exact: true })
           .waitFor();
         await page
           .getByRole("button", { name: "Payouts", exact: true })
