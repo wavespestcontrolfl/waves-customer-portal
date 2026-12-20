@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useFieldPortalClass } from './fieldPortal';
 import { createPortal } from 'react-dom';
-import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { useFeatureFlag } from '../../hooks/useFeatureFlag';
@@ -21,10 +20,6 @@ const PROSPECT_FIELDS = [
   ['city', 'City', 'address-level2'],
   ['zip', 'ZIP', 'postal-code'],
 ];
-const prospectInputStyle = {
-  width: '100%', padding: '10px 12px', borderRadius: 4, border: '1px solid #d6d3d1',
-  fontSize: 14, color: '#1c1917', marginBottom: 10, background: '#fff', boxSizing: 'border-box',
-};
 
 // Gate off: exactly the body the modal always sent.
 function buildLeadBody({ neighbor, neighborEnabled, service, serviceType, notes, urgency, prospect }) {
@@ -45,33 +40,41 @@ function LeadWho({ neighborEnabled, mode, onMode, prospect, onProspect, customer
   return (
     <>
       {neighborEnabled && (
-        <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+        <div className="tf-sales-pair">
           {[['visit', 'This visit'], ['neighbor', 'Neighbor']].map(([key, label]) => (
-            <button key={key} type="button" onClick={() => onMode(key)} aria-pressed={mode === key} style={{
-              flex: 1, padding: '8px 0', borderRadius: 4, fontSize: 13, fontWeight: 500,
-              border: mode === key ? 'none' : '1px solid #d6d3d1', cursor: 'pointer',
-              background: mode === key ? '#1c1917' : '#fff',
-              color: mode === key ? '#fff' : '#57534e',
-            }}>{label}</button>
+            <button
+              key={key}
+              type="button"
+              onClick={() => onMode(key)}
+              aria-pressed={mode === key}
+              className="tf-chip tf-sales-pair-btn"
+            >
+              {label}
+            </button>
           ))}
         </div>
       )}
       {neighborEnabled && mode === 'neighbor' ? (
-        <div style={{ marginBottom: 6 }}>
+        <div className="tf-sales-stack">
           {PROSPECT_FIELDS.map(([key, label, autoComplete]) => (
-            <input
-              key={key} aria-label={label} placeholder={label} autoComplete={autoComplete}
-              inputMode={key === 'phone' ? 'tel' : undefined}
-              value={prospect[key]} onChange={e => onProspect(p => ({ ...p, [key]: e.target.value }))}
-              style={prospectInputStyle}
-            />
+            <label key={key} className="tf-sales-field">
+              <span className="tf-sales-label">{label}</span>
+              <input
+                className="tf-input"
+                placeholder={label}
+                autoComplete={autoComplete}
+                inputMode={key === 'phone' ? 'tel' : undefined}
+                value={prospect[key]}
+                onChange={e => onProspect(p => ({ ...p, [key]: e.target.value }))}
+              />
+            </label>
           ))}
         </div>
       ) : (
         /* Customer info */
-        <div style={{ background: '#fafaf9', border: '0.5px solid #e7e5e4', borderRadius: 6, padding: 14, marginBottom: 16 }}>
-          <div style={{ fontSize: 14, fontWeight: 500, color: '#1c1917' }}>{customerName}</div>
-          {address && <div style={{ fontSize: 13, color: '#57534e', marginTop: 2 }}>{address}</div>}
+        <div className="tf-sales-card">
+          <div className="tf-sales-card-name">{customerName}</div>
+          {address && <div className="tf-sales-sub">{address}</div>}
         </div>
       )}
     </>
@@ -86,7 +89,6 @@ function resolveInitialServiceType(value) {
 // `initialServiceType` (from the Visit Brief's zero-price Add-On prompt) pre-selects Lawn or Pest for one-tap flagging.
 export default function FieldLeadModal({ service, onClose, onSubmit, initialProspect = null, initialServiceType }) {
   const fieldPortalClass = useFieldPortalClass();
-  const isMobile = useIsMobile();
   const dialogRef = useModalFocus(true, onClose);
   const [serviceType, setServiceType] = useState(() => resolveInitialServiceType(initialServiceType));
   const [notes, setNotes] = useState('');
@@ -125,94 +127,73 @@ export default function FieldLeadModal({ service, onClose, onSubmit, initialPros
     setSubmitting(false);
   };
 
+  const portalClass = [fieldPortalClass, 'tech-sales-sheet', 'tf-sales-backdrop'].filter(Boolean).join(' ');
+
   return createPortal(
-    <div ref={dialogRef} className={fieldPortalClass || undefined} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Flag Opportunity" style={{
-      position: 'fixed', inset: 0, zIndex: 9999, fontFamily: '"Roboto", system-ui, sans-serif',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      background: 'rgba(28,25,23,0.45)',
-    }} onClick={onClose}>
-      <div
-        onClick={e => e.stopPropagation()}
-        style={{
-          background: '#fff', borderRadius: isMobile ? 0 : 6, width: isMobile ? '100%' : '90%', maxWidth: isMobile ? 'none' : 420,
-          height: isMobile ? '100%' : undefined, maxHeight: '100%', boxSizing: 'border-box',
-          display: 'flex', flexDirection: 'column', overflow: 'hidden',
-          paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-          paddingLeft: 'env(safe-area-inset-left, 0px)', paddingRight: 'env(safe-area-inset-right, 0px)',
-          boxShadow: '0 20px 60px rgba(28,25,23,0.18)',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0, padding: '16px 24px' }}>
-          <h3 style={{ margin: 0, fontSize: 18, color: '#1c1917' }}>Flag Opportunity</h3>
-          <button aria-label="Close" onClick={onClose} style={{ minWidth: 44, minHeight: 44, background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: '#78716c' }}>&times;</button>
+    <div ref={dialogRef} className={portalClass} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Flag Opportunity" onClick={onClose}>
+      <div className="tf-sales-sheet" onClick={e => e.stopPropagation()}>
+        <div className="tf-sales-head">
+          <h3 className="tf-sales-title">Flag Opportunity</h3>
+          <button type="button" aria-label="Close" onClick={onClose} className="tf-button tf-close-btn">&times;</button>
         </div>
 
         {success ? (
-          <div style={{ textAlign: 'center', padding: '24px 0' }}>
-            <div style={{ fontSize: 40, marginBottom: 8 }}>&#10003;</div>
-            <div style={{ fontSize: 16, color: '#1c1917', fontWeight: 500 }}>Lead submitted!</div>
+          <div className="tf-sales-success">
+            <div className="tf-sales-check">&#10003;</div>
+            <div className="tf-sales-done">Lead submitted!</div>
           </div>
         ) : (
           <>
-            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '0 24px' }}>
-            <LeadWho
-              neighborEnabled={neighborEnabled} mode={mode} onMode={setMode} prospect={prospect} onProspect={setProspect}
-              customerName={customerName} address={address}
-            />
+            <div className="tf-sales-body">
+              <LeadWho
+                neighborEnabled={neighborEnabled} mode={mode} onMode={setMode} prospect={prospect} onProspect={setProspect}
+                customerName={customerName} address={address}
+              />
 
-            {/* Service type */}
-            <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: '#57534e', marginBottom: 6 }}>Service Type</label>
-            <select
-              value={serviceType} onChange={e => setServiceType(e.target.value)}
-              style={{
-                width: '100%', padding: '10px 12px', borderRadius: 4, border: '1px solid #d6d3d1',
-                fontSize: 14, color: '#1c1917', marginBottom: 14, background: '#fff',
-              }}
-            >
-              <option value="">Select service...</option>
-              {SERVICE_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-            </select>
+              {/* Service type */}
+              <div className="tf-sales-field">
+                <label className="tf-sales-label" htmlFor="fl-service-type">Service Type</label>
+                <select id="fl-service-type" className="tf-input" value={serviceType} onChange={e => setServiceType(e.target.value)}>
+                  <option value="">Select service...</option>
+                  {SERVICE_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                </select>
+              </div>
 
-            {/* Notes */}
-            <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: '#57534e', marginBottom: 6 }}>Notes</label>
-            <textarea
-              value={notes} onChange={e => setNotes(e.target.value)}
-              placeholder="What did you observe?"
-              rows={3}
-              style={{
-                width: '100%', padding: '10px 12px', borderRadius: 4, border: '1px solid #d6d3d1',
-                fontSize: 14, color: '#1c1917', marginBottom: 14, resize: 'vertical', fontFamily: 'inherit',
-              }}
-            />
+              {/* Notes */}
+              <div className="tf-sales-field">
+                <label className="tf-sales-label" htmlFor="fl-notes">Notes</label>
+                <textarea
+                  id="fl-notes"
+                  className="tf-input tf-sales-textarea"
+                  value={notes} onChange={e => setNotes(e.target.value)}
+                  placeholder="What did you observe?"
+                  rows={3}
+                />
+              </div>
 
-            {/* Urgency */}
-            <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
-              {['normal', 'high'].map(u => (
-                <button key={u} onClick={() => setUrgency(u)} style={{
-                  flex: 1, padding: '8px 0', borderRadius: 4, fontSize: 13, fontWeight: 500,
-                  border: urgency === u ? 'none' : '1px solid #d6d3d1', cursor: 'pointer',
-                  background: urgency === u ? '#1c1917' : '#fff',
-                  color: urgency === u ? '#fff' : '#57534e',
-                }}>
-                  {u === 'high' ? 'Urgent' : 'Normal'}
-                </button>
-              ))}
+              {/* Urgency */}
+              <div className="tf-sales-field">
+                <span className="tf-sales-label" id="fl-urgency-label">Urgency</span>
+                <div className="tf-sales-pair" role="group" aria-labelledby="fl-urgency-label">
+                  {['normal', 'high'].map(u => (
+                    <button
+                      key={u}
+                      type="button"
+                      aria-pressed={urgency === u}
+                      onClick={() => setUrgency(u)}
+                      className="tf-chip tf-sales-pair-btn"
+                    >
+                      {u === 'high' ? 'Urgent' : 'Normal'}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
-
-
-            </div>
-            <div style={{ flexShrink: 0, padding: '14px 24px 24px' }}>
-            {error && <div role="alert" style={{ color: '#a32d2d', fontSize: 13, marginBottom: 12 }}>{error}</div>}
-            <button
-              onClick={handleSubmit} disabled={submitting}
-              style={{
-                width: '100%', padding: 14, borderRadius: 4, border: 'none',
-                background: '#1c1917', color: '#fff', fontSize: 15, fontWeight: 500,
-                cursor: submitting ? 'wait' : 'pointer', opacity: submitting ? 0.6 : 1,
-              }}
-            >
-              {submitting ? 'Submitting...' : 'Submit Lead'}
-            </button>
+            <div className="tf-sales-foot">
+              {error && <div role="alert" className="tf-alert tf-error tf-sales-alert">{error}</div>}
+              <button type="button" onClick={handleSubmit} disabled={submitting} className="tf-button tf-primary">
+                {submitting ? 'Submitting...' : 'Submit Lead'}
+              </button>
             </div>
           </>
         )}
