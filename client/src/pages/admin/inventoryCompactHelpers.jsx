@@ -90,7 +90,7 @@ function queueShortcuts(stats, isAdminRole) {
   ];
 }
 
-function CountTab({ label, value, showCount, active, alert, onClick }) {
+export function CountTab({ label, value, showCount, active, alert, onClick }) {
   return (
     <button type="button" aria-pressed={active} onClick={onClick} className={cn("inv-tab-btn u-focus-ring", active && "inv-tab-active")}>
       {label}
