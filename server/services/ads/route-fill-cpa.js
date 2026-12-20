@@ -75,7 +75,7 @@ function extractBridgedCall(row) {
   const bridgeCampaignId = strOrNull(campaignId);
   if (!bridgeCampaignId || md.no_attribution === true || noAttribution === true) return null;
   const [callId, leadId, customerId] = [strOrNull(row.id), strOrNull(leadMatch.leadId), strOrNull(row.customer_id)];
-  if (!(callId || leadId || customerId)) return null;
+  if ((!leadId && leadMatch.strategy === 'joined_lead') || ![callId, leadId, customerId].some(Boolean)) return null;
   return { callId, leadId, customerId, bridgeCampaignId, day: etDayOf(row.created_at), createdAt: row.created_at, strategy: leadMatch.strategy, callSid: row.twilio_call_sid, processingStatus: status, stampedLeadId: strOrNull(md.lead_id) };
 }
 function bridgedLeadStillLinked(cand, lead) {
@@ -95,7 +95,8 @@ async function resolveBridgedVisitCustomers(conn, eligible, leadMap) {
 }
 function resolveBridgedCandidate(cand, leadMap, visitCustByCall) {
   const lead = cand.leadId ? leadMap.get(cand.leadId) : null;
-  const validLead = Boolean(lead && isQualifiedNonJunkLead(lead) && !isLeadTestContact(lead) && bridgedLeadStillLinked(cand, lead));
+  if (cand.leadId && lead && !bridgedLeadStillLinked(cand, lead)) return { validLead: false, cid: null };
+  const validLead = Boolean(lead && isQualifiedNonJunkLead(lead) && !isLeadTestContact(lead));
   const cid = (validLead && lead.customerId) || cand.customerId || visitCustByCall.get(cand.callId) || null;
   return { validLead, cid };
 }
@@ -129,7 +130,7 @@ async function loadUnclaimedBridgedCalls(conn, campaign, sinceDay, todayEt, seen
 
 function rowBelongsToCampaign(row, campaign, uniqueName) {
   if (row.campaign_id != null) return String(row.campaign_id) === String(campaign.id);
-  if (!row.lead_source_detail) return true;
+  if (!row.lead_source_detail) return false;
   return uniqueName && Boolean(campaign.campaign_name) && String(row.lead_source_detail).toLowerCase() === String(campaign.campaign_name).toLowerCase();
 }
 function cmpTouch(a, b) {

@@ -185,6 +185,41 @@ describe('route-fill-cpa cross-campaign first-touch, bridged winners, and existi
     expect(lawnRes).toMatchObject({ tripped: true, wonCustomers: 0, trigger: 'cpa_ceiling' });
   });
 
+  test('earliest unattributed touch without campaign_id or lead_source_detail is NOT treated as owned by every campaign', async () => {
+    const sharedAttr = [
+      { id: 'a-web', campaign_id: null, lead_source_detail: null, customer_id: 'cust-1', lead_id: null, lead_date: '2026-12-01', created_at: '2026-12-01T10:00:00Z' },
+      { id: 'a-pest', campaign_id: 'c-pest', customer_id: 'cust-1', lead_id: null, lead_date: '2026-12-05', created_at: '2026-12-05T10:00:00Z' },
+      { id: 'a-lawn', campaign_id: 'c-lawn', customer_id: 'cust-1', lead_id: null, lead_date: '2026-12-06', created_at: '2026-12-06T10:00:00Z' },
+    ];
+    const cust = [{ id: 'cust-1', first_name: 'Ana', last_name: 'Web', phone: '+19415550101', email: 'a@example.com', created_at: '2026-12-01T10:00:00Z' }];
+    const inv = [{ customer_id: 'cust-1', paid_at: '2026-12-07T14:00:00Z', created_at: '2026-12-07T14:00:00Z' }];
+
+    const pestRes = await routeFillCpa.evaluateCpaGuard(makeConn({
+      spendRows: [{ cost: '850' }], attrRows: [sharedAttr[1]], allAttrRows: sharedAttr, customerRows: cust, invoiceRows: inv,
+    }).conn, PEST, { now: NOW });
+    const lawnRes = await routeFillCpa.evaluateCpaGuard(makeConn({
+      spendRows: [{ cost: '850' }], attrRows: [sharedAttr[2]], allAttrRows: sharedAttr, customerRows: cust, invoiceRows: inv,
+    }).conn, LAWN, { now: NOW });
+    expect(pestRes).toMatchObject({ tripped: true, wonCustomers: 0, trigger: 'cpa_ceiling' });
+    expect(lawnRes).toMatchObject({ tripped: true, wonCustomers: 0, trigger: 'cpa_ceiling' });
+  });
+
+  test('cleared joined_lead tombstone (leadId: null, strategy: joined_lead) does NOT fall back to call.customer_id', async () => {
+    const { conn } = makeConn({
+      spendRows: [{ cost: '350' }],
+      attrRows: [],
+      bridgedCallRows: [{
+        id: 'call-tomb', customer_id: 'cust-tomb', twilio_call_sid: 'CAtomb', processing_token: null,
+        processing_status: 'processed', created_at: '2026-12-10T16:00:00Z',
+        metadata: { google_ads_call_bridge: { campaignId: '24535212382', leadMatch: { leadId: null, strategy: 'joined_lead' } } },
+      }],
+      customerRows: [{ id: 'cust-tomb', first_name: 'Tom', last_name: 'Stone', phone: '+19415550222', email: 'tom@example.com', created_at: '2026-12-10T16:05:00Z' }],
+      visitRows: [{ customer_id: 'cust-tomb', created_at: '2026-12-10T16:10:00Z', held_at: null }],
+    });
+    const res = await routeFillCpa.evaluateCpaGuard(conn, PEST, { now: NOW });
+    expect(res).toMatchObject({ tripped: true, qualifiedLeads: 0, wonCustomers: 0, trigger: 'zero_qualified_leads' });
+  });
+
   test('bridged phone-call winner via source_call_log_id counts as wonCustomer and prevents false $300 zero-lead trip', async () => {
     const { conn } = makeConn({
       spendRows: [{ cost: '350' }],
