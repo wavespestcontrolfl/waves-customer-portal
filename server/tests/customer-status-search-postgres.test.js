@@ -19,8 +19,24 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 
 const { randomUUID } = require('crypto');
+const { readStatusWords } = require('../services/customer-status-search');
 
 jest.setTimeout(120000);
+
+// Customers page: a view saved with the old status filter now searches for the stage by these words.
+test.each([
+  'new lead', 'contacted', 'estimate sent', 'estimate viewed', 'follow up', 'won', 'active customer', 'at risk', 'churned',
+  'past customer', 'lost',
+])('"%s" is one status word', (word) => {
+  expect(readStatusWords(word)).toEqual({ words: [word], text: '' });
+});
+
+test('a ZIP code leaves the status words alone; a house number and an email turn them into text', () => {
+  expect(readStatusWords('34209 gold owes')).toEqual({ words: ['gold', 'owes'], text: '34209' });
+  for (const search of ['12 Silver Oak Ct', 'gold@example.invalid', '941-555-0100 owes']) {
+    expect(readStatusWords(search)).toEqual({ words: [], text: search });
+  }
+});
 
 (SKIP ? describe.skip : describe)('customer search words and sections', () => {
   const express = require('express');
@@ -55,13 +71,13 @@ jest.setTimeout(120000);
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
     server = app.listen(0);
     await db('customers').insert([
-      customer('goldowes', { waveguard_tier: 'Gold' }),
+      customer('goldowes', { waveguard_tier: 'Gold', zip: '34209' }),
       customer('silver', { waveguard_tier: 'Silver' }),
       customer('bronzewon', { waveguard_tier: 'Bronze', pipeline_stage: 'won' }),
       customer('platinum', { waveguard_tier: 'Platinum' }),
       customer('stagerisk', { waveguard_tier: 'One-Time', pipeline_stage: 'at_risk' }),
       customer('lead', { pipeline_stage: 'new_lead' }),
-      customer('leadowes', { pipeline_stage: 'estimate_sent' }),
+      customer('leadowes', { pipeline_stage: 'estimate_sent', zip: '34285' }),
       customer('pastrisk', { pipeline_stage: 'churned' }),
       customer('offrisk', { active: false }),
       customer('lost', { pipeline_stage: 'lost' }),
@@ -99,6 +115,7 @@ jest.setTimeout(120000);
   test.each([
     ['gold', { tier: 'Gold' }], ['silver', { tier: 'Silver' }], ['bronze', { tier: 'Bronze' }], ['platinum', { tier: 'Platinum' }],
     ['one time', { tier: 'One-Time' }], ['no tier', { tier: 'none' }],
+    ['active customer', { stage: 'active_customer' }],
     ['new lead', { stage: 'new_lead' }], ['est. sent', { stage: 'estimate_sent' }], ['won', { stage: 'won' }],
     ['churned', { stage: 'churned' }], ['lost', { stage: 'lost' }],
     ['owes', { hasBalance: 'true' }], ['has balance', { hasBalance: 'true' }],
@@ -120,6 +137,8 @@ jest.setTimeout(120000);
     expect((await word('owes no tier')).keys).toEqual(['leadowes']);
     expect((await word(`${rows.silver.last_name} no card`)).keys).toEqual(['silver']);
     expect((await word(`${rows.silver.last_name} owes`)).keys).toEqual([]);
+    expect((await word('34209 active customer owes no house note')).keys).toEqual(['goldowes']);
+    expect((await word('owes 34285')).keys).toEqual(['leadowes']);
   });
 
   test('a search from another screen, without the opt-in, never reads the words', async () => {

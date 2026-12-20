@@ -518,8 +518,14 @@ describe('CustomersPageV2 workflow state', () => {
     expect(requests.at(-1).get('section')).toBe('at_risk');
     fireEvent.click(screen.getByRole('button', { name: 'Bare customers' }));
     await waitFor(() => expect(requests.at(-1).has('section')).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
+    fireEvent.change(dialog.getByLabelText('Health / churn risk'), { target: { value: 'low' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(requests.at(-1).get('healthRisk')).toBe('low'));
     fireEvent.click(screen.getByRole('button', { name: 'Risk history back' }));
     await waitFor(() => expect(requests.at(-1).get('section')).toBe('at_risk'));
+    expect(requests.at(-1).has('healthRisk')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Risk history forward' }));
     await waitFor(() => expect(requests.at(-1).has('section')).toBe(false));
   });
@@ -845,7 +851,8 @@ describe('CustomersPageV2 workflow state', () => {
   it('lets the alert link win over the saved list, then leaves it when a named view is applied', async () => {
     storeCustomerViews(
       {
-        search: '',
+        search: 'Avery',
+        filterTier: 'Gold',
         healthFilters: { healthRisk: 'low' },
         page: 4,
         pageSize: 25,
@@ -872,6 +879,8 @@ describe('CustomersPageV2 workflow state', () => {
 
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(Object.fromEntries(requests[0])).toMatchObject({ section: 'at_risk', page: '1', limit: '25' });
+    // The alert counts everyone at risk: nothing staff looked for before may hide one of them.
+    expect(['search', 'tier', 'healthRisk'].filter((key) => requests[0].has(key))).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Customers saved views' }));
     fireEvent.change(await screen.findByRole('combobox', { name: 'Customers saved view' }), {
       target: { value: 'all-healthy' },

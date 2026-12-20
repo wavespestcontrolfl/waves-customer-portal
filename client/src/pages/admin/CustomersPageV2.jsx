@@ -2240,18 +2240,14 @@ function useDirectoryState(options, {
 }
 
 // The list (section) is not a filter: a reset leaves it, and the link that opened it, alone.
+const NO_FILTERS = { healthFilters: {}, filterTier: "all", filterLastVisited: "all", filterCards: "all", page: 1, scrollTop: 0 };
+
 function clearCustomerDirectoryFilters(setTableState, clearSearch = false) {
-  setTableState((current) => ({
-    ...current,
-    search: clearSearch ? "" : current.search,
-    healthFilters: {},
-    filterTier: "all",
-    filterLastVisited: "all",
-    filterCards: "all",
-    page: 1,
-    scrollTop: 0,
-  }));
+  setTableState((current) => ({ ...current, ...NO_FILTERS, search: clearSearch ? "" : current.search }));
 }
+
+// An alert counts its whole list: no earlier search or filter may hide one of those customers.
+const openLinkedList = (state, section) => ({ ...state, ...NO_FILTERS, search: "", section });
 
 function withoutFilterLinks(current) {
   const next = new URLSearchParams(current);
@@ -2331,9 +2327,7 @@ export default function CustomersPageV2() {
     normalize: normalizeCustomerTableViewState,
     initialState: (loaded) => {
       const next = savedList?.options.tableState ?? loaded;
-      return linkedSection && next.section !== linkedSection
-        ? { ...next, section: linkedSection, page: 1, scrollTop: 0 }
-        : next;
+      return linkedSection ? openLinkedList(next, linkedSection) : next;
     },
   });
   const { state: tableState, setState: setTableState } = savedViewController;
@@ -2726,7 +2720,8 @@ export default function CustomersPageV2() {
     const previous = linkedSectionRef.current;
     linkedSectionRef.current = linkedSection;
     if (linkedSection === previous) return;
-    setTableField("section", linkedSection || "all");
+    if (linkedSection) setTableState((current) => openLinkedList(current, linkedSection));
+    else setTableField("section", "all");
   }, [linkedSection]);
 
   // The shared controller normalizes every write into fresh object/array

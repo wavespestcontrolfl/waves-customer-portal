@@ -88,10 +88,21 @@ export const CUSTOMER_TABLE_VIEW_DEFAULTS = {
   scrollTop: 0,
 };
 
+// A view saved with the old status, balance or house-note filter: the search finds the same customers by these
+// words (server/services/customer-status-search.js), and staff see in the box what narrows their list.
+function savedSearch({ search, filterStage, filterHasBalance, filterHomeNotes }) {
+  return [
+    search,
+    filterStage !== "all" && String(filterStage ?? "").replaceAll("_", " "),
+    filterHasBalance === true && "owes",
+    { missing: "no house note", has: "has note" }[filterHomeNotes],
+  ].filter((part) => part && typeof part === "string").join(" ").slice(0, 160);
+}
+
 export function normalizeCustomerTableViewState(value) {
   const candidate = value && typeof value === "object" && !Array.isArray(value) ? value : {};
   return {
-    search: typeof candidate.search === "string" ? candidate.search.slice(0, 160) : "",
+    search: savedSearch(candidate),
     section: fromSet(candidate.section, SECTION_KEYS, "all"),
     filterTier: fromSet(candidate.filterTier, TIERS, "all"),
     healthFilters: normalizeHealthFilters(candidate.healthFilters),

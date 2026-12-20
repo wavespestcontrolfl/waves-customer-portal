@@ -29,6 +29,7 @@ const CUSTOMER_SECTIONS = {
 // Stages, plans and states as the list prints them, plus the everyday words.
 const STATUS_WORDS = new Map(Object.entries({
   active: CUSTOMER_SECTIONS.active,
+  'active customer': filter({ stage: 'active_customer' }),
   lead: CUSTOMER_SECTIONS.leads,
   leads: CUSTOMER_SECTIONS.leads,
   past: CUSTOMER_SECTIONS.past,
@@ -81,10 +82,11 @@ const STATUS_WORDS = new Map(Object.entries({
 const LONGEST = Math.max(...[...STATUS_WORDS.keys()].map((phrase) => phrase.split(' ').length));
 
 // Splits a search into the status words it holds and the text that is left. A search with a digit or an "@" is
-// an address, a phone number or an email ("12 Silver Oak Ct"), unless all of it is one known phrase.
+// an address, a phone number or an email ("12 Silver Oak Ct"), unless all of it is one known phrase. A ZIP code
+// is no such sign: "owes 34209".
 function readStatusWords(search) {
   const terms = customerSearchTerms(search).map((term) => term.toLowerCase());
-  if (/[\d@]/.test(search) && !STATUS_WORDS.has(terms.join(' '))) return { words: [], text: search };
+  if (/[\d@]/.test(search.replace(/\b\d{5}\b/g, '')) && !STATUS_WORDS.has(terms.join(' '))) return { words: [], text: search };
   const words = [];
   const text = [];
   while (terms.length) {

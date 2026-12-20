@@ -50,4 +50,16 @@ describe("customer table view settings", () => {
     expect(normalized).not.toHaveProperty("customerId");
     expect(normalized.healthFilters).not.toHaveProperty("customerId");
   });
+
+  it.each([
+    ["owes", { filterHasBalance: true }],
+    ["34209 active customer owes no house note", {
+      search: "34209", filterStage: "active_customer", filterHasBalance: true, filterHomeNotes: "missing",
+    }],
+    ["has note", { filterHomeNotes: "has" }],
+    // A space typed at the end is kept, or the next word could not be typed.
+    ["Avery ", { search: "Avery ", filterStage: "all", filterHasBalance: false, filterHomeNotes: "all" }],
+  ])("a view saved with the old filters searches for %j", (search, saved) => {
+    expect(normalizeCustomerTableViewState(saved)).toMatchObject({ search, section: "all" });
+  });
 });
