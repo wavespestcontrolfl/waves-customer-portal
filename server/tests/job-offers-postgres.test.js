@@ -2424,6 +2424,145 @@ jest.setTimeout(120000);
           });
         });
       });
+
+      describe('vehicle agreement preview and onboarding checklist', () => {
+        async function seedVehicleAgreement(conn, {
+          published = true,
+          title = 'Vehicle Use & Commuting Agreement',
+          body = '## Care {#care}\nDrive safely in Manatee, Sarasota and Charlotte counties.',
+          effectiveAt = new Date('2026-01-01T00:00:00Z'),
+          versionNumber = 1,
+          contentHash = 'd'.repeat(64),
+          templateId = null,
+        } = {}) {
+          let docId = templateId;
+          if (!docId) {
+            const [doc] = await conn('document_templates').insert({
+              template_key: JobOffers.VEHICLE_AGREEMENT_TEMPLATE_KEY,
+              name: 'Vehicle Use & Commuting Agreement',
+              audience: 'staff',
+              staff_kind: 'policy',
+              staff_access: 'staff',
+            }).returning('*');
+            docId = doc.id;
+          }
+          const [version] = await conn('document_template_versions').insert({
+            template_id: docId,
+            version_number: versionNumber,
+            title,
+            body: 'source',
+            ...(published ? {
+              content_snapshot: JSON.stringify({ title, body }),
+              content_hash: contentHash,
+              published_at: new Date('2026-01-01T00:00:00Z'),
+              effective_at: effectiveAt,
+            } : {}),
+          }).returning('*');
+          return { docId, version };
+        }
+
+        test('loadIssuedVehicleAgreement ignores missing, draft, future, and undecided versions and strips heading anchors', async () => {
+          await inRolledBack(async (sp) => {
+            expect(await JobOffers.loadIssuedVehicleAgreement(sp)).toBeNull();
+          });
+          await inRolledBack(async (sp) => {
+            await seedVehicleAgreement(sp, { published: false });
+            expect(await JobOffers.loadIssuedVehicleAgreement(sp)).toBeNull();
+          });
+          await inRolledBack(async (sp) => {
+            await seedVehicleAgreement(sp, { effectiveAt: new Date(Date.now() + 86400000 * 30) });
+            expect(await JobOffers.loadIssuedVehicleAgreement(sp)).toBeNull();
+          });
+          await inRolledBack(async (sp) => {
+            await seedVehicleAgreement(sp, { body: '## Care {#care}\nPending [DECISION: miles].' });
+            expect(await JobOffers.loadIssuedVehicleAgreement(sp)).toBeNull();
+          });
+          await inRolledBack(async (sp) => {
+            await seedVehicleAgreement(sp, { body: '## Care {#care}\nArea: {{service_area}}.' });
+            expect(await JobOffers.loadIssuedVehicleAgreement(sp)).toBeNull();
+          });
+          await inRolledBack(async (sp) => {
+            const { docId, version } = await seedVehicleAgreement(sp);
+            const loaded = await JobOffers.loadIssuedVehicleAgreement(sp);
+            expect(loaded).toMatchObject({
+              templateId: docId,
+              versionId: version.id,
+              title: 'Vehicle Use & Commuting Agreement',
+              contentHash: 'd'.repeat(64),
+            });
+            expect(loaded.markdown).toContain('## Care');
+            expect(loaded.markdown).not.toContain('{#');
+          });
+        });
+
+        test('send freezes the issued vehicle agreement, invalidates stale drafts on republish, and never mutates legacy signed offers', async () => {
+          // Send a legacy-like offer before vehicle agreement exists, then scrub onboardingChecklist from its snapshot.
+          const legacyApp = await newApplication();
+          const legacySent = await sendNew(legacyApp);
+          const legacyRow = await root('job_offers').where({ id: legacySent.offer.id }).first();
+          const legacySnap = { ...legacyRow.snapshot };
+          delete legacySnap.onboardingChecklist;
+          delete legacySnap.vehicleAgreement;
+          await root('job_offers').where({ id: legacyRow.id }).update({ snapshot: JSON.stringify(legacySnap) });
+          await JobOffers.acceptOffer(legacyRow.token, { signedName: 'Jordan Rivera', version: await shownVersion(legacyRow.token) });
+
+          await inRolledBack(async (sp) => {
+            const { docId } = await seedVehicleAgreement(sp);
+            const savedMock = mockDb;
+            mockDb = sp;
+            try {
+              // Legacy signed offer never picks up the newly issued vehicle agreement or checklist.
+              const legacyView = await JobOffers.publicView(legacyRow.token);
+              expect(legacyView).toMatchObject({ state: 'signed', vehicleAgreement: null, onboardingChecklist: false });
+
+              const app = await sp('job_applications').insert({
+                role: 'technician', status: 'reviewed',
+                contact_snapshot: JSON.stringify({ name: 'Jordan Rivera', phone: '(941) 555-0100', email: applicantEmail() }),
+              }).returning('*').then((rows) => rows[0]);
+              const draft = await JobOffers.saveDraft(app.id, {}, actor());
+              const panelBefore = await JobOffers.adminPanel(app.id, actor());
+              expect(panelBefore.vehicleAgreement).toMatchObject({ templateId: docId, title: 'Vehicle Use & Commuting Agreement' });
+
+              // Publishing v2 invalidates the old draftHash.
+              await seedVehicleAgreement(sp, {
+                templateId: docId, versionNumber: 2, contentHash: 'e'.repeat(64),
+                body: '## Care {#care}\nUpdated v2 vehicle rules.', effectiveAt: new Date(Date.now() - 1000),
+              });
+              await expect(JobOffers.sendOffer(app.id, draft.id, actor(), draft.draftHash, new Date(), { expectedOut: panelBefore.outStamp }))
+                .rejects.toMatchObject({ status: 409, code: 'DRAFT_CHANGED' });
+
+              const panelFresh = await JobOffers.adminPanel(app.id, actor());
+              const sent = await JobOffers.sendOffer(app.id, draft.id, actor(), panelFresh.current.draftHash, new Date(), { expectedOut: panelFresh.outStamp });
+              const sentRow = await sp('job_offers').where({ id: sent.offer.id }).first();
+              expect(sentRow.snapshot.vehicleAgreement.markdown).toContain('Updated v2 vehicle rules.');
+              expect(sentRow.snapshot.onboardingChecklist).toBe(true);
+
+              // Publishing v3 after send does NOT mutate the frozen sent offer.
+              await seedVehicleAgreement(sp, {
+                templateId: docId, versionNumber: 3, contentHash: 'f'.repeat(64),
+                body: '## Care {#care}\nFuture v3 rules.', effectiveAt: new Date(Date.now() - 500),
+              });
+              const openView = await JobOffers.publicView(sentRow.token);
+              expect(openView).toMatchObject({
+                state: 'open',
+                vehicleAgreement: { title: 'Vehicle Use & Commuting Agreement', markdown: expect.stringContaining('Updated v2 vehicle rules.') },
+                onboardingChecklist: true,
+              });
+              expect(openView.vehicleAgreement.markdown).not.toContain('Future v3 rules.');
+
+              await JobOffers.acceptOffer(sentRow.token, { signedName: 'Jordan Rivera', version: openView.version });
+              const signedView = await JobOffers.publicView(sentRow.token);
+              expect(signedView).toMatchObject({
+                state: 'signed',
+                vehicleAgreement: { title: 'Vehicle Use & Commuting Agreement', markdown: expect.stringContaining('Updated v2 vehicle rules.') },
+                onboardingChecklist: true,
+              });
+            } finally {
+              mockDb = savedMock;
+            }
+          });
+        });
+      });
     });
   });
 });
