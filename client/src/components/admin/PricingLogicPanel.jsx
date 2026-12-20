@@ -30,27 +30,8 @@ import {
 const canEditPricing = () => getAdminUser()?.role === "admin";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
-// True once every save now on its way has landed, false if one failed. The tabs wait
-// for it: a failed save is never hidden, and Margins never reads a price mid-save.
-let onTheWay = Promise.resolve(true);
-export async function pricesSaved() {
-  let waitedFor;
-  let saved = true;
-  while (waitedFor !== onTheWay) { // another save can start while this waits
-    waitedFor = onTheWay;
-    saved = (await waitedFor) && saved;
-  }
-  return saved;
-}
-function track(request) {
-  const all = Promise.all([onTheWay, request.then(() => true, () => false)]).then((landed) => landed.every(Boolean));
-  onTheWay = all;
-  all.then(() => { if (onTheWay === all) onTheWay = Promise.resolve(true); });
-  return request;
-}
-
-const af = (p, o = {}) => {
-  const request = fetch(`${API_BASE}${p}`, {
+const af = (p, o = {}) =>
+  fetch(`${API_BASE}${p}`, {
     ...o,
     headers: {
       Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
@@ -64,8 +45,6 @@ const af = (p, o = {}) => {
     if (!r.ok) throw Object.assign(new Error(body.error || `HTTP ${r.status}`), { status: r.status, data: body.data });
     return body;
   });
-  return o.method === "PUT" ? track(request) : request;
-};
 
 const TABS = [
   { key: "global", label: "Constants" },
@@ -285,6 +264,7 @@ function ProposalsTab() {
 
 function EditCell({ value, disabled, locked, onSave }) {
   const [draft, setDraft] = useState(null); // the typed text, or null while closed
+  useEffect(() => { if (locked) setDraft(null); }, [locked]); // prices can change while locked
   const type = typeof value === "number" ? "number" : "text";
   const finish = () => {
     setDraft(null);
@@ -351,7 +331,7 @@ function ConfigCard({ config, locked, onSave, draft, onDraft }) {
   </Card>;
 }
 
-function LawnBracketsTab({ read, save, locked }) {
+function LawnBracketsTab({ read, save, locked, open }) {
   const [tracks, setTracks] = useState({});
   const [loading, setLoading] = useState(true);
   const [activeTrack, setActiveTrack] = useState("st_augustine");
@@ -362,7 +342,7 @@ function LawnBracketsTab({ read, save, locked }) {
     .then((data) => { setTracks(data.tracks || {}); setLoadError(""); })
     .catch((nextError) => setLoadError(nextError.message))
     .finally(() => setLoading(false)), []);
-  useEffect(() => { read(readBrackets); }, [read, readBrackets]);
+  useEffect(() => { if (open) read(readBrackets); }, [read, readBrackets, open]);
   const handleCellUpdate = (sqft, tier, newPrice) => save("lawn", "Lawn prices", async () => {
     await af(`/admin/pricing-config/lawn-brackets/${activeTrack}`, {
         method: "PUT",
@@ -385,7 +365,7 @@ function LawnBracketsTab({ read, save, locked }) {
   </CardBody></Card>;
 }
 
-function DiscountRulesTab({ read, save, locked }) {
+function DiscountRulesTab({ read, save, locked, open }) {
   const [rules, setRules] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -393,7 +373,7 @@ function DiscountRulesTab({ read, save, locked }) {
     .then((data) => { setRules(data.rules || []); setLoadError(""); })
     .catch((nextError) => setLoadError(nextError.message))
     .finally(() => setLoading(false)), []);
-  useEffect(() => { read(readRules); }, [read, readRules]);
+  useEffect(() => { if (open) read(readRules); }, [read, readRules, open]);
   const handleUpdate = (serviceKey, field, value) => save("rules", "Discount rules", async () => {
     await af(`/admin/pricing-config/discount-rules/${serviceKey}`, {
         method: "PUT",
@@ -427,7 +407,7 @@ function ProductsTab() {
   return <Card><CardHeader><CardTitle className="text-16">Product cost reference</CardTitle><p className="mt-1 text-ui-body text-ink-secondary">{adminViewer ? `${products.length} products loaded. Full catalog available under Inventory tab.` : "Product costs are visible to admins only."}</p></CardHeader>{adminViewer && <CardBody><Table className="min-w-[760px]" aria-label="Product cost reference"><THead><TR><TH>Product</TH><TH>Category</TH><TH>Active ingredient</TH><TH align="right">Best price</TH><TH align="right">Unit cost</TH></TR></THead><TBody>{pricedProducts.map((product) => <TR key={product.id}><TD className="font-medium">{product.name}</TD><TD>{product.category}</TD><TD className="max-w-[220px] truncate text-ink-secondary" title={product.activeIngredient || ""}>{product.activeIngredient || "—"}</TD><TD align="right" nums>${Number(product.bestPrice).toFixed(2)}</TD><TD align="right" nums>{formatUnitCost(product.costPerUnit, product.costUnit)}</TD></TR>)}</TBody></Table></CardBody>}</Card>;
 }
 
-function AuditLog() {
+function AuditLog({ open }) {
   const [logs, setLogs] = useState([]);
   const [loadError, setLoadError] = useState("");
   const loadLogs = useCallback(() => {
@@ -435,7 +415,7 @@ function AuditLog() {
       .then((data) => { setLogs(data.logs || []); setLoadError(""); })
       .catch((error) => setLoadError(error.message));
   }, []);
-  useEffect(() => { loadLogs(); }, [loadLogs]);
+  useEffect(() => { if (open) loadLogs(); }, [loadLogs, open]);
   if (loadError) return <ActionFeedback error onRetry={loadLogs}>Could not load recent changes: {loadError}</ActionFeedback>;
   if (logs.length === 0) return null;
   return <Card><CardHeader><CardTitle className="text-16">Recent changes</CardTitle></CardHeader><CardBody className="divide-y divide-zinc-200">{logs.map((log, index) => <div key={`${log.config_key}-${log.changed_at}-${index}`} className="py-2 text-ui-body text-ink-secondary"><span className="font-medium text-zinc-900 u-nums">{log.config_key}</span> changed by <span className="text-zinc-900">{log.changed_by || "admin"}</span> — <span className="u-nums">{formatDate(log.changed_at, true)}</span>{log.reason && <span> ({log.reason})</span>}</div>)}</CardBody></Card>;
@@ -444,17 +424,18 @@ function AuditLog() {
 // While prices are being read or saved every price box is locked. So a save always
 // starts from what the screen shows, is sent at once, and two edits never race. A failed
 // save shows above the settings: its card can be closed when the server answers.
-function useSaves() {
+function useSaves(lastRequest) {
   const [running, setRunning] = useState(0);
   const [failures, setFailures] = useState({});
-  const last = useRef(Promise.resolve());
+  const own = useRef(Promise.resolve());
+  const last = lastRequest || own;
   const track = useCallback((request) => {
     setRunning((count) => count + 1);
     last.current = request.finally(() => setRunning((count) => count - 1));
     return last.current;
-  }, []);
+  }, [last]);
   // A read waits for the request before it: it must not bring back a price from before a save.
-  const read = useCallback((task) => track(last.current.then(task)), [track]);
+  const read = useCallback((task) => track(last.current.then(task)), [track, last]);
   const save = useCallback((key, name, task) => {
     const setFailure = (text) => setFailures((all) => ({ ...all, [key]: text }));
     setFailure("");
@@ -467,7 +448,7 @@ function SaveFailures({ failures }) {
   const box = useRef(null);
   const text = failures.join("\n");
   useEffect(() => { if (text) box.current.scrollIntoView?.({ block: "center" }); }, [text]);
-  return text && <div ref={box}>{failures.map((failure) => <ActionFeedback key={failure} error>{failure}</ActionFeedback>)}</div>;
+  return text && <div ref={box} className="mb-5">{failures.map((failure) => <ActionFeedback key={failure} error>{failure}</ActionFeedback>)}</div>;
 }
 
 // A save replaces a whole setting, so one built on an older copy would put an old value
@@ -502,31 +483,34 @@ function usePriceSettings({ read, save }) {
 // These categories bring their own page; the others list price settings.
 const OWN_PAGE = { products: ProductsTab, proposals: ProposalsTab, changelog: ChangelogTab };
 
-export default function PricingLogicPanel() {
+// Stays mounted behind the other Pricing tabs (`open` is false there), so a text edit that
+// is not saved yet is kept, and a failed save shows on every tab. Margins waits for
+// `lastRequest`, the last price read or save on its way.
+export default function PricingLogicPanel({ open = true, lastRequest }) {
   const [activeTab, setActiveTab] = useState("global");
-  const { failures, clearFailures, ...saves } = useSaves();
+  const { failures, clearFailures, locked: busy, ...saves } = useSaves(lastRequest);
+  const locked = busy || !open;
   const { configs, loading, loadError, loadConfigs, retry, saveData } = usePriceSettings(saves);
   // Text edits that are not saved yet, each with the copy it was made from. They stay
   // when another category opens.
   const [drafts, setDrafts] = useState({});
-  // Opening a category reads the prices again: a rule saved under WaveGuard can
-  // change a Rodent setting, and prices also change outside this page.
-  useEffect(() => { loadConfigs(); }, [loadConfigs, activeTab]);
+  // Opening Prices or a category reads the prices again: a rule saved under WaveGuard
+  // can change a Rodent setting, and prices also change outside this page.
+  useEffect(() => { if (open) loadConfigs(); }, [loadConfigs, activeTab, open]);
   const openTab = (key) => { clearFailures(); setActiveTab(key); };
   const filteredConfigs = configs.filter((config) => config.category === activeTab);
   const OwnPage = OWN_PAGE[activeTab];
-  const sectionLabel = TABS.find((tab) => tab.key === activeTab)?.label || activeTab;
-  return <div className="space-y-5 text-ui-body text-ink-primary">
-    <SaveFailures failures={failures} />
+  const sectionLabel = TABS.find((tab) => tab.key === activeTab).label;
+  return <><SaveFailures failures={failures} /><div hidden={!open} className="space-y-5 text-ui-body text-ink-primary">
     <div className="flex flex-wrap gap-2" aria-label="Pricing configuration category">{TABS.map((tab) => <Button key={tab.key} variant={activeTab === tab.key ? "primary" : "secondary"} aria-pressed={activeTab === tab.key} onClick={() => openTab(tab.key)}>{tab.label}</Button>)}</div>
     {loading ? <ActionFeedback className="min-h-20">Loading pricing configuration...</ActionFeedback> : <>
       {loadError && !OwnPage && <ActionFeedback error onRetry={retry}>Could not load pricing configuration: {loadError}</ActionFeedback>}
-      {activeTab === "lawn" && <LawnBracketsTab {...saves} />}
-      {activeTab === "waveguard" && <DiscountRulesTab {...saves} />}
+      {activeTab === "lawn" && <LawnBracketsTab {...saves} locked={locked} open={open} />}
+      {activeTab === "waveguard" && <DiscountRulesTab {...saves} locked={locked} open={open} />}
       {OwnPage && <OwnPage />}
-      {!OwnPage && filteredConfigs.length > 0 && <div className="space-y-3"><h2 className="text-18 font-medium text-zinc-900">{activeTab === "waveguard" ? "Tier configuration" : activeTab === "lawn" ? "Lawn pricing config" : `${sectionLabel} configuration`}</h2>{filteredConfigs.map((config) => <ConfigCard key={config.config_key} config={config} locked={saves.locked} onSave={saveData} draft={drafts[config.config_key]} onDraft={(draft) => setDrafts((all) => ({ ...all, [config.config_key]: draft }))} />)}</div>}
+      {!OwnPage && filteredConfigs.length > 0 && <div className="space-y-3"><h2 className="text-18 font-medium text-zinc-900">{activeTab === "waveguard" ? "Tier configuration" : activeTab === "lawn" ? "Lawn pricing config" : `${sectionLabel} configuration`}</h2>{filteredConfigs.map((config) => <ConfigCard key={config.config_key} config={config} locked={locked} onSave={saveData} draft={drafts[config.config_key]} onDraft={(draft) => setDrafts((all) => ({ ...all, [config.config_key]: draft }))} />)}</div>}
       {!OwnPage && !loadError && filteredConfigs.length === 0 && activeTab !== "lawn" && activeTab !== "waveguard" && <ActionFeedback>No configuration data for this category yet. Run the pricing_config migration to seed data.</ActionFeedback>}
-      {["global", "waveguard", "lawn"].includes(activeTab) && <AuditLog />}
+      {["global", "waveguard", "lawn"].includes(activeTab) && <AuditLog open={open} />}
     </>}
-  </div>;
+  </div></>;
 }

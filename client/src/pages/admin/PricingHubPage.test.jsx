@@ -11,8 +11,7 @@ vi.mock("../../lib/adminAuth", () => ({
 }));
 
 vi.mock("../../components/admin/PricingLogicPanel", () => ({
-  default: () => <div>Prices workspace</div>,
-  pricesSaved: async () => true,
+  default: ({ open }) => <div hidden={!open}>Prices workspace</div>,
 }));
 // The real calculator takes its sample property from the hub.
 vi.mock("./PricingLogicPage", () => ({
@@ -105,7 +104,7 @@ describe("PricingHubPage tabs", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Margins" }));
     await screen.findByText(WORKSPACES.Margins);
-    expect(screen.getByText(warning)).not.toBeVisible();
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
   });
 
   it("switches tabs, keeps other query context and drops the old section key", async () => {

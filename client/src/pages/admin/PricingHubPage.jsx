@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Calculator } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { MARGIN_SAMPLE, MarginCalculator } from "./PricingLogicPage";
@@ -8,7 +8,7 @@ import RateReviewPage, { useRateReviewAvailable } from "./RateReviewPage";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { getAdminUser } from "../../lib/adminAuth";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import PricingLogicPanel, { pricesSaved } from "../../components/admin/PricingLogicPanel";
+import PricingLogicPanel from "../../components/admin/PricingLogicPanel";
 import { ActionFeedback, UiSurface } from "../../components/ui";
 
 // One row of tabs, and each tab renders only its own content.
@@ -47,36 +47,32 @@ export default function PricingHubPage() {
   // ?area= resolves to Prices without rewriting the URL (Codex #2961 r17).
   useRenderedTabBeacon("/admin/pricing-logic", activeArea, [searchParams]);
 
-  const selectArea = async (area) => {
+  const selectArea = (area) => {
     // Re-clicking the active area renders nothing new — skip the URL
     // churn (and the usage beacon it would re-fire).
     if (area === activeArea) return;
-    // A save that fails after Prices is gone would never be seen, so stay there.
-    if (activeArea === "prices" && !(await pricesSaved())) return;
+    // Leaving a price box saves it, also when the tap on a tab does not move the focus.
+    document.activeElement?.blur?.();
     const nextParams = new URLSearchParams(searchParams);
     nextParams.delete("section");
     nextParams.set("area", area);
     setSearchParams(nextParams);
   };
 
-  // Prices stays on the page behind the other tabs once it was opened, so a text edit
-  // that is not saved yet is still there after a look at Margins.
+  // Prices stays behind the other tabs once it was opened. Margins waits for the last price
+  // request, so it never shows numbers from before a save.
+  const lastPriceRequest = useRef(Promise.resolve());
   const [pricesOpened, setPricesOpened] = useState(false);
   if (activeArea === "prices" && !pricesOpened) setPricesOpened(true);
 
   // Held here so a price can be changed on Prices and checked on the same property.
   const [sample, setSample] = useState(MARGIN_SAMPLE);
   const flaggedService = searchParams.get("service");
-  const prices = (
-    <div hidden={activeArea !== "prices"}>
-      {/* A below-floor review prompt from the estimate audit is a warning, so
-          amber; alert red is for request failures. */}
-      {searchParams.get("focus") === "margin" && <div role="status" className="waves-tint-warn mb-5 rounded-md border px-3 py-2 text-14">Review margin rules{flaggedService ? ` for ${flaggedService.replace(/_/g, " ")}` : ""}. The estimate audit flagged this service below the pricing floor.</div>}
-      <PricingLogicPanel />
-    </div>
-  );
+  // A below-floor review prompt from the estimate audit is a warning, so amber; alert
+  // red is for request failures.
+  const flagged = activeArea === "prices" && searchParams.get("focus") === "margin" && <div role="status" className="waves-tint-warn mb-5 rounded-md border px-3 py-2 text-14">Review margin rules{flaggedService ? ` for ${flaggedService.replace(/_/g, " ")}` : ""}. The estimate audit flagged this service below the pricing floor.</div>;
   const pages = {
-    margins: <MarginCalculator sample={sample} onSampleChange={setSample} />,
+    margins: <MarginCalculator sample={sample} onSampleChange={setSample} lastPriceRequest={lastPriceRequest} />,
     "rate-review": <RateReviewPage embedded />,
     notices: <AdminPriceChangePage embedded />,
   };
@@ -91,7 +87,8 @@ export default function PricingHubPage() {
           ariaLabel="Pricing areas"
           hideSectionPicker
       />
-      {pricesOpened && prices}
+      {flagged}
+      {pricesOpened && <PricingLogicPanel open={activeArea === "prices"} lastRequest={lastPriceRequest} />}
       {activeArea !== "prices" && (pages[activeArea] || <ActionFeedback className="min-h-20">Loading pricing…</ActionFeedback>)}
     </UiSurface>
   );
