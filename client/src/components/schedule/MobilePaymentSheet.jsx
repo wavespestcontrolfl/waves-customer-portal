@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Payment method picker — mobile-only, full-screen sheet opened from
 // MobileCheckoutSheet's "Charge $X.XX" button.
 //
@@ -34,13 +35,15 @@
 //   so a network retry doesn't double-record.
 
 import { createPortal } from 'react-dom';
-import { X, ChevronRight } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { launchTapToPay } from '../../lib/tapToPay';
 import { getAdminUser } from '../../lib/adminAuth';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 import { isBrowserOffline, offlineBlockMessage, useOfflineStatus } from '../../lib/adminOfflineCore';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
+import { useAdminPortalShellClass } from '../tech/fieldPortal';
+import { Button } from '../ui/Button';
 import useModalFocus from '../../hooks/useModalFocus';
 import MobileManualCardSheet from './MobileManualCardSheet';
 import MobileCashTenderSheet from './MobileCashTenderSheet';
@@ -167,46 +170,22 @@ function useSafariTapToPayReturnPoll({
   return { checkingSafariPayment, checkingSafariRef };
 }
 
-function TapToPaySection({ offline, charging, checkingPayment = false, onTapToPay }) {
-  const disabled = charging || checkingPayment || offline;
+function TapToPaySection({ offline, charging, checkingPayment = false, sendingInvoice, onTapToPay }) {
+  const disabled = charging || checkingPayment || sendingInvoice || offline;
   return (
     <>
       {offline && (
         <div
           role="alert"
           data-testid="payment-offline-block"
-          className="mt-4 rounded-sm border border-hairline border-[#C8312F] bg-white px-3 py-2 text-14 text-[#C8312F]"
+          className="mt-4 rounded-sm border border-hairline border-alert-fg bg-white px-3 py-2 text-14 text-alert-fg"
         >
           {offlineBlockMessage('charge')}
         </div>
       )}
-      <div
-        className="mt-5 rounded-md border-hairline border-zinc-200 bg-white"
-        style={{
-          padding: '20px 16px 16px',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.04), 0 4px 10px rgba(0,0,0,0.04)',
-        }}
-      >
-        <button
-          type="button"
-          onClick={onTapToPay}
-          disabled={disabled}
-          className="w-full bg-zinc-900 text-white font-medium rounded-full u-focus-ring"
-          style={{ padding: '16px 20px', fontSize: 16, opacity: disabled ? 0.6 : 1 }}
-        >
-          {checkingPayment
-            ? 'Checking payment…'
-            : charging
-              ? 'Opening Tap to Pay…'
-              : 'Tap to Pay on iPhone'}
-        </button>
-        <div
-          className="text-center text-ink-tertiary"
-          style={{ fontSize: 13, marginTop: 10 }}
-        >
-          Powered by Stripe Terminal
-        </div>
-      </div>
+      <Button density="touch" className="w-full !min-h-12" onClick={onTapToPay} disabled={disabled}>
+        {checkingPayment ? 'Checking payment…' : charging ? 'Opening Tap to Pay…' : 'Tap to Pay on iPhone'}
+      </Button>
     </>
   );
 }
@@ -245,15 +224,13 @@ export default function MobilePaymentSheet({
   const isAdmin = useIsStaffAdmin();
   const offline = useOfflineStatus();
   const subSheetOpen = showManualCard || showCash || showCheck || showCardOnFile;
+  // Keep one checkout action active until the native result or Safari poll
+  // settles. Each nested form owns Back and Escape, including its busy lock.
+  const checkoutBusy = sendingInvoice || charging || checkingSafariPayment;
+  const shellClass = useAdminPortalShellClass();
   const dialogRef = useModalFocus(
     Boolean(service && invoiceId),
-    () => {
-      if (showManualCard) setShowManualCard(false);
-      else if (showCash) setShowCash(false);
-      else if (showCheck) setShowCheck(false);
-      else if (showCardOnFile) setShowCardOnFile(false);
-      else if (!sendingInvoice) onClose?.();
-    },
+    () => { if (!checkoutBusy && !subSheetOpen) onClose?.(); },
     !subSheetOpen,
   );
 
@@ -375,88 +352,54 @@ export default function MobilePaymentSheet({
     <>
       <div
         ref={dialogRef}
+        inert={subSheetOpen ? '' : undefined}
+        aria-hidden={subSheetOpen}
         role="dialog"
         aria-modal="true"
         aria-label="Take payment"
-        className={`fixed inset-0 ${stackedOverSheet ? 'z-[1020]' : 'z-[110]'} bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}
+        className={`${shellClass} fixed inset-0 ${stackedOverSheet ? 'z-[1020]' : 'z-[110]'} bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}
       >
         {/* Header */}
         <div
           className="box-border sticky top-0 z-[1] shrink-0 bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
           style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
         >
-          <button
-            type="button"
-            onClick={() => { if (!sendingInvoice) onClose?.(); }}
-            disabled={sendingInvoice}
+          <Button density="touch" variant="ghost" className="w-12 !px-0"
+            onClick={() => onClose?.()}
+            disabled={checkoutBusy}
             aria-label="Close"
-            className="flex items-center justify-center h-11 w-11 u-focus-ring text-zinc-900 disabled:opacity-50"
           >
             <X size={22} strokeWidth={1.75} />
-          </button>
+          </Button>
           <div className="flex-1" />
         </div>
 
-        <div className="px-5 pt-8 pb-10 mx-auto" style={{ maxWidth: 560 }}>
-          {/* Amount */}
-          <div
-            className="text-zinc-900"
-            style={{ fontSize: 64, fontWeight: 400, letterSpacing: '-0.02em', lineHeight: 1 }}
-          >
+        <div className="mx-auto max-w-[560px] space-y-3 px-4 pt-5 pb-[calc(140px+env(safe-area-inset-bottom,0px))]">
+          <div className="text-center text-zinc-900 u-nums font-medium text-[clamp(24px,9vw,40px)] break-words">
             ${amount.toFixed(2)}
           </div>
-          <div
-            className="text-ink-tertiary"
-            style={{ fontSize: 14, marginTop: 10 }}
-          >
-            ${amount.toFixed(2)}
-          </div>
-
-          {/* Tap to Pay card */}
-          <TapToPaySection offline={offline} charging={charging} checkingPayment={checkingSafariPayment} onTapToPay={handleTapToPay} />
+          <TapToPaySection offline={offline} charging={charging} checkingPayment={checkingSafariPayment} onTapToPay={handleTapToPay} sendingInvoice={sendingInvoice} />
           {error && (
             <div
               className="text-alert-fg text-center"
-              style={{ fontSize: 13, marginTop: 8 }}
+              style={{ fontSize: 14, marginTop: 8 }}
             >
               {error}
             </div>
           )}
 
-          {/* Tender rows */}
-          <div className="mt-6 bg-white">
+          <div className="grid grid-cols-2 gap-2">
             {methods.map((m) => (
-              <button
+              <Button
                 key={m.key}
-                type="button"
+                density="touch"
                 onClick={m.onClick}
-                disabled={m.disabled}
-                className={
-                  'w-full flex items-center justify-between py-4 border-b border-hairline border-zinc-200 text-left u-focus-ring bg-white ' +
-                  (m.disabled ? 'opacity-60 cursor-not-allowed' : 'active:bg-zinc-50')
-                }
+                disabled={checkoutBusy || m.disabled}
+                className="w-full !min-h-12 flex-col !gap-0 text-center whitespace-normal last:odd:col-span-2"
               >
-                <span
-                  className={
-                    'font-medium ' +
-                    (m.disabled ? 'text-ink-tertiary' : 'text-zinc-900')
-                  }
-                  style={{ fontSize: 15 }}
-                >
-                  {m.label}
-                </span>
-                <div className="flex items-center gap-2">
-                  {m.subtitle && (
-                    <span
-                      className="text-ink-tertiary"
-                      style={{ fontSize: 14 }}
-                    >
-                      {m.subtitle}
-                    </span>
-                  )}
-                  <ChevronRight size={16} className="text-ink-tertiary" />
-                </div>
-              </button>
+                <span>{m.label}</span>
+                {m.subtitle && <span className="font-normal">{m.subtitle}</span>}
+              </Button>
             ))}
           </div>
           {!isAdmin && (
@@ -515,8 +458,6 @@ export default function MobilePaymentSheet({
           stackedOverSheet={stackedOverSheet}
           service={service}
           invoiceId={invoiceId}
-          customerId={service?.customerId || service?.customer_id}
-          customerName={service?.customerName || service?.customer_name}
           onClose={() => setShowCardOnFile(false)}
           onChargeSuccess={(r) => {
             onChargeSuccess?.(r);

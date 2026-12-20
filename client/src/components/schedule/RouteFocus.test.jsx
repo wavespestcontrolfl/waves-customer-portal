@@ -5,7 +5,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { etDateString, addETDays } from '../../lib/timezone';
-import RouteFocus, { selectRouteFocus } from './RouteFocus';
+import RouteFocus, { PendingDayControls, selectRouteFocus } from './RouteFocus';
 
 const TODAY = etDateString(new Date());
 const YESTERDAY = etDateString(addETDays(new Date(), -1));
@@ -210,7 +210,7 @@ describe('RouteFocus access rendering and action callbacks', () => {
 });
 
 describe('Phone schedule shortcuts', () => {
-  it('opens only marked closeouts, links to pending replies and defers calendar work', () => {
+  it('keeps marked closeouts and day controls without reply or next-stop shortcuts', () => {
     const closed = { ...BASE_STOP, id: 'closed', status: 'completed', address: '7 Pine St' };
     const owed = { ...closed, id: 'owed', address: '8 Pine St' };
     const next = { ...BASE_STOP, id: 'next', status: 'confirmed', windowStart: '11:00', premise: { line1: '73 Lake St', line2: 'Unit 6' } };
@@ -223,16 +223,12 @@ describe('Phone schedule shortcuts', () => {
         </RouteFocus>
       </MemoryRouter>,
     );
-    expect(screen.getByRole('link', { name: /2 unread conversations/ })).toHaveAttribute('href', '/admin/communications?needsResponse=true#tab=sms');
+    expect(screen.queryByRole('link')).toBeNull();
     expect(screen.queryByText(/7 Pine St/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Finish closeout · 8 Pine St/ }));
     expect(review).toHaveBeenLastCalledWith(owed);
-    fireEvent.click(screen.getByRole('button', { name: /73 Lake St, Unit 6/ }));
-    expect(review).toHaveBeenLastCalledWith(next);
-    expect(screen.queryByText('Day strip')).not.toBeInTheDocument();
-    const toggle = screen.getByRole('button', { name: /Calendar & search/ });
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByText('Up next')).toBeNull();
+    expect(screen.queryByText(/73 Lake St/)).toBeNull();
     expect(screen.getByText('Day strip')).toBeInTheDocument();
   });
 
@@ -248,7 +244,7 @@ describe('Phone schedule shortcuts', () => {
 
 it('moves one day in either direction from the phone header', () => {
   const onShiftDay = vi.fn();
-  render(<MemoryRouter><RouteFocus {...BASE_PROPS} onShiftDay={onShiftDay}>Day strip</RouteFocus></MemoryRouter>);
+  render(<PendingDayControls date={TODAY} onShiftDay={onShiftDay} />);
   fireEvent.click(screen.getByRole('button', { name: 'Previous day' }));
   fireEvent.click(screen.getByRole('button', { name: 'Next day' }));
   expect(onShiftDay.mock.calls).toEqual([[-1], [1]]);
@@ -268,27 +264,16 @@ describe('phone Schedule reply shortcut', () => {
     );
   }
 
-  it('keeps opened chats one tap from Needs reply until none remain', () => {
-    const { rerender } = render(schedule({ needsReply: 5, unread: 2 }));
-    const url = '/admin/communications?needsResponse=true#tab=sms';
-    expect(screen.getByRole('link', { name: '5 chats need a reply 2 unread' })).toHaveAttribute('href', url);
-    rerender(schedule({ needsReply: 5, unread: 0 }));
-    expect(screen.getByRole('link', { name: '5 chats need a reply' })).toHaveAttribute('href', url);
-    rerender(schedule({ needsReply: 1, unread: 0 }));
-    expect(screen.getByRole('link', { name: '1 chat needs a reply' })).toHaveAttribute('href', url);
-    rerender(schedule({ needsReply: 0, unread: 1, openUnread: 0 }));
+  it.each([
+    { needsReply: 6, unread: 2 },
+    { needsReply: 6, unread: 0 },
+    { unread: 1 },
+    { verifiedRole: 'technician', unread: 1 },
+    { isMobile: false, needsReply: 6 },
+  ])('leaves conversations in Messages for %o', (counts) => {
+    render(schedule(counts));
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.queryByText('Needs attention')).toBeNull();
-  });
-
-  it('keeps the existing unread shortcut without an office total and leaves other views alone', () => {
-    const { rerender } = render(schedule({ unread: 1 }));
-    expect(screen.getByRole('link', { name: '1 unread conversation needs a reply' })).toBeVisible();
-    rerender(schedule({ verifiedRole: 'technician', unread: 1, needsReply: 5 }));
-    expect(screen.getByRole('link', { name: '1 unread conversation needs a reply' })).toBeVisible();
-    rerender(schedule({ verifiedRole: 'technician', unread: 0, needsReply: 5 }));
-    expect(screen.queryByRole('link')).toBeNull();
-    rerender(schedule({ isMobile: false, unread: 2, needsReply: 5 }));
-    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByText('Day controls')).toBeVisible();
   });
 });

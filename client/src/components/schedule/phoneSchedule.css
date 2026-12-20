@@ -153,15 +153,6 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
   :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] { min-width: 44px; width: 44px; padding: 0; }
 }
 
-/* Today uses one live card in the same time slot as its booking controls. */
-.phone-day-tools .phone-today-date {
-  flex: 1 1 0; gap: 5px; font-weight: 700; color: var(--waves-navy); line-height: 1.15;
-}
-.phone-today-date[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
-.route-shortcuts.phone-today-alerts {
-  margin: 8px 0 0; background: var(--waves-ice); border-color: var(--waves-ice-border); border-radius: 12px;
-}
-.route-shortcuts.phone-today-alerts :is(a, button) { font-size: 14px; min-height: 44px; padding: 7px 10px; gap: 7px; }
 .schedule-status-header,
 [data-compact-day="true"] section > header.schedule-status-header {
   display: block;
@@ -289,7 +280,3 @@ html.admin-app[data-admin-theme="dark"] .schedule-status-item--caution .schedule
 .phone-day-stop[data-next-visit] .phone-visit-rain .text-alert-fg { background: var(--surface-primary); padding-inline: 4px; border-radius: 4px; }
 .phone-next-note { display: block; margin-top: 7px; padding: 6px 9px; border-radius: 8px; font-size: 14px; background: #04395e; }
 .phone-next-warning { color: #78350f; background: #fef3c7; font-weight: 600; }
-@media (max-width: 359px) {
-  .phone-today-date svg:first-child { display: none; }
-  .phone-day-tools .phone-today-date { gap: 1px; }
-}

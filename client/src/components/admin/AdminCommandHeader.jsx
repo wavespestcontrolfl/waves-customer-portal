@@ -270,10 +270,7 @@ export default function AdminCommandHeader(rawProps) {
                     key={item.key || item.label}
                     density="comfortable"
                     variant={item.variant || "primary"}
-                    className={cn(
-                      "ui-command-action",
-                      item.className,
-                    )}
+                    className={cn("ui-command-action", item.className)}
                     onClick={item.onClick}
                     disabled={item.disabled}
                     aria-disabled={item.disabled || undefined}
@@ -288,6 +285,7 @@ export default function AdminCommandHeader(rawProps) {
             </div>
           )}
         </div>
+        {rawProps.beforeSections}
         {hasSections && (
           <AdminSectionNav
             workspace={variant === "workspace"} hideSectionPicker={hideSectionPicker}

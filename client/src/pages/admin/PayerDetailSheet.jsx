@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * Payer detail — statements, AR/aging, and operator actions (Phase 2 — P5 UI).
  *
@@ -207,7 +208,7 @@ export default function PayerDetailSheet({ payer, onClose, onChanged }) {
           )}
         </div>
       </SheetHeader>
-      <SheetBody>
+      <SheetBody className="max-md:pb-[140px]">
         <Tabs value={tab} onValueChange={setTab} variant="section">
           <TabList scrollable aria-label="Payer sections">
             <Tab value="statements" disabled={pending}>Statements</Tab>
@@ -268,7 +269,7 @@ function StatementRow({ payerId, statement, expanded, onToggle, onChanged, pendi
         disabled={pending}
         aria-expanded={expanded}
         aria-controls={expanded ? detailsId : undefined}
-        className="w-full flex-wrap justify-between px-4 py-3 text-left"
+        className="w-full h-auto whitespace-normal flex-wrap justify-between px-4 py-3 text-left"
       >
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -419,13 +420,13 @@ function StatementDetail({ payerId, statement, onChanged, onPendingChange }) {
       )}
 
       {/* Actions */}
-      <div className="ui-record-actions mt-3">
+      <div className="grid grid-cols-2 gap-2 mt-3 [&>*]:w-full [&>:only-child]:col-span-2">
         {canClose && (
           <>
             <Button size="sm" loading={busy === "Closed & sent"} disabled={!!busy} onClick={() => act("Closed & sent", `${base}/close`, { send: true })}>
               Close & send
             </Button>
-            <Button size="sm" variant="ghost" loading={busy === "Closed"} disabled={!!busy} onClick={() => act("Closed", `${base}/close`, {})}>
+            <Button size="sm" variant="primary" loading={busy === "Closed"} disabled={!!busy} onClick={() => act("Closed", `${base}/close`, {})}>
               Close only
             </Button>
           </>
@@ -433,7 +434,7 @@ function StatementDetail({ payerId, statement, onChanged, onPendingChange }) {
         {canSend && (
           <Button
             size="sm"
-            variant="ghost"
+            variant="primary"
             loading={busy === "Sent"}
             disabled={!!busy}
             // A first delivery (finalized) sends `force` so a blocked/suppressed
@@ -449,7 +450,7 @@ function StatementDetail({ payerId, statement, onChanged, onPendingChange }) {
           </Button>
         )}
         {canReconcile && (
-          <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => setReconcileOpen((v) => !v)}>
+          <Button size="sm" variant="primary" disabled={!!busy} onClick={() => setReconcileOpen((v) => !v)}>
             Record offline payment
           </Button>
         )}
@@ -498,8 +499,8 @@ function ReconcileForm({ total, busy, onCancel, onSubmit }) {
   const parsed = parseCurrencyInput(amount);
   const valid = parsed !== null;
   return (
-    <fieldset disabled={!!busy} className="min-w-0 m-0 mt-3 p-4 border-hairline border-zinc-200 rounded-md bg-white flex flex-wrap items-end gap-3">
-      <Field label="Method" className="w-full sm:w-auto">
+    <fieldset disabled={!!busy} className="min-w-0 m-0 mt-3 p-4 border-hairline border-zinc-200 rounded-md bg-white grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end">
+      <Field label="Method" className="col-span-2 w-full sm:w-auto">
         <Select value={method} onChange={(e) => setMethod(e.target.value)}>
           <option value="check">Check</option>
           <option value="ach">ACH / bank transfer</option>
@@ -507,7 +508,7 @@ function ReconcileForm({ total, busy, onCancel, onSubmit }) {
           <option value="offline">Other (offline)</option>
         </Select>
       </Field>
-      <Field label="Amount" error={!valid ? "Enter a positive amount to record payment." : undefined} className="w-full sm:w-40">
+      <Field label="Amount" error={!valid ? "Enter a positive amount to record payment." : undefined} className="col-span-2 w-full sm:w-40">
         <Input
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
@@ -549,15 +550,17 @@ function DunningControls({ base, sequence, statusLoading = false, statusUnavaila
             ? `active${sequence?.next_step_label ? ` · next: ${sequence.next_step_label}` : ""}`
             : "not started"}
         </span>
-        <Button size="sm" variant="ghost" loading={busy === "Reminder sent"} disabled={actionsDisabled} onClick={() => act("Reminder sent", `${base}/followups/send-now`, {})}>
+      </div>
+      <div className="u-scroll-strip flex min-w-0 gap-2 [&>*]:shrink-0">
+        <Button size="sm" variant="primary" loading={busy === "Reminder sent"} disabled={actionsDisabled} onClick={() => act("Reminder sent", `${base}/followups/send-now`, {})}>
           Send reminder now
         </Button>
         {st === "paused" ? (
-          <Button size="sm" variant="ghost" loading={busy === "Reminders resumed"} disabled={actionsDisabled} onClick={() => act("Reminders resumed", `${base}/followups/resume`, {})}>
+          <Button size="sm" variant="primary" loading={busy === "Reminders resumed"} disabled={actionsDisabled} onClick={() => act("Reminders resumed", `${base}/followups/resume`, {})}>
             Resume
           </Button>
         ) : st !== "stopped" && st !== "completed" ? (
-          <Button size="sm" variant="ghost" loading={busy === "Reminders paused"} disabled={actionsDisabled} onClick={() => act("Reminders paused", `${base}/followups/pause`, {})}>
+          <Button size="sm" variant="primary" loading={busy === "Reminders paused"} disabled={actionsDisabled} onClick={() => act("Reminders paused", `${base}/followups/pause`, {})}>
             Pause
           </Button>
         ) : null}

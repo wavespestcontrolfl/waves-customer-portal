@@ -1,5 +1,7 @@
+// admin-ui-standard: v1
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { confirmLeaveIfGuarded } from '../lib/navigation-guard.js';
 import useLockBodyScroll from '../hooks/useLockBodyScroll';
 import useModalFocus from '../hooks/useModalFocus';
 import useOptionalNavigate, { navigateSpaOrFallback } from '../hooks/useOptionalNavigate';
@@ -20,6 +22,13 @@ const isBellPanelVisible = (open, biometricLocked) => open && !biometricLocked;
 const redirectDocumentHref = (url) => { window.location.href = url; };
 const runWhenVisible = (fn) => () => { if (document.visibilityState !== 'hidden') fn(); };
 
+function openBellLink(href, type, navigate, setOpen) {
+  // Alert cards navigate in code, outside the page's anchor-click guard.
+  if (type === 'admin' && !confirmLeaveIfGuarded()) return;
+  setOpen(false);
+  navigateSpaOrFallback(navigate, href, redirectDocumentHref);
+}
+
 // Local, unverified role hint from the staff JWT — gates nothing
 // security-sensitive (same pattern as push-subscribe.js): the server
 // already scopes counts and push badge fields to admin-role users; this
@@ -36,14 +45,11 @@ function staffRoleFromToken() {
   }
 }
 
-// Where the bell's "Notification settings" link goes, by staff role. The admin
-// role's per-event toggles live on Communications → Notifications, a tab hidden
-// from non-admins. A technician's own list (only the alert types it can
-// receive) is on Today → More (owner 2026-11-04). No link for a customer bell.
+// Today → More mounts PushSettingsV2 for both staff roles. The server
+// scopes preferences to the signed-in account. Messages retired its tab.
 function notificationSettingsHref(type) {
   const role = type === 'admin' ? staffRoleFromToken() : null;
-  if (role === 'admin') return '/admin/communications#tab=notifications';
-  return role === 'technician' ? '/admin/today/more#notifications' : null;
+  return role === 'admin' || role === 'technician' ? '/admin/today/more#notifications' : null;
 }
 
 // Mirror a server-confirmed unread count onto the home-screen app icon
@@ -130,6 +136,10 @@ const ACTIVITY_FEED_LINK_RE = /^\/admin\/agents\?tab=activity\b/;
 function linkFor(n) {
   const link = n && n.link;
   if (!link) return link;
+  // Older daily bells still point at the day board.
+  if (n.category === 'billing' && parsedMetadata(n)?.subject?.id === 'forgotten-money-daily') {
+    return '/admin/dispatch?tab=schedule&view=follow-ups';
+  }
   if (n.category === 'ops_digest' && ACTIVITY_FEED_LINK_RE.test(link)) {
     return `${link}${link.includes('?') ? '&' : '?'}focus=${encodeURIComponent(n.id)}`;
   }
@@ -287,6 +297,84 @@ function customerNameFor(n, type) {
 const SENT_NOTE = 'Sent to Claude.';
 const COPY_SENT_NOTE = 'Copy sent to Claude.';
 
+function useRecentlyDone({ open, basePath, requestJson, loadNotifications, fetchCount }) {
+  // "Recently done" (admin role only): done rows from the last 7 days, so an
+  // accidental Done can be reopened. doneError is 'load' | 'reopen' | null.
+  const [doneOpen, setDoneOpen] = useState(false);
+  const [doneRows, setDoneRows] = useState([]);
+  const [doneLoading, setDoneLoading] = useState(false);
+  const [doneError, setDoneError] = useState(null);
+  const [doneNext, setDoneNext] = useState(null); // the server's cursor for older done rows
+  const [doneNote, setDoneNote] = useState(null); // short inline note after a stale Reopen
+  // A request can finish after the user expands or hides Recently done.
+  const doneVisible = useRef(false);
+  useEffect(() => { doneVisible.current = open && doneOpen; }, [open, doneOpen]);
+  const doneSeqRef = useRef(0);
+  // more: append the page after the last one read (keyset cursor), so every
+  // done row in the window is reachable however many closed after it.
+  const loadDone = async ({ more = false } = {}) => {
+    const seq = ++doneSeqRef.current;
+    setDoneLoading(true);
+    setDoneError(null);
+    if (!more) {
+      setDoneRows([]);
+      setDoneNext(null);
+    }
+    try {
+      const d = await requestJson(`${basePath}/done${more && doneNext ? `?before=${encodeURIComponent(doneNext)}` : ''}`);
+      if (seq !== doneSeqRef.current) return;
+      setDoneRows(prev => {
+        if (!more) return d.notifications || [];
+        const ids = new Set(prev.map(n => n.id));
+        return [...prev, ...(d.notifications || []).filter(n => !ids.has(n.id))];
+      });
+      setDoneNext(d.next || null);
+    } catch {
+      if (seq !== doneSeqRef.current) return;
+      setDoneError('load');
+    }
+    setDoneLoading(false);
+  };
+
+  const toggleDone = () => {
+    const next = !doneOpen;
+    setDoneOpen(next);
+    setDoneNote(null);
+    if (next) loadDone();
+  };
+
+  // Reopen puts the row back in the bell: it leaves this list once the server
+  // accepts it, then the main list and the badge are re-read. `doneAt` is the
+  // full-precision done_at token the list served for this row: the server
+  // reopens only while the row is still done by that close, so a stale list
+  // can never clear a NEWER completion. A 409 means the row changed (or is no
+  // longer reopenable): the list is re-read and a short note says so.
+  const reopenDone = async (n) => {
+    setDoneError(null);
+    setDoneNote(null);
+    try {
+      await requestJson(`${basePath}/${n.id}/reopen`, { method: 'PUT', body: JSON.stringify({ doneAt: n.done_at_token }) });
+    } catch (err) {
+      if (err?.status === 409) {
+        loadDone();
+        setDoneNote(CHANGED_NOTE);
+        return;
+      }
+      setDoneError('reopen');
+      return;
+    }
+    setDoneRows(prev => prev.filter(x => x.id !== n.id));
+    loadNotifications();
+    fetchCount();
+  };
+
+  const refreshDone = () => { if (doneVisible.current) loadDone(); };
+  return {
+    setDoneOpen, refreshDone,
+    doneProps: { doneOpen, toggleDone, doneLoading, doneError, doneNote, doneRows, doneNext, loadDone, reopenDone },
+  };
+}
+
 // sessionReady (admin layout): false while the staff session is still being verified.
 export default function NotificationBell({ type = 'admin', customerId, sessionReady = true }) {
   // type: 'admin' or 'customer'
@@ -308,14 +396,6 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreFailed, setMoreFailed] = useState(false);
-  // "Recently done" (admin role only): done rows from the last 7 days, so an
-  // accidental Done can be reopened. doneError is 'load' | 'reopen' | null.
-  const [doneOpen, setDoneOpen] = useState(false);
-  const [doneRows, setDoneRows] = useState([]);
-  const [doneLoading, setDoneLoading] = useState(false);
-  const [doneError, setDoneError] = useState(null);
-  const [doneNext, setDoneNext] = useState(null); // the server's cursor for older done rows
-  const [doneNote, setDoneNote] = useState(null); // short inline note after a stale Reopen
   const [actionNote, setActionNote] = useState(null); // status note after a row button (top of the list)
   const [undoOffer, setUndoOffer] = useState(null); // { id, at }: the 10-second Undo after a Send to Claude
   // Web Push enable state — only relevant for admin bell. The strip
@@ -498,7 +578,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   // Prefer SPA router navigation for same-origin app routes so tapping a
   // notification does not reload the document or re-lock Face ID; external
   // URLs and server-handled paths (/api, /l, /r) keep document navigation.
-  const openLink = (href) => { setOpen(false); navigateSpaOrFallback(routerNavigate, href, redirectDocumentHref); };
+  const openLink = (href) => openBellLink(href, type, routerNavigate, setOpen);
 
   const handleEnablePush = async () => {
     setPushEnabling(true);
@@ -612,6 +692,10 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     setLoadingMore(false);
   };
 
+  const { setDoneOpen, refreshDone, doneProps } = useRecentlyDone({
+    open, basePath, requestJson, loadNotifications, fetchCount,
+  });
+
   const handleOpen = () => {
     if (!open) { loadNotifications(); setDoneOpen(false); }
     setOpen(!open);
@@ -695,12 +779,15 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     try {
       await requestJson(`${basePath}/${n.id}/done`, { method: 'PUT', body: JSON.stringify({ version: n.version }) });
     } catch (err) {
-      if (err?.status === 409) loadNotifications();
+      if (err?.status === 409) {
+        loadNotifications();
+        setActionNote(CHANGED_NOTE);
+        return;
+      }
+      setActionNote('Couldn\u2019t mark that alert done. Try again.');
       return;
     }
-    setNotifications(prev => prev.filter(x => x.id !== n.id));
-    if (!n.read_at) setUnreadCount(prev => Math.max(0, prev - 1));
-    fetchCount();
+    removeDoneRow(n);
   };
 
   // A row a button closed leaves the list, and the badge is re-read.
@@ -708,6 +795,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     setNotifications(prev => prev.filter(x => x.id !== n.id));
     if (!n.read_at) setUnreadCount(prev => Math.max(0, prev - 1));
     fetchCount();
+    refreshDone();
   };
 
   // "Send to Claude" (SendToClaude): same content fence as Done, plus the admin's optional note. Success moves the row
@@ -778,6 +866,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     }
     loadNotifications();
     fetchCount();
+    if (!offer.copy) refreshDone();
     setActionNote(offer.copy ? 'Copy cancelled.' : 'Back in your bell.');
   };
 
@@ -876,65 +965,10 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     };
   }, [type, sessionReady]);
 
-  const doneSeqRef = useRef(0);
-  // more: append the page after the last one read (keyset cursor), so every
-  // done row in the window is reachable however many closed after it.
-  const loadDone = async ({ more = false } = {}) => {
-    const seq = ++doneSeqRef.current;
-    setDoneLoading(true);
-    setDoneError(null);
-    try {
-      const d = await requestJson(`${basePath}/done${more && doneNext ? `?before=${encodeURIComponent(doneNext)}` : ''}`);
-      if (seq !== doneSeqRef.current) return;
-      setDoneRows(prev => {
-        if (!more) return d.notifications || [];
-        const ids = new Set(prev.map(n => n.id));
-        return [...prev, ...(d.notifications || []).filter(n => !ids.has(n.id))];
-      });
-      setDoneNext(d.next || null);
-    } catch {
-      if (seq !== doneSeqRef.current) return;
-      setDoneError('load');
-    }
-    setDoneLoading(false);
-  };
-
-  const toggleDone = () => {
-    const next = !doneOpen;
-    setDoneOpen(next);
-    setDoneNote(null);
-    if (next) loadDone();
-  };
-
-  // Reopen puts the row back in the bell: it leaves this list once the server
-  // accepts it, then the main list and the badge are re-read. `doneAt` is the
-  // full-precision done_at token the list served for this row: the server
-  // reopens only while the row is still done by that close, so a stale list
-  // can never clear a NEWER completion. A 409 means the row changed (or is no
-  // longer reopenable): the list is re-read and a short note says so.
-  const reopenDone = async (n) => {
-    setDoneError(null);
-    setDoneNote(null);
-    try {
-      await requestJson(`${basePath}/${n.id}/reopen`, { method: 'PUT', body: JSON.stringify({ doneAt: n.done_at_token }) });
-    } catch (err) {
-      if (err?.status === 409) {
-        loadDone();
-        setDoneNote(CHANGED_NOTE);
-        return;
-      }
-      setDoneError('reopen');
-      return;
-    }
-    setDoneRows(prev => prev.filter(x => x.id !== n.id));
-    loadNotifications();
-    fetchCount();
-  };
-
   const markAllRead = async () => {
     try {
       await requestJson(`${basePath}/read-all`, { method: 'PUT' });
-    } catch { return; }
+    } catch { return false; }
     setNotifications(prev => prev.map(n => ({ ...n, read_at: n.read_at || new Date().toISOString() })));
     setUnreadCount(0);
     // Icon badge: refetch the authoritative post-mutation count — read-all
@@ -942,6 +976,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     // and clearing the icon with a fresh stamp would beat the delayed push
     // for those alerts (codex round 15). Same pattern as markRead.
     if (type === 'admin' || nativeCustomer) fetchCount();
+    return true;
   };
 
   // Group by time: Today, Yesterday, This Week, Older
@@ -1000,8 +1035,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   } : null;
   const adminDoneProps = isAdmin ? {
     isAdminRole: staffRoleFromToken() === 'admin',
-    doneOpen, toggleDone, doneLoading, doneError, doneNote, doneRows, doneNext,
-    loadDone, reopenDone, displayTitle, timeAgo,
+    ...doneProps, displayTitle, timeAgo,
   } : null;
 
   return (

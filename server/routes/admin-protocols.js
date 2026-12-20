@@ -58,13 +58,19 @@ const {
   protocolReferenceSyncIssues,
   lockDraftProtocol,
 } = require('../services/lawn-protocol-operating-layer');
-const { lawnProtocols, isBahiaGrass, bahiaHasNoProgram } = require('../services/lawn-program');
+const { lawnProtocols, lawnV13AnyGrassTrack, isBahiaGrass, bahiaHasNoProgram } = require('../services/lawn-program');
 const { stripPriceTokensFromText, deepStripPriceTokens, stripOwnerOnlyProtocolCostFields } = require('../services/protocol-reader');
 const bermudaRemoval = require('../services/lawn-bermuda-removal');
 const roundsCatchUp = require('../services/lawn-rounds-catchup');
 const { tankReferenceAcrossTanks, tanksDiffer, sprayerTestWarning } = require('../services/lawn-tank-reference');
 const { spreaderForLine } = require('../services/spreader-settings');
 const { buildTruckCardsPayload } = require('../services/truck-cards-data');
+const {
+  listFieldServices,
+  loadFieldServiceDetail,
+  pdfFilenameForService,
+  renderServiceSopPdf,
+} = require('../services/protocol-service-library');
 
 // Only a spreader card (not a hand-shaker bait, a sprayed product or a SKIP line) gets a spreader number.
 const spreaderForTankLine = (product, line, amounts) => (amounts?.application === 'spreader' && amounts.applicator === 'spreader'
@@ -2331,10 +2337,56 @@ async function attachMixRateLabelLinks(programData) {
   };
 }
 
+function validLibrarySelection({ serviceId, month, visit, grass }) {
+  return [serviceId, month, visit, grass].every(value => value == null || typeof value === 'string')
+    && (visit == null || /^[1-9]\d?$/.test(visit));
+}
+
+async function handleServiceLibraryQuery(req, res, protocols) {
+  const { services, serviceId, pdf, month, visit, grass } = req.query;
+  if (services !== '1' && pdf !== '1' && serviceId == null) return false;
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (!validLibrarySelection(req.query)) {
+    res.status(400).json({ error: 'Invalid SOP selection.' });
+    return true;
+  }
+  if (pdf === '1' || serviceId != null) {
+    if (!serviceId || !UUID_RE.test(String(serviceId))) {
+      res.status(400).json({ error: 'Valid serviceId is required.' });
+      return true;
+    }
+    const detail = await loadFieldServiceDetail(db, protocols, serviceId, { month, visit, grass });
+    if (detail.notFound) {
+      res.status(404).json({ error: 'Service not found.' });
+      return true;
+    }
+    if (pdf === '1') {
+      if (!detail.available) {
+        res.status(404).json({ error: detail.unavailableReason || 'No published SOP available for this service.' });
+        return true;
+      }
+      const buffer = await renderServiceSopPdf(detail);
+      const filename = pdfFilenameForService(detail);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('X-SOP-Service-Id', detail.service.id);
+      res.send(buffer);
+      return true;
+    }
+    res.json(protocolCatalogForViewer(req, detail));
+    return true;
+  }
+  const list = await listFieldServices(db, protocols, { month, grass });
+  const grassTracks = lawnV13AnyGrassTrack() ? [] : Object.entries(lawnProtocols()).map(([key, track]) => ({ key, name: track.name }));
+  res.json(protocolCatalogForViewer(req, { services: list, grassTracks }));
+  return true;
+}
+
 // GET /api/admin/protocols/programs — WaveGuard lawn + service-line protocols
 router.get('/programs', async (req, res, next) => {
   try {
     const protocols = require('../config/protocols.json');
+    if (await handleServiceLibraryQuery(req, res, protocols)) return;
     const { track, program } = req.query;
 
     if (program && PROGRAM_KEYS.includes(program) && protocols[program]) {

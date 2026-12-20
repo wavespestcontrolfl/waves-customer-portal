@@ -26,6 +26,7 @@ import VendorCancellationDialog from "../../components/admin/VendorCancellationD
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import "./inventoryCompact.css";
 import {
+  ConfirmDeleteDialog,
   InventorySectionHeader,
   InventoryStatsBar,
   ProductsSearchToolbar,
@@ -61,10 +62,11 @@ function adminFetch(path, options = {}) {
     ...options,
   }).then((r) => {
     if (!r.ok) {
-      // The body is kept for callers that branch on the server's code (the Restock tab's
-      // "already counted" warning); the message stays the bare status the toasts show.
+      // A refusal (4xx) carries the server's own reason; a server fault says only its
+      // status. Callers branch on status, code and details, never on the message.
       return r.json().catch(() => null).then((body) => {
-        throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status, code: body?.code, details: body });
+        const reason = r.status < 500 && typeof body?.error === "string" ? body.error : "";
+        throw Object.assign(new Error(reason || `HTTP ${r.status}`), { status: r.status, code: body?.code, details: body });
       });
     }
     return r.json();
@@ -281,6 +283,19 @@ function inventoryBookmarkGroup(tab) {
   };
 }
 
+// Sections that take only the toast and the header-count refresh.
+const PLAIN_TABS = {
+  lawnFacts: LawnFactsTab,
+  lawnContent: LawnContentModulesTab,
+  "price-sync": PriceSyncTab,
+  registry: RegistryTab,
+  vendors: VendorsTab,
+  approvals: ApprovalsTab,
+  limits: ReorderLimitsTab,
+  "unit-review": UnitReviewTab,
+  margins: MarginsTab,
+  scrape: ScrapeTab,
+};
 export default function InventoryPage() {
   const { lastMutation } = useIntelligenceBarActions();
   const inventoryRefresh =
@@ -361,6 +376,7 @@ export default function InventoryPage() {
     setTimeout(() => setToast(""), 3500);
   }, []);
 
+  const PlainTab = PLAIN_TABS[tab];
   const visibleTabs = visibleGroups.flatMap((g) => g.tabs);
   const leafLabel = (key) => {
     if (key === "approvals" && stats?.approvals?.pending > 0)
@@ -388,21 +404,10 @@ export default function InventoryPage() {
           <LoadRetry what="inventory stats" error={statsError} onRetry={() => { setStatsError(null); loadStats(); }} />
         </div>
       )}
-      {tab !== "products" && (
-        <InventoryStatsBar
-          stats={stats}
-          tab={tab}
-          isAdminRole={isAdminRole}
-          onSelectProductFilter={(nextFilter) => {
-            setTab("products");
-            setProductFilter(nextFilter);
-          }}
-          onSelectTab={setTab}
-        />
-      )}
-      {tab === "products" && (
+      {tab === "products" ? (
         <ProductsTab
           refreshId={inventoryRefresh}
+          onUpdate={loadStats}
           initialSearch={searchParams.get("search") || ""}
           initialProductId={searchParams.get("productId")}
           showToast={showToast}
@@ -414,15 +419,19 @@ export default function InventoryPage() {
           stats={stats}
           canAuthor={isAdminRole}
         />
+      ) : (
+        <InventoryStatsBar
+          stats={stats}
+          tab={tab}
+          isAdminRole={isAdminRole}
+          onSelectProductFilter={(nextFilter) => {
+            setTab("products");
+            setProductFilter(nextFilter);
+          }}
+          onSelectTab={setTab}
+        />
       )}
-      {tab === "lawnFacts" && <LawnFactsTab showToast={showToast} />}
-      {tab === "lawnContent" && <LawnContentModulesTab showToast={showToast} />}
-      {tab === "price-sync" && <PriceSyncTab showToast={showToast} />}
-      {tab === "registry" && <RegistryTab showToast={showToast} />}
-      {tab === "vendors" && <VendorsTab showToast={showToast} />}
-      {tab === "approvals" && (
-        <ApprovalsTab showToast={showToast} onUpdate={loadStats} />
-      )}
+      {PlainTab && <PlainTab showToast={showToast} onUpdate={loadStats} />}
       {tab === "protocols" && (
         <ProtocolsTab
           showToast={showToast}
@@ -442,8 +451,6 @@ export default function InventoryPage() {
           canAuthor={isAdminRole}
         />
       )}
-      {tab === "limits" && <ReorderLimitsTab showToast={showToast} onUpdate={loadStats} />}
-      {tab === "unit-review" && <UnitReviewTab showToast={showToast} />}
       {tab === "restock" && (
         <RestockRequestsTab
           showToast={showToast}
@@ -453,11 +460,8 @@ export default function InventoryPage() {
           requestId={searchParams.get("requestId")}
         />
       )}
-      {tab === "margins" && <MarginsTab showToast={showToast} />}
-      {tab === "scrape" && <ScrapeTab showToast={showToast} />}
       {toast && (
         <ActionFeedback className="fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] right-[calc(20px+env(safe-area-inset-right,0px))] z-[300] max-w-[calc(100vw-40px)] pointer-events-none rounded-md border-hairline border-zinc-200 bg-white px-3.5 py-3 shadow-lg">
-          {" "}
           {toast}
         </ActionFeedback>
       )}
@@ -2396,6 +2400,7 @@ function UnitReviewTab({ showToast }) {
 // ══════════════════════════════════════════════════════════════
 export function ProductsTab({
   refreshId,
+  onUpdate,
   initialSearch = "",
   initialProductId = null,
   showToast,
@@ -2502,6 +2507,11 @@ export function ProductsTab({
       loadSequence.current += 1;
     };
   }, [load, refreshId]);
+  // After a write: the list, and the header counts it may have moved.
+  const reload = () => {
+    load();
+    onUpdate?.();
+  };
 
   const savePrice = async (productId, vendorId, price, quantity) => {
     try {
@@ -2516,10 +2526,16 @@ export function ProductsTab({
         }),
       });
       showToast("Price saved");
-      load();
+      reload();
     } catch (e) {
       showToast(`Failed: ${e.message}`);
     }
+  };
+  const deleteProduct = async (product) => {
+    await adminFetch(`/admin/inventory/${product.id}`, { method: "DELETE" });
+    showToast(`Deleted ${product.name}`);
+    setDeleting(null);
+    reload();
   };
   const startEdit = (p, e) => {
     e && e.stopPropagation();
@@ -2563,9 +2579,9 @@ export function ProductsTab({
       });
       showToast("Product updated");
       setEditing(null);
-      load();
+      reload();
     } catch (e) {
-      const stockMoved = e.message === "HTTP 409";
+      const stockMoved = e.status === 409;
       showToast(
         stockMoved
           ? "Stock changed after you opened this product. Edit it again to see the current count."
@@ -2757,7 +2773,7 @@ export function ProductsTab({
                     lowStockThreshold: "",
                   });
                   setShowAddForm(false);
-                  load();
+                  reload();
                 } catch (e) {
                   showToast("Failed: " + e.message);
                 }
@@ -2799,6 +2815,14 @@ export function ProductsTab({
             {products.map((p) => {
               const isEditing = editing === p.id;
               const isExpanded = expanded === p.id && !isEditing;
+              const textCell = (field, width, shown) => isEditing ? (
+                <Input
+                  value={editForm[field]}
+                  onChange={(e) => setEditForm((f) => ({ ...f, [field]: e.target.value }))}
+                  onClick={(e) => e.stopPropagation()}
+                  className={width}
+                />
+              ) : shown;
               return [
                 <TR
                   key={p.id}
@@ -2808,89 +2832,19 @@ export function ProductsTab({
                   className={cn("inv-product-row", isEditing ? "cursor-default bg-zinc-100" : "cursor-pointer", isExpanded && "bg-zinc-50")}
                 >
                   <TD className="inv-cell-name font-medium text-zinc-900" data-label="Product">
-                    {isEditing ? (
-                      <Input
-                        value={editForm.name}
-                        onChange={(e) =>
-                          setEditForm((f) => ({
-                            ...f,
-                            name: e.target.value,
-                          }))
-                        }
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-full"
-                      />
-                    ) : (
-                      <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />
-                    )}
+                    {textCell("name", "w-full", <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />)}
                   </TD>
                   <TD className="inv-cell-category" data-label="Category">
-                    {isEditing ? (
-                      <Input
-                        value={editForm.category}
-                        onChange={(e) =>
-                          setEditForm((f) => ({
-                            ...f,
-                            category: e.target.value,
-                          }))
-                        }
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-[100px]"
-                      />
-                    ) : (
-                      <Badge tone="neutral">{p.category}</Badge>
-                    )}
+                    {textCell("category", "w-[100px]", <Badge tone="neutral">{p.category}</Badge>)}
                   </TD>
                   <TD className="inv-cell-ingredient text-ink-secondary" data-label="Active Ingredient">
-                    {isEditing ? (
-                      <Input
-                        value={editForm.activeIngredient}
-                        onChange={(e) =>
-                          setEditForm((f) => ({
-                            ...f,
-                            activeIngredient: e.target.value,
-                          }))
-                        }
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-full"
-                      />
-                    ) : (
-                      p.activeIngredient || "—"
-                    )}
+                    {textCell("activeIngredient", "w-full", p.activeIngredient || "—")}
                   </TD>
                   <TD className="inv-cell-moa text-ink-secondary" data-label="MOA">
-                    {isEditing ? (
-                      <Input
-                        value={editForm.moaGroup}
-                        onChange={(e) =>
-                          setEditForm((f) => ({
-                            ...f,
-                            moaGroup: e.target.value,
-                          }))
-                        }
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-[80px]"
-                      />
-                    ) : (
-                      p.moaGroup || "—"
-                    )}
+                    {textCell("moaGroup", "w-[80px]", p.moaGroup || "—")}
                   </TD>
                   <TD className="inv-cell-size" data-label="Size">
-                    {isEditing ? (
-                      <Input
-                        value={editForm.containerSize}
-                        onChange={(e) =>
-                          setEditForm((f) => ({
-                            ...f,
-                            containerSize: e.target.value,
-                          }))
-                        }
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-[80px]"
-                      />
-                    ) : (
-                      p.containerSize || "—"
-                    )}
+                    {textCell("containerSize", "w-[80px]", p.containerSize || "—")}
                   </TD>
                   <TD nums className="inv-cell-stock" data-label="Stock">
                     {isEditing ? (
@@ -2997,42 +2951,12 @@ export function ProductsTab({
                             >
                               Edit
                             </Button>
-                            {deleting === p.id ? (
-                              <>
-                                {" "}
-                                <Button
-                                  onClick={async () => {
-                                    try {
-                                      await adminFetch(
-                                      `/admin/inventory/${p.id}`,
-                                      { method: "DELETE" },
-                                    );
-                                      showToast("Deleted");
-                                      load();
-                                    } catch {
-                                      showToast("Delete failed");
-                                    }
-                                    setDeleting(null);
-                                  }}
-                                  variant="danger"
-                                >
-                                  Yes
-                                </Button>{" "}
-                                <Button
-                                  onClick={() => setDeleting(null)}
-                                  variant="secondary"
-                                >
-                                  No
-                                </Button>{" "}
-                              </>
-                            ) : (
-                              <Button
-                                onClick={() => setDeleting(p.id)}
-                                variant="secondary"
-                              >
-                                Delete
-                              </Button>
-                            )}
+                            <Button
+                              onClick={() => setDeleting(p)}
+                              variant="secondary"
+                            >
+                              Delete
+                            </Button>
                           </>
                         ))}
                       {isExpanded && (
@@ -3054,7 +2978,7 @@ export function ProductsTab({
                         labelPipelineEnabled={labelPipelineEnabled}
                         labelRatesEnabled={labelRatesEnabled}
                         onSave={savePrice}
-                        onInventoryChanged={load}
+                        onInventoryChanged={reload}
                         showToast={showToast}
                       />{" "}
                     </TD>
@@ -3065,6 +2989,16 @@ export function ProductsTab({
           </TBody>
         </Table>{" "}
       </div>
+      {deleting && (
+        <ConfirmDeleteDialog
+          title={`Delete ${deleting.name}?`}
+          action="Delete product"
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => deleteProduct(deleting)}
+        >
+          This also deletes its vendor prices and price history. It cannot be undone.
+        </ConfirmDeleteDialog>
+      )}
       {products.length === 0 && (
         <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
           No products found
@@ -5299,6 +5233,11 @@ const DEFAULT_PROTOCOL_SERVICE = {
   rodent: "Rodent Control",
   tree_shrub: "Tree & Shrub",
 };
+function protocolLibraryHref(serviceLine) {
+  const category = { pest: "pest_control", lawn: "lawn_care" }[serviceLine] || serviceLine;
+  return `/admin/dispatch?tab=protocols&category=${encodeURIComponent(category)}`;
+}
+
 function ProtocolsTab({
   showToast,
   initialServiceLine = "all",
@@ -5336,7 +5275,7 @@ function ProtocolsTab({
     try {
       const [sData, pData, hData] = await Promise.all([
         adminFetch("/admin/inventory/service-usage"),
-        adminFetch("/admin/inventory?limit=200"),
+        adminFetch("/admin/inventory?limit=1000"),
         adminFetch("/admin/inventory/protocol-health").catch(() => null),
       ]);
       setServices(sData.services || []);
@@ -5407,16 +5346,12 @@ function ProtocolsTab({
       showToast(`Failed: ${e.message}`);
     }
   };
-  const deleteRow = async (id) => {
-    try {
-      await adminFetch(`/admin/inventory/service-usage/${id}`, {
-        method: "DELETE",
-      });
-      showToast("Removed");
-      load();
-    } catch (e) {
-      showToast(`Failed: ${e.message}`);
-    }
+  const [removing, setRemoving] = useState(null);
+  const deleteRow = async () => {
+    await adminFetch(`/admin/inventory/service-usage/${removing.id}`, { method: "DELETE" });
+    showToast("Removed");
+    setRemoving(null);
+    load();
   };
   const addRow = async (serviceType) => {
     if (!newRow.productId) {
@@ -5621,13 +5556,13 @@ function ProtocolsTab({
                     )}
                     <Button
                       onClick={() => {
-                        window.location.href = "/admin/dispatch?tab=protocols";
+                        window.location.href = protocolLibraryHref(line.serviceLine);
                       }}
                       variant={
                         line.templateCount === 0 ? "danger" : "secondary"
                       }
                     >
-                      Templates
+                      Service SOPs
                     </Button>{" "}
                   </div>{" "}
                 </Card>
@@ -5694,14 +5629,9 @@ function ProtocolsTab({
           />{" "}
         </Card>
       )}
-      {services.length === 0 && !showAdd && (
+      {visibleServices.length === 0 && !showAdd && (
         <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
-          No protocols defined yet.
-        </Card>
-      )}
-      {services.length > 0 && visibleServices.length === 0 && !showAdd && (
-        <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
-          No protocols in this service category yet.
+          No protocols yet.
         </Card>
       )}
       {visibleServices.map((svc) => {
@@ -5881,7 +5811,7 @@ function ProtocolsTab({
                           {p.isPrimary && <Badge tone="neutral">Primary</Badge>}
                         </TD>
                         <TD nums>
-                          {p.usageAmount} {p.usageUnit}
+                          {p.usageAmount ?? "—"} {p.usageUnit}
                         </TD>
                         <TD nums>{p.usagePer1000sf || "—"}</TD>
                         <TD nums>
@@ -5895,13 +5825,12 @@ function ProtocolsTab({
                         <TD title={p.costWarning || ""}>
                           {costSourceLabel(p)}
                         </TD>
-                        <TD>{p.isPrimary ? "" : ""}</TD>
+                        <TD />
                         <TD className="text-ink-secondary max-w-[200px] overflow-hidden whitespace-nowrap text-ellipsis">
                           {p.notes || "—"}
                         </TD>
                         <TD className="w-[80px]">
                           <div className="flex gap-[4px]">
-                            {" "}
                             <Button
                               onClick={() => startEdit(p)}
                               variant="secondary"
@@ -5909,7 +5838,8 @@ function ProtocolsTab({
                               Edit
                             </Button>{" "}
                             <Button
-                              onClick={() => deleteRow(p.id)}
+                              aria-label={`Remove ${p.productName}`}
+                              onClick={() => setRemoving({ ...p, serviceType: svc.serviceType })}
                               variant="danger"
                             >
                               ×
@@ -5924,7 +5854,6 @@ function ProtocolsTab({
             </div>
             {showAdd === svc.serviceType && (
               <Card className="mt-[8px] p-3 bg-zinc-50">
-                {" "}
                 <AddProtocolRow
                   products={products}
                   newRow={newRow}
@@ -5938,6 +5867,16 @@ function ProtocolsTab({
           </Card>
         );
       })}
+      {removing && (
+        <ConfirmDeleteDialog
+          title={`Remove ${removing.productName} from ${removing.serviceType}?`}
+          action="Remove product"
+          onCancel={() => setRemoving(null)}
+          onConfirm={deleteRow}
+        >
+          Its amounts and notes for this service are deleted. It cannot be undone.
+        </ConfirmDeleteDialog>
+      )}
     </div>
   );
 }
