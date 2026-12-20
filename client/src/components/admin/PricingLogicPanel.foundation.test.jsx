@@ -50,11 +50,7 @@ describe("PricingLogicPanel foundation", () => {
 
     renderPanel("?service=history");
 
-    const expectedTimestamp = new Date(changedAt).toLocaleString(undefined, {
-      year: "numeric", month: "short", day: "numeric", hour: "2-digit",
-      minute: "2-digit", second: "2-digit",
-    });
-    expect(await screen.findByText(expectedTimestamp)).toBeInTheDocument();
+    expect(await screen.findByText("Sep 12, 2026, 03:08:09 PM")).toBeInTheDocument(); // Eastern, on any machine
   });
 
   it("says the one-time pest floor and multiple price only quotes made before 11-26 (new quotes use fixed numbers)", async () => {

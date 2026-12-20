@@ -88,8 +88,8 @@ describe("Prices list", () => {
     expect(screen.getByRole("heading", { level: 2, name: label })).toBeInTheDocument();
   });
 
-  // The German roach price is not a setting on this page.
-  it.each(["commercial_pest", "german_roach"])("shows the whole list for a %s line, which has no settings here, and drops the flag once a service is chosen", async (key) => {
+  // German roach and stinging insect prices are not settings on this page.
+  it.each(["commercial_pest", "german_roach", "stinging"])("shows the whole list for a %s line, which has no settings here, and drops the flag once a service is chosen", async (key) => {
     renderPanel(`?service=${key}&focus=margin`);
     expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Pest" }));

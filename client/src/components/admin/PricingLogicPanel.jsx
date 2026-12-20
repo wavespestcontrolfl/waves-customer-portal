@@ -68,7 +68,7 @@ const SERVICE_OF_QUOTE_LINE = {
   rodent_bait: "rodent", rodent_bait_setup: "rodent", rodent_trapping: "rodent", rodent_sanitation: "rodent", rodent_dead_animal_removal: "rodent",
   one_time_pest: "one_time", one_time_lawn: "one_time", one_time_mosquito: "one_time", area_addon: "one_time",
   bora_care: "one_time", pre_slab_termidor: "one_time", pre_slab_termiticide: "one_time", trenching: "one_time",
-  exclusion: "one_time", flea: "one_time", stinging: "one_time",
+  exclusion: "one_time", flea: "one_time",
 };
 const serviceFromParam = (param) => SERVICE_LABELS[param] ? param : SERVICE_OF_QUOTE_LINE[param] || null;
 
