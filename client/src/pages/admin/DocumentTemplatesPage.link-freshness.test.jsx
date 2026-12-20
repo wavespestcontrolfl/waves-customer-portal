@@ -313,4 +313,33 @@ describe("Contracts Templates search-only list & direct send flow", () => {
       { key: "custom.zone", type: "text" },
     ]);
   });
+
+  it("uses blank search inputs with accessible labels, shared primary actions, ghost toggles, and preserved channel selection", async () => {
+    const templateSearch = screen.getByLabelText("Search templates");
+    expect(templateSearch).toHaveAttribute("type", "search");
+    expect(templateSearch).not.toHaveAttribute("placeholder");
+
+    const newButton = screen.getByRole("button", { name: "New template" });
+    expect(newButton).toHaveClass("ui-btn-primary");
+    expect(newButton).not.toHaveClass("ui-btn-secondary");
+
+    fireEvent.click(screen.getByRole("button", { name: /Bora-Care Treatment Agreement/ }));
+    await screen.findByLabelText("Treatment date");
+
+    const customerSearch = screen.getByLabelText("Customer");
+    expect(customerSearch).toHaveAttribute("type", "search");
+    expect(customerSearch).not.toHaveAttribute("placeholder");
+
+    expect(screen.getByRole("button", { name: "Edit" })).toHaveClass("ui-btn-primary");
+    expect(screen.getByRole("button", { name: "Today" })).toHaveClass("ui-btn-primary");
+    expect(screen.getByRole("button", { name: "Send email" })).toHaveClass("ui-btn-primary");
+
+    const addressToggle = screen.getByRole("button", { name: /Different service address\?/ });
+    expect(addressToggle).not.toHaveClass("ui-btn-primary");
+    expect(addressToggle).not.toHaveClass("ui-btn-secondary");
+
+    const emailChoice = screen.getByRole("button", { name: "Email" });
+    expect(emailChoice).toHaveAttribute("aria-pressed", "true");
+    expect(emailChoice).not.toHaveClass("ui-btn-primary");
+  });
 });

@@ -34,8 +34,12 @@ describe("ContractsPage", () => {
     await renderHub();
 
     expect(screen.getByRole("heading", { level: 1, name: "Contracts" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Templates" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: "Requests" })).not.toHaveAttribute("aria-current");
+    const templatesTab = screen.getByRole("button", { name: "Templates" });
+    const requestsTab = screen.getByRole("button", { name: "Requests" });
+    expect(templatesTab).toHaveAttribute("aria-current", "page");
+    expect(templatesTab).toHaveClass("ui-workspace-nav-action");
+    expect(templatesTab).not.toHaveClass("ui-btn-primary");
+    expect(requestsTab).not.toHaveAttribute("aria-current");
     expect(screen.queryByRole("navigation", { name: "Template category" })).not.toBeInTheDocument();
     expect(screen.getByText("Templates workspace")).toBeInTheDocument();
   });
