@@ -58,4 +58,17 @@ describe('shared overlay click boundaries', () => {
     expect(screen.queryByRole('dialog', { name: 'Child' })).not.toBeInTheDocument();
     expect(ancestor).not.toHaveBeenCalled();
   });
+
+  it('lets the page scroll again when a sheet and the popup inside it close together', () => {
+    const sheets = (inner) => (
+      <Sheet open onClose={() => {}} ariaLabel="Parent">
+        <Sheet open={inner} onClose={() => {}} ariaLabel="Child">Details</Sheet>
+      </Sheet>
+    );
+    const { rerender, unmount } = render(sheets(false));
+    rerender(sheets(true)); // the inner sheet opens after the outer one did
+    expect(document.body).toHaveStyle({ overflow: 'hidden' });
+    unmount();
+    expect(document.body.style.overflow).toBe('');
+  });
 });

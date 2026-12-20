@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { createPortal } from 'react-dom';
+import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useModalFocus from '../../hooks/useModalFocus';
 import { cn } from './cn';
 import { useUiDensity } from './UiSurface';
@@ -10,12 +11,7 @@ export function Sheet({ open, onClose, children, width = 'md', className, ariaLa
   const panelRef = useModalFocus(open, onClose);
   const density = useUiDensity();
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = previousOverflow; };
-  }, [open]);
+  useLockBodyScroll(open);
 
   if (!open && !keepMounted) return null;
 
