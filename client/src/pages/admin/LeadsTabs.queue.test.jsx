@@ -564,6 +564,26 @@ describe('Actions on an open lead', () => {
     expect(seen('/consultation-link')).toBe(checks);
   });
 
+  it('asks a failed consultation check again on the next refresh, with the reason on screen meanwhile', async () => {
+    const timers = vi.spyOn(window, 'setInterval');
+    serveLead({}, { consultationLinksEnabled: true });
+    const served = fetch.getMockImplementation();
+    const retry = deferred();
+    const failed = { ok: false, status: 503, clone: () => failed, json: async () => ({ error: 'Check failed' }) };
+    const answers = [Promise.resolve(failed), retry.promise];
+    fetch.mockImplementation((url, opts) => String(url).includes('/consultation-link') ? answers.shift() : served(url, opts));
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    const link = within(await actionRow()).getByRole('button', { name: 'Send consultation link' });
+    expect(await screen.findByText('Check failed')).toBeVisible();
+    await act(async () => { await timers.mock.calls.filter(([, ms]) => ms === 10_000).at(-1)[0](); });
+    await waitFor(() => expect(answers).toHaveLength(0));
+    expect(screen.getByText('Check failed')).toBeVisible();
+    await act(async () => retry.resolve({ ok: true, json: async () => ({ enabled: true, available: true }) }));
+    expect(link).toBeEnabled();
+    expect(screen.queryByText('Check failed')).toBeNull();
+  });
+
   it('offers no consultation link on a closed lead', async () => {
     serveLead({ status: 'won' }, { consultationLinksEnabled: true });
     const served = fetch.getMockImplementation();

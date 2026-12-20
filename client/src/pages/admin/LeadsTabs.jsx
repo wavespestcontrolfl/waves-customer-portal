@@ -1468,7 +1468,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // never probe availability while it is off.
   const [consultationGate, setConsultationGate] = useState(null);
   const loadConsultationLink = useCallback(async (leadId) => {
-    setConsultationLinks((m) => ({ ...m, [leadId]: { loading: true } }));
+    // A re-check keeps the last reason on screen until the new answer lands.
+    setConsultationLinks((m) => ({ ...m, [leadId]: { ...m[leadId], loading: true, recheck: false } }));
     try {
       const data = await adminFetch(`/admin/leads/${leadId}/consultation-link`);
       setConsultationLinks((m) => ({ ...m, [leadId]: { loading: false, ...data } }));
@@ -1551,9 +1552,11 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         // A list reload follows every lead edit on this page — drop cached
         // availability so the expanded row re-probes against the edited lead
         // (Codex #4709 r7 P2). An in-flight mint keeps its entry. The 10-second
-        // refresh keeps them all: a re-probe would grey the button out under a
-        // finger, and the server checks again on Send.
-        setConsultationLinks((m) => Object.fromEntries(Object.entries(m).filter(([, v]) => silent || v?.minting)));
+        // refresh keeps a ready link, so the button does not grey out under a
+        // finger, and asks a "no" or a failed check again (see the probe below).
+        setConsultationLinks((m) => Object.fromEntries(Object.entries(m)
+          .filter(([, v]) => silent || v?.minting)
+          .map(([id, v]) => [id, v.available || v.loading || v.minting ? v : { ...v, recheck: true }])));
         hasLoadedLeadsRef.current = true;
         setPipelineLoadState("success");
       } catch (e) {
@@ -1804,7 +1807,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // covers the ?lead= deep link (which expands before the list loads) and
   // any row expanded before the first list response.
   useEffect(() => {
-    if (consultationGate !== true || !expandedLead || consultationLinks[expandedLead]) return;
+    const link = consultationLinks[expandedLead];
+    if (consultationGate !== true || !expandedLead || (link && !link.recheck)) return;
     loadConsultationLink(expandedLead);
   }, [consultationGate, expandedLead, consultationLinks, loadConsultationLink]);
 
