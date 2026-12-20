@@ -35,7 +35,7 @@ export default function Customer360Activity({ timeline, filter, onFilter, search
       <div className="c360-activity-toolbar">
         <label className="c360-search-field c360-activity-search">
           <Search size={17} aria-hidden="true" />
-          <Input type="search" value={search} onChange={(event) => onSearch(event.target.value)} maxLength={200} aria-label="Search activity" placeholder="Search activity…" className="!pl-9 !text-16" />
+          <Input type="search" value={search} onChange={(event) => onSearch(event.target.value)} maxLength={200} aria-label="Search activity" className="!pl-9 !text-16" />
         </label>
         <Select className="c360-activity-filter !w-auto !max-w-full" aria-label="Filter activity" value={filter} onChange={(event) => onFilter(event.target.value)}>
           <option value="all">All activity</option>

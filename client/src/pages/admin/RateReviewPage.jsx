@@ -18,6 +18,7 @@ import RateReviewSendPanel from "../../components/admin/RateReviewSendPanel";
 import {
   ActionFeedback, Badge, Button, Card, CardBody, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle,
   Field, Input, Select, Sheet, SheetBody, SheetHeader, Table, TBody, TD, TH, THead, TR, Textarea, UiSurface,
+  SearchInput,
 } from "../../components/ui";
 
 const NOTICE_DAYS = 30;
@@ -309,9 +310,7 @@ function BatchControls({ batches, selectedKey, onSelectBatch, batchDisabled, que
             {batches.map((b) => <option key={b.batch_key} value={b.batch_key}>{batchOptionLabel(b)}</option>)}
           </Select>
         </Field>
-        <Field label="Search">
-          <Input type="search" value={query} onChange={(e) => onQuery(e.target.value)} />
-        </Field>
+        <SearchInput className="self-end" value={query} onChange={(e) => onQuery(e.target.value)} />
         <Field label="Cost block" help="The paragraph the letter prints under what changed this year.">
           <Button variant="secondary" className="w-full justify-between font-normal" onClick={onCostBlock}>
             <span className="truncate">{costBlockStatus(config)}</span>

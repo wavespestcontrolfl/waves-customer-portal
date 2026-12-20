@@ -418,7 +418,7 @@ describe('a WDO line in the modal', () => {
     // stacking stores part of that price on the line, and the WDO filing reads it as paid).
     fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '50' } });
     await waitFor(() => expect(hint()?.textContent).toBe(`Catalog price: $250.00. ${note}`));
-    fireEvent.focus(screen.getByPlaceholderText(/Search discounts for One-Time Pest/));
+    fireEvent.focus(screen.getByLabelText(/Search discounts for One-Time Pest/));
     fireEvent.click(await screen.findByRole('button', { name: /Free add-on/ }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Remove discount' })).toBeTruthy());
     expect(hint()?.textContent).toBe(`Catalog price: $250.00. ${note}`);

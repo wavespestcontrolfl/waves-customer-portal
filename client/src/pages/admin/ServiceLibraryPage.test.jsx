@@ -184,7 +184,7 @@ describe("ServiceLibraryPage hub", () => {
 
     expect(
       screen.getByRole("searchbox", { name: "Search services" }),
-    ).toHaveAttribute("placeholder", "Search services...");
+    ).not.toHaveAttribute("placeholder");
     expect(
       screen.getByRole("button", { name: /Recurring/ }),
     ).toBeInTheDocument();

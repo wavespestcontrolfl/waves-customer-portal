@@ -6,6 +6,7 @@
 // responsible for prompting for a price when pricing_type is variable/quoted.
 
 import { buttonStyles } from '../ui/Button';
+import { SearchInput } from '../ui/SearchInput';
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { cleanSearchInput } from '@search-query';
@@ -96,17 +97,13 @@ export default function MobileServicePickerSheet({
       </div>
 
       <div className="px-4 pt-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))] mx-auto" style={{ maxWidth: 640 }}>
-        <div className="relative mb-3">
-          <span aria-hidden className="absolute left-4 top-1/2 -translate-y-1/2 text-ink-tertiary" style={{ fontSize: 14 }}>⌕</span>
-          <input
-            type="search"
-            inputMode="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            aria-label="Search"
-            className="block w-full bg-white text-16 text-ink-primary border border-hairline border-zinc-200 rounded-[10px] h-12 pl-10 pr-4 focus:outline-none focus:ring-2 focus:ring-zinc-900"
-          />
-        </div>
+        <SearchInput
+          className="mb-3"
+          inputMode="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          aria-label="Search"
+        />
 
         {loading ? (
           <div className="p-10 text-center text-ink-secondary" style={{ fontSize: 14 }}>Loading…</div>

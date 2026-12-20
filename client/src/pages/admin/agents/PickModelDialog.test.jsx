@@ -59,9 +59,9 @@ describe("PickModelDialog", () => {
     expect(await screen.findByText(/live provider search is off here/)).toBeInTheDocument();
     expect(screen.getByText("Claude Opus 5")).toBeInTheDocument();
     expect(screen.queryByText("GPT-5.6 Terra")).toBeNull();
-    fireEvent.change(screen.getByPlaceholderText(/fable 5.1/), { target: { value: "opus" } });
+    fireEvent.change(screen.getByLabelText(/^(Search|Filter) /), { target: { value: "opus" } });
     expect(screen.getByText("Claude Opus 5")).toBeInTheDocument();
-    fireEvent.change(screen.getByPlaceholderText(/fable 5.1/), { target: { value: "nothing matches this" } });
+    fireEvent.change(screen.getByLabelText(/^(Search|Filter) /), { target: { value: "nothing matches this" } });
     expect(screen.queryByText("Claude Opus 5")).toBeNull();
     expect(screen.getByText(/No model matches/)).toBeInTheDocument();
     // Never hit the live search endpoint, in browse mode or once typed.
@@ -76,7 +76,7 @@ describe("PickModelDialog", () => {
     render(<PickModelDialog target={catalogOnlyTarget} catalog={catalog} onClose={() => {}} onPick={vi.fn()} />);
     expect(await screen.findByText("Claude Opus 5")).toBeInTheDocument();
     expect(screen.queryByText("Claude Discovered 9")).toBeNull();
-    fireEvent.change(screen.getByPlaceholderText(/fable 5.1/), { target: { value: "discovered" } });
+    fireEvent.change(screen.getByLabelText(/^(Search|Filter) /), { target: { value: "discovered" } });
     expect(screen.queryByText("Claude Discovered 9")).toBeNull();
   });
 });

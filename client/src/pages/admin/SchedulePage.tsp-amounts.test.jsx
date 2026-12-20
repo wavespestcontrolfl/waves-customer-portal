@@ -54,7 +54,7 @@ async function mount(service, catalog) {
 }
 
 async function pick(product) {
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: product.name } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: product.name } });
   fireEvent.click(await screen.findByText(product.name));
 }
 

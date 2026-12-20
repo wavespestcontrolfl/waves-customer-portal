@@ -345,7 +345,6 @@ export default function PayersPage() {
           <Search size={17} strokeWidth={1.9} className="money-search-icon" aria-hidden="true" />
           <Input
             className="money-search-input"
-            placeholder="Name, company or billing email"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />

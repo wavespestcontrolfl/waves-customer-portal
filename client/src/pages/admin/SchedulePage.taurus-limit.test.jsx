@@ -103,7 +103,7 @@ it('unknown count (no key, null, or a failed request): seeds the mix without Tau
 it('adding Taurus back by hand when none fits warns (the left-out line gives way to the warning)', async () => {
   await openPanel({ taurusYearly: FULL });
   await screen.findByText('LESCO Crosscheck Plus');
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: 'Taurus' } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Taurus' } });
   fireEvent.click(await screen.findByText('Taurus SC'));
   await waitFor(() => expect(screen.getByText("Over the label's yearly Taurus limit at this home.")).toBeTruthy());
   expect(screen.queryByText(/Taurus left out/)).toBeNull();
@@ -112,7 +112,7 @@ it('adding Taurus back by hand when none fits warns (the left-out line gives way
 it('adding Taurus back by hand when the count is unknown keeps a warn-only unknown-history notice', async () => {
   await openPanel({ taurusYearly: null });
   await screen.findByText('LESCO Crosscheck Plus');
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: 'Taurus' } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Taurus' } });
   fireEvent.click(await screen.findByText('Taurus SC'));
   await waitFor(() => expect(screen.getByText("This year's Taurus count is unavailable. Confirm this home is still within the label's yearly limit before applying.")).toBeTruthy());
 });
@@ -127,7 +127,7 @@ it('termite treatment visit does not show perimeter-pest Taurus warnings when Ta
       onSubmit={vi.fn().mockResolvedValue({})}
     />);
   });
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: 'Taurus' } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Taurus' } });
   fireEvent.click(await screen.findByText('Taurus SC'));
   expect(screen.queryByText(/yearly Taurus limit/i)).toBeNull();
   expect(screen.queryByText(/Taurus count is unavailable/i)).toBeNull();

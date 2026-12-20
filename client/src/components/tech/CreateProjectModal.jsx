@@ -5,6 +5,7 @@ import { cleanSearchInput } from '@search-query';
 import { ServicePickerSubtitle, TermiteInspectionHint } from '../schedule/ServiceSearchResults';
 import { useFieldPortalClass } from './fieldPortal';
 import { createPortal } from 'react-dom';
+import { InlineSearchInput } from '../InlineSearchInput';
 import useIsMobile from '../../hooks/useIsMobile';
 import { adminFetch } from '../../lib/adminFetch';
 import { readCollectionHold } from '../../hooks/useCollectionHold';
@@ -2645,11 +2646,11 @@ export default function CreateProjectModal({
               </div>
             ) : (
               <>
-                <input
+                <InlineSearchInput
                   type="text"
                   value={customerQuery}
                   onChange={(e) => setCustomerQuery(e.target.value)}
-                  placeholder="Search by name, phone, or email"
+                  aria-label="Search customers by name, phone, or email" wrapStyle={{ color: P.text }}
                   style={inputStyle}
                 />
                 {customerSearchFailed && (
@@ -2714,7 +2715,6 @@ export default function CreateProjectModal({
                   type="text"
                   value={title}
                   onChange={(e) => { setTitle(e.target.value); setServiceSearch(e.target.value); }}
-                  placeholder="Search services, e.g. Rodent Trapping"
                   style={inputStyle}
                 />
                 {(serviceLoading || serviceResults.length > 0) && (

@@ -38,7 +38,7 @@ const setup = async (route = "/admin/communications") => {
 };
 const bodies = (path) => fetch.mock.calls.filter(([url]) => String(url).endsWith(path)).map(([, init]) => JSON.parse(init.body));
 const messageBox = () => screen.getByRole("textbox", { name: "Text message" });
-const recipientBox = () => screen.getByPlaceholderText("Search by name or enter phone number…");
+const recipientBox = () => screen.getByLabelText("Search by name or enter phone number");
 const type = (text) => fireEvent.change(messageBox(), { target: { value: text } });
 const send = async () => { fireEvent.click(screen.getByRole("button", { name: "Send", exact: true })); await tick(); };
 
@@ -145,7 +145,7 @@ it("drops the previous person's suggested reply as soon as the recipient changes
 });
 
 const searchFor = async (text) => {
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: text } });
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: text } });
   await tick();
 };
 const whole = () => [

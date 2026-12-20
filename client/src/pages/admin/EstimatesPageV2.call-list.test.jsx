@@ -324,7 +324,6 @@ it("(mobile) the status-pills flag loading after the link keeps Call today; afte
   flags.estimates_v2_status_pills = true; // the flag resolves after mount
   rerenderSame();
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-  fireEvent.click(screen.getByRole("button", { name: /^Filter: / }));
   fireEvent.click(await screen.findByText(/^All \(\d+\)$/));
   await waitFor(() => expect(rowIds(container)).toContain("v-1h"));
   flags.estimates_v2_status_pills = false; // a flag refetch flips it again
@@ -367,7 +366,6 @@ it.each([
   flags.estimates_v2_status_pills = pills;
   const { container } = renderPage(390);
   await screen.findByText("Fresh View");
-  fireEvent.click(screen.getByRole("button", { name: /^Filter: / }));
   expect(await screen.findByText(/^Pick reason \(1\)$/)).toBeInTheDocument();
   fireEvent.click(screen.getByText(/^Call today \(2\)$/));
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
@@ -392,7 +390,6 @@ it.each([
 
   renderPage(390);
   await screen.findByText("Portal Quote");
-  fireEvent.click(screen.getByRole("button", { name: /^Filter: / }));
   expect(await screen.findByText(`Follow Up Now (${counts.followUp})`)).toBeInTheDocument();
   expect(screen.getByText(`Awaiting Response (${counts.awaiting})`)).toBeInTheDocument();
   cleanup();
@@ -400,7 +397,6 @@ it.each([
   flags.estimates_v2_status_pills = true;
   renderPage(390);
   await screen.findByText("Portal Quote");
-  fireEvent.click(screen.getByRole("button", { name: /^Filter: / }));
   expect(await screen.findByText(`Action Required (${counts.action})`)).toBeInTheDocument();
 });
 
@@ -833,7 +829,6 @@ it.each([
   // Outside Awaiting approval, mobile rows do not show the dedicated Sent age line.
   expect(within(rowOf(container, "aw-viewed")).queryByText(/^Sent /)).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: /^Filter: / }));
   fireEvent.click(await screen.findByText("Awaiting approval (2)"));
 
   await waitFor(() => expect(rowIds(container)).toEqual(["aw-viewed", "aw-sent"]));
@@ -843,7 +838,6 @@ it.each([
   expect(sentSentAge).toHaveClass("text-14");
 
   // Switching back to All hides the mobile Sent age line again.
-  fireEvent.click(screen.getByRole("button", { name: /^Filter: Awaiting approval/ }));
   fireEvent.click(await screen.findByText(/^All \(\d+\)$/));
   await waitFor(() => expect(rowIds(container)).toContain("ex-draft"));
   expect(within(rowOf(container, "aw-viewed")).queryByText(/^Sent /)).not.toBeInTheDocument();
