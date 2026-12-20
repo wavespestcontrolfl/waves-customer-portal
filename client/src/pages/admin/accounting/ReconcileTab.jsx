@@ -45,7 +45,7 @@ function PlaidBalanceBanner({ snapshot, onApply }) {
           </Badge>
         )}
       </div>
-      <Button type="button" variant="secondary" size="sm" onClick={onApply}>
+      <Button type="button" size="sm" onClick={onApply}>
         Use Plaid Balance
       </Button>
     </div>
@@ -72,7 +72,6 @@ function WorkspaceActionBar({
       {workspace.reconciliation.status === "in_progress" ? (
         <>
           <Button
-            variant={editingStmt ? "secondary" : "primary"}
             disabled={workspace.reconciliation.difference_cents !== 0}
             loading={busy}
             onClick={onFinish}
@@ -80,26 +79,26 @@ function WorkspaceActionBar({
             Finish Reconciliation
           </Button>
           {unclearedPlaidCount > 0 ? (
-            <Button variant="secondary" disabled={busy} onClick={() => onBulkClear(true)}>
+            <Button disabled={busy} onClick={() => onBulkClear(true)}>
               Auto-Clear Plaid Lines ({unclearedPlaidCount})
             </Button>
           ) : null}
           {unclearedCount > 0 ? (
-            <Button variant="secondary" disabled={busy} onClick={() => onBulkClear(false)}>
+            <Button variant="ghost" disabled={busy} onClick={() => onBulkClear(false)}>
               Clear All ({unclearedCount})
             </Button>
           ) : null}
-          <Button variant="secondary" disabled={busy} onClick={onEdit}>
+          <Button disabled={busy} onClick={onEdit}>
             Edit Statement
           </Button>
-          <Button variant="secondary" disabled={busy} onClick={onCancel}>
+          <Button variant="ghost" disabled={busy} onClick={onCancel}>
             Cancel Session
           </Button>
         </>
       ) : (
         <Badge tone="strong">Reconciled</Badge>
       )}
-      <Button variant="secondary" onClick={onBack}>Back to List</Button>
+      <Button variant="ghost" onClick={onBack}>Back to List</Button>
     </div>
   );
 }
@@ -350,7 +349,7 @@ export default function ReconcileTab({ onChanged }) {
                   <Input id="rec-edit-end" required value={editEndingBalance} onChange={(e) => setEditEndingBalance(e.target.value)} />
                 </div>
                 <Button variant="primary" type="submit" loading={busy}>Save Statement</Button>
-                <Button variant="secondary" type="button" onClick={() => setEditingStmt(false)}>Cancel</Button>
+                <Button variant="ghost" type="button" onClick={() => setEditingStmt(false)}>Cancel</Button>
               </form>
             </div>
           ) : null}
@@ -465,7 +464,7 @@ export default function ReconcileTab({ onChanged }) {
                         <TD data-label="Ending balance" align="right" nums className="font-mono whitespace-nowrap">{formatCents(r.ending_balance_cents)}</TD>
                         <TD data-label="Difference" align="right" nums className="font-mono whitespace-nowrap">{formatCents(r.difference_cents)}</TD>
                         <TD align="right" className="whitespace-nowrap">
-                          <Button variant="secondary" size="sm" onClick={() => openWorkspace(r.id)}>
+                          <Button size="sm" onClick={() => openWorkspace(r.id)}>
                             {r.status === "in_progress" ? "Resume" : "View"}
                           </Button>
                         </TD>

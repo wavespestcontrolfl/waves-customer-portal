@@ -174,10 +174,10 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("places search and filters ahead of inline totals and collection controls with secondary New article", async () => {
+  it("places search and filters ahead of inline totals and collection controls with a primary New article action", async () => {
     renderHub("/admin/knowledge", "admin");
 
-    const search = await screen.findByRole("textbox", { name: "Search knowledge base" });
+    const search = await screen.findByRole("searchbox", { name: "Search knowledge base" });
     const totals = screen.getByRole("region", { name: "Knowledge base totals" });
     const collectionGroup = screen.getByRole("group", { name: "Article collection" });
     const newArticle = screen.getByRole("button", { name: "New article" });
@@ -187,7 +187,7 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     for (const label of ["Written", "Tech-Visible", "Flagged", "Stale (120d+)", "Needs Review"]) {
       expect(totals).toHaveTextContent(label);
     }
-    expect(newArticle.className).not.toContain("ui-btn-primary");
+    expect(newArticle.className).toContain("ui-btn-primary");
   });
 
   it("shows unknown dashes and retry recovery when knowledge base totals fail", async () => {

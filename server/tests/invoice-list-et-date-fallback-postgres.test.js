@@ -23,7 +23,7 @@ describeOrSkip('InvoiceService.list — Eastern-day fallback for an invoice with
         first_name: 'EtDate',
         last_name: tag,
         email: `${tag}@example.test`,
-        phone: '+19410000000',
+        phone: '+19410001029',
       })
       .returning('id');
     // 2026-10-30T01:30Z is Thursday Oct 29, 9:30 PM Eastern.
@@ -49,8 +49,8 @@ describeOrSkip('InvoiceService.list — Eastern-day fallback for an invoice with
         token: `tok-${tag}-dated`,
         title: 'invoice with a service date',
         line_items: JSON.stringify([]),
-        subtotal: 10,
-        total: 10,
+        subtotal: 1250,
+        total: 1250,
         status: 'sent',
         service_date: '2026-10-30',
         created_at: '2026-10-30T01:30:00Z',
@@ -76,5 +76,21 @@ describeOrSkip('InvoiceService.list — Eastern-day fallback for an invoice with
 
   test('the next Eastern day holds only the invoice whose service date says so', async () => {
     expect(await idsFor('2026-10-30')).toEqual([datedId]);
+  });
+
+  // The customer's phone, +1 941 000 1029, holds a 29 and a 10: a date is looked up as a date, never digit by digit.
+  test.each([
+    ['Oct 29', ['evening']], ['october 29, 2026', ['evening']], ['10/29', ['evening']], ['10/29/26', ['evening']],
+    ['Oct. 30', ['dated']], ['2026-10-30', ['dated']], ['10/30/2026', ['dated']],
+    ['$1,250', ['dated']], ['1250.00', ['dated']], ['$10.00', ['evening']],
+    ['Oct 31', []], ['$99', []],
+  ])('search %s finds %j', async (search, names) => {
+    const { invoices } = await InvoiceService.list({ customerId, search, limit: 10 });
+    expect(invoices.map((i) => i.invoice_number)).toEqual(names.map((name) => `T-${tag}-${name}`));
+  });
+
+  test('search reads the number the way the invoice prints it', async () => {
+    const { invoices } = await InvoiceService.list({ customerId, search: `#T-${tag}-dated`, limit: 10 });
+    expect(invoices.map((i) => i.id)).toEqual([datedId]);
   });
 });

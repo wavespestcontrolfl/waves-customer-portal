@@ -86,7 +86,7 @@ function YardFindingPhotoControls({ ff, status, disabled, onApply }) {
       </label>
       <CaptionSelect choices={observationEntries(ff.observationChoices)} value={ff.observationKey} disabled={disabled} onChange={(observationKey) => onApply({ observationKey })} />
       {canRemove && (
-        <div><Button type="button" variant="secondary" disabled={disabled} onClick={() => onApply({ removePhoto: true })}>Remove photo from customer view</Button></div>
+        <div><Button type="button" variant="ghost" disabled={disabled} onClick={() => onApply({ removePhoto: true })}>Remove photo from customer view</Button></div>
       )}
     </div>
   );
@@ -102,8 +102,8 @@ function YardFindingScheduleBar({ defaultIso, scheduledAt, locked, onSendNow, on
     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 pt-2.5">
       <span className="text-14 text-ink-secondary">{summary}</span>
       {scheduledAt
-        ? <Button type="button" variant="secondary" disabled={locked} onClick={onSendNow}>Send now instead</Button>
-        : <Button type="button" variant="secondary" disabled={locked} onClick={() => onResetSchedule(defaultLocal)}>Use 9:00 AM ET default</Button>}
+        ? <Button type="button" disabled={locked} onClick={onSendNow}>Send now instead</Button>
+        : <Button type="button" disabled={locked} onClick={() => onResetSchedule(defaultLocal)}>Use 9:00 AM ET default</Button>}
     </div>
   );
 }

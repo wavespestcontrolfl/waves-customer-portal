@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Read-only "what they were sent and what they did" feed for one customer
 // (GET /admin/customers/:id/activity). Only first-party, already-filtered evidence (a short-link
 // click, a recorded page view, a text reply) carries the "Engaged" badge and
@@ -109,9 +110,9 @@ export default function CustomerEngagementTimeline({ customerId, adminOnly = tru
   if (!scope) return null;
   if (error && !mine) {
     return (
-      <div className="mb-3 flex items-center gap-3 text-14 text-ink-secondary" role="alert">
+      <div className="mb-3 flex flex-col sm:flex-row sm:items-center gap-3 text-14 text-ink-secondary" role="alert">
         <span>Could not load engagement activity.</span>
-        <Button variant="secondary" onClick={() => load()} disabled={loading}>Retry</Button>
+        <Button variant="primary" className="w-full sm:w-auto" onClick={() => load()} disabled={loading}>Retry</Button>
       </div>
     );
   }
@@ -119,9 +120,9 @@ export default function CustomerEngagementTimeline({ customerId, adminOnly = tru
 
   const { summary, events } = state;
   return (
-    <section className="mb-5" aria-label="Engagement activity" data-testid="engagement-timeline">
+    <section className="mb-4" aria-label="Engagement activity" data-testid="engagement-timeline">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3">
-        <h2 className="text-18 font-medium tracking-tight">What they received and did</h2>
+        <h2 className="text-16 font-semibold">What they received and did</h2>
         {summary && (
           <span className="text-14 text-ink-secondary" data-testid="engagement-summary">
             {summary.lastEngagedAt
@@ -139,18 +140,18 @@ export default function CustomerEngagementTimeline({ customerId, adminOnly = tru
           {events.map((e) => {
             const { Icon, label } = CHANNELS[e.channel] || CHANNELS.page;
             return (
-              <li key={e.id} className="flex items-start gap-3 px-3 py-3" data-kind={e.kind}>
-                <span className="mt-0.5 shrink-0 text-ink-secondary" title={label}>
+              <li key={e.id} className="flex flex-wrap items-start gap-x-3 px-3 py-3 sm:flex-nowrap" data-kind={e.kind}>
+                <span className="mt-1 shrink-0 text-ink-secondary" title={label}>
                   <Icon size={17} aria-label={label} />
                 </span>
                 <span className="min-w-0 flex-1 text-14 leading-relaxed">
                   <strong className="block font-medium break-words">
                     {e.title}
-                    {e.engaged && <Badge tone="strong" className="ml-2 align-middle">Engaged</Badge>}
+                    {e.engaged && <Badge tone="accent" className="ml-2 align-middle">Engaged</Badge>}
                   </strong>
                   {e.detail && <span className="block text-ink-secondary break-words">{e.detail}</span>}
                 </span>
-                <time className="shrink-0 text-right text-14 text-ink-secondary" dateTime={e.at}>{fmtWhen(e.at)}</time>
+                <time className="shrink-0 basis-full pl-[29px] text-14 text-ink-secondary sm:basis-auto sm:pl-0 sm:text-right" dateTime={e.at}>{fmtWhen(e.at)}</time>
               </li>
             );
           })}
@@ -159,11 +160,11 @@ export default function CustomerEngagementTimeline({ customerId, adminOnly = tru
           )}
         </ul>
         {state.hasMore && (
-          <div className="flex flex-wrap items-center gap-3 border-t border-zinc-200 p-3">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 border-t border-zinc-200 p-3">
             {pageError && (
               <span className="text-14 text-ink-secondary" role="alert">Could not load older events.</span>
             )}
-            <Button variant="secondary" onClick={() => load(state.nextCursor)} disabled={loading}>
+            <Button variant="primary" className="w-full sm:w-auto" onClick={() => load(state.nextCursor)} disabled={loading}>
               {loading ? "Loading…" : pageError ? "Retry" : "Load older"}
             </Button>
           </div>

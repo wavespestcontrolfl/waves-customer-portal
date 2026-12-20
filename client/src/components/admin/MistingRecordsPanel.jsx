@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Misting system records for the office (Customer 360, admin only; dark behind GATE_MOSQUITO_MISTING).
 //
 // Two records for an automatic mosquito misting system: the install calibration (the spray-rate math
@@ -8,7 +9,8 @@
 // so staff see the refusal coming. Rows are never deleted; an admin voids one with a reason.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminFetch } from "../../utils/admin-fetch";
-import { Button, Checkbox, Field, Input, Textarea, cn } from "../ui";
+import { Button, Checkbox, Field, Input, Select, Textarea, cn } from "../ui";
+import ActionSlider from "./ActionSlider";
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
 import { computeCalibration, formatOzPair, overLabelMessage } from "../../lib/mistingCalibrationMath";
 import PRODUCT_FILE from "../../../../shared/misting-products.json";
@@ -154,7 +156,7 @@ const dayOf = (iso) => (iso ? formatETDate(iso, { month: "short", day: "numeric"
 
 function Row({ label, children }) {
   return (
-    <div className="flex gap-2 text-ui-body">
+    <div className="flex gap-2 text-14">
       <span className="w-28 shrink-0 text-ink-secondary">{label}</span>
       <span className="min-w-0">{children}</span>
     </div>
@@ -167,13 +169,13 @@ function VoidBox({ state, onChange, onConfirm, onCancel }) {
       <Field label="Why void this record?" help="3 to 300 characters. The row stays on file, struck through.">
         <Input value={state.reason} onChange={(e) => onChange(e.target.value)} maxLength={300} />
       </Field>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="danger" onClick={onConfirm} disabled={state.busy || state.reason.trim().length < 3}>
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" onClick={onCancel} disabled={state.busy}>Cancel</Button>
+        <Button variant="primary" className="w-full" onClick={onConfirm} disabled={state.busy || state.reason.trim().length < 3}>
           {state.busy ? "Voiding…" : "Void record"}
         </Button>
-        <Button size="sm" variant="secondary" onClick={onCancel} disabled={state.busy}>Cancel</Button>
-        {state.err && <span role="alert" className="text-ui-label text-alert-fg">{state.err}</span>}
       </div>
+      {state.err && <span role="alert" className="text-14 text-alert-fg">{state.err}</span>}
     </div>
   );
 }
@@ -215,10 +217,10 @@ function CalibrationForm({ initial, properties, onSaved, onCancel, customerId })
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {properties.length >= 2 && (
           <Field label="Property" required>
-            <select className="ui-control block h-11 w-full rounded-sm border-hairline border-zinc-300 bg-white px-3 text-16 md:h-9 md:text-13" {...text("propertyId")}>
+            <Select {...text("propertyId")}>
               <option value="">Pick a property</option>
               {properties.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-            </select>
+            </Select>
           </Field>
         )}
         <Field label="Installed on" required><Input type="date" {...text("installedOn")} /></Field>
@@ -236,18 +238,18 @@ function CalibrationForm({ initial, properties, onSaved, onCancel, customerId })
       </div>
 
       <fieldset className="flex flex-col gap-2">
-        <legend className="ui-label text-ink-secondary">Mist times (Eastern)</legend>
+        <legend className="text-14 font-medium text-ink-secondary">Mist times (Eastern)</legend>
         <div className="flex flex-wrap items-center gap-2">
           {form.mistTimes.map((t, i) => (
             <span key={i} className="inline-flex items-center gap-1">
               <Input type="time" aria-label={`Mist time ${i + 1}`} value={t} onChange={(e) => setTime(i, e.target.value)} className="!w-32" />
               {form.mistTimes.length > 1 && (
-                <Button size="sm" variant="ghost" aria-label={`Remove mist time ${i + 1}`} onClick={() => set({ mistTimes: form.mistTimes.filter((_, n) => n !== i) })}>×</Button>
+                <Button variant="ghost" aria-label={`Remove mist time ${i + 1}`} onClick={() => set({ mistTimes: form.mistTimes.filter((_, n) => n !== i) })}>×</Button>
               )}
             </span>
           ))}
           {form.mistTimes.length < 12 && (
-            <Button size="sm" variant="secondary" onClick={() => set({ mistTimes: [...form.mistTimes, "12:00"] })}>Add time</Button>
+            <Button variant="primary" className="w-full sm:w-auto" onClick={() => set({ mistTimes: [...form.mistTimes, "12:00"] })}>Add time</Button>
           )}
         </div>
       </fieldset>
@@ -268,7 +270,7 @@ function CalibrationForm({ initial, properties, onSaved, onCancel, customerId })
       </div>
 
       {preview && (
-        <div role="status" data-testid="misting-preview" className={cn("text-ui-body", preview.over ? "text-alert-fg" : "text-zinc-900")}>
+        <div role="status" data-testid="misting-preview" className={cn("text-14", preview.over ? "text-alert-fg" : "text-zinc-900")}>
           {preview.text}
         </div>
       )}
@@ -281,11 +283,11 @@ function CalibrationForm({ initial, properties, onSaved, onCancel, customerId })
 
       <Field label="Notes"><Textarea rows={2} maxLength={2000} {...text("notes")} /></Field>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" size="sm" disabled={saving}>{saving ? "Saving…" : "Save calibration"}</Button>
-        <Button size="sm" variant="secondary" onClick={onCancel} disabled={saving}>Cancel</Button>
-        {err && <span role="alert" className="text-ui-label text-alert-fg">{err}</span>}
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" onClick={onCancel} disabled={saving}>Cancel</Button>
+        <Button type="submit" variant="primary" className="w-full" disabled={saving}>{saving ? "Saving…" : "Save calibration"}</Button>
       </div>
+      {err && <span role="alert" className="text-14 text-alert-fg">{err}</span>}
     </form>
   );
 }
@@ -333,25 +335,23 @@ function RefillForm({ calibration, onSaved, onCancel, onNewCalibration, customer
 
   return (
     <form onSubmit={submit} className="mt-3 flex flex-col gap-3" aria-label="Log refill">
-      <div className="text-ui-body">
+      <div className="text-14">
         <div>{calibration.productName} (EPA Reg. No. {calibration.epaRegNo})</div>
-        <button data-ui-text-action type="button" className="text-ui-label text-ink-secondary underline u-focus-ring" onClick={onNewCalibration}>
-          Product changed? Record a new calibration.
-        </button>
+        <Button variant="ghost" className="-ml-3 !justify-start" onClick={onNewCalibration}>Product changed? Record a new calibration.</Button>
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="Refill date" required><Input type="date" {...text("refilledOn")} /></Field>
         <Field label="Concentrate added (fl oz)" required><Input type="number" inputMode="decimal" min="0" step="any" {...text("concentrateFlOzAdded")} /></Field>
         <Field label="Water added (gal)" required><Input type="number" inputMode="decimal" min="0" step="any" {...text("waterGallonsAdded")} /></Field>
-        <Field label="Level before (%)" help="Optional."><Input type="number" inputMode="numeric" min="0" max="100" step="1" {...text("levelBeforePct")} /></Field>
+        <Field label="Level before (%)"><Input type="number" inputMode="numeric" min="0" max="100" step="1" {...text("levelBeforePct")} /></Field>
       </div>
       <Checkbox id="misting-counter-reset" label="Counter reset" checked={form.counterReset} onChange={(e) => set({ counterReset: e.target.checked })} />
       <Field label="Notes"><Textarea rows={2} maxLength={2000} {...text("notes")} /></Field>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" size="sm" disabled={saving}>{saving ? "Saving…" : "Save refill"}</Button>
-        <Button size="sm" variant="secondary" onClick={onCancel} disabled={saving}>Cancel</Button>
-        {err && <span role="alert" className="text-ui-label text-alert-fg">{err}</span>}
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" onClick={onCancel} disabled={saving}>Cancel</Button>
+        <Button type="submit" variant="primary" className="w-full" disabled={saving}>{saving ? "Saving…" : "Save refill"}</Button>
       </div>
+      {err && <span role="alert" className="text-14 text-alert-fg">{err}</span>}
     </form>
   );
 }
@@ -469,9 +469,7 @@ export default function MistingRecordsPanel({ customerId }) {
     />
   );
   const voidLink = (kind, id) => (
-    <button data-ui-text-action type="button" className="text-ui-label text-ink-secondary underline u-focus-ring" onClick={() => startVoid(kind, id)}>
-      Void
-    </button>
+    <Button variant="ghost" className="-ml-3" onClick={() => startVoid(kind, id)}>Void</Button>
   );
 
   const shownRefills = showAllRefills ? refills : refills.slice(0, REFILLS_SHOWN);
@@ -479,24 +477,24 @@ export default function MistingRecordsPanel({ customerId }) {
   return (
     <div className="mb-4 pb-3 border-b border-hairline border-zinc-200">
       <div className="flex items-center justify-between gap-2">
-        <div className="c360-section-heading ui-label text-ink-secondary mb-0">Misting system</div>
-        <Button size="sm" variant="secondary" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <div className="text-16 font-semibold">Misting system</div>
+        <Button variant="ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
           {open ? "Hide" : "Show"}
         </Button>
       </div>
 
       {open && (status === "error" ? (
-        <div className="mt-3 flex items-center gap-3">
-          <span role="alert" className="text-ui-body text-alert-fg">{loadErr}</span>
-          <Button size="sm" variant="secondary" onClick={() => { setStatus("hidden"); reload(); }}>Retry</Button>
+        <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-3">
+          <span role="alert" className="text-14 text-alert-fg">{loadErr}</span>
+          <Button variant="primary" className="w-full sm:w-auto" onClick={() => { setStatus("hidden"); reload(); }}>Retry</Button>
         </div>
       ) : (
         <div className="mt-3 flex flex-col gap-4">
-          {msg && <div role="status" className="text-ui-label text-zinc-700">{msg}</div>}
+          {msg && <div role="status" className="text-14 text-zinc-700">{msg}</div>}
 
           {current.map((cal) => (
             <div key={cal.id} className="flex flex-col gap-1">
-              {propertyName(cal.propertyId) && <div className="ui-label text-ink-secondary">{propertyName(cal.propertyId)}</div>}
+              {propertyName(cal.propertyId) && <div className="text-16 font-semibold">{propertyName(cal.propertyId)}</div>}
               <Row label="System">{cal.vendor} {cal.model}, {cal.tankGallons} gal tank, {cal.zoneCount} {cal.zoneCount === 1 ? "zone" : "zones"}{cal.serialNumber ? `, serial ${cal.serialNumber}` : ""}</Row>
               <Row label="Emitters">{cal.nozzleCount} nozzles, {cal.riserCount} risers</Row>
               <Row label="Product">{cal.productName} (EPA Reg. No. {cal.epaRegNo})</Row>
@@ -514,20 +512,20 @@ export default function MistingRecordsPanel({ customerId }) {
                   onSaved={() => saved("Refill saved.", customerId)}
                 />
               ) : (
-                <div className="mt-1 flex flex-wrap gap-2">
-                  <Button size="sm" onClick={() => { setMsg(""); setMode({ type: "refill", calibration: cal }); }}>Log refill</Button>
-                  <Button size="sm" variant="secondary" onClick={() => startCalibration(cal)}>New calibration</Button>
-                  <Button size="sm" variant="ghost" onClick={() => startVoid("calibration", cal.id)}>Void</Button>
-                </div>
+                <ActionSlider label="Misting actions" className="mt-1" actions={[
+                  { key: "refill", label: "Log refill", onClick: () => { setMsg(""); setMode({ type: "refill", calibration: cal }); } },
+                  { key: "calibrate", label: "New calibration", onClick: () => startCalibration(cal) },
+                  { key: "void", label: "Void", quiet: true, onClick: () => startVoid("calibration", cal.id) },
+                ]} />
               )}
               {voidBox("calibration", cal.id)}
             </div>
           ))}
 
           {offerInstall && (
-            <div className="flex flex-wrap items-center gap-3">
-              {current.length === 0 && <span className="text-ui-body text-ink-secondary">No misting system on file.</span>}
-              <Button size="sm" onClick={() => startCalibration(null)}>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              {current.length === 0 && <span className="text-14 text-ink-secondary">No misting system on file.</span>}
+              <Button variant="primary" className="w-full sm:w-auto" onClick={() => startCalibration(null)}>
                 {current.length ? "Record install calibration at another property" : "Record install calibration"}
               </Button>
             </div>
@@ -546,10 +544,10 @@ export default function MistingRecordsPanel({ customerId }) {
 
           {refills.length > 0 && (
             <div className="flex flex-col gap-1">
-              <div className="ui-label text-ink-secondary">Refills</div>
+              <div className="text-16 font-semibold">Refills</div>
               <ul className="flex flex-col gap-2">
                 {shownRefills.map((r) => (
-                  <li key={r.id} className={cn("text-ui-body", r.voidedAt && "text-ink-secondary")}>
+                  <li key={r.id} className={cn("text-14", r.voidedAt && "text-ink-secondary")}>
                     <div className={cn(r.voidedAt && "line-through")}>
                       {formatETDateOnly(r.refilledOn, { month: "short", day: "numeric", year: "numeric" })}: {r.productName}, {r.concentrateFlOzAdded} fl oz in {r.waterGallonsAdded} gal
                       {r.levelBeforePct !== null && r.levelBeforePct !== undefined ? `, level before ${r.levelBeforePct}%` : ""}
@@ -557,34 +555,34 @@ export default function MistingRecordsPanel({ customerId }) {
                       {propertyName(r.propertyId) ? `, ${propertyName(r.propertyId)}` : ""}
                       {`, by ${r.recordedBy?.name || "staff"}`}
                     </div>
-                    {r.notes && <div className={cn("text-ui-label text-ink-secondary", r.voidedAt && "line-through")}>{r.notes}</div>}
-                    {r.voidedAt ? <div className="text-ui-label">Voided {dayOf(r.voidedAt)}: {r.voidReason}</div> : voidLink("refill", r.id)}
+                    {r.notes && <div className={cn("text-14 text-ink-secondary", r.voidedAt && "line-through")}>{r.notes}</div>}
+                    {r.voidedAt ? <div className="text-14">Voided {dayOf(r.voidedAt)}: {r.voidReason}</div> : voidLink("refill", r.id)}
                     {voidBox("refill", r.id)}
                   </li>
                 ))}
               </ul>
               {refills.length > REFILLS_SHOWN && (
-                <button data-ui-text-action type="button" className="self-start text-ui-label text-ink-secondary underline u-focus-ring" onClick={() => setShowAllRefills((v) => !v)}>
+                <Button variant="ghost" className="self-start -ml-3" onClick={() => setShowAllRefills((v) => !v)}>
                   {showAllRefills ? "Show fewer refills" : `Show all ${refills.length} refills`}
-                </button>
+                </Button>
               )}
             </div>
           )}
 
           {earlier.length > 0 && (
             <div className="flex flex-col gap-1">
-              <button data-ui-text-action type="button" aria-expanded={showEarlier} className="self-start text-ui-label text-ink-secondary underline u-focus-ring" onClick={() => setShowEarlier((v) => !v)}>
+              <Button variant="ghost" aria-expanded={showEarlier} className="self-start -ml-3" onClick={() => setShowEarlier((v) => !v)}>
                 {showEarlier ? "Hide earlier calibrations" : `Earlier calibrations (${earlier.length})`}
-              </button>
+              </Button>
               {showEarlier && (
                 <ul className="flex flex-col gap-2">
                   {earlier.map((c) => (
-                    <li key={c.id} className={cn("text-ui-body", c.voidedAt && "text-ink-secondary")}>
+                    <li key={c.id} className={cn("text-14", c.voidedAt && "text-ink-secondary")}>
                       <div className={cn(c.voidedAt && "line-through")}>
                         {dayOf(c.createdAt)}: {c.vendor} {c.model}, {c.nozzleCount} nozzles, {c.riserCount} risers, {c.productName}, {c.concentrateFlOzPerTank} fl oz per {c.tankGallons} gal. {ozLine(c)}
                         {propertyName(c.propertyId) ? ` ${propertyName(c.propertyId)}.` : ""}{c.installedAddress ? ` Installed at ${c.installedAddress}.` : ""} By {c.recordedBy?.name || "staff"}.
                       </div>
-                      {c.voidedAt ? <div className="text-ui-label">Voided {dayOf(c.voidedAt)}: {c.voidReason}</div> : voidLink("calibration", c.id)}
+                      {c.voidedAt ? <div className="text-14">Voided {dayOf(c.voidedAt)}: {c.voidReason}</div> : voidLink("calibration", c.id)}
                       {voidBox("calibration", c.id)}
                     </li>
                   ))}

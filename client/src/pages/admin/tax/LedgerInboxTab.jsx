@@ -132,9 +132,9 @@ function shelfActions(row, view, always) {
 
 function ShelfActions({ row, view, always, busy, onAct }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="u-mobile-slider flex flex-wrap items-center gap-2">
       {shelfActions(row, view, always).map((d) => (
-        <Button key={d} variant="secondary" disabled={busy} onClick={() => onAct(row, d)}>
+        <Button key={d} disabled={busy} onClick={() => onAct(row, d)}>
           {d[0].toUpperCase() + d.slice(1)}
         </Button>
       ))}
@@ -336,7 +336,7 @@ function StatusBar({ status, applying, onApply }) {
       <strong className="flex-1 min-w-[180px]">
         {status.inbox} rows to review · {status.rules} rules{status.income ? ` · ${status.income} income` : ""}
       </strong>
-      <Button variant="secondary" disabled={applying} onClick={onApply}>
+      <Button disabled={applying} onClick={onApply}>
         {applying ? "Applying…" : "Apply rules now"}
       </Button>
     </div>
@@ -349,7 +349,6 @@ function ViewSwitch({ view, onView }) {
       {VIEWS.map(([v, label]) => (
         <Button
           key={v}
-          variant={view === v ? "primary" : "secondary"}
           aria-label={`${label} view`}
           aria-pressed={view === v}
           onClick={() => onView(v)}
@@ -620,12 +619,12 @@ export default function LedgerInboxTab() {
       {loading && <div className="text-ink-secondary">Loading…</div>}
       {!loading && rows.length < total && (
         <div>
-          <Button variant="secondary" disabled={busyIds.size > 0} onClick={() => loadRows(view, rows.length)}>Load more</Button>
+          <Button disabled={busyIds.size > 0} onClick={() => loadRows(view, rows.length)}>Load more</Button>
         </div>
       )}
 
       <div>
-        <Button variant="secondary" aria-expanded={showRules} onClick={() => setShowRules((v) => !v)}>
+        <Button aria-expanded={showRules} onClick={() => setShowRules((v) => !v)}>
           {showRules ? "Hide rules" : "Rules"}
         </Button>
       </div>

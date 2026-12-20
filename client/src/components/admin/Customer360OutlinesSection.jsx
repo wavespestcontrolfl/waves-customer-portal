@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
 import { formatETDateOnly } from '../../lib/timezone';
@@ -24,7 +25,7 @@ function OutlineRow({ item, onOpenTracer }) {
     ? ['Saved', outline.linearFt ? `${Math.round(outline.linearFt)} ft` : null, formatShortDate(outline.serviceDate || outline.updatedAt)].filter(Boolean).join(' · ')
     : 'No outline saved';
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-hairline border-zinc-100 last:border-b-0">
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2 border-b border-hairline border-zinc-100 last:border-b-0">
       <div className="flex items-center gap-3 min-w-0">
         {outline?.snapshotUrl ? (
           <img
@@ -34,38 +35,35 @@ function OutlineRow({ item, onOpenTracer }) {
           />
         ) : null}
         <div className="min-w-0">
-          <div className="text-ui-body font-medium text-ink-primary">{meta.label}</div>
-          <div className="text-ui-label text-ink-secondary">{statusText}</div>
+          <div className="text-14 font-medium text-ink-primary">{meta.label}</div>
+          <div className="text-14 text-ink-secondary">{statusText}</div>
         </div>
       </div>
       {target ? (
-        <Button size="sm" variant="secondary" onClick={() => onOpenTracer(item)}>
+        <Button variant="primary" className="w-full sm:w-auto" onClick={() => onOpenTracer(item)}>
           {outline ? 'Edit outline' : meta.buttonLabel}
         </Button>
       ) : (
-        <span className="text-ui-label text-ink-secondary">No visit yet</span>
+        <span className="text-14 text-ink-secondary">No visit yet</span>
       )}
     </div>
   );
 }
 
 function OutlinesPanelBody({ loading, err, data, onRetry, onOpenTracer }) {
-  if (loading) return <div className="text-ui-body text-ink-secondary">Loading saved outlines…</div>;
+  if (loading) return <div className="text-14 text-ink-secondary">Loading saved outlines…</div>;
   if (err) {
     return (
-      <div className="flex items-center gap-3">
-        <span className="text-ui-body text-alert-fg">{err}</span>
-        <Button size="sm" variant="secondary" onClick={onRetry}>Retry</Button>
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <span className="text-14 text-alert-fg">{err}</span>
+        <Button variant="primary" className="w-full sm:w-auto" onClick={onRetry}>Retry</Button>
       </div>
     );
   }
   if (!data) return null;
-  if (!data.enabled) return <div className="text-ui-body text-ink-secondary">Treatment zone mapping is currently off.</div>;
+  if (!data.enabled) return <div className="text-14 text-ink-secondary">Treatment zone mapping is currently off.</div>;
   return (
     <div>
-      <p className="text-ui-label text-ink-secondary mb-2">
-        Optional desktop outline for Pest, Lawn, or Mosquito reports. Outlines save onto an upcoming or latest visit for this property.
-      </p>
       <div>
         {(data.items || []).map((item) => (
           <OutlineRow key={item.family} item={item} onOpenTracer={onOpenTracer} />
@@ -76,7 +74,7 @@ function OutlinesPanelBody({ loading, err, data, onRetry, onOpenTracer }) {
 }
 
 function DefaultSectionTitle({ children, className = '' }) {
-  return <h3 className={`text-ui-label uppercase tracking-wide text-ink-secondary ${className}`}>{children}</h3>;
+  return <h3 className={`text-16 font-semibold ${className}`}>{children}</h3>;
 }
 
 // Optional desktop outline viewer & tracer in Customer 360 (collapsed by
@@ -124,7 +122,7 @@ export default function Customer360OutlinesSection({ customerId, SectionTitle })
     <div className="mb-4 pb-3 border-b border-hairline border-zinc-200" data-testid="c360-property-outlines">
       <div className="flex items-center justify-between gap-2">
         <TitleTag className="mb-0">Property Outlines (Optional)</TitleTag>
-        <Button size="sm" variant="secondary" onClick={() => setOpen((v) => !v)}>
+        <Button variant="ghost" className="shrink-0" onClick={() => setOpen((v) => !v)}>
           {open ? 'Hide' : 'Outline property'}
         </Button>
       </div>
