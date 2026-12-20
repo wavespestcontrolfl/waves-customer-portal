@@ -222,7 +222,7 @@ const draftText = (draft) => [
 ];
 // A late bill also answers to "overdue": its tag says how many days instead.
 const balanceText = (balance) => [
-  balance.customer, ...balanceTags(balance), balance.days_past_due > 0 && "overdue", formatDateOnly(balance.due_date), formatMoney(balance.amount),
+  balance.customer, balance.invoice_number, ...balanceTags(balance), balance.days_past_due > 0 && "overdue", formatDateOnly(balance.due_date), formatMoney(balance.amount),
 ];
 const accountText = (account) => [
   personName(account.firstName, account.lastName), formatMoney(account.monthlyRate), ...account.causes.map((cause) => AT_RISK_CAUSE_LABELS[cause] || cause),
@@ -278,7 +278,7 @@ function VisitsTab({ read, visits, review, query, days, onDays, onBill, onReview
         <SectionRead read={read} name="Visits">
           {visits.length
             ? <VisitTable label="Uninvoiced visits" visits={visits} stale={!read.current} onBill={onBill} {...rowProps} />
-            : <EmptyRow read={read}>{query ? "No match." : `No uninvoiced visits in the last ${days} days.`}</EmptyRow>}
+            : <EmptyRow read={read}>{`${query ? "No match" : "No uninvoiced visits"} in the last ${days} days.`}</EmptyRow>}
         </SectionRead>
       </MoneySectionCard>
       {review.length > 0 && (
@@ -327,7 +327,7 @@ function DraftsTab({ read, drafts, query, days, onDays }) {
               amount={formatMoney(draft.total)}
             />
           ))}
-          {!drafts.length && <EmptyRow read={read}>{query ? "No match." : "No unsent drafts older than 24 hours."}</EmptyRow>}
+          {!drafts.length && <EmptyRow read={read}>{query ? `No match in the last ${days} days.` : "No unsent drafts older than 24 hours."}</EmptyRow>}
         </SectionRead>
       </MoneySectionCard>
       <WindowButton what="drafts" days={days} onDays={onDays} />
@@ -369,7 +369,7 @@ function UnpaidTab({ read, balances, query }) {
             key={balance.invoice_id}
             to={`/admin/invoices?invoice=${encodeURIComponent(balance.invoice_id)}`}
             title={balance.customer}
-            lines={<div className="money-subline u-nums">Due {formatDateOnly(balance.due_date)}</div>}
+            lines={<div className="money-subline u-nums">{balance.invoice_number} · Due {formatDateOnly(balance.due_date)}</div>}
             tags={balanceTags(balance).map((tag) => <Badge key={tag} tone={/late$|^Overdue$/.test(tag) ? "alert" : "neutral"}>{tag}</Badge>)}
             amount={balance.amount == null ? "—" : formatMoney(balance.amount)}
           />

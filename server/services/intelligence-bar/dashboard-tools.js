@@ -1369,7 +1369,7 @@ async function getOutstandingBalances(input) {
       .whereRaw('GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0) > ?', [minAmount])
   )
     .select(
-      'i.id', 'i.total', 'i.status', 'i.created_at', 'i.due_date',
+      'i.id', 'i.invoice_number', 'i.total', 'i.status', 'i.created_at', 'i.due_date',
       db.raw('GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0) as amount_due'),
       'c.id as customer_id', 'c.first_name', 'c.last_name',
       'c.waveguard_tier', 'c.phone',
@@ -1407,6 +1407,7 @@ async function getOutstandingBalances(input) {
     // The 15 largest, unless the caller shows the whole list (Billing Recovery).
     top_balances: (input.list_all ? invoices : invoices.slice(0, 15)).map((row, i) => ({
       invoice_id: row.id,
+      invoice_number: row.invoice_number,
       customer_id: row.customer_id,
       customer: `${row.first_name} ${row.last_name}`,
       tier: row.waveguard_tier,
