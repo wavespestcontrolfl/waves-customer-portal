@@ -289,11 +289,11 @@ describe("Posts list (BLOG-08, BLOG-12)", () => {
     );
     await screen.findByText("Synthetic termite guide");
 
-    const search = screen.getByPlaceholderText("Search...");
+    const search = screen.getByRole("searchbox", { name: "Search posts" });
     search.focus();
     fireEvent.change(search, { target: { value: "t" } });
     await screen.findByText("Loading posts...");
-    expect(screen.getByPlaceholderText("Search...")).toBe(search);
+    expect(screen.getByRole("searchbox", { name: "Search posts" })).toBe(search);
     expect(document.activeElement).toBe(search);
     fireEvent.change(search, { target: { value: "termite" } });
     expect(search).toHaveValue("termite");
@@ -323,7 +323,7 @@ describe("Posts list (BLOG-08, BLOG-12)", () => {
       ),
     ).toBe(true);
 
-    fireEvent.change(screen.getByPlaceholderText("Search..."), {
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search posts" }), {
       target: { value: "ant" },
     });
     await waitFor(() =>

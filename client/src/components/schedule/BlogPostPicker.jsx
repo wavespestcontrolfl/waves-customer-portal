@@ -243,7 +243,6 @@ export default function BlogPostPicker({ search, suggest = null, value = null, o
             aria-label="Search the Waves blog"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search the Waves blog, e.g. ghost ants"
             disabled={disabled}
             style={{ ...(tokens.inputStyle || {}), width: "100%", boxSizing: "border-box", ...(value ? { marginTop: 8 } : {}) }}
           />

@@ -78,7 +78,7 @@ export default function GreetingNameNote({ check, disabled = false }) {
       className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-sm border-hairline border-zinc-300 bg-zinc-50 px-3 py-2 text-14 text-zinc-900"
     >
       <span>Record says {spelled}</span>
-      <Button size="sm" variant="secondary" onClick={check.applyFix} disabled={disabled}>Change to {spelled}</Button>
+      <Button size="sm" onClick={check.applyFix} disabled={disabled}>Change to {spelled}</Button>
     </div>
   );
 }

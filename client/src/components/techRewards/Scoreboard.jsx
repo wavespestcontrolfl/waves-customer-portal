@@ -106,7 +106,7 @@ function reviewNoteText(reviews) {
 
 function MoneySummaryCard({ scoreboard, personal = false }) {
   const { moneyThisMonth, reviews, commission } = scoreboard;
-  const monthlyBonusNote = personal
+  const monthlyBonusNote = moneyThisMonth.planPending ? 'Signed rewards plan pending' : personal
     ? (moneyThisMonth.monthlyBonusPaid ? 'Paid' : moneyThisMonth.monthlyBonusEligible === false ? 'Not eligible' :
       moneyThisMonth.monthlyBonusPayDate ? `Estimate for ${dayLabel(moneyThisMonth.monthlyBonusPayDate)}. Must be employed on payday.` : 'Estimate only')
     : moneyThisMonth.monthlyBonusEligible === false
@@ -127,7 +127,7 @@ function MoneySummaryCard({ scoreboard, personal = false }) {
       />
       <Stat
         label="Monthly score bonus"
-        value={centsToDollars(moneyThisMonth.monthlyBonusCents)}
+        value={moneyThisMonth.planPending ? 'Pending' : centsToDollars(moneyThisMonth.monthlyBonusCents)}
         note={monthlyBonusNote}
       />
       <Stat
@@ -213,14 +213,13 @@ function MonthChip({ chip }) {
   </div>;
 }
 
-function StreakAndSeasonCard({ streak, busySeason, onSelectPrizeChoice, prizeBusy }) {
-  const streakLine = streak.streakBonusUnlocked
-    ? `3+ straight Gold months unlocked — ${centsToDollars(30000)}/mo rate active.`
-    : streak.currentGoldStreak > 0
-      ? `${streak.currentGoldStreak} straight Gold ${streak.currentGoldStreak === 1 ? 'month' : 'months'} — reach 3 in a row for $300/mo.`
-      : 'Score 90+ for 3 straight months to unlock $300/mo.';
+function StreakAndSeasonCard({ streak, planPending, busySeason, onSelectPrizeChoice, prizeBusy }) {
+  const streakLine = planPending ? 'Gold streak tracked. Bonus pending a signed rewards plan.' : streak.streakBonusUnlocked
+    ? 'Three qualifying Gold months unlocked the $300 monthly rate.'
+    : 'Score 90+ for three straight months under the signed plan to unlock $300 per month.';
 
-  const prizeStatus = busySeason.eligible === false
+  const canChoosePrize = onSelectPrizeChoice && busySeason.eligible === true && busySeason.paidCents == null;
+  const prizeStatus = busySeason.planPending ? 'Seasonal award pending a signed rewards plan.' : busySeason.eligible === false
     ? 'Busy-season top prize starts Mar 2027 ($500 flat or 2 paid days off for Gold in 5 of 6 months).'
     : busySeason.paidCents != null
       ? `Paid ${centsToDollars(busySeason.paidCents)} on paycheck.`
@@ -228,7 +227,7 @@ function StreakAndSeasonCard({ streak, busySeason, onSelectPrizeChoice, prizeBus
         ? 'Elected: 2 paid days off (cash payout skipped).'
         : busySeason.qualified && busySeason.payDate
           ? `Qualified! $500 flat (or 2 paid days off) due ${dayLabel(busySeason.payDate)}.`
-          : `${busySeason.goldMonths} of ${busySeason.requiredGoldMonths} Gold months needed (Mar–Aug).${busySeason.payDate ? ` Paid ${dayLabel(busySeason.payDate)}.` : ''}`;
+          : `${busySeason.goldMonths} of ${busySeason.requiredGoldMonths} Gold months needed (Mar–Aug).`;
 
   return <div className="grid gap-4 lg:grid-cols-2">
     <Card className="grid gap-3 p-4" aria-label="Gold streak">
@@ -251,25 +250,20 @@ function StreakAndSeasonCard({ streak, busySeason, onSelectPrizeChoice, prizeBus
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
         {busySeason.months.map(chip => <MonthChip key={chip.month} chip={chip} />)}
       </div>
-      {onSelectPrizeChoice && busySeason.eligible !== false && busySeason.year >= 2027 && busySeason.paidCents == null && (
+      {canChoosePrize && (
         <div className="flex flex-wrap items-center gap-2 border-t border-zinc-200 pt-2">
           <span className="text-ui-caption text-ink-secondary">Top prize choice:</span>
-          <Button
-            type="button"
-            variant={busySeason.choice === 'cash' ? 'primary' : 'secondary'}
-            disabled={prizeBusy || busySeason.choice === 'cash'}
-            onClick={() => onSelectPrizeChoice(busySeason.year, 'cash')}
-          >
-            $500 flat cash
-          </Button>
-          <Button
-            type="button"
-            variant={busySeason.choice === 'paid_days_off' ? 'primary' : 'secondary'}
-            disabled={prizeBusy || busySeason.choice === 'paid_days_off'}
-            onClick={() => onSelectPrizeChoice(busySeason.year, 'paid_days_off')}
-          >
-            2 paid days off
-          </Button>
+          {Object.entries({ cash: '$500 flat cash', paid_days_off: '2 paid days off' }).map(([choice, label]) => (
+            <Button
+              key={choice}
+              type="button"
+              aria-pressed={busySeason.choice === choice}
+              disabled={prizeBusy || busySeason.choice === choice}
+              onClick={() => onSelectPrizeChoice(busySeason.year, choice)}
+            >
+              {label}
+            </Button>
+          ))}
         </div>
       )}
     </Card>
@@ -319,6 +313,7 @@ export function ScoreboardView({ scoreboard, onMonthChange, onSelectPrizeChoice,
     <PartsCard parts={scoreboard.monthly.parts || []} />
     <StreakAndSeasonCard
       streak={scoreboard.streak}
+      planPending={scoreboard.moneyThisMonth.planPending}
       busySeason={scoreboard.busySeason}
       onSelectPrizeChoice={onSelectPrizeChoice}
       prizeBusy={prizeBusy}
@@ -395,7 +390,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
           ))}
         </div>}
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="secondary" disabled={busyId === item.id} onClick={() => onResolveTruckCheck(item.id, 'upheld')}>
+          <Button type="button" disabled={busyId === item.id} onClick={() => onResolveTruckCheck(item.id, 'upheld')}>
             Uphold fail
           </Button>
           <Button type="button" disabled={busyId === item.id} onClick={() => onResolveTruckCheck(item.id, 'overridden_pass')}>
@@ -415,7 +410,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
         <div className="flex flex-wrap gap-2">
           <Button
             type="button"
-            variant={item.choice === 'cash' ? 'primary' : 'secondary'}
+            aria-pressed={item.choice === 'cash'}
             disabled={busyId === item.technicianId || item.choice === 'cash'}
             onClick={() => onSavePrizeChoice(item.technicianId, item.seasonYear, 'cash')}
           >
@@ -423,7 +418,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
           </Button>
           <Button
             type="button"
-            variant={item.choice === 'paid_days_off' ? 'primary' : 'secondary'}
+            aria-pressed={item.choice === 'paid_days_off'}
             disabled={busyId === item.technicianId || item.choice === 'paid_days_off'}
             onClick={() => onSavePrizeChoice(item.technicianId, item.seasonYear, 'paid_days_off')}
           >

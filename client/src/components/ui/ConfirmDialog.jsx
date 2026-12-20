@@ -9,7 +9,9 @@ import { Input } from './Input';
 //   const [confirm, confirmDialog] = useConfirmDialog();
 //   if (!(await confirm('Remove this photo?', { confirmLabel: 'Remove' }))) return;
 // Render {confirmDialog} once. `confirmLabel` names the action on the yellow
-// button. `input: 'Reason'` adds a text box and resolves what was typed. It must be
+// button; `cancelLabel` renames the way out when the action is itself a "Cancel ...",
+// and `cancelLabel: null` leaves one button, for a message that only needs an OK.
+// `input: 'Reason'` adds a text box and resolves what was typed. It must be
 // filled in unless `optional: true`; `value` fills it in beforehand and
 // `inputMode: 'decimal'` opens the number keys.
 // Cancel, Escape, a tap outside, a second question and leaving the screen all
@@ -53,7 +55,7 @@ export function useConfirmDialog() {
           </Field>}
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" onClick={cancel}>Cancel</Button>
+          {pending.cancelLabel !== null && <Button variant="ghost" onClick={cancel}>{pending.cancelLabel || 'Cancel'}</Button>}
           <Button type="submit" disabled={Boolean(pending.input) && !pending.optional && !text.trim()}>{pending.confirmLabel || 'Confirm'}</Button>
         </DialogFooter>
       </form>

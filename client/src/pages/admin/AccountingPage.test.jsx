@@ -168,7 +168,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Chart of Accounts" }));
     expect(await screen.findByText("Capital One Operating Checking")).toBeTruthy();
 
-    const filter = screen.getByRole("textbox", { name: "Filter accounts" });
+    const filter = screen.getByRole("searchbox", { name: "Filter accounts" });
     fireEvent.change(filter, { target: { value: "no match" } });
     expect(screen.getByText("No accounts found.")).toBeTruthy();
     fireEvent.change(filter, { target: { value: "" } });

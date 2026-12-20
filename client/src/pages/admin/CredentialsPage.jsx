@@ -114,7 +114,7 @@ function CredentialForm({ initial, onSave, onCancel, saving, error }) {
       {error && <ActionFeedback error>{error}</ActionFeedback>}
     </DialogBody>
     <DialogFooter>
-      <Button variant="secondary" onClick={onCancel} disabled={saving}>Cancel</Button>
+      <Button variant="ghost" onClick={onCancel} disabled={saving}>Cancel</Button>
       <Button type="submit" loading={saving}>{initial ? "Save changes" : "Create credential"}</Button>
     </DialogFooter>
   </form>;
@@ -227,7 +227,7 @@ export default function CredentialsPage({ embedded = false }) {
       <h2 className={embedded ? "text-18 font-medium text-zinc-900" : "text-16 font-medium text-zinc-900"}>Credentials</h2>
       <MobileCreateAction onClick={(event) => openForm(event)}>+ Add Credential</MobileCreateAction>
     </div>
-    {error && <div className="flex flex-wrap items-center gap-3"><ActionFeedback error>{error}</ActionFeedback><Button variant="secondary" onClick={load}>Retry</Button></div>}
+    {error && <div className="flex flex-wrap items-center gap-3"><ActionFeedback error>{error}</ActionFeedback><Button onClick={load}>Retry</Button></div>}
     {actionError && !showForm && archiveTarget === null && <ActionFeedback error>{actionError}</ActionFeedback>}
     {loading ? <ActionFeedback className="min-h-20">Loading…</ActionFeedback> : <>
       <div className="flex flex-col gap-3">
@@ -243,7 +243,7 @@ export default function CredentialsPage({ embedded = false }) {
               {row.slug ? ` · ${row.slug}` : ""}
             </div>
           </div>
-          <div className="ui-record-actions"><Button variant="secondary" onClick={(event) => openForm(event, row)}>Edit</Button><Button variant="ghost" onClick={(event) => openArchive(event, row)}>Archive</Button></div>
+          <div className="ui-record-actions"><Button onClick={(event) => openForm(event, row)}>Edit</Button><Button variant="ghost" onClick={(event) => openArchive(event, row)}>Archive</Button></div>
         </CardBody></Card>)}
       </div>
       {archived.length > 0 && <section className="space-y-3" aria-labelledby="archived-credentials-title">
@@ -266,7 +266,7 @@ export default function CredentialsPage({ embedded = false }) {
         <p className="text-ui-body text-zinc-900">Archive "{archiveTarget?.displayName}"? This is a soft delete — the record stays for audit.</p>
         {actionError && <ActionFeedback error className="mt-4">{actionError}</ActionFeedback>}
       </DialogBody>
-      <DialogFooter><Button variant="secondary" onClick={closeArchive} disabled={saving}>Cancel</Button><Button variant="danger" loading={saving} onClick={onArchive}>Archive</Button></DialogFooter>
+      <DialogFooter><Button variant="ghost" onClick={closeArchive} disabled={saving}>Cancel</Button><Button variant="ghost" loading={saving} onClick={onArchive}>Archive</Button></DialogFooter>
     </Dialog>
   </UiSurface>;
 }

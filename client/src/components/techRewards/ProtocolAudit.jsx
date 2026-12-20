@@ -161,12 +161,12 @@ export default function ProtocolAudit() {
       </div>
       <div className="flex flex-wrap items-end gap-2">
         <Field label="Month"><Input type="month" value={month} onChange={event => MONTH_RE.test(event.target.value) && setMonth(event.target.value)} /></Field>
-        <Button type="button" variant="secondary" onClick={() => setReloadTick(t => t + 1)}>Reload</Button>
+        <Button type="button" onClick={() => setReloadTick(t => t + 1)}>Reload</Button>
       </div>
     </div>
     {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-ui-caption text-alert-fg">
       <span>{error}</span>
-      <Button type="button" variant="secondary" size="sm" onClick={() => setReloadTick(t => t + 1)}>Retry</Button>
+      <Button type="button" size="sm" onClick={() => setReloadTick(t => t + 1)}>Retry</Button>
     </div>}
     {!board && !error && <p role="status" className="m-0">Loading…</p>}
     {board && board.technicians.length === 0 && <p className="m-0">No completed lawn or tree &amp; shrub visits this month.</p>}

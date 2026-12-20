@@ -1,18 +1,14 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, render as renderView, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Customer360ProfileV2 from "./Customer360ProfileV2";
 
-vi.mock("./StickyActionBar", () => ({ CustomerActionBar: () => null }));
+// The record's header links need a router.
+const render = (ui) => renderView(ui, { wrapper: MemoryRouter });
+
 vi.mock("./AuthenticatedCallAudio", () => ({ default: () => null }));
 vi.mock("./CustomerRequestsPanel", () => ({ default: () => null }));
 vi.mock("./CallBridgeLink", () => ({
@@ -120,7 +116,7 @@ describe("Customer360ProfileV2 recipient preference recovery", () => {
       <Customer360ProfileV2
         customerId="customer-a"
         onClose={vi.fn()}
-        initialTab="comms"
+        initialTab="contacts"
       />,
     );
 
@@ -181,7 +177,7 @@ describe("Customer360ProfileV2 recipient preference recovery", () => {
       <Customer360ProfileV2
         customerId="customer-a"
         onClose={vi.fn()}
-        initialTab="comms"
+        initialTab="contacts"
       />,
     );
 
@@ -265,7 +261,7 @@ describe("Customer360ProfileV2 recipient preference recovery", () => {
       <Customer360ProfileV2
         customerId="customer-a"
         onClose={vi.fn()}
-        initialTab="comms"
+        initialTab="contacts"
       />,
     );
     fireEvent.click(
@@ -276,7 +272,7 @@ describe("Customer360ProfileV2 recipient preference recovery", () => {
       <Customer360ProfileV2
         customerId="customer-b"
         onClose={vi.fn()}
-        initialTab="comms"
+        initialTab="contacts"
       />,
     );
     await screen.findAllByText("Blair Customer");

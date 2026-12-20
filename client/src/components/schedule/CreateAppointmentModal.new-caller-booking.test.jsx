@@ -75,7 +75,7 @@ function mount(props = {}) {
 }
 
 async function addService(term = 'Assessment', name = /Waves Assessment/i) {
-  fireEvent.change(await screen.findByPlaceholderText(/^Search (services|to add service)$/), { target: { value: term } });
+  fireEvent.change(await screen.findByLabelText(/^Search (services|to add service)$/), { target: { value: term } });
   fireEvent.click(await screen.findByRole('button', { name }));
 }
 

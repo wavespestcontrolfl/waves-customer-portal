@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CustomerGeocodeReviewPanel, { confirmDiscardDraft } from "./CustomerGeocodeReviewPanel";
 
@@ -147,7 +147,6 @@ describe("CustomerGeocodeReviewPanel", () => {
       },
     });
     const calls = [];
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.stubGlobal("fetch", vi.fn((url, options = {}) => {
       calls.push([String(url), options]);
       return response({ enabled: true, ...detail });
@@ -155,7 +154,11 @@ describe("CustomerGeocodeReviewPanel", () => {
     render(<CustomerGeocodeReviewPanel customerId="customer-1" />);
     fireEvent.click(await screen.findByRole("button", { name: /Primary service location review/ }));
     fireEvent.click(screen.getByRole("button", { name: buttonName }));
-    if (action === "revoke") expect(window.confirm).toHaveBeenCalledOnce();
+    if (action === "revoke") {
+      const step = await screen.findByRole("dialog", { name: "Revoke this verified location?" });
+      expect(step).toHaveTextContent(/routing coordinates until it is reviewed again/);
+      fireEvent.click(within(step).getByRole("button", { name: "Revoke verification" }));
+    }
     await waitFor(() => expect(calls.some(([, options]) => options.method === "POST")).toBe(true));
     const post = calls.find(([, options]) => options.method === "POST");
     expect(JSON.parse(post[1].body)).toEqual({ revision: "revision-1", action });
@@ -167,7 +170,6 @@ describe("CustomerGeocodeReviewPanel", () => {
       review: { status: "verified", reason: "opaque_internal_reason", latitude: 27.49, longitude: -82.57 },
     });
     const calls = [];
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     vi.stubGlobal("fetch", vi.fn((url, options = {}) => {
       calls.push([String(url), options]);
       return response({ enabled: true, ...detail });
@@ -175,7 +177,9 @@ describe("CustomerGeocodeReviewPanel", () => {
     render(<CustomerGeocodeReviewPanel customerId="customer-1" />);
     fireEvent.click(await screen.findByRole("button", { name: /Primary service location review/ }));
     fireEvent.click(screen.getByRole("button", { name: "Revoke verification" }));
-    expect(window.confirm).toHaveBeenCalledOnce();
+    const step = await screen.findByRole("dialog", { name: "Revoke this verified location?" });
+    fireEvent.click(within(step).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(step).not.toBeInTheDocument());
     expect(calls.some(([, options]) => options.method === "POST")).toBe(false);
     expect(screen.getByRole("button", { name: "Revoke verification" })).toBeInTheDocument();
   });

@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import DispatchPageV2 from './DispatchPageV2';
+import DispatchPageV2, { ScheduleFollowUps } from './DispatchPageV2';
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString } from '../../lib/timezone';
 
@@ -22,7 +22,6 @@ vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: ()
 vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults: () => ({}) }));
 vi.mock('./ForgottenMoneyStrip', () => ({ default: () => <div>Money queue</div> }));
 vi.mock('./OnHoldStrip', () => ({ default: () => <div>Hold queue</div> }));
-vi.mock('../../components/dispatch/GateCoverageBanner', () => ({ default: () => <div>Gate queue</div> }));
 vi.mock('../../components/schedule/BatchRainOutSheet', () => ({ default: () => null }));
 vi.mock('../../components/schedule/TimeGridDay', () => ({ default: () => <div data-testid="day-grid">Day grid</div> }));
 vi.mock('./SchedulePage', () => ({
@@ -176,7 +175,7 @@ describe('Today on an office phone', () => {
     appointments = [NEXT];
     renderPage({ role: 'admin' });
     expect(await screen.findByText('Day strip')).toBeVisible();
-    expect(screen.queryByText(/(Money|Hold|Gate) queue/)).toBeNull();
+    expect(screen.queryByText(/(Money|Hold) queue/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Previous day' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Next day' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Day tools' }));
@@ -197,5 +196,17 @@ describe('Today on an office phone', () => {
     await screen.findAllByText('Jordan Brooks');
     expect(Boolean(screen.queryByTestId('route-focus'))).toBe(hasHero);
     expect(screen.getByText('Day strip')).toBeVisible();
+  });
+
+  it('keeps ScheduleFollowUps focused on money and held visits without a gate entrances banner', () => {
+    render(
+      <MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&view=follow-ups']}>
+        <ScheduleFollowUps />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Money queue')).toBeVisible();
+    expect(screen.getByText('Hold queue')).toBeVisible();
+    expect(screen.queryByTestId('gate-coverage-banner')).toBeNull();
+    expect(screen.queryByText(/Gate entrances/i)).toBeNull();
   });
 });

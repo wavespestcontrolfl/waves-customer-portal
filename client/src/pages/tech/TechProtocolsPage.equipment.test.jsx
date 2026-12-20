@@ -51,7 +51,11 @@ describe('TechProtocolsPage equipment tab', () => {
     render(<MemoryRouter><TechProtocolsPage /></MemoryRouter>);
     fireEvent.click(screen.getByRole('button', { name: /Equipment/ }));
     await screen.findByText('Moisture meter');
-    fireEvent.click(screen.getByRole('button', { name: 'Rodent' }));
+    expect(screen.getByRole('button', { name: 'All', pressed: true })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Rodent', pressed: false }));
+    expect(screen.getByRole('button', { name: 'Rodent', pressed: true })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All', pressed: false })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Equipment', pressed: true })).toBeInTheDocument();
     expect(global.fetch).toHaveBeenCalledWith(
       expect.stringContaining('/api/admin/protocols/equipment?service_line=rodent'),
       expect.any(Object),

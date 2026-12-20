@@ -1005,6 +1005,7 @@ describe('relookAfterNewCalls (a later call looks again)', () => {
       const chain = makeChain({ rows: name === 'email_bounce_rescues as r' ? rows : [] });
       chain.join = jest.fn(() => chain);
       chain.whereExists = jest.fn(() => chain);
+      chain.orWhereExists = jest.fn(() => chain);
       chain.update = jest.fn((row) => {
         marks.push({ where: chain.where.mock.calls.map((c) => c[0]), row });
         return Promise.resolve(1);
@@ -1057,11 +1058,29 @@ describe('relookAfterNewCalls (a later call looks again)', () => {
     expect(db).toHaveBeenCalledWith('email_bounce_rescues as r');
     expect(query.where).toHaveBeenCalledWith('r.status', 'no_candidate');
     expect(query.whereRaw).toHaveBeenCalledWith('LOWER(c.email) = LOWER(r.bounced_email)');
-    // The later call: from the customer's phone, processed after the last look, talking about email.
-    const sub = makeChain();
-    sub.from = jest.fn(() => sub);
-    query.whereExists.mock.calls[0][0].call(sub);
-    expect(sub.whereRaw).toHaveBeenCalledWith('cl.processed_at > r.updated_at');
-    expect(sub.whereRaw).toHaveBeenCalledWith('cl.transcription ~* ?', ['e-?mail|@|\\mdot\\M\\s*(com|net|org|edu)']);
+    // The later call: split into from_phone / to_phone EXISTS probes with literal
+    // \D last-10 index expressions so call_log_{from,to}_phone_last10_index are used.
+    const callsGroup = query.where.mock.calls.find(([arg]) => typeof arg === 'function')?.[0];
+    expect(typeof callsGroup).toBe('function');
+    const branchHost = makeChain();
+    branchHost.whereExists = jest.fn(() => branchHost);
+    branchHost.orWhereExists = jest.fn(() => branchHost);
+    callsGroup(branchHost);
+    expect(branchHost.whereExists).toHaveBeenCalledTimes(1);
+    expect(branchHost.orWhereExists).toHaveBeenCalledTimes(1);
+
+    for (const [col, fn] of [
+      ['from_phone', branchHost.whereExists.mock.calls[0][0]],
+      ['to_phone', branchHost.orWhereExists.mock.calls[0][0]],
+    ]) {
+      const sub = makeChain();
+      sub.from = jest.fn(() => sub);
+      fn.call(sub);
+      const raws = sub.whereRaw.mock.calls.map(([sql]) => sql);
+      expect(raws).toContain(`cl.${col} = c.phone`);
+      expect(raws).toContain(`right(regexp_replace((cl.${col})::text, '\\D', '', 'g'), 10) = right(regexp_replace((c.phone)::text, '\\D', '', 'g'), 10)`);
+      expect(sub.whereRaw).toHaveBeenCalledWith('cl.processed_at > r.updated_at');
+      expect(sub.whereRaw).toHaveBeenCalledWith('cl.transcription ~* ?', ['e-?mail|@|\\mdot\\M\\s*(com|net|org|edu)']);
+    }
   });
 });

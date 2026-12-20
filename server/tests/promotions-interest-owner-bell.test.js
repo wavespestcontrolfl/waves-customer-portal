@@ -39,17 +39,23 @@ jest.mock('../services/ops-digest', () => ({
 jest.mock('../services/request-app-notifications', () => ({ send: jest.fn(async () => ({})) }));
 jest.mock('../services/sms-template-renderer', () => ({ renderRequiredSmsTemplate: jest.fn(async () => 'We got it') }));
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn(async () => ({ sent: true })) }));
+jest.mock('../services/portal-ask-push', () => {
+  const actual = jest.requireActual('../services/portal-ask-push');
+  return { ...actual, pushPortalAsk: jest.fn(async () => ({ sent: true })) };
+});
 
 const TwilioService = require('../services/twilio');
 const { deliverOpsDigest } = require('../services/ops-digest');
+const { pushPortalAsk } = require('../services/portal-ask-push');
 const AppNotifications = require('../services/request-app-notifications');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { etDateString } = require('../utils/datetime-et');
+const promotionsRouter = require('../routes/promotions');
 
 async function tapInterest(promoId, body) {
   const app = express();
   app.use(express.json());
-  app.use('/api/promotions', require('../routes/promotions'));
+  app.use('/api/promotions', promotionsRouter);
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, resolve));
   try {
@@ -113,4 +119,28 @@ test('an alert that cannot be written is logged and the tap still succeeds', asy
   const res = await tapInterest('promo-7', { serviceType: 'mosquito', serviceName: 'Mosquito Control' });
   expect(res.status).toBe(200);
   expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+});
+
+test('pages admin phones via portal_ask only when the promotion bell rings, with lock-screen-safe copy', async () => {
+  deliverOpsDigest.mockImplementationOnce(async (opts) => {
+    if (typeof opts.onRing === 'function') opts.onRing({ id: 'n-1' });
+    return { ok: true, channel: 'in_app', id: 'n-1' };
+  });
+  await tapInterest('promo-7', { serviceType: 'mosquito', serviceName: 'Mosquito Control' });
+  expect(pushPortalAsk).toHaveBeenCalledTimes(1);
+  const payload = pushPortalAsk.mock.calls[0][0];
+  expect(payload).toEqual({
+    itemKey: `promotion-interest:cust-1:mosquito:${etDateString()}`,
+    title: 'Follow up on a portal add-service request',
+    body: 'Jamie R. tapped interested in Mosquito',
+    link: '/admin/customers?customerId=cust-1',
+    customerId: 'cust-1',
+  });
+  expect(JSON.stringify(payload)).not.toMatch(/Rivera|555|Example Way/);
+
+  pushPortalAsk.mockClear();
+  // Replayed tap: deliverOpsDigest does not invoke onRing -> no second push.
+  deliverOpsDigest.mockResolvedValueOnce({ ok: true, channel: 'in_app', id: 'n-1' });
+  await tapInterest('promo-999', { serviceType: 'mosquito', serviceName: 'Mosquito Control' });
+  expect(pushPortalAsk).not.toHaveBeenCalled();
 });

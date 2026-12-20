@@ -95,7 +95,7 @@ export default function MigrationSetDialog({ data, catalog, onClose, onDraft }) 
                 <span className="text-14 text-zinc-900">
                   {modelLabel(catalog, id)} <span className="text-13 text-ink-tertiary u-nums">{n} lane{n === 1 ? "" : "s"}</span>
                 </span>
-                <Button size="sm" variant="secondary" onClick={() => setFromId(id)}>
+                <Button size="sm" onClick={() => setFromId(id)}>
                   Move
                 </Button>
               </li>
@@ -106,7 +106,7 @@ export default function MigrationSetDialog({ data, catalog, onClose, onDraft }) 
             <Button size="sm" onClick={() => setPicking(true)} className="self-start">
               Pick the target model
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => setFromId(null)} className="self-start">
+            <Button size="sm" variant="ghost" onClick={() => setFromId(null)} className="self-start">
               Back
             </Button>
           </div>
@@ -143,12 +143,12 @@ export default function MigrationSetDialog({ data, catalog, onClose, onDraft }) 
         )}
       </DialogBody>
       <DialogFooter>
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="ghost" onClick={onClose}>
           Close
         </Button>
         {target && (
           <>
-            <Button variant="secondary" onClick={() => draft(["eligible", "shadow"])} disabled={envCount("eligible") + envCount("shadow") === 0}>
+            <Button onClick={() => draft(["eligible", "shadow"])} disabled={envCount("eligible") + envCount("shadow") === 0}>
               Draft eligible + shadow
             </Button>
             <Button onClick={() => draft(["eligible"])} disabled={envCount("eligible") === 0}>

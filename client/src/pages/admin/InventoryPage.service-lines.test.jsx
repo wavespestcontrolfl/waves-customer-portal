@@ -47,18 +47,16 @@ beforeEach(() => { vi.stubGlobal('localStorage', { getItem: () => 'synthetic-tes
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('inventory service lines', () => {
-  it('an untagged product reads Not tagged with the line boxes off; ticking Lawn and Pest saves exactly those lines', async () => {
+  it('an untagged product reads Not tagged; one tap on Lawn and one on Pest saves exactly those lines', async () => {
     installFetch();
     mount('admin');
     await screen.findByText('Service lines');
     const box = within(editor());
     expect(box.getByLabelText('Not tagged')).toBeChecked();
-    expect(box.getByLabelText('Lawn')).toBeDisabled();
-    fireEvent.click(box.getByLabelText('Not tagged'));
-    expect(box.getByLabelText('Lawn')).toBeEnabled();
     fireEvent.click(box.getByLabelText('Lawn'));
+    expect(box.getByLabelText('Not tagged')).not.toBeChecked();
     fireEvent.click(box.getByLabelText('Pest'));
-    fireEvent.click(box.getByRole('button', { name: 'Save' }));
+    fireEvent.click(box.getByRole('button', { name: 'Save service lines' }));
     await waitFor(() => expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
     const [url, init] = fetch.mock.calls.find(([, i]) => i?.method === 'PUT');
     expect(String(url)).toContain(`/admin/inventory/${productId}`);
@@ -74,7 +72,7 @@ describe('inventory service lines', () => {
     expect(box.getByLabelText('Lawn')).toBeChecked();
     expect(box.getByLabelText('Pest')).not.toBeChecked();
     fireEvent.click(box.getByLabelText('Not tagged'));
-    fireEvent.click(box.getByRole('button', { name: 'Save' }));
+    fireEvent.click(box.getByRole('button', { name: 'Save service lines' }));
     await waitFor(() => expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
     const [, init] = fetch.mock.calls.find(([, i]) => i?.method === 'PUT');
     expect(JSON.parse(init.body)).toEqual({ serviceLines: null });

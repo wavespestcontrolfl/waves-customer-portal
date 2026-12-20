@@ -9,7 +9,6 @@ import {
   FileText,
   Phone,
   RefreshCw,
-  Search,
   Send,
   Sparkles,
   X,
@@ -18,7 +17,7 @@ import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { useIntelligenceBar } from "../../hooks/useIntelligenceBar";
 import { adminFetch } from "../../utils/admin-fetch";
-import { cn, Button, Card, CardHeader, Input, Textarea, UiSurface, Dialog, DialogHeader, DialogTitle, DialogBody } from "../../components/ui";
+import { cn, Button, Card, CardHeader, Input, SearchInput, Textarea, UiSurface, Dialog, DialogHeader, DialogTitle, DialogBody } from "../../components/ui";
 import PendingActionsCard from "../../components/admin/PendingActionsCard";
 import { AttachIcon } from "../../components/admin/IntelligenceBarShell";
 import { EstimateSendProvider, useEstimateSend } from "../../components/admin/EstimateSendDialog";
@@ -143,20 +142,13 @@ function TinyFact({ label, value }) {
 function LeadPicker({ selectedId, leads, value, loading, disabled, onValueChange, onSelect }) {
   return (
     <div className="space-y-3 p-4">
-      <label className="block text-ui-body font-medium text-zinc-800" htmlFor="agent-lead-search">
-        Search open leads
-      </label>
-      <div className="relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" size={18} aria-hidden="true" />
-        <Input
-          id="agent-lead-search"
-          value={value}
-          onChange={(event) => onValueChange(event.target.value)}
-          disabled={disabled}
-          placeholder="Name, phone, address, or service"
-          className="pl-10"
-        />
-      </div>
+      <SearchInput
+        id="agent-lead-search"
+        aria-label="Search open leads"
+        value={value}
+        onChange={(event) => onValueChange(event.target.value)}
+        disabled={disabled}
+      />
       <div className="max-h-64 divide-y divide-zinc-100 overflow-y-auto rounded-sm border border-zinc-200">
         {loading && <div className="p-4 text-ui-body text-zinc-500">Loading leads…</div>}
         {!loading && leads.length === 0 && (
@@ -475,7 +467,7 @@ function DraftSummary({ draft, contact, account, onPreview, onSendOutcome, sendM
           </ul>
         </div>
       )}
-      <Button variant="secondary"
+      <Button
         type="button"
         onClick={onPreview}
         className="flex w-full items-center justify-center gap-2 hover:bg-zinc-50"
@@ -580,7 +572,7 @@ export function LearningPanel({ leadId, user, memories, onReload }) {
           placeholder="Why this should become a repeatable rule (optional)"
           className="w-full"
         />
-        <Button variant="secondary"
+        <Button
           type="button"
           disabled={saving || rule.trim().length < 12}
           onClick={submitCandidate}
@@ -601,7 +593,7 @@ export function LearningPanel({ leadId, user, memories, onReload }) {
                   <>
                     <div className="mt-3 flex gap-2">
                       <Button variant="primary" type="button" disabled={reviewingId !== null} onClick={() => review(memory.id, "approved")} className="">Approve</Button>
-                      <Button variant="secondary" type="button" disabled={reviewingId !== null} onClick={() => review(memory.id, "rejected")} className="">Reject</Button>
+                      <Button variant="ghost" type="button" disabled={reviewingId !== null} onClick={() => review(memory.id, "rejected")} className="">Reject</Button>
                     </div>
                     {reviewError?.id === memory.id && (
                       <div role="alert" className="mt-2 text-ui-body text-zinc-700">{reviewError.message}</div>
@@ -852,11 +844,6 @@ export default function AgentEstimatePage() {
             : []
         }
       />
-      <p className="mb-5 max-w-3xl text-ui-body leading-6 text-zinc-600">
-        <span className="font-medium text-zinc-500">Manual · gated.</span>{" "}
-        Pull a lead’s calls, texts, quote form, and recognized customer account into one evidence-backed estimate. Current services stay intact; the pricing engine prices additions; you preview and send.
-      </p>
-
       <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,0.55fr)]">
         <div className="min-w-0 space-y-4">
           <SectionCard title="1 · Choose a lead" subtitle="Open leads include new prospects and existing-customer expansion requests.">
@@ -911,7 +898,7 @@ export default function AgentEstimatePage() {
 
                   <div className="flex gap-2 overflow-x-auto pb-1">
                     {quickActions.filter((action) => action.id !== "build").map((action) => (
-                      <Button variant="secondary"
+                      <Button
                         key={action.id}
                         type="button"
                         disabled={askDisabled}
@@ -921,7 +908,7 @@ export default function AgentEstimatePage() {
                         {action.label}
                       </Button>
                     ))}
-                    <Button variant="secondary"
+                    <Button
                       type="button"
                       disabled={askDisabled}
                       onClick={() => setPasteOpen((open) => !open)}
@@ -968,7 +955,7 @@ export default function AgentEstimatePage() {
                         >
                           Use in prompt
                         </Button>
-                        <Button variant="secondary"
+                        <Button variant="ghost"
                           type="button"
                           onClick={() => {
                             setPasteOpen(false);
@@ -1007,7 +994,7 @@ export default function AgentEstimatePage() {
                   )}
 
                   <div className="grid grid-cols-[auto_1fr] gap-2 sm:flex">
-                    <Button variant="secondary"
+                    <Button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
                       disabled={askDisabled || intelligence.attachmentsLoading}
@@ -1125,7 +1112,7 @@ export default function AgentEstimatePage() {
       <Dialog open={previewOpen && !!previewUrl} onClose={() => setPreviewOpen(false)} size="lg" className="h-[calc(100dvh-2rem)] max-w-6xl overflow-hidden">
         <DialogHeader className="flex items-center justify-between gap-3">
           <DialogTitle>Customer preview</DialogTitle>
-          <Button variant="secondary" type="button" onClick={() => setPreviewOpen(false)} aria-label="Close preview" className="ui-icon-action flex items-center justify-center"><X size={20} /></Button>
+          <Button variant="ghost" type="button" onClick={() => setPreviewOpen(false)} aria-label="Close preview" className="ui-icon-action flex items-center justify-center"><X size={20} /></Button>
         </DialogHeader>
         <DialogBody className="h-[calc(100%-77px)] p-0">
           {previewUrl && <iframe title="Full customer estimate preview" src={previewUrl} className="h-full w-full bg-white" />}

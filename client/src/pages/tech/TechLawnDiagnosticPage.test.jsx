@@ -29,7 +29,11 @@ describe('TechLawnDiagnosticPage', () => {
 
   it('reveals prospect contact + address fields when expanded', () => {
     render(<MemoryRouter><TechLawnDiagnosticPage /></MemoryRouter>);
-    fireEvent.click(screen.getByRole('button', { name: /prospect details/i }));
+    const toggle = screen.getByRole('button', { name: /prospect details/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('textbox', { name: 'City' })).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Name')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Email')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Street address')).toBeInTheDocument();

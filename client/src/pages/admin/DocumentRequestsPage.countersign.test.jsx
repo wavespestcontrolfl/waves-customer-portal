@@ -151,7 +151,11 @@ it("requires a typed name, posts it, and refreshes the row as countersigned", as
   fireEvent.click(within(rowFor("Annual agreement")).getByRole("button", { name: /countersign/i }));
 
   const dialog = await screen.findByRole("dialog");
+  const notYet = within(dialog).getByRole("button", { name: "Not yet" });
+  expect(notYet).not.toHaveClass("ui-btn-primary");
+  expect(notYet).not.toHaveClass("ui-btn-secondary");
   const confirm = within(dialog).getByRole("button", { name: /^countersign$/i });
+  expect(confirm).toHaveClass("ui-btn-primary");
   expect(confirm).toBeDisabled();
   fireEvent.change(within(dialog).getByLabelText(/type your full name/i), { target: { value: "  Adam Owner " } });
   expect(confirm).toBeEnabled();
@@ -174,7 +178,9 @@ it("a signed row offers the executed PDF (countersigned or not), fetched with ad
     render(<MemoryRouter><DocumentRequestsPage /></MemoryRouter>);
     await screen.findByText("Annual agreement");
     // Signed but not yet countersigned: the executed copy is offered too.
-    expect(within(rowFor("Annual agreement")).getByRole("button", { name: /signed pdf/i })).toBeInTheDocument();
+    const signedPdfBtn = within(rowFor("Annual agreement")).getByRole("button", { name: /signed pdf/i });
+    expect(signedPdfBtn).toBeInTheDocument();
+    expect(signedPdfBtn).toHaveClass("ui-btn-primary");
     fireEvent.click(within(rowFor("Countersigned annual")).getByRole("button", { name: /signed pdf/i }));
     await waitFor(() => expect(tab.location.href).toBe("blob:signed-pdf"));
     expect(adminFetch).toHaveBeenCalledWith("/admin/contracts/done/pdf");

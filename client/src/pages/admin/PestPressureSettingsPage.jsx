@@ -825,7 +825,6 @@ export default function PestPressureSettingsPage() {
           </div>
           <div className="mt-4">
             <Button
-              variant="secondary"
               onClick={runPreview}
               loading={previewLoading}
               className="gap-2"
@@ -933,7 +932,6 @@ export default function PestPressureSettingsPage() {
                         <TD>
                           <div className="flex flex-wrap gap-2">
                           <Button
-                            variant="secondary"
                             disabled={busy}
                             onClick={() => handleRecalculate(row, false)}
                             title="Re-run the engine with current source data"
@@ -942,7 +940,7 @@ export default function PestPressureSettingsPage() {
                           </Button>
                           {row.is_overridden ? (
                             <Button
-                              variant="secondary"
+                              variant="ghost"
                               disabled={busy}
                               onClick={() => handleRemoveOverride(row)}
                             >
@@ -950,7 +948,6 @@ export default function PestPressureSettingsPage() {
                             </Button>
                           ) : (
                             <Button
-                              variant="secondary"
                               disabled={busy || !config.allowManualOverride}
                               onClick={() => openOverrideModal(row)}
                               title={!config.allowManualOverride ? "Overrides disabled in General settings" : ""}
@@ -1037,7 +1034,7 @@ export default function PestPressureSettingsPage() {
               ) : null}
             </DialogBody>
             <DialogFooter>
-              <Button variant="secondary" onClick={closeOverrideModal}>
+              <Button variant="ghost" onClick={closeOverrideModal}>
                 Cancel
               </Button>
               <Button onClick={submitOverride} loading={overrideSaving}>

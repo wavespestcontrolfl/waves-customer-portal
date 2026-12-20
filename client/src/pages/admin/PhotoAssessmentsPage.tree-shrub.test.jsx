@@ -179,10 +179,28 @@ it("the list shows a tree & shrub row as Analyzed, not Teaser only", async () =>
       assessments: [{ id: TS_ID, type: "tree_shrub", status: "analyzed", source: "admin", headline: "75/100 · Disease / Leaf Spot Signals", contact: { first_name: "Robin" }, created_at: "2026-09-24T14:00:00.000Z" }],
       gates: { lawn: false, pest: false },
     },
+    [`/admin/photo-assessments/tree_shrub/${TS_ID}`]: treeShrubDetail,
   });
-  render(<MemoryRouter><PhotoAssessmentsPage /></MemoryRouter>);
+  const { container } = render(<MemoryRouter><PhotoAssessmentsPage /></MemoryRouter>);
   const row = (await screen.findByText("75/100 · Disease / Leaf Spot Signals")).closest("tr");
   expect(within(row).getByText("Tree & Shrub")).toBeInTheDocument();
   expect(within(row).getByText("Analyzed")).toBeInTheDocument();
   expect(within(row).queryByText("Teaser only")).not.toBeInTheDocument();
+
+  // Waves Admin V2: scrollable tabs on list, detail sheet, and Link dialog, with zero retired secondary buttons
+  expect(container.querySelector(".ui-tab-navigation .ui-tab-strip")).toBeInTheDocument();
+  expect(container.querySelector(".ui-records-table")).toBeInTheDocument();
+  expect(container.querySelector(".ui-btn-secondary")).toBeNull();
+
+  fireEvent.click(row);
+  const sheet = await screen.findByRole("dialog", { name: "Tree & Shrub Assessment details" });
+  expect(await within(sheet).findByRole("tab", { name: "Report" })).toBeInTheDocument();
+  expect(sheet.querySelector(".ui-tab-navigation .ui-tab-strip")).toBeInTheDocument();
+  expect(sheet.querySelector(".u-mobile-slider")).toBeInTheDocument();
+  expect(sheet.querySelector(".ui-btn-secondary")).toBeNull();
+
+  fireEvent.click(within(sheet).getByRole("button", { name: "Link…" }));
+  const linkDialog = screen.getByRole("dialog", { name: "Link to lead" });
+  expect(linkDialog.querySelector(".ui-tab-navigation .ui-tab-strip")).toBeInTheDocument();
+  expect(linkDialog.querySelector(".ui-btn-secondary")).toBeNull();
 });

@@ -98,7 +98,7 @@ export default function TechTruckCheckPage() {
   };
 
   const heading = (
-    <div className="tf-page-heading">
+    <div className="tf-page-heading tf-truck-heading">
       <div>
         <h1>Truck check</h1>
         {data?.truck && <p className="tf-muted">{[data.truck.asset_tag, data.truck.name].filter(Boolean).join(' · ')} · {lastCheckedLabel(data.lastCheck?.checked_at)}</p>}
@@ -110,14 +110,14 @@ export default function TechTruckCheckPage() {
   if (loading) return <div className="tf-page">{heading}<p role="status" className="tf-muted">Loading your truck…</p></div>;
   if (error) return (
     <div className="tf-page">{heading}
-      <div role="alert" className="tf-alert tf-error">{error}<div><button type="button" className="tf-button" onClick={() => reload()}><RefreshCw aria-hidden="true" />Retry</button></div></div>
+      <div role="alert" className="tf-alert tf-error">{error}<div className="tf-actions"><button type="button" className="tf-button" onClick={() => reload()}><RefreshCw aria-hidden="true" />Retry</button></div></div>
     </div>
   );
   if (!data.truck) return <EmptyTruckState heading={heading} title="No truck assigned to you" techCopy="No truck is assigned yet. Contact the office to assign your truck." adminCopy="No truck is assigned to your account yet." />;
   if (saved) return (
     <div className="tf-page">{heading}
       <div className="tf-card tf-card-main">
-        <h2><CheckCircle2 size={20} aria-hidden="true" /> Check saved</h2>
+        <h2 className="tf-truck-saved-title"><CheckCircle2 size={20} aria-hidden="true" /> Check saved</h2>
         <p className="tf-muted">{saved.issues === 0 ? 'Everything is on the truck.' : `${saved.issues} ${saved.issues === 1 ? 'item needs' : 'items need'} the office's attention; they have been told.`}</p>
         <div className="tf-actions"><button type="button" className="tf-button tf-primary" onClick={() => navigate(backTo)}>Back to Today</button></div>
       </div>
@@ -126,34 +126,34 @@ export default function TechTruckCheckPage() {
   if (kit.length === 0) return <EmptyTruckState heading={heading} title="Nothing on the list yet" techCopy="No tools are listed for this truck yet. Contact the office." adminCopy="No tools are listed for this truck yet." />;
 
   return (
-    <div className="tf-page">
+    <div className="tf-page tf-truck-page">
       {heading}
-      <p className="tf-muted">Tap Missing or Damaged on anything that is not on the truck as it should be. Everything else counts as here.</p>
+      <p className="tf-muted tf-truck-intro">Tap Missing or Damaged on anything that is not on the truck as it should be. Everything else counts as here.</p>
       {groups.map((group) => (
-        <section key={group.category}>
-          <h2 className="tf-overline tf-section-title">{group.label}</h2>
-          <div className="tf-route">
-            {group.items.map((item) => {
-              const state = stateOf(item);
-              return (
-                <div key={item.id} className="tf-card tf-card-main">
-                  <strong>{item.name}</strong>
+        <section key={group.category} className="tf-card">
+          <h2 className="tf-card-top tf-truck-group-title">{group.label}</h2>
+          {group.items.map((item) => {
+            const state = stateOf(item);
+            return (
+              <div key={item.id} className="tf-truck-row" data-issue={state !== 'present'}>
+                <div>
+                  <strong className="tf-truck-item-name">{item.name}</strong>
                   {(item.asset_tag || item.serial_number) && <p className="tf-muted">{[item.asset_tag, item.serial_number && `Serial ${item.serial_number}`].filter(Boolean).join(' · ')}</p>}
-                  {item.open_issue && <p className="tf-muted">Reported {item.open_issue} on an earlier check</p>}
-                  <div className="tf-chips" role="group" aria-label={item.name}>
-                    {STATES.map((option) => (
-                      <button key={option.key} type="button" className="tf-chip" aria-pressed={state === option.key} onClick={() => setItemState(item, option.key)} disabled={saving}>
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                  {state !== 'present' && (
-                    <input className="tf-input" type="text" maxLength={300} placeholder="Note for the office (optional)" aria-label={`Note about ${item.name}`} value={noteOf(item)} onChange={(event) => setItemNote(item, event.target.value)} disabled={saving} />
-                  )}
+                  {item.open_issue && <p className="tf-muted tf-truck-open-issue">Reported {item.open_issue} on an earlier check</p>}
                 </div>
-              );
-            })}
-          </div>
+                <div className="tf-truck-states" role="group" aria-label={item.name}>
+                  {STATES.map((option) => (
+                    <button key={option.key} type="button" className="tf-chip tf-truck-state" aria-pressed={state === option.key} onClick={() => setItemState(item, option.key)} disabled={saving}>
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+                {state !== 'present' && (
+                  <input className="tf-input tf-truck-note" type="text" maxLength={300} placeholder="Note for the office (optional)" aria-label={`Note about ${item.name}`} value={noteOf(item)} onChange={(event) => setItemNote(item, event.target.value)} disabled={saving} />
+                )}
+              </div>
+            );
+          })}
         </section>
       ))}
       {saveError && <div role="alert" className="tf-alert tf-error">{saveError}</div>}

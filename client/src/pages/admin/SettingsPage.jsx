@@ -47,7 +47,7 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
-  Input,
+  Input, SearchInput,
   Select,
   Switch,
   Table,
@@ -128,13 +128,13 @@ function AccountProfileCard({ user }) {
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
           {showPasswordLink && (
-            <Link to="/admin/change-password" className={buttonStyles({ variant: "secondary", density: "comfortable", className: "gap-2" })}>
+            <Link to="/admin/change-password" className={buttonStyles({ variant: "primary", density: "comfortable", className: "gap-2" })}>
               <KeyRound size={16} aria-hidden /> Change password
             </Link>
           )}
           {/* Present only while GATE_ADMIN_MFA is on (/auth/me twoStep). */}
           {user?.twoStep && (
-            <Link to="/admin/two-step" className={buttonStyles({ variant: "secondary", density: "comfortable", className: "gap-2" })}>
+            <Link to="/admin/two-step" className={buttonStyles({ variant: "primary", density: "comfortable", className: "gap-2" })}>
               <ShieldCheck size={16} aria-hidden /> Two-step sign-in: {user.twoStep.enabled ? "On" : "Off"}
             </Link>
           )}
@@ -507,7 +507,7 @@ function GateListError({ error, onRetry }) {
   return (
     <ActionFeedback className="flex flex-wrap items-center justify-between gap-3">
       <span>Could not load gates: {error}</span>
-      <Button variant="secondary" onClick={onRetry}>Retry</Button>
+      <Button onClick={onRetry}>Retry</Button>
     </ActionFeedback>
   );
 }
@@ -672,7 +672,7 @@ function GateFlipDialog({ request, onClose, onDone }) {
         {state.message && <ActionFeedback error={state.isError === true}>{state.message}</ActionFeedback>}
       </DialogBody>
       <DialogFooter>
-        <Button variant="secondary" onClick={onClose} disabled={busy}>{state.step === "done" ? "Close" : "Cancel"}</Button>
+        <Button variant="ghost" onClick={onClose} disabled={busy}>{state.step === "done" ? "Close" : "Cancel"}</Button>
         {ready && (
           <Button onClick={commit} disabled={submitDisabled}>
             {busy ? "Saving..." : turnOn ? "Turn on" : "Turn off"}
@@ -949,7 +949,7 @@ function VisitTimelineSettingsCard() {
           </p>
         </div>
         <div className="ui-record-actions">
-          <Button variant="secondary" onClick={reset} disabled={saving}>
+          <Button variant="ghost" onClick={reset} disabled={saving}>
             <RotateCcw size={15} aria-hidden /> Restore defaults
           </Button>
           <Button onClick={save} loading={saving}>
@@ -1563,7 +1563,7 @@ function LinkLibraryTab() {
       <Card>
         <CardHeader className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle>Link library</CardTitle>
-          <Button variant="secondary" onClick={() => handleSync()} loading={syncing}>
+          <Button onClick={() => handleSync()} loading={syncing}>
             {syncing ? "Syncing…" : "Sync website pages now"}
           </Button>
         </CardHeader>
@@ -1582,7 +1582,7 @@ function LinkLibraryTab() {
           <ActionFeedback error={!notice.ok}>
             <span>{notice.text}</span>
             {notice.shrinkage && (
-              <Button variant="danger" onClick={() => handleSync(true)} loading={syncing}>
+              <Button variant="ghost" onClick={() => handleSync(true)} loading={syncing}>
                 Force full reconcile…
               </Button>
             )}
@@ -1594,9 +1594,7 @@ function LinkLibraryTab() {
       <Card>
         <CardHeader><CardTitle>Saved links</CardTitle></CardHeader>
         <CardBody>
-        <Field label="Search links" className="mb-3">
-          <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={`Search all ${all.length || ""} links — try 'termite', 'review', 'app'…`} />
-        </Field>
+        <SearchInput className="mb-3" aria-label="Search links" value={search} onChange={(e) => setSearch(e.target.value)} />
         {!q && sitemapCount > 0 && (
           <p className="mb-2 text-ui-caption text-ink-secondary">
             Plus {sitemapCount} website pages synced from the sitemap — search to find one.
@@ -1849,7 +1847,6 @@ function BlackoutDaysTab() {
           return (
             <Button
               key={label}
-              variant={off ? "primary" : "secondary"}
               onClick={() => toggleWeeklyDay(dow)}
               disabled={weeklySaving}
               aria-pressed={off}
@@ -1880,7 +1877,6 @@ function BlackoutDaysTab() {
               </div>
             </div>
             <Button
-              variant={h.closed ? "primary" : "secondary"}
               onClick={() => toggleHoliday(h.key)}
               disabled={holidaySaving}
               aria-pressed={h.closed}
@@ -1919,7 +1915,7 @@ function BlackoutDaysTab() {
                 <div className="font-medium text-zinc-900 u-nums">{fmtDay(b.date)}</div>
                 {b.reason && <div className="text-ui-caption text-ink-secondary">{b.reason}</div>}
               </div>
-              <Button variant="secondary" onClick={() => remove(b.id)} disabled={removingId !== null}>Unblock</Button>
+              <Button onClick={() => remove(b.id)} disabled={removingId !== null}>Unblock</Button>
             </div>
           ))}
         </div>
@@ -2129,7 +2125,7 @@ function ServiceCoverageSettingsTab() {
             </p>
           </div>
           <div className="ui-record-actions">
-            <Button variant="secondary" onClick={reset} disabled={saving}>
+            <Button variant="ghost" onClick={reset} disabled={saving}>
               <RotateCcw size={15} aria-hidden /> Restore defaults
             </Button>
             <Button onClick={save} loading={saving}>
@@ -2164,7 +2160,6 @@ function ServiceCoverageSettingsTab() {
               {SERVICE_COVERAGE_SERVICE_LINES.map((line) => (
                 <Button
                   key={line.key}
-                  variant={serviceLine === line.key ? "primary" : "secondary"}
                   aria-pressed={serviceLine === line.key}
                   onClick={() => setServiceLine(line.key)}
                 >
@@ -2423,7 +2418,7 @@ function GbpConnectSection() {
                   </Badge>
                 </div>
               </div>
-              <Button variant={loc.hasCredentials ? "secondary" : "primary"} onClick={() => connect(loc.id)} loading={busy === loc.id}>
+              <Button onClick={() => connect(loc.id)} loading={busy === loc.id}>
                 {busy === loc.id ? "Opening…" : loc.hasCredentials ? "Reconnect" : "Connect"}
               </Button>
             </div>
@@ -2541,7 +2536,7 @@ function LinkedInConnectSection() {
                 : ""}
             </div>
           </div>
-          <Button variant={connected ? "secondary" : "primary"} onClick={connect} loading={busy}>
+          <Button onClick={connect} loading={busy}>
             {busy ? "Opening…" : connected ? "Reconnect" : "Connect"}
           </Button>
         </div>

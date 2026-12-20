@@ -49,7 +49,7 @@ async function openAdjustment(showToast = vi.fn()) {
 }
 
 describe('Manual Adjustment applies a draft once', () => {
-  it('a double tap posts one adjustment, and the button locks while it saves', async () => {
+  it('a double tap posts one adjustment, and the whole form locks while it saves', async () => {
     const pending = deferred();
     adjustReplies.push(pending.promise);
     await openAdjustment();
@@ -59,6 +59,8 @@ describe('Manual Adjustment applies a draft once', () => {
     fireEvent.click(button);
     expect(adjustBodies()).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Applying…' })).toBeDisabled();
+    // A saved adjustment clears the form: what is typed meanwhile would be lost.
+    for (const box of [/^Amount/, 'Type', 'Reason', 'Note']) expect(screen.getByLabelText(box)).toBeDisabled();
     await act(async () => pending.resolve(response({ success: true })));
     expect(await screen.findByRole('button', { name: 'Apply Adjustment' })).toBeEnabled();
     expect(adjustBodies()).toHaveLength(1);

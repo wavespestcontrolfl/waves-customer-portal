@@ -74,7 +74,7 @@ describe('New Appointment modal', () => {
       onCreated={vi.fn()}
       onChange={vi.fn()}
     />);
-    fireEvent.change(screen.getByPlaceholderText('Search services'), { target: { value: 'Quarterly' } });
+    fireEvent.change(screen.getByLabelText('Search services'), { target: { value: 'Quarterly' } });
     fireEvent.click(await screen.findByRole('button', { name: /Quarterly Pest Control/i }));
     await screen.findByRole('button', { name: 'Schedule appointment' });
     expect(screen.getByLabelText('Date')).toHaveProperty('type', 'date');

@@ -107,7 +107,7 @@ describe('CreateAppointmentModal customer picker', () => {
       ? reply({ customers: [exact, sound], total: 1, approximateCount: 1 })
       : reply({}))));
     render(<MemoryRouter><CreateAppointmentModal onClose={() => {}} onCreated={() => {}} onChange={() => {}} /></MemoryRouter>);
-    fireEvent.change(screen.getByPlaceholderText('Search by name or phone...'), { target: { value: 'Orlan Stompf' } });
+    fireEvent.change(screen.getByLabelText('Search customers by name or phone'), { target: { value: 'Orlan Stompf' } });
     await screen.findByText(/Stimpf/);
     expect(screen.getAllByTestId('did-you-mean')).toHaveLength(1);
     const text = document.body.textContent;

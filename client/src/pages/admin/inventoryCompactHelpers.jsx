@@ -84,6 +84,16 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) 
   );
 }
 
+// One titled block inside an opened product.
+export function DetailSection({ title, children }) {
+  return (
+    <section className="inv-detail-section">
+      <h3 className="inv-detail-title">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
 const formatStatCount = (value) => (value == null ? "—" : String(value));
 // Units are stored the way the server spells them (fl_oz). People read "fl oz".
 export const unitText = (unit) => String(unit || "").replace(/_/g, " ");

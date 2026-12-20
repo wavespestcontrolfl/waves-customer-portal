@@ -74,7 +74,7 @@ function AimStatus({ layout }) {
           <span>
             Nozzle {layout.numbers.get(nozzle.key)} aims {Math.round(aim.heading)}° ({aim.manual ? 'set by hand' : 'automatic'})
           </span>
-          <Button variant="secondary" onClick={() => layout.resetAim(nozzle)} disabled={!aim.manual}>Reset aim</Button>
+          <Button variant="ghost" onClick={() => layout.resetAim(nozzle)} disabled={!aim.manual}>Reset aim</Button>
         </>
       ) : null}
     </div>
@@ -87,9 +87,9 @@ function ZoomControl({ zoom }) {
   const { level, canOut, canIn, busy, reason, onStep } = zoom;
   return (
     <div role="group" aria-label="Map zoom" className="flex flex-wrap items-center gap-2 mb-3">
-      <Button variant="secondary" aria-label="Zoom out" disabled={!canOut || busy} onClick={() => onStep(-1)}>−</Button>
+      <Button aria-label="Zoom out" disabled={!canOut || busy} onClick={() => onStep(-1)}>−</Button>
       <span data-testid="layout-zoom" className="text-14 text-zinc-900">Zoom {level}</span>
-      <Button variant="secondary" aria-label="Zoom in" disabled={!canIn || busy} onClick={() => onStep(1)}>+</Button>
+      <Button aria-label="Zoom in" disabled={!canIn || busy} onClick={() => onStep(1)}>+</Button>
       {reason ? <span data-testid="layout-zoom-note" className="text-14 text-zinc-600">{reason}</span> : null}
     </div>
   );
@@ -103,7 +103,6 @@ export function Toolbar({ layout, editsPresent, zoom }) {
         {MODES.map((m) => (
           <Button
             key={m.key}
-            variant={mode === m.key ? 'primary' : 'secondary'}
             aria-pressed={mode === m.key}
             onClick={() => chooseMode(m.key)}
           >
@@ -114,16 +113,16 @@ export function Toolbar({ layout, editsPresent, zoom }) {
       {mode === 'zone' && <ZoneKindPicker zoneKind={layout.zoneKind} setZoneKind={layout.setZoneKind} />}
       {mode === 'edit' && directions && <AimStatus layout={layout} />}
       <div role="group" aria-label="Lines" className="flex flex-wrap gap-2 mb-3">
-        <Button variant="secondary" onClick={() => finishDraft()} disabled={!canFinish}>
+        <Button onClick={() => finishDraft()} disabled={!canFinish}>
           Finish line
         </Button>
-        <Button variant="secondary" onClick={undo} disabled={!hasContent}>Undo</Button>
-        <Button variant="secondary" onClick={clearAll} disabled={!hasContent && !editsPresent}>
+        <Button variant="ghost" onClick={undo} disabled={!hasContent}>Undo</Button>
+        <Button variant="ghost" onClick={clearAll} disabled={!hasContent && !editsPresent}>
           Clear
         </Button>
       </div>
       <div role="group" aria-label="Risers, zones and pump" className="flex flex-wrap items-center gap-2 mb-3">
-        <Button variant="secondary" onClick={layout.clearExtras} disabled={!layout.hasExtras}>
+        <Button variant="ghost" onClick={layout.clearExtras} disabled={!layout.hasExtras}>
           Clear risers, zones and pump
         </Button>
         <span className="text-14 text-zinc-600">Undo and Clear change the lines only.</span>
@@ -131,7 +130,6 @@ export function Toolbar({ layout, editsPresent, zoom }) {
       {zoom && <ZoomControl zoom={zoom} />}
       <div role="group" aria-label="Preview controls" className="flex flex-wrap items-center gap-2 mb-3">
         <Button
-          variant={spray && !reducedMotion ? 'primary' : 'secondary'}
           aria-pressed={spray && !reducedMotion}
           disabled={reducedMotion}
           title={reducedMotion ? 'Motion is turned down on this device' : undefined}
@@ -139,7 +137,7 @@ export function Toolbar({ layout, editsPresent, zoom }) {
         >
           Spray
         </Button>
-        <Button variant={directions ? 'primary' : 'secondary'} aria-pressed={directions} onClick={() => layout.setDirections(!directions)}>
+        <Button aria-pressed={directions} onClick={() => layout.setDirections(!directions)}>
           Directions
         </Button>
       </div>
@@ -219,7 +217,7 @@ export function EditsClearedNotice({ notice, onRestore, onDismiss }) {
       <span>
         Changing the lines re-places the nozzles. Your {notice.count} manual {notice.count === 1 ? 'edit was' : 'edits were'} cleared.
       </span>
-      <Button variant="secondary" aria-label="Undo and restore the previous lines and edits" onClick={onRestore}>Undo</Button>
+      <Button variant="ghost" aria-label="Undo and restore the previous lines and edits" onClick={onRestore}>Undo</Button>
       <button type="button" aria-label="Dismiss notice" className="text-zinc-600 px-2 min-h-11" onClick={onDismiss}>×</button>
     </div>
   );
@@ -229,7 +227,7 @@ export function ExtrasClearedNotice({ notice, onRestore, onDismiss }) {
   return (
     <div role="status" data-testid="layout-extras-cleared" className="mt-3 px-3 py-2 rounded-xs border-hairline border-zinc-300 bg-zinc-50 text-14 text-zinc-900 flex flex-wrap items-center gap-2">
       <span>Cleared {notice.count} {notice.count === 1 ? 'item' : 'items'} (risers, zones and pump).</span>
-      <Button variant="secondary" aria-label="Undo and restore the cleared risers, zones and pump" onClick={onRestore}>Undo</Button>
+      <Button variant="ghost" aria-label="Undo and restore the cleared risers, zones and pump" onClick={onRestore}>Undo</Button>
       <button type="button" aria-label="Dismiss cleared notice" className="text-zinc-600 px-2 min-h-11" onClick={onDismiss}>×</button>
     </div>
   );

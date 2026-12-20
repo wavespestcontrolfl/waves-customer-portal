@@ -156,6 +156,34 @@ describe("ToolHealthPage foundation migration", () => {
     expect(screen.queryByText(/auto-refreshes every 30s/)).not.toBeInTheDocument();
   });
 
+  it("shows no success percentage when the selected window has no calls", async () => {
+    const idle = {
+      ...runtime,
+      overallStatus: "idle",
+      summary: { total: 0, failed: 0, errorRate: 0, circuitOpenCount: 0, avgDurationMs: null },
+      contexts: [], agents: [], recentErrors: [], alerts: [],
+    };
+    fetch.mockImplementation(async () => ({ ok: true, json: async () => idle }));
+    mount();
+    await screen.findByText("No tool activity in the selected window.");
+    const rates = screen.getAllByText("Success rate");
+    expect(rates[0].nextElementSibling).toHaveTextContent("—");
+    expect(rates[1].nextElementSibling).toHaveTextContent("98%");
+  });
+
+  it("does not present the last window's totals while waiting for a different one", async () => {
+    mount();
+    await screen.findByText("32");
+    let finish;
+    fetch.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "1h" }));
+    expect(screen.getByRole("button", { name: "1h" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByText("32")).not.toBeInTheDocument();
+    expect(screen.getByText(/Loading tool health/)).toBeInTheDocument();
+    finish({ ok: true, json: async () => ({ ...runtime, summary: { ...runtime.summary, total: 12 } }) });
+    await waitFor(() => expect(screen.getByText("Total calls").nextElementSibling).toHaveTextContent("12"));
+  });
+
   it("a window whose first load fails names the window the snapshot covers", async () => {
     mount();
     await screen.findByText(/auto-refreshes every 30s/);

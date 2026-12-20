@@ -91,7 +91,7 @@ export default function OfferSection({ detail, offerFlow, onChanged, detailStale
     <div className="mb-4">
       {stale}
       {canMakeOffer && (
-        <Button size="sm" variant="secondary" onClick={() => openForm(null, detail.id)}>
+        <Button size="sm" onClick={() => openForm(null, detail.id)}>
           Make an offer
         </Button>
       )}

@@ -14,6 +14,7 @@ import {
   invoiceCreatedSendFailedToast,
   invoiceCreatedSendToast,
   invoiceDepositCreditTotal,
+  invoiceFormProblem,
   invoiceListRowDate,
   invoiceSentToast,
   isAllowedAttachmentFile,
@@ -27,11 +28,11 @@ import {
   noticeSelectionHint,
   orderNoticeCandidates,
   paymentPlanCreatedToast,
+  noticeApplyReceiptNote,
   paymentRecordedToast,
   persistedSendDisposition,
   pruneNoticeChoices,
   selectedNoticeInvoiceId,
-  sendErrorMessage,
   resendConflictMessage,
   sendOutcomeMessage,
   validateAttachmentFiles,
@@ -357,9 +358,7 @@ describe("AdminInvoicesPage create-path send toasts", () => {
         sms: { ok: true },
         email: { ok: true, recipient: { email: "billing@example.com" } },
       }),
-    ).toBe(
-      "Invoice created & sent: WPC-2026-0001 (SMS + email to billing@example.com)",
-    );
+    ).toEqual(["Invoice created: WPC-2026-0001. Invoice sent (SMS + email to billing@example.com)", "ok"]);
   });
 
   it("calls out the failed channel on a partial send instead of claiming a full send", () => {
@@ -369,14 +368,24 @@ describe("AdminInvoicesPage create-path send toasts", () => {
         sms: { ok: true },
         email: { ok: false, error: "no email on file" },
       }),
-    ).toBe("Invoice created: WPC-2026-0001 — sent via SMS; email failed");
+    ).toEqual(["Invoice created: WPC-2026-0001. Invoice sent (SMS). Email failed: no email on file.", "error"]);
     expect(
       invoiceCreatedSendToast("WPC-2026-0001", {
         ok: true,
         sms: { ok: false },
         email: { ok: true },
       }),
-    ).toBe("Invoice created: WPC-2026-0001 — sent via email; SMS failed");
+    ).toEqual(["Invoice created: WPC-2026-0001. Invoice sent (email). SMS failed: not sent.", "error"]);
+  });
+
+  it("never calls a text failed when the bill goes to a payer, who is not texted", () => {
+    expect(
+      invoiceCreatedSendToast("WPC-2026-0001", {
+        ok: true,
+        sms: { ok: false, code: "payer_billed", error: "Suppressed — invoice billed to a third-party payer" },
+        email: { ok: true, recipient: { email: "ap@example.com" } },
+      }),
+    ).toEqual(["Invoice created: WPC-2026-0001. Invoice sent (email to ap@example.com)", "ok"]);
   });
 
   it("points at Resend when no channel went out", () => {
@@ -386,9 +395,7 @@ describe("AdminInvoicesPage create-path send toasts", () => {
         sms: { ok: false },
         email: { ok: false },
       }),
-    ).toBe(
-      "Invoice created but not sent: WPC-2026-0001 — use Resend on the invoice",
-    );
+    ).toEqual(["Invoice created but not sent: WPC-2026-0001 — use Resend on the invoice", "error"]);
   });
 
   it("post-create failure toast names the action and surfaces the server reason", () => {
@@ -417,9 +424,7 @@ describe("AdminInvoicesPage create-path toast edge cases", () => {
         sms: { ok: false, code: "covered_by_credit" },
         email: { ok: false, code: "covered_by_credit" },
       }),
-    ).toBe(
-      "Invoice created: WPC-2026-0001 — fully covered by account credit, nothing to send",
-    );
+    ).toEqual(["Invoice created: WPC-2026-0001 — fully covered by account credit, nothing to send", "ok"]);
   });
 
   it("failure toast accepts a custom recovery instruction (schedule retry keeps the builder open)", () => {
@@ -448,7 +453,7 @@ describe("AdminInvoicesPage create-path toast edge cases", () => {
         sms: { ok: false, code: "already_delivered" },
         email: { ok: false, code: "already_delivered" },
       }),
-    ).toBe("Invoice created: WPC-2026-0001 — already delivered");
+    ).toEqual(["Invoice created: WPC-2026-0001 — already delivered", "ok"]);
   });
 
   it("reports a first-delivery queued_delivery outcome as a no-op success", () => {
@@ -459,7 +464,7 @@ describe("AdminInvoicesPage create-path toast edge cases", () => {
         sms: { ok: false, code: "queued_pay_link" },
         email: { ok: false, code: "queued_pay_link" },
       }),
-    ).toBe("Invoice created: WPC-2026-0001 — queued for the send window");
+    ).toEqual(["Invoice created: WPC-2026-0001 — queued for the send window", "ok"]);
   });
 });
 
@@ -492,22 +497,6 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
     );
     expect(sendOutcomeMessage({ ok: true, sms: { ok: true } })).toBeNull();
     expect(sendOutcomeMessage(null)).toBeNull();
-  });
-
-  // Reached only by an explicit Resend — a first delivery never throws
-  // these as errors (see the no-op-success cases above).
-  it("sendErrorMessage translates a thrown send error's code for a Resend", () => {
-    expect(sendErrorMessage({ code: "queued_pay_link" })).toBe(
-      "queued for the send window",
-    );
-    expect(sendErrorMessage({ code: "already_delivered" })).toBe(
-      "already delivered",
-    );
-    expect(sendErrorMessage({ code: "delivery_in_progress" })).toBe(
-      "already being delivered",
-    );
-    expect(sendErrorMessage({ code: "send_claim_lost" })).toBeNull();
-    expect(sendErrorMessage(new Error("boom"))).toBeNull();
   });
 
   // Codex round-3 P2 #4131: settled_count only exists on /batch/send — a
@@ -543,6 +532,17 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
     expect(
       batchSendToast({ sent_count: 1, total: 2, failed_count: 0, skipped_count: 1 }, "invoice"),
     ).toBe("Sent 1 of 2 invoices (1 skipped — already sent or on its way)");
+    const skipped = [{ reason: "receipt_already_sent" }, { reason: "receipt_may_have_arrived" }];
+    expect(
+      batchSendToast({ sent_count: 1, total: 3, skipped_count: 2, skipped }, "receipt"),
+    ).toBe("Sent 1 of 3 receipts (1 skipped — already sent, sending now or not paid) (1 not sent again — the last one may have arrived)");
+  });
+
+  it("a receipt another send delivered, or will deliver, never reads as failed", () => {
+    expect(paymentRecordedToast({ alreadySent: true }, { email: true, sms: true })).toEqual(["Payment recorded · receipt already sent", "ok"]);
+    expect(noticeApplyReceiptNote({ alreadySent: true })).toBe(" — receipt already sent");
+    expect(noticeApplyReceiptNote({ queued: true })).toBe(" — receipt on its way");
+    expect(noticeApplyReceiptNote({ email: { ok: false }, sms: null })).toBe(" — receipt not delivered");
   });
 
   it("invoiceSentToast names a leg that did not go out, and only a leg that was meant to", () => {
@@ -648,11 +648,34 @@ describe("AdminInvoicesPage ambiguous-send disposition", () => {
   });
 });
 
+describe("invoiceFormProblem", () => {
+  const ready = {
+    customer: { id: "c" }, lineItems: [{ description: "Pest", quantity: 1, unit_price: 120 }],
+    serviceDate: "2026-12-19", dueDate: "2026-12-19", now: "2026-12-19T18:30",
+  };
+  it("finds nothing wrong with a complete invoice, sent now or scheduled", () => {
+    expect(invoiceFormProblem(ready)).toBe("");
+    expect(invoiceFormProblem({ ...ready, scheduledFor: "2026-12-20T08:00", reviewDelay: 0, reviewAt: "2026-12-20T10:00" })).toBe("");
+  });
+  it.each([
+    [{ customer: null }, "Select a customer"],
+    [{ lineItems: [{ description: "Pest", unit_price: 0 }] }, "Add at least one line item"],
+    [{ lineItems: [{ _kind: "discount", description: "Ten off", unit_price: 10 }] }, "Add at least one line item"],
+    [{ serviceDate: "" }, "Choose a service date"],
+    [{ dueDate: null }, "Choose a due date"],
+    [{ sendTiming: "custom", scheduledFor: null }, "Choose an invoice send time"],
+    [{ scheduledFor: "2026-12-19T18:30" }, "That send time has passed. Choose a later one."],
+    [{ reviewDelay: null }, "Choose a review request time"],
+    [{ scheduledFor: "2026-12-20T08:00", reviewAt: "2026-12-20T08:00" }, "The review request must go out after the invoice. Choose a later time."],
+  ])("names what is wrong: %o", (change, words) => {
+    expect(invoiceFormProblem({ ...ready, ...change })).toBe(words);
+  });
+});
+
 describe("resendConflictMessage", () => {
   it("words a refused Resend as a block, distinct from the first-delivery no-op phrasing", () => {
     const blocked = resendConflictMessage({ code: "queued_pay_link" });
     expect(blocked).toMatch(/^Invoice send blocked:/);
-    expect(blocked).not.toBe(sendErrorMessage({ code: "queued_pay_link" }));
     expect(resendConflictMessage({ code: "already_delivered" })).toMatch(/^Invoice send blocked:/);
     // Pre-push audit P1 (PR #4633): a concurrent claim in progress is a
     // real conflict for a deliberate Resend, not the first-delivery no-op.

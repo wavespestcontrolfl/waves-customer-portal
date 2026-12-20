@@ -422,10 +422,10 @@ function ReportControlsCard(props) {
         <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-1 lg:ml-auto">
           {!isPacket ? (
             <>
-              <Button variant="secondary" onClick={() => onExportCsv(reportType)} loading={exporting === reportType} disabled={loading || Boolean(exporting)} className="flex-1 sm:flex-none">
+              <Button onClick={() => onExportCsv(reportType)} loading={exporting === reportType} disabled={loading || Boolean(exporting)} className="flex-1 sm:flex-none">
                 Export CSV
               </Button>
-              <Button variant="secondary" onClick={() => onExportCsv("journal-entries")} loading={exporting === "journal-entries"} disabled={loading || Boolean(exporting)} className="flex-1 sm:flex-none">
+              <Button onClick={() => onExportCsv("journal-entries")} loading={exporting === "journal-entries"} disabled={loading || Boolean(exporting)} className="flex-1 sm:flex-none">
                 GL Detail CSV
               </Button>
             </>

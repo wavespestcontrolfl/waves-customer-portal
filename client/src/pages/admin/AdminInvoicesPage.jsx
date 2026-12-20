@@ -108,7 +108,6 @@ import {
 } from "lucide-react";
 import { launchTapToPay } from "../../lib/tapToPay";
 import { useFeatureFlag } from "../../hooks/useFeatureFlag";
-import { computeCardTotal } from "../../lib/cardSurcharge";
 import {
   invoiceDateOnly,
   formatInvoiceDate,
@@ -117,6 +116,7 @@ import {
 import {
   addETDays,
   etDateString,
+  etDatetimeLocalValue,
   formatETDate,
   formatETDateTime,
   formatETTime,
@@ -946,16 +946,20 @@ export function batchSendToast(result, noun) {
   const voided = (result.settled || []).filter(
     (row) => row.code === "INVOICE_VISIT_TERMINAL",
   ).length;
+  const unsure = (result.skipped || []).filter(
+    (row) => row.reason === "receipt_may_have_arrived",
+  ).length;
   const rest = [
     [(result.settled_count || 0) - voided, "settled — nothing due"],
     [voided, "voided — the visit never happened"],
     [result.held_count, "held for review"],
     [
-      result.skipped_count,
+      (result.skipped_count || 0) - unsure,
       noun === "receipt"
         ? "skipped — already sent, sending now or not paid"
         : "skipped — already sent or on its way",
     ],
+    [unsure, "not sent again — the last one may have arrived"],
     [result.failed_count, "failed"],
   ].filter(([count]) => count > 0);
   return (
@@ -985,18 +989,6 @@ export function sendOutcomeMessage(res) {
   return null;
 }
 
-// A thrown send error's code, when present, describes the outcome more
-// precisely than its raw message (queued_pay_link's message is written for
-// an operator re-reading it later, not a toast). Reached only by an
-// explicit Resend — a first delivery gets these as a 200 (sendOutcomeMessage
-// above), never a thrown error. Exported for tests.
-export function sendErrorMessage(err) {
-  if (err?.code === "queued_pay_link") return "queued for the send window";
-  if (err?.code === "already_delivered") return "already delivered";
-  if (err?.code === "delivery_in_progress") return "already being delivered";
-  return null;
-}
-
 // A deliberate Resend that hits one of these codes was REFUSED: a queued
 // text (or the prior delivery) still owns the pay link and any review hold
 // stays in place. Worded as a block, never with the benign phrasing a
@@ -1014,35 +1006,43 @@ export function resendConflictMessage(err) {
   return null;
 }
 
-// Create-path send toast. /admin/invoices/:id/send returns per-channel
-// results ({ sms: { ok }, email: { ok, recipient } }) and 200 when EITHER
-// channel succeeded — a flat "created & sent" toast hides a half-failed
-// send (SendInvoiceModal already reads the channels; the create path must
-// too). Exported for tests.
+// Create-path send toast, as [message, tone] for showToast: the same per-leg
+// reading the send popup uses. A payer-billed invoice has no text leg of its
+// own, so only its email was asked for. Exported for tests.
 export function invoiceCreatedSendToast(invoiceNumber, res) {
-  // A no-op success (covered by credit, already delivered, or queued for
-  // the send window) is reported as such, not read as a failed send.
   const outcome = sendOutcomeMessage(res);
-  if (outcome) {
-    return `Invoice created: ${invoiceNumber} — ${outcome}`;
+  if (outcome) return [`Invoice created: ${invoiceNumber} — ${outcome}`, "ok"];
+  if (!res?.sms?.ok && !res?.email?.ok) {
+    return [
+      `Invoice created but not sent: ${invoiceNumber} — use Resend on the invoice`,
+      "error",
+    ];
   }
-  const sent = [
-    res?.sms?.ok && "SMS",
-    res?.email?.ok &&
-      (res.email.recipient?.email
-        ? `email to ${res.email.recipient.email}`
-        : "email"),
-  ].filter(Boolean);
-  const failed = [
-    res?.sms && !res.sms.ok && "SMS",
-    res?.email && !res.email.ok && "email",
-  ].filter(Boolean);
-  if (!sent.length) {
-    return `Invoice created but not sent: ${invoiceNumber} — use Resend on the invoice`;
-  }
-  return failed.length
-    ? `Invoice created: ${invoiceNumber} — sent via ${sent.join(" + ")}; ${failed.join(" + ")} failed`
-    : `Invoice created & sent: ${invoiceNumber} (${sent.join(" + ")})`;
+  const [message, tone] = invoiceSentToast(res, {
+    email: true,
+    sms: res.sms?.code !== "payer_billed",
+  });
+  return [`Invoice created: ${invoiceNumber}. ${message}`, tone];
+}
+
+// What still has to be fixed before an invoice can be created or saved: the
+// first problem, as the words to show, or "". The times are Eastern
+// "YYYY-MM-DDTHH:MM" strings, so they compare as text. Exported for tests.
+export function invoiceFormProblem({
+  customer, lineItems, serviceDate, dueDate, sendTiming, scheduledFor, reviewDelay, reviewAt, now,
+}) {
+  const billable = (i) => i._kind !== "discount" && i.description && i.unit_price > 0;
+  const rules = [
+    [!customer, "Select a customer"],
+    [!lineItems.some(billable), "Add at least one line item"],
+    [!serviceDate, "Choose a service date"],
+    [!dueDate, "Choose a due date"],
+    [sendTiming === "custom" && !scheduledFor, "Choose an invoice send time"],
+    [scheduledFor && scheduledFor <= now, "That send time has passed. Choose a later one."],
+    [reviewDelay === null, "Choose a review request time"],
+    [scheduledFor && reviewAt && reviewAt <= scheduledFor, "The review request must go out after the invoice. Choose a later time."],
+  ];
+  return rules.find(([broken]) => broken)?.[1] || "";
 }
 
 // After an AMBIGUOUS send/schedule failure (the request threw, but the
@@ -1151,6 +1151,7 @@ export default function AdminInvoicesPage() {
   const [toast, setToast] = useState("");
   const [toastTone, setToastTone] = useState("ok");
   const [editInvoice, setEditInvoice] = useState(null);
+  const [builderRun, setBuilderRun] = useState(0); // a new key mounts an empty create form
   // Set when an already-delivered invoice was just edited: the list view
   // opens the resend modal for this id so the customer gets the new version.
   const [promptResendId, setPromptResendId] = useState(null);
@@ -1191,10 +1192,7 @@ export default function AdminInvoicesPage() {
     setToastTone(tone);
     // One timer at a time — an older toast's timer never clears a newer one.
     clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(
-      () => setToast(""),
-      tone === "error" ? 8000 : 3500,
-    );
+    toastTimerRef.current = setTimeout(() => setToast(""), tone === "error" ? 8000 : 3500);
   };
   useEffect(() => () => clearTimeout(toastTimerRef.current), []);
   // While the form holds unsaved work, every way off this page asks first,
@@ -1319,7 +1317,8 @@ export default function AdminInvoicesPage() {
             setPromptResendId(opts?.promptResendId || null);
           }}
           isMobile={isMobile}
-          key={editInvoice?.id || "new-invoice"}
+          onStartOver={() => setBuilderRun((run) => run + 1)}
+          key={editInvoice?.id || `new-invoice-${builderRun}`}
         />
       )}
       <div
@@ -1541,8 +1540,10 @@ function noticeMetaLine(n) {
     : "";
   return `${noticeMemoLine(n)}${when}${noticeEmailTag(n)}`;
 }
-function noticeApplyReceiptNote(receipt) {
+export function noticeApplyReceiptNote(receipt) {
   if (receipt == null) return " — receipt unknown, check the invoice";
+  if (receipt.queued) return " — receipt on its way";
+  if (receipt.alreadySent) return " — receipt already sent";
   const legs = [receipt.email?.ok && "email", receipt.sms?.ok && "SMS"].filter(Boolean).join(" + ");
   return legs ? ` — receipt sent (${legs})` : " — receipt not delivered";
 }
@@ -2083,6 +2084,7 @@ function InvoiceList({
   useEffect(() => {
     load();
   }, [load, refreshKey, listReloadKey]);
+  const reload = () => setListReloadKey((key) => key + 1); // after an action: the section on screen, not the one it started in
 
   // Keep expanded invoice detail in the URL so notification links, mobile
   // back navigation, and refresh all restore the same row. A deep-linked
@@ -2214,7 +2216,7 @@ function InvoiceList({
         method: "POST",
       });
       showToast("Invoice voided");
-      load();
+      reload();
       onRefresh();
     } catch (err) {
       showToast(`Void failed: ${err.message}`, "error");
@@ -2238,7 +2240,7 @@ function InvoiceList({
         method: "POST",
       });
       showToast("Invoice restored to draft");
-      load();
+      reload();
       onRefresh();
     } catch (err) {
       showToast(`Unvoid failed: ${err.message}`, "error");
@@ -2265,7 +2267,7 @@ function InvoiceList({
       showToast(
         `Prepaid reversed · $${Number(res.restored).toFixed(2)} credit restored`,
       );
-      load();
+      reload();
       onRefresh();
     } catch (err) {
       showToast(`Reverse failed: ${err.message}`, "error");
@@ -2303,7 +2305,7 @@ function InvoiceList({
               "Invoice settled while cancelling — the plan was completed, not cancelled"
           : "Payment plan cancelled",
       );
-      load();
+      reload();
       onRefresh();
     } catch (err) {
       showToast(`Cancel plan failed: ${err.message}`, "error");
@@ -2327,7 +2329,7 @@ function InvoiceList({
         method: "POST",
       });
       showToast("Invoice archived");
-      load();
+      reload();
       onRefresh();
     } catch (err) {
       showToast(`Archive failed: ${err.message}`, "error");
@@ -2345,7 +2347,7 @@ function InvoiceList({
         method: "POST",
       });
       showToast("Invoice restored");
-      load();
+      reload();
       onRefresh();
     } catch (err) {
       showToast(`Restore failed: ${err.message}`, "error");
@@ -2426,7 +2428,7 @@ function InvoiceList({
         result.failed_count || result.held_count ? "error" : "ok",
       );
       clearSelection();
-      load();
+      reload();
       onRefresh();
     } catch (err) {
       showToast(`Batch send failed: ${err.message}`, "error");
@@ -2456,10 +2458,10 @@ function InvoiceList({
         // Stripe's webhook marks the invoice paid a
         // moment after the tap: read the list now
         // and once more after it lands.
-        load();
+        reload();
         onRefresh();
         setTimeout(() => {
-          load();
+          reload();
           onRefresh();
         }, 4000);
       } else if (outcome?.status === "failed") {
@@ -2792,7 +2794,7 @@ function InvoiceList({
         <ActionFeedback className="mb-4">Refreshing invoices…</ActionFeedback>
       )}
       {listError && rows.length > 0 && (
-        <ActionFeedback error onRetry={() => load()} className="mb-4">
+        <ActionFeedback error onRetry={reload} className="mb-4">
           Could not load the invoice list.
         </ActionFeedback>
       )}
@@ -2812,10 +2814,8 @@ function InvoiceList({
               <div role="alert">Could not load invoices</div>
               <Button
                 type="button"
-                onClick={() => load()}
-                style={{
-                  marginTop: 12,
-                }}
+                onClick={reload}
+                style={{ marginTop: 12 }}
                 variant={"secondary"}
                 onClickCapture={(event) =>
                   event.currentTarget.focus({
@@ -3091,7 +3091,7 @@ function InvoiceList({
                             </Badge>
                           )}
                         </div>{" "}
-                        <InvoiceTimeline invoice={inv} canCollect={canCollect} isAdmin={isAdminUser} onReleased={load} showToast={showToast} />{" "}
+                        <InvoiceTimeline invoice={inv} canCollect={canCollect} isAdmin={isAdminUser} onReleased={reload} showToast={showToast} />{" "}
                         {/* Mounted only for the expanded row so attachment fetches stay lazy. */}
                         <InvoiceAttachmentsPanel
                           invoiceId={inv.id}
@@ -3623,7 +3623,7 @@ function InvoiceList({
             const outcome = sendOutcomeMessage(res);
             if (outcome) showToast(`Invoice ${outcome}`);
             else showToast(...invoiceSentToast(res, requested));
-            load();
+            reload();
             onRefresh();
           }}
           onError={(msg) => showToast(msg, "error")}
@@ -3637,7 +3637,7 @@ function InvoiceList({
           onSaved={() => {
             setAddressModalInvoice(null);
             showToast("Invoice address updated");
-            load();
+            reload();
           }}
         />
       )}
@@ -3650,11 +3650,11 @@ function InvoiceList({
           onSent={() => {
             setReceiptModalInvoice(null);
             showToast("Receipt sent");
-            load();
+            reload();
             onRefresh();
           }}
           onPartial={() => {
-            load();
+            reload();
             onRefresh();
           }}
           onError={(msg) => showToast(msg, "error")}
@@ -3670,7 +3670,7 @@ function InvoiceList({
           onRecorded={(msg, tone) => {
             setPaymentModalInvoice(null);
             showToast(msg, tone);
-            load();
+            reload();
             onRefresh();
           }}
           onError={(msg) => showToast(msg, "error")}
@@ -3684,7 +3684,7 @@ function InvoiceList({
           onUndone={(msg) => {
             setUndoPaymentInvoice(null);
             showToast(msg);
-            load();
+            reload();
             onRefresh();
           }}
         />
@@ -3698,7 +3698,7 @@ function InvoiceList({
           onCreated={(email) => {
             setPaymentPlanModalInvoice(null);
             showToast(...paymentPlanCreatedToast(email));
-            load();
+            reload();
             onRefresh();
           }}
           onError={(msg) => showToast(msg, "error")}
@@ -3713,7 +3713,7 @@ function InvoiceList({
           onSaved={(msg) => {
             setAnnualPrepayModalInvoice(null);
             showToast(msg);
-            load();
+            reload();
             onRefresh();
           }}
           onError={(msg) => showToast(msg, "error")}
@@ -3728,7 +3728,7 @@ function InvoiceList({
           onApplied={(msg) => {
             setApplyCreditInvoice(null);
             showToast(msg);
-            load();
+            reload();
             onRefresh();
           }}
           onError={(msg) => showToast(msg, "error")}
@@ -3765,7 +3765,7 @@ function InvoiceList({
                 `Charged $${Number(r?.amount || 0).toFixed(2)} to ${brand}${r?.last4 ? ` •${r.last4}` : ""} on file`,
               );
             }
-            load();
+            reload();
             onRefresh();
           }}
         />
@@ -4790,6 +4790,7 @@ export function invoiceSentToast(res, requested) {
 export function paymentRecordedToast(receipt, requested) {
   if (!receipt) return ["Payment recorded", "ok"];
   if (receipt.queued) return ["Payment recorded · receipt on its way", "ok"];
+  if (receipt.alreadySent) return ["Payment recorded · receipt already sent", "ok"];
   const { sent, problems } = receiptDeliveryOutcome(receipt, requested);
   const headline = sent.length
     ? `Payment recorded · receipt sent (${sent.join(" + ")})`
@@ -6688,6 +6689,7 @@ function CreateInvoice({
   isMobile,
   onPendingChange,
   onDirtyChange,
+  onStartOver,
 }) {
   const [discountsLoading, setDiscountsLoading] = useState(true);
   const [discountsError, setDiscountsError] = useState("");
@@ -6697,6 +6699,8 @@ function CreateInvoice({
   const [customerSearchAttempt, setCustomerSearchAttempt] = useState(0);
   const [serviceRecordsError, setServiceRecordsError] = useState("");
   const [serviceRecordsAttempt, setServiceRecordsAttempt] = useState(0);
+  const [propertiesError, setPropertiesError] = useState("");
+  const [propertiesAttempt, setPropertiesAttempt] = useState(0);
   const [serviceSearchLoading, setServiceSearchLoading] = useState(false);
   const [serviceSearchError, setServiceSearchError] = useState("");
   const [serviceSearchAttempt, setServiceSearchAttempt] = useState(0);
@@ -6820,7 +6824,6 @@ function CreateInvoice({
   const [notes, setNotes] = useState("");
   const [emailMessage, setEmailMessage] = useState("");
   const [aiMessageLoading, setAiMessageLoading] = useState(false);
-  const [title, setTitle] = useState("");
   const [saving, setSaving] = useState(false);
   const [sendTiming, setSendTiming] = useState("now");
   const [sendCustomAt, setSendCustomAt] = useState("");
@@ -6895,7 +6898,6 @@ function CreateInvoice({
     lineItems,
     notes,
     emailMessage,
-    title,
     sendTiming,
     sendCustomAt,
     dueTiming,
@@ -6999,14 +7001,11 @@ function CreateInvoice({
     persistedClientIdsRef.current = persistedIdsFromStored;
     setNotes(editInvoice.notes || "");
     setEmailMessage(editInvoice.email_message || "");
-    setTitle(editInvoice.title || "");
     const due = invoiceDateOnly(editInvoice.due_date);
     if (due) {
       setDueTiming("custom");
       setDueCustomDate(due);
     }
-    const svc = invoiceDateOnly(editInvoice.service_date);
-    if (svc) setServiceDate(svc);
     // Deliberately keyed on the edited invoice only (react-hooks/
     // exhaustive-deps isn't configured in the errors-only lint config — a
     // disable directive for it is itself an unknown-rule error).
@@ -7070,6 +7069,23 @@ function CreateInvoice({
     };
   }, [selectedCustomer, serviceRecordsAttempt, editMode]);
 
+  // Services, notes and files belong to the customer they were entered for,
+  // so another customer starts from an empty form.
+  const changeCustomer = () => {
+    const started =
+      lineItems.some((i) => i.description) ||
+      notes ||
+      emailMessage ||
+      queuedAttachments.length > 0;
+    if (
+      !started ||
+      window.confirm(
+        "Change the customer? This clears the services, notes and files on this invoice.",
+      )
+    )
+      onStartOver();
+  };
+
   // Load the customer's saved properties (create and edit) for the per-line
   // property picker. Service lines with no property default to the primary
   // once the list is known, so every line names a property when 2+ exist.
@@ -7078,12 +7094,7 @@ function CreateInvoice({
   useEffect(() => {
     let alive = true;
     setCustomerProperties([]);
-    // A property belongs to ONE customer: on create, changing (or clearing)
-    // the customer drops every line's property so a stale id from the previous
-    // customer can never reach the server's ownership check.
-    const stripLineProperties = (items) =>
-      items.map(({ property_id: _pid, property_address: _addr, ...rest }) => rest);
-    if (!editMode) setLineItems((current) => stripLineProperties(current));
+    setPropertiesError("");
     if (!customerIdForProperties) return;
     adminFetch(
       "/admin/invoices/customers/" + customerIdForProperties + "/properties",
@@ -7108,14 +7119,14 @@ function CreateInvoice({
           ),
         );
       })
-      .catch(() => {
-        // Properties are optional: a failed read leaves the editor flat.
-        if (alive) setCustomerProperties([]);
+      .catch((error) => {
+        if (alive)
+          setPropertiesError(error.message || "Saved properties unavailable");
       });
     return () => {
       alive = false;
     };
-  }, [customerIdForProperties, editMode]);
+  }, [customerIdForProperties, propertiesAttempt, editMode]);
   // On CREATE, a service line sent without a property when the customer has
   // 2+ saved properties names the primary, so a new multi-property invoice
   // never has a line that would keep the documents flat. On an EDIT nothing is
@@ -7124,9 +7135,7 @@ function CreateInvoice({
   // service may not have been performed there) — the renderer keeps such an
   // invoice flat.
   const withDefaultLineProperties = (items) => {
-    const eligible =
-      !editMode && customerProperties.length >= 2 && primaryPropertyId;
-    if (!eligible) return items;
+    if (customerProperties.length < 2 || !primaryPropertyId) return items;
     return items.map((item) =>
       item._kind !== "discount" && !item.property_id
         ? { ...item, property_id: primaryPropertyId }
@@ -7705,21 +7714,21 @@ function CreateInvoice({
   const isCommercial =
     selectedCustomer?.property_type === "commercial" ||
     selectedCustomer?.property_type === "business";
+  // A new commercial invoice's tax depends on the county, the kind of work and
+  // exemptions, which only the server knows, so the form does not guess it.
+  const taxOnSave = isCommercial && !editMode;
   // In edit mode mirror the server retotal exactly: tax applies only when the
   // CURRENT customer is commercial (residential is forced to zero server-side),
-  // and at the invoice's stored rate (which may not be exactly 7%). Gating on
-  // the live property_type keeps the preview honest if the customer's type
-  // changed after the invoice was created.
-  const taxRate = editMode
-    ? isCommercial
-      ? Number(editInvoice.tax_rate) || 0
-      : 0
-    : isCommercial
-      ? 0.07
-      : 0;
+  // and at the invoice's stored rate. Gating on the live property_type keeps
+  // the preview honest if the customer's type changed after the invoice was
+  // created.
+  const taxRate = (isCommercial && Number(editInvoice?.tax_rate)) || 0;
   const tax = afterDiscount * taxRate;
-  const total = afterDiscount + tax;
-  const cardCharge = computeCardTotal(total);
+  // A deposit already paid comes off after tax, as the server does it.
+  const total = Math.max(
+    0,
+    afterDiscount + tax - invoiceDepositCreditTotal(lineItems),
+  );
   const dateOnly = (date) => {
     const parts = new Intl.DateTimeFormat("en-US", {
       timeZone: "America/New_York",
@@ -7813,11 +7822,9 @@ function CreateInvoice({
   };
   const handleWriteThankYouWithAI = async () => {
     if (aiMessageLoadingRef.current || dictationPending) return;
-    const customerName = selectedCustomer
-      ? `${selectedCustomer.first_name || ""} ${selectedCustomer.last_name || ""}`.trim()
-      : "";
+    const customerName = [selectedCustomer?.first_name, selectedCustomer?.last_name].filter(Boolean).join(" ").trim();
     const serviceType =
-      selectedService?.service_type || editInvoice?.service_type || title || "";
+      selectedService?.service_type || editInvoice?.service_type || editInvoice?.title || "";
     if (!customerName && !serviceType && !emailMessage.trim()) {
       showToast("Select a customer first", "error");
       return;
@@ -7865,35 +7872,23 @@ function CreateInvoice({
       showToast("Finish dictating first. The words are still being typed in.");
       return;
     }
-    if (!selectedCustomer) {
-      showToast("Select a customer", "error");
-      return;
-    }
-    if (
-      !lineItems.some(
-        (i) => i._kind !== "discount" && i.description && i.unit_price > 0,
-      )
-    ) {
-      showToast("Add at least one line item");
-      return;
-    }
-    if (!serviceDate) {
-      showToast("Choose a service date", "error");
-      return;
-    }
     const dueDate = invoiceDueDate();
-    if (!dueDate) {
-      showToast("Choose a due date", "error");
-      return;
-    }
     const scheduledFor = invoiceScheduledFor();
-    if (sendTiming === "custom" && !scheduledFor) {
-      showToast("Choose an invoice send time", "error");
-      return;
-    }
     const reviewDelay = reviewDelayMinutes();
-    if (sendTiming !== "draft" && requestReview && reviewDelay === null) {
-      showToast("Choose a review request time", "error");
+    const asksReview = sendTiming !== "draft" && requestReview;
+    const problem = invoiceFormProblem({
+      customer: selectedCustomer,
+      lineItems,
+      serviceDate,
+      dueDate,
+      sendTiming,
+      scheduledFor,
+      reviewDelay: asksReview ? reviewDelay : undefined,
+      reviewAt: asksReview && reviewTiming === "custom" ? reviewCustomAt : null,
+      now: etDatetimeLocalValue(new Date()),
+    });
+    if (problem) {
+      showToast(problem, "error");
       return;
     }
     // Disable the form SYNCHRONOUSLY on click (the existing double-submit
@@ -7954,7 +7949,8 @@ function CreateInvoice({
           await uploadInvoiceAttachments(invoice.id, queuedAttachments);
         } catch (attachmentErr) {
           showToast(
-            `Invoice created, but attachments failed: ${attachmentErr.message}`,
+            `Invoice ${invoice.invoice_number} is saved as a draft and was not sent: its files did not upload (${attachmentErr.message}). Open it to add the files, then send it.`,
+            "error",
           );
           onCreated();
           savingRef.current = false;
@@ -7981,14 +7977,6 @@ function CreateInvoice({
             }),
           });
         } catch (sendErr) {
-          const outcome = sendErrorMessage(sendErr);
-          if (outcome) {
-            showToast(`Invoice created: ${invoice.invoice_number} — ${outcome}`);
-            onCreated();
-            savingRef.current = false;
-            setSaving(false);
-            return;
-          }
           // The POST /admin/invoices above already persisted the row — a
           // failed send is a POST-create problem. Never leave the builder
           // open with the same form (the outer catch used to, and the next
@@ -8013,6 +8001,7 @@ function CreateInvoice({
                 "sent",
                 sendErr,
               ),
+              "error",
             );
             onCreated({
               promptResendId: invoice.id,
@@ -8025,6 +8014,7 @@ function CreateInvoice({
           } else {
             showToast(
               `Invoice created: ${invoice.invoice_number} — send state unknown (${sendErr.message}). Check it in the list before resending.`,
+              "error",
             );
             onCreated();
           }
@@ -8032,7 +8022,7 @@ function CreateInvoice({
           setSaving(false);
           return;
         }
-        showToast(invoiceCreatedSendToast(invoice.invoice_number, sendRes));
+        showToast(...invoiceCreatedSendToast(invoice.invoice_number, sendRes));
       } else if (sendTiming !== "draft" && invoice.id) {
         try {
           await adminFetch(`/admin/invoices/${invoice.id}/schedule-send`, {
@@ -8063,6 +8053,7 @@ function CreateInvoice({
               schedErr,
               "Pick a new time to retry, send now, or keep it as a draft.",
             ),
+            "error",
           );
           savingRef.current = false;
           setSaving(false);
@@ -8074,14 +8065,19 @@ function CreateInvoice({
       }
       onCreated();
     } catch (e) {
-      showToast(`Error: ${e.message}`);
+      showToast(
+        e.status
+          ? `Error: ${e.message}`
+          : "No reply from the server, so this invoice may already exist. Check the list before you create it again.",
+        "error",
+      );
     }
     savingRef.current = false;
     setSaving(false);
   };
 
   // Edit mode save — persists only the fields the PUT route allows
-  // (title, notes, email_message, due_date, line_items). The server recalculates
+  // (notes, email_message, due_date, line_items). The server recalculates
   // subtotal, discounts, tax, and total from the line items, so we never send
   // money totals.
   const handleSave = async () => {
@@ -8090,17 +8086,12 @@ function CreateInvoice({
       showToast("Finish dictating first. The words are still being typed in.");
       return;
     }
-    if (
-      !lineItems.some(
-        (i) => i._kind !== "discount" && i.description && i.unit_price > 0,
-      )
-    ) {
-      showToast("Add at least one line item");
-      return;
-    }
     const dueDate = invoiceDueDate();
-    if (!dueDate) {
-      showToast("Choose a due date", "error");
+    const problem = invoiceFormProblem({
+      customer: selectedCustomer, lineItems, serviceDate, dueDate,
+    });
+    if (problem) {
+      showToast(problem, "error");
       return;
     }
     // Disable the form SYNCHRONOUSLY on click (same contract as
@@ -8131,7 +8122,6 @@ function CreateInvoice({
     }
     try {
       const body = {
-        title: title || null,
         notes: notes || null,
         email_message: emailMessage || null,
         due_date: dueDate,
@@ -8157,7 +8147,7 @@ function CreateInvoice({
           stackingEnabled,
           persistedClientIds: persistedClientIdsRef.current,
         });
-        body.line_items = withDefaultLineProperties(repricedLineItems)
+        body.line_items = repricedLineItems
           .filter((i) => i.description && Number(i.unit_price) !== 0)
           .map((i) => ({
             ...i,
@@ -8273,7 +8263,7 @@ function CreateInvoice({
         invoice: pInv,
         reason: err.message,
       });
-      showToast(`Still not scheduled: ${err.message}`);
+      showToast(`Still not scheduled: ${err.message}`, "error");
     }
     savingRef.current = false;
     setSaving(false);
@@ -8295,17 +8285,9 @@ function CreateInvoice({
           ...retryReviewBody(),
         }),
       });
-      showToast(invoiceCreatedSendToast(pInv.invoice_number, res));
+      showToast(...invoiceCreatedSendToast(pInv.invoice_number, res));
       onCreated();
     } catch (err) {
-      const outcome = sendErrorMessage(err);
-      if (outcome) {
-        showToast(`Invoice ${pInv.invoice_number} — ${outcome}`);
-        onCreated();
-        savingRef.current = false;
-        setSaving(false);
-        return;
-      }
       // A rejected request does not prove the send FAILED: the server may
       // have delivered and committed 'sent' before the response was lost.
       // Same ambiguous-send check as the initial create path — keep the
@@ -8332,6 +8314,7 @@ function CreateInvoice({
       } else {
         showToast(
           `Send state unknown for ${pInv.invoice_number} (${err.message}). Check it in the list before resending.`,
+          "error",
         );
         onCreated();
       }
@@ -8544,6 +8527,14 @@ function CreateInvoice({
             Service history could not be loaded: {serviceRecordsError}
           </ActionFeedback>
         )}{" "}
+        {propertiesError && (
+          <ActionFeedback
+            error
+            onRetry={() => setPropertiesAttempt((attempt) => attempt + 1)}
+          >
+            Saved properties could not be loaded: {propertiesError}
+          </ActionFeedback>
+        )}{" "}
         <Card
           style={{
             padding: isMobile ? 14 : 16,
@@ -8624,11 +8615,7 @@ function CreateInvoice({
               </div>{" "}
               {!editMode && (
                 <Button
-                  onClick={() => {
-                    setSelectedCustomer(null);
-                    setSelectedService(null);
-                    setCustomerQuery("");
-                  }}
+                  onClick={changeCustomer}
                   variant={"secondary"}
                   onClickCapture={(event) =>
                     event.currentTarget.focus({
@@ -9938,12 +9925,10 @@ function CreateInvoice({
               {" "}
               <span className="text-ink-secondary">Sales tax</span>{" "}
               <span>
-                {editMode
-                  ? taxRate > 0
+                {taxOnSave
+                  ? "Worked out when saved"
+                  : taxRate > 0
                     ? `${(taxRate * 100).toFixed(2).replace(/\.?0+$/, "")}%`
-                    : "None"
-                  : isCommercial
-                    ? "Commercial only"
                     : "None"}
               </span>{" "}
             </div>{" "}
@@ -10031,23 +10016,11 @@ function CreateInvoice({
               }}
             >
               {" "}
-              <span style={summaryLabelStyle}>Total</span>
+              <span style={summaryLabelStyle}>
+                {taxOnSave ? "Total before tax" : "Total"}
+              </span>
               <span style={summaryAmountStyle}>${total.toFixed(2)}</span>{" "}
             </div>
-            {cardCharge.surcharge > 0 && (
-              <div
-                style={{
-                  ...summaryRowStyle(),
-                  marginTop: 6,
-                }}
-              >
-                {" "}
-                <span style={summaryLabelStyle}>Credit card surcharge</span>
-                <span style={summaryAmountStyle}>
-                  ${cardCharge.surcharge.toFixed(2)}
-                </span>{" "}
-              </div>
-            )}
           </div>{" "}
         </Card>{" "}
       </div>{" "}

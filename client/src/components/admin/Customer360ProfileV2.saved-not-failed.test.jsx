@@ -4,14 +4,14 @@
 // the office tapped. Synthetic names, numbers and links only.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render as renderView, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Customer360ProfileV2 from './Customer360ProfileV2';
 
-vi.mock('./StickyActionBar', async (importOriginal) => ({
-  ...await importOriginal(),
-  CustomerActionBar: () => null,
-}));
+// The record's header links need a router.
+const render = (ui) => renderView(ui, { wrapper: MemoryRouter });
+
 vi.mock('./AuthenticatedCallAudio', () => ({ default: () => null }));
 vi.mock('./CustomerRequestsPanel', () => ({ default: () => null }));
 vi.mock('./CallBridgeLink', () => ({
@@ -99,7 +99,6 @@ describe('Saved work on the customer record never reads as failed', () => {
     localStorage.setItem('waves_admin_token', 'test-token');
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     vi.spyOn(window, 'matchMedia').mockImplementation((q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
   afterEach(() => {
     cleanup();
@@ -132,6 +131,7 @@ describe('Saved work on the customer record never reads as failed', () => {
     await openRecord('billing');
     const before = state.reads().length;
     fireEvent.click(await screen.findByRole('button', { name: /Charge now/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Charge \$55\.00/ }));
     expect(await screen.findByText('Payment $55.00 completed')).toBeInTheDocument();
     expect(await screen.findByText(SAVED)).toBeInTheDocument();
     expect(state.reads().length).toBe(before + 1);
@@ -143,7 +143,7 @@ describe('Saved work on the customer record never reads as failed', () => {
       'GET /admin/payers': () => response({ payers: [{ id: 7, display_name: 'Sample Manager' }] }),
       'PUT /customer-a': () => { state.refreshFails = true; return response({ success: true }); },
     } });
-    await openRecord('comms');
+    await openRecord('contacts');
     await screen.findByRole('option', { name: 'Sample Manager' });
     fireEvent.change(screen.getByLabelText('Default bill-to'), { target: { value: '7' } });
     expect(await screen.findByText(SAVED)).toBeInTheDocument();
@@ -151,14 +151,14 @@ describe('Saved work on the customer record never reads as failed', () => {
 
   it('never shows "Customer pays" for a customer whose payer is not in the list', async () => {
     installFetch({ record: { customer: { payerId: 412 } }, routes: { 'GET /admin/payers': () => response({ payers: [{ id: 7, display_name: 'Sample Manager' }] }) } });
-    await openRecord('comms');
+    await openRecord('contacts');
     await screen.findByRole('option', { name: 'Sample Manager' });
     expect(screen.getByLabelText('Default bill-to')).toHaveDisplayValue('Assigned payer (not in this list)');
   });
 
   it('asks for the billing email when only a contact name is typed, because the server drops the name', async () => {
     const state = installFetch();
-    await openRecord('comms');
+    await openRecord('contacts');
     fireEvent.change(screen.getByLabelText('Billing contact name'), { target: { value: 'Sample Landlord' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save recipients' }));
     expect(await screen.findByText('Add the billing recipient email. A name alone is not saved.')).toBeInTheDocument();
@@ -225,7 +225,7 @@ describe('Saved work on the customer record never reads as failed', () => {
       contracts: [{ id: 'auto-1', contractType: 'autopay_authorization', status: 'sent', createdAt: '2026-12-01T15:00:00Z' }],
     } });
     await openRecord('contracts');
-    fireEvent.click(await screen.findByText('Auto Pay authorization'));
+    fireEvent.click(await screen.findByText('Auto Pay authorization', { selector: 'strong' }));
     expect(screen.getByLabelText('Renewal date')).toBeDisabled();
     expect(screen.getByText('An unsigned request is open. Cancel it in Contract history to change these details.')).toBeInTheDocument();
   });

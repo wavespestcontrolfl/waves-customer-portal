@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render as renderView, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Customer360ProfileV2 from "./Customer360ProfileV2";
 
-vi.mock("./StickyActionBar", () => ({ CustomerActionBar: () => null }));
+// The record's header links need a router.
+const render = (ui) => renderView(ui, { wrapper: MemoryRouter });
+
 vi.mock("./AuthenticatedCallAudio", () => ({ default: () => null }));
 vi.mock("./CustomerRequestsPanel", () => ({ default: () => null }));
 vi.mock("./CallBridgeLink", () => ({
@@ -60,7 +63,7 @@ function customerPayload() {
   };
 }
 
-describe("Customer360ProfileV2 overlay Comms sendSms guard", () => {
+describe("message window of the Customer 360 popup", () => {
   beforeEach(() => {
     localStorage.clear();
     localStorage.setItem("waves_admin_token", "test-token");
@@ -70,6 +73,27 @@ describe("Customer360ProfileV2 overlay Comms sendSms guard", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it("stacks the record, the message window and Quick Links in the order they open", async () => {
+    vi.stubGlobal("fetch", vi.fn((url) => {
+      const path = String(url);
+      if (path.includes("/cust-sms-1/comms")) return jsonRes({ comms: [], hasMore: false, composerComms: [] });
+      return jsonRes(path.endsWith("/cust-sms-1") ? customerPayload() : {});
+    }));
+    render(<Customer360ProfileV2 customerId="cust-sms-1" onClose={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Send link" }));
+    const links = await screen.findByRole("dialog", { name: "Quick Links" });
+    const conversation = screen.getByRole("dialog", { name: "Conversation with Avery Sample" });
+    const record = screen.getByRole("dialog", { name: "Avery Sample" }).parentElement;
+
+    // One layer for all three, so the later one in the page is the one on top.
+    expect(record).toHaveClass("z-[120]");
+    expect(conversation).toHaveStyle({ zIndex: 120 });
+    expect(links).toHaveStyle({ zIndex: 120 });
+    expect(record.compareDocumentPosition(conversation)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(conversation.compareDocumentPosition(links)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("preserves typed reply and shows an error when SMS delivery returns a suppressed sentinel instead of an accepted Twilio SID", async () => {
@@ -98,11 +122,13 @@ describe("Customer360ProfileV2 overlay Comms sendSms guard", () => {
         <Customer360ProfileV2
           customerId="cust-sms-1"
           onClose={vi.fn()}
-          initialTab="comms"
         />,
       );
 
-      const input = await screen.findByPlaceholderText("Type a message…");
+      fireEvent.click(await screen.findByRole("button", { name: "Message" }));
+      const input = await screen.findByRole("textbox", { name: "Text message" });
+      const sender = screen.getByRole("combobox", { name: "Send from" });
+      fireEvent.change(sender, { target: { value: [...sender.options].find((option) => option.value).value } });
       fireEvent.change(input, { target: { value: "We are on our way with your gate key." } });
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
 

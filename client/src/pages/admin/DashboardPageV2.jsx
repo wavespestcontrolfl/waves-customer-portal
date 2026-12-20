@@ -1,5 +1,6 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+// admin-ui-standard: v1
+import { Suspense, useCallback, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { ActionFeedback, Card, CardBody, UiSurface } from "../../components/ui";
 import { lazyPanel } from "../../components/LazyPanel";
 import useIsMobile from "../../hooks/useIsMobile";
@@ -15,8 +16,7 @@ const ProfitSection = lazyPanel(() => import("./dashboard/sections/ProfitSection
 const RetentionSection = lazyPanel(() => import("./dashboard/sections/RetentionSection"));
 const CashSection = lazyPanel(() => import("./dashboard/sections/CashSection"));
 
-// The command-center sections, in page order. Each answers one owner question;
-// the jump-nav pills scroll to these anchors.
+// The sections, in page order. On desktop the tabs scroll to them; a phone shows one at a time (?tab=).
 const SECTIONS = [
   { id: "today", label: "Today" },
   { id: "growth", label: "Growth" },
@@ -24,35 +24,6 @@ const SECTIONS = [
   { id: "retention", label: "Retention" },
   { id: "cash", label: "Cash" },
 ];
-
-const greeting = () => {
-  // Eastern hour so the greeting matches the ET header date/clock regardless of
-  // the viewer's browser timezone.
-  const h =
-    parseInt(
-      new Date().toLocaleString("en-US", {
-        timeZone: "America/New_York",
-        hour: "2-digit",
-        hour12: false,
-      }),
-      10,
-    ) % 24;
-  if (h < 12) return "Good morning";
-  if (h < 17) return "Good afternoon";
-  return "Good evening";
-};
-
-function adminFirstName() {
-  try {
-    if (typeof localStorage === "undefined") return "there";
-    const user = JSON.parse(localStorage.getItem("waves_admin_user") || "null");
-    const raw = user?.name || user?.first_name || user?.email || "";
-    const first = String(raw).trim().split(/\s+/)[0] || "there";
-    return first.includes("@") ? first.split("@")[0] : first;
-  } catch {
-    return "there";
-  }
-}
 
 function DashboardAccessState({ forbidden, children }) {
   if (!forbidden) return children;
@@ -72,18 +43,13 @@ function DashboardAccessState({ forbidden, children }) {
 export default function DashboardPageV2() {
   const isMobile = useIsMobile();
   const aiChartsEnabled = useFeatureFlag("dashboard-ai-charts");
-  const [mobileTab, setMobileTab] = useState(SECTIONS[0].id);
-  const [clockTick, setClockTick] = useState(0);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const mobileTab = SECTIONS.some(({ id }) => id === requestedTab) ? requestedTab : SECTIONS[0].id;
   const [period, setPeriod] = useState("mtd");
   // Custom lookback: a START date through today, driving Core KPIs + attribution
   // when period==='custom'. End is always today, so every metric stays valid.
   const [customRange, setCustomRange] = useState(null); // { from } | null
-  // Recomputed as the dashboard clock ticks, so an overnight session
-  // gets the new ET day as the date-input max without a reload.
-  const todayISO = useMemo(
-    () => new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }),
-    [clockTick],
-  );
   const applyCustomRange = useCallback((from) => {
     setCustomRange({ from });
     setPeriod("custom");
@@ -122,22 +88,18 @@ export default function DashboardPageV2() {
     ([key, error]) => error && !["alerts", "today", "staleVisits"].includes(key) && !(key === "cashForecast" && isForbiddenError(error)),
   );
 
-  useEffect(() => {
-    const tick = setInterval(() => setClockTick((t) => t + 1), 30000);
-    return () => clearInterval(tick);
-  }, []);
   const navigate = useNavigate();
-  // Mobile tab switch: swap the visible section and snap the admin scroll
-  // container back to the top so every tab opens at its header.
+  // Phone tab switch: swap the visible section and snap the admin scroll container back to the top. The tab lives in
+  // the URL, so Back from a card's link returns to the same section.
   const selectMobileTab = useCallback((id) => {
-    setMobileTab(id);
+    setSearchParams((params) => { params.set("tab", id); return params; }, { replace: true });
     const scroller = document.querySelector(".admin-main");
     if (scroller && typeof scroller.scrollTo === "function") {
       // "instant" opts out of the shell's smooth scroll-behavior — the
       // content swaps at the same moment, so animating would be jarring.
       scroller.scrollTo({ top: 0, behavior: "instant" });
     }
-  }, []);
+  }, [setSearchParams]);
   // On mobile only the active tab's section mounts (five sections of recharts
   // is heavy on a phone); on desktop every section renders for the one-page scroll.
   const sectionVisible = (id) => !isMobile || mobileTab === id;
@@ -155,23 +117,6 @@ export default function DashboardPageV2() {
     },
     [navigate, leadsBySource],
   );
-  // Eastern-time everywhere — the business (and every operator) is in ET, so the
-  // header date/clock must not drift to the viewer's browser timezone.
-  const todayLabel = new Date().toLocaleDateString("en-US", {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "America/New_York",
-  });
-  // Recomputed on each clockTick (30s) re-render so the header clock stays current.
-  void clockTick;
-  const timeLabel = new Date().toLocaleTimeString("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: "America/New_York",
-  });
-  const firstName = adminFirstName();
   // Sparklines are daily MONTH-TO-DATE snapshots (kpi-snapshot cron) — under
   // any other period the tile's number and the trend would silently disagree
   // on basis, so the series only render while the selector is on MTD.
@@ -190,13 +135,9 @@ export default function DashboardPageV2() {
           (distributed across sections) and the Marketing Attribution panels;
           everything else keeps its fixed window (labeled per card). */}
       <DashboardJumpNav
-        title={`${greeting()}, ${firstName}`}
-        dateLabel={`${todayLabel} · ${timeLabel}`}
         sections={SECTIONS}
         period={period}
         customRange={customRange}
-        todayISO={todayISO}
-        periodLabel={kpis?.periodLabel}
         onSelectPeriod={selectNamedPeriod}
         onApplyCustomRange={applyCustomRange}
         activeSection={isMobile ? mobileTab : undefined}

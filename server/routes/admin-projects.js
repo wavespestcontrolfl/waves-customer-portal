@@ -2923,13 +2923,14 @@ async function refreshWdoSignatureStaleness(req, before, after, { connection = d
   let sig = after.wdo_signature;
   if (typeof sig === 'string') { try { sig = JSON.parse(sig); } catch { sig = null; } }
   if (!sig || !sig.image) return null;
-  const sigFeeValues = Array.isArray(sig.fee_values) ? sig.fee_values : null;
-  const newHash = wdoContentHash(after, sigFeeValues);
+  // The text can be put back to what was signed. Changed photos cannot: only a new signature clears them.
+  if (sig.photos_stale) return true;
+  const newHash = wdoContentHash(after, sig.fee_values);
   const stale = sig.content_hash
     ? sig.content_hash !== newHash
     // Legacy signature: no hash to verify a revert against, so once stale it
     // stays stale until the licensee re-signs.
-    : (Boolean(sig.content_stale) || wdoContentHash(before, sigFeeValues) !== newHash);
+    : (Boolean(sig.content_stale) || wdoContentHash(before, sig.fee_values) !== newHash);
   if (Boolean(sig.content_stale) === stale) return stale;
   await connection('projects').where({ id: after.id }).update({
     wdo_signature: JSON.stringify({ ...sig, content_stale: stale }),
@@ -3008,12 +3009,12 @@ async function flagWdoSignatureStaleForPhotos(project, trx, lockedRow) {
   let sig = lockedRow ? lockedRow.wdo_signature : null;
   if (typeof sig === 'string') { try { sig = JSON.parse(sig); } catch { sig = null; } }
   if (!sig || !sig.image) return false;
-  if (sig.content_stale) return 'already_stale';
+  if (sig.photos_stale) return 'already_stale';
   await trx('projects').where({ id: project.id }).update({
-    wdo_signature: JSON.stringify({ ...sig, content_stale: true }),
+    wdo_signature: JSON.stringify({ ...sig, content_stale: true, photos_stale: true }),
     updated_at: db.fn.now(),
   });
-  return 'flagged';
+  return sig.content_stale ? 'already_stale' : 'flagged';
 }
 
 // Activity-trail companion to flagWdoSignatureStaleForPhotos — logged AFTER

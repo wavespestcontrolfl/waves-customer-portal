@@ -10,7 +10,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Input,
+  SearchInput,
   Select,
   Sheet,
   SheetBody,
@@ -1078,8 +1078,7 @@ export default function ReviewVelocityEngine() {
           {tabs.map((t) => (
             <Button
               key={t.key}
-              onClick={() => setPage(t.key)}
-              variant="secondary" aria-pressed={page === t.key}
+              onClick={() => setPage(t.key)} aria-pressed={page === t.key}
             >
               {t.label}
               {t.count !== undefined && (
@@ -1723,10 +1722,9 @@ function Pipeline({
       {/* Filter bar */}
       <div className="mb-[12px] flex flex-wrap items-center gap-2 border-b border-hairline border-zinc-200 py-3">
         {" "}
-        <Input
+        <SearchInput aria-label="Search customers"
           value={pipeSearch}
           onChange={(e) => setPipeSearch(e.target.value)}
-          placeholder="Search customers..."
           className="flex-[1] min-w-[200px]"
         />{" "}
         <Select
@@ -1746,8 +1744,7 @@ function Pipeline({
           {filters.map((f) => (
             <Button
               key={f.key}
-              onClick={() => setCurrentFilter(f.key)}
-              variant="secondary" aria-pressed={currentFilter === f.key}
+              onClick={() => setCurrentFilter(f.key)} aria-pressed={currentFilter === f.key}
             >
               {f.label}
             </Button>
@@ -1913,7 +1910,6 @@ function Pipeline({
                       {c.phone && (
                         <Button
                           type="button"
-                          variant="secondary"
                           onClick={(e) => {
                             e.stopPropagation();
                             openMessages?.(
@@ -1957,7 +1953,6 @@ function Pipeline({
                             e.stopPropagation();
                             quickStartSequence(c.id);
                           }}
-                          variant="secondary"
                           className=" whitespace-nowrap"
                         >
                           {isStartingCadence ? "Starting…" : "Cadence"}
@@ -1969,7 +1964,6 @@ function Pipeline({
                           e.stopPropagation();
                           setDrawerCust(c);
                         }}
-                        variant="secondary"
                         className=""
                       >
                         Edit
