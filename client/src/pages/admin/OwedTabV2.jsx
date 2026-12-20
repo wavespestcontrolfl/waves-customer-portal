@@ -269,6 +269,8 @@ export default function OwedTabV2() {
   // party includes Waves, filtered by the same hints toggle, counted with the
   // list so the summary reflects everything on screen.
   const [cardSummary, setCardSummary] = useState({ enabled: false, open: 0, overdue: 0, hasMore: false });
+  const [proposalCount, setProposalCount] = useState(0);
+  const [reopens, setReopens] = useState(0);
   const [state, setState] = useState({ status: "loading", rows: [], error: null, implicitDays: null, implicitEstimateHours: null, callbacksEnabled: false, enabled: true, hasMore: false, nextOffset: null, loadedPages: 1 });
   const [loadingMore, setLoadingMore] = useState(false);
   // A minute tick so a deadline that passes while the tab is open re-renders
@@ -370,6 +372,7 @@ export default function OwedTabV2() {
     setBusyId(row.id);
     try {
       await adminFetch(`/admin/call-recordings/commitments/${encodeURIComponent(row.id)}`, { method: "PATCH", body: JSON.stringify({ action, expected_at: row.updated_at }) });
+      if (action === "reopen") setReopens((n) => n + 1);
       await loadRef.current();
       await closed.load();
     } catch (err) {
@@ -403,7 +406,7 @@ export default function OwedTabV2() {
 
   return (
     <div className="space-y-3">
-      {party !== "customer" && <AdminFollowThroughCards hints={showHints} onSummary={setCardSummary} />}
+      {party !== "customer" && <AdminFollowThroughCards hints={showHints} onSummary={setCardSummary} onProposalCount={setProposalCount} refreshKey={reopens} />}
       <div className="flex flex-wrap items-center gap-2">
         <Select aria-label="Whose promises" value={party} onChange={(e) => setParty(e.target.value)} className="h-11 md:h-9">
           <option value="waves">Waves promised</option>
@@ -429,15 +432,11 @@ export default function OwedTabV2() {
           <button type="button" className="underline u-focus-ring" onClick={() => load({ pageCount: state.loadedPages })}>Retry</button>
         </div>
       )}
-      {actionError && (
-        <div className="text-13 md:text-12 text-alert-fg" role="alert">
-          {actionError}
-        </div>
-      )}
+      {actionError && <div className="text-13 md:text-12 text-alert-fg" role="alert">{actionError}</div>}
       {state.status === "ready" && state.enabled === false && (
         <div className="text-13 md:text-12 text-ink-tertiary">Commitments are recorded and settled only while GATE_CALL_COMMITMENTS is on; rows already recorded stay visible.</div>
       )}
-      {state.status === "ready" && rows.length === 0 && !cards.open && (
+      {state.status === "ready" && rows.length === 0 && !(cards.open + proposalCount) && (
         <div className="text-14 md:text-13 text-ink-secondary py-6 text-center">
           Nothing owed. Every promise on record is kept, dismissed, or not yet detected.
         </div>

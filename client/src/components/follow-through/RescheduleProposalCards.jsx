@@ -240,7 +240,7 @@ function ProposalCard({ row, ui, busy, selection, onSelection, preview, onPrevie
 }
 
 // `openCall` = the viewer may open the call behind a proposal (admin-only).
-export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, openCall = true }) {
+export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, openCall = true, onOpenCount }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -264,6 +264,8 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
   }, []);
 
   useEffect(() => { selectionsRef.current = selections; }, [selections]);
+  const proposals = data?.proposals || [];
+  useEffect(() => { onOpenCount?.(proposals.length); return () => onOpenCount?.(0); }, [proposals.length, onOpenCount]);
 
   const reconcile = useCallback((rows, { invalidate = false } = {}) => {
     setSelections((old) => {
@@ -451,7 +453,7 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
         method: 'POST', body: JSON.stringify({ expected_at: row.updated_at }),
       });
       if (!mounted.current) return;
-      setNotice('Dismissed the reschedule proposal. No appointment changed.');
+      setNotice(`Dismissed the ${row.card_kind === 'cancel_proposal' ? 'cancellation request' : 'reschedule proposal'}. No appointment changed.`);
       await refreshRef.current();
     } catch (err) {
       await refreshAfterError(err.message || 'The proposal was not dismissed.');
@@ -459,9 +461,7 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
   };
 
   const { Button, Text } = ui;
-  const enabled = Boolean(data);
-  const proposals = data?.proposals || [];
-  if (!enabled && !error) return null;
+  if (!data && !error) return null;
 
   return <section aria-label="Reschedule proposals" className="space-y-3 mb-5">
     <div className="flex items-center justify-between gap-2">
@@ -497,7 +497,7 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
         onApply={apply}
         onDismiss={dismiss}
       />))}
-    {enabled && !proposals.length && <Text tone="muted">No reschedule proposals need review.</Text>}
+    {data && !proposals.length && <Text tone="muted">No reschedule proposals need review.</Text>}
     {data?.has_more && <Button secondary disabled={!!busy || loading} onClick={() => load({ page: pages.current, invalidate: false })}>Load more proposals</Button>}
   </section>;
 }
