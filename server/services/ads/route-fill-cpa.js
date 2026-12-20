@@ -5,7 +5,7 @@
  */
 const logger = require('../logger');
 const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
-const { dateOnlyString } = require('../../utils/date-only');
+const { dateOnlyString, validDateOnly } = require('../../utils/date-only');
 const { isInternalTestContact } = require('../internal-test-customers');
 const { NON_ENGAGED_LEAD_STATUSES } = require('../lead-statuses');
 const { raiseAdminAlert } = require('../admin-alert-compose');
@@ -38,7 +38,7 @@ function resolveWindow(campaign, now) {
   const todayEt = etDateString(now);
   const defaultSince = etDateString(addETDays(now, -(CPA_GUARD_WINDOW_DAYS - 1)));
   const raw = parseJsonObject(campaign?.metadata)?.cpa_guard_reset_at;
-  const validReset = typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw) && dateOnlyString(raw) === raw && raw <= todayEt ? raw : null;
+  const validReset = validDateOnly(raw) && raw <= todayEt ? raw : null;
   return { todayEt, sinceDay: validReset && validReset > defaultSince ? validReset : defaultSince, resetAt: validReset };
 }
 function isRepeatAttribution(row, customer) {
@@ -84,15 +84,15 @@ async function loadGuardAttributionRows(conn, campaign, sinceDay, todayEt, uniqu
 }
 
 function extractBridgedCall(row) {
-  const status = row.processing_status == null ? null : String(row.processing_status).toLowerCase();
-  if (row.processing_token != null || (status !== null && status !== 'processed')) return null;
+  const status = row.processing_status ? String(row.processing_status).toLowerCase() : null;
+  if (row.processing_token != null || (status && status !== 'processed')) return null;
   const md = parseJsonObject(row.metadata) || {};
-  const bridge = md.google_ads_call_bridge || {};
-  if (md.no_attribution === true || bridge.noAttribution === true) return null;
-  const leadMatch = bridge.leadMatch || {};
+  const { campaignId, noAttribution, leadMatch = {} } = md.google_ads_call_bridge || {};
+  const bridgeCampaignId = strOrNull(campaignId);
+  if (!bridgeCampaignId || md.no_attribution === true || noAttribution === true) return null;
   const [callId, leadId, customerId] = [strOrNull(row.id), strOrNull(leadMatch.leadId), strOrNull(row.customer_id)];
-  if (!callId && !leadId && !customerId) return null;
-  return { callId, leadId, customerId, day: etDayOf(row.created_at), strategy: leadMatch.strategy || null, callSid: row.twilio_call_sid || null, processingStatus: status, stampedLeadId: strOrNull(md.lead_id) };
+  if (!(callId || leadId || customerId)) return null;
+  return { callId, leadId, customerId, bridgeCampaignId, day: etDayOf(row.created_at), createdAt: row.created_at, strategy: leadMatch.strategy, callSid: row.twilio_call_sid, processingStatus: status, stampedLeadId: strOrNull(md.lead_id) };
 }
 function bridgedLeadStillLinked(cand, lead) {
   const settled = cand.processingStatus === 'processed';
@@ -109,32 +109,41 @@ async function resolveBridgedVisitCustomers(conn, eligible, leadMap) {
   for (const v of rows || []) if (!rowIsHeld(v) && v.customer_id) byCall.set(String(v.source_call_log_id), String(v.customer_id));
   return byCall;
 }
-function summarizeBridgedCalls(eligible, leadMap, visitCustByCall) {
-  const [qualifiedLeadIds, customerEarliest] = [new Set(), new Map()];
-  for (const cand of eligible) {
-    const lead = cand.leadId ? leadMap.get(cand.leadId) : null;
-    const validLead = Boolean(lead && isQualifiedNonJunkLead(lead) && !isLeadTestContact(lead) && bridgedLeadStillLinked(cand, lead));
+function resolveBridgedCandidate(cand, leadMap, visitCustByCall) {
+  const lead = cand.leadId ? leadMap.get(cand.leadId) : null;
+  const validLead = Boolean(lead && isQualifiedNonJunkLead(lead) && !isLeadTestContact(lead) && bridgedLeadStillLinked(cand, lead));
+  const cid = (validLead && lead.customerId) || cand.customerId || visitCustByCall.get(cand.callId) || null;
+  return { validLead, cid };
+}
+function buildBridgedTouch(cand, cid, own) {
+  const ts = cand.createdAt ? new Date(cand.createdAt).getTime() : 0;
+  return { customerId: cid, day: cand.day, ts, id: `c:${cand.callId || cand.leadId || cid}`, belongsToCampaign: own };
+}
+function summarizeBridgedCalls(unclaimed, campPid, seenLeadIds, leadMap, visitCustByCall) {
+  const [qualifiedLeadIds, customerEarliest, touches] = [new Set(), new Map(), []];
+  for (const cand of unclaimed) {
+    const { validLead, cid } = resolveBridgedCandidate(cand, leadMap, visitCustByCall);
+    const own = Boolean(campPid && cand.bridgeCampaignId === campPid);
+    if (cid && cand.day) touches.push(buildBridgedTouch(cand, cid, own));
+    if (!own || (cand.leadId && seenLeadIds.has(cand.leadId))) continue;
     if (validLead) qualifiedLeadIds.add(cand.leadId);
-    const cid = (validLead && lead.customerId) || cand.customerId || visitCustByCall.get(cand.callId) || null;
     if (cid && cand.day && (!customerEarliest.has(cid) || cand.day < customerEarliest.get(cid))) customerEarliest.set(cid, cand.day);
   }
-  return { qualifiedLeadIds, customerEarliest };
+  return { qualifiedLeadIds, customerEarliest, touches };
 }
-async function loadUnclaimedBridgedCalls(conn, campaign, sinceDay, seenLeadIds) {
-  if (!campaign?.platform_campaign_id) return { qualifiedLeadIds: new Set(), customerEarliest: new Map() };
+async function loadUnclaimedBridgedCalls(conn, campaign, sinceDay, todayEt, seenLeadIds) {
   const rows = await conn('call_log')
     .modify((qb) => require('../voice-agent/relay-protocol').whereNotSandboxCall(qb))
     .where('source', 'google_ads').whereNotNull('google_ads_bridged_at').where('created_at', '>=', parseETDateTime(`${sinceDay}T00:00:00`))
-    .whereRaw("metadata->'google_ads_call_bridge'->>'campaignId' = ?", [String(campaign.platform_campaign_id)])
     .select('id', 'customer_id', 'twilio_call_sid', 'processing_token', 'processing_status', 'created_at', 'metadata');
-  const cands = (rows || []).map(extractBridgedCall).filter((c) => c && (!c.leadId || !seenLeadIds.has(c.leadId)));
-  if (!cands.length) return { qualifiedLeadIds: new Set(), customerEarliest: new Map() };
+  const cands = (rows || []).map(extractBridgedCall).filter((c) => c && (!c.day || c.day <= todayEt));
+  if (!cands.length) return { qualifiedLeadIds: new Set(), customerEarliest: new Map(), touches: [] };
   const candLeadIds = [...new Set(cands.map((c) => c.leadId).filter(Boolean))];
   const claimedRows = candLeadIds.length ? await conn('ad_service_attribution').whereIn('lead_id', candLeadIds).select('lead_id') : [];
   const claimed = new Set((claimedRows || []).map((r) => String(r.lead_id)));
-  const eligible = cands.filter((c) => !c.leadId || !claimed.has(c.leadId));
-  const leadMap = await loadLeadsMap(conn, eligible.map((c) => c.leadId));
-  return summarizeBridgedCalls(eligible, leadMap, await resolveBridgedVisitCustomers(conn, eligible, leadMap));
+  const unclaimed = cands.filter((c) => !c.leadId || !claimed.has(c.leadId));
+  const leadMap = await loadLeadsMap(conn, unclaimed.map((c) => c.leadId));
+  return summarizeBridgedCalls(unclaimed, strOrNull(campaign?.platform_campaign_id), seenLeadIds, leadMap, await resolveBridgedVisitCustomers(conn, unclaimed, leadMap));
 }
 
 function rowBelongsToCampaign(row, campaign, uniqueName) {
@@ -142,26 +151,30 @@ function rowBelongsToCampaign(row, campaign, uniqueName) {
   if (!row.lead_source_detail) return true;
   return uniqueName && Boolean(campaign.campaign_name) && String(row.lead_source_detail).toLowerCase() === String(campaign.campaign_name).toLowerCase();
 }
-function cmpAttrTouch(a, b) {
-  const [da, db] = [dateOnlyString(a.lead_date) || '', dateOnlyString(b.lead_date) || ''];
-  if (da !== db) return da < db ? -1 : 1;
-  const [ca, cb] = [a.created_at ? new Date(a.created_at).getTime() : 0, b.created_at ? new Date(b.created_at).getTime() : 0];
-  return ca !== cb ? ca - cb : String(a.id || '').localeCompare(String(b.id || ''));
+function cmpTouch(a, b) {
+  if (a.day !== b.day) return a.day < b.day ? -1 : 1;
+  return a.ts !== b.ts ? a.ts - b.ts : a.id.localeCompare(b.id);
 }
-async function filterFirstTouchOwnedCustomers(conn, earliestByCustomer, campaign, sinceDay, todayEt, uniqueName) {
+async function filterFirstTouchOwnedCustomers(conn, earliestByCustomer, campaign, sinceDay, todayEt, uniqueName, bridgedTouches) {
   const ids = [...earliestByCustomer.keys()];
   if (!ids.length) return earliestByCustomer;
   const allRows = await conn('ad_service_attribution').whereIn('customer_id', ids).where('lead_date', '>=', sinceDay).where('lead_date', '<=', todayEt)
     .select('id', 'campaign_id', 'customer_id', 'lead_date', 'created_at', 'lead_source_detail');
+  const idSet = new Set(ids);
+  const touches = [
+    ...(allRows || []).filter((r) => r.customer_id && dateOnlyString(r.lead_date)).map((r) => ({
+      customerId: strOrNull(r.customer_id), day: dateOnlyString(r.lead_date),
+      ts: r.created_at ? new Date(r.created_at).getTime() : 0, id: `a:${r.id || ''}`,
+      belongsToCampaign: rowBelongsToCampaign(r, campaign, uniqueName),
+    })),
+    ...(bridgedTouches || []).filter((t) => idSet.has(t.customerId)),
+  ].sort(cmpTouch);
   const firstByCust = new Map();
-  for (const row of (allRows || []).slice().sort(cmpAttrTouch)) {
-    const cid = strOrNull(row.customer_id);
-    if (cid && !firstByCust.has(cid)) firstByCust.set(cid, row);
-  }
+  for (const t of touches) if (!firstByCust.has(t.customerId)) firstByCust.set(t.customerId, t);
   const owned = new Map();
   for (const [cid, day] of earliestByCustomer) {
     const first = firstByCust.get(cid);
-    if (!first || day < dateOnlyString(first.lead_date) || rowBelongsToCampaign(first, campaign, uniqueName)) owned.set(cid, day);
+    if (!first || day < first.day || first.belongsToCampaign) owned.set(cid, day);
   }
   return owned;
 }
@@ -223,14 +236,14 @@ async function countLeadAndWonMetrics(conn, campaign, sinceDay, todayEt) {
   const uniqueName = await hasUniqueGoogleCampaignName(conn, campaign);
   const attrRows = await loadGuardAttributionRows(conn, campaign, sinceDay, todayEt, uniqueName);
   const leadById = attrRows.length ? await loadLeadsMap(conn, attrRows.map((r) => r.lead_id)) : new Map();
-  const bridged = await loadUnclaimedBridgedCalls(conn, campaign, sinceDay, new Set(attrRows.filter((r) => r.lead_id).map((r) => String(r.lead_id))));
+  const bridged = await loadUnclaimedBridgedCalls(conn, campaign, sinceDay, todayEt, new Set(attrRows.filter((r) => r.lead_id).map((r) => String(r.lead_id))));
   const rawCustIds = [...new Set([...attrRows.map((r) => resolveAttrCustomerId(r, leadById)).filter(Boolean), ...bridged.customerEarliest.keys()])];
   const customers = rawCustIds.length
     ? await conn('customers').whereIn('id', rawCustIds).select('id', 'first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'monthly_rate', 'created_at')
     : [];
   const customerMap = new Map((customers || []).map((c) => [String(c.id), c]));
   const candidateEarliest = collectCandidateCustomers(attrRows, leadById, customerMap, bridged.customerEarliest);
-  const ownedEarliest = await filterFirstTouchOwnedCustomers(conn, candidateEarliest, campaign, sinceDay, todayEt, uniqueName);
+  const ownedEarliest = await filterFirstTouchOwnedCustomers(conn, candidateEarliest, campaign, sinceDay, todayEt, uniqueName, bridged.touches);
   const qualifiedLeads = qualifiedAttrKeys(attrRows, leadById, candidateEarliest) + bridged.qualifiedLeadIds.size;
   const realIds = [...ownedEarliest.keys()];
   if (!realIds.length) return { qualifiedLeads, wonCustomers: 0, recurringWonCustomers: 0 };
@@ -243,10 +256,9 @@ async function countLeadAndWonMetrics(conn, campaign, sinceDay, todayEt) {
 }
 
 async function readCpaLatch(conn, campaignId, resetAt) {
-  try {
-    const entry = (parseJsonObject((await conn('system_settings').where({ key: CPA_LATCH_KEY }).first())?.value) || {})[String(campaignId)];
-    return Boolean(entry && (entry.resetAt || null) === (resetAt || null));
-  } catch { return false; }
+  const row = await conn('system_settings').where({ key: CPA_LATCH_KEY }).first();
+  const entry = (parseJsonObject(row?.value) || {})[String(campaignId)];
+  return Boolean(entry && (entry.resetAt || null) === (resetAt || null));
 }
 async function writeCpaLatch(conn, campaignId, entry, now) {
   try {

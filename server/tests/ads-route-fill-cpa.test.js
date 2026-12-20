@@ -121,10 +121,14 @@ describe('route-fill-cpa 90-day window & reset date validation', () => {
     const r2 = await routeFillCpa.evaluateCpaGuard(makeConn({ spendRows: [{ cost: '100' }] }).conn, resetCamp, { now: NOW });
     expect(r2.sinceDay).toBe('2026-12-01');
 
-    // Future reset date is ignored so it can never disable the CPA guard!
+    // Future or impossible calendar reset dates are ignored so they can never disable or break the CPA guard!
     const futureCamp = { ...PEST, metadata: { route_line: 'pest', cpa_guard_reset_at: '2027-01-15' } };
     const r3 = await routeFillCpa.evaluateCpaGuard(makeConn({ spendRows: [{ cost: '100' }] }).conn, futureCamp, { now: NOW });
     expect(r3.sinceDay).toBe('2026-09-22');
+
+    const bogusCamp = { ...PEST, metadata: { route_line: 'pest', cpa_guard_reset_at: '2026-11-31' } };
+    const r4 = await routeFillCpa.evaluateCpaGuard(makeConn({ spendRows: [{ cost: '100' }] }).conn, bogusCamp, { now: NOW });
+    expect(r4.sinceDay).toBe('2026-09-22');
   });
 });
 
@@ -164,6 +168,33 @@ describe('route-fill-cpa cross-campaign first-touch, bridged winners, and existi
     });
     const res = await routeFillCpa.evaluateCpaGuard(conn, PEST, { now: NOW });
     expect(res).toMatchObject({ tripped: false, qualifiedLeads: 0, wonCustomers: 1, recurringWonCustomers: 0, trigger: null });
+  });
+
+  test('bridged phone calls across two campaigns award first-touch ownership ONLY to the earliest campaign', async () => {
+    const sharedCalls = [
+      {
+        id: 'call-pest-1', customer_id: 'cust-both', twilio_call_sid: 'CA1', processing_token: null,
+        processing_status: 'processed', created_at: '2026-12-08T15:00:00Z',
+        metadata: { google_ads_call_bridge: { campaignId: '24535212382' } },
+      },
+      {
+        id: 'call-lawn-2', customer_id: 'cust-both', twilio_call_sid: 'CA2', processing_token: null,
+        processing_status: 'processed', created_at: '2026-12-09T15:00:00Z',
+        metadata: { google_ads_call_bridge: { campaignId: '24535212391' } },
+      },
+    ];
+    const sharedCust = [{ id: 'cust-both', first_name: 'Sam', last_name: 'Dual', phone: '+19415550299', email: 'sam@example.com', created_at: '2026-12-08T15:05:00Z' }];
+    const sharedVisit = [{ customer_id: 'cust-both', created_at: '2026-12-10T15:00:00Z', held_at: null }];
+
+    const pestRes = await routeFillCpa.evaluateCpaGuard(makeConn({
+      spendRows: [{ cost: '350' }], bridgedCallRows: sharedCalls, customerRows: sharedCust, visitRows: sharedVisit,
+    }).conn, PEST, { now: NOW });
+    expect(pestRes).toMatchObject({ tripped: false, wonCustomers: 1, trigger: null });
+
+    const lawnRes = await routeFillCpa.evaluateCpaGuard(makeConn({
+      spendRows: [{ cost: '350' }], bridgedCallRows: sharedCalls, customerRows: sharedCust, visitRows: sharedVisit,
+    }).conn, LAWN, { now: NOW });
+    expect(lawnRes).toMatchObject({ tripped: true, wonCustomers: 0, trigger: 'zero_qualified_leads' });
   });
 
   test('excludes existing pre-lead customers (prior visit or older invoice) from ad wonCustomers', async () => {
@@ -221,6 +252,13 @@ describe('route-fill-cpa integer-cent math, $500 early warning, and persistent l
     const resetCamp = { ...PEST, metadata: { route_line: 'pest', cpa_guard_reset_at: '2026-12-20' } };
     const afterReset = await routeFillCpa.evaluateCpaGuard(makeConn({ spendRows: [{ cost: '50.00' }], settings: first.store }).conn, resetCamp, { now: NOW });
     expect(afterReset).toMatchObject({ tripped: false, latched: false, trigger: null });
+
+    // Transient DB error reading CPA latch MUST propagate instead of falsely returning tripped: false!
+    const brokenConn = (table) => {
+      if (table === 'system_settings') return { where: () => ({ first: () => Promise.reject(new Error('db timeout')) }) };
+      throw new Error(`Unexpected table ${table}`);
+    };
+    await expect(routeFillCpa.evaluateCpaGuard(brokenConn, PEST, { now: NOW })).rejects.toThrow('db timeout');
   });
 
   test('$500 zero-win early warning fires composeAdminAlert-valid owner alert without tripping hard stop', async () => {
