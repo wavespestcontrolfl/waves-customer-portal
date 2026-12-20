@@ -59,12 +59,14 @@ it('a refused price stays in the form with the reason', async () => {
   expect(screen.getByLabelText('Quantity')).toHaveValue('32 oz');
 });
 
-it('a second tap while the price is saving sends nothing more', async () => {
+it('while a price saves, the boxes are locked and a second tap sends nothing more', async () => {
   let finish;
   save = () => new Promise((resolve) => { finish = () => resolve(reply({ success: true })); });
   const button = await openForm();
   fireEvent.click(button);
   await waitFor(() => expect(button).toBeDisabled());
+  // Nothing can be typed over the price being saved: a save clears the boxes.
+  for (const box of ['Vendor', 'Price', 'Quantity']) expect(screen.getByLabelText(box)).toBeDisabled();
   fireEvent.click(button);
   finish();
   await waitFor(() => expect(screen.getByLabelText('Price')).toHaveValue(null));

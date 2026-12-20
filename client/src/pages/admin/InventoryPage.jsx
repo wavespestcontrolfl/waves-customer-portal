@@ -3627,17 +3627,17 @@ function AddPriceForm({ vendors, onSave }) {
   return (
     <div className="grid grid-cols-2 gap-2">
       <Field label="Vendor" className="col-span-full">
-        <Select value={vendorId || choices[0]?.id} onChange={(e) => setVendorId(e.target.value)}>
+        <Select value={vendorId || choices[0]?.id} onChange={(e) => setVendorId(e.target.value)} disabled={saving}>
           {choices.map((v) => (
             <option key={v.id} value={v.id}>{v.name}</option>
           ))}
         </Select>
       </Field>
       <Field label="Price">
-        <Input value={price} onChange={(e) => setPrice(e.target.value)} type="number" inputMode="decimal" step="0.01" min="0" />
+        <Input value={price} onChange={(e) => setPrice(e.target.value)} type="number" inputMode="decimal" step="0.01" min="0" disabled={saving} />
       </Field>
       <Field label="Quantity">
-        <Input value={qty} onChange={(e) => setQty(e.target.value)} placeholder="e.g. 32 oz" />
+        <Input value={qty} onChange={(e) => setQty(e.target.value)} placeholder="e.g. 32 oz" disabled={saving} />
       </Field>
       <Button onClick={save} disabled={saving || !(Number(price) > 0)} variant="primary" className="col-span-full">
         Add Price
