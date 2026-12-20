@@ -8,7 +8,7 @@ import {
   clearCachedProjectsList, getAdminReadCacheContext, readCachedProjectsList,
   readCachedProjectTypes, writeCachedProjectsList, writeCachedProjectTypes,
 } from "../../lib/projectsReadCache";
-import { isOverdueWdoDraft, reportDay, reportMatches, reportSearchTokens } from "../../lib/reportSearch";
+import { isOverdueWdoDraft, reportDay, reportMatches, reportSearchTokens, wdoDraftOverdueAt } from "../../lib/reportSearch";
 import { registerLeaveGuard } from "../../lib/navigation-guard";
 import CreateProjectModal from "../../components/tech/CreateProjectModal";
 import { IssueWarrantyAction } from "../../components/admin/IssueWarrantyDialog";
@@ -1499,13 +1499,26 @@ export default function ProjectsPage() {
 }
 
 function ReportList({ reports, query, onQuery, typesRegistry, selectedId, onSelect }) {
+  const [asOf, setAsOf] = useState(Date.now);
   const rows = useMemo(
     () => reports.map((report) => {
-      const display = getReportDisplay(report, typesRegistry);
+      const display = getReportDisplay(report, typesRegistry, asOf);
       return { report, display, tokens: reportSearchTokens(report, display) };
     }),
-    [reports, typesRegistry],
+    [reports, typesRegistry, asOf],
   );
+
+  // Wake only when the next draft becomes overdue. The badge, warning and search share one clock.
+  useEffect(() => {
+    let next = Infinity;
+    for (const { report, display } of rows) {
+      if (!display.overdue) next = Math.min(next, wdoDraftOverdueAt(report));
+    }
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(() => setAsOf(Date.now()), Math.min(next - Date.now(), 86_400_000));
+    return () => clearTimeout(timer);
+  }, [rows]);
+
   const shown = rows.filter(({ tokens }) => reportMatches(tokens, query));
   const overdueCount = rows.filter(({ display }) => display.overdue).length;
   const showsOverdue = query === "overdue";
@@ -1544,7 +1557,7 @@ function reportStatus(report, overdue) {
   return STATUS_STYLES[report.status] || STATUS_STYLES.draft;
 }
 
-function getReportDisplay(report, typesRegistry) {
+function getReportDisplay(report, typesRegistry, asOf) {
   const fullTypeLabel = typesRegistry?.[report.project_type]?.label || "";
   const typeLabel = TYPE_LABELS[report.project_type] || fullTypeLabel || "Report";
   const rawTitle = String(report.title || "").trim();
@@ -1552,7 +1565,7 @@ function getReportDisplay(report, typesRegistry) {
   const photoLabel = report.photo_count > 0
     ? `${report.photo_count} ${report.photo_count === 1 ? "photo" : "photos"}`
     : "";
-  const overdue = isOverdueWdoDraft(report);
+  const overdue = isOverdueWdoDraft(report, asOf);
   const status = reportStatus(report, overdue);
   return { statusLabel: status.label, statusTone: status.tone, overdue, typeLabel, fullTypeLabel, title, photoLabel };
 }
