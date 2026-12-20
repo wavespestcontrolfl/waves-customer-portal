@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from "react";
-import { Button, cn } from "../../components/ui";
+import { Button } from "../../components/ui";
 import { AlertTriangle } from "lucide-react";
 import { PillTab } from "./autonomous-content/shared";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
@@ -338,7 +338,7 @@ export default function AutonomousContentReviewPage({ embedded = false } = {}) {
   };
 
   return (
-    <div className={cn("min-h-full", !embedded && "p-4 sm:p-6")}>
+    <div data-embedded={embedded} className="min-h-full data-[embedded=false]:p-4 sm:data-[embedded=false]:p-6">
       {!embedded && <h1 className="mb-3 text-22 font-semibold text-[var(--waves-navy)]">Autonomous blog activity</h1>}
       <div role="group" aria-label="Blog activity" className="grid grid-cols-4 gap-1 sm:flex sm:gap-2">
         <PillTab active={view === "content"} onClick={() => changeView("content")}>

@@ -86,7 +86,7 @@ export function KpiRow({ children, cols = 4 }) {
 export function Kpi({ label, value, emphasize }) {
   return (
     <div className="rounded-2xl border border-zinc-200 bg-white p-3 sm:p-4">
-      <div className="text-14 uppercase tracking-label text-zinc-400">{label}</div>
+      <div className="text-14 uppercase tracking-label text-[var(--text-secondary)]">{label}</div>
       <div
         className={cn(
           "mt-1 text-22 leading-none tabular-nums sm:text-28",
@@ -151,7 +151,7 @@ export function PanelHeader({ icon: Icon, title, onBack }) {
 
 export function Empty({ children }) {
   return (
-    <div className="rounded-2xl border border-zinc-200 bg-white p-8 text-center text-14 text-zinc-400">{children}</div>
+    <div className="rounded-2xl border border-zinc-200 bg-white p-8 text-center text-14 text-[var(--text-secondary)]">{children}</div>
   );
 }
 
@@ -179,7 +179,7 @@ export function Tag({ tone = "neutral", className, children }) {
 export function Field({ label, value }) {
   return (
     <div className="grid grid-cols-[84px_minmax(0,1fr)] gap-2 text-14">
-      <span className="text-zinc-400">{label}</span>
+      <span className="text-[var(--text-secondary)]">{label}</span>
       <span className="break-words text-zinc-900">{value}</span>
     </div>
   );
