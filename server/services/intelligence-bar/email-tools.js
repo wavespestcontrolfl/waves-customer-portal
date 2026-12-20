@@ -459,10 +459,10 @@ async function draftEmailReply(emailId, threadId, fromName, instructions, custom
     }
     if (!email) return { error: 'Email not found' };
 
-    // Load thread context
-    const thread = await received()
+    // Load thread context. An unsent draft counts for the customer check, but the AI never reads it.
+    const thread = await db('emails')
       .where('gmail_thread_id', email.gmail_thread_id).orderBy('received_at', 'asc')
-      .select('id', 'from_name', 'from_address', 'subject', 'body_text', 'received_at', 'customer_id');
+      .select('id', 'from_name', 'from_address', 'subject', 'body_text', 'received_at', 'customer_id', db.raw(`NOT ${NOT_A_DRAFT_SQL} AS unsent`));
     const targetFailure = await emailReadTargetFailure([email, ...thread], customerIds);
     if (targetFailure) return targetFailure;
 
@@ -500,7 +500,7 @@ Address: ${customer.address_line1 || ''}, ${customer.city || ''}`;
       vendorContext = `\nVENDOR: This is from ${vendor.vendor_name}${vendor.primary_contact ? ` (contact: ${vendor.primary_contact})` : ''}. Keep the tone professional and business-to-business.`;
     }
 
-    const threadText = thread.map(t =>
+    const threadText = thread.filter(t => !t.unsent).map(t =>
       `FROM: ${t.from_name || t.from_address} (${new Date(t.received_at).toLocaleDateString('en-US', { timeZone: 'America/New_York' })})\n${(t.body_text || '').substring(0, 1000)}`
     ).join('\n---\n');
 

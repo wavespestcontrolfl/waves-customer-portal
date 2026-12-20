@@ -48,7 +48,7 @@ const SPAM_HOLD_ACTIONS = ['spam_quarantined', 'spam_quarantine_ambiguous', 'spa
 // Sent, spam and trashed mail is archived too. The Archived list shows only what was put away;
 // a search there still finds the rest. Mail from our mailbox to itself (a website form) came in, so it counts.
 const PUT_AWAY_SQL = `NOT ${hasLabelSql('SPAM', 'TRASH')}
-  AND (NOT ${hasLabelSql('SENT')} OR strpos(lower(to_address), lower(from_address)) > 0)`;
+  AND (NOT ${hasLabelSql('SENT')} OR lower(from_address) = ANY (regexp_split_to_array(lower(to_address), '[\\s<>,;"()]+')))`;
 // A whole word of the mail's label ("invoice", "leads", "complaints") finds that mail.
 const LABEL_SEARCH_SQL = "regexp_replace(lower(btrim(?::text, '%')), 's$', '') = ANY (string_to_array(COALESCE(emails.classification, ''), '_'))";
 // HTML-only mail has no text part: a search word is found between the tags, not inside a tag or a style rule.

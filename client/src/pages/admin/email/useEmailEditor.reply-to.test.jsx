@@ -63,6 +63,7 @@ it.each([
   // A website form can put the person's address in the display name.
   ['"customer@example.com" <office@mailbox.example>', "customer@example.com"],
   ["customer@example.com <Office@mailbox.example>", "customer@example.com"],
+  ["office@mailbox.example (Office, customer@example.com)", "customer@example.com"],
   ["Waves <Office@mailbox.example>, Pat Sample <customer@example.com>", "Waves <Office@mailbox.example>, Pat Sample <customer@example.com>"],
 ])("a mail we sent to %s is answered to the person, never to ourselves alone", async (to_address, expected) => {
   const email = {

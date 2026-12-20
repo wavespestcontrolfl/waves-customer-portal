@@ -1,5 +1,5 @@
-// In `Pat <pat@…>` only the part in brackets is an address: a name can look like one too.
-const addressesIn = (line) => (line || "").replace(/"[^"]*"/g, "").split(",")
+// In `Pat <pat@…> (office)` only the part in brackets is an address: a name or a note can look like one too.
+const addressesIn = (line) => (line || "").replace(/"[^"]*"|\([^()]*\)/g, "").split(",")
   .map((entry) => (entry.match(/<([^<>]+)>/)?.[1] ?? entry).trim().toLowerCase()).filter((address) => address.includes("@"));
 
 // Who a reply goes to. Relayed mail (contact forms, lead marketplaces, ticketing) names the real

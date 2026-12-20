@@ -74,13 +74,28 @@ describe('draft_email_reply (email-tools.js)', () => {
     db.__rows = (q) => {
       if (!q.sql.includes('from "emails"')) return [];
       reads.push(q.sql);
-      return [EMAIL];
+      return [{ ...EMAIL, body_text: 'Is Tuesday open?', unsent: false }, { ...EMAIL, id: 'email-2', body_text: 'Words nobody sent', unsent: true }];
     };
     mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'Thanks.' }] });
     await draftEmailReply(...lookup, null, []);
     const [found, conversation] = reads;
     expect(conversation).toContain('"gmail_thread_id" = ');
     [found, conversation].forEach((sql) => expect(sql).toContain(NOT_A_DRAFT_SQL));
+    const prompt = mockCreate.mock.calls[0][0].messages[0].content;
+    expect(prompt).toContain('Is Tuesday open?');
+    expect(prompt).not.toContain('Words nobody sent');
+  });
+
+  test('an unsent draft that belongs to another customer still stops a read for one customer', async () => {
+    const stored = [{ ...EMAIL, unsent: false }, { ...EMAIL, id: 'email-2', unsent: true }];
+    db.__rows = (q) => {
+      if (q.sql.includes('scope_email')) return [{ id: 'email-1', customer_id: 'customer-1' }, { id: 'email-2', customer_id: 'customer-2' }].filter((row) => q.bindings.includes(row.id));
+      if (!q.sql.includes('from "emails"')) return [];
+      return q.sql.includes(`where ${NOT_A_DRAFT_SQL}`) ? stored.slice(0, 1) : stored;
+    };
+    const result = await draftEmailReply('email-1', null, null, null, ['customer-1']);
+    expect(result.code).toBe('target_clarification_required');
+    expect(mockCreate).not.toHaveBeenCalled();
   });
 
   test('a usable answer is not flagged', async () => {
