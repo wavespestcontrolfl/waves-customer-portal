@@ -787,7 +787,7 @@ Please search for current FL and federal tax changes, then provide your analysis
     const todayET = etDateString();
     const snapshot = isPlainObject(data?.snapshot) ? data.snapshot : {};
     const open = (Array.isArray(data?.deadlines) ? data.deadlines : []).filter((d) => isPlainObject(d) && !CLOSED_FILING_STATUSES.includes(d.status));
-    const deadlinesLine = Array.isArray(gaps) && gaps.includes('filing deadlines') ? 'Upcoming filing deadlines unavailable.' : `${open.length} upcoming filing deadline${open.length === 1 ? '' : 's'} shown.`;
+    const deadlinesLine = Array.isArray(gaps) && gaps.includes('filing deadlines') ? 'Filing deadlines unavailable.' : `${open.length} open filing${open.length === 1 ? '' : 's'} shown.`;
     const lead = opts?.aiUnavailable ? 'AI review unavailable. This report uses portal records.' : opts?.aiFailed ? 'AI analysis failed. This report uses portal records.' : 'Weekly tax summary from portal records.';
     return {
       report_date: todayET,

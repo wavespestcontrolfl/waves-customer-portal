@@ -381,6 +381,16 @@ test('a calendar alert leaves pending counts when its filing closes, without los
     expect((await loadAdvisorAlerts()).map((a) => a.id)).toEqual(['other', 'history']);
   }
   state.filings = null;
+  state.offline = new Set(['tax_filing_calendar']);
+  const { executeTaxTool } = require('../services/intelligence-bar/tax-tools');
+  const overview = await executeTaxTool('get_tax_dashboard', {});
+  expect(overview).toMatchObject({ pending_alerts: null, upcoming_deadlines: null, ytd_revenue: 405 });
+  expect(overview.unavailable_sections).toEqual(expect.arrayContaining(['filing deadlines', 'advisor alerts']));
+  state.offline.add('tax_advisor_reports');
+  const withoutHistory = await executeTaxTool('get_tax_dashboard', {});
+  expect(withoutHistory).toMatchObject({ latest_report: null, ytd_revenue: 405 });
+  expect(withoutHistory.unavailable_sections).toContain('report history');
+  state.offline.delete('tax_advisor_reports');
   const res = await fetch(`${baseUrl}/admin/tax/dashboard`);
   expect(res.status).toBe(500);
 });

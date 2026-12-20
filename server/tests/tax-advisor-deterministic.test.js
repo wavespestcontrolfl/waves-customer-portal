@@ -196,7 +196,8 @@ describe('TaxAdvisor deterministic Sunday run', () => {
       ytdDeductibleExpenses: 2400,
       expenseCount: 12,
     });
-    expect(report.executive_summary).toContain('2 upcoming filing deadlines shown');
+    expect(report.executive_summary).toContain('2 open filings shown');
+    expect(report.executive_summary).not.toContain('upcoming');
     expect(report.executive_summary).toContain('$10,000.00');
     expect(report.executive_summary).toContain('$700.50');
 

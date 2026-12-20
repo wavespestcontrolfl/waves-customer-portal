@@ -190,8 +190,8 @@ async function getTaxDashboard(yearInput) {
     db('tax_filing_calendar').where('due_date', '>=', today).whereNotIn('status', ['filed', 'paid', 'skipped'])
       .orderBy('due_date').limit(5).catch(() => { gaps.push('filing deadlines'); return null; }),
 
-    loadAdvisorAlerts('new'),
-    db('tax_advisor_reports').orderBy('report_date', 'desc').orderBy('created_at', 'desc').first(),
+    loadAdvisorAlerts('new').catch(() => { gaps.push('advisor alerts'); return null; }),
+    db('tax_advisor_reports').orderBy('report_date', 'desc').orderBy('created_at', 'desc').first().catch(() => { gaps.push('report history'); return null; }),
   ]);
 
   return {
@@ -209,7 +209,7 @@ async function getTaxDashboard(yearInput) {
       amount_due: d.amount_due ? parseFloat(d.amount_due) : null,
       days_until: daysUntil(d.due_date),
     })),
-    pending_alerts: alerts.length,
+    pending_alerts: alerts && alerts.length,
     latest_report: formatAdvisorReport(latestReport, true),
   };
 }
