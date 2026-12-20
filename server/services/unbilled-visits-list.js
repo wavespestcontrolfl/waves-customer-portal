@@ -43,17 +43,6 @@ function moneyWhole(amount) {
   return `$${Math.round(amount).toLocaleString('en-US')}`;
 }
 
-// The step a visit needs next, in the page's own order (nextStep in BillingRecoveryPage.jsx).
-function stepOf(row, review) {
-  const reasons = row.review_reasons || [];
-  if (reasons.includes('coverage_unchecked')) return 'check_again';
-  if (row.billable === false) return 'complete';
-  if (reasons.includes('combined_invoice')) return 'customer';
-  if (row.prepay_invoice_number) return 'prepay';
-  if (reasons.includes('partial_prepay')) return 'by_hand';
-  return review ? 'review' : 'bill';
-}
-
 // The page's two lists as one list of visits, oldest completion first (pure).
 function listItems(result) {
   const rows = [['leaks', false], ['needs_review', true]]
@@ -69,7 +58,8 @@ function listItems(result) {
       price: Number(r.price) || 0,
       completedAt,
       review,
-      step: stepOf(r, review),
+      billable: r.billable !== false,
+      reasons: r.review_reasons || [],
       voidedInvoiceNumber: r.voided_invoice_number || null,
       billedElsewhereInvoiceNumber: r.billed_elsewhere_invoice_number || null,
       prepayInvoiceNumber: r.prepay_invoice_number || null,
@@ -78,25 +68,41 @@ function listItems(result) {
   return items.sort((a, b) => a.completedAt - b.completedAt || a.visitId.localeCompare(b.visitId));
 }
 
-// A visit an unpaid annual prepay bill covers is recorded on that bill (Billed
-// elsewhere), never billed again (owner 2026-11-06, "fix").
-const onPrepayBill = (item) => item.step === 'prepay';
-// The page makes no draft for these visits: another bill may cover them, or part is already paid.
-const isHeld = (item) => ['check_again', 'customer', 'by_hand'].includes(item.step);
+// The step a visit needs next, in the page's own order (nextStep in BillingRecoveryPage.jsx).
+function stepOf(item) {
+  if (item.reasons.includes('coverage_unchecked')) return 'check_again';
+  if (!item.billable) return 'complete';
+  if (item.reasons.includes('combined_invoice')) return 'customer';
+  // A visit an unpaid annual prepay bill covers is recorded on that bill (Billed
+  // elsewhere), never billed again (owner 2026-11-06, "fix").
+  if (item.prepayInvoiceNumber) return 'prepay';
+  if (item.reasons.includes('partial_prepay')) return 'by_hand';
+  return item.review ? 'review' : 'bill';
+}
 
 const STEP_WORDS = {
-  check_again: () => 'the check for another bill failed, so check it again on the page',
-  complete: () => 'finish its completion first',
-  customer: () => 'its combined invoice needs review, so open the customer first',
-  prepay: (item) => `prepay bill ${item.prepayInvoiceNumber} covers it, so mark it billed elsewhere on that bill`,
-  by_hand: () => 'part of it is already paid; check if a plan covers the rest, and if not, make its invoice by hand with that payment taken off',
-  review: () => 'check, then bill or mark free',
-  bill: () => 'bill or mark free',
+  check_again: 'check it again on the page',
+  complete: 'finish its completion first',
+  customer: 'open the customer first',
+  prepay: 'mark it billed elsewhere',
+  by_hand: 'check if a plan covers the rest, and if not, bill the rest by hand',
+  review: 'check, then bill or mark free',
+  bill: 'bill or mark free',
 };
+
+// What is known about a visit with no invoice of its own, the strongest first. A fact
+// holds whatever the next step is, so the step never hides it. Keep each one short: it
+// also ends the one-visit why (MAX_WHY_CHARS).
+const knownFacts = (item) => [
+  item.prepayInvoiceNumber && `prepay bill ${item.prepayInvoiceNumber} covers it`,
+  item.reasons.includes('coverage_unchecked') && 'the check for another bill failed',
+  item.reasons.includes('combined_invoice') && 'its combined invoice needs review',
+  item.reasons.includes('partial_prepay') && 'part of it is already paid',
+].filter(Boolean);
 
 // What the office reads beside each visit (the detail list only).
 function nextStepWords(item) {
-  const parts = [STEP_WORDS[item.step](item)];
+  const parts = [STEP_WORDS[stepOf(item)], ...knownFacts(item)];
   if (item.voidedInvoiceNumber) parts.push(`invoice ${item.voidedInvoiceNumber} was voided`);
   if (item.billedElsewhereInvoiceNumber) parts.push(`it was marked billed on ${item.billedElsewhereInvoiceNumber}, which is no longer live`);
   return parts.join('; ');
@@ -105,33 +111,33 @@ function nextStepWords(item) {
 // One visit names its customer; a name the rule cannot carry falls back to the plain wording.
 function whyFor(items, total) {
   const oldest = items[0];
-  if (items.length > 1 && items.every(onPrepayBill)) return `${items.length} visits have no invoice of their own; their prepay bills cover them, and the oldest was done ${shortDateET(oldest.completedAt)}.`;
+  if (items.length > 1 && items.every((item) => item.prepayInvoiceNumber)) return `${items.length} visits have no invoice of their own; their prepay bills cover them, and the oldest was done ${shortDateET(oldest.completedAt)}.`;
   if (items.length > 1) return `${items.length} visits have no invoice, ${moneyWhole(total)} in all; the oldest was done ${shortDateET(oldest.completedAt)}.`;
   const done = shortDateET(oldest.completedAt);
-  const tail = onPrepayBill(oldest)
-    ? `has no invoice of its own; prepay bill ${oldest.prepayInvoiceNumber} covers it.`
-    : `has no invoice; ${moneyCents(total)} is not billed.`;
+  const [fact] = knownFacts(oldest);
+  const tail = fact ? `has no invoice of its own; ${fact}.` : `has no invoice; ${moneyCents(total)} is not billed.`;
   const named = `${oldest.customerName}'s ${oldest.serviceType} on ${done} ${tail}`;
   if (named.length <= MAX_WHY_CHARS && !breaksAlertRules(named)) return named;
   return `One visit done ${done} ${tail}`;
 }
 
 // The headline's ask. One visit names its customer (fitAction shortens a long
-// name); a list asks for prepay records only when every visit is one, and never asks to
-// bill a list that holds a visit the page holds back.
+// name). It asks to bill only when every visit can be billed, and for prepay records only
+// when every visit is one; any other list asks for a check.
 function actionFor(items) {
   const count = items.length;
-  const onPrepay = items.every(onPrepayBill);
-  const held = items.some(isHeld);
+  const all = (...steps) => items.every((item) => steps.includes(stepOf(item)));
+  const onPrepay = all('prepay');
+  const toBill = all('bill', 'review');
   if (count === 1) {
-    let templates = [(name) => `bill or mark free ${name}'s visit`, (name) => `bill ${name}'s visit`];
-    if (held) templates = [(name) => `check ${name}'s unbilled visit`];
+    let templates = [(name) => `check ${name}'s unbilled visit`];
     if (onPrepay) templates = [(name) => `mark ${name}'s visit billed on its prepay bill`, (name) => `mark ${name}'s visit billed elsewhere`];
+    if (toBill) templates = [(name) => `bill or mark free ${name}'s visit`, (name) => `bill ${name}'s visit`];
     const named = fitAction('Billing', items[0].customerName, templates);
     if (!breaksAlertRules(`Billing — ${named}`)) return named;
   }
   if (onPrepay) return count === 1 ? 'mark 1 visit billed on its prepay bill' : `mark ${count} visits billed on their prepay bills`;
-  return `${held ? 'check' : 'bill or mark free'} ${count} unbilled visit${count === 1 ? '' : 's'}`;
+  return `${toBill ? 'bill or mark free' : 'check'} ${count} unbilled visit${count === 1 ? '' : 's'}`;
 }
 
 // The bell for a non-empty list (pure): the composeAdminAlert spec plus the
