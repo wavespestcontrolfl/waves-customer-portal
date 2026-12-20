@@ -667,6 +667,58 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("cash")).toContainElement(screen.getByText("Billing health"));
   });
 
+  it("says unavailable, never zero, for every number the server could not read", async () => {
+    const fetchFixture = adminFetch.getMockImplementation();
+    const answers = {
+      "/admin/dashboard/core-kpis": {
+        ...CORE_KPIS,
+        momentum: null,
+        ar: { days: null, open: null, overdueCount: null },
+        retention: { pct: null, lost: null },
+        leaderboard: null,
+        sales: { ...CORE_KPIS.sales, callToBooking: null, inboundCalls: null },
+        billing: {
+          ...CORE_KPIS.billing, collectionFailed: true, collectionRate: null, issuedCount: 0,
+          autopayPct: null, autopayCount: null, customerBase: null,
+        },
+      },
+      "/admin/dashboard": {
+        ...FIXTURES["/admin/dashboard"],
+        kpis: { ...FIXTURES["/admin/dashboard"].kpis, googleReviewRating: null, googleReviewCount: null },
+      },
+      "/admin/dashboard/cash-runway": {
+        ...FIXTURES["/admin/dashboard/cash-runway"],
+        opening: { bank_usd: 15200, partial: true, card_owed_usd: null },
+      },
+      "/admin/dashboard/ops-scoreboard": {
+        ...FIXTURES["/admin/dashboard/ops-scoreboard"],
+        customerPickerConversion: { error: "unavailable" },
+      },
+    };
+    const down = ["/admin/dashboard/sales-capture", "/admin/dashboard/revenue-by-city"];
+    adminFetch.mockImplementation((path, options) => {
+      const key = path.split("?")[0];
+      if (down.includes(key)) return Promise.reject(new Error("down"));
+      return key in answers ? Promise.resolve(answers[key]) : fetchFixture(path, options);
+    });
+    renderPage();
+
+    // Both failed cards stay on the page and say so.
+    expect(await screen.findByText("sales capture is unavailable.", {}, { timeout: 10000 })).toBeInTheDocument();
+    expect(screen.getByText("revenue by city is unavailable.")).toBeInTheDocument();
+    expect(screen.getByText("tech leaderboard is unavailable.")).toBeInTheDocument();
+    for (const label of [
+      "Google Reviews", "Call → Booking", "Net Plan Revenue", "Net Customers", "Retention",
+      "Collection Rate", "AR Days", "Autopay Coverage", "Card Balance Owed",
+    ]) {
+      const tile = screen.getAllByText(label).filter((node) => node.tagName !== "H2").map((node) => node.parentElement.textContent)
+        .find((text) => text.startsWith(label) && text.includes("—"));
+      expect(tile, label).toMatch(/unavailable$/);
+    }
+    expect(screen.getAllByText("card balance not counted")).toHaveLength(2);
+    expect(screen.getByText(/Online time-picker conversion/)).toHaveTextContent("unavailable");
+  }, 15000);
+
   it("passes the alerts response's failed checks to the action inbox instead of All clear", async () => {
     const fetchFixture = adminFetch.getMockImplementation();
     adminFetch.mockImplementation((path, options) => path.includes("/dashboard/alerts")

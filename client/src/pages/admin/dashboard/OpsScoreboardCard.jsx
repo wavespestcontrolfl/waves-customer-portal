@@ -79,10 +79,13 @@ export default function OpsScoreboardCard({ data }) {
         <MetricCell label="Self-Serve & AI Bookings" value={bookings.value} sub={bookings.sub} />
         <MetricCell label="AI Route Adherence" value={routes.value} sub={routes.sub} />
       </div>
-      {picker && !picker.error && picker.denominator > 0 && (
+      {(picker?.error || picker?.denominator > 0) && (
         <div className="mt-2.5 text-ui-caption text-ink-secondary u-nums">
-          Online time-picker conversion: <span className="font-medium text-ink-primary">{pctText(picker.share)}</span>{" "}
-          ({fmtInt(picker.numerator)}/{fmtInt(picker.denominator)} estimates booked after selecting a slot)
+          Online time-picker conversion:{" "}
+          {picker.error ? "unavailable" : <>
+            <span className="font-medium text-ink-primary">{pctText(picker.share)}</span>{" "}
+            ({fmtInt(picker.numerator)}/{fmtInt(picker.denominator)} estimates booked after selecting a slot)
+          </>}
         </div>
       )}
     </UiSurface>

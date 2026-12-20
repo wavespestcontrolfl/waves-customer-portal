@@ -209,6 +209,10 @@ async function createScratchDb() {
       title text,
       status varchar(30) NOT NULL,
       recipient_name text, recipient_email text, recipient_phone text, service_name text,
+      recipient_type varchar(24) NOT NULL DEFAULT 'customer',
+      recipient_role varchar(40),
+      signing_authority_attested boolean NOT NULL DEFAULT false,
+      signing_authority_attested_at timestamptz,
       esign_disclosure_snapshot text,
       contract_text_snapshot text,
       share_token_hash text, share_token_expires_at timestamptz, shared_at timestamptz,
@@ -345,7 +349,7 @@ describeOrSkip('issuing while the active version switches — real Postgres', ()
       // Pre-fix: 201 — the v1 snapshot was inserted and sent AFTER the
       // rollout, without the disclosure (the P1).
       const refused = await pending;
-      expect(refused).toEqual({ status: 409, body: { error: STALE_MESSAGE } });
+      expect(refused).toEqual({ status: 409, body: { error: STALE_MESSAGE, code: 'DOCUMENT_TEMPLATE_CHANGED' } });
       expect(await countRows(db, 'customer_contracts')).toBe(0);
       expect(await countRows(db, 'customer_contract_events')).toBe(0);
       // Mechanism: it waited on the revalidating template-row read, not

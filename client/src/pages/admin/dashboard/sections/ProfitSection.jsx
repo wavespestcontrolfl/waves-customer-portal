@@ -51,7 +51,7 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory }) {
         targets={kpiTargets}
         history={kpiHistory}
         value={f.utilization != null ? `${f.utilization}%` : "—"}
-        sub={f.laborHours != null ? `${f.laborHours}h logged · ${f.activeTechs || 0} techs` : "field hours vs capacity"}
+        sub={f.laborHours != null ? `${f.laborHours}h logged${f.activeTechs ? ` · ${f.activeTechs} tech${f.activeTechs === 1 ? "" : "s"}` : ""}` : "field hours vs capacity"}
         chart={{ kind: "gauge", value: f.utilization, max: 100 }}
       />
       <KpiTile
@@ -64,6 +64,23 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory }) {
         sub={f.laborHours != null ? `${f.jobsDone} stops · ${f.laborHours}h` : "completed stops per hour"}
       />
     </>
+  );
+}
+
+// null = the read failed and the card says so; an empty list = no completed visits yet, so no card.
+function TechLeaderboard({ leaderboard, periodLabel, isMobile, onRetry }) {
+  if (leaderboard === undefined || leaderboard?.length === 0) return null;
+  const bars = (
+    <DashboardFeed value={leaderboard} label="tech leaderboard" onRetry={onRetry}>
+      <TechLeaderboardBars leaderboard={leaderboard} />
+    </DashboardFeed>
+  );
+  return isMobile ? (
+    <MobileFold title="Tech Leaderboard" sub={periodLabel}>
+      <div className="px-1 pt-1">{bars}</div>
+    </MobileFold>
+  ) : (
+    <ChartCard title="Tech leaderboard" sub={periodLabel}>{bars}</ChartCard>
   );
 }
 
@@ -190,19 +207,9 @@ export default function ProfitSection({
         </div>
       )}
 
-      {/* Tech leaderboard — bar variant */}
-      {kpis?.leaderboard?.length > 0 &&
-        (isMobile ? (
-          <MobileFold title="Tech Leaderboard" sub={kpis.periodLabel}>
-            <div className="px-1 pt-1">
-              <TechLeaderboardBars leaderboard={kpis.leaderboard} />
-            </div>
-          </MobileFold>
-        ) : (
-          <ChartCard title="Tech leaderboard" sub={kpis.periodLabel}>
-            <TechLeaderboardBars leaderboard={kpis.leaderboard} />
-          </ChartCard>
-        ))}
+      {kpis && (
+        <TechLeaderboard leaderboard={kpis.leaderboard} periodLabel={kpis.periodLabel} isMobile={isMobile} onRetry={onRetry} />
+      )}
     </DashboardSection>
   );
 }

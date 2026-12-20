@@ -185,4 +185,18 @@ describe('POST /batch/send-receipts', () => {
     expect(releaseOperatorReceiptClaim).toHaveBeenCalledWith({ id: 'job-1', token: 't1', prior: null }, expect.objectContaining({ emailDelivered: true, smsDelivered: true }));
     expect(recordOperatorReceiptDelivered.mock.calls.map(([, leg]) => leg)).toEqual(['email', 'sms']);
   });
+
+  test('a receipt that went out after the list loaded is not sent again, and an id listed twice is claimed once', async () => {
+    const table = db.getMockImplementation();
+    db.mockImplementation((name) => Object.assign(table(name), {
+      first: jest.fn(async () => ({ id: INVOICE_ID, status: 'paid', customer_id: 'cust-1', invoice_number: 'WPC-2026-0900', receipt_sent_at: 'T' })),
+    }));
+    claimReceiptJobForOperatorSend.mockResolvedValueOnce({ alreadySent: true });
+    const r = await withServer((base) => post(base, '/batch/send-receipts', { invoiceIds: [INVOICE_ID, INVOICE_ID] }));
+    // The list offers unsent receipts only, so the claim is told so whatever the row says now.
+    expect(claimReceiptJobForOperatorSend.mock.calls).toEqual([[INVOICE_ID, { sawUnsent: true, requirePaid: true }]]);
+    expect(r.body.skipped).toEqual([{ invoiceId: INVOICE_ID, reason: 'receipt_already_sent' }]);
+    expect(sendReceiptEmail).not.toHaveBeenCalled();
+    expect(InvoiceService.sendReceipt).not.toHaveBeenCalled();
+  });
 });

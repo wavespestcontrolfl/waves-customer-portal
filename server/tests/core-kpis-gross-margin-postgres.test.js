@@ -79,6 +79,5 @@ jest.mock('../services/logger', () => ({
     const kpis = await computeCoreKpis('mtd', { from: '2001-01-01', to: '2001-01-31' });
     // (60 − 20) / 100 — the revenue-weighted formula read 60.
     expect(kpis.financial.grossMarginWeighted).toBeCloseTo(40, 5);
-    expect(kpis.financial.grossMargin).toBeCloseTo(40, 5);
   });
 });

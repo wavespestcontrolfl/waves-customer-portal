@@ -16,6 +16,7 @@
 .inv-compact .inv-search-input::-webkit-search-cancel-button { display: none; }
 .inv-compact .inv-search-input::-webkit-search-cancel-button { display: none; } /* The 44px clear button below replaces it. */
 .inv-compact .inv-search-clear { position: absolute; right: 2px; min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 14px; }
+.inv-compact .inv-product-form { padding: 16px; scroll-margin-top: 170px; outline: none; }
 .inv-compact .inv-tabs-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 14px; margin-top: 2px; border-bottom: 1px solid var(--border-default); }
 .inv-compact .inv-tab-btn { appearance: none; flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 0 2px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--text-secondary); font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
 .inv-compact .inv-tab-btn:hover { color: var(--waves-navy); }
@@ -70,18 +71,12 @@
   .inv-compact .inv-stock-qty { font-size: 15px; font-weight: 700; }
   .inv-compact .inv-row-chevron { color: var(--text-tertiary); flex-shrink: 0; transition: transform 120ms ease; }
   .inv-compact [data-expanded="true"] .inv-row-chevron { transform: rotate(90deg); }
-  .inv-compact .inv-product-row:not([data-expanded="true"]):not([data-editing="true"]) > :is(.inv-cell-category, .inv-cell-size, .inv-cell-ingredient, .inv-cell-moa, .inv-cell-price, .inv-cell-unit-cost, .inv-cell-vendor, .inv-cell-status, .inv-cell-actions) { display: none; }
+  .inv-compact .inv-product-row:not([data-expanded="true"]) > :is(.inv-cell-category, .inv-cell-size, .inv-cell-ingredient, .inv-cell-moa, .inv-cell-price, .inv-cell-unit-cost, .inv-cell-vendor, .inv-cell-status, .inv-cell-actions) { display: none; }
   .inv-compact .inv-product-row[data-expanded="true"] { align-items: start; }
-  .inv-compact .inv-product-row[data-expanded="true"]:not([data-editing="true"]) > :is(.inv-cell-category, .inv-cell-size) { display: none; }
+  .inv-compact .inv-product-row[data-expanded="true"] > :is(.inv-cell-category, .inv-cell-size) { display: none; }
   .inv-compact .inv-product-row[data-expanded="true"] > :is(.inv-cell-ingredient, .inv-cell-moa, .inv-cell-price, .inv-cell-unit-cost, .inv-cell-vendor, .inv-cell-status) { grid-column: 1 / -1; display: grid; grid-template-columns: 118px minmax(0, 1fr); column-gap: 10px; padding-top: 6px; margin-top: 4px; border-top: 1px solid var(--border-subtle); text-align: left; justify-self: stretch; }
   .inv-compact .inv-product-row[data-expanded="true"] > :is(.inv-cell-ingredient, .inv-cell-moa, .inv-cell-price, .inv-cell-unit-cost, .inv-cell-vendor, .inv-cell-status)::before { content: attr(data-label); color: var(--text-secondary); font-weight: 500; }
   .inv-compact .inv-product-row[data-expanded="true"] > .inv-cell-actions { grid-column: 1 / -1; padding-top: 8px; margin-top: 4px; border-top: 1px solid var(--border-subtle); }
   .inv-compact .inv-expanded-row { display: block; width: 100%; border-bottom: 1px solid var(--border-default); background: var(--surface-primary); }
   .inv-compact .inv-expanded-row > .ui-table-cell { display: block; width: 100%; min-width: 0; padding: 0; overflow-wrap: anywhere; }
-  .inv-compact .inv-product-row[data-editing="true"] { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; gap: 10px; padding: 12px; }
-  .inv-compact .inv-product-row[data-editing="true"] > .ui-table-cell { grid-column: 1 / -1; grid-row: auto; grid-area: auto; text-align: left; justify-self: stretch; }
-  .inv-compact .inv-product-row[data-editing="true"] > :is(.inv-cell-price, .inv-cell-unit-cost, .inv-cell-vendor, .inv-cell-status) { display: none; }
-  .inv-compact .inv-product-row[data-editing="true"] > .ui-table-cell[data-label]::before { content: attr(data-label); display: block; margin-bottom: 4px; color: var(--text-secondary); font-size: 14px; font-weight: 500; }
-  .inv-compact .inv-product-row[data-editing="true"] input { width: 100%; font-size: 16px; }
-  .inv-compact .inv-stock-edit-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 }

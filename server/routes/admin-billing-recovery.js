@@ -220,58 +220,66 @@ function uninvoicedLeakQuery(days, { perAppAware = false, selfPayAware = false }
   return q;
 }
 
-// The unpaid annual prepay bill that covers each listed visit (owner
-// 2026-11-06, "fix"). A payment_pending term stamps its visits only once its
-// prepay invoice is paid, so a completed visit it covers has no invoice of its
-// own and lists here, and Bill would charge that visit a second time. The terms
-// are the schedule re-price guard's unpaid picks (admin-schedule.js
-// lockAndLoadHeldPrepayTerms: payment_pending, not dispute-suspended), kept to a
-// prepay invoice the Billed elsewhere step accepts (not a draft, not dead). A
-// visit is named only when its term bought it (annual-prepay-renewals.js
-// termBoughtVisit: the sold coverage first activation will stamp, minus a
-// payer-billed visit and one the stamp-time price check would hold). A
-// never-activated term counts on the window first activation would give a
-// payment today, capped the day before a later term (`activationWindow`), so
-// a visit past the sold count or past that window names no bill. A lookup that
-// fails (logged) adds 'coverage_unchecked' to those visits in `coverage`: Bill does
-// not look for this bill either. Read-only. Returns a Map of visit id -> invoice
-// number.
-async function unpaidPrepayBillByVisit(rows, coverage) {
+// The annual prepay bill that covers each listed visit (owner 2026-11-06, "fix"). Such
+// a visit has no invoice of its own and lists here, and Bill would charge it a second
+// time. Two kinds of year are asked, each kept to a prepay invoice the Billed elsewhere
+// step accepts (not a draft, not dead):
+//   - paid (coveredTermsAsOf): activation links a visit that was already done to its
+//     year but never stamps it as paid, and the payment sync only settles that visit's
+//     own invoice (reconcilePendingWindowCompletions).
+//   - unpaid: the schedule re-price guard's picks (admin-schedule.js
+//     lockAndLoadHeldPrepayTerms: payment_pending, not dispute-suspended). Its visits
+//     are stamped only once the bill is paid.
+// One statement reads both: a payment that lands between two reads would hide its year
+// from each of them. A visit is named only when its term bought it
+// (annual-prepay-renewals.js termBoughtVisit: the sold coverage, minus a payer-billed
+// visit and one the stamp-time price check would hold). An undecided term with no linked
+// visit has not finished its first activation, paid or not, so it counts on the window
+// activation would give it today, capped the day before a later term
+// (`activationWindow`). Activation never runs on a year the customer already decided on
+// (renewal_decision), so that one keeps its sold window. A visit past the sold count or
+// past the window names no bill. A lookup that fails (logged) adds 'coverage_unchecked'
+// to those visits in `coverage`: Bill does not look for this bill either. Read-only.
+// Returns a Map of visit id -> invoice number.
+async function coveringPrepayBills(rows, coverage) {
   const byVisit = new Map();
   const customerIds = [...new Set(rows.map((r) => r.customer_id).filter(Boolean).map(String))];
   if (!customerIds.length) return byVisit;
+  const { coveredTermsAsOf, termBoughtVisit } = require('../services/annual-prepay-renewals');
   let terms;
   try {
-    const query = db('annual_prepay_terms as t')
+    const suspends = await db.schema.hasColumn('annual_prepay_terms', 'dispute_suspended_at');
+    const paidYears = coveredTermsAsOf(db, null).whereIn('t.customer_id', customerIds).select('t.id');
+    terms = await db('annual_prepay_terms as t')
       .join('invoices as inv', 'inv.id', 't.prepay_invoice_id')
       .whereIn('t.customer_id', customerIds)
-      .where('t.status', 'payment_pending')
-      .whereNotIn('inv.status', [...deadInvoiceStatuses(), ...BILLED_ELSEWHERE_REFUSED_STATUSES]);
-    if (await db.schema.hasColumn('annual_prepay_terms', 'dispute_suspended_at')) query.whereNull('t.dispute_suspended_at');
-    terms = await query
+      .whereNotIn('inv.status', [...deadInvoiceStatuses(), ...BILLED_ELSEWHERE_REFUSED_STATUSES])
+      .where((year) => year.whereIn('t.id', paidYears).orWhere((unpaid) => {
+        unpaid.where('t.status', 'payment_pending');
+        if (suspends) unpaid.whereNull('t.dispute_suspended_at');
+      }))
       .orderBy([{ column: 't.term_start' }, { column: 't.id' }])
       .select('t.*', 'inv.invoice_number as prepay_invoice_number', db.raw(
         'EXISTS (SELECT 1 FROM scheduled_services ss_link WHERE ss_link.annual_prepay_term_id = t.id) AS has_linked_visit',
       ));
   } catch (err) {
-    logger.warn(`[billing-recovery] unpaid prepay bills could not be read: ${err.message}`);
+    logger.warn(`[billing-recovery] annual prepay bills could not be read: ${err.message}`);
     rows.forEach((r) => coverage.get(String(r.scheduled_service_id)).add('coverage_unchecked'));
     return byVisit;
   }
-  const { termBoughtVisit } = require('../services/annual-prepay-renewals');
   const today = etDateString();
-  for (const term of terms) {
-    const projection = term.has_linked_visit ? {} : { projectFirstActivationOn: today, activationWindow: true };
-    for (const row of rows) {
-      const id = String(row.scheduled_service_id);
-      if (byVisit.has(id) || String(row.customer_id) !== String(term.customer_id)) continue;
-      try {
-        const visit = { id: row.scheduled_service_id, customer_id: row.customer_id };
-        if (await termBoughtVisit(term, visit, db, projection)) byVisit.set(id, term.prepay_invoice_number);
-      } catch (err) {
-        logger.warn(`[billing-recovery] coverage of visit ${id} by prepay term ${term.id} could not be read: ${err.message}`);
-        coverage.get(id).add('coverage_unchecked');
-      }
+  const pairs = terms.flatMap((term) => rows
+    .filter((row) => String(row.customer_id) === String(term.customer_id))
+    .map((row) => ({ term, row, id: String(row.scheduled_service_id) })));
+  for (const { term, row, id } of pairs) {
+    if (byVisit.has(id)) continue;
+    const projection = term.has_linked_visit || term.renewal_decision ? {} : { projectFirstActivationOn: today, activationWindow: true };
+    try {
+      const visit = { id: row.scheduled_service_id, customer_id: row.customer_id };
+      if (await termBoughtVisit(term, visit, db, projection)) byVisit.set(id, term.prepay_invoice_number);
+    } catch (err) {
+      logger.warn(`[billing-recovery] coverage of visit ${id} by prepay term ${term.id} could not be read: ${err.message}`);
+      coverage.get(id).add('coverage_unchecked');
     }
   }
   return byVisit;
@@ -421,7 +429,7 @@ async function listUninvoicedLeaks(days) {
   const states = await Promise.all(rows.map(coverageState));
   const coverage = new Map(rows.map((r, i) => [String(r.scheduled_service_id), states[i]]));
   const activeRows = rows.filter((_, i) => !states[i].has('covered'));
-  const prepayBillByVisit = await unpaidPrepayBillByVisit(activeRows, coverage);
+  const prepayBillByVisit = await coveringPrepayBills(activeRows, coverage);
 
   const shape = (r) => ({
     scheduled_service_id: r.scheduled_service_id,
@@ -446,7 +454,7 @@ async function listUninvoicedLeaks(days) {
     // has since died (void / refunded / cancelled).
     billed_elsewhere_invoice_number: r.stale_disposition === 'billed_elsewhere' ? (r.stale_disposition_invoice_number || null) : null,
     billed_elsewhere_invoice_status: r.stale_disposition === 'billed_elsewhere' ? (r.stale_disposition_invoice_status || null) : null,
-    // The unpaid annual prepay bill that covers this visit: record the visit
+    // The annual prepay bill that covers this visit: record the visit
     // on it (Billed elsewhere), never Bill it.
     prepay_invoice_number: prepayBillByVisit.get(String(r.scheduled_service_id)) || null,
     review_reasons: reviewReasons(r, prepayBillByVisit.get(String(r.scheduled_service_id)), coverage.get(String(r.scheduled_service_id))),

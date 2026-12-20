@@ -13,6 +13,20 @@ import { KpiStrip, KpiTile, signed } from "../KpiTile";
 import RecurringPlansToggleCard from "../RecurringPlansToggleCard";
 import ChurnParetoCard from "../ChurnParetoCard";
 
+// New minus lost. `change` is missing when the read failed. Keeps its sign-based red; there is no default target.
+function NetTile({ change, lost, fmt, fmtSub = fmt, ...tile }) {
+  return (
+    <KpiTile
+      {...tile}
+      metricValue={change?.net}
+      value={signed(change?.net, fmt)}
+      sub={change ? `+${fmtSub(change.new)} new · ${fmtSub(lost)} lost` : "unavailable"}
+      alert={change?.net < 0}
+      chart={change && { kind: "diverging", positive: change.new, negative: lost }}
+    />
+  );
+}
+
 function ReportQualityTile({ reportEngagement }) {
   const rs = reportEngagement?.reserviceWithin14Days;
   const pest = rs?.pest || {};
@@ -63,42 +77,26 @@ export default function RetentionSection({
         <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
             <>
-              {kpis.momentum && (
-                <>
-                  {/* Net tiles keep their sign-based red; metricKey adds the
-                      sparkline (no default target for momentum metrics). */}
-                  <KpiTile
-                    label="Net Plan Revenue"
-                    metricKey="net_mrr" historyKey="net_plan_revenue"
-                    metricValue={kpis.momentum.mrr?.net}
-                    targets={kpiTargets}
-                    history={kpiHistory}
-                    value={signed(kpis.momentum.mrr?.net, fmtMoney)}
-                    sub={`+${fmtMoneyCompact(kpis.momentum.mrr?.new ?? 0)} new · ${fmtMoneyCompact(kpis.momentum.mrr?.churned ?? 0)} lost`}
-                    alert={kpis.momentum.mrr?.net < 0}
-                    chart={{
-                      kind: "diverging",
-                      positive: kpis.momentum.mrr?.new ?? 0,
-                      negative: kpis.momentum.mrr?.churned ?? 0,
-                    }}
-                  />
-                  <KpiTile
-                    label="Net Customers"
-                    metricKey="net_customers"
-                    metricValue={kpis.momentum.customers?.net}
-                    targets={kpiTargets}
-                    history={kpiHistory}
-                    value={signed(kpis.momentum.customers?.net, fmtInt)}
-                    sub={`+${fmtInt(kpis.momentum.customers?.new ?? 0)} new · ${fmtInt(kpis.momentum.customers?.lost ?? 0)} lost`}
-                    alert={kpis.momentum.customers?.net < 0}
-                    chart={{
-                      kind: "diverging",
-                      positive: kpis.momentum.customers?.new ?? 0,
-                      negative: kpis.momentum.customers?.lost ?? 0,
-                    }}
-                  />
-                </>
-              )}
+              <NetTile
+                label="Net Plan Revenue"
+                metricKey="net_mrr"
+                historyKey="net_plan_revenue"
+                targets={kpiTargets}
+                history={kpiHistory}
+                change={kpis.momentum?.mrr}
+                lost={kpis.momentum?.mrr.churned}
+                fmt={fmtMoney}
+                fmtSub={fmtMoneyCompact}
+              />
+              <NetTile
+                label="Net Customers"
+                metricKey="net_customers"
+                targets={kpiTargets}
+                history={kpiHistory}
+                change={kpis.momentum?.customers}
+                lost={kpis.momentum?.customers.lost}
+                fmt={fmtInt}
+              />
               <KpiTile
                 label="Retention"
                 metricKey="retention_pct"
@@ -107,7 +105,7 @@ export default function RetentionSection({
                 value={
                   kpis.retention.pct != null ? `${kpis.retention.pct}%` : "—"
                 }
-                sub={`${kpis.retention.lost} lost`}
+                sub={kpis.retention.lost == null ? "unavailable" : `${kpis.retention.lost} lost`}
                 chart={{ kind: "gauge", value: kpis.retention.pct, max: 100 }}
               />
               <ReportQualityTile reportEngagement={reportEngagement} />

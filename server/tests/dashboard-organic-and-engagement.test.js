@@ -181,6 +181,7 @@ describe('admin-dashboard /organic-traffic and /report-engagement routes', () =>
         expected: { usd: 16500, week_start: '2026-12-21' },
       },
       weeks: [{ week_start: '2026-12-07' }],
+      missing: [],
     });
     const res = await invokeGet('/cash-runway');
     expect(res.status).toBe(200);
@@ -192,5 +193,27 @@ describe('admin-dashboard /organic-traffic and /report-engagement routes', () =>
     });
     expect(res.body.weeks).toBeUndefined();
     expect(typeof res.body.fetched_at).toBe('string');
+  });
+
+  test.each([
+    ['balance_unavailable', {}], ['card_balance_unavailable', {}], ['card_not_in_feed', {}],
+    ['account_unavailable', { reason: 'login_required', may_hold_card: true }],
+  ])('GET /cash-runway sends a partial card total, never $0 owed, when the forecast reports %s', async (kind, detail) => {
+    const opening = async (owed) => {
+      mockLoadForecastInput.mockResolvedValueOnce({});
+      mockComputeForecast.mockReturnValueOnce({ opening: { bank_usd: 18500, card_owed_usd: owed, partial: true }, missing: [{ kind, ...detail }] });
+      return (await invokeGet('/cash-runway')).body.opening;
+    };
+    expect(await opening(0)).toEqual({ bank_usd: 18500, card_owed_usd: null, card_partial: true, partial: true });
+    expect(await opening(1100)).toEqual({ bank_usd: 18500, card_owed_usd: 1100, card_partial: true, partial: true });
+  });
+
+  test.each([
+    ['another gap in the forecast', { kind: 'draft_invoices' }],
+    ['a failed connection that holds no card', { kind: 'account_unavailable', reason: 'login_required', may_hold_card: false }],
+  ])('GET /cash-runway: $0 owed stays a real $0 beside %s', async (_name, gap) => {
+    mockLoadForecastInput.mockResolvedValueOnce({});
+    mockComputeForecast.mockReturnValueOnce({ opening: { bank_usd: 18500, card_owed_usd: 0, partial: true }, missing: [gap] });
+    expect((await invokeGet('/cash-runway')).body.opening).toEqual({ bank_usd: 18500, card_owed_usd: 0, card_partial: false, partial: true });
   });
 });

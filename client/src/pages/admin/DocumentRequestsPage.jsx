@@ -35,6 +35,7 @@ import {
 } from "../../components/ui";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
+import { thirdPartyRoleLabel } from "./contractSendFields";
 
 const STATUS_TABS = [
   { key: "open", label: "Open" },
@@ -97,6 +98,85 @@ function canCountersign(request) {
     && request?.documentTemplateKey === TERMITE_ANNUAL_TEMPLATE_KEY
     && isExecutedAgreement(request)
     && !request?.countersignedAt;
+}
+
+function recipientSubtitle(request, isThirdParty, isLegacyUnverified) {
+  if (isThirdParty) {
+    const summary = [request.recipientName, thirdPartyRoleLabel(request.recipientRole), request.recipientEmail].filter(Boolean).join(" · ");
+    return `Sent to: ${summary || "Third-party recipient"}`;
+  }
+  if (isLegacyUnverified) {
+    const sentTo = request.recipientEmail ? ` (${request.recipientEmail})` : "";
+    return `Quarantined alternate email${sentTo} — cancel and resend`;
+  }
+  return [request.customer?.phone, request.customer?.email].filter(Boolean).join(" · ");
+}
+
+function RequestRecipientCell({ request }) {
+  const isThirdParty = request?.recipientType === "third_party";
+  const isLegacyUnverified = request?.recipientType === "legacy_unverified";
+  return (
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Link
+          to={`/admin/customers?customerId=${encodeURIComponent(request.customerId || "")}`}
+          className="break-words text-ui-body font-medium text-zinc-900 underline-offset-2 hover:underline"
+        >
+          {customerName(request)}
+        </Link>
+        {isThirdParty ? <Badge tone="neutral">Third party</Badge> : null}
+        {isLegacyUnverified ? <Badge tone="alert">Unverified recipient</Badge> : null}
+      </div>
+      <div className="break-words text-ui-body text-ink-secondary">
+        {recipientSubtitle(request, isThirdParty, isLegacyUnverified)}
+      </div>
+    </div>
+  );
+}
+
+function RequestRowActions({ request, acting, thirdPartyEnabled, onDelivery, onReissue, onCancel, onCountersign, onError }) {
+  const isThirdParty = request?.recipientType === "third_party";
+  const isLegacyUnverified = request?.recipientType === "legacy_unverified";
+  const isNonCustomer = isThirdParty || isLegacyUnverified;
+  const allowDelivery = !isNonCustomer || (isThirdParty && thirdPartyEnabled);
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {canAct(request) && (
+        <>
+          {allowDelivery && (
+            <Button size="sm" variant="secondary" disabled={acting} onClick={() => onDelivery(request, "email")}>
+              <Mail size={13} className="mr-1" />
+              Email
+            </Button>
+          )}
+          {!isNonCustomer && (
+            <Button size="sm" variant="secondary" disabled={acting} onClick={() => onDelivery(request, "sms")}>
+              <MessageSquare size={13} className="mr-1" />
+              SMS
+            </Button>
+          )}
+          {allowDelivery && (
+            <Button size="sm" variant="secondary" disabled={acting} onClick={() => onDelivery(request, "email", "reminder")}>
+              <Bell size={13} className="mr-1" />
+              Remind
+            </Button>
+          )}
+          {allowDelivery && (
+            <Button size="sm" variant="secondary" disabled={acting} onClick={() => onReissue(request)} title="Creates a replacement link and invalidates any earlier link">
+              <RotateCcw size={13} className="mr-1" />
+              New link
+            </Button>
+          )}
+          <Button size="sm" variant="danger" disabled={acting} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onCancel(request); }}>
+            <XCircle size={13} className="mr-1" />
+            Cancel
+          </Button>
+        </>
+      )}
+      <CountersignButton request={request} disabled={acting} onClick={onCountersign} />
+      <SignedPdfButton request={request} disabled={acting} onError={onError} />
+    </div>
+  );
 }
 
 function CountersignBadge({ request }) {
@@ -212,6 +292,7 @@ export default function DocumentRequestsPage() {
 
   const [search, setSearch] = useState("");
   const [requests, setRequests] = useState([]);
+  const [thirdPartyEnabled, setThirdPartyEnabled] = useState(false);
   const [meta, setMeta] = useState({ page: 1, total: 0, totalPages: 1 });
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -246,6 +327,7 @@ export default function DocumentRequestsPage() {
         return;
       }
       setRequests(data.requests || []);
+      setThirdPartyEnabled(Boolean(data.thirdPartyEnabled));
       setMeta({ page, total: Number(data.total) || 0, totalPages });
       setLoadError("");
     } catch (err) {
@@ -466,24 +548,16 @@ export default function DocumentRequestsPage() {
                         </div>
                       </TD>
                       <TD data-label="Customer">
-                        <div className="min-w-0">
-                          <Link
-                            to={`/admin/customers?customerId=${encodeURIComponent(request.customerId || "")}`}
-                            className="break-words text-ui-body font-medium text-zinc-900 underline-offset-2 hover:underline"
-                          >
-                            {customerName(request)}
-                          </Link>
-                          <div className="break-words text-ui-body text-ink-secondary">
-                            {[request.customer?.phone, request.customer?.email].filter(Boolean).join(" · ")}
-                          </div>
-                        </div>
+                        <RequestRecipientCell request={request} />
                       </TD>
                       <TD data-label="Created" className="u-nums">{fmtDate(request.createdAt)}</TD>
                       <TD data-label="Expires" className="u-nums">{fmtDate(request.shareTokenExpiresAt)}</TD>
                       <TD data-label="Delivery">
                         <div className="flex flex-wrap gap-1">
                           <Badge tone={delivery.emailSent ? "strong" : "neutral"}>Email {delivery.emailSent || 0}</Badge>
-                          <Badge tone={delivery.smsSent ? "strong" : "neutral"}>SMS {delivery.smsSent || 0}</Badge>
+                          {(!request.recipientType || request.recipientType === "customer" || delivery.smsSent > 0) ? (
+                            <Badge tone={delivery.smsSent ? "strong" : "neutral"}>SMS {delivery.smsSent || 0}</Badge>
+                          ) : null}
                           {delivery.remindersSent ? (
                             <Badge tone="strong">Remind {delivery.remindersSent}</Badge>
                           ) : null}
@@ -493,34 +567,16 @@ export default function DocumentRequestsPage() {
                         </div>
                       </TD>
                       <TD data-label="Actions">
-                        <div className="flex flex-wrap gap-1.5">
-                          {canAct(request) && (
-                            <>
-                              <Button size="sm" variant="secondary" disabled={acting} onClick={() => runDeliveryAction(request, "email")}>
-                                <Mail size={13} className="mr-1" />
-                                Email
-                              </Button>
-                              <Button size="sm" variant="secondary" disabled={acting} onClick={() => runDeliveryAction(request, "sms")}>
-                                <MessageSquare size={13} className="mr-1" />
-                                SMS
-                              </Button>
-                              <Button size="sm" variant="secondary" disabled={acting} onClick={() => runDeliveryAction(request, "email", "reminder")}>
-                                <Bell size={13} className="mr-1" />
-                                Remind
-                              </Button>
-                              <Button size="sm" variant="secondary" disabled={acting} onClick={() => reissueLink(request)} title="Creates a replacement link and invalidates any earlier link">
-                                <RotateCcw size={13} className="mr-1" />
-                                New link
-                              </Button>
-                              <Button size="sm" variant="danger" disabled={acting} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setCancelTarget(request); }}>
-                                <XCircle size={13} className="mr-1" />
-                                Cancel
-                              </Button>
-                            </>
-                          )}
-                          <CountersignButton request={request} disabled={acting} onClick={setCountersignTarget} />
-                          <SignedPdfButton request={request} disabled={acting} onError={setError} />
-                        </div>
+                        <RequestRowActions
+                          request={request}
+                          acting={acting}
+                          thirdPartyEnabled={thirdPartyEnabled}
+                          onDelivery={runDeliveryAction}
+                          onReissue={reissueLink}
+                          onCancel={setCancelTarget}
+                          onCountersign={setCountersignTarget}
+                          onError={setError}
+                        />
                       </TD>
                     </TR>
                   );

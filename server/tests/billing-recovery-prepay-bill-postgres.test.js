@@ -2,10 +2,11 @@
 // Owner 2026-11-06 ("fix"): an annual prepay term links its visits only once
 // its prepay bill is paid, so the Billing recovery list offered to bill a
 // visit that unpaid prepay bill already covered. Real-Postgres proof that the
-// list names that bill (admin-billing-recovery.js unpaidPrepayBillByVisit:
-// the term query, the canonical rule termBoughtVisit on the window first
-// activation would give the term, and the Billed elsewhere step's refused
-// statuses). Every fixture rolls back. Synthetic names and numbers only.
+// list names that bill (admin-billing-recovery.js coveringPrepayBills: the term
+// query, the canonical rule termBoughtVisit on the window first activation would
+// give the term, and the Billed elsewhere step's refused statuses), and still
+// names it while and after the year is paid. Every fixture rolls back. Synthetic
+// names and numbers only.
 const SKIP = !process.env.DATABASE_URL;
 const { randomUUID } = require('node:crypto');
 
@@ -30,7 +31,7 @@ const { etDateString } = require('../utils/datetime-et');
 
 jest.setTimeout(30000);
 
-(SKIP ? describe.skip : describe)('the Billing recovery list and an unpaid prepay bill on real Postgres', () => {
+(SKIP ? describe.skip : describe)('the Billing recovery list and an annual prepay bill on real Postgres', () => {
   let database;
   let trx;
   let customerId;
@@ -79,7 +80,7 @@ jest.setTimeout(30000);
     await trx('annual_prepay_terms').insert({
       id: termId, customer_id: customerId, prepay_invoice_id: prepayInvoiceId, status: 'payment_pending',
       term_start: termStart, term_end: addDays(termStart, 364), first_visit_date: termStart,
-      coverage_service_type: SERVICE, coverage_visit_count: 4, coverage_cadence: 'quarterly',
+      coverage_service_type: SERVICE, coverage_visit_count: 4, coverage_cadence: 'quarterly', prepay_amount: 400,
     });
     const visitId = randomUUID();
     await trx('scheduled_services').insert({
@@ -136,6 +137,83 @@ jest.setTimeout(30000);
       term_start: addDays(today, -20), term_end: addDays(today, 344),
       coverage_service_type: SERVICE, coverage_visit_count: 4, coverage_cadence: 'quarterly',
     });
+    expect(await listed(visitId)).toMatchObject({ list: 'leaks', row: { prepay_invoice_number: null } });
+  });
+
+  test('a failed read of that window sends the visit to review, never to the one-click leaks', async () => {
+    const today = etDateString();
+    const { visitId } = await fixture({ termStart: addDays(today, -400), visitDay: addDays(today, -10) });
+    mockConnection = new Proxy(trx, {
+      apply(target, _self, [table, ...rest]) {
+        if (table === 'activity_log') throw new Error('activity log unreadable');
+        return target(table, ...rest);
+      },
+    });
+    expect(await listed(visitId)).toMatchObject({ list: 'needs_review', row: { prepay_invoice_number: null, review_reasons: ['coverage_unchecked'] } });
+  });
+
+  // Activation links a completed visit to its year but never stamps it as paid, and the
+  // payment sync only settles the visit's own invoice. With no invoice, the visit still
+  // lists here once the year is paid.
+  const payTheYear = async (prepayInvoiceId) => {
+    await trx('invoices').where({ id: prepayInvoiceId }).update({ status: 'paid', paid_at: new Date() });
+    await require('../services/annual-prepay-renewals').syncTermForInvoicePayment(prepayInvoiceId, trx);
+  };
+
+  test('a visit done before the year was paid names the paid bill too, until that bill is refunded', async () => {
+    const { visitId, prepayInvoiceId, termId, prepayNumber } = await fixture();
+    await payTheYear(prepayInvoiceId);
+    expect(await trx('annual_prepay_terms').where({ id: termId }).first('status')).toEqual({ status: 'active' });
+    // linked to the year, but without the stamp that billing reads as paid
+    expect(await trx('scheduled_services').where({ id: visitId }).first('annual_prepay_term_id', 'prepaid_method')).toEqual({ annual_prepay_term_id: termId, prepaid_method: null });
+    expect(await listed(visitId)).toMatchObject({ list: 'needs_review', row: { prepay_invoice_number: prepayNumber, review_reasons: ['prepay_bill'] } });
+
+    await trx('invoices').where({ id: prepayInvoiceId }).update({ status: 'refunded' });
+    expect(await listed(visitId)).toMatchObject({ list: 'leaks', row: { prepay_invoice_number: null } });
+  });
+
+  test('a year that is paid while the list loads is still named', async () => {
+    const { visitId, prepayInvoiceId, termId, prepayNumber } = await fixture();
+    // The payment lands right after the list's first read of the yearly terms.
+    let payment = null;
+    trx.on('query-response', (_response, { sql }) => {
+      if (payment || !sql.includes('"annual_prepay_terms" as "t"')) return;
+      payment = Promise.all([
+        trx('invoices').where({ id: prepayInvoiceId }).update({ status: 'paid', paid_at: new Date() }),
+        trx('annual_prepay_terms').where({ id: termId }).update({ status: 'active' }),
+      ]);
+    });
+    expect(await listed(visitId)).toMatchObject({ list: 'needs_review', row: { prepay_invoice_number: prepayNumber } });
+    expect(await payment).toEqual([1, 1]);
+  });
+
+  test('a paid year that has not linked its visits yet counts on the window its activation will give', async () => {
+    const today = etDateString();
+    const { visitId, prepayInvoiceId, termId, prepayNumber } = await fixture({ termStart: addDays(today, -400), visitDay: addDays(today, -10) });
+    await trx('invoices').where({ id: prepayInvoiceId }).update({ status: 'paid', paid_at: new Date() });
+    await trx('annual_prepay_terms').where({ id: termId }).update({ status: 'active' });
+    expect(await listed(visitId)).toMatchObject({ list: 'needs_review', row: { prepay_invoice_number: prepayNumber } });
+  });
+
+  test.each([
+    ['paid', 'paid', { status: 'cancelled', renewal_decision: 'cancel' }],
+    ['still unpaid', 'sent', { status: 'payment_pending', renewal_decision: 'cancel' }],
+  ])('a year the customer ended (%s) keeps its original end: a later visit names nothing', async (_case, billStatus, term) => {
+    const today = etDateString();
+    const { visitId, prepayInvoiceId, termId } = await fixture({ termStart: addDays(today, -400), visitDay: addDays(today, -10) });
+    await trx('invoices').where({ id: prepayInvoiceId }).update({ status: billStatus, paid_at: billStatus === 'paid' ? new Date() : null });
+    await trx('annual_prepay_terms').where({ id: termId }).update(term);
+    expect(await listed(visitId)).toMatchObject({ list: 'leaks', row: { prepay_invoice_number: null } });
+  });
+
+  test('a visit past the paid year\'s sold count names nothing', async () => {
+    const today = etDateString();
+    const { visitId, prepayInvoiceId, termId } = await fixture({ termStart: addDays(today, -9), visitDay: addDays(today, -1) });
+    await trx('annual_prepay_terms').where({ id: termId }).update({ coverage_visit_count: 1 });
+    await trx('scheduled_services').insert({
+      id: randomUUID(), customer_id: customerId, scheduled_date: addDays(today, -8), service_type: SERVICE, status: 'completed', estimated_price: 117,
+    });
+    await payTheYear(prepayInvoiceId);
     expect(await listed(visitId)).toMatchObject({ list: 'leaks', row: { prepay_invoice_number: null } });
   });
 

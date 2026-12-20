@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * "Send to Claude (free)" beside Ask in the Intelligence Bar box (owner 2026-11-03: "it should be for any issue, even ones
  * that dont have an issue mid day, but ideas").
@@ -122,7 +123,7 @@ export function useSendToClaudeIdea({ open, disabled = false, prompt, attachment
 }
 
 const LOOK = {
-  desktop: { border: '#E2E8F0', text: '#334155', muted: '#64748B', pad: '6px 12px', min: 0 },
+  desktop: { border: '#E2E8F0', text: '#334155', muted: '#64748B', pad: '6px 12px', min: 44 },
   mobile: { border: '#E4E4E7', text: '#18181B', muted: '#52525B', pad: '12px 16px', min: 44 },
 };
 
@@ -140,11 +141,12 @@ export function SendToClaudeButton({ claude, variant = 'desktop', hidden = false
         padding: look.pad,
         minHeight: look.min || undefined,
         borderRadius: variant === 'mobile' ? 10 : 8,
-        border: `1px solid ${look.border}`,
-        background: '#FFFFFF',
-        color: claude.canSend ? look.text : '#A1A1AA',
+        border: '1px solid var(--waves-gold)',
+        background: 'var(--waves-gold)',
+        color: 'var(--waves-gold-ink)',
+        opacity: claude.canSend ? 1 : 0.45,
         fontSize: 14,
-        fontWeight: 500,
+        fontWeight: 600,
         fontFamily: 'Roboto, Arial, sans-serif',
         cursor: claude.canSend ? 'pointer' : 'not-allowed',
         whiteSpace: 'nowrap',
@@ -171,7 +173,7 @@ export function SendToClaudeNote({ claude, variant = 'desktop', showHelp = true 
               type="button"
               onClick={claude.undo}
               style={{
-                padding: '2px 10px', minHeight: variant === 'mobile' ? 32 : undefined, borderRadius: 6, border: `1px solid ${look.border}`,
+                padding: '6px 12px', minHeight: 44, minWidth: 44, borderRadius: 6, border: `1px solid ${look.border}`,
                 background: '#FFFFFF', color: look.text, fontSize: 14, fontWeight: 500, cursor: 'pointer',
               }}
             >
@@ -301,11 +303,12 @@ export function SendAnswerToClaude({ answer, claude, variant = 'desktop' }) {
             padding: look.pad,
             minHeight: look.min || undefined,
             borderRadius: variant === 'mobile' ? 10 : 8,
-            border: `1px solid ${look.border}`,
-            background: '#FFFFFF',
-            color: claude.busy ? '#A1A1AA' : look.text,
+            border: '1px solid var(--waves-gold)',
+            background: 'var(--waves-gold)',
+            color: 'var(--waves-gold-ink)',
+            opacity: claude.busy ? 0.45 : 1,
             fontSize: 14,
-            fontWeight: 500,
+            fontWeight: 600,
             fontFamily: 'Roboto, Arial, sans-serif',
             cursor: claude.busy ? 'not-allowed' : 'pointer',
             whiteSpace: 'nowrap',
@@ -322,7 +325,7 @@ export function SendAnswerToClaude({ answer, claude, variant = 'desktop' }) {
               type="button"
               onClick={claude.undo}
               style={{
-                padding: '2px 10px', minHeight: variant === 'mobile' ? 44 : undefined, borderRadius: 6, border: `1px solid ${look.border}`,
+                padding: '6px 12px', minHeight: 44, minWidth: 44, borderRadius: 6, border: `1px solid ${look.border}`,
                 background: '#FFFFFF', color: look.text, fontSize: 14, fontWeight: 500, cursor: 'pointer',
               }}
             >

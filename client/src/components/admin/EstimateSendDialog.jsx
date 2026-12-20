@@ -1,6 +1,7 @@
+// admin-ui-standard: v1
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ActionFeedback, Button, Checkbox, Field, Input, Radio, UiSurface } from "../ui";
+import { ActionFeedback, Button, Checkbox, Field, Input, Radio, Select, UiSurface } from "../ui";
 import useModalFocus from "../../hooks/useModalFocus";
 import { etDatetimeLocalToISO } from "../../lib/timezone";
 import { adminLoginUrl } from "../../utils/admin-fetch";
@@ -51,7 +52,7 @@ function EstimateSmsField({ defaultSms, value, edited, locked, onChange, onReset
           <div className="flex items-center gap-3 text-12 text-ink-secondary">
             <span>{value.length}/{CUSTOM_SMS_MAX_LENGTH}</span>
             {edited && !locked && (
-              <button type="button" className="underline text-ink-primary u-focus-ring" onClick={onReset}>
+              <button type="button" className="min-h-11 underline text-ink-primary u-focus-ring" onClick={onReset}>
                 Reset to default
               </button>
             )}
@@ -267,9 +268,9 @@ function ServiceGuideAttachmentSection({ ccOffered, preview, locked, attachServi
         <span>{guides.length === 1 ? `Attach ${guides[0].label} Guide PDF (no estimate total)` : "Attach Service Guide PDF (no estimate total)"}</span>
       </label>
       {attachServiceGuideKey && guides.length > 1 && (
-        <select aria-label="Select Service Guide PDF" className="w-full rounded-sm border border-zinc-300 px-3 py-2 text-14" disabled={locked} value={attachServiceGuideKey} onChange={(e) => onSelect(e.target.value)}>
+        <Select aria-label="Select Service Guide PDF" disabled={locked} value={attachServiceGuideKey} onChange={(e) => onSelect(e.target.value)}>
           {guides.map((g) => <option key={g.key} value={g.key}>{g.label} Guide</option>)}
-        </select>
+        </Select>
       )}
       <p className="text-12 text-ink-secondary">Choose either the Estimate PDF or one Service Guide PDF (product labels/SDS may be attached separately).</p>
     </div>
@@ -423,17 +424,17 @@ export default function EstimateSendDialog({ request, onClose }) {
   const needsAcknowledgment = !!notice;
   const submitLabel = attempt.current ? "Check / retry attempt" : scheduledAt ? "Confirm scheduled send" : "Confirm send";
   return createPortal(
-    <UiSurface density="comfortable" onClick={(event) => event.stopPropagation()} className="fixed inset-0 z-[120] bg-black/40 flex items-center justify-center px-3 sm:px-6 pt-[calc(12px+env(safe-area-inset-top,0px))] pb-[calc(12px+env(safe-area-inset-bottom,0px))]">
+    <UiSurface density="comfortable" onClick={(event) => event.stopPropagation()} className="ui-dialog fixed inset-0 z-[120] bg-black/40 flex items-center justify-center px-3 sm:px-6 pt-[calc(12px+env(safe-area-inset-top,0px))] pb-[calc(12px+env(safe-area-inset-bottom,0px))]">
       <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="estimate-send-title" className="w-full max-w-2xl max-h-full overflow-y-auto bg-white text-ink-primary rounded-sm shadow-xl p-5 sm:p-6 text-16">
         <div className="flex items-start justify-between gap-4">
-          <div><h2 id="estimate-send-title" className="text-22 font-medium">Review and send</h2><p className="text-14 text-ink-secondary mt-1">The saved estimate is the offer being sent.</p></div>
+          <h2 id="estimate-send-title" className="ui-dialog-title text-18 font-medium">Review and send</h2>
           <Button variant="ghost" disabled={busy} onClick={() => onClose(closeResult())}>Close</Button>
         </div>
         {!preview && !error && <ActionFeedback className="py-6">Loading saved recipient and message…</ActionFeedback>}
         {error && <ActionFeedback error className="my-4">
           {error}
           {preview && !previewReady && !previewLoading && !outcome && (
-            <div className="mt-2"><Button variant="secondary" onClick={() => { setError(""); setPreviewRetryKey((k) => k + 1); }}>Retry preview</Button></div>
+            <div className="mt-2"><Button className="w-full sm:w-auto" onClick={() => { setError(""); setPreviewRetryKey((k) => k + 1); }}>Retry preview</Button></div>
           )}
         </ActionFeedback>}
         {preview && <div className="space-y-5 mt-5">
@@ -487,10 +488,10 @@ export default function EstimateSendDialog({ request, onClose }) {
           {preview.satellitePalmCount != null && <Field label="Palms you counted on the aerial photo" help="The satellite count can be too high. Count a clump or a multi-trunk palm as one palm." required><Input type="text" inputMode="numeric" autoComplete="off" disabled={locked} value={palmCount} onChange={(e) => { setPalmCount(e.target.value.replace(/\D/g, "").slice(0, 4)); setError(""); }} /></Field>}
           {needsAcknowledgment && <label className="ui-choice-label flex items-start gap-3 text-14"><Checkbox className="mt-1 shrink-0" disabled={locked} checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} /><span>{notice} I reviewed this warning and authorize this send.</span></label>}
           {outcome && <EstimateSendOutcome outcome={outcome} preview={preview} />}
-          <div className="ui-record-actions border-t border-zinc-200 pt-4">
+          <div className="u-mobile-slider flex gap-2 border-t border-zinc-200 pt-4 md:flex-wrap max-md:portrait:pb-[140px] max-md:grid-flow-col max-md:auto-cols-fr max-md:[&:not(:has(>button:nth-child(3)))]:!grid max-md:[&>button]:!whitespace-normal">
             {!outcome && <Button loading={busy} disabled={!method || busy || previewLoading || !previewReady || blocked || stale || smsBlocked || (needsAcknowledgment && !acknowledged)} onClick={send}>{busy ? sendingLabel.current : submitLabel}</Button>}
-            {preview.customerUrl && <Button variant="secondary" onClick={async () => { try { await navigator.clipboard.writeText(preview.customerUrl); setCopied(true); } catch { setError("Copy failed. Open the saved preview to access the link."); } }}>{copied ? "Link copied" : "Copy secure estimate link"}</Button>}
-            <Button variant="secondary" disabled={busy} onClick={() => onClose(closeResult())}>{outcome ? "Done" : "Cancel"}</Button>
+            {preview.customerUrl && <Button onClick={async () => { try { await navigator.clipboard.writeText(preview.customerUrl); setCopied(true); } catch { setError("Copy failed. Open the saved preview to access the link."); } }}>{copied ? "Link copied" : "Copy secure estimate link"}</Button>}
+            <Button variant="ghost" disabled={busy} onClick={() => onClose(closeResult())}>{outcome ? "Done" : "Cancel"}</Button>
           </div>
         </div>}
       </section>
