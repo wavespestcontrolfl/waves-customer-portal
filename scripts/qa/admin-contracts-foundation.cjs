@@ -115,6 +115,19 @@ async function main() {
       await page.screenshot({ path: listShot, fullPage: true });
       report.screenshots.push(listShot);
 
+      if (width === 390) {
+        // Phone standard: the create action sits above the section tabs.
+        const create = page.getByRole('button', { name: 'New Contract', exact: true });
+        const createBox = await create.boundingBox();
+        const navBox = await page.getByRole('navigation', { name: 'Contracts section' }).boundingBox();
+        assert.ok(createBox.y + createBox.height <= navBox.y, 'New Contract must sit above the tabs on a phone');
+        await create.click();
+        await page.getByLabel('Name', { exact: true }).waitFor();
+        assert.equal(await create.count(), 0, 'Create action hides while the editor is open');
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await page.getByRole('button', { name: 'Example agreement', exact: true }).waitFor();
+      }
+
       // Tap a template -> Send view -> pick customer + Today -> send Email & SMS
       await page.getByRole('button', { name: 'Example agreement', exact: true }).click();
       await page.getByLabel('Treatment date', { exact: true }).waitFor();
