@@ -1,0 +1,198 @@
+'use strict';
+
+/**
+ * Staff edits to a photo assessment's customer report (owner 2026-12-20: hide
+ * a finding, reword the summary, correct a pest ID; nothing else is editable).
+ *
+ * Kept in <table>.staff_edits beside the model's output, which is never
+ * rewritten: { draft, released, edited_by, edited_at }.
+ *   draft     the working copy. The staff review shows the report built from it.
+ *   released  the copy on the customer's link. Send report and Get link copy
+ *             draft to released in the same update that releases the link
+ *             (mintReportToken in routes/admin-photo-assessments.js), so an
+ *             edit reaches a customer only through a send staff control, and
+ *             a later edit does not change a page the customer already has
+ *             until staff send again.
+ * The report builders apply `released` and nothing else: lawnReportInForce
+ * here, reportInForce in pest-identification.js (which owns the pest library).
+ *
+ *   lawn edits  { hidden_findings: [stored finding name], summary: text }
+ *   pest edits  { species_slug: a PEST_LIBRARY slug }
+ */
+
+const { buildDiagnosis, safeConditionLabel } = require('./lawn-diagnostic-report');
+const { deriveOverallScore } = require('./lawn-diagnostic-analyze');
+const { PEST_LIBRARY } = require('./pest-identification');
+
+const SUMMARY_MAX = 1000;
+const NOTHING_LEFT = 'Hiding every finding leaves nothing to report. Send the estimate on its own instead.';
+
+// pg returns jsonb parsed; a fixture or an older caller may hand over text.
+function parseObject(value) {
+  if (value && typeof value === 'object') return value;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function staffEdits(row) {
+  return parseObject(row && row.staff_edits);
+}
+
+// The page the next send would produce: the working draft, read as released.
+function asIfReleased(row) {
+  const edits = staffEdits(row);
+  return { ...row, staff_edits: { ...edits, released: edits.draft || null } };
+}
+
+// One comparable form for a draft and a released copy, either type.
+function canonical(edits) {
+  const source = edits && typeof edits === 'object' ? edits : {};
+  return JSON.stringify([[...(source.hidden_findings || [])].sort(), source.summary || '', source.species_slug || '']);
+}
+
+function storedFindings(contract) {
+  const findings = (contract.diagnosis || {}).findings;
+  return Array.isArray(findings) ? findings.filter(Boolean) : [];
+}
+
+// Lawn edits in their stored form, or null when there is nothing to apply.
+function lawnEdits(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const names = Array.isArray(source.hidden_findings) ? source.hidden_findings : [];
+  const hidden = [...new Set(names.filter((name) => name && typeof name === 'string'))];
+  const summary = typeof source.summary === 'string' ? source.summary.trim() : '';
+  if (!hidden.length && !summary) return null;
+  return { ...(hidden.length ? { hidden_findings: hidden } : {}), ...(summary ? { summary } : {}) };
+}
+
+function lawnContractWith(contract, edits) {
+  const hidden = new Set(edits.hidden_findings);
+  const diagnosis = contract.diagnosis || {};
+  const mainHidden = hidden.has(diagnosis.primary_finding);
+  const kept = storedFindings(contract).filter((finding) => !hidden.has(finding.name));
+  return {
+    ...contract,
+    // Hiding the main finding promotes the next one, by the ranking that
+    // picked the main finding in the first place.
+    diagnosis: mainHidden ? buildDiagnosis(kept) : { ...diagnosis, findings: kept },
+    // The model wrote its summary around the main finding, so that summary
+    // goes when the finding is hidden. Staff's own wording always wins.
+    customer_summary: edits.summary || (mainHidden ? null : contract.customer_summary),
+  };
+}
+
+/**
+ * The stored lawn contract with the edits on the customer's link applied, and
+ * the overall score that goes with it. Hidden findings leave the contract
+ * BEFORE the public report is built from it, so everything the builder derives
+ * from the findings follows: the list, the watch items, the cause-gated
+ * expectations, and the main finding with its confidence gate. A reworded
+ * summary takes the model summary's place and so passes the same egress filter.
+ */
+function lawnReportInForce(diagnostic = {}) {
+  const stored = parseObject(diagnostic.report_contract);
+  const edits = lawnEdits(staffEdits(diagnostic).released);
+  if (!edits) return { contract: stored, overallScore: diagnostic.overall_score };
+  const contract = lawnContractWith(stored, edits);
+  // The stored score was derived from every finding the model reported. With
+  // one hidden, the findings left are scored by the same rule.
+  return { contract, overallScore: edits.hidden_findings ? deriveOverallScore(contract, null) : diagnostic.overall_score };
+}
+
+function planLawnDraft(row, body) {
+  const hidden = body.hidden_findings === undefined ? [] : body.hidden_findings;
+  if (!Array.isArray(hidden) || hidden.some((name) => typeof name !== 'string')) {
+    return { error: 'hidden_findings must be a list of finding names.' };
+  }
+  if (body.summary != null && typeof body.summary !== 'string') return { error: 'summary must be text.' };
+  const draft = lawnEdits({ hidden_findings: hidden, summary: body.summary });
+  if (!draft) return { draft: null };
+  const names = storedFindings(parseObject(row.report_contract)).map((finding) => finding.name);
+  if (hidden.some((name) => !names.includes(name))) {
+    return { error: 'That finding is no longer on this assessment. Reload and try again.' };
+  }
+  if (String(draft.summary || '').length > SUMMARY_MAX) return { error: `Keep the summary under ${SUMMARY_MAX} characters.` };
+  return { draft };
+}
+
+// A corrected ID is a pest from the existing library, never free text.
+function planPestDraft(row, body) {
+  const slug = body.species_slug;
+  if (slug == null || slug === '') return { draft: null };
+  if (!PEST_LIBRARY.some((entry) => entry.slug === slug)) return { error: 'Pick a pest from the list.' };
+  return { draft: { species_slug: slug } };
+}
+
+// Each stored finding once, under the label the customer's page gives it.
+function editableFindings(row) {
+  const byName = new Map();
+  for (const finding of storedFindings(parseObject(row.report_contract))) {
+    const label = safeConditionLabel(finding.name, finding.confidence);
+    if (label && !byName.has(finding.name)) byName.set(finding.name, { name: finding.name, label });
+  }
+  return [...byName.values()];
+}
+
+const EDITORS = {
+  lawn: {
+    plan: planLawnDraft,
+    // Judged on the page the edit would produce: a finding must be left on it.
+    refusal: (draft, preview) => (draft && draft.hidden_findings && !preview.findings.length ? NOTHING_LEFT : null),
+    describe: (row, draft) => ({
+      hidden_findings: draft.hidden_findings || [],
+      summary: draft.summary || '',
+      summary_max: SUMMARY_MAX,
+      findings: editableFindings(row),
+    }),
+  },
+  pest: {
+    plan: planPestDraft,
+    refusal: () => null,
+    describe: (row, draft) => ({
+      species_slug: draft.species_slug || null,
+      options: PEST_LIBRARY.map(({ slug, label }) => ({ slug, label })),
+    }),
+  },
+};
+
+/**
+ * Check a posted edit against one assessment. Returns { draft } (a null draft
+ * clears the edits) or { error }. `buildPreview` is the type's customer
+ * report builder, so a refusal is judged on the page the edit would produce.
+ */
+function planDraft({ type, row, body, buildPreview }) {
+  const editor = EDITORS[type];
+  if (!editor) return { error: 'This assessment has no customer report to edit.' };
+  const planned = editor.plan(row, body && typeof body === 'object' ? body : {});
+  if (planned.error) return planned;
+  const preview = buildPreview(asIfReleased({ ...row, staff_edits: { draft: planned.draft } }));
+  const refusal = editor.refusal(planned.draft, preview);
+  return refusal ? { error: refusal } : planned;
+}
+
+/**
+ * What the review screen needs to offer the edits: the working draft, what
+ * can be edited, and whether the customer's link is behind the draft. Null
+ * for a type with no customer report.
+ */
+function describeEdits(type, row) {
+  const editor = EDITORS[type];
+  if (!editor) return null;
+  const { draft, released, edited_at: editedAt } = staffEdits(row);
+  return {
+    ...editor.describe(row, draft || {}),
+    unreleased: canonical(draft) !== canonical(released),
+    edited_at: editedAt || null,
+  };
+}
+
+module.exports = {
+  asIfReleased,
+  describeEdits,
+  lawnReportInForce,
+  planDraft,
+};
