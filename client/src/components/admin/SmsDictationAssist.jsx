@@ -36,12 +36,8 @@ function restoreCaret(el, nextCaret) {
 }
 
 export function mergeMoneyWarnings(prev, incoming) {
-  const dedup = (arr, keyFn) => {
-    const seen = new Set();
-    return arr.filter((x) => { const k = keyFn(x); return k && !seen.has(k) && seen.add(k); });
-  };
-  const changes = dedup([...(prev?.changes || []), ...(incoming?.changes || [])], (c) => (c?.from ? `${c.from}|${c.to}` : ""));
-  const ambiguous = dedup([...(prev?.ambiguous || []), ...(incoming?.ambiguous || [])], (a) => a?.heard || "");
+  const changes = [...(prev?.changes || []), ...(incoming?.changes || [])];
+  const ambiguous = [...(prev?.ambiguous || []), ...(incoming?.ambiguous || [])];
   return changes.length || ambiguous.length ? { changes, ambiguous } : null;
 }
 
@@ -68,7 +64,7 @@ export function dropMoneyChange(prev, item) {
 
 export function replaceSuggestionWord(text, found, replacement) {
   const escaped = String(found).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`(?<!\\w)${escaped}(?!\\w)`);
+  const re = new RegExp(`(?<!\\w)${escaped}(?!\\w|\\.\\d)`);
   return re.test(text) ? text.replace(re, replacement) : text.replace(found, replacement);
 }
 
@@ -118,7 +114,7 @@ function useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, s
       }
       const { text: nextBody } = spliceComposerWithCaret(targetUndo.prevBody, targetUndo.start, targetUndo.end, res.text);
       msgBodyRef.current = nextBody;
-      const metaSnap = onTidied(nextBody, res);
+      const metaSnap = onTidied(nextBody, res, targetUndo);
       setUndo({ ...targetUndo, afterBody: nextBody, rawBody: targetUndo.afterBody, snippet: res.text, tidied: true, ...metaSnap });
       setMsgBody((prev) => (String(prev || "") === targetUndo.afterBody ? nextBody : prev));
     } finally {
@@ -139,6 +135,11 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
   const msgBodyRef = useRef(String(msgBody || ""));
   msgBodyRef.current = String(msgBody || "");
 
+  const moneyRef = useRef(money);
+  moneyRef.current = money;
+  const suggestionsRef = useRef(suggestions);
+  suggestionsRef.current = suggestions;
+
   const insertAtCursor = useCallback((snippet, opts = {}) => {
     if (!snippet) return;
     const el = smsComposerRef.current;
@@ -148,7 +149,9 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     const { text: nextBody, caret } = spliceComposerWithCaret(base, start, end, snippet);
     msgBodyRef.current = nextBody;
     const rawBody = opts.rawSnippet && opts.rawSnippet !== snippet ? spliceComposerText(base, start, end, opts.rawSnippet) : null;
-    setUndo(opts.preserveUndo ? { prevBody: base, afterBody: nextBody, snippet, start, end, rawBody, tidied: false } : null);
+    setUndo(opts.preserveUndo
+      ? { prevBody: base, afterBody: nextBody, snippet, start, end, rawBody, tidied: false, prevMoney: moneyRef.current, prevSuggestions: suggestionsRef.current }
+      : null);
     setMsgBody(nextBody);
     if (opts.moveCaret) restoreCaret(el, caret);
   }, [setMsgBody, smsComposerRef]);
@@ -169,15 +172,10 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     if (meta?.suggestions?.length) setSuggestions((prev) => mergeSuggestions(prev, meta.suggestions));
   }, { dictationContext: { customerId: selectedCustomerId, phone: toNumber, channel: "sms" } });
 
-  const moneyRef = useRef(money);
-  moneyRef.current = money;
-  const suggestionsRef = useRef(suggestions);
-  suggestionsRef.current = suggestions;
-
-  const handleTidied = useCallback((nextBody, res) => {
+  const handleTidied = useCallback((nextBody, res, targetUndo) => {
     const prevMeta = { rawMoney: moneyRef.current, rawSuggestions: suggestionsRef.current };
-    setMoney((prev) => mergeMoneyWarnings(pruneMoneyForBody(prev, nextBody), res?.money));
-    setSuggestions((prev) => mergeSuggestions(prev.filter((s) => nextBody.includes(s.found)), res?.suggestions));
+    setMoney(mergeMoneyWarnings(pruneMoneyForBody(targetUndo?.prevMoney, nextBody), res?.money));
+    setSuggestions(mergeSuggestions((targetUndo?.prevSuggestions || []).filter((s) => nextBody.includes(s.found)), res?.suggestions));
     return prevMeta;
   }, []);
   const { tidying, tidyLast } = useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, setMsgBody, onTidied: handleTidied });
@@ -194,11 +192,10 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     breakDisabled: Boolean(disabled || tidying), clearTransient, tidyLast,
     dismissMoney: () => setMoney(null),
     applyMoneyChange: (c) => {
-      const next = msgBodyRef.current.replace(c.from, c.to);
-      if (next === msgBodyRef.current) return;
+      if (!msgBodyRef.current.includes(c.from)) return;
       setUndo(null);
       setMsgBody((prev) => String(prev || "").replace(c.from, c.to));
-      if (!next.includes(c.from)) setMoney((prev) => dropMoneyChange(prev, c));
+      setMoney((prev) => dropMoneyChange(prev, c));
     },
     applySuggestion: (item, option) => {
       if (replaceSuggestionWord(msgBodyRef.current, item.found, option) === msgBodyRef.current) return;
@@ -208,7 +205,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     },
     dismissSuggestion: (found) => setSuggestions((prev) => prev.filter((s) => s.found !== found)),
     useRaw: () => { if (undo?.rawBody) restoreBody(undo.rawBody, undo.rawMoney, undo.rawSuggestions); setUndo(null); },
-    undoLast: () => { if (undo) restoreBody(undo.prevBody); setUndo(null); },
+    undoLast: () => { if (undo) restoreBody(undo.prevBody, undo.prevMoney, undo.prevSuggestions); setUndo(null); },
   };
 }
 

@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import React, { useCallback, useRef, useState } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import SmsDictationAssist, { useSmsComposerDictation } from './SmsDictationAssist';
+import SmsDictationAssist, { replaceSuggestionWord, useSmsComposerDictation } from './SmsDictationAssist';
 import useSmsDraft from '../../hooks/useSmsDraft';
 
 let lastTranscriptCallback = null;
@@ -312,17 +312,21 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
     // Restoring raw text also preserves the original money warning; repeated occurrences stay actionable until all are resolved.
     expect(screen.getByRole('button', { name: 'Use $60' })).toBeInTheDocument();
 
+    // Repeated recordings each get their own fix button without corrupting a larger phrase like "one hundred sixty dollars".
     textarea.focus();
     textarea.setSelectionRange(textarea.value.length, textarea.value.length);
-    lastTranscriptCallback('and sixty dollars next month', {
-      money: { changes: [{ from: 'sixty dollars', to: '$60' }], ambiguous: [] },
+    lastTranscriptCallback('and one hundred sixty dollars next month', {
+      money: { changes: [{ from: 'one hundred sixty dollars', to: '$160' }], ambiguous: [] },
     });
-    await waitFor(() => expect(textarea).toHaveValue('Hi there. um total is sixty dollars and sixty dollars next month'));
+    await waitFor(() => expect(textarea).toHaveValue('Hi there. um total is sixty dollars and one hundred sixty dollars next month'));
     fireEvent.click(screen.getByRole('button', { name: 'Use $60' }));
-    await waitFor(() => expect(textarea).toHaveValue('Hi there. um total is $60 and sixty dollars next month'));
-    expect(screen.getByRole('button', { name: 'Use $60' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Use $60' }));
-    await waitFor(() => expect(textarea).toHaveValue('Hi there. um total is $60 and $60 next month'));
+    await waitFor(() => expect(textarea).toHaveValue('Hi there. um total is $60 and one hundred sixty dollars next month'));
     expect(screen.queryByRole('button', { name: 'Use $60' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Use $160' }));
+    await waitFor(() => expect(textarea).toHaveValue('Hi there. um total is $60 and $160 next month'));
+
+    // replaceSuggestionWord skips decimal measurements ("at 1.5") and replaces the bare clock time ("at 1").
+    expect(replaceSuggestionWord("I sprayed at 1.5 ounces per gallon. I'll return at 1.", 'at 1', 'at 1 PM'))
+      .toBe("I sprayed at 1.5 ounces per gallon. I'll return at 1 PM.");
   });
 });

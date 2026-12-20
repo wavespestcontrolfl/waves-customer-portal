@@ -257,11 +257,15 @@ const tokenizeRawWords = (text) => tokenizeWithBreaks(text, true).tokens;
 function findSelfCorrectionSpans(tokens, sentenceBreakBefore) {
   const spans = [];
   const blockedPrev = (tok) => SINGLE_NEGATION_RE.test(tok) || COMMITMENT_WORD_RE.test(tok) || NO_CORRECTION_PREV_RE.test(tok);
+  const crossesSentence = (from, to) => {
+    for (let idx = from; idx <= to; idx += 1) if (sentenceBreakBefore.has(idx)) return true;
+    return false;
+  };
   for (let i = 1; i < tokens.length; i += 1) {
     const marker = SELF_CORRECTION_MARKERS.find((seq) => seq.every((w, k) => tokens[i + k] === w));
     if (!marker) continue;
     const markerEnd = i + marker.length;
-    if (markerEnd >= tokens.length || sentenceBreakBefore.has(i) || sentenceBreakBefore.has(markerEnd) || blockedPrev(tokens[i - 1])) continue;
+    if (markerEnd >= tokens.length || crossesSentence(i, markerEnd) || blockedPrev(tokens[i - 1])) continue;
     if (marker[0] === 'no' && marker[1] === 'wait' && NO_WAIT_FOLLOW_RE.test(tokens[markerEnd])) continue;
     const hasPairUnit = i >= 2 && CORRECTION_PAIR_UNITS.has(tokens[i - 1]) && NUMERIC_TOKEN_RE.test(tokens[i - 2]);
     spans.push({ start: hasPairUnit ? i - 2 : i - 1, end: markerEnd, markerStart: i });
