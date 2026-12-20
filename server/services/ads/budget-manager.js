@@ -44,18 +44,17 @@ function cappedModeBudget(calculated, mode, restoreCeilingDollars, campaignMetad
 
 function buildRouteFillStopAnchor(campaign, prior, appliedBudget, previousDailyBudget, anchor, googleAdsUpdated) {
   const baseDollars = Number(campaign.daily_budget_base);
-  const baseCents = Math.round(baseDollars * 100);
-  const floorCents = Math.round(Math.max(0.01, Math.round(baseDollars) / 100) * 100);
+  const [baseCents, floorCents] = [Math.round(baseDollars * 100), Math.round(Math.max(0.01, Math.round(baseDollars) / 100) * 100)];
   const pre = Number(previousDailyBudget ?? campaign.daily_budget_current);
-  const preCents = Number.isFinite(pre) && pre > 0 ? Math.round(pre * 100) : baseCents;
-  const intendedStopCents = Math.max(Math.round(appliedBudget * 100), floorCents);
-  const priorCeil = prior.restoreCeilingCents || anchor.restoreCeilingCents || null;
-  const nextCeil = googleAdsUpdated && priorCeil ? Math.min(priorCeil, preCents, baseCents) : (priorCeil || Math.min(preCents, baseCents));
+  const preCents = pre > 0 ? Math.round(pre * 100) : baseCents;
+  const priorCeil = prior.restoreCeilingCents || anchor.restoreCeilingCents;
+  const decreased = Boolean(googleAdsUpdated) && pre > appliedBudget;
+  const nextCeil = decreased ? Math.min(priorCeil || baseCents, preCents, baseCents) : (priorCeil || Math.min(preCents, baseCents));
   const nowIso = anchor.nowIso || new Date().toISOString();
   return {
-    stoppedAt: googleAdsUpdated ? nowIso : (prior.stoppedAt || anchor.stoppedAt || nowIso),
+    stoppedAt: decreased ? nowIso : (prior.stoppedAt || anchor.stoppedAt || nowIso),
     restoreCeilingCents: nextCeil,
-    appliedStopCents: prior.appliedStopCents || anchor.appliedStopCents || intendedStopCents,
+    appliedStopCents: prior.appliedStopCents || anchor.appliedStopCents || Math.max(Math.round(appliedBudget * 100), floorCents),
   };
 }
 function mergeModeMetadata(campaign, holdPatch, mode, appliedBudget, previousDailyBudget, routeFillStopAnchor, hold, googleAdsUpdated) {
@@ -80,8 +79,8 @@ function routeFillLockViolation(campaign, requireRouteLine, expectedStopAt) {
     return [`"${campaign.campaign_name}" is frozen in spent mode — refusing automatic change.`, { code: 'campaign_spent_mode' }];
   }
   const lockedAnchor = parseJsonObject(parseJsonObject(campaign.metadata)?.route_fill_stop);
-  if (expectedStopAt && lockedAnchor?.stoppedAt && lockedAnchor.stoppedAt !== expectedStopAt) {
-    return [`"${campaign.campaign_name}" stop anchor changed under lock — refusing stale recovery.`, { code: 'stop_anchor_changed' }];
+  if (expectedStopAt && (!lockedAnchor?.stoppedAt || lockedAnchor.stoppedAt !== expectedStopAt)) {
+    return [`"${campaign.campaign_name}" stop anchor missing or changed under lock — refusing stale recovery.`, { code: 'stop_anchor_changed' }];
   }
   return null;
 }

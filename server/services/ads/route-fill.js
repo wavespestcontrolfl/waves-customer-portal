@@ -226,9 +226,21 @@ function preflightSkipReason(item, { todayEt, budgetPlan }) {
   return blocked ? blocked[1] : null;
 }
 
+async function verifyEmergencySearchType(campaign, targets) {
+  if (targets?.nonSearch) return false;
+  if (targets?.searchVerified) return true;
+  const ga = getGoogleAds();
+  if (typeof ga.isSearchCampaign === 'function') {
+    const confirmed = await ga.isSearchCampaign(campaign.platform_campaign_id);
+    if (confirmed === false) return false;
+    if (confirmed === true) return true;
+  }
+  throw new Error(targets?.error || 'Google did not confirm Search campaign type');
+}
+
 async function pushEmergencyPause(campaign, decision, targets, todayEt) {
-  if (!campaign.platform_campaign_id || targets?.nonSearch) return { attempted: false, skipped: 'preflight_failed' };
-  if (!targets?.searchVerified) throw new Error(targets?.error || 'Google did not confirm Search campaign type');
+  if (!campaign.platform_campaign_id) return { attempted: false, skipped: 'preflight_failed' };
+  if (!(await verifyEmergencySearchType(campaign, targets))) return { attempted: false, skipped: 'preflight_failed' };
   const result = await getBudgetManager().pauseCampaignEmergency(campaign.id, decision.reason, { trigger: 'auto' });
   return {
     attempted: true, ok: true, date_et: todayEt, action: 'pause', paused: true,
@@ -264,9 +276,11 @@ function buildPendingStopState(err, campaign, preserved, now) {
   const baseDollars = Number(campaign.daily_budget_base);
   const [baseCents, floorCents] = [Math.round(baseDollars * 100), Math.round(Math.max(0.01, Math.round(baseDollars) / 100) * 100)];
   const preLive = Number(err.previousDailyBudget ?? campaign.daily_budget_current);
-  const [preCents, att] = [Number.isFinite(preLive) && preLive > 0 ? Math.round(preLive * 100) : baseCents, Number(err.attemptedBudget)];
-  const stopCents = Number.isFinite(att) && att > 0 ? Math.max(Math.round(att * 100), floorCents) : floorCents;
-  return { ...preserved, stopPending: true, stoppedAt: preserved.stoppedAt || now.toISOString(), stopReason: preserved.stopReason || 'capacity', restoreCeilingCents: preserved.restoreCeilingCents || Math.min(preCents, baseCents), appliedStopCents: preserved.appliedStopCents || stopCents };
+  const preCents = preLive > 0 ? Math.round(preLive * 100) : baseCents;
+  const stopCents = Math.max(Math.round((Number(err.attemptedBudget) || 0) * 100), floorCents);
+  const freshCut = err.previousDailyBudget != null && preLive > stopCents / 100;
+  const nextCeil = freshCut ? Math.min(preserved.restoreCeilingCents || baseCents, preCents, baseCents) : (preserved.restoreCeilingCents || Math.min(preCents, baseCents));
+  return { ...preserved, stopPending: true, stoppedAt: freshCut ? now.toISOString() : (preserved.stoppedAt || now.toISOString()), stopReason: preserved.stopReason || 'capacity', restoreCeilingCents: nextCeil, appliedStopCents: preserved.appliedStopCents || stopCents };
 }
 function handlePushCampaignError(err, campaign, prevState, now) {
   const preserved = { ...ctrl.EMPTY_STATE, ...(prevState || {}) };
@@ -423,9 +437,12 @@ async function emergencyPauseActiveCampaigns(campaigns, reason, todayEt, problem
   for (const campaign of campaigns) {
     if (!campaign.platform_campaign_id) continue;
     try {
-      const geoRead = await getGoogleAds().readCampaignGeoTargets(campaign.platform_campaign_id);
-      if (!geoRead) throw new Error('Google did not confirm Search campaign type');
-      if (!geoRead.search) continue;
+      const ga = getGoogleAds();
+      const searchOk = typeof ga.isSearchCampaign === 'function'
+        ? await ga.isSearchCampaign(campaign.platform_campaign_id)
+        : (await ga.readCampaignGeoTargets(campaign.platform_campaign_id))?.search ?? null;
+      if (searchOk === null) throw new Error('Google did not confirm Search campaign type');
+      if (!searchOk) continue;
       await getBudgetManager().pauseCampaignEmergency(campaign.id, reason, { trigger: 'auto' });
       summary.paused += 1;
     } catch (err) {
@@ -511,9 +528,9 @@ function mergeAtomicStopAnchor(prevState, campaign, mode) {
   }
   if (campaign.budget_mode !== 'stop') return prevState;
   const anchor = parseJsonObject(parseJsonObject(campaign.metadata)?.route_fill_stop);
-  if (!anchor) return prevState;
   const base = { ...ctrl.EMPTY_STATE, ...(prevState || {}) };
-  return { ...base, stoppedAt: anchor.stoppedAt || base.stoppedAt || null, restoreCeilingCents: anchor.restoreCeilingCents || base.restoreCeilingCents || null, appliedStopCents: anchor.appliedStopCents || base.appliedStopCents || null };
+  if (!anchor) return base.stopPending ? base : { ...base, stoppedAt: null, stopReason: null, restoreCeilingCents: null, appliedStopCents: null };
+  return { ...base, stoppedAt: anchor.stoppedAt || null, restoreCeilingCents: anchor.restoreCeilingCents || null, appliedStopCents: anchor.appliedStopCents || null };
 }
 function buildPickedCampaigns(campaigns, capBundle, controllerState, mode, now) {
   const bucketState = controllerState ? controllerState[mode] : {};

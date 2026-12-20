@@ -152,7 +152,10 @@ describe('live autonomous 2-tick throttle, restoreCeilingCents recovery, and saf
     mockBudgetManager.setMode.mockResolvedValueOnce({ newBudget: 10, previousDailyBudget: 0.3, googleAdsUpdated: true, livePushAttempted: true });
     mockLoadCapacity14d.mockResolvedValueOnce(capBundle(15, '2026-12-22T12'));
     const run3 = fakeConn({
-      campaigns: [campaign({ budget_mode: 'stop', daily_budget_base: 30, daily_budget_current: 0.3 })],
+      campaigns: [campaign({
+        budget_mode: 'stop', daily_budget_base: 30, daily_budget_current: 0.3,
+        metadata: { route_line: 'pest', route_fill_stop: { stoppedAt: TICK2.toISOString(), restoreCeilingCents: 1000, appliedStopCents: 30 } },
+      })],
       settings: run2.store,
       nowForSync: NEXT_DAY_24H,
     });
@@ -183,7 +186,10 @@ describe('live autonomous 2-tick throttle, restoreCeilingCents recovery, and saf
     mockBudgetManager.setMode.mockRejectedValueOnce(Object.assign(new Error('drifted'), { code: 'live_budget_mismatch', observedBudget: 5 }));
     const prior = { live: { 'c-pest': { stoppedAt: TICK2.toISOString(), restoreCeilingCents: 1000, appliedStopCents: 30, stopPending: false } }, shadow: {} };
     const { conn, store } = fakeConn({
-      campaigns: [campaign({ budget_mode: 'stop', daily_budget_base: 30, daily_budget_current: 0.3 })],
+      campaigns: [campaign({
+        budget_mode: 'stop', daily_budget_base: 30, daily_budget_current: 0.3,
+        metadata: { route_line: 'pest', route_fill_stop: { stoppedAt: TICK2.toISOString(), restoreCeilingCents: 1000, appliedStopCents: 30 } },
+      })],
       settings: { [routeFill.STATE_KEY]: JSON.stringify(prior) },
       nowForSync: NEXT_DAY_24H,
     });
@@ -429,5 +435,39 @@ describe('live autonomous 2-tick throttle, restoreCeilingCents recovery, and saf
       expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
       expect(mockBudgetManager.pauseCampaignEmergency).not.toHaveBeenCalled();
     }
+    mockFeatureGates.adsRouteFillLive.mockReturnValue(true);
+    mockFeatureGates.isEnabled.mockImplementation((k) => k === 'adsBudgetLivePush');
+
+    // 4) Stale STATE_KEY CANNOT override a manual stop (missing metadata.route_fill_stop)!
+    mockLoadCapacity14d.mockResolvedValueOnce(capBundle(20, '2026-12-22T12'));
+    const manualStop = await routeFill.recordRun({
+      now: NEXT_DAY_24H,
+      conn: fakeConn({
+        campaigns: [campaign({ budget_mode: 'stop', daily_budget_base: 30, daily_budget_current: 0.3 })],
+        settings: { [routeFill.STATE_KEY]: JSON.stringify(staleState) },
+        nowForSync: NEXT_DAY_24H,
+      }).conn,
+    });
+    expect(manualStop.campaigns[0]).toMatchObject({ action: 'hold', budget_mode: null });
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+
+    // 5) Failed pending retry that made a fresh $5 -> $0.30 cut updates ceiling to $5 & restarts stoppedAt=now!
+    mockBudgetManager.setMode.mockRejectedValueOnce(Object.assign(new Error('readback failed'), {
+      code: 'live_push_readback_failed', stopPending: true, previousDailyBudget: 5, attemptedBudget: 0.3,
+    }));
+    mockLoadCapacity14d.mockResolvedValueOnce(capBundle(20, '2026-12-21T12'));
+    const failedFresh = fakeConn({ settings: { [routeFill.STATE_KEY]: JSON.stringify(pendingBig) }, nowForSync: TICK2 });
+    await routeFill.recordRun({ now: TICK2, conn: failedFresh.conn });
+    expect(JSON.parse(failedFresh.store[routeFill.STATE_KEY]).live['c-pest']).toMatchObject({
+      stopPending: true, stoppedAt: TICK2.toISOString(), restoreCeilingCents: 500, appliedStopCents: 30,
+    });
+
+    // 6) Standalone isSearchCampaign fallback still pauses confirmed Search when readCampaignGeoTargets returns null!
+    mockGoogle.isSearchCampaign = jest.fn().mockResolvedValueOnce(true);
+    mockGoogle.readCampaignGeoTargets.mockResolvedValueOnce(null);
+    mockLoadCapacity14d.mockResolvedValueOnce(capBundle(20, '2026-12-21T12'));
+    const fallbackPause = await routeFill.recordRun({ now: TICK2, conn: fakeConn({ monthlySpendRows: [{ cost: '4600.00' }], nowForSync: TICK2 }).conn });
+    expect(fallbackPause.campaigns[0].push).toMatchObject({ attempted: true, ok: true, action: 'pause', paused: true });
+    delete mockGoogle.isSearchCampaign;
   });
 });

@@ -411,5 +411,13 @@ describe('updateBudget expectedBudgetDollars live-drift check', () => {
       expect(adj).toMatchObject({ success: false, noop: true, mismatch: true, dailyBudget: dollars });
       expect(mockCustomer.mutateResources).not.toHaveBeenCalled();
     }
+
+    // Standalone isSearchCampaign verifies Search vs non-Search vs failure independently of geo/bidding queries
+    mockCustomer.query.mockResolvedValueOnce([{ campaign: { advertising_channel_type: enums.AdvertisingChannelType.SEARCH } }]);
+    expect(await GoogleAds.isSearchCampaign('9000000001')).toBe(true);
+    mockCustomer.query.mockResolvedValueOnce([{ campaign: { advertising_channel_type: enums.AdvertisingChannelType.PERFORMANCE_MAX } }]);
+    expect(await GoogleAds.isSearchCampaign('9000000001')).toBe(false);
+    mockCustomer.query.mockRejectedValueOnce(new Error('timeout'));
+    expect(await GoogleAds.isSearchCampaign('9000000001')).toBeNull();
   });
 });

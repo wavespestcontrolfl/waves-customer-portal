@@ -925,6 +925,21 @@ function buildGeoTargetSummary(campaignRow, targets, { biddingStrategyType, cpcB
  * Excluded locations (negative criteria) are not listed and never changed. null on any failure, on an unknown
  * campaign, and on an answer that cannot be read in full.
  */
+/** Lightweight read of advertising_channel_type only (true = SEARCH, false = non-Search, null = unreadable). */
+async function isSearchCampaign(platformCampaignId) {
+  const customer = getCustomer();
+  if (!customer || !/^\d+$/.test(String(platformCampaignId ?? ''))) return null;
+  try {
+    const [row] = await customer.query(`SELECT campaign.advertising_channel_type FROM campaign WHERE campaign.id = ${platformCampaignId}`);
+    if (!row?.campaign) return null;
+    const ch = row.campaign.advertising_channel_type;
+    return ch === 'SEARCH' || ch === enums.AdvertisingChannelType.SEARCH;
+  } catch (err) {
+    logger.error(`[google-ads] isSearchCampaign(${platformCampaignId}) failed: ${err.message}`);
+    return null;
+  }
+}
+
 async function readCampaignGeoTargets(platformCampaignId) {
   const customer = getCustomer();
   if (!customer || !campaignIdOk(platformCampaignId)) return null;
@@ -1128,6 +1143,7 @@ module.exports = {
   updateBudget,
   addCampaignNegativeKeyword,
   removeCampaignNegativeKeyword,
+  isSearchCampaign,
   readCampaignGeoTargets,
   findPostalGeoTargets,
   syncCampaignZipTargets,
