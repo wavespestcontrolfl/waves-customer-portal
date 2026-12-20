@@ -120,7 +120,7 @@ Use the existing Tier-1 primitives instead of restyling local copies:
 - Record lists prioritize the record identity and next action on phones. Banking payouts use a compact amount/date/status summary; Bid Desk gives the project action the full record width. Supporting values remain labeled and expanded details retain their existing actions.
 - Secondary in-page tabs: `Tabs`; record sections use `variant="section"` and `TabList scrollable`. Section tabs have 54px targets and reveal the active tab on keyboard selection and resize.
 - Overlays: `Dialog` or `Sheet`.
-- Feedback: `ActionFeedback` for status, errors, and safe retry. `Button loading` retains its accessible name and reserves spinner space. The caller must guard the action itself against duplicate invocation; a disabled button does not replace that guard.
+- Feedback: `ActionFeedback` for status, errors, and safe retry. `Button loading` retains its accessible name and shows a spinner only while busy, so the label stays centred at rest. The caller must guard the action itself against duplicate invocation; a disabled button does not replace that guard.
 
 | Density | Control minimum | Intended use |
 | --- | --- | --- |

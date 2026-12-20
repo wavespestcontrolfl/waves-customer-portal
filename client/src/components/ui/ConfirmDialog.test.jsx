@@ -71,6 +71,20 @@ describe('useConfirmDialog', () => {
     await expect(cancelled).resolves.toBeNull();
   });
 
+  it('takes an empty answer when the text is optional, and starts from the value it is given', async () => {
+    const { ask } = setup();
+    const blank = ask('Pause the reminders?', { input: 'Reason (optional)', optional: true, confirmLabel: 'Pause' });
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    await expect(blank).resolves.toBe('');
+
+    const amount = ask('Discount for this line', { input: 'Amount ($)', value: '25.00', inputMode: 'decimal' });
+    const box = screen.getByRole('textbox', { name: 'Amount ($)' });
+    expect(box).toHaveValue('25.00');
+    expect(box).toHaveAttribute('inputmode', 'decimal');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await expect(amount).resolves.toBe('25.00');
+  });
+
   it('does not submit the form that asked the question', async () => {
     const onSubmit = vi.fn((event) => event.preventDefault());
     const { ask } = setup((dialog) => <form onSubmit={onSubmit}>{dialog}</form>);

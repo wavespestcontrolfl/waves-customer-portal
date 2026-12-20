@@ -33,6 +33,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
   --waves-ring-quality: #047857;
   --waves-ring-reports: #b45309;
   --waves-ring-gold: #b45309;
+  --waves-ring-alert: #c8312f;
   --waves-tint-success-bg: #ecfdf5;
   --waves-tint-success-border: #a7f3d0;
   --waves-tint-success-ink: #065f46;
@@ -349,6 +350,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
     --waves-ring-quality: #34d399;
     --waves-ring-reports: #fbbf24;
     --waves-ring-gold: #fbbf24;
+    --waves-ring-alert: #f87171;
     --waves-tint-success-bg: rgba(16, 185, 129, 0.16);
     --waves-tint-success-border: rgba(52, 211, 153, 0.35);
     --waves-tint-success-ink: #6ee7b7;

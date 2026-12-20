@@ -64,12 +64,13 @@
 .ui-select { padding: 8px 32px 8px 12px; overflow: hidden; text-overflow: ellipsis; }
 .ui-control.ui-control-compact { padding-top: 4px; padding-bottom: 4px; }
 .ui-icon-action { min-width: max(44px, var(--ui-control-height, 44px)); padding-left: 0; padding-right: 0; flex-shrink: 0; }
-.ui-pending-action::before {
+/* The spinner takes room only while busy, so the label sits centred at rest. */
+.ui-pending-action[aria-busy="true"]::before {
   content: ""; display: block; box-sizing: border-box; flex-shrink: 0;
   width: 14px; height: 14px; border: 2px solid currentColor;
-  border-right-color: transparent; border-radius: 50%; visibility: hidden;
+  border-right-color: transparent; border-radius: 50%;
+  animation: ui-action-spin 1s linear infinite;
 }
-.ui-pending-action[aria-busy="true"]::before { visibility: visible; animation: ui-action-spin 1s linear infinite; }
 @keyframes ui-action-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ui-pending-action[aria-busy="true"]::before { animation: none; } }
 /* Tablet controls stay touch-sized even with a fine pointer attached. A
@@ -137,7 +138,7 @@
   .ui-records-table > :where(table) > :where(tbody) > .ui-table-row { display: grid; grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 10px; }
   .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell { display: block; min-width: 0; padding: 0; }
   .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell[data-label] { display: grid; grid-template-columns: 116px minmax(0, 1fr); column-gap: 12px; }
-  .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell[data-label]::before { content: attr(data-label); color: #71717a; text-align: left; }
+  .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell[data-label]::before { content: attr(data-label); color: var(--text-secondary, #52525b); text-align: left; }
   .bid-desk-table > table > tbody > .ui-table-row > .ui-table-cell[data-label] { grid-template-columns: 88px minmax(0, 1fr); }
   .bid-desk-table > table > tbody > .ui-table-row > .bid-desk-project-cell[data-label] { display: block; }
   .bid-desk-project-cell .bid-desk-open-record { width: 100%; justify-content: flex-start; }

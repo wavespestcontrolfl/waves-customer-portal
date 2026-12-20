@@ -9,7 +9,9 @@ import { Input } from './Input';
 //   const [confirm, confirmDialog] = useConfirmDialog();
 //   if (!(await confirm('Remove this photo?', { confirmLabel: 'Remove' }))) return;
 // Render {confirmDialog} once. `confirmLabel` names the action on the yellow
-// button. `input: 'Reason'` adds a required text box and resolves what was typed.
+// button. `input: 'Reason'` adds a text box and resolves what was typed. It must be
+// filled in unless `optional: true`; `value` fills it in beforehand and
+// `inputMode: 'decimal'` opens the number keys.
 // Cancel, Escape, a tap outside, a second question and leaving the screen all
 // answer false (null when there is a text box).
 export function useConfirmDialog() {
@@ -26,7 +28,7 @@ export function useConfirmDialog() {
   const cancel = useCallback(() => settle(pendingRef.current?.input ? null : false), [settle]);
   const confirm = useCallback((message, options = {}) => new Promise((resolve) => {
     cancel();
-    setText('');
+    setText(options.value || '');
     pendingRef.current = { ...options, message, resolve };
     setPending(pendingRef.current);
   }), [cancel]);
@@ -47,12 +49,12 @@ export function useConfirmDialog() {
         <DialogBody className="grid gap-3">
           <p className="m-0 whitespace-pre-line text-ui-body text-ink-primary">{pending.message}</p>
           {pending.input && <Field label={pending.input}>
-            <Input autoFocus autoComplete="off" value={text} onChange={(event) => setText(event.target.value)} />
+            <Input autoFocus autoComplete="off" inputMode={pending.inputMode} value={text} onChange={(event) => setText(event.target.value)} />
           </Field>}
         </DialogBody>
         <DialogFooter>
           <Button variant="ghost" onClick={cancel}>Cancel</Button>
-          <Button type="submit" disabled={Boolean(pending.input) && !text.trim()}>{pending.confirmLabel || 'Confirm'}</Button>
+          <Button type="submit" disabled={Boolean(pending.input) && !pending.optional && !text.trim()}>{pending.confirmLabel || 'Confirm'}</Button>
         </DialogFooter>
       </form>
     </Dialog>
