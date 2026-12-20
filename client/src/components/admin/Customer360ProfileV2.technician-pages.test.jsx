@@ -179,21 +179,22 @@ describe('conversation', () => {
 });
 
 describe('embedded workspace', () => {
-  async function openDetails() {
+  async function openTab(name) {
     await screen.findAllByText(/Avery/);
-    fireEvent.click(await screen.findByRole('tab', { name: 'Details' }));
+    fireEvent.click(await screen.findByRole('tab', { name }));
   }
 
   it('renders no Contracts section for a technician', async () => {
     mount('technician', { embedded: true });
-    await openDetails();
+    await openTab('Property');
     await screen.findByText(/Access & Preferences/);
+    expect(screen.queryByRole('tab', { name: 'Documents' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Contract history/)).not.toBeInTheDocument();
   });
 
   it('renders the Contracts section for an admin', async () => {
     mount('admin', { embedded: true });
-    await openDetails();
+    await openTab('Documents');
     expect(await screen.findByText(/Contract history/)).toBeInTheDocument();
   });
 
@@ -202,4 +203,16 @@ describe('embedded workspace', () => {
     await screen.findAllByText(/Avery/);
     expect(await screen.findByText(/show on the visit card on the day of service/)).toBeInTheDocument();
   });
+});
+
+it('shows no empty stage badge to a technician, whose record carries no stage', async () => {
+  const detail = customerDetail();
+  delete detail.customer.pipelineStage;
+  fetch.mockImplementation((url) => response(String(url).split('?')[0].endsWith('/customer-a')
+    ? detail : { comms: [], commitments: [], timeline: [], enabled: true, has_more: false }));
+  mount('technician', { embedded: true });
+  await screen.findByRole('button', { name: 'Message' });
+  const facts = [...document.querySelector('.c360-workspace-meta').children].map((fact) => fact.textContent);
+  expect(facts.length).toBeGreaterThan(0);
+  expect(facts).not.toContain('');
 });
