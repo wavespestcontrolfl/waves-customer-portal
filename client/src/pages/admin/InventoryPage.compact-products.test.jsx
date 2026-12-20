@@ -212,7 +212,8 @@ describe('Inventory compact layout and products controls', () => {
 
     // Delete confirmation works through the single row DOM.
     fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
-    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    expect(screen.getByRole('dialog', { name: 'Delete Synthetic barrier concentrate?' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete product' }));
     await waitFor(() =>
       expect(fetch.mock.calls.some(([u, o]) => String(u).includes('/admin/inventory/p-1') && o?.method === 'DELETE')).toBe(true),
     );
