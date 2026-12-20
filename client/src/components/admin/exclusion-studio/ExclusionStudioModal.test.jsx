@@ -271,7 +271,7 @@ describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
       <ExclusionStudioModal open estimateId="est-r3" address="101 Beach Rd" lat={27.38} lng={-82.45} initialStudio={initialStudio} onApply={onApply} onClose={() => {}} />,
     );
     await waitFor(() => expect(screen.getAllByTestId('studio-pin-marker')).toHaveLength(1));
-    expect(container.querySelector('header').className).toContain('safe-area-inset-top');
+    expect(document.querySelector('header').className).toContain('safe-area-inset-top');
 
     // Place pin #2 and start a slow photo upload -> Apply MUST stay disabled while uploading
     fireEvent.click(screen.getByRole('button', { name: 'Entry Pin' }));

@@ -9,6 +9,7 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
+import { Button, Dialog, DialogBody, DialogHeader, DialogTitle } from "../ui";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { filterOutInlinedReminders } from "./inlineReminders";
 
@@ -523,12 +524,6 @@ export function EditReminderModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   useEffect(() => { setError(null); }, [reminder?.id]);
-  useEffect(() => {
-    if (!reminder || !onClose) return undefined;
-    const onKey = (e) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [reminder, onClose]);
   if (!reminder) return null;
 
   const runPatch = async (patch, failMsg) => {
@@ -547,29 +542,15 @@ export function EditReminderModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Edit reminder"
-      className="fixed inset-0 z-[120] flex items-start justify-center overflow-y-auto bg-black/40 px-3 pt-8 pb-44"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-lg rounded-xl border border-zinc-200 bg-white p-4 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-[16px] font-bold text-zinc-900">Edit Reminder</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close edit reminder"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-zinc-600 hover:bg-zinc-100"
-          >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
-        </div>
-        <p className="mt-1 text-[14px] text-zinc-600">
+    <Dialog open onClose={onClose}>
+      <DialogHeader className="flex items-start justify-between gap-3">
+        <DialogTitle>Edit Reminder</DialogTitle>
+        <Button variant="ghost" density="comfortable" onClick={onClose}>
+          Close
+        </Button>
+      </DialogHeader>
+      <DialogBody className="max-md:portrait:pb-[140px]">
+        <p className="text-[14px] text-zinc-600">
           Timed stops reserve their slot · no customer texts
         </p>
         <AddReminderForm
@@ -587,8 +568,8 @@ export function EditReminderModal({
           onDismiss={() => runPatch({ status: "dismissed" }, "Could not dismiss reminder.")}
           onCancel={onClose}
         />
-      </div>
-    </div>
+      </DialogBody>
+    </Dialog>
   );
 }
 
