@@ -1,6 +1,7 @@
 /**
- * Photo assessment detail — customer report preview, tech treatment view,
- * photos, funnel timeline, linking, and the MANUAL send-report action.
+ * Photo assessment detail — the customer's report page (embedded staff
+ * preview), tech treatment view, photos, funnel timeline, linking, and the
+ * MANUAL send-report action.
  *
  * The "Send report" button here is the only thing that ever emails an
  * assessment report (owner-sends-all-comms rule): it requires an explicit
@@ -16,7 +17,7 @@
  */
 
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useLayoutEffect, useRef } from "react";
 import {
   Sheet,
   SheetHeader,
@@ -313,52 +314,45 @@ function PestTechView({ techView }) {
   );
 }
 
-function CustomerPreview({ type, preview }) {
-  if (!preview) return null;
-  if (type === "lawn") {
-    const findings = Array.isArray(preview.findings) ? preview.findings : [];
-    return (
-      <div className="space-y-3">
-        <Row label="Overall status">{preview.overall_status}</Row>
-        {preview.summary ? <div className="text-[14px] text-zinc-700">{preview.summary}</div> : null}
-        {findings.map((f, i) => (
-          <div key={i} className="border border-hairline border-zinc-200 rounded-[14px] p-3">
-            <div className="text-[15px] text-zinc-900">{f.name}</div>
-            {f.customer_note ? <div className="text-[14px] text-zinc-600 mt-1">{f.customer_note}</div> : null}
-          </div>
-        ))}
-        {Array.isArray(preview.pricing?.tiers) && preview.pricing.tiers.length ? (
-          <div>
-            <div className="text-[14px] font-medium text-zinc-500 mb-1">Pricing shown</div>
-            {preview.pricing.tiers.map((t, i) => (
-              <Row key={i} label={t.label}>{t.monthly != null ? `$${t.monthly}/mo` : ""} {t.annual != null ? `· $${t.annual}/yr` : ""}</Row>
-            ))}
-          </div>
-        ) : null}
-      </div>
-    );
-  }
+// The scrolling box an element sits in (the sheet body).
+function scrollParent(node) {
+  let el = node.parentElement;
+  while (el && !/auto|scroll/.test(getComputedStyle(el).overflowY)) el = el.parentElement;
+  return el;
+}
+
+const PREVIEW_MIN_HEIGHT = 480;
+
+// Report tab for a type with a customer report page: that page itself, in
+// staff preview mode, so what staff review is what the customer gets. It runs
+// edge to edge and fills the sheet below the tabs, so the report scrolls and
+// the sheet around it does not.
+function ReportPreview({ type, id }) {
+  const frameRef = useRef(null);
+  const [height, setHeight] = useState(PREVIEW_MIN_HEIGHT);
+
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    const box = scrollParent(frame);
+    if (!box) return undefined;
+    const fit = () => {
+      const top = frame.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+      setHeight(Math.max(PREVIEW_MIN_HEIGHT, Math.round(box.clientHeight - top)));
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
+
   return (
-    <div className="space-y-2">
-      <Row label="Identified as">{preview.identified?.label}</Row>
-      <Row label="Urgency">{preview.urgency}</Row>
-      {preview.about ? <div className="text-[14px] text-zinc-700">{preview.about}</div> : null}
-      {preview.recommendation ? (
-        <Row label="Recommendation">
-          {preview.recommendation.service_label}{preview.recommendation.inspection_required ? " (free inspection first)" : ""}
-        </Row>
-      ) : null}
-      {Array.isArray(preview.pricing?.tiers) && preview.pricing.tiers.length ? (
-        <Row label="Pricing shown">
-          {preview.pricing.tiers.map((t) => {
-            const price = t.monthly != null ? `$${t.monthly}/mo`
-              : t.one_time != null ? `$${t.one_time} one-time`
-                : t.annual != null ? `$${t.annual}/yr` : "—";
-            return `${t.label}: ${price}`;
-          }).join(" · ")}
-        </Row>
-      ) : null}
-    </div>
+    <iframe
+      ref={frameRef}
+      title="Customer report preview"
+      src={`/${type}-report/${encodeURIComponent(id)}?adminPreview=1`}
+      style={{ height }}
+      className="block -mx-5 -mb-5 w-[calc(100%+2.5rem)] max-w-none border-0 border-t border-hairline border-zinc-200 bg-white"
+    />
   );
 }
 
@@ -467,12 +461,12 @@ function FunnelTimelineRows({ assessment }) {
 // types fall back to the lawn panels (the page only ever opens known types).
 const TYPE_PANELS = {
   lawn: {
-    report: (data) => <CustomerPreview type="lawn" preview={data.customer_preview} />,
+    report: (data) => <ReportPreview type="lawn" id={data.assessment.id} />,
     tech: (data) => <LawnTechView contract={data.tech_view?.contract} />,
     timeline: (assessment) => <FunnelTimelineRows assessment={assessment} />,
   },
   pest: {
-    report: (data) => <CustomerPreview type="pest" preview={data.customer_preview} />,
+    report: (data) => <ReportPreview type="pest" id={data.assessment.id} />,
     tech: (data) => <PestTechView techView={data.tech_view} />,
     timeline: (assessment) => <FunnelTimelineRows assessment={assessment} />,
   },
