@@ -124,7 +124,7 @@ export function SalesLadderCard({ salesLadder }) {
     })}</div>
     {salesLadder.qualityGateMet === false && <p className="m-0 text-ui-caption font-medium text-alert-fg">Prior month scored below {salesLadder.qualityGateMinScore}: new sales earn the 10% Starter floor until monthly score returns to {salesLadder.qualityGateMinScore}+.</p>}
     {prepayLine && <p className="m-0 text-ui-caption text-ink-secondary">{prepayLine}</p>}
-    <p className="m-0 text-ui-caption text-ink-secondary">Zero cliff from dollar 1 · Pest &amp; Mosquito up to 20% · Lawn max 13% · Commercial/one-time 10%.{!salesLadder.gateEnabled ? ' Flat 10% pays until pilot activation.' : ''}</p>
+    <p className="m-0 text-ui-caption text-ink-secondary">Zero cliff from dollar 1 · Pest &amp; Mosquito up to 20% · Lawn and tree &amp; shrub max 13% · Commercial/one-time 10%.{!salesLadder.gateEnabled ? ' Flat 10% pays until pilot activation.' : ''}</p>
   </Card>;
 }
 
@@ -176,7 +176,7 @@ function FieldCounts({ board, salesLadder }) {
     <div className="flex flex-wrap items-center justify-evenly gap-2 p-2 text-14 font-semibold"
       style={{ color: 'white', background: 'var(--waves-gold-ink)' }}>
       {streak != null && <span className="flex items-center gap-1"><Star size={14} fill="currentColor" aria-hidden />{streak}× Gold</span>}
-      {salesLadder && <span>{salesLadder.effectivePlans90d} plans</span>}
+      {salesLadder && <span>{salesLadder.hasLadderEvents === false ? 'Plans pending' : `${salesLadder.effectivePlans90d} plans`}</span>}
       {reviews && <span>{reviews.count} reviews</span>}
     </div>
   );

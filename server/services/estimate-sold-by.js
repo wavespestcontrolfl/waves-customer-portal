@@ -408,7 +408,10 @@ async function setEstimateSoldBy({ database = db, estimateId, technicianId, acto
     if (!estimate) throw errorWithStatus('Estimate not found', 404);
     if (estimate.accepted_at) throw errorWithStatus(LOCKED_MESSAGE, 409);
     const existingSale = await trx('commission_sales').where({ estimate_id: estimateId }).first('id');
-    if (existingSale) throw errorWithStatus(LOCKED_MESSAGE, 409);
+    // A verified self-booking also fixes the seller before payroll creates its sale.
+    if (existingSale || await trx('commission_plan_events').where({ estimate_id: estimateId }).first('id')) {
+      throw errorWithStatus(LOCKED_MESSAGE, 409);
+    }
     if (technicianId) await loadSellerCandidate(trx, technicianId);
     const next = {
       sold_by_technician_id: technicianId || null,
