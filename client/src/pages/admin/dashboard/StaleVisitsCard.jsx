@@ -290,7 +290,7 @@ function StaleVisitsFooter({ hasMore, sort, shown, total, paging, onLoadMore }) 
   return (
     <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-ui-caption text-ink-secondary">
       <span>Showing the {sort === "oldest" ? "oldest" : "newest"} {shown} of {total}.</span>
-      <Button type="button" size="sm" variant="secondary" disabled={paging} onClick={onLoadMore}>
+      <Button type="button" size="sm" variant="primary" disabled={paging} onClick={onLoadMore}>
         {paging ? "Loading…" : "Load more"}
       </Button>
     </div>

@@ -207,7 +207,7 @@ function RecentlyDoneSection({
 
 function AdminBellBody({
   isMobile, loading, loadFailed, notifications, groups, hasMore, loadingMore, moreFailed,
-  loadNotifications, loadMore, helpers, handlers, doneProps, settingsHref,
+  loadNotifications, loadMore, helpers, handlers, doneProps, settingsHref, onClose,
 }) {
   if (loading) return <div className="admin-bell-empty">Loading{'\u2026'}</div>;
   if (loadFailed) {
@@ -243,6 +243,13 @@ function AdminBellBody({
         </div>
       )}
       <RecentlyDoneSection {...doneProps} />
+      {doneProps?.isAdminRole && (
+        <div className="admin-bell-footer-block">
+          <a href="/admin/alerts" className="admin-bell-settings-link waves-focus-ring" onClick={onClose}>
+            See all alerts {'\u2192'}
+          </a>
+        </div>
+      )}
       {settingsHref && (
         <div className="admin-bell-footer-block">
           <a href={settingsHref} className="admin-bell-settings-link waves-focus-ring">Notification settings {'\u2192'}</a>
@@ -309,6 +316,7 @@ export default function AdminBellPanel({
           handlers={handlers}
           doneProps={doneProps}
           settingsHref={settingsHref}
+          onClose={onClose}
         />
       </div>
     </div>
