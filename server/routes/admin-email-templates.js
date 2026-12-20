@@ -626,6 +626,7 @@ router.post('/', async (req, res, next) => {
     }
     const input = normalizeTemplateInput(req.body);
     if (!input.name) return res.status(400).json({ error: 'name is required' });
+    if (input.status === 'active') return res.status(409).json({ error: 'Publish a version before you turn this template on.' });
     const [template] = await db('email_templates').insert({
       ...input,
       template_key: templateKey,
@@ -765,6 +766,9 @@ router.put('/:key', async (req, res, next) => {
       const template = await trx('email_templates').where({ template_key: req.params.key }).forUpdate().first();
       if (!template) return null;
       const input = normalizeTemplateInput(req.body, template);
+      if (input.status === 'active' && template.status !== 'active' && !template.active_version_id) {
+        throw Object.assign(new Error('Publish a version before you turn this template on.'), { status: 409 });
+      }
       await trx('email_templates').where({ id: template.id }).update({
         ...input,
         updated_at: new Date(),

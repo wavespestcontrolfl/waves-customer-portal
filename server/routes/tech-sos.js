@@ -19,6 +19,8 @@ router.use(adminAuthenticate, requireTechOrAdmin);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const SOS_CATEGORIES = Object.freeze({
+  // Nobody picked a playbook before the alert.
+  general: 'General emergency',
   chemical_exposure: 'Chemical exposure / eye splash',
   chemical_spill: 'Chemical / tank spill',
   dog_bite_heat: 'Dog bite / severe sting / heat',

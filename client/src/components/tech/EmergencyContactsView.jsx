@@ -5,6 +5,7 @@ import {
   facilityDirectionsHref, nearestErMapsHref,
 } from '../../constants/emergencyDirectory';
 import useEmergencySosOutbox from '../../hooks/useEmergencySosOutbox';
+import { ActionFeedback } from '../ui';
 
 const SECTION_CLS = 'rounded-md border border-zinc-200 bg-white p-4 space-y-3';
 const CALL_PRIMARY = 'inline-flex min-h-[48px] w-full items-center justify-center rounded-md bg-zinc-900 px-4 py-2.5 text-15 font-semibold text-white no-underline hover:bg-zinc-800';
@@ -41,7 +42,7 @@ function CoreEmergencySection({ isComms }) {
   );
 }
 
-function WavesEscalationSection({ fieldLead, selectedId, note, setNote, sending, status, onAlert }) {
+function WavesEscalationSection({ fieldLead, note, setNote, sending, status, onAlert, onRetry }) {
   const hasAdamCell = Boolean(fieldLead?.fieldLeadTel && fieldLead?.fieldLeadPhone);
   return (
     <section className={SECTION_CLS} aria-label="Waves escalation">
@@ -57,14 +58,14 @@ function WavesEscalationSection({ fieldLead, selectedId, note, setNote, sending,
         <label className="block text-14 font-medium text-zinc-700" htmlFor="waves-emergency-office-note">Optional note for urgent office bell</label>
         <input id="waves-emergency-office-note" type="text" className={INPUT_CLS} placeholder="Location, chemical, or help needed…" value={note} onChange={(e) => setNote(e.target.value)} />
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="inline-flex min-h-[44px] items-center justify-center rounded-md border border-zinc-900 bg-white px-4 py-2 text-14 font-semibold text-zinc-900 hover:bg-zinc-100 disabled:opacity-60" onClick={() => onAlert(selectedId)} disabled={sending}>
+          <button type="button" className="inline-flex min-h-[44px] items-center justify-center rounded-md border border-zinc-900 bg-white px-4 py-2 text-14 font-semibold text-zinc-900 hover:bg-zinc-100 disabled:opacity-60" onClick={onAlert} disabled={sending}>
             {sending ? 'Sending alert…' : 'Alert Office (Urgent Bell)'}
           </button>
           <button type="button" className="inline-flex min-h-[44px] items-center justify-center rounded-md border border-zinc-300 bg-zinc-50 px-3.5 py-2 text-14 font-medium text-zinc-900 hover:bg-zinc-100" onClick={() => downloadEmergencyVcard(fieldLead || {})}>
             Save to iPhone Contacts (.vcf)
           </button>
         </div>
-        {status && <p role="status" className="m-0 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-14 text-zinc-900">{status}</p>}
+        {status && <ActionFeedback error={status.error} onRetry={status.retry ? onRetry : undefined}>{status.text}</ActionFeedback>}
       </div>
     </section>
   );
@@ -132,7 +133,7 @@ function PlaybooksSection({ selectedId, setSelectedId }) {
       </div>
       <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Emergency playbooks">
         {SOS_PLAYBOOKS.map((tile) => (
-          <button key={tile.id} type="button" role="tab" aria-selected={tile.id === selectedId} onClick={() => setSelectedId(tile.id)} className={tile.id === selectedId ? CHIP_ACTIVE : CHIP_IDLE}>
+          <button key={tile.id} type="button" role="tab" aria-selected={tile === currentTile} onClick={() => setSelectedId(tile.id)} className={tile === currentTile ? CHIP_ACTIVE : CHIP_IDLE}>
             {tile.title}
           </button>
         ))}
@@ -187,21 +188,22 @@ function ChemicalIndexSection({ sdsList, sdsQuery, setSdsQuery }) {
 
 export default function EmergencyContactsView({ variant = 'communications', active = true, serviceId = null, reporterId = null, outbox = null }) {
   const isComms = variant === 'communications';
-  const [selectedId, setSelectedId] = useState(SOS_PLAYBOOKS[0].id);
+  // The first playbook shows until staff pick one. Only a picked one goes into the alert.
+  const [selectedId, setSelectedId] = useState(null);
   const [area, setArea] = useState('All');
   const [note, setNote] = useState('');
   const [sdsQuery, setSdsQuery] = useState('');
   const internalOutbox = useEmergencySosOutbox({ active: outbox ? false : active, enabled: !outbox, reporterId, serviceId });
-  const { sdsList, fieldLead, status, sending, sendOfficeAlert } = outbox || internalOutbox;
+  const { sdsList, fieldLead, status, sending, sendOfficeAlert, retryAlert } = outbox || internalOutbox;
 
-  async function handleAlert(category) {
-    if (await sendOfficeAlert({ category, note })) setNote('');
+  async function handleAlert() {
+    if (await sendOfficeAlert({ category: selectedId || 'general', note })) setNote('');
   }
 
   return (
     <div className={isComms ? 'p-3 md:p-5 space-y-4' : 'space-y-4'}>
       <CoreEmergencySection isComms={isComms} />
-      <WavesEscalationSection fieldLead={fieldLead} selectedId={selectedId} note={note} setNote={setNote} sending={sending} status={status} onAlert={handleAlert} />
+      <WavesEscalationSection fieldLead={fieldLead} note={note} setNote={setNote} sending={sending} status={status} onAlert={handleAlert} onRetry={retryAlert} />
       {isComms ? (
         <>
           <EmergencyRoomsSection area={area} setArea={setArea} />
