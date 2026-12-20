@@ -85,7 +85,7 @@ export function MarkFreeDialog({ visit, onSave, onClose }) {
   );
 }
 
-// `onSave(invoiceNumber, note)`. A visit an unpaid prepay bill covers opens
+// `onSave(invoiceNumber, note)`. A visit a prepay bill covers opens
 // with that bill's number filled in.
 export function BilledElsewhereDialog({ visit, onSave, onClose }) {
   const [number, setNumber] = useState(visit.prepay_invoice_number || "");

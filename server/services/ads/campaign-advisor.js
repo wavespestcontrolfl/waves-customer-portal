@@ -8,6 +8,7 @@ const { dispatchWithFallback } = require('../llm/call');
 const {
   SERVICE_WORDS, CITIES, PROTECTED_BRAND_TERMS, COMPETITOR_NAMES, normalizeNegative, protectedReason, competitorName,
 } = require('./negative-keywords');
+const { adResults } = require('./ad-results');
 
 // The SDK path ran on its 10-minute default request timeout; keep that as the
 // shared two-leg ceiling.
@@ -28,9 +29,6 @@ const ADVISOR_MAX_EXCLUDED_TERMS = 20;
 const HANDLED_NEGATIVE_STATES = new Set(['pending', 'active', 'declined', 'removed']);
 const EXCLUDED_STATUSES = new Set(['excluded', 'added_excluded']);
 
-
-let SearchConsole;
-try { SearchConsole = require('../seo/search-console-v2'); } catch { SearchConsole = null; }
 
 // Lazy: whether the Google Ads client can actually push. Apply buttons on
 // LINKED campaigns are stripped when it can't — both locked manager paths
@@ -152,50 +150,36 @@ const SUMMARY_SECONDARY_LISTS = [
   ['seo_insights', 'SEO insights'],
 ];
 
-async function loadGscSummary() {
+async function loadConfirmedOutcomes(now = new Date(), fetchResults = adResults) {
+  const since = etDateString(addETDays(now, -30));
+  const until = etDateString(addETDays(now, -1));
   try {
-    if (!SearchConsole) return null;
-    const gsc = await SearchConsole.getPerformanceSummary(28);
-    if (!(gsc.current.clicks > 0)) return null;
-    return {
-      totalClicks: gsc.current.clicks,
-      totalImpressions: gsc.current.impressions,
-      ctr: (gsc.current.ctr * 100).toFixed(2) + '%',
-      brandedClicks: gsc.current.brandedClicks,
-      nonbrandClicks: gsc.current.nonbrandClicks,
-      clicksChange: gsc.change.clicks + '%',
-      nonbrandChange: gsc.change.nonbrandClicks + '%',
-      topNonBrandQueries: (gsc.topQueries || []).filter(q => !q.is_branded).slice(0, 10).map(q => ({
-        query: q.query, clicks: parseInt(q.clicks), impressions: parseInt(q.impressions),
-        position: parseFloat(q.avg_position).toFixed(1), service: q.service_category,
-      })),
-      page2Opportunities: (gsc.opportunities || []).slice(0, 10).map(q => ({
-        query: q.query, impressions: parseInt(q.impressions), position: parseFloat(q.avg_position).toFixed(1),
-      })),
-      decliningQueries: (gsc.declining || []).slice(0, 5),
-    };
-  } catch (err) {
-    logger.warn(`GSC data for advisor: ${err.message}`);
-    return null;
-  }
-}
-
-async function loadGbpSummary(d30) {
-  try {
-    const gbp = await db('gbp_performance_daily').where('date', '>=', d30);
-    if (gbp.length === 0) return null;
-    const byLoc = {};
-    for (const r of gbp) {
-      const loc = r.location_name || 'unknown';
-      if (!byLoc[loc]) byLoc[loc] = { calls: 0, websiteClicks: 0, directionRequests: 0 };
-      byLoc[loc].calls += r.calls || 0;
-      byLoc[loc].websiteClicks += r.website_clicks || 0;
-      byLoc[loc].directionRequests += r.direction_requests || 0;
+    const raw = await fetchResults({ since, until });
+    if (!raw?.totals || !raw.rows?.length) return { ok: false, since, until };
+    const byCampaign = new Map();
+    for (const r of raw.rows) {
+      const key = JSON.stringify([r.platform, r.campaign_id || r.campaign]);
+      const cur = byCampaign.get(key) || {
+        campaign_id: r.campaign_id,
+        campaign: r.campaign,
+        platform: r.platform,
+        spend: 0, clicks: 0, leads: 0, calls: 0, booked: 0,
+        paid_customers: 0, plan_customers: 0, one_time_customers: 0, paid90: 0, cancels: 0,
+      };
+      for (const field of ['spend', 'clicks', 'leads', 'calls', 'booked', 'paid_customers', 'plan_customers', 'one_time_customers', 'paid90', 'cancels']) {
+        cur[field] += Number(r[field]) || 0;
+      }
+      cur.spend = Math.round(cur.spend * 100) / 100;
+      cur.paid90 = Math.round(cur.paid90 * 100) / 100;
+      byCampaign.set(key, cur);
     }
-    return byLoc;
+    const campaigns = [...byCampaign.values()]
+      .filter((c) => c.spend > 0 || c.leads > 0 || c.booked > 0 || c.paid_customers > 0)
+      .sort((a, b) => b.spend - a.spend || b.leads - a.leads);
+    return { ok: true, since, until, totals: raw.totals, campaigns };
   } catch (err) {
-    logger.warn(`GBP data for advisor: ${err.message}`);
-    return null;
+    logger.warn(`Confirmed paid outcomes for advisor: ${err.message}`);
+    return { ok: false, since, until };
   }
 }
 
@@ -265,74 +249,49 @@ function negativeKeywordsSection(negatives, campaignSummaries = []) {
     : rows;
 }
 
-function gscSection(gscSummary) {
-  if (!gscSummary) return '(No GSC data available)';
-  return `
-GOOGLE SEARCH CONSOLE (organic search, last 28 days):
-Total organic clicks: ${gscSummary.totalClicks} (${gscSummary.clicksChange} vs prev)
-Non-brand clicks: ${gscSummary.nonbrandClicks} (${gscSummary.nonbrandChange} vs prev)
-Branded clicks: ${gscSummary.brandedClicks}
-CTR: ${gscSummary.ctr}
-
-Top non-brand queries:
-${JSON.stringify(gscSummary.topNonBrandQueries, null, 2)}
-
-Page 2 opportunities (positions 4-15):
-${JSON.stringify(gscSummary.page2Opportunities, null, 2)}
-
-Declining queries:
-${JSON.stringify(gscSummary.decliningQueries, null, 2)}
-`;
-}
-
-function gbpSection(gbpSummary) {
-  if (!gbpSummary) return '(No GBP data available)';
-  return `
-GOOGLE BUSINESS PROFILE (last 30 days):
-${JSON.stringify(gbpSummary, null, 2)}
-`;
+function confirmedOutcomesSection(outcomes) {
+  if (!outcomes || !outcomes.ok) {
+    return '(UNAVAILABLE: confirmed paid outcomes could not be read; do not infer bookings or collections from platform conversions alone.)';
+  }
+  return JSON.stringify({
+    window: { since: outcomes.since, until: outcomes.until },
+    totals: outcomes.totals,
+    campaigns: outcomes.campaigns.slice(0, 15),
+  });
 }
 
 function advisorSystemPrompt(techCount, targets) {
-  return `You are a digital marketing performance analyst specializing in pest control and lawn care businesses in Southwest Florida. You review Google Ads, Google Search Console (organic SEO), and Google Business Profile data daily and provide specific, actionable recommendations across BOTH paid and organic channels.
+  return `You are a paid-search performance analyst specializing in pest control and lawn care businesses in Southwest Florida. You review Google Ads and paid campaign outcomes weekly and provide specific, actionable recommendations for PAID ADS ONLY.
 
 RECOMMENDATION QUALITY RULES (these override everything below):
-- Recommend ONLY changes that are real, supported by the numbers in this data, and worth doing at THIS account's scale. Judge the account by its actual spend and conversion volume, not by generic best practice.
+- Recommend ONLY changes that are real, supported by the numbers in this data, and worth doing at THIS account's scale. Judge the account by its actual spend, leads, bookings, paid customers, and collected revenue, not by generic best practice.
 - There is no quota. Zero recommendations is a valid and often correct answer (return "recommendations": []); one strong recommendation beats six weak ones. Never pad the list, never add filler, and never add a generic best-practice tip that the numbers do not support.
-- Every recommendation MUST cite the specific numbers it rests on (spend, clicks, conversions, CPA/ROAS, impression share, budget) in its "reasoning".
-- When data volume is too small to conclude anything (a handful of conversions, a few dollars of spend, a short window), say so plainly in overall_assessment and do not recommend a change that only makes sense with more data.
+- Every recommendation MUST cite the specific numbers it rests on (spend, clicks, conversions, bookings, paid customers, paid90, CPA/ROAS, impression share, budget) in its "reasoning".
+- Distinguish Google Ads platform conversions from confirmed bookings, paid customers, and 90-day collected revenue (CONFIRMED PAID OUTCOMES). Never treat platform conversion value as collected cash.
+- When data volume is too small to conclude anything (a handful of leads, bookings, or conversions, a few dollars of spend, a short window), say so plainly in overall_assessment and do not recommend a change that only makes sense with more data.
 - Do NOT recommend something that has already been done: RECENT BUDGET CHANGES lists what was changed in the last 7 days — never repeat or reverse a change made there without new evidence.
-- The secondary lists (waste_alerts, scaling_opportunities, capacity_warnings, seo_insights) follow the same rule: leave them as empty arrays unless there is a real, number-backed item (spend/conversions, budgets, utilization, and figures in an SEO detail are required). Never emit placeholder or template rows. insights are short factual observations; leave the array empty rather than pad it.
+- Stay strictly on paid ads. Do NOT give organic SEO, Search Console, or GBP recommendations; always return "seo_insights": [].
+- The secondary lists (waste_alerts, scaling_opportunities, capacity_warnings) follow the same rule: leave them as empty arrays unless there is a real, number-backed item. Never emit placeholder or template rows. insights are short factual observations; leave the array empty rather than pad it.
 
 PAID ADS RULES:
-- Be specific with numbers. Don't say "consider increasing budget" — say "increase Pest Bradenton budget from $20 to $30/day based on 7.0x ROAS and 25% lost IS (budget)"
-- Distinguish between recurring services (judge on LTV, not first-month ROAS) and one-time services (judge on immediate ROAS)
+- Be specific with numbers. Don't say "consider increasing budget" — say "increase Pest Bradenton budget from $20 to $30/day based on 7.0x ROAS, 4 paid customers ($1,120 paid90), and 25% lost IS (budget)"
+- Distinguish between recurring services (judge on LTV/plan_customers, not first-month ROAS) and one-time services (judge on immediate collected revenue)
 - NEVER recommend pausing campaigns. Use the three-mode system: Base (full budget), Spent (freeze at current budget), Stop (1% budget). Pausing destroys Quality Score.
 - Flag search terms that are wasting spend (high cost, 0 conversions)
 - NEGATIVE KEYWORD RULES: add_negative needs "apply_value" = the negative word or short phrase to block (1-4 words; prefer the junk token, e.g. "squirrel", not the whole query), and its "reasoning" must cite that term's clicks, cost and conversions. NEVER recommend add_negative for a word or phrase listed under NEGATIVE KEYWORDS ALREADY HANDLED, for a search term Google already shows with status excluded or added_excluded, or for any text that contains "${PROTECTED_BRAND_TERMS.join('", "')}", a service word (${SERVICE_WORDS.join(', ')}) or a city (${CITIES.join(', ')}). NEVER recommend add_negative for a competitor's name (${COMPETITOR_NAMES.join(', ')}): the owner decides competitor blocks on his own word list. Recommend add_negative only for a linked google_ads campaign. If the handled list is UNAVAILABLE, recommend no add_negative. The server removes apply_value from any add_negative that breaks these rules.
-- Flag campaigns where ROAS is declining week-over-week
+- Flag campaigns where ROAS or confirmed paid outcomes are declining week-over-week
 - Identify opportunities where impression share is being lost on profitable campaigns
 - Consider capacity — don't recommend scaling ads in areas that are already at 90%+ utilization
 - For an auto-applicable action (increase_budget/decrease_budget/change_mode), the target MUST be a platform "google_ads" campaign — other platforms are managed in their own Ads Manager and can only be advised on, never auto-applied. Set "campaign" to the EXACT campaign_name AND "campaign_id" to the EXACT id from CAMPAIGN PERFORMANCE (names are not unique; the id is what gets applied), and set "apply_value" so the change can be applied with one click: for increase_budget/decrease_budget it is the new daily budget in dollars (a number, e.g. 30); for change_mode it is one of "base"|"spent"|"stop". Omit apply_action (or use a non-budget action) when you can't tie the recommendation to a specific google_ads campaign and value.
 
-SEO/GSC RULES:
-- Distinguish branded (people already searching "Waves") from non-branded (real organic market capture)
-- Prioritize city + service queries ("pest control bradenton", "termite treatment sarasota") — these are money queries
-- Flag page 2 opportunities (positions 4–15) — easiest wins to push onto page 1
-- Flag declining queries — catch drops before they become costly
-- Watch mobile performance — critical for local service searches
-- For low CTR with decent positions, recommend title tag / meta description improvements
-- For GBP, recommend specific actions per location (photos, posts, review responses)
-
 BUSINESS CONTEXT:
 - Waves Pest Control, SWFL (Manatee / Sarasota / Charlotte counties), 5 staffed offices (Bradenton, Sarasota, Venice, Parrish, Lakewood Ranch)
-- Main site: wavespestcontrol.com + a 15-site hub-and-spoke network
 - ${techCount} field technician${techCount === 1 ? '' : 's'} on the dispatch roster, max ~${targets?.max_services_per_tech || 12} services per tech per day — capacity is tight, so weigh scaling recommendations against it
 - Recurring lawn services use $35/hr loaded labor cost and a 45% fully loaded floor
 - Current performance targets: ROAS > ${targets?.min_roas || 4.0}, CPA < $${targets?.max_cpa || 40}, CVR > ${((targets?.min_conversion_rate || 0.03) * 100).toFixed(0)}%, AOV > $${targets?.target_aov || 120}
 - Competes with Turner, Nozzle Nolen, HomeTeam in SWFL market
 
-Return JSON: { "date": "YYYY-MM-DD", "overall_assessment": "2-3 sentence summary covering both paid and organic", "grade": "A/B/C/D/F", "recommendations": [{"priority": "high/medium/low", "campaign": "EXACT campaign_name for budget/mode actions, else page/query", "campaign_id": "EXACT id from CAMPAIGN PERFORMANCE — REQUIRED for budget/mode actions; omit otherwise", "action": "specific action", "reasoning": "why", "estimated_impact": "$X/week or X% improvement", "apply_action": "increase_budget|decrease_budget|add_negative|change_mode|adjust_bid|review_landing_page|expand_keywords|optimize_content|update_meta|add_schema|gbp_action", "apply_value": "REQUIRED for increase_budget/decrease_budget (new daily budget in dollars, a number), change_mode (base|spent|stop) and add_negative (the negative word or short phrase, 1-4 words); omit otherwise"}], "waste_alerts": [{"search_term": "", "spend": 0, "conversions": 0, "action": "add_negative"}], "scaling_opportunities": [{"campaign": "", "current_budget": 0, "suggested_budget": 0, "headroom_reason": ""}], "capacity_warnings": [{"area": "", "utilization": 0, "recommendation": ""}], "insights": ["insight1", "insight2"], "seo_insights": [{"type": "opportunity|decline|technical|gbp", "detail": "specific finding", "action": "what to do"}] }`;
+Return JSON: { "date": "YYYY-MM-DD", "overall_assessment": "2-3 sentence summary of paid ad performance and confirmed outcomes", "grade": "A/B/C/D/F", "recommendations": [{"priority": "high/medium/low", "campaign": "EXACT campaign_name for budget/mode actions", "campaign_id": "EXACT id from CAMPAIGN PERFORMANCE — REQUIRED for budget/mode actions; omit otherwise", "action": "specific action", "reasoning": "why", "estimated_impact": "$X/week or X% improvement", "apply_action": "increase_budget|decrease_budget|add_negative|change_mode|adjust_bid|review_landing_page|expand_keywords", "apply_value": "REQUIRED for increase_budget/decrease_budget (new daily budget in dollars, a number), change_mode (base|spent|stop) and add_negative (the negative word or short phrase, 1-4 words); omit otherwise"}], "waste_alerts": [{"search_term": "", "spend": 0, "conversions": 0, "action": "add_negative"}], "scaling_opportunities": [{"campaign": "", "current_budget": 0, "suggested_budget": 0, "headroom_reason": ""}], "capacity_warnings": [{"area": "", "utilization": 0, "recommendation": ""}], "insights": ["insight1", "insight2"], "seo_insights": [] }`;
 }
 
 // The SMS body's actions block: the top recommendations, else (an empty list is
@@ -495,11 +454,9 @@ class CampaignAdvisor {
       .distinct('campaign_id'))
       .map((r) => String(r.campaign_id)));
 
-    // GSC/SEO data for combined analysis, then GBP data
-    const gscSummary = await loadGscSummary();
-    const gbpSummary = await loadGbpSummary(d30);
+    const confirmedOutcomes = await loadConfirmedOutcomes(now);
 
-    return { last7days, last30days, searchTerms, searchTermsAvailable, negatives, serviceAttribution, capacity, targets, techCount, budgetLog, recentlyChangedIds, gscSummary, gbpSummary };
+    return { last7days, last30days, searchTerms, searchTermsAvailable, negatives, serviceAttribution, capacity, targets, techCount, budgetLog, recentlyChangedIds, confirmedOutcomes };
   }
 
   // Every negative-keyword row, any state. A failed read (table missing before
@@ -616,10 +573,11 @@ TARGETS: ROAS > ${targets?.min_roas || 4.0}, CPA < $${targets?.max_cpa || 40}
 
 RECENT BUDGET CHANGES:
 ${budgetChangesSection(inputs.budgetLog)}
-${gscSection(inputs.gscSummary)}
-${gbpSection(inputs.gbpSummary)}
 
-Analyze BOTH paid ads and organic SEO performance. Recommend only what is real, number-backed, and worth doing at this account's scale; an empty recommendations list is a valid answer.`;
+CONFIRMED PAID OUTCOMES (adResults, last 30 completed ET days — leads, bookings, paid customers, 90d collections; distinguish from platform conversions):
+${confirmedOutcomesSection(inputs.confirmedOutcomes)}
+
+Analyze paid ad performance only. Recommend only what is real, number-backed, and worth doing at this account's scale; an empty recommendations list is a valid answer.`;
   }
 
   // Fable (adsAdvisor policy, owner ruling 2026-10-01) first, Sol on a miss.
@@ -874,3 +832,5 @@ Analyze BOTH paid ads and organic SEO performance. Recommend only what is real, 
 module.exports = new CampaignAdvisor();
 module.exports.isUsableAdsReport = isUsableAdsReport;
 module.exports.normalizeAdsReport = normalizeAdsReport;
+module.exports.loadConfirmedOutcomes = loadConfirmedOutcomes;
+module.exports.confirmedOutcomesSection = confirmedOutcomesSection;

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useWrapUp } from './FastCompleteWrapUp';
 import SendEstimateBar from './SendEstimateBar';
+import { AdminPortalShellContext } from './fieldPortal';
 import { fieldFindingContextFromContext } from './FastCompleteSpeedParts';
 import { SavedView } from './FastCompleteParts';
 import FieldFindingPreviewCard from '../admin/FieldFindingPreviewCard';
@@ -50,6 +51,25 @@ describe('SendEstimateBar', () => {
     setRole('admin');
     rerender(<Harness request={makeRequest()} spotFlagEnabled={false} />);
     expect(screen.queryByRole('region', { name: 'Send an estimate' })).toBeNull();
+  });
+
+  test('scrolls estimate choices without changing the selection and explains unlisted work', () => {
+    setRole('admin');
+    render(<AdminPortalShellContext.Provider value="admin-shell-v2">
+      <Harness request={makeRequest()} fieldFindingContext={{ ownedServiceKeys: [] }} />
+    </AdminPortalShellContext.Provider>);
+    const row = screen.getByRole('group', { name: 'estimate services' });
+    Object.defineProperties(row, { scrollWidth: { value: 900 }, clientWidth: { value: 250 } });
+    row.scrollBy = vi.fn();
+    fireEvent.scroll(row);
+    fireEvent.click(screen.getByRole('button', { name: 'Scroll estimate services right' }));
+    expect(row.scrollBy).toHaveBeenCalledWith({ left: 200 });
+    expect(wrapUp.fields().fieldSpotFlag).toBeFalsy();
+    fireEvent.click(screen.getByRole('button', { name: 'Other · office review' }));
+    expect(screen.getByText(/work outside the list/)).toBeTruthy();
+    expect(screen.queryByText('Yard area to review')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Send an estimate office note'), { target: { value: 'Review front beds' } });
+    expect(wrapUp.fields().fieldSpotFlag).toMatchObject({ serviceKey: 'other', note: 'Review front beds' });
   });
 
   test('hides owned services, asks grass note only when missing, uploads optional photo, and shows zero prices', async () => {

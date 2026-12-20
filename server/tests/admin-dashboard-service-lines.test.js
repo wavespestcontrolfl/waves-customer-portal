@@ -41,7 +41,7 @@ const db = require('../models/db');
 const { computeServiceLines } = require('../services/dashboard-service-lines');
 
 const NOW = new Date('2026-10-05T16:00:00Z');
-const WIN = { from: '2026-10-01', to: '2026-10-05', label: 'Month to Date' };
+const WIN = { from: '2026-10-01', to: '2026-10-05', label: 'This month' };
 const sentAt = '2026-10-01T15:00:00Z';
 
 const est = (over) => ({
@@ -231,6 +231,6 @@ describe('computeServiceLines', () => {
     const out = await computeServiceLines(WIN, { now: NOW, adWin });
     expect(out.period).toEqual(WIN);
     expect(out.adPeriod).toEqual(adWin);
-    expect(out.caveats.some((c) => c.includes('2026-09-15') && /attribution baseline/.test(c))).toBe(true);
+    expect(out.caveats).toContain('Cost per new customer uses lead data since Sep 15, 2026; the other columns use the full period.');
   });
 });

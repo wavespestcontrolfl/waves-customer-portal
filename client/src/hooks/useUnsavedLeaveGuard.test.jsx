@@ -104,6 +104,40 @@ describe("useUnsavedLeaveGuard", () => {
     expect(confirmSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("asks per URL of the page when only some of them keep the editor open", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    let navigate;
+    function ReportHarness() {
+      navigate = useNavigate();
+      useUnsavedLeaveGuard(true, "Leave?", { samePageKeepsWork: (url) => url.searchParams.get("report") === "a" });
+      return (
+        <div onClick={(event) => event.preventDefault()}>
+          <a href="/admin/reports?report=a&tab=photos">Same report</a>
+          <a href="/admin/reports?report=b">Other report</a>
+          <a href="/admin/bids?report=a">Other page</a>
+        </div>
+      );
+    }
+    window.history.replaceState(null, "", "/admin/reports?report=b");
+    renderPlain(<BrowserRouter><ReportHarness /></BrowserRouter>);
+    act(() => navigate("/admin/reports?report=a"));
+    act(() => navigate("/admin/reports?report=a&tab=photos"));
+    const click = (name) => [...document.querySelectorAll("a")].find((link) => link.textContent === name)
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    click("Same report");
+    expect(confirmSpy).not.toHaveBeenCalled();
+    click("Other report");
+    click("Other page");
+    expect(confirmSpy).toHaveBeenCalledTimes(2);
+
+    act(() => { window.history.back(); });
+    await waitFor(() => expect(window.location.search).toBe("?report=a"));
+    expect(confirmSpy).toHaveBeenCalledTimes(2);
+    act(() => { window.history.back(); });
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(window.location.search).toBe("?report=a"));
+  });
+
   it("asks before Back leaves, and returns to the open URL, after the page added URLs of its own", async () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
     let navigate;

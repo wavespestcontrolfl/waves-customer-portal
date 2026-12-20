@@ -90,7 +90,7 @@ describe('Period-driven dashboard endpoints', () => {
     expect(mockExecuteDashboardTool).toHaveBeenCalledWith('get_estimate_funnel', expect.objectContaining({
       date_from: '2026-08-01',
     }));
-    expect(res.body.period.label).toBe('Since 2026-08-01');
+    expect(res.body.period.label).toBe('Since Aug 1, 2026');
   });
 
   test('/service-mix forwards resolved named period dates and returns the window label', async () => {
@@ -106,7 +106,7 @@ describe('Period-driven dashboard endpoints', () => {
   test('/sales-capture bounds resolution timestamps on both start and end of the requested window', async () => {
     const res = await get('/sales-capture?period=custom&from=2026-07-15');
     expect(res.status).toBe(200);
-    expect(res.body.period).toMatchObject({ from: '2026-07-15', label: 'Since 2026-07-15' });
+    expect(res.body.period).toMatchObject({ from: '2026-07-15', label: 'Since Jul 15, 2026' });
     const rawClauses = dbCalls.filter(
       (c) => c.table === 'estimates as e' && (c.method === 'whereRaw' || c.method === 'orWhereRaw') && Array.isArray(c.args[1]),
     );
@@ -120,7 +120,7 @@ describe('Period-driven dashboard endpoints', () => {
   test('/revenue-by-city filters service_date by the requested custom start date and returns period label', async () => {
     const res = await get('/revenue-by-city?period=custom&from=2026-06-01');
     expect(res.status).toBe(200);
-    expect(res.body.period).toMatchObject({ from: '2026-06-01', label: 'Since 2026-06-01' });
+    expect(res.body.period).toMatchObject({ from: '2026-06-01', label: 'Since Jun 1, 2026' });
     expect(dbCalls.some((c) => c.table === 'service_records as sr' && c.method === 'where' && c.args[0] === 'sr.service_date' && c.args[1] === '>=' && c.args[2] === '2026-06-01')).toBe(true);
   });
 });

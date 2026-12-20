@@ -121,7 +121,7 @@ describe('Pipeline queue navigation', () => {
     expect(route.has('lead')).toBe(false);
     expect(queueCalls()).toHaveLength(reads);
     fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
-    expect(await screen.findByRole('searchbox', { name: 'Search leads' })).toHaveValue('Prospect');
+    expect(await screen.findByRole('searchbox', { name: 'Search' })).toHaveValue('Prospect');
     expect(await screen.findByRole('button', { name: 'Start quote' })).toBeVisible();
   });
 
@@ -157,7 +157,8 @@ describe('Pipeline queue navigation', () => {
       if (!String(url).includes('/admin/leads?')) return response;
       return { ok: true, json: async () => ({ leads: [{ ...lead, heard_about: 'neighbor', source_evidence: source }], total: 88 }) };
     });
-    mount('/admin/pipeline?leadPage=2&tableControls=1');
+    vi.stubGlobal('innerWidth', 1440);
+    mount('/admin/pipeline?leadPage=2');
     expect(await screen.findByText('Microsoft Copilot')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Sort by source, ascending' }));
     await waitFor(() => {
@@ -204,10 +205,10 @@ describe('Pipeline queue navigation', () => {
     mount();
     expect(screen.getAllByText('Loading leads…').length).toBeGreaterThan(0);
     expect(screen.queryByText('No leads found')).not.toBeInTheDocument();
-    expect(screen.queryByText('No matching leads')).not.toBeInTheDocument();
+    expect(screen.queryByText('0 leads')).not.toBeInTheDocument();
     await act(async () => pending.resolve({ ok: true, json: async () => ({ leads: [], total: 0 }) }));
     expect(await screen.findByText('No leads found')).toBeInTheDocument();
-    expect(screen.getByText('No matching leads')).toBeInTheDocument();
+    expect(screen.getByText('0 leads')).toBeInTheDocument();
   });
   it('does not let a stale initial response replace newer filtered results', async () => {
     const pending = [];
@@ -221,7 +222,7 @@ describe('Pipeline queue navigation', () => {
     });
     mount();
     await waitFor(() => expect(pending).toHaveLength(1));
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search leads' }), { target: { value: 'newest' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'newest' } });
     await waitFor(() => expect(pending).toHaveLength(2));
     await act(async () => pending[1].resolve({ ok: true, json: async () => ({ leads: [{ ...lead, first_name: 'Newest' }], total: 1 }) }));
     expect(await screen.findByRole('button', { name: 'Newest Prospect' })).toBeInTheDocument();
@@ -364,14 +365,14 @@ describe('Pipeline queue navigation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Board', exact: true }));
     expect(screen.getByRole('region', { name: 'Lead board' })).toHaveTextContent('QA Prospect');
     expect(screen.getByText(/column counts show this page/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Next', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await waitFor(() => expect(queueCalls().some(({path}) => new URL(path, 'http://localhost').searchParams.get('page') === '2')).toBe(true));
     const params = new URL(queueCalls().at(-1).path, 'http://localhost').searchParams;
     expect(params.get('status')).toBe('estimate_viewed'); expect(params.get('sort')).toBe('name'); expect(params.get('order')).toBe('asc');
   });
   it('debounces search without loading analytics', async () => {
     mount(); await screen.findByRole('button', { name: 'QA Prospect' });
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search leads' }), { target: { value: 'QA mosquito' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'QA mosquito' } });
     await waitFor(() => expect(queueCalls().at(-1).path).toContain('search=QA+mosquito'));
     expect(calls.some(({path}) => path.includes('/analytics/'))).toBe(false);
     expect(screen.getByLabelText('Current route')).toHaveTextContent('leadSearch=QA+mosquito');
@@ -639,116 +640,72 @@ describe('Pipeline shared table controls preview', () => {
     });
   }
 
-  it('keeps the normal route and explicit rollback on the legacy 50-row controls', async () => {
-    const normal = mount('/admin/pipeline');
-    await screen.findByRole('searchbox', { name: 'Search leads' });
-    expect(screen.queryByRole('region', { name: 'Leads controls' })).not.toBeInTheDocument();
-    expect(new URL(queueCalls()[0].path, 'http://localhost').searchParams.get('limit')).toBe('50');
-    normal.unmount();
-    calls = [];
-
-    mount('/admin/pipeline?tableControls=0&leadPageSize=200');
-    await screen.findByRole('searchbox', { name: 'Search leads' });
-    expect(screen.queryByRole('region', { name: 'Leads controls' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('navigation', { name: 'Leads pagination' })).not.toBeInTheDocument();
-    expect(new URL(queueCalls()[0].path, 'http://localhost').searchParams.get('limit')).toBe('50');
-    fireEvent.click(screen.getByRole('button', { name: 'QA Prospect' }));
-    expect(document.querySelector('td[colspan="2"]')).toBeTruthy();
-    expect(document.querySelectorAll('td[data-label="Source"]')).toHaveLength(0);
-  });
-
-  it('round-trips the existing filters and resets page 1 for shared search, sort, and page size', async () => {
+  it('keeps a linked cohort through search, paging, source order and stage, and starts each at page 1', async () => {
+    vi.stubGlobal('innerWidth', 1440);
     pagedLeadResponse();
-    mount('/admin/pipeline?tableControls=1&leadStatus=estimate_viewed&leadSort=status&leadPage=2&leadPageSize=100&source_name=Synthetic&start_date=2020-01-01&end_date=2020-02-01&builder_warranty=expiring');
-    const search = await screen.findByRole('searchbox', { name: 'Leads search' });
-    let request = new URL(queueCalls()[0].path, 'http://localhost').searchParams;
-    expect(Object.fromEntries(request)).toMatchObject({
-      status: 'estimate_viewed', sort: 'status', order: 'desc', page: '2', limit: '100',
+    mount('/admin/pipeline?leadStatus=estimate_viewed&leadSort=status&leadPage=2&source_name=Synthetic&start_date=2020-01-01&end_date=2020-02-01&builder_warranty=expiring');
+    const search = await screen.findByRole('searchbox', { name: 'Search' });
+    const lastRequest = () => new URL(queueCalls().at(-1).path, 'http://localhost').searchParams;
+    const route = screen.getByLabelText('Current route');
+    expect(Object.fromEntries(lastRequest())).toMatchObject({
+      status: 'estimate_viewed', sort: 'status', order: 'desc', page: '2', limit: '50',
       source_name: 'Synthetic', start_date: '2020-01-01', end_date: '2020-02-01', builder_warranty: 'expiring',
     });
+    expect(screen.getByRole('button', { name: 'Estimate viewed' })).toHaveAttribute('aria-pressed', 'true');
 
     fireEvent.change(search, { target: { value: 'QA mosquito' } });
-    await waitFor(() => expect(queueCalls().at(-1).path).toContain('search=QA+mosquito'));
-    request = new URL(queueCalls().at(-1).path, 'http://localhost').searchParams;
-    expect(request.get('page')).toBe('1');
-    expect(screen.getByLabelText('Current route')).not.toHaveTextContent('leadPage=');
+    await waitFor(() => expect(lastRequest().get('search')).toBe('QA mosquito'));
+    expect(lastRequest().get('page')).toBe('1');
+    expect(lastRequest().get('status')).toBe('estimate_viewed');
+    const nextPage = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Next page' }));
+      await waitFor(() => expect(lastRequest().get('page')).toBe('2'));
+    };
+    await nextPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by source, ascending' }));
+    await waitFor(() => expect(lastRequest().get('sort')).toBe('source'));
+    expect(lastRequest().get('page')).toBe('1');
+    await nextPage();
+    fireEvent.click(screen.getByRole('button', { name: 'New', exact: true }));
+    await waitFor(() => expect(lastRequest().get('status')).toBe('new'));
+    expect(lastRequest().get('page')).toBe('1');
+    expect(route).toHaveTextContent('source_name=Synthetic');
+    expect(route).toHaveTextContent('builder_warranty=expiring');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(screen.getByLabelText('Current route')).toHaveTextContent('leadPage=2'));
-    fireEvent.change(screen.getByLabelText('Sort', { exact: true }), { target: { value: 'name' } });
-    await waitFor(() => expect(queueCalls().at(-1).path).toContain('sort=name'));
-    expect(new URL(queueCalls().at(-1).path, 'http://localhost').searchParams.get('page')).toBe('1');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(screen.getByLabelText('Current route')).toHaveTextContent('leadPage=2'));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Leads rows per page' }), { target: { value: '25' } });
-    await waitFor(() => expect(queueCalls().at(-1).path).toContain('limit=25'));
-    request = new URL(queueCalls().at(-1).path, 'http://localhost').searchParams;
-    expect(request.get('page')).toBe('1');
-    expect(screen.getByLabelText('Current route')).toHaveTextContent('leadPageSize=25');
-    expect(screen.getByLabelText('Current route')).toHaveTextContent('source_name=Synthetic');
-    expect(screen.getByLabelText('Current route')).toHaveTextContent('builder_warranty=expiring');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(screen.getByLabelText('Current route')).toHaveTextContent('leadPage=2'));
-    fireEvent.change(screen.getByLabelText('Stage', { exact: true }), { target: { value: 'new' } });
-    await waitFor(() => expect(queueCalls().at(-1).path).toContain('status=new'));
-    expect(new URL(queueCalls().at(-1).path, 'http://localhost').searchParams.get('page')).toBe('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Show all leads' }));
+    await waitFor(() => expect(lastRequest().get('source_name')).toBeNull());
+    expect(lastRequest().get('status')).toBe('open');
+    expect(route.textContent).toBe('');
+    expect(screen.queryByRole('button', { name: 'Show all leads' })).toBeNull();
   });
 
-  it('clamps oversized page sizes and corrects an empty out-of-range page', async () => {
+  it('goes back to the last page when the page in the address has no leads', async () => {
     const base = fetch.getMockImplementation();
     fetch.mockImplementation(async (url, opts) => {
       if (!String(url).includes('/admin/leads?')) return base(url, opts);
       calls.push({ path: String(url), options: opts });
       const params = new URL(String(url), 'http://localhost').searchParams;
-      return {
-        ok: true,
-        json: async () => ({ leads: params.get('page') === '1' ? [lead] : [], total: 63 }),
-      };
+      return { ok: true, json: async () => ({ leads: params.get('page') === '2' ? [lead] : [], total: 63 }) };
     });
-    mount('/admin/pipeline?tableControls=1&leadPage=99&leadPageSize=999');
-    await waitFor(() => expect(queueCalls().some(({ path }) => {
-      const params = new URL(path, 'http://localhost').searchParams;
-      return params.get('page') === '1' && params.get('limit') === '200';
-    })).toBe(true));
-    expect(screen.getByLabelText('Current route')).not.toHaveTextContent('leadPage=');
-    expect(screen.getByLabelText('Current route')).toHaveTextContent('leadPageSize=200');
+    mount('/admin/pipeline?leadPage=99');
     expect(await screen.findByRole('button', { name: 'QA Prospect' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Current route')).toHaveTextContent('leadPage=2');
   });
 
-  it('keeps required columns and aligns optional cells with expanded-row spans', async () => {
+  it('spans every column with an open lead on a wide screen', async () => {
     const base = fetch.getMockImplementation();
     fetch.mockImplementation(async (url, opts) => {
       if (!String(url).includes('/admin/leads?')) return base(url, opts);
-      await base(url, opts);
       return {
         ok: true,
-        json: async () => ({
-          leads: [{ ...lead, builder_warranty_expires_on: '2099-01-01' }],
-          total: 1,
-          consultationLinksEnabled: false,
-        }),
+        json: async () => ({ leads: [{ ...lead, builder_warranty_expires_on: '2099-01-01' }], total: 1, consultationLinksEnabled: false }),
       };
     });
-    mount('/admin/pipeline?tableControls=1');
+    vi.stubGlobal('innerWidth', 1440);
+    mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
     expect(document.querySelector('td[colspan="7"]')).toBeTruthy();
-    expect(document.querySelectorAll('td[data-label="Source"]')).toHaveLength(1);
-    expect(document.querySelector('.lead-queue-record td:first-child')).not.toHaveAttribute('data-label');
-    const serviceCell = document.querySelector('td[data-label="Service"]');
-    expect(serviceCell.children).toHaveLength(1);
-    expect(serviceCell).toHaveTextContent('warranty exp 2099-01-01');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
-    expect(screen.getByRole('dialog', { name: 'Leads columns' })).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: 'Name / Phone' })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: 'Status' })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: 'Actions' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Source' }));
-    expect(document.querySelectorAll('td[data-label="Source"]')).toHaveLength(0);
-    expect(document.querySelector('td[colspan="6"]')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(document.querySelector('td[data-label="Service"]')).toHaveTextContent('warranty exp 2099-01-01');
   });
 });
 
@@ -781,7 +738,7 @@ describe('Linked lead history preview', () => {
   });
   it('opens the exact linked record and preserves review mode', async () => {
     linkedFixture();
-    mount('/admin/pipeline?leadReview=1&leadStatus=estimate_viewed&leadSearch=QA&leadPage=3&source_name=Paid');
+    mount('/admin/pipeline?leadReview=1&leadStatus=estimate_viewed&leadSearch=QA&leadPage=2&source_name=Paid');
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect', exact: true }));
     expect(await screen.findByRole('region', { name: 'Linked lead history' })).toHaveTextContent('Primary record: Original Example');
     fireEvent.click(screen.getByRole('button', { name: 'Review record' }));
