@@ -195,10 +195,27 @@ describe('admin-dashboard /organic-traffic and /report-engagement routes', () =>
     expect(typeof res.body.fetched_at).toBe('string');
   });
 
-  test.each(['balance_unavailable', 'card_balance_unavailable'])('GET /cash-runway sends no card balance when the forecast reports %s', async (kind) => {
+  test.each([
+    ['balance_unavailable', {}], ['card_balance_unavailable', {}], ['card_not_in_feed', {}],
+    ['account_unavailable', { reason: 'login_required', account_type: null }],
+    ['account_unavailable', { reason: 'not_shared', account_type: 'card' }],
+  ])('GET /cash-runway sends a partial card total, never $0 owed, when the forecast reports %s', async (kind, detail) => {
+    const opening = async (owed) => {
+      mockLoadForecastInput.mockResolvedValueOnce({});
+      mockComputeForecast.mockReturnValueOnce({ opening: { bank_usd: 18500, card_owed_usd: owed, partial: true }, missing: [{ kind, ...detail }] });
+      return (await invokeGet('/cash-runway')).body.opening;
+    };
+    expect(await opening(0)).toEqual({ bank_usd: 18500, card_owed_usd: null, card_partial: true, partial: true });
+    expect(await opening(1100)).toEqual({ bank_usd: 18500, card_owed_usd: 1100, card_partial: true, partial: true });
+  });
+
+  test.each([
+    ['another gap in the forecast', { kind: 'draft_invoices' }],
+    ['a checking account the bank no longer shares', { kind: 'account_unavailable', reason: 'not_shared', account_type: 'bank' }],
+    ['a connection that only waits for a confirmation', { kind: 'account_unavailable', reason: 'needs_confirmation', account_type: null }],
+  ])('GET /cash-runway: $0 owed stays a real $0 beside %s', async (_name, gap) => {
     mockLoadForecastInput.mockResolvedValueOnce({});
-    mockComputeForecast.mockReturnValueOnce({ opening: { bank_usd: 18500, card_owed_usd: 0, partial: true }, missing: [{ kind }] });
-    const res = await invokeGet('/cash-runway');
-    expect(res.body.opening).toEqual({ bank_usd: 18500, card_owed_usd: null, partial: true });
+    mockComputeForecast.mockReturnValueOnce({ opening: { bank_usd: 18500, card_owed_usd: 0, partial: true }, missing: [gap] });
+    expect((await invokeGet('/cash-runway')).body.opening).toEqual({ bank_usd: 18500, card_owed_usd: 0, card_partial: false, partial: true });
   });
 });

@@ -1188,8 +1188,9 @@ async function queryEbitdaOverhead() {
 }
 
 async function queryEbitdaReferralRewards(monthStart) {
-  const { getSettings, referralAcquisitionCost } = require('../services/referral-engine');
-  const settings = await getSettings();
+  const { getLiveSettings, getSettings, referralAcquisitionCost } = require('../services/referral-engine');
+  // getSettings() answers a failed read with default amounts; only a missing row may use them.
+  const settings = await getLiveSettings() || await getSettings();
   const perConversion = (safeFloat(settings?.referrer_reward_cents) + safeFloat(settings?.referee_discount_cents)) / 100;
   const ids = (await db('ad_service_attribution')
     .where({ lead_source: 'referral', funnel_stage: 'completed' })
@@ -2439,13 +2440,14 @@ router.get('/cash-runway', requireFullAccess, cacheRoute(600), async (_req, res,
     const { loadForecastInput } = require('../services/cash-forecast/load');
     const { computeForecast } = require('../services/cash-forecast/engine');
     const forecast = computeForecast(await loadForecastInput());
-    // The engine counts a card balance it could not read as $0; the dashboard card must not show that as "owes nothing".
-    const cardUnread = forecast.missing.some(({ kind }) => kind === 'balance_unavailable' || kind === 'card_balance_unavailable');
+    // A card the forecast could not read is not in its total. $0 with a card missing means "not known", never "owes nothing".
+    const cardPartial = forecast.missing.some((gap) => ['balance_unavailable', 'card_balance_unavailable', 'card_not_in_feed'].includes(gap.kind)
+      || (gap.kind === 'account_unavailable' && gap.reason !== 'needs_confirmation' && gap.account_type !== 'bank'));
     res.json({
       fetched_at: new Date().toISOString(),
       today: forecast.today,
       window_end: forecast.window_end,
-      opening: cardUnread ? { ...forecast.opening, card_owed_usd: null } : forecast.opening,
+      opening: { ...forecast.opening, card_partial: cardPartial, card_owed_usd: forecast.opening.card_owed_usd || (cardPartial ? null : 0) },
       expected_available: forecast.expected_available,
       lowest: forecast.lowest,
     });

@@ -7,7 +7,15 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../middleware/staff-call-recording-privacy', () => ({ installStaffCallRecordingPrivacy: () => {} }));
-jest.mock('../services/referral-engine', () => ({ getSettings: async () => ({ referrer_reward_cents: 0, referee_discount_cents: 0 }), referralAcquisitionCost: async () => 0 }));
+// As in the real engine: getSettings() stands in default amounts for a failed read, getLiveSettings() throws.
+jest.mock('../services/referral-engine', () => ({
+  getSettings: async () => ({ referrer_reward_cents: 0, referee_discount_cents: 0 }),
+  getLiveSettings: async () => {
+    if (mockFailedTable === 'referral_program_settings') throw new Error('referral_program_settings is down');
+    return { referrer_reward_cents: 0, referee_discount_cents: 0 };
+  },
+  referralAcquisitionCost: async () => 0,
+}));
 
 const mockGates = { techOpenTimeLive: jest.fn(), techCostRatesLive: jest.fn() };
 jest.mock('../config/feature-gates', () => ({
@@ -117,7 +125,7 @@ describe('ebitda-bridge route and open time', () => {
   });
 
   test.each([
-    'ad_performance_daily', 'channel_fixed_costs', 'ad_service_attribution', 'company_financials', 'customers', 'job_costs as jc',
+    'ad_performance_daily', 'channel_fixed_costs', 'ad_service_attribution', 'referral_program_settings', 'company_financials', 'customers', 'job_costs as jc',
   ])('a failed %s read fails the card instead of showing a higher profit', async (table) => {
     mockFailedTable = table;
     const { status, body } = await bridge();

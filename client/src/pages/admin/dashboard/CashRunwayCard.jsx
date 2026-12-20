@@ -64,7 +64,7 @@ export default function CashRunwayCard({ data }) {
         <CashStat
           label="Card Balance Owed"
           value={fmtSignedMoney(data.opening.card_owed_usd)}
-          sub={cardKnown ? "open credit card balance" : "card feed unavailable"}
+          sub={!cardKnown ? "card feed unavailable" : data.opening.card_partial ? "partial card feed" : "open credit card balance"}
         />
         <CashStat {...booked} />
         <CashStat {...expected} />

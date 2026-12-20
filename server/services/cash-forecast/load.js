@@ -463,7 +463,7 @@ function poolFrom(cash) {
     poolAccounts: read.accounts.filter(usdOnly).map((a) => a.account_label).filter(Boolean),
     feedCards: cards.map((c) => c.account_label).filter(Boolean),
     facts: [
-      ...read.unavailable.map((u) => ({ kind: 'account_unavailable', institution: u.institution_name || null, reason: u.reason, mask: u.mask || null })),
+      ...read.unavailable.map((u) => ({ kind: 'account_unavailable', institution: u.institution_name || null, reason: u.reason, mask: u.mask || null, account_type: u.account_type || null })),
       ...(cash ? [] : [{ kind: 'balance_unavailable' }]),
       ...(cards.some((c) => !Number.isFinite(c.current)) ? [{ kind: 'card_balance_unavailable' }] : []),
     ],
