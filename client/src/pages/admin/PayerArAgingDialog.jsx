@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * Cross-payer AR aging ("AR by terms" + collections worklist) — Phase 2 P5 UI.
  *
@@ -150,8 +151,8 @@ export default function PayerArAgingDialog({ onClose, onSelectPayer }) {
                     <TR key={p.payer_id}>
                       <TD>
                         <Button
-                          variant="ghost"
-                          className="max-w-full justify-start text-left"
+                          variant="primary"
+                          className="w-full whitespace-normal [overflow-wrap:anywhere]"
                           onClick={(event) => {
                             event.currentTarget.focus({ preventScroll: true });
                             onSelectPayer?.(p.payer_id);
@@ -183,8 +184,8 @@ export default function PayerArAgingDialog({ onClose, onSelectPayer }) {
           </>
         )}
       </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>
+      <DialogFooter className="max-md:pb-[140px]">
+        <Button variant="ghost" className="w-full sm:w-auto" onClick={onClose}>
           Close
         </Button>
       </DialogFooter>

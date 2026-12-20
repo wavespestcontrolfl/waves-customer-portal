@@ -1,9 +1,13 @@
+// admin-ui-standard: v1
 // Check tender — Square-style per IMG_3864. Amount is for tracking only;
 // no actual processing happens (the customer hands over a physical check).
 // Fires /admin/invoices/:id/record-payment with method='check'. Checkout
 // mints the invoice before this sheet opens, so the check payment must mark
 // that invoice paid for AR and completion-SMS branching.
 
+import { useAdminPortalShellClass } from '../tech/fieldPortal';
+import { Button } from '../ui/Button';
+import { Input } from '../ui/Input';
 import useModalFocus from '../../hooks/useModalFocus';
 import { ArrowLeft } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -29,6 +33,7 @@ export default function MobileCheckTenderSheet({
   const [recorded, setRecorded] = useState(null);
   const finish = () => { onRecorded?.(recorded); onClose?.(); };
   const back = recorded ? finish : onClose;
+  const shellClass = useAdminPortalShellClass();
   const dialogRef = useModalFocus(true, () => { if (!saving) back?.(); });
 
   const amountText = `$${Number(amount || 0).toFixed(2)}`;
@@ -87,66 +92,54 @@ export default function MobileCheckTenderSheet({
 
   return (
     <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Check payment"
-      className={`fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white flex flex-col ${desktopVisible ? '' : 'md:hidden'}`}>
+      className={`${shellClass} fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}>
       <div
         className="flex items-center px-3 border-b border-hairline border-zinc-200"
         style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
-        <button
-          type="button"
+        <Button density="touch" variant="ghost" className="w-12 !px-0"
           onClick={back}
           disabled={saving} aria-label="Back"
-          className="flex items-center justify-center h-11 w-11 u-focus-ring text-zinc-900"
         >
           <ArrowLeft size={22} strokeWidth={2} />
-        </button>
+        </Button>
         <div className="flex-1 text-center font-medium text-zinc-900" style={{ fontSize: 16 }}>
           {amountText} Check
         </div>
-        <div className="w-11" />
+        <div className="w-12" />
       </div>
 
-      <div className="px-5 pt-6 pb-6" style={{ maxWidth: 560, width: '100%', alignSelf: 'center' }}>
+      <div className="mx-auto max-w-[560px] px-4 pt-5 pb-[calc(140px+env(safe-area-inset-bottom,0px))]">
         <p
           className="text-center text-ink-secondary"
-          style={{ fontSize: 15, lineHeight: 1.4, marginBottom: 20 }}
+          style={{ fontSize: 16, lineHeight: 1.4, marginBottom: 20 }}
         >
           Amount entered is for tracking purposes only. You will not receive a deposit for this transaction.
         </p>
 
-        <input
-          type="text" disabled={saving || !!recorded}
+        <Input
+          density="touch"
           value={note}
+          disabled={saving || !!recorded}
           onChange={(e) => setNote(e.target.value)}
+          aria-label="Optional Note"
           placeholder="Optional Note"
-          className="w-full border border-hairline border-zinc-200 rounded-sm text-zinc-900 outline-none"
-          style={{ padding: '16px 18px', fontSize: 16 }}
+          className="w-full !min-h-12"
         />
 
-        <button
-          type="button"
+        <Button density="touch" className="mt-4 w-full !min-h-12"
           onClick={recorded ? finish : handleRecord}
           disabled={saving}
-          className="w-full u-focus-ring disabled:opacity-60"
-          style={{
-            marginTop: 0,
-            padding: '18px 24px',
-            fontSize: 18,
-            fontWeight: 500,
-            background: '#111111',
-            color: '#FFFFFF',
-            border: 'none',
-          }}
         >
           {recorded ? 'Done' : saving ? 'Recording…' : 'Record Payment'}
-        </button>
+        </Button>
         {recorded && (
-          <div className="text-zinc-900" style={{ fontSize: 15, marginTop: 12, textAlign: 'center' }}>
+          <div className="text-zinc-900" style={{ fontSize: 16, marginTop: 12, textAlign: 'center' }}>
             Payment recorded. No receipt went out for this payment.
           </div>
         )}
         {error && (
-          <div className="text-alert-fg" style={{ fontSize: 13, marginTop: 10, textAlign: 'center' }}>
+          <div className="text-alert-fg" style={{ fontSize: 14, marginTop: 10, textAlign: 'center' }}>
             {error}
           </div>
         )}
