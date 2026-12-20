@@ -12,6 +12,7 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
+const { dateOnlyString, addDateOnlyDays } = require('../../utils/date-only');
 
 // Lazy-load googleapis (~71MB) — only when first GSC method is called
 let google;
@@ -204,6 +205,57 @@ const SERVICE_PATTERNS = {
   tree_shrub: /tree|shrub|palm|ornamental/i,
   specialty: /bed\s*bug|flea|tick|wasp|bee|hornet|fire\s*ant/i,
 };
+
+function resolveCompleteGscWindow(maxSyncedDate, periodDays = 28, now = new Date()) {
+  const days = Math.max(1, Number(periodDays) || 28);
+  const today = etDateString(now);
+  const yesterday = etDateString(addETDays(now, -1));
+  const latest = dateOnlyString(maxSyncedDate);
+  const hasSyncedData = Boolean(latest && latest < today);
+  const until = hasSyncedData ? latest : yesterday;
+  const since = addDateOnlyDays(until, 1 - days);
+  const prevUntil = addDateOnlyDays(since, -1);
+  const prevSince = addDateOnlyDays(since, -days);
+  return { days, since, until, prevSince, prevUntil, completeWindow: true, hasSyncedData };
+}
+
+function applyUpperBound(query, until) {
+  return until ? query.where('date', '<=', until) : query;
+}
+
+// A day counts only if every property contributing to either window synced.
+function domainCoverage(current, previous) {
+  const domains = new Set([...current, ...previous].map((row) => normalizeDomain(row.domain)));
+  function completeDays(rows) {
+    const byDate = new Map();
+    for (const row of rows) {
+      const day = dateOnlyString(row.date);
+      if (!day) continue;
+      if (!byDate.has(day)) byDate.set(day, new Set());
+      byDate.get(day).add(normalizeDomain(row.domain));
+    }
+    return [...byDate.values()].filter((sites) => sites.size === domains.size).length;
+  }
+  return { syncedDays: completeDays(current), previousSyncedDays: completeDays(previous) };
+}
+
+async function resolveSummaryWindow(periodDays, domain, options) {
+  if (!options?.completeWindow) {
+    return {
+      completeWindow: false,
+      since: etDateString(addETDays(new Date(), -periodDays)),
+      until: null,
+      prevSince: etDateString(addETDays(new Date(), -periodDays * 2)),
+      prevUntil: null,
+    };
+  }
+  const now = options.now || new Date();
+  const maxRow = await applyDomainFilter(
+    db('gsc_performance_daily').where('device', 'all').where('date', '<', etDateString(now)),
+    domain,
+  ).max('date as max_date').first();
+  return resolveCompleteGscWindow(maxRow?.max_date, periodDays, now);
+}
 
 class SearchConsoleService {
   constructor() {
@@ -710,14 +762,14 @@ class SearchConsoleService {
    * @param {number} periodDays — number of days to look back
    * @param {string|null} domain — filter to a specific domain (e.g., 'bradentonflpestcontrol.com'), or null for all/default
    */
-  async getPerformanceSummary(periodDays = 28, domain = null) {
-    const since = etDateString(addETDays(new Date(), -periodDays));
-    const prevSince = etDateString(addETDays(new Date(), -periodDays * 2));
+  async getPerformanceSummary(periodDays = 28, domain = null, options = {}) {
+    const window = await resolveSummaryWindow(periodDays, domain, options);
+    const { since, until, prevSince } = window;
 
     // Current period sitewide
-    const current = await applyDomainFilter(db('gsc_performance_daily')
+    const current = await applyUpperBound(applyDomainFilter(db('gsc_performance_daily')
       .where('date', '>=', since)
-      .where('device', 'all'), domain);
+      .where('device', 'all'), domain), until);
 
     const previous = await applyDomainFilter(db('gsc_performance_daily')
       .where('date', '>=', prevSince)
@@ -740,8 +792,8 @@ class SearchConsoleService {
     prev.ctr = prev.impressions > 0 ? prev.clicks / prev.impressions : 0;
 
     // Top queries
-    const topQueries = await applyDomainFilter(db('gsc_queries')
-      .where('date', '>=', since), domain)
+    const topQueries = await applyUpperBound(applyDomainFilter(db('gsc_queries')
+      .where('date', '>=', since), domain), until)
       .select('query', 'is_branded', 'service_category', 'city_target')
       .sum('clicks as clicks')
       .sum('impressions as impressions')
@@ -751,8 +803,8 @@ class SearchConsoleService {
       .limit(50);
 
     // Top pages
-    const topPages = await applyDomainFilter(db('gsc_pages')
-      .where('date', '>=', since), domain)
+    const topPages = await applyUpperBound(applyDomainFilter(db('gsc_pages')
+      .where('date', '>=', since), domain), until)
       .select('page_url', 'page_type', 'service_category', 'city_target')
       .sum('clicks as clicks')
       .sum('impressions as impressions')
@@ -762,8 +814,8 @@ class SearchConsoleService {
       .limit(30);
 
     // Segment split: SWFL local buyer/service pages vs regular blog vs Huntsman Spider (national)
-    const curSegmentPages = await applyDomainFilter(db('gsc_pages')
-      .where('date', '>=', since), domain)
+    const curSegmentPages = await applyUpperBound(applyDomainFilter(db('gsc_pages')
+      .where('date', '>=', since), domain), until)
       .select('page_url')
       .sum('clicks as clicks')
       .sum('impressions as impressions')
@@ -786,8 +838,8 @@ class SearchConsoleService {
     };
 
     // Device breakdown
-    const devices = await applyDomainFilter(db('gsc_performance_daily')
-      .where('date', '>=', since), domain)
+    const devices = await applyUpperBound(applyDomainFilter(db('gsc_performance_daily')
+      .where('date', '>=', since), domain), until)
       .whereNot('device', 'all')
       .select('device')
       .sum('clicks as clicks')
@@ -795,8 +847,8 @@ class SearchConsoleService {
       .groupBy('device');
 
     // Page 2 opportunities (positions 4-15)
-    const opportunities = await applyDomainFilter(db('gsc_queries')
-      .where('date', '>=', since), domain)
+    const opportunities = await applyUpperBound(applyDomainFilter(db('gsc_queries')
+      .where('date', '>=', since), domain), until)
       .where('is_branded', false)
       .select('query', 'service_category', 'city_target')
       .sum('clicks as clicks')
@@ -857,7 +909,7 @@ class SearchConsoleService {
       declining,
       cwv,
       indexIssues,
-      period: { days: periodDays, since },
+      period: window.completeWindow ? { ...window, ...domainCoverage(current, previous) } : { days: periodDays, since },
     };
   }
 
@@ -897,4 +949,6 @@ module.exports._internals = {
   gscRequestOptions,
   classifyGscPageSegment,
   summarizeGscSegments,
+  resolveCompleteGscWindow,
+  domainCoverage,
 };

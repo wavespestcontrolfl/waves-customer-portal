@@ -12,6 +12,7 @@ const { scopeToProspects } = require('./lead-statuses');
 const { WAVES_LOCATIONS } = require('../config/locations');
 const { whereLiveCustomer, CONVERSION_DATE_SQL } = require('./customer-stages');
 const { etDateString, etMonthStart, etMonthEnd, etWeekStart, addETDays } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 
 function som() { return etMonthStart(); }
 function today() { return etDateString(); }
@@ -238,6 +239,49 @@ function buildOpsLine(kpis) {
   return line;
 }
 
+// Report unavailable separately from a recorded zero. SUM on an empty set
+// is null. Google may credit a fraction of a conversion to one campaign.
+function adsTotals(from, to) {
+  return db('ad_performance_daily').where('date', '>=', from).where('date', '<=', to)
+    .select(db.raw('SUM(cost) as spend'), db.raw('SUM(clicks) as clicks'),
+      db.raw('SUM(conversions) as conversions'), db.raw('SUM(impressions) as impressions')).first();
+}
+
+function summarizeAds(row) {
+  const spend = toFiniteOrNull(row?.spend);
+  const conversions = toFiniteOrNull(row?.conversions);
+  return {
+    available: spend != null,
+    spend, conversions,
+    clicks: toFiniteOrNull(row?.clicks),
+    impressions: toFiniteOrNull(row?.impressions),
+    cpa: spend != null && conversions > 0 ? Math.round(spend / conversions) : null,
+  };
+}
+
+async function getAdsPerformance() {
+  const now = new Date();
+  const weekStart = etDateString(addETDays(now, -7));
+  const weekEnd = etDateString(addETDays(now, -1));
+  const monthStart = etMonthStart(now);
+  const todayDate = etDateString(now);
+  const [weekRow, monthRow, advisor] = await Promise.all([
+    adsTotals(weekStart, weekEnd), adsTotals(monthStart, todayDate),
+    db('ad_advisor_reports').orderBy('date', 'desc').orderBy('created_at', 'desc').first('grade', 'date'),
+  ]);
+  const week = summarizeAds(weekRow);
+  const month = summarizeAds(monthRow);
+  return {
+    weekWindow: { from: weekStart, to: weekEnd, days: 7, label: '7 complete ET days ending yesterday' },
+    monthWindow: { from: monthStart, to: todayDate },
+    weekDataAvailable: week.available, monthDataAvailable: month.available,
+    weekSpend: week.spend, weekClicks: week.clicks, weekConversions: week.conversions,
+    weekImpressions: week.impressions, weekCPA: week.cpa,
+    monthSpend: month.spend, monthConversions: month.conversions, monthCPA: month.cpa,
+    advisorGrade: advisor?.grade || null, advisorDate: dateOnlyString(advisor?.date),
+  };
+}
+
 async function executeBITool(toolName, input) {
   switch (toolName) {
 
@@ -412,40 +456,8 @@ async function executeBITool(toolName, input) {
       };
     }
 
-    case 'get_ads_performance': {
-      const monday = mondayThisWeek();
-      const somDate = som();
-
-      const [weekPerf, monthPerf, advisor] = await Promise.all([
-        db('ad_performance_daily').where('date', '>=', monday)
-          .select(db.raw('SUM(cost) as spend'), db.raw('SUM(clicks) as clicks'), db.raw('SUM(conversions) as conversions'), db.raw('SUM(impressions) as impressions')).first(),
-        db('ad_performance_daily').where('date', '>=', somDate)
-          .select(db.raw('SUM(cost) as spend'), db.raw('SUM(conversions) as conversions')).first(),
-        db('ai_audits').where('audit_type', 'campaign_advisor').orderBy('audit_date', 'desc').first(),
-      ]);
-
-      const weekSpend = parseFloat(weekPerf?.spend || 0);
-      const weekConversions = parseInt(weekPerf?.conversions || 0);
-      const monthSpend = parseFloat(monthPerf?.spend || 0);
-      const monthConversions = parseInt(monthPerf?.conversions || 0);
-
-      let advisorGrade = null;
-      try {
-        const data = typeof advisor?.report_data === 'string' ? JSON.parse(advisor.report_data) : advisor?.report_data;
-        advisorGrade = data?.grade || null;
-      } catch {}
-
-      return {
-        weekSpend,
-        weekClicks: parseInt(weekPerf?.clicks || 0),
-        weekConversions,
-        weekCPA: weekConversions > 0 ? Math.round(weekSpend / weekConversions) : null,
-        monthSpend,
-        monthConversions,
-        monthCPA: monthConversions > 0 ? Math.round(monthSpend / monthConversions) : null,
-        advisorGrade,
-      };
-    }
+    case 'get_ads_performance':
+      return getAdsPerformance();
 
     case 'get_review_snapshot': {
       const weekAgo = daysAgo(7);
