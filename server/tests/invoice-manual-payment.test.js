@@ -543,7 +543,7 @@ describe('recordManualPayment — settlement', () => {
     settle(openInvoice());
     ReceiptDeliveryQueue.claimReceiptJobForOperatorSend.mockResolvedValueOnce({ alreadySent: true });
     const out = await recordManualPayment('inv-1', { method: 'cash' });
-    expect(out.receipt).toEqual({ email: { ok: false, error: 'receipt already sent' }, sms: null });
+    expect(out.receipt).toEqual({ alreadySent: true });
     expect(sendReceiptEmail).not.toHaveBeenCalled();
     expect(InvoiceService.sendReceipt).not.toHaveBeenCalled();
   });

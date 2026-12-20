@@ -946,16 +946,20 @@ export function batchSendToast(result, noun) {
   const voided = (result.settled || []).filter(
     (row) => row.code === "INVOICE_VISIT_TERMINAL",
   ).length;
+  const unsure = (result.skipped || []).filter(
+    (row) => row.reason === "receipt_may_have_arrived",
+  ).length;
   const rest = [
     [(result.settled_count || 0) - voided, "settled — nothing due"],
     [voided, "voided — the visit never happened"],
     [result.held_count, "held for review"],
     [
-      result.skipped_count,
+      (result.skipped_count || 0) - unsure,
       noun === "receipt"
         ? "skipped — already sent, sending now or not paid"
         : "skipped — already sent or on its way",
     ],
+    [unsure, "not sent again — the last one may have arrived"],
     [result.failed_count, "failed"],
   ].filter(([count]) => count > 0);
   return (
@@ -1536,8 +1540,10 @@ function noticeMetaLine(n) {
     : "";
   return `${noticeMemoLine(n)}${when}${noticeEmailTag(n)}`;
 }
-function noticeApplyReceiptNote(receipt) {
+export function noticeApplyReceiptNote(receipt) {
   if (receipt == null) return " — receipt unknown, check the invoice";
+  if (receipt.queued) return " — receipt on its way";
+  if (receipt.alreadySent) return " — receipt already sent";
   const legs = [receipt.email?.ok && "email", receipt.sms?.ok && "SMS"].filter(Boolean).join(" + ");
   return legs ? ` — receipt sent (${legs})` : " — receipt not delivered";
 }
@@ -2078,8 +2084,7 @@ function InvoiceList({
   useEffect(() => {
     load();
   }, [load, refreshKey, listReloadKey]);
-  // For finished actions: `load` itself would bring back the rows of the section they were started in.
-  const reload = () => setListReloadKey((key) => key + 1);
+  const reload = () => setListReloadKey((key) => key + 1); // after an action: the section on screen, not the one it started in
 
   // Keep expanded invoice detail in the URL so notification links, mobile
   // back navigation, and refresh all restore the same row. A deep-linked
@@ -2810,9 +2815,7 @@ function InvoiceList({
               <Button
                 type="button"
                 onClick={reload}
-                style={{
-                  marginTop: 12,
-                }}
+                style={{ marginTop: 12 }}
                 variant={"secondary"}
                 onClickCapture={(event) =>
                   event.currentTarget.focus({
@@ -4787,6 +4790,7 @@ export function invoiceSentToast(res, requested) {
 export function paymentRecordedToast(receipt, requested) {
   if (!receipt) return ["Payment recorded", "ok"];
   if (receipt.queued) return ["Payment recorded · receipt on its way", "ok"];
+  if (receipt.alreadySent) return ["Payment recorded · receipt already sent", "ok"];
   const { sent, problems } = receiptDeliveryOutcome(receipt, requested);
   const headline = sent.length
     ? `Payment recorded · receipt sent (${sent.join(" + ")})`
