@@ -197,8 +197,8 @@ describe('admin-dashboard /organic-traffic and /report-engagement routes', () =>
 
   test.each([
     ['balance_unavailable', {}], ['card_balance_unavailable', {}], ['card_not_in_feed', {}],
-    ['account_unavailable', { reason: 'login_required', account_type: null }],
-    ['account_unavailable', { reason: 'not_shared', account_type: 'card' }],
+    ['account_unavailable', { reason: 'login_required', cash_kind: null }],
+    ['account_unavailable', { reason: 'not_shared', cash_kind: 'owed' }],
   ])('GET /cash-runway sends a partial card total, never $0 owed, when the forecast reports %s', async (kind, detail) => {
     const opening = async (owed) => {
       mockLoadForecastInput.mockResolvedValueOnce({});
@@ -211,8 +211,8 @@ describe('admin-dashboard /organic-traffic and /report-engagement routes', () =>
 
   test.each([
     ['another gap in the forecast', { kind: 'draft_invoices' }],
-    ['a checking account the bank no longer shares', { kind: 'account_unavailable', reason: 'not_shared', account_type: 'bank' }],
-    ['a connection that only waits for a confirmation', { kind: 'account_unavailable', reason: 'needs_confirmation', account_type: null }],
+    ['a checking account the bank no longer shares', { kind: 'account_unavailable', reason: 'not_shared', cash_kind: 'cash' }],
+    ['a connection that only waits for a confirmation', { kind: 'account_unavailable', reason: 'needs_confirmation', cash_kind: null }],
   ])('GET /cash-runway: $0 owed stays a real $0 beside %s', async (_name, gap) => {
     mockLoadForecastInput.mockResolvedValueOnce({});
     mockComputeForecast.mockReturnValueOnce({ opening: { bank_usd: 18500, card_owed_usd: 0, partial: true }, missing: [gap] });

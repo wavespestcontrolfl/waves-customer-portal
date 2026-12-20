@@ -108,6 +108,8 @@ describe("FillOpenHoursPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /Fill Open Hours/i }));
     const notice = await screen.findByRole("alert");
     expect(notice).toHaveTextContent("Expired quotes and lapsed customers could not be checked.");
+    expect(screen.getByRole("button", { name: "Viewed expired" })).toBeInTheDocument(); // not "(0)"
+    expect(screen.getByRole("button", { name: "Lapsed / one-time" })).toBeInTheDocument();
     expect(screen.queryByText(/No close fit matched this block yet/i)).not.toBeInTheDocument();
     fireEvent.click(within(notice).getByRole("button"));
     await waitFor(() => {

@@ -123,6 +123,7 @@ describe('readCashBalances', () => {
       stored({ account_id: 'acc-off', mask: '2222', enabled: false }),
       stored({ account_id: 'acc-card', mask: '3333', name: 'Synthetic Card', account_label: 'Synthetic Card', account_type: 'card', plaid_type: 'credit' }),
       stored({ account_id: 'acc-missing', mask: '4444' }),
+      stored({ account_id: 'acc-card-as-bank', mask: '6666', plaid_type: 'credit' }), // a card, whatever the import setting says
       stored({ plaid_item_id: 'other-item', account_id: 'acc-other', mask: '5555' }),
     ];
     plaid.getAccounts.mockResolvedValue({
@@ -137,7 +138,10 @@ describe('readCashBalances', () => {
     expect(plaid.getAccounts).toHaveBeenCalledTimes(1);
     expect(plaid.getAccounts).toHaveBeenCalledWith('access-token-1');
     // acc-missing is enabled but the bank no longer lists it: named, not silently dropped.
-    expect(out.unavailable).toEqual([{ institution_name: 'Synthetic Bank', reason: 'not_shared', mask: '4444', account_type: 'bank' }]);
+    expect(out.unavailable).toEqual([
+      { institution_name: 'Synthetic Bank', reason: 'not_shared', mask: '4444', account_type: 'bank', cash_kind: 'cash' },
+      { institution_name: 'Synthetic Bank', reason: 'not_shared', mask: '6666', account_type: 'bank', cash_kind: 'owed' },
+    ]);
     expect(out.accounts).toEqual([{
       name: 'Synthetic Checking', mask: '1111', account_label: 'Synthetic Checking', account_type: 'bank',
       available: 100.5, current: 120, currency: 'USD', balance_as_of: '2026-11-05T13:00:00Z',

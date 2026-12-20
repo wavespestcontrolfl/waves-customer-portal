@@ -87,11 +87,12 @@ export default function FillOpenHoursPanel() {
   const winbackAll = blocks.flatMap((b) => (Array.isArray(b.winbackCandidates) ? b.winbackCandidates : []));
   const expiredCount = winbackAll.filter((item) => item.kind === "expired_quote").length;
   const lapsedCount = winbackAll.filter((item) => item.kind === "lapsed_customer").length;
+  const count = (n) => (winbackFailed ? "" : ` (${n})`); // a failed check is not "(0)"
   const filterOptions = [
     { key: "all", label: "All" },
     { key: "open", label: "Open fits" },
-    { key: "expired_quote", label: `Viewed expired (${expiredCount})` },
-    { key: "lapsed_customer", label: `Lapsed / one-time (${lapsedCount})` },
+    { key: "expired_quote", label: `Viewed expired${count(expiredCount)}` },
+    { key: "lapsed_customer", label: `Lapsed / one-time${count(lapsedCount)}` },
   ];
 
   return (

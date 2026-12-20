@@ -396,6 +396,20 @@ describe('dashboard request recovery', () => {
     expect(result.current.refreshing).toBe(false);
   });
 
+  it('asks for a fresh read on "Try again", since the cached answer can hold the failed part, and not on the minute refresh', async () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useDashboardData('today', 'period=mtd'));
+    await settle();
+    const modes = () => [...new Set(adminFetch.mock.calls.map(([, options]) => options.cache === 'reload'))];
+    expect(modes()).toEqual([false]);
+    adminFetch.mockClear();
+    await act(async () => result.current.refresh());
+    expect(modes()).toEqual([true]);
+    adminFetch.mockClear();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(modes()).toEqual([false]);
+  });
+
   it('treats malformed operational feeds as unavailable rather than empty', async () => {
     adminFetch.mockResolvedValue({});
     const { result } = renderHook(() => useDashboardData('today', 'period=mtd'));

@@ -294,7 +294,7 @@ describe('loadForecastInput', () => {
       readCashBalances: async () => ({ accounts: [{ account_label: 'chk-a', currency: 'USD', available: null, current: null }], cards: [], unavailable: [{ institution_name: 'Bank', reason: 'login_required' }] }),
     });
     expect(partial.opening).toEqual({ bankUsd: null, cardOwedUsd: 0, partial: true });
-    expect(partial.missing).toContainEqual({ kind: 'account_unavailable', institution: 'Bank', reason: 'login_required', mask: null, account_type: null });
+    expect(partial.missing).toContainEqual({ kind: 'account_unavailable', institution: 'Bank', reason: 'login_required', mask: null, cash_kind: null });
   });
 
   test('a failed cash or Stripe read degrades to a missing-data line, not a crash', async () => {
