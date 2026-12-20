@@ -109,7 +109,7 @@ function reviewStatus(review) {
 function ReviewEvidence({ review }) {
   if (review?.status !== "verified" || !(review.source || review.reviewed_at || review.evidence)) return null;
   return (
-    <div className="mt-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-2.5 text-14 text-ink-secondary">
+    <div className="mt-2 rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3 text-14 text-ink-secondary">
       <div>
         Verified by {SOURCE_LABELS[review.source] || "staff review"}
         {review.reviewed_at ? ` on ${formatETDateTime(review.reviewed_at, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}` : ""}
@@ -143,7 +143,7 @@ function ReviewSummary({ record, draftActive, onSelectCustomer }) {
       </div>
       <div className="mt-1 text-14 text-ink-secondary">{help}</div>
       <ReviewEvidence review={record.review} />
-      {record.next_visit_date && <div className="mt-1 text-14 text-ink-tertiary">Next visit: {formatETDateOnly(record.next_visit_date, { month: "short", day: "numeric", year: "numeric" })}</div>}
+      {record.next_visit_date && <div className="mt-1 text-14 text-ink-secondary">Next visit: {formatETDateOnly(record.next_visit_date, { month: "short", day: "numeric", year: "numeric" })}</div>}
     </>
   );
 }
@@ -152,15 +152,15 @@ function ReviewSummary({ record, draftActive, onSelectCustomer }) {
 // completed visit. "Use the truck's spot" only fills the verify form; staff still confirm. "Dismiss" says the pin is right.
 function PinSuggestion({ suggestion, disabled, busy, onUse, onDismiss }) {
   return (
-    <div className="mt-2 rounded-sm border-hairline border-zinc-300 bg-zinc-50 p-3" data-testid="pin-suggestion">
+    <div className="mt-2 rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3" data-testid="pin-suggestion">
       <div className="text-14 font-medium text-zinc-900">The truck parked away from this pin</div>
       <div className="mt-1 text-14 text-ink-secondary">
         On {formatETDateOnly(suggestion.visit_date, { month: "short", day: "numeric", year: "numeric" })} the truck stood about {suggestion.stop_minutes} minutes,
         {" "}{suggestion.distance_m} m from the saved pin, and never stopped within arrival range of it.
       </div>
-      <div className="flex flex-wrap gap-2 mt-2">
-        <Button variant="secondary" disabled={disabled || busy} onClick={onUse}>Use the truck&apos;s spot</Button>
-        <Button variant="secondary" disabled={disabled || busy} loading={busy} onClick={onDismiss}>Dismiss</Button>
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:flex">
+        <Button className="w-full sm:w-auto" disabled={disabled || busy} onClick={onUse}>Use the truck&apos;s spot</Button>
+        <Button variant="ghost" className="w-full sm:w-auto" disabled={disabled || busy} loading={busy} onClick={onDismiss}>Dismiss</Button>
       </div>
     </div>
   );
@@ -170,12 +170,13 @@ function ReviewActions({ record, disabled, saving, onEdit, onResolve }) {
   const [confirm, confirmDialog] = useConfirmDialog();
   const retryAvailable = record.review?.status === "provider_unavailable" && !hasCompletePin(record.customer);
   return (
-    <div className="flex flex-wrap gap-2 mt-2">
-      <Button variant="secondary" disabled={disabled} onClick={onEdit}>Review location</Button>
-      {retryAvailable && <Button variant="secondary" disabled={disabled} loading={saving} onClick={() => onResolve({ revision: record.revision, action: "retry" })}>Retry saved address</Button>}
+    <div className="mt-3 grid grid-cols-2 gap-2 sm:flex">
+      <Button className="w-full only:col-span-2 sm:w-auto" disabled={disabled} onClick={onEdit}>Review location</Button>
+      {retryAvailable && <Button className="w-full sm:w-auto" disabled={disabled} loading={saving} onClick={() => onResolve({ revision: record.revision, action: "retry" })}>Retry saved address</Button>}
       {canRevokePin(record) && (
         <Button
-          variant="secondary"
+          variant="ghost"
+          className="w-full sm:w-auto"
           disabled={disabled}
           loading={saving}
           onClick={async () => {
@@ -589,7 +590,6 @@ function ReviewContents({ customerId, onSelectCustomer, model }) {
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div role="alert" className="text-14 text-alert-fg">{panelError}</div>
           <Button
-            variant="secondary"
             // retryingProfileRefresh is only ever set while profileRefreshPending
             // is also true (it's set inside the branch below that requires it) —
             // no need to re-check that here.
@@ -634,8 +634,8 @@ function ReviewContents({ customerId, onSelectCustomer, model }) {
         <div className="pt-3 border-t border-hairline border-zinc-200 flex flex-wrap items-center justify-between gap-2 text-14 text-ink-secondary">
           <span>Showing {offset + 1}–{Math.min(offset + state.records.length, state.total)} of {state.total}</span>
           <div className="flex gap-2">
-            <Button variant="secondary" disabled={offset === 0 || Boolean(savingId) || Boolean(activeId)} onClick={() => setOffset((value) => Math.max(0, value - PAGE_SIZE))}>Previous</Button>
-            <Button variant="secondary" disabled={offset + PAGE_SIZE >= state.total || Boolean(savingId) || Boolean(activeId)} onClick={() => setOffset((value) => value + PAGE_SIZE)}>Next</Button>
+            <Button variant="ghost" disabled={offset === 0 || Boolean(savingId) || Boolean(activeId)} onClick={() => setOffset((value) => Math.max(0, value - PAGE_SIZE))}>Previous</Button>
+            <Button variant="ghost" disabled={offset + PAGE_SIZE >= state.total || Boolean(savingId) || Boolean(activeId)} onClick={() => setOffset((value) => value + PAGE_SIZE)}>Next</Button>
           </div>
         </div>
       )}
