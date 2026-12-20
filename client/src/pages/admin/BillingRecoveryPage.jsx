@@ -130,9 +130,9 @@ const isStatusOnly = (visit) => visit.leak_kind === "completed_no_service_record
 const isPartPaid = (visit) => !!visit.review_reasons?.includes("partial_prepay");
 
 // The step that moves a visit on. The order matters: nothing that makes an invoice
-// until the check for another bill works, then the visit's own completion, which
-// takes a part payment off by itself. A finished part-paid visit needs an invoice
-// made by hand, unless a prepay bill covers it.
+// until the check for another bill works, then the visit's own completion. A
+// finished part-paid visit needs an invoice made by hand, unless a prepay bill
+// covers it.
 function nextStep(visit) {
   if (visit.review_reasons?.includes("coverage_unchecked")) return "check";
   if (isStatusOnly(visit)) return "complete";
@@ -207,9 +207,10 @@ function VisitRow({ visit, busy, billing, onBill, onCheckAgain, onFree, onElsewh
             Prepay bill {visit.prepay_invoice_number} covers this visit — mark it billed elsewhere on that bill, do not bill it again
           </div>
         )}
-        {nextStep(visit) === "by-hand" && (
+        {/* Neither a hand-made invoice nor a backdated closeout takes the payment off by itself. */}
+        {isPartPaid(visit) && (
           <div className="text-ui-caption text-alert-fg mt-1">
-            {formatMoney(visit.prepaid)} of this visit is already paid — take it off the invoice you make in Invoices
+            {formatMoney(visit.prepaid)} of this visit is already paid — check that its invoice takes it off
           </div>
         )}
         <ReviewTags visit={visit} />

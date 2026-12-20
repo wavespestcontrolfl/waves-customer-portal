@@ -174,11 +174,9 @@ describe("BillingRecoveryPage create draft step", () => {
     renderPage();
     const row = within(await screen.findByRole("table", { name: "Needs review visits" }));
     expect([...row.queryAllByRole("link"), ...row.queryAllByRole("button")].map((step) => step.textContent)).toEqual(steps);
-    // A hand-made invoice does not take the payment off by itself, so the row says to.
-    const byHand = steps.includes("Open invoices");
     expect(row.queryAllByText(/is already paid/).map((hint) => hint.textContent))
-      .toEqual(byHand ? ["$50.00 of this visit is already paid — take it off the invoice you make in Invoices"] : []);
-    if (byHand) expect(row.getByRole("link")).toHaveAttribute("href", "/admin/invoices?customerId=customer-2");
+      .toEqual(extra.prepaid ? ["$50.00 of this visit is already paid — check that its invoice takes it off"] : []);
+    if (steps[0] === "Open invoices") expect(row.getByRole("link")).toHaveAttribute("href", "/admin/invoices?customerId=customer-2");
     if (steps[0] === "Open customer") expect(row.getByRole("link")).toHaveAttribute("href", "/admin/customers?customerId=customer-2");
   });
 
