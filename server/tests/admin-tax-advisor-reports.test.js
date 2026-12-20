@@ -82,6 +82,7 @@ jest.mock('../services/stripe-banking', () => ({ reconcilePayout: jest.fn() }));
 jest.mock('../services/job-costing', () => ({ calculateJobCost: jest.fn() }));
 jest.mock('../services/tax-deadline-reminders', () => ({ closeBellsForFiling: jest.fn(async () => 0) }));
 jest.mock('../services/tax-advisor', () => ({
+  gatherFinancialSnapshot: async () => ({ ytdRevenue: 405, ytdTaxCollected: 29, ytdExpenses: 35, ytdDeductibleExpenses: 20, expenseCount: 1 }),
   generateWeeklyReport: (...args) => mockGenerateWeeklyReport(...args),
 }));
 
@@ -288,6 +289,16 @@ describe('GET /admin/tax/advisor/alerts & /dashboard legacy alert filtering', ()
     });
     expect(dash.latestReport.summary).toMatch(/Unverified legacy data-only report/i);
     expect(dash.latestReport.summary).not.toContain('Revenue: $0');
+
+    const { executeTaxTool } = require('../services/intelligence-bar/tax-tools');
+    const history = await executeTaxTool('get_advisor_alerts', { status: 'all' });
+    expect(history.counts).toEqual(body.counts);
+    expect(history.alerts.map((a) => a.type).sort()).toEqual(['compliance', 'savings']);
+    const overview = await executeTaxTool('get_tax_dashboard', {});
+    expect(overview.latest_report).toEqual(dash.latestReport);
+    expect(overview.pending_alerts).toBe(1);
+    expect(overview.ytd_revenue).toBe(405);
+    expect(overview.expenses.deductible).toBe(20);
   });
 });
 

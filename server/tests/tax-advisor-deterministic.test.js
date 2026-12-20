@@ -28,6 +28,7 @@ const mockDb = jest.fn((table) => {
     whereNotIn(...args) { dbState.whereClauses.push({ table, op: 'whereNotIn', args }); return q; },
     whereIn(...args) { dbState.whereClauses.push({ table, op: 'whereIn', args }); return q; },
     join() { return q; },
+    leftJoin() { return q; },
     select() { return q; },
     sum() { return q; },
     count() { return q; },
@@ -48,11 +49,12 @@ const mockDb = jest.fn((table) => {
     },
     first() {
       if (dbState.failTables.has(table)) return Promise.reject(new Error(`${table} failed`));
-      if (table === 'expenses') return Promise.resolve(dbState.expensesRow);
+      if (table === 'stripe_sync_state') return Promise.resolve(dbState.balanceSync);
       return Promise.resolve(null);
     },
     then(resolve, reject) {
       if (dbState.failTables.has(table)) return Promise.reject(new Error(`${table} failed`)).then(resolve, reject);
+      if (table === 'expenses') return Promise.resolve([dbState.expensesRow]).then(resolve, reject);
       if (table === 'tax_filing_calendar') return Promise.resolve(dbState.deadlines).then(resolve, reject);
       if (table === 'tax_advisor_alerts' && dbState.failAlertSync) {
         return Promise.reject(new Error('alert query failed')).then(resolve, reject);
@@ -109,6 +111,7 @@ beforeEach(() => {
   dbState.whereClauses = [];
   dbState.inserts = [];
   dbState.updates = [];
+  dbState.balanceSync = { last_sync_at: '2099-01-01T12:00:00Z' };
   delete process.env.GATE_PNL_PAY_RUN_WAGES;
   dbState.deadlines = [];
   dbState.expensesRow = { total: '0', deductible: '0', count: '0' };
@@ -158,14 +161,13 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     expect(mockAnthropicCreate).not.toHaveBeenCalled();
     expect(mockRecordOwnerAlert).not.toHaveBeenCalled();
     expect(dbState.tablesQueried).not.toContain('revenue_daily');
-    expect(mockPaidRevenueForWindow).toHaveBeenCalledWith(mockDb, '2026-01-01', '2026-04-20');
-    expect(mockSalesTaxCollectedForWindow).toHaveBeenCalledWith(mockDb, '2026-01-01', '2026-04-20');
+    expect(mockPaidRevenueForWindow).toHaveBeenCalledWith(mockDb, '2026-01-01', '2026-04-19');
+    expect(mockSalesTaxCollectedForWindow).toHaveBeenCalledWith(mockDb, '2026-01-01', '2026-04-19');
 
     // Expenses bounded to YTD expense_date window
     const expBetween = dbState.whereClauses.filter((w) => w.table === 'expenses' && w.op === 'whereBetween');
     expect(expBetween.map((w) => w.args)).toEqual([
-      ['expense_date', ['2026-01-01', '2026-04-20']],
-      ['expenses.expense_date', ['2026-01-01', '2026-04-20']],
+      ['expenses.expense_date', ['2026-01-01', '2026-04-19']],
     ]);
 
     // Includes filings due today and extended future filings via ET calendar date string
@@ -179,7 +181,7 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     expect(report.financial_snapshot).toMatchObject({
       reportSource: 'verified_records',
       windowStart: '2026-01-01',
-      windowEnd: '2026-04-20',
+      windowEnd: '2026-04-19',
       ytdRevenue: 10000,
       ytdTaxCollected: 700.5,
       ytdExpenses: 2500.25,
@@ -261,10 +263,42 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     mockTotals.mockResolvedValue({ total: 250.29 });
     dbState.expensesRow = { total: '110.03', deductible: '101.11', count: '4' };
     const snap = await TaxAdvisor.gatherFinancialSnapshot();
-    expect(mockDb.raw).toHaveBeenCalledWith(expect.stringContaining('LEAST(amount, GREATEST(0, COALESCE(tax_deductible_amount, amount)))'));
+    expect(mockDb.raw).toHaveBeenCalledWith(expect.stringContaining('LEAST(expenses.amount, GREATEST(0, COALESCE(expenses.tax_deductible_amount, expenses.amount)))'));
     expect(mockExcludeCategory).toHaveBeenCalledTimes(1);
     expect(mockTotals).toHaveBeenCalledWith(mockDb, snap.windowStart, snap.windowEnd);
     expect(snap).toMatchObject({ ytdExpenses: 360.32, ytdDeductibleExpenses: 351.4, expenseCount: 4 });
+    expect(snap.expenseCategories).toMatchObject([
+      { category: 'Uncategorized', total: 110.03, deductible: 101.11 },
+      { category: 'Finalized wages and employer taxes', total: 250.29, deductible: 250.29 },
+    ]);
+  });
+
+  test('ledger coverage requires a sync after the final Eastern day, including across UTC midnight', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-04-20T11:00:00Z'));
+    for (const last_sync_at of [null, '2026-04-20T03:59:59Z']) {
+      dbState.balanceSync = { last_sync_at };
+      const report = await TaxAdvisor.generateWeeklyReport({ useAi: false });
+      expect(report).toMatchObject({ status: 'partial', financial_snapshot: { provisional: true, partial: true } });
+      expect(report.executive_summary).toMatch(/revenue and sales tax are provisional/);
+    }
+    dbState.balanceSync = { last_sync_at: '2026-04-20T04:00:00Z' };
+    const complete = await TaxAdvisor.generateWeeklyReport({ useAi: false });
+    expect(complete).toMatchObject({ status: 'ok', financial_snapshot: { provisional: false } });
+    const prior = await TaxAdvisor.gatherFinancialSnapshot([], '2025');
+    expect(prior).toMatchObject({ windowStart: '2025-01-01', windowEnd: '2025-12-31' });
+    dbState.failTables.add('stripe_sync_state');
+    expect((await TaxAdvisor.gatherFinancialSnapshot()).provisional).toBe(true);
+  });
+
+  test('flags discarded AI fields in stored history and preserves the usable report', async () => {
+    mockAnthropicCreate.mockResolvedValueOnce({ content: [{ type: 'text', text: JSON.stringify({
+      executive_summary: 'Manual review.', grade: 'B', compliance_alerts: [{ alert: {} }, { alert: 'Keep this' }],
+    }) }] });
+    const result = await TaxAdvisor.generateWeeklyReport();
+    expect(result).toMatchObject({ status: 'partial', financial_snapshot: { partial: true } });
+    const stored = dbState.inserts.find((item) => item.table === 'tax_advisor_reports').row;
+    expect(stored.executive_summary).toContain('removed or corrected invalid AI entries');
+    expect(JSON.parse(stored.compliance_alerts)).toMatchObject([{ alert: 'Keep this' }]);
   });
 
   test('a missing AI key only marks a requested review as incomplete', async () => {

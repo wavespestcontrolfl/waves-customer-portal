@@ -4,6 +4,7 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { etParts, etDateString, validCalendarDate, addETDays } = require('../utils/datetime-et');
+const { loadAdvisorAlerts, formatAdvisorReport } = require('../services/tax-advisor-records');
 const { dateOnlyString } = require('../utils/date-only');
 const { dateOnlyStamp } = require('../services/service-report/time-format');
 const { taxPeriodFor } = require('../utils/tax-period');
@@ -861,36 +862,6 @@ router.put('/filings/:id', async (req, res, next) => {
 // ═══════════════════════════════════════════════════════════════
 // AI TAX ADVISOR
 // ═══════════════════════════════════════════════════════════════
-
-const LEGACY_REASON = 'Legacy data-only report. Check Profit & Loss and the filing calendar for reliable amounts and dates.';
-const LEGACY_RE = /^Data-only report \(AI unavailable\)(?!\w)/i;
-const parseJsonb = (val, fb) => {
-  let v = val;
-  if (typeof v === 'string') { try { v = JSON.parse(v); } catch { return fb; } }
-  return Array.isArray(fb) ? (Array.isArray(v) ? v : fb) : (v && typeof v === 'object' && !Array.isArray(v) ? v : fb);
-};
-const isLegacyReport = (r, snap = parseJsonb(r?.financial_snapshot, {})) => Boolean(
-  r && snap.reportSource !== 'verified_records' && (LEGACY_RE.test(String(r.executive_summary || '').trim()) || Object.prototype.hasOwnProperty.call(snap, 'daysTracked')),
-);
-const loadAdvisorAlerts = async (status) => {
-  let q = db('tax_advisor_alerts').leftJoin('tax_advisor_reports', 'tax_advisor_alerts.report_id', 'tax_advisor_reports.id')
-    .select('tax_advisor_alerts.*', 'tax_advisor_reports.executive_summary as report_summary', 'tax_advisor_reports.financial_snapshot as report_snapshot')
-    .orderBy([{ column: 'tax_advisor_alerts.priority', order: 'asc' }, { column: 'tax_advisor_alerts.created_at', order: 'desc' }]);
-  if (status) q = q.where('tax_advisor_alerts.status', status);
-  return (await q).filter((a) => !(a?.alert_type === 'compliance' && isLegacyReport({ executive_summary: a.report_summary, financial_snapshot: a.report_snapshot })));
-};
-function formatAdvisorReport(r, brief) {
-  if (!r) return null;
-  const snap = parseJsonb(r.financial_snapshot, {}), unverified = isLegacyReport(r, snap), date = dateOnlyString(r.report_date) || r.report_date;
-  if (brief) return { date, grade: r.grade, unverified, summary: unverified ? 'Unverified legacy data-only report. Check Profit & Loss and the filing calendar.' : r.executive_summary };
-  const list = (v) => (unverified ? [] : parseJsonb(v, []));
-  return {
-    id: r.id, date, period: r.period, grade: r.grade, modelUsed: r.model_used || null, unverified, unverifiedReason: unverified ? LEGACY_REASON : null,
-    summary: unverified ? LEGACY_REASON : (typeof r.executive_summary === 'string' ? r.executive_summary : ''),
-    financialSnapshot: unverified ? {} : snap, regulationChanges: list(r.regulation_changes), savingsOpportunities: list(r.savings_opportunities),
-    deductionGaps: list(r.deduction_gaps), complianceAlerts: list(r.compliance_alerts), actionItems: list(r.action_items), smsSent: r.sms_sent,
-  };
-}
 
 router.get('/advisor/reports', async (req, res, next) => {
   try {

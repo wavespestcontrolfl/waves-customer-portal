@@ -2092,62 +2092,7 @@ export function FilingCalendarTab() {
 // ═══════════════════════════════════════════════════════════════
 // AI ADVISOR TAB
 // ═══════════════════════════════════════════════════════════════
-function AdvisorSnapshotCard({ report }) {
-  const snapshot = report?.financialSnapshot;
-  if (report?.unverified || snapshot?.reportSource !== "verified_records") return null;
-  const rows = [
-    ["Revenue excluding sales tax", snapshot.ytdRevenue],
-    ["Sales tax collected", snapshot.ytdTaxCollected],
-    ["Expenses", snapshot.ytdExpenses],
-    ["Deductible expenses", snapshot.ytdDeductibleExpenses],
-  ];
-  return (
-    <Card className="p-4 mb-3">
-      <div className="flex flex-wrap justify-between gap-2 mb-3 text-14">
-        <strong className="text-ink-primary">Year to date</strong>
-        {snapshot.windowStart && snapshot.windowEnd && (
-          <span className="u-nums text-ink-secondary">{fmtD(snapshot.windowStart)} – {fmtD(snapshot.windowEnd)}</span>
-        )}
-      </div>
-      <dl className="grid grid-cols-2 lg:grid-cols-4 gap-4 m-0">
-        {rows.map(([label, value]) => (
-          <div key={label}>
-            <dt className="text-14 text-ink-secondary">{label}</dt>
-            <dd className="m-0 u-nums font-semibold text-ink-primary">
-              {value != null && Number.isFinite(Number(value)) ? fmtM(value) : "Unavailable"}
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </Card>
-  );
-}
-
-function advisorPillLabel(rp) {
-  if (rp.unverified) return "Unverified";
-  if (/partial data|ai analysis failed|ai review unavailable/i.test(rp.summary)) return "Partial report";
-  if (!rp.modelUsed && rp.grade === "N/A") return "Portal records";
-  return rp.grade;
-}
-
-function AdvisorReportHeader({ report }) {
-  return (
-    <Card className="p-4 mb-3 text-14">
-      <div className="flex items-center gap-3 mb-2 flex-wrap">
-        <Badge tone={report.unverified ? "warn" : "neutral"}>{advisorPillLabel(report)}</Badge>
-        <strong className="text-ink-primary">{report.period}</strong>
-        <span className="text-ink-secondary">{fmtD(report.date)}</span>
-      </div>
-      <div className="text-ink-secondary">
-        {report.unverified
-          ? "This older report used unreliable totals and filing dates. Check Profit & Loss and the filing calendar."
-          : report.summary}
-      </div>
-    </Card>
-  );
-}
-
-export function AdvisorTab() {
+function AdvisorTab() {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
@@ -2155,6 +2100,7 @@ export function AdvisorTab() {
   const [alerts, setAlerts] = useState([]);
   const [alertCounts, setAlertCounts] = useState({});
   const [selectedReport, setSelectedReport] = useState(null);
+  const [running, setRunning] = useState(false);
   const [alertFilter, setAlertFilter] = useState("new");
   const reportsRead = useTaxRead(
     "/admin/tax/advisor/reports",
@@ -2178,19 +2124,21 @@ export function AdvisorTab() {
     setPendingAction("handleRunAdvisor");
     setActionError("");
     try {
+      setRunning(true);
       try {
-        const run = await adminFetch("/admin/tax/advisor/run", {
+        await adminFetch("/admin/tax/advisor/run", {
           method: "POST",
         });
-        if (run?.partial) setActionError("Review incomplete. Check the report summary for details.");
         const rpt = await adminFetch("/admin/tax/advisor/reports");
         setReports(rpt.reports || []);
         if (rpt.reports?.length) setSelectedReport(rpt.reports[0]);
-        const alt = await adminFetch(`/admin/tax/advisor/alerts?status=${alertFilter}`);
-        applyAlerts(alt);
+        const alt = await adminFetch("/admin/tax/advisor/alerts?status=new");
+        setAlerts(alt.alerts || []);
+        setAlertCounts(alt.counts || {});
       } catch (e) {
         setActionError("Failed: " + e.message);
       }
+      setRunning(false);
     } finally {
       actionRef.current = false;
       setPendingAction("");
@@ -2212,7 +2160,8 @@ export function AdvisorTab() {
         const alt = await adminFetch(
           `/admin/tax/advisor/alerts?status=${alertFilter}`,
         );
-        applyAlerts(alt);
+        setAlerts(alt.alerts || []);
+        setAlertCounts(alt.counts || {});
       } catch (error) {
         setActionError(error.message);
       }
@@ -2222,6 +2171,14 @@ export function AdvisorTab() {
     }
   };
   const r = selectedReport;
+  const gradeColor =
+    {
+      A: "#18181B",
+      B: "#18181B",
+      C: "#52525B",
+      D: "#18181B",
+      F: "#C8312F",
+    }[r?.grade] || "#71717A";
   return (
     <div>
       {(reportsRead.loading || reportsRead.error) && (
@@ -2238,7 +2195,7 @@ export function AdvisorTab() {
       <div
         style={{
           display: "flex",
-          justifyContent: "space-between", flexWrap: "wrap", gap: 8,
+          justifyContent: "space-between",
           alignItems: "center",
           marginBottom: 16,
         }}
@@ -2250,35 +2207,33 @@ export function AdvisorTab() {
             style={{
               fontSize: 18,
               fontWeight: 500,
-              color: "var(--text-primary)",
+              color: "#09090B",
             }}
           >
-            Tax Advisor
+            AI Tax Advisor
           </h2>{" "}
           <div
             style={{
               fontSize: 14,
-              color: "var(--text-secondary)",
+              color: "#71717A",
             }}
           >
-            Sunday reports use portal records and filing dates.
+            Weekly analysis of tax situation, regulations & savings
           </div>{" "}
         </div>{" "}
         <Button
           onClick={handleRunAdvisor}
-          disabled={!!pendingAction}
+          disabled={!!pendingAction || running}
           type="button"
           variant="secondary"
           className="min-w-11"
           loading={pendingAction === "handleRunAdvisor"}
         >
-          {"Run AI review"}
+          {"Run Advisor Now"}
         </Button>{" "}
       </div>
-      {r && <AdvisorReportHeader report={r} />}
-      <AdvisorSnapshotCard report={r} />
       {/* Alerts */}
-      {Object.values(alertCounts).some((c) => c > 0) && (
+      {(alertCounts.new || 0) > 0 && (
         <div
           style={{
             marginBottom: 20,
@@ -2288,7 +2243,7 @@ export function AdvisorTab() {
           <div
             style={{
               display: "flex",
-              gap: 6, flexWrap: "wrap",
+              gap: 6,
               alignItems: "center",
               marginBottom: 10,
             }}
@@ -2298,7 +2253,7 @@ export function AdvisorTab() {
               style={{
                 fontSize: 14,
                 fontWeight: 500,
-                color: "var(--text-primary)",
+                color: "#09090B",
               }}
             >
               Action Items
@@ -2352,7 +2307,7 @@ export function AdvisorTab() {
                   style={{
                     fontSize: 14,
                     fontWeight: 500,
-                    color: "var(--text-primary)",
+                    color: "#09090B",
                     flex: 1,
                   }}
                 >
@@ -2363,7 +2318,7 @@ export function AdvisorTab() {
                     style={{
                       fontSize: 14,
                       fontWeight: 500,
-                      color: "var(--text-primary)",
+                      color: "#18181B",
                     }}
                   >
                     ~{fmtM(a.estimatedSavings)}/yr
@@ -2374,7 +2329,7 @@ export function AdvisorTab() {
                 <div
                   style={{
                     fontSize: 14,
-                    color: "var(--text-secondary)",
+                    color: "#71717A",
                     marginBottom: 6,
                   }}
                 >
@@ -2449,10 +2404,15 @@ export function AdvisorTab() {
               <span
                 style={{
                   fontWeight: 500,
-                  color: ["A", "B"].includes(rp.grade) ? "var(--text-primary)" : "var(--text-secondary)",
+                  color:
+                    {
+                      A: "#18181B",
+                      B: "#18181B",
+                      C: "#52525B",
+                    }[rp.grade] || "#71717A",
                 }}
               >
-                {advisorPillLabel(rp)}
+                {rp.grade}
               </span>{" "}
             </Button>
           ))}
@@ -2461,10 +2421,65 @@ export function AdvisorTab() {
       {/* Selected report */}
       {r ? (
         <div>
-          {!r.unverified && (
-            <>
-              {/* Regulation changes */}
-              {r.regulationChanges?.length > 0 && (
+          {" "}
+          <Card
+            style={{
+              padding: "16px 20px",
+              marginBottom: 12,
+            }}
+          >
+            {" "}
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                marginBottom: 10,
+              }}
+            >
+              {" "}
+              <span className="u-nums"
+                style={{
+                  fontSize: 32,
+                  fontWeight: 500,
+                  color: gradeColor,
+                }}
+              >
+                {r.grade}
+              </span>{" "}
+              <div>
+                {" "}
+                <div
+                  style={{
+                    fontSize: 14,
+                    fontWeight: 500,
+                    color: "#09090B",
+                  }}
+                >
+                  {r.period}
+                </div>{" "}
+                <div
+                  style={{
+                    fontSize: 14,
+                    color: "#71717A",
+                  }}
+                >
+                  {r.date}
+                </div>{" "}
+              </div>{" "}
+            </div>{" "}
+            <div
+              style={{
+                fontSize: 14,
+                color: "#27272A",
+                lineHeight: 1.6,
+              }}
+            >
+              {r.summary}
+            </div>{" "}
+          </Card>
+          {/* Regulation changes */}
+          {r.regulationChanges?.length > 0 && (
             <div
               style={{
                 marginBottom: 14,
@@ -2475,7 +2490,7 @@ export function AdvisorTab() {
                 style={{
                   fontSize: 14,
                   fontWeight: 500,
-                  color: "var(--text-primary)",
+                  color: "#09090B",
                   marginBottom: 8,
                 }}
               >
@@ -2494,7 +2509,7 @@ export function AdvisorTab() {
                     style={{
                       fontSize: 14,
                       fontWeight: 500,
-                      color: "var(--text-primary)",
+                      color: "#09090B",
                       marginBottom: 4,
                     }}
                   >
@@ -2503,7 +2518,7 @@ export function AdvisorTab() {
                   <div
                     style={{
                       fontSize: 14,
-                      color: "var(--text-secondary)",
+                      color: "#71717A",
                     }}
                   >
                     {rc.impact}
@@ -2512,7 +2527,7 @@ export function AdvisorTab() {
                     <div
                       style={{
                         fontSize: 14,
-                        color: "var(--text-secondary)",
+                        color: "#52525B",
                         marginTop: 4,
                       }}
                     >
@@ -2522,7 +2537,7 @@ export function AdvisorTab() {
                   <div
                     style={{
                       fontSize: 14,
-                      color: "var(--text-secondary)",
+                      color: "#71717A",
                       marginTop: 4,
                     }}
                   >
@@ -2545,7 +2560,7 @@ export function AdvisorTab() {
                 style={{
                   fontSize: 14,
                   fontWeight: 500,
-                  color: "var(--text-primary)",
+                  color: "#09090B",
                   marginBottom: 8,
                 }}
               >
@@ -2581,7 +2596,7 @@ export function AdvisorTab() {
                       style={{
                         fontSize: 14,
                         fontWeight: 500,
-                        color: "var(--text-primary)",
+                        color: "#09090B",
                         flex: 1,
                       }}
                     >
@@ -2592,7 +2607,7 @@ export function AdvisorTab() {
                         style={{
                           fontSize: 14,
                           fontWeight: 500,
-                          color: "var(--text-primary)",
+                          color: "#18181B",
                         }}
                       >
                         ~{fmtM(s.estimated_annual_savings)}/yr
@@ -2602,7 +2617,7 @@ export function AdvisorTab() {
                   <div
                     style={{
                       fontSize: 14,
-                      color: "var(--text-secondary)",
+                      color: "#71717A",
                       marginTop: 4,
                     }}
                   >
@@ -2624,7 +2639,7 @@ export function AdvisorTab() {
                 style={{
                   fontSize: 14,
                   fontWeight: 500,
-                  color: "var(--text-primary)",
+                  color: "#09090B",
                   marginBottom: 8,
                 }}
               >
@@ -2645,7 +2660,7 @@ export function AdvisorTab() {
                   <span
                     style={{
                       fontSize: 14,
-                      color: "var(--text-primary)",
+                      color: "#09090B",
                       flex: 1,
                     }}
                   >
@@ -2655,7 +2670,7 @@ export function AdvisorTab() {
                     <span className="u-nums"
                       style={{
                         fontSize: 14,
-                        color: "var(--text-primary)",
+                        color: "#18181B",
                       }}
                     >
                       {fmtM(d.estimated_value)}
@@ -2665,7 +2680,7 @@ export function AdvisorTab() {
                     <span
                       style={{
                         fontSize: 14,
-                        color: "var(--text-secondary)",
+                        color: "#71717A",
                       }}
                     >
                       {d.irs_reference}
@@ -2683,7 +2698,7 @@ export function AdvisorTab() {
                 style={{
                   fontSize: 14,
                   fontWeight: 500,
-                  color: "var(--text-primary)",
+                  color: "#09090B",
                   marginBottom: 8,
                 }}
               >
@@ -2713,7 +2728,7 @@ export function AdvisorTab() {
                   <span
                     style={{
                       fontSize: 14,
-                      color: "var(--text-primary)",
+                      color: "#09090B",
                       flex: 1,
                     }}
                   >
@@ -2723,17 +2738,15 @@ export function AdvisorTab() {
                     <span
                       style={{
                         fontSize: 14,
-                        color: "var(--text-secondary)",
+                        color: "#52525B",
                       }}
                     >
-                      By: {fmtD(a.deadline) || String(a.deadline)}
+                      By: {a.deadline}
                     </span>
                   )}
                 </Card>
               ))}
             </div>
-          )}
-            </>
           )}
         </div>
       ) : (
@@ -2756,7 +2769,7 @@ export function AdvisorTab() {
             style={{
               fontSize: 15,
               fontWeight: 500,
-              color: "var(--text-primary)",
+              color: "#09090B",
               marginBottom: 6,
             }}
           >
@@ -2765,12 +2778,14 @@ export function AdvisorTab() {
           <div
             style={{
               fontSize: 14,
-              color: "var(--text-secondary)",
+              color: "#71717A",
               maxWidth: 400,
               margin: "0 auto",
             }}
           >
-            The next Sunday report will appear here.
+            Click "Run Advisor Now" to generate your first weekly tax analysis.
+            The advisor will search for current regulations, analyze your
+            financials, and identify savings opportunities.
           </div>{" "}
         </div>
       )}
@@ -6831,28 +6846,6 @@ export function BankImportTab() {
     </div>
   );
 }
-function OverviewLatestReportCard({ report, onOpen }) {
-  if (!report) return null;
-  const summary = report.summary || "";
-  return (
-    <button type="button" onClick={onOpen} className="money-advisor-card u-focus-ring">
-      <div className="flex items-center gap-2.5 mb-1.5 flex-wrap">
-        <span className="money-row-label">Tax Advisor</span>
-        {report.unverified ? (
-          <Badge tone="neutral">Unverified</Badge>
-        ) : (
-          <strong className="money-row-value">{advisorPillLabel(report)}</strong>
-        )}
-        <span className="money-subline">{fmtD(report.date)}</span>
-      </div>
-      <div className="money-subline">
-        {summary.substring(0, 200)}
-        {summary.length > 200 ? "..." : ""}
-      </div>
-    </button>
-  );
-}
-
 export default function TaxPage() {
   // a bank's OAuth redirect lands here (PLAID_REDIRECT_URI) — open Bank
   // Import so its feeds panel can finish the Plaid Link session
@@ -6861,9 +6854,8 @@ export default function TaxPage() {
       ? "bankimport"
       : // a tax deadline bell opens the Filing calendar (?tab=filings); the
         // emailed-invoices-not-on-Spark bell opens Expenses (?tab=expenses);
-        // business card spend alerts open Bank Import (?tab=bankimport);
-        // weekly tax reports open Advisor (?tab=advisor)
-        ["filings", "expenses", "bankimport", "advisor"].includes(new URLSearchParams(window.location.search).get("tab"))
+        // business card spend alerts open Bank Import (?tab=bankimport)
+        ["filings", "expenses", "bankimport"].includes(new URLSearchParams(window.location.search).get("tab"))
         ? new URLSearchParams(window.location.search).get("tab")
         : "overview",
   );
@@ -7123,10 +7115,23 @@ export default function TaxPage() {
             )}
           </MoneySectionCard>
 
-          <OverviewLatestReportCard
-            report={d.latestReport}
-            onOpen={() => setActiveTab("advisor")}
-          />
+          {d.latestReport && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("advisor")}
+              className="money-advisor-card u-focus-ring"
+            >
+              <div className="flex items-center gap-2.5 mb-1.5 flex-wrap">
+                <span className="money-row-label">AI Tax Advisor</span>
+                <strong className="money-row-value">{d.latestReport.grade}</strong>
+                <span className="money-subline">{fmtD(d.latestReport.date)}</span>
+              </div>
+              <div className="money-subline">
+                {d.latestReport.summary?.substring(0, 200)}
+                {d.latestReport.summary?.length > 200 ? "..." : ""}
+              </div>
+            </button>
+          )}
         </div>
       )}
       {activeTab === "rates" && <TaxRatesTab />}
