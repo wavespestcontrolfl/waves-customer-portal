@@ -16,12 +16,15 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC_ROOT = resolve(HERE, '..');
 
 const MIGRATED_ADMIN_FILES = [
+  'components/admin/AccessCodePanels.jsx',
+  'components/admin/CommunityGatesPanel.jsx',
   'components/admin/LeadFollowUpPanel.jsx',
   'components/dispatch/AreaCapacityLedgerPanel.jsx',
   'components/dispatch/RevenuePanelV2.jsx',
   'components/dispatch/DayScorecardPanel.jsx',
   'components/techRewards/Scoreboard.jsx',
   'components/techRewards/TechLeanScoreboardCards.jsx',
+  'pages/admin/NeighborhoodGateCodesPage.jsx',
   'pages/admin/SmsUnifiedChannelsBar.jsx',
 ];
 

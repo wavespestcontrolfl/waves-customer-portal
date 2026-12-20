@@ -50,6 +50,7 @@ import {
   MapPinned,
   MessageSquare,
   Phone,
+  Plus,
   Search,
   Sparkles,
   Trash2,
@@ -1008,7 +1009,7 @@ function CustomersCommandHeader({ view, onViewChange, onAddCustomer, isAdmin, co
   const activeConfig = VIEWS.find((v) => v.key === view) || views[0];
 
   return (
-    <AdminCommandHeader
+    <AdminCommandHeader hideSectionPicker
       variant={density === 'legacy' ? 'framed' : 'workspace'}
       title="Customers"
       icon={activeConfig.Icon}
@@ -1039,13 +1040,21 @@ function PhoneListOptions({ children }) {
 }
 
 function PhoneDirectoryControls({
-  search, onSearchChange, filterButton, onAdd, onReset, count, children,
+  search, onSearchChange, filterButton, onAdd, onClearFilters, count,
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const optionsId = useId();
-  const results = <span className="u-nums">{count}</span>;
   return (
     <section aria-label="Customers controls" className="directory-phone-controls">
+      {onAdd && (
+        <Button
+          density="comfortable"
+          variant="primary"
+          onClick={onAdd}
+          className="ui-command-action w-full"
+        >
+          <Plus size={15} strokeWidth={1.9} aria-hidden />
+          <span>New Customer</span>
+        </Button>
+      )}
       <div className="flex items-center gap-2">
         <label className="c360-search-field min-w-0 flex-1">
           <Search size={18} aria-hidden />
@@ -1054,21 +1063,14 @@ function PhoneDirectoryControls({
         </label>
         {filterButton}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {!onReset && results}
-        <Button variant="secondary" aria-expanded={expanded} aria-controls={optionsId}
-          onClick={() => setExpanded(!expanded)}>
-          List options <ChevronDown size={16} aria-hidden />
-        </Button>
-        <Button onClick={onAdd}><UserPlus size={16} aria-hidden /> Add Customer</Button>
-      </div>
-      <div id={optionsId} hidden={!expanded}>
-        <div className="directory-phone-options flex flex-wrap items-end gap-2">{children}</div>
-      </div>
-      {onReset && <div className="flex items-center justify-between gap-2">
-        {results}
-        <Button variant="secondary" onClick={onReset}>Reset filters</Button>
-      </div>}
+      {(count || onClearFilters) && (
+        <div className="flex items-center justify-between gap-2">
+          {count ? <span className="u-nums">{count}</span> : <span />}
+          {onClearFilters && (
+            <Button variant="secondary" onClick={onClearFilters}>Clear filters</Button>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -1108,7 +1110,7 @@ function DirectoryListOptions({
 
 function CustomerDirectoryToolbar({
   view, isMobile, enabled, compact, count, onAdd,
-  search, onSearchChange, activeFilterCount, onFilter, onReset,
+  search, onSearchChange, activeFilterCount, onFilter, onReset, onClearFilters,
   ...listOptions
 }) {
   if (view !== "directory") return null;
@@ -1121,7 +1123,7 @@ function CustomerDirectoryToolbar({
       data-active={activeFilterCount > 0}
     >
       <Filter size={16} strokeWidth={1.75} />
-      Filter
+      {compact ? "Filters" : "Filter"}
       {activeFilterCount > 0 && (
         <span className="customer-filter-count inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full font-mono text-14 font-semibold">
           {activeFilterCount}
@@ -1152,15 +1154,19 @@ function CustomerDirectoryToolbar({
   }
 
   const canReset = Boolean(search.trim()) || activeFilterCount > 0;
-  const options = <DirectoryListOptions {...listOptions} />;
   if (compact) {
     return (
-      <PhoneDirectoryControls search={search} onSearchChange={onSearchChange} filterButton={filterButton}
-        onAdd={onAdd} onReset={canReset ? onReset : null} count={count}>
-        {options}
-      </PhoneDirectoryControls>
+      <PhoneDirectoryControls
+        search={search}
+        onSearchChange={onSearchChange}
+        filterButton={filterButton}
+        onAdd={onAdd}
+        onClearFilters={activeFilterCount > 0 ? onClearFilters : null}
+        count={count}
+      />
     );
   }
+  const options = <DirectoryListOptions {...listOptions} />;
   return (
     <div className="mb-4">
       <TableToolbar
@@ -1864,6 +1870,35 @@ function CustomerPipelineView({
   );
 }
 
+function FiltersViewSection({ compact, viewOptions }) {
+  const [open, setOpen] = useState(false);
+  const sectionId = useId();
+  if (!compact) return null;
+  return (
+    <div className="mt-4 border-t border-hairline border-zinc-200 pt-4">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={sectionId}
+        onClick={() => setOpen((current) => !current)}
+        className="customer-filters-view-toggle u-focus-ring flex min-h-11 w-full items-center justify-between gap-2 rounded-sm border-0 bg-transparent px-0 text-left text-14 font-medium text-ink-primary"
+      >
+        <span>View</span>
+        <ChevronDown
+          size={16}
+          aria-hidden="true"
+          className={cn("transition-transform", open && "rotate-180")}
+        />
+      </button>
+      <div id={sectionId} hidden={!open} className="pt-2">
+        <div className="directory-phone-options flex flex-wrap items-end gap-2">
+          <DirectoryListOptions {...viewOptions} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CustomerFiltersDialog({
   showFilters,
   setShowFilters,
@@ -1882,7 +1917,9 @@ function CustomerFiltersDialog({
   setFilterHasBalance,
   filterTier,
   setFilterTier,
-  setSearchParams,
+  onClearFilters,
+  compact,
+  viewOptions,
 }) {
   return (
     <Dialog open={showFilters} onClose={() => setShowFilters(false)}>
@@ -2023,30 +2060,11 @@ function CustomerFiltersDialog({
             ))}
           </div>{" "}
         </div>{" "}
+        <FiltersViewSection compact={compact} viewOptions={viewOptions} />
       </DialogBody>{" "}
       <DialogFooter>
         {" "}
-        <Button
-          variant="secondary"
-          onClick={() => {
-            setHealthFilters({});
-            setSearchParams(
-              (current) => {
-                const next = new URLSearchParams(current);
-                next.delete("healthRisk");
-                next.delete("homeNotes");
-                return next;
-              },
-              { replace: true },
-            );
-            setFilterTier("all");
-            setFilterStage("all");
-            setFilterLastVisited("all");
-            setFilterCards("all");
-            setFilterHomeNotes("all");
-            setFilterHasBalance(false);
-          }}
-        >
+        <Button variant="secondary" onClick={onClearFilters}>
           Clear all
         </Button>{" "}
         <Button variant="primary" onClick={() => setShowFilters(false)}>
@@ -2262,6 +2280,31 @@ function useDirectoryState(options, {
     preview: pending && !editingId && <DirectoryPreview place={place} onOpen={onOpen}
       customers={sameDirectory(settledQuery, query) ? customers : []} search={tableState.search} />,
   };
+}
+
+function clearCustomerDirectoryFilters(setTableState, setSearchParams, clearSearch = false) {
+  setTableState((current) => ({
+    ...current,
+    search: clearSearch ? "" : current.search,
+    healthFilters: {},
+    filterTier: "all",
+    filterStage: "all",
+    filterLastVisited: "all",
+    filterCards: "all",
+    filterHomeNotes: "all",
+    filterHasBalance: false,
+    page: 1,
+    scrollTop: 0,
+  }));
+  setSearchParams(
+    (current) => {
+      const next = new URLSearchParams(current);
+      next.delete("healthRisk");
+      next.delete("homeNotes");
+      return next;
+    },
+    { replace: true },
+  );
 }
 
 export default function CustomersPageV2() {
@@ -2894,31 +2937,8 @@ export default function CustomersPageV2() {
         Object.values(healthFilters).filter((value) => value !== "").length
       : 0);
 
-  const resetTableFilters = () => {
-    setTableState((current) => ({
-      ...current,
-      search: "",
-      healthFilters: {},
-      filterTier: "all",
-      filterStage: "all",
-      filterLastVisited: "all",
-      filterCards: "all",
-      filterHomeNotes: "all",
-      filterHasBalance: false,
-      page: 1,
-      scrollTop: 0,
-    }));
-    setSearchParams(
-      (current) => {
-        const next = new URLSearchParams(current);
-        next.delete("healthRisk");
-        next.delete("homeNotes");
-        return next;
-      },
-      { replace: true },
-    );
-  };
-
+  const resetTableFilters = () => clearCustomerDirectoryFilters(setTableState, setSearchParams, true);
+  const clearDirectoryFilters = () => clearCustomerDirectoryFilters(setTableState, setSearchParams, false);
   const applySavedView = async (id) => {
     const applied = await savedViewController.applyView(id);
     if (!applied) return null;
@@ -2936,6 +2956,15 @@ export default function CustomersPageV2() {
       );
     }
     return applied;
+  };
+
+  const directoryOptions = {
+    sortDir,
+    onSortDirChange: (direction) => handleSort("lastName", direction),
+    visibleColumns,
+    onVisibleColumnsChange: setVisibleColumns,
+    savedViewController,
+    onApplySavedView: applySavedView,
   };
 
   return (
@@ -2976,7 +3005,9 @@ export default function CustomersPageV2() {
             setFilterHasBalance={setFilterHasBalance}
             filterTier={filterTier}
             setFilterTier={setFilterTier}
-            setSearchParams={setSearchParams}
+            onClearFilters={clearDirectoryFilters}
+            compact={compactDirectory}
+            viewOptions={directoryOptions}
           />
 
           {/* ======================= QUICK ADD (desktop modal / mobile sheet) ======================= */}
@@ -3026,13 +3057,9 @@ export default function CustomersPageV2() {
         onSearchChange={setSearch}
         activeFilterCount={activeFilterCount}
         onFilter={() => setShowFilters(true)}
-        sortDir={sortDir}
-        onSortDirChange={(direction) => handleSort("lastName", direction)}
-        visibleColumns={visibleColumns}
-        onVisibleColumnsChange={setVisibleColumns}
-        savedViewController={savedViewController}
-        onApplySavedView={applySavedView}
+        {...directoryOptions}
         onReset={resetTableFilters}
+        onClearFilters={clearDirectoryFilters}
       />
 
       {/* Context-specific mobile stage picker */}

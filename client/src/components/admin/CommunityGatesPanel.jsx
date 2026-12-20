@@ -189,9 +189,9 @@ function GateEditorForm({ initial, title, busy, error, onSubmit, onCancel }) {
         </div>
       )}
       {(localError || error) && <ActionFeedback error>{localError || error}</ActionFeedback>}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" size="sm" disabled={busy}>Save gate</Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+        <Button type="submit" className="w-full sm:w-auto" disabled={busy}>Save gate</Button>
+        <Button variant="ghost" className="w-full sm:w-auto" disabled={busy} onClick={onCancel}>Cancel</Button>
       </div>
     </form>
   );
@@ -209,26 +209,26 @@ function GateRow({ gate, busy, editing, editError, onVerify, onMarkExit, onMarkR
     <div className="flex flex-wrap items-start justify-between gap-2 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-14 font-medium text-zinc-900 break-words">{gate.label}</span>
+          <span className="text-ui-body font-medium text-zinc-900 break-words">{gate.label}</span>
           <Badge tone={st.tone}>{st.label}</Badge>
-          <span className="text-14 text-ink-secondary">
+          <span className="text-ui-body text-ink-secondary">
             {gate.accessKind === "resident_only" ? "Do not use · Blocked" : `${ACCESS_LABELS[gate.accessKind] || gate.accessKind} · ${directionLabel(gate)}`}
           </span>
-          {wait && <span className="text-14 text-ink-secondary u-nums">· ~{wait} wait</span>}
+          {wait && <span className="text-ui-body text-ink-secondary u-nums">· ~{wait} wait</span>}
         </div>
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-14 text-ink-secondary u-nums break-words">
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-ui-body text-ink-secondary u-nums break-words">
           <span>{Number(gate.lat).toFixed(5)}, {Number(gate.lng).toFixed(5)}</span>
-          <a href={mapsUrl} target="_blank" rel="noreferrer" className="text-zinc-900 underline decoration-zinc-300">Open in Maps</a>
+          <a href={mapsUrl} target="_blank" rel="noreferrer" className="text-zinc-900 underline underline-offset-2">Open in Maps</a>
           {gate.observedDays > 0 && <span>· Seen {gate.observedDays} {gate.observedDays === 1 ? "day" : "days"}</span>}
           {gate.laneNote && <span>· {gate.laneNote}</span>}
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {canVerify && <Button size="sm" disabled={busy} onClick={() => onVerify(gate)}>Verify</Button>}
-        {gate.entryOk && gate.accessKind !== "resident_only" && <Button size="sm" variant="secondary" disabled={busy} onClick={() => onMarkExit(gate)}>Exit only</Button>}
-        {gate.accessKind !== "resident_only" && <Button size="sm" variant="secondary" disabled={busy} onClick={() => onMarkResident(gate)}>Resident only</Button>}
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => onStartEdit(gate)}>Edit pin</Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => onDelete(gate)}>Delete</Button>
+      <div className="flex items-center gap-2 u-mobile-slider md:flex-wrap">
+        {canVerify && <Button disabled={busy} onClick={() => onVerify(gate)}>Verify</Button>}
+        {gate.entryOk && gate.accessKind !== "resident_only" && <Button disabled={busy} onClick={() => onMarkExit(gate)}>Exit only</Button>}
+        {gate.accessKind !== "resident_only" && <Button disabled={busy} onClick={() => onMarkResident(gate)}>Resident only</Button>}
+        <Button variant="ghost" disabled={busy} onClick={() => onStartEdit(gate)}>Edit pin</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => onDelete(gate)}>Delete</Button>
       </div>
     </div>
   );
@@ -240,37 +240,37 @@ function SummaryCards({ coverage, slowest, busy, onScan, onPickCommunity }) {
       <Card>
         <CardBody>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-14 font-semibold text-zinc-900">Next 14 days gate coverage</div>
-            <Button size="sm" variant="secondary" disabled={busy} onClick={onScan}>Scan van GPS tracks</Button>
+            <div className="text-ui-body font-semibold text-zinc-900">Next 14 days gate coverage</div>
+            <Button disabled={busy} onClick={onScan}>Scan van GPS tracks</Button>
           </div>
           {coverage ? (
-            <div className="mt-1.5 text-14 text-ink-secondary u-nums">
+            <div className="mt-1.5 text-ui-body text-ink-secondary u-nums">
               {coverage.verifiedVisits} of {coverage.gatedVisits} upcoming gated stops have a verified entrance.
               {coverage.unverifiedCommunities?.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {coverage.unverifiedCommunities.slice(0, 6).map((c) => (
-                    <button key={c.id} type="button" onClick={() => onPickCommunity(c.name)} className="rounded-sm border-hairline border-zinc-300 bg-zinc-50 px-2 py-0.5 text-14 text-zinc-900 cursor-pointer">
+                    <button key={c.id} type="button" onClick={() => onPickCommunity(c.name)} className="rounded-sm border-hairline border-zinc-300 bg-zinc-50 px-2 py-1 text-ui-body text-zinc-900 cursor-pointer">
                       {c.name} ({c.visitCount})
                     </button>
                   ))}
                 </div>
               )}
             </div>
-          ) : <div className="mt-1.5 text-14 text-ink-secondary">Loading upcoming coverage…</div>}
+          ) : <div className="mt-1.5 text-ui-body text-ink-secondary">Loading upcoming coverage…</div>}
         </CardBody>
       </Card>
       <Card>
         <CardBody>
-          <div className="text-14 font-semibold text-zinc-900">Slowest guardhouses (for dispatch buffers)</div>
+          <div className="text-ui-body font-semibold text-zinc-900">Slowest guardhouses (for dispatch buffers)</div>
           {slowest.length > 0 ? (
-            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-14 text-ink-secondary u-nums">
+            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-ui-body text-ink-secondary u-nums">
               {slowest.slice(0, 10).map((g) => (
-                <button key={g.id} type="button" onClick={() => onPickCommunity(g.name)} className="border-0 bg-transparent p-0 text-left text-14 text-zinc-900 underline decoration-zinc-300 cursor-pointer">
+                <button key={g.id} type="button" onClick={() => onPickCommunity(g.name)} className="border-0 bg-transparent p-0 text-left text-ui-body text-zinc-900 underline underline-offset-2 cursor-pointer">
                   {g.name} ({fmtWait(g.medianDwellSec)})
                 </button>
               ))}
             </div>
-          ) : <div className="mt-1.5 text-14 text-ink-secondary">Scan van GPS tracks to rank guardhouse wait times.</div>}
+          ) : <div className="mt-1.5 text-ui-body text-ink-secondary">Scan van GPS tracks to rank guardhouse wait times.</div>}
         </CardBody>
       </Card>
     </div>
@@ -283,16 +283,16 @@ function CommunityCard({ community, busy, adding, editingId, formError, onStartA
       <CardBody>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
-            <span className="text-15 font-semibold text-zinc-900 break-words">{community.name}</span>
-            {community.county && <span className="ml-2 text-14 text-ink-secondary">{community.county}</span>}
+            <span className="text-ui-body font-medium text-zinc-900 break-words">{community.name}</span>
+            {community.county && <span className="ml-2 text-ui-body text-ink-secondary">{community.county}</span>}
           </div>
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => onStartAdd(community.id)}>Add gate</Button>
+          <Button disabled={busy} onClick={() => onStartAdd(community.id)}>Add gate</Button>
         </div>
         {adding && (
           <GateEditorForm title={`Add gate for ${community.name}`} busy={busy} error={formError} onCancel={onCancelAdd} onSubmit={(body) => onSubmitAdd(community, body)} />
         )}
         <div className="mt-2 grid gap-2">
-          {community.gates.length === 0 && <div className="text-14 text-ink-secondary">No entrance or exit pins yet.</div>}
+          {community.gates.length === 0 && <div className="text-ui-body text-ink-secondary">No entrance or exit pins yet.</div>}
           {community.gates.map((g) => (
             <GateRow
               key={g.id} gate={g} busy={busy} editing={editingId === g.id} editError={editingId === g.id ? formError : ""}
@@ -314,7 +314,7 @@ function FilterBar({ q, status, onQ, onStatus }) {
   return (
     <div className="flex flex-wrap items-end gap-3">
       <div className="min-w-0 flex-1 basis-56">
-        <Field id="cg-search" label="Filter communities"><Input type="search" value={q} onChange={(e) => onQ(e.target.value)} placeholder="Community name" /></Field>
+        <Input id="cg-search" type="search" aria-label="Search" value={q} onChange={(e) => onQ(e.target.value)} />
       </div>
       <div className="w-full sm:w-48">
         <Field id="cg-status" label="Gate status">

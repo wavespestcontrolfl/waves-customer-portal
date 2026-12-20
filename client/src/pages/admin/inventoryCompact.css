@@ -40,6 +40,9 @@
 .inv-compact .inv-stock-low { font-size: 14px; font-weight: 600; }
 
 @media (max-width: 767px) {
+  .inv-compact .inv-header-top { margin-bottom: 0; }
+  .inv-compact .inv-header-top:has(.inv-add-btn) { margin-bottom: 10px; }
+  .inv-compact .inv-add-btn { flex: 1 0 auto; width: 100%; padding: 8px; }
   .inv-compact .inv-alert-strip { width: 100%; }
   .inv-compact .inv-category-select { flex: 0 1 136px; min-width: 112px; font-size: 16px; }
   .inv-compact .inv-search-sticky { top: -16px; } /* Remove only the gutter. Shell padding includes the 52px header and safe area. */

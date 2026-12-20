@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, useNavigate } from "react-router-dom";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import BillingRecoveryPage, { formatMoney, daysSince, formatDateOnly, formatETDate, FREE_REASONS, completionDeepLink } from "./BillingRecoveryPage";
 
@@ -33,11 +33,6 @@ function leaksFor(customer) {
 
 function renderPage(path = "/admin/billing-recovery") {
   return render(<MemoryRouter initialEntries={[path]}><BillingRecoveryPage /></MemoryRouter>);
-}
-
-function GateSwitchHarness() {
-  const navigate = useNavigate();
-  return <><button type="button" onClick={() => navigate("/admin/billing-recovery?feedback=1")}>Enable feedback</button><BillingRecoveryPage /></>;
 }
 
 function mockReads({ failLeaksOnce = false, failDrafts = false, draftsPayload = payloads.drafts } = {}) {
@@ -119,9 +114,9 @@ describe("completionDeepLink (status-only completions)", () => {
 });
 
 describe("BillingRecoveryPage unsent drafts section", () => {
-  it.each(["", "?feedback=1"])("lists unsent drafts with invoice links and the visit-marked-free tag for %s", async (query) => {
+  it("lists unsent drafts with invoice links and the visit-marked-free tag", async () => {
     const fetchMock = mockReads();
-    renderPage(`/admin/billing-recovery${query}`);
+    renderPage();
     expect(await screen.findByText("Unsent drafts")).toBeInTheDocument();
     expect(await screen.findByText("Review drafts in Invoices. If a visit is marked free, resolve the conflict before sending.")).toBeInTheDocument();
     expect(await screen.findByText("Draft Customer")).toBeInTheDocument();
@@ -129,7 +124,7 @@ describe("BillingRecoveryPage unsent drafts section", () => {
     expect(screen.getByText("2 drafts · $184.30")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "WPC-2026-0101" })).toHaveAttribute("href", "/admin/invoices?invoice=invoice-d1");
     expect(screen.getAllByText("visit marked free")).toHaveLength(1);
-    expect(screen.queryByText("No unsent drafts.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No unsent drafts older than 24 hours.")).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith("/api/admin/billing-recovery/unsent-drafts?days=90", expect.anything());
   });
 
@@ -144,57 +139,28 @@ describe("BillingRecoveryPage unsent drafts section", () => {
   it("shows the empty line when there are no unsent drafts", async () => {
     mockReads({ draftsPayload: { window_days: 90, summary: { count: 0, total: 0 }, drafts: [] } });
     renderPage();
-    expect(await screen.findByText("No unsent drafts.")).toBeInTheDocument();
+    expect(await screen.findByText("No unsent drafts older than 24 hours.")).toBeInTheDocument();
   });
 
   it("keeps the visit queues when the drafts read fails and retries only the drafts", async () => {
     const fetchMock = mockReads({ failDrafts: true });
-    renderPage("/admin/billing-recovery?feedback=1");
+    renderPage();
     expect(await screen.findByText("Queue Customer")).toBeInTheDocument();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Unsent draft invoices couldn't be loaded");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unsent drafts couldn't be loaded.");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/unsent-drafts?")).length).toBe(2));
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/leaks?"))).toHaveLength(1);
   });
 });
 
-describe("BillingRecoveryPage gated feedback and table controls", () => {
-  it.each(["", "?tableControls=0", "?feedback=1"])("keeps queue controls off for %s", async (query) => {
-    mockReads();
-    renderPage(`/admin/billing-recovery${query}`);
-    expect(await screen.findByText("Queue Customer")).toBeInTheDocument();
-    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
-  });
-
-  it.each(["?tableControls=1", "?tableControls=1&feedback=1"])("scopes queue controls for %s", async (query) => {
-    mockReads();
-    renderPage(`/admin/billing-recovery${query}`);
-    const leakSearch = await screen.findByRole("searchbox", { name: "Uninvoiced visits search" });
-    expect(screen.getByRole("searchbox", { name: "Needs review visits search" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Columns" })).not.toBeInTheDocument();
-    fireEvent.change(leakSearch, { target: { value: "no match" } });
-    expect(screen.getByText("No visits match these controls.")).toBeInTheDocument();
-    expect(screen.getByText("Review Customer")).toBeInTheDocument();
-    expect(screen.getByText("AR Customer")).toBeInTheDocument();
-  });
-
-  it.each(["", "?feedback=0"])("preserves the combined legacy error and retry behavior for %s", async (query) => {
-    const fetchMock = mockReads({ failLeaksOnce: true });
-    renderPage(`/admin/billing-recovery${query}`);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to load uninvoiced visits");
-    expect(screen.queryByText("AR Customer")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("Queue Customer")).toBeInTheDocument();
-    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/aging"))).toHaveLength(2);
-    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/at-risk-mrr"))).toHaveLength(2);
-  });
-
+describe("BillingRecoveryPage section reads", () => {
   it("keeps healthy sections visible and retries only a failed source", async () => {
     const fetchMock = mockReads({ failLeaksOnce: true });
-    renderPage("/admin/billing-recovery?feedback=1");
+    renderPage();
     expect(await screen.findByText("AR Customer")).toBeInTheDocument();
-    expect(screen.getByText("Risk Account")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("Other billing recovery sections are still available");
+    expect(await screen.findByText("Risk Account")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Visits couldn't be loaded.");
+    expect(screen.queryByText("No uninvoiced visits in this window.")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Queue Customer")).toBeInTheDocument();
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/leaks?")).length).toBe(2));
@@ -213,37 +179,115 @@ describe("BillingRecoveryPage gated feedback and table controls", () => {
       if (url.includes("/unsent-drafts?")) return response(payloads.drafts);
       throw new Error(`Unexpected fetch: ${url}`);
     }));
-    renderPage("/admin/billing-recovery?feedback=1");
+    renderPage();
     fireEvent.change(screen.getByRole("combobox", { name: "Visit window" }), { target: { value: "30" } });
     expect(await screen.findByText("Thirty Day Customer")).toBeInTheDocument();
     await act(async () => { slow90.resolve(response(leaksFor("Ninety Day Customer"))); await slow90.promise; });
     expect(screen.queryByText("Ninety Day Customer")).not.toBeInTheDocument();
   });
 
-  it("does not let a pending legacy load paint over feedback results", async () => {
-    const slowLegacy = deferred();
+  it("keeps the rows on screen while the lists refresh after an action, with every action off until they are current", async () => {
+    const refresh = deferred();
+    const fetchMock = mockReads();
+    const answer = fetchMock.getMockImplementation();
+    // Completing a status-only visit makes its invoice, so its link counts as an action too.
+    const statusOnly = { ...payloads.leaks.leaks[0], scheduled_service_id: "visit-status-only", customer: "Status Customer", leak_kind: "completed_no_service_record", billable: false };
     let leakCalls = 0;
-    vi.stubGlobal("fetch", vi.fn(async (input) => {
-      const url = String(input);
-      if (url.includes("/leaks?")) {
+    fetchMock.mockImplementation(async (url, options) => {
+      if (!String(url).includes("/leaks?")) return answer(url, options);
+      return ++leakCalls === 2 ? refresh.promise : response({ ...payloads.leaks, leaks: [...payloads.leaks.leaks, statusOnly] });
+    });
+    renderPage();
+    expect(await screen.findByRole("link", { name: "Open completion" })).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Create draft" })[0]);
+    await waitFor(() => expect(leakCalls).toBe(2));
+    expect(screen.getByText("Queue Customer")).toBeInTheDocument();
+    expect(screen.getByText("Review Customer")).toBeInTheDocument();
+    for (const name of ["Create draft", "Billed elsewhere", "Mark free", "Open completion"]) {
+      for (const button of screen.getAllByRole("button", { name })) expect(button).toBeDisabled();
+    }
+    expect(screen.queryByRole("link", { name: "Open completion" })).not.toBeInTheDocument();
+    await act(async () => { refresh.resolve(response({ ...payloads.leaks, leaks: [] })); await refresh.promise; });
+    await waitFor(() => expect(screen.queryByText("Queue Customer")).not.toBeInTheDocument());
+    expect(screen.getByText("Review Customer")).toBeInTheDocument();
+  });
+
+  it("says the list may be out of date when the refresh after an action fails, and keeps billing off until it is read again", async () => {
+    const retry = deferred();
+    const fetchMock = mockReads();
+    const answer = fetchMock.getMockImplementation();
+    let leakCalls = 0;
+    fetchMock.mockImplementation(async (url, options) => {
+      if (String(url).includes("/leaks?")) {
         leakCalls += 1;
-        return leakCalls === 1 ? slowLegacy.promise : response(leaksFor("Preview Customer"));
+        if (leakCalls === 2) return response({ error: "down" }, false);
+        if (leakCalls === 3) return retry.promise;
       }
-      if (url.endsWith("/aging")) return response(payloads.aging);
-      if (url.endsWith("/at-risk-mrr")) return response(payloads.risk);
-      if (url.includes("/unsent-drafts?")) return response(payloads.drafts);
-      throw new Error(`Unexpected fetch: ${url}`);
-    }));
-    render(<MemoryRouter initialEntries={["/admin/billing-recovery"]}><GateSwitchHarness /></MemoryRouter>);
-    fireEvent.click(screen.getByRole("button", { name: "Enable feedback" }));
-    expect(await screen.findByText("Preview Customer")).toBeInTheDocument();
-    await act(async () => { slowLegacy.resolve(response(leaksFor("Legacy Customer"))); await slowLegacy.promise; });
-    expect(screen.queryByText("Legacy Customer")).not.toBeInTheDocument();
+      return answer(url, options);
+    });
+    renderPage();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Visits couldn't be refreshed. This list may be out of date.");
+    expect(screen.getByText("Draft invoice created. Review and send it from Invoices.")).toBeInTheDocument();
+    expect(screen.getByText("Queue Customer")).toBeInTheDocument();
+    const rowActions = () => screen.getAllByRole("button", { name: /^(Create draft|Billed elsewhere|Mark free)$/ });
+    rowActions().forEach((button) => expect(button).toBeDisabled());
+    // The total still counts the visit just billed, so it is not stated as fact.
+    const uninvoicedTile = within(screen.getByText("Uninvoiced").parentElement);
+    expect(uninvoicedTile.queryByText(/\$/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(leakCalls).toBe(3));
+    rowActions().forEach((button) => expect(button).toBeDisabled());
+    await act(async () => { retry.resolve(response(payloads.leaks)); await retry.promise; });
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    await waitFor(() => rowActions().forEach((button) => expect(button).toBeEnabled()));
+    expect(uninvoicedTile.getByText(/\$/)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+  });
+
+  it("does not claim there are no unsent drafts when the read after a new draft fails", async () => {
+    const fetchMock = mockReads();
+    const answer = fetchMock.getMockImplementation();
+    let draftCalls = 0;
+    fetchMock.mockImplementation(async (url, options) => {
+      if (String(url).includes("/unsent-drafts?")) {
+        draftCalls += 1;
+        return draftCalls === 1 ? response({ drafts: [], summary: { count: 0, total: 0 } }) : response({ error: "down" }, false);
+      }
+      return answer(url, options);
+    });
+    renderPage();
+    expect(await screen.findByText("No unsent drafts older than 24 hours.")).toBeInTheDocument();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unsent drafts couldn't be refreshed.");
+    expect(screen.queryByText("No unsent drafts older than 24 hours.")).not.toBeInTheDocument();
+  });
+
+  it("keeps every row but states no section total when the whole refresh fails", async () => {
+    const fetchMock = mockReads();
+    const answer = fetchMock.getMockImplementation();
+    let drafted = false;
+    fetchMock.mockImplementation(async (url, options) => {
+      if (options?.method === "POST") { drafted = true; return response({ ok: true }); }
+      return drafted ? response({ error: "down" }, false) : answer(url, options);
+    });
+    renderPage();
+    const totals = ["2 drafts · $184.30", "$95.00/mo · 1 account"];
+    for (const total of totals) expect(await screen.findByText(total)).toBeInTheDocument();
+    const lateBucket = within(screen.getByText("1–30 days").parentElement);
+    expect(lateBucket.getByText("$80.00")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Create draft" })[0]);
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(4));
+    for (const total of [...totals, "1 visit"]) expect(screen.queryByText(total)).not.toBeInTheDocument();
+    expect(lateBucket.getByText("—")).toBeInTheDocument();
+    for (const name of ["Queue Customer", "Review Customer", "Draft Customer", "AR Customer", "Risk Account"]) {
+      expect(screen.getByText(name)).toBeInTheDocument();
+    }
   });
 
   it("announces a successful bill and refreshes every billing recovery source", async () => {
     const fetchMock = mockReads();
-    renderPage("/admin/billing-recovery?feedback=1&tableControls=1");
+    renderPage();
     fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
     expect(await screen.findByText("Draft invoice created. Review and send it from Invoices.")).toBeInTheDocument();
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/leaks?")).length).toBe(2));
@@ -256,17 +300,17 @@ describe("BillingRecoveryPage gated feedback and table controls", () => {
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/unsent-drafts?"))).toHaveLength(2);
   });
 
-  it("refreshes unsent drafts immediately after Bill (legacy), Mark free, and Billed elsewhere", async () => {
-    // Legacy mode Bill
+  it("refreshes unsent drafts immediately after Create draft, Mark free, and Billed elsewhere", async () => {
+    // Create draft
     let fetchMock = mockReads();
-    renderPage("/admin/billing-recovery");
+    renderPage();
     fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/unsent-drafts?")).length).toBe(2));
 
     // Mark free
     cleanup();
     fetchMock = mockReads();
-    renderPage("/admin/billing-recovery?feedback=1");
+    renderPage();
     fireEvent.click((await screen.findAllByRole("button", { name: "Mark free" }))[0]);
     const freeButtons = screen.getAllByRole("button", { name: "Mark free" });
     fireEvent.click(freeButtons[freeButtons.length - 1]);
@@ -275,7 +319,7 @@ describe("BillingRecoveryPage gated feedback and table controls", () => {
     // Billed elsewhere
     cleanup();
     fetchMock = mockReads();
-    renderPage("/admin/billing-recovery?feedback=1");
+    renderPage();
     fireEvent.click((await screen.findAllByRole("button", { name: "Billed elsewhere" }))[0]);
     fireEvent.change(screen.getByPlaceholderText("WPC-2026-0000"), { target: { value: "WPC-2026-9999" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -298,7 +342,7 @@ describe("BillingRecoveryPage gated feedback and table controls", () => {
       throw new Error(`Unexpected fetch: ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
-    renderPage("/admin/billing-recovery?feedback=1");
+    renderPage();
     fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
     fireEvent.change(screen.getByRole("combobox", { name: "Visit window" }), { target: { value: "30" } });
     expect(await screen.findByText("Thirty Day Customer")).toBeInTheDocument();
@@ -306,7 +350,8 @@ describe("BillingRecoveryPage gated feedback and table controls", () => {
     expect(await screen.findByText("Draft invoice created. Review and send it from Invoices.")).toBeInTheDocument();
     await waitFor(() => expect(leakUrls).toHaveLength(3));
     expect(leakUrls.map((url) => new URL(url, "http://local").searchParams.get("days"))).toEqual(["90", "30", "30"]);
-    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/aging"))).toHaveLength(3);
-    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/at-risk-mrr"))).toHaveLength(3);
+    // The window covers visits and drafts only; the other two read on open and after the action.
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/aging"))).toHaveLength(2);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/at-risk-mrr"))).toHaveLength(2);
   });
 });

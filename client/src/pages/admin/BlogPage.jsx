@@ -2689,7 +2689,7 @@ export default function BlogPage() {
   return (
     <div className={blogTokenScopeClass(tab)}>
       <style>{BLOG_TOKEN_STYLES}</style>{" "}
-      <AdminCommandHeader
+      <AdminCommandHeader hideSectionPicker
         title="Blog"
         icon={Newspaper}
         sections={VISIBLE_TABS}

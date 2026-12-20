@@ -95,8 +95,15 @@ export function InventorySectionHeader({ visibleTabs, tab, leafLabel, onSelectTa
       <div className="inv-header-top">
         <h1 className="inv-header-title sr-only md:not-sr-only">Inventory</h1>
         {tab === "products" && isAdminRole && (
-          <Button type="button" variant="primary" onClick={onAddProduct} className="inv-add-btn">
-            <Plus size={15} aria-hidden="true" /> Add Product
+          <Button
+            type="button"
+            density="comfortable"
+            variant="primary"
+            onClick={onAddProduct}
+            className="ui-command-action inv-add-btn"
+          >
+            <Plus size={15} strokeWidth={1.9} aria-hidden="true" />
+            <span>Add Product</span>
           </Button>
         )}
       </div>

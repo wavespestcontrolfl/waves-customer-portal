@@ -5087,7 +5087,7 @@ export default function CommunicationsPageV2() {
   );
 
   const navigation = {
-    title: "Communications",
+    title: "Communications", hideSectionPicker: true,
     icon: MessageSquare,
     sections: primaryNavSections,
     overflowSections: overflowNavSections,
