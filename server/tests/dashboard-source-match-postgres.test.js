@@ -125,6 +125,7 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     // Left months ago and moved to dormant now: lost then, not a second time now.
     await customer({ ...left, pipeline_stage: 'dormant', churned_at: dayFromToday(-90), monthly_rate: null, churn_mrr: 70 });
     await customer({ ...left, member_since: today, monthly_rate: null, churn_mrr: 25 }); // joined and left inside the window: a gain and a loss
+    await customer({ pipeline_stage: 'new_lead', deleted_at: new Date(), member_since: null, monthly_rate: 90 }); // an archived lead was never a plan
     await customer({ monthly_rate: 59, member_since: today });
     await customer({ monthly_rate: 80, member_since: dayFromToday(-200), churn_mrr: 30 }); // came back: not a loss
     await customer({ ...testAccount(), ...left, monthly_rate: null, churn_mrr: 500 });

@@ -637,7 +637,7 @@ async function queryCoreMomentum(start, endDate, lost, lostMRR) {
       .select(db.raw('COUNT(*) as c'), db.raw('COALESCE(SUM(monthly_rate), 0) as mrr')).first();
     // A plan that started and ended inside the window is a gain and a loss, as on the recurring plans card beside this tile.
     const endedRow = await db('customers').modify(whereNotInternalTestCustomer, 'customers.id')
-      .where((gone) => gone.whereIn('pipeline_stage', ['churned', 'dormant']).orWhereNotNull('deleted_at'))
+      .whereIn('pipeline_stage', ['churned', 'dormant'])
       .whereRaw(`${CONVERSION_DATE_SQL} >= ?`, [start]).whereRaw(`${CONVERSION_DATE_SQL} <= ?`, [endDate])
       .select(db.raw(`COALESCE(SUM(${PLAN_RATE_SQL}), 0) as mrr`)).first();
     const endedMRR = parseFloat(endedRow?.mrr || 0);
