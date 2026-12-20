@@ -939,6 +939,9 @@ async function emergencyPauseActiveCampaigns(campaigns, reason, todayEt, problem
   for (const campaign of campaigns) {
     if (!campaign.platform_campaign_id) continue;
     try {
+      const geoRead = await getGoogleAds().readCampaignGeoTargets(campaign.platform_campaign_id);
+      if (!geoRead) throw new Error('Google did not confirm Search campaign type');
+      if (!geoRead.search) continue;
       await getBudgetManager().pauseCampaignEmergency(campaign.id, reason, { trigger: 'auto' });
       summary.paused += 1;
     } catch (err) {

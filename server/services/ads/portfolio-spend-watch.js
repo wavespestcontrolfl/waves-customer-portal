@@ -101,16 +101,23 @@ async function evaluatePortfolioSpend(conn, { now = new Date(), capDollars = MON
   };
 }
 
+function capAlertOutcome(liveGateOn, pauseSummary) {
+  if (pauseSummary?.failed > 0) return 'pause_failed';
+  if (liveGateOn && pauseSummary?.paused > 0) return 'paused';
+  return liveGateOn ? 'none_to_pause' : 'manual';
+}
+
 function capAlertWhy(portfolio, { liveGateOn, pauseSummary }) {
   const [spend, cap] = [fmtDollars(portfolio.monthSpend), fmtDollars(portfolio.capDollars)];
-  if (pauseSummary?.failed > 0) return `Total ad spend hit $${spend} of $${cap}, auto-pause failed on a Route Fill campaign.`;
-  if (liveGateOn && pauseSummary?.paused > 0) return `Total ad spend hit $${spend} of $${cap}, Route Fill paused, LSA and Meta continue separately.`;
-  if (liveGateOn) return `Total ad spend hit $${spend} of $${cap}, no Route Fill ads to pause, review LSA and Meta.`;
+  const outcome = capAlertOutcome(liveGateOn, pauseSummary);
+  if (outcome === 'pause_failed') return `Total ad spend hit $${spend} of $${cap}, auto-pause failed on a Route Fill campaign.`;
+  if (outcome === 'paused') return `Total ad spend hit $${spend} of $${cap}, Route Fill paused, LSA and Meta continue separately.`;
+  if (outcome === 'none_to_pause') return `Total ad spend hit $${spend} of $${cap}, no Route Fill ads to pause, review LSA and Meta.`;
   return `Total ad spend hit $${spend} of $${cap}, auto-pause is off so pause campaigns manually.`;
 }
 
-async function emitAlertSafe(spec, { dedupeKey, metadata }, label) {
-  try { await raiseAdminAlert('lead', spec, { bell: true, dedupeKey, metadata }); } catch (err) {
+async function emitAlertSafe(spec, { dedupeKey, metadata, refreshOnDedupe = false, bumpOnRefresh = false, ringOnRefresh = null }, label) {
+  try { await raiseAdminAlert('lead', spec, { bell: true, dedupeKey, metadata, refreshOnDedupe, bumpOnRefresh, ringOnRefresh }); } catch (err) {
     logger.warn(`[ads-portfolio-watch] ${label} alert failed: ${err.message}`);
   }
 }
@@ -122,7 +129,8 @@ async function notifyPortfolioSpend(portfolio, { liveGateOn = false, pauseSummar
   const base = { area: 'Leads', severity: 'needs-you', who: 'person', link: '/admin/ads' };
   const spendMeta = { monthSpend: portfolio.monthSpend, capDollars: portfolio.capDollars, byPlatform: portfolio.byPlatform };
   if (portfolio.tripped) {
-    await emitAlertSafe({ ...base, action: 'Monthly ad spend cap reached', why: capAlertWhy(portfolio, { liveGateOn, pauseSummary }), subject: { type: 'check', id: 'portfolio-spend-cap' }, doneWhen: 'review_ads_spend' }, { dedupeKey: `ads-portfolio:monthly-cap:${monthKey}`, metadata: { ...spendMeta, pauseSummary } }, 'monthly cap');
+    const pauseOutcome = capAlertOutcome(liveGateOn, pauseSummary);
+    await emitAlertSafe({ ...base, action: 'Monthly ad spend cap reached', why: capAlertWhy(portfolio, { liveGateOn, pauseSummary }), subject: { type: 'check', id: 'portfolio-spend-cap' }, doneWhen: 'review_ads_spend' }, { dedupeKey: `ads-portfolio:monthly-cap:${monthKey}`, metadata: { ...spendMeta, pauseSummary, pauseOutcome }, refreshOnDedupe: true, bumpOnRefresh: true, ringOnRefresh: (_row, meta) => (meta?.pauseOutcome || null) !== pauseOutcome }, 'monthly cap');
   } else if (portfolio.warning80) {
     await emitAlertSafe({ ...base, action: 'Monthly ad spend reached 80 percent of cap', why: `Combined Google, LSA, and Meta spend reached $${fmtDollars(portfolio.monthSpend)} of the $${fmtDollars(portfolio.capDollars)} monthly limit.`, subject: { type: 'check', id: 'portfolio-spend-80' }, doneWhen: 'review_ads_spend' }, { dedupeKey: `ads-portfolio:spend-80:${monthKey}`, metadata: spendMeta }, '80% warning');
   }

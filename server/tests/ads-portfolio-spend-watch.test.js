@@ -232,6 +232,17 @@ describe('notifyPortfolioSpend (real composeAdminAlert validation)', () => {
       action: 'Ad spend sync is stale', why: mockNotifyAdmin.mock.calls[1][2],
       subject: { type: 'check', id: 'portfolio-spend-sync' }, doneWhen: 'check_ads_sync',
     })).not.toThrow();
+
+    // Monthly cap alert refreshes on dedupe and re-rings ONLY when pauseOutcome changes
+    const capOpts = mockNotifyAdmin.mock.calls[0][3];
+    expect(capOpts).toMatchObject({
+      refreshOnDedupe: true,
+      bumpOnRefresh: true,
+      metadata: expect.objectContaining({ pauseOutcome: 'pause_failed' }),
+    });
+    expect(typeof capOpts.ringOnRefresh).toBe('function');
+    expect(capOpts.ringOnRefresh({}, { pauseOutcome: 'paused' })).toBe(true);
+    expect(capOpts.ringOnRefresh({}, { pauseOutcome: 'pause_failed' })).toBe(false);
   });
 });
 

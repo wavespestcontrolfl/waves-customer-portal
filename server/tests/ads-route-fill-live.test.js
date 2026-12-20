@@ -1015,4 +1015,53 @@ describe('route-fill live push guards and flows', () => {
     });
     expect(saved(store, routeFill.LAST_PUSH_DATE_KEY)).toEqual({ 'c-pest': '2026-11-23' });
   });
+
+  test('schedule-error monthly-cap fallback skips non-Search campaigns and fails closed if Google Search check returns null', async () => {
+    mockLoadInput.mockRejectedValueOnce(new Error('schedule query down'));
+    const pmaxCampaign = campaign({
+      id: 'c-pmax',
+      campaign_name: 'Waves Fill - PMax (route)',
+      platform_campaign_id: '99999',
+    });
+    const searchCampaign = campaign({
+      id: 'c-pest',
+      campaign_name: 'Waves Fill - Pest (route)',
+      platform_campaign_id: '24535212382',
+    });
+    const unverifiedCampaign = campaign({
+      id: 'c-unverified',
+      campaign_name: 'Waves Fill - Lawn (route)',
+      platform_campaign_id: '24535212391',
+    });
+    mockGoogle.readCampaignGeoTargets
+      .mockResolvedValueOnce(shows([], { search: false }))
+      .mockResolvedValueOnce(shows([], { search: true }))
+      .mockResolvedValueOnce(null);
+
+    const { conn, store } = fakeConn({
+      campaigns: [pmaxCampaign, searchCampaign, unverifiedCampaign],
+      monthlySpendRows: [{ cost: '4600.00' }],
+    });
+    await expect(routeFill.recordRun({ now: NOW, conn })).rejects.toThrow('schedule query down');
+
+    expect(mockBudgetManager.pauseCampaignEmergency).toHaveBeenCalledTimes(1);
+    expect(mockBudgetManager.pauseCampaignEmergency).toHaveBeenCalledWith(
+      'c-pest',
+      expect.stringContaining('Monthly cap guard'),
+      { trigger: 'auto' },
+    );
+    expect(saved(store, routeFill.LAST_KEY)).toMatchObject({ error: 'schedule query down' });
+    expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
+      'lead',
+      expect.objectContaining({
+        action: 'Monthly ad spend cap reached',
+        why: expect.stringContaining('auto-pause failed'),
+      }),
+      expect.objectContaining({
+        dedupeKey: 'ads-portfolio:monthly-cap:2026-11',
+        refreshOnDedupe: true,
+        bumpOnRefresh: true,
+      }),
+    );
+  });
 });
