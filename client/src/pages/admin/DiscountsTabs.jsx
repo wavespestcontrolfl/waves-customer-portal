@@ -144,10 +144,14 @@ function useFeedback() {
     clearTimeout(timer.current);
     setMessage({ text: `Error: ${error.message}`, error: true });
   };
+  const clear = () => {
+    clearTimeout(timer.current);
+    setMessage(null);
+  };
   const feedback = message && (
     <ActionFeedback error={message.error}>{message.text}</ActionFeedback>
   );
-  return { feedback, show, showError };
+  return { feedback, show, showError, clear };
 }
 
 function SectionLabel({ children }) {
@@ -184,7 +188,7 @@ function DiscountsSection() {
   const [outdated, setOutdated] = useState(false);
   // "form" while it saves, "latest" while the newer copy loads, or the id of the discount being switched.
   const [pending, setPending] = useState(null);
-  const { feedback, show, showError } = useFeedback();
+  const { feedback, show, showError, clear } = useFeedback();
   const [previewCid, setPreviewCid] = useState("");
   const [previewSub, setPreviewSub] = useState("");
   const [previewResult, setPreviewResult] = useState(null);
@@ -256,13 +260,19 @@ function DiscountsSection() {
     }
   };
 
+  // A message is about what is on screen, so it goes when that is left.
+  const goTo = (next) => {
+    clear();
+    setTab(next);
+  };
+
   const openForm = (discount) => {
     const values = discountFormValues(discount || EMPTY);
     setEditing(discount);
     setSaved(discount ? values : {});
     setForm(values);
     setOutdated(false);
-    setTab("form");
+    goTo("form");
   };
 
   const runPreview = async () => {
@@ -346,10 +356,10 @@ function DiscountsSection() {
         </Button>
       </div>
       {tab !== "form" && feedback}
-      <Tabs variant="section" value={tab} onValueChange={setTab}>
+      <Tabs variant="section" value={tab} onValueChange={goTo}>
         <TabList scrollable aria-label="Discount tools">
           {visibleTabs.map((item) => (
-            <Tab key={item.key} value={item.key}>
+            <Tab key={item.key} value={item.key} disabled={pending === "form"}>
               {item.label}
             </Tab>
           ))}
@@ -704,7 +714,7 @@ function DiscountsSection() {
                 onSave={save}
                 saving={pending !== null}
                 disabled={!Object.keys(changedFields(saved, form)).length}
-                onCancel={() => setTab("catalog")}
+                onCancel={() => goTo("catalog")}
               />
             </fieldset>
           </Card>

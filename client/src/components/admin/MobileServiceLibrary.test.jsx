@@ -161,6 +161,9 @@ describe("MobileServiceLibrary", () => {
 
       await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Elsewhere"));
       expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked();
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("button", { name: /Elsewhere/ })).not.toBeInTheDocument();
     });
 
     it("closes without a request when nothing was changed", async () => {
