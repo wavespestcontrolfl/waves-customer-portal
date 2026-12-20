@@ -26,6 +26,7 @@ import {
   CalendarDays,
   CalendarPlus,
   ClipboardList,
+  FileText,
   Map,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -35,6 +36,7 @@ import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
 
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
+const ReportArchivePanel = lazyPanel(() => import("./ReportArchivePanel"));
 const DispatchPageV2 = lazyPanel(() => import("./DispatchPageV2"));
 
 const ScheduleFollowUps = lazyPanel(() => import("./DispatchPageV2").then((m) => ({ default: m.ScheduleFollowUps })));
@@ -44,6 +46,7 @@ const TABS = {
   BOARD: "board",
   SCHEDULE: "schedule",
   PROTOCOLS: "protocols",
+  REPORTS: "reports",
 };
 const TAB_LIST = [
   // Board (GET /admin/dispatch/board) is a requireAdmin route: an owner-only
@@ -51,6 +54,8 @@ const TAB_LIST = [
   { key: TABS.BOARD, label: "Board", Icon: Map, adminOnly: true },
   { key: TABS.SCHEDULE, label: "Schedule", Icon: CalendarDays },
   { key: TABS.PROTOCOLS, label: "Protocols", Icon: ClipboardList },
+  // Past service reports for every customer, for admins and technicians (owner 2026-12-20).
+  { key: TABS.REPORTS, label: "Reports", Icon: FileText },
   // Retired view-only report tabs (Matching/Booking 2026-10-31, Insights
   // 2026-11-02, Scores/Capacity/Scorecard 2026-12-19 consolidation): old
   // ?tab= links fall back cleanly to Board (admin) or Schedule (technician).
@@ -59,17 +64,19 @@ const SHELL_HEIGHT_CLASS = {
   [TABS.BOARD]: "h-full min-h-0",
   [TABS.SCHEDULE]: "min-h-full",
   [TABS.PROTOCOLS]: "min-h-full",
+  [TABS.REPORTS]: "min-h-full",
 };
 
-function DispatchTabContent({ calendarRef, tab, searchParams, protocolBarSlot, handleOpenCloseout, setOpenCreateHandler }) {
+function DispatchTabContent({ calendarRef, tab, searchParams, handleOpenCloseout, setOpenCreateHandler }) {
   if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
   if (tab === TABS.PROTOCOLS) {
     return (
       <div className="p-3 sm:p-4">
-        <ProtocolGlancePanel searchParams={searchParams} barSlot={protocolBarSlot} />
+        <ProtocolGlancePanel searchParams={searchParams} />
       </div>
     );
   }
+  if (tab === TABS.REPORTS) return <div className="p-3 sm:p-4"><ReportArchivePanel /></div>;
   return (
     <DispatchPageV2
       activeTab="board"
@@ -98,7 +105,7 @@ export default function AdminDispatchPage() {
   const isAdmin = verifiedRole === "admin";
 
   const tabList = isAdmin ? TAB_LIST : TAB_LIST.filter((t) => !t.adminOnly);
-  const navGridClassName = isAdmin ? "grid-cols-3" : "grid-cols-2";
+  const navGridClassName = isAdmin ? "grid-cols-4" : "grid-cols-3";
 
   // The first allowed tab is Board for an admin or Schedule for a technician.
   const tab = tabList.find((item) => item.key === searchParams.get(TAB_KEY))?.key ?? tabList[0].key;
@@ -137,7 +144,6 @@ export default function AdminDispatchPage() {
   // mounting. Without this, a direct load of /admin/dispatch?tab=schedule
   // shows an immediately-clickable button whose clicks silently no-op
   // until the chunk resolves.
-  const [protocolBarSlot, setProtocolBarSlot] = useState(null);
   const [openCreate, setOpenCreate] = useState(null);
   const setOpenCreateHandler = useCallback(handler => setOpenCreate(() => handler), []);
 
@@ -157,9 +163,6 @@ export default function AdminDispatchPage() {
           onSectionChange={setTab}
           ariaLabel="Schedule section"
           navGridClassName={navGridClassName}
-          beforeSections={tab === TABS.PROTOCOLS && (
-            <div ref={setProtocolBarSlot} className="ui-command-top-slot pb-2.5 md:px-4 md:pb-3" />
-          )}
           actions={[
             // Creating an appointment is office-only on the server; a
             // technician login never sees the button.
@@ -187,7 +190,6 @@ export default function AdminDispatchPage() {
             calendarRef={calendarRef}
             tab={tab}
             searchParams={searchParams}
-            protocolBarSlot={protocolBarSlot}
             handleOpenCloseout={handleOpenCloseout}
             setOpenCreateHandler={setOpenCreateHandler}
           />

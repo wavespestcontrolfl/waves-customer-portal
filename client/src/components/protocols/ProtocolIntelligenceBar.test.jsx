@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import ProtocolIntelligenceBar from "./ProtocolIntelligenceBar";
 
@@ -33,25 +33,27 @@ adminFetch.mockImplementation(async url => {
 
 afterEach(cleanup);
 
-it("keeps Inventory's category link, permits cross-category search and clears the search on a section change", async () => {
+it("opens Inventory's category link as a search, finds other services by name and has no category or month pickers", async () => {
   render(<ProtocolIntelligenceBar searchParams={new URLSearchParams("category=mosquito")} />);
-  const choices = within(screen.getByRole("group", { name: "Service category" }));
-  expect(await choices.findByRole("button", { name: "Mosquito" })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByText("Monthly service")).toBeVisible();
-  expect(screen.queryByText("Lawn visit")).toBeNull();
   const search = screen.getByRole("searchbox");
+  expect(search).toHaveValue("Mosquito");
+  expect(await screen.findByText("Monthly service")).toBeVisible();
+  expect(screen.queryByText("Lawn visit")).toBeNull();
   expect(search).not.toHaveAttribute("placeholder");
   fireEvent.change(search, { target: { value: "Lawn" } });
   expect(screen.getByText("Lawn visit")).toBeVisible();
-  fireEvent.click(choices.getByRole("button", { name: "All services" }));
-  expect(search).toHaveValue("");
+  expect(screen.queryByText("Monthly service")).toBeNull();
+  fireEvent.change(search, { target: { value: "" } });
   expect(screen.getByText("Lawn visit")).toBeVisible();
   expect(screen.getByText("Monthly service")).toBeVisible();
+  expect(screen.queryByRole("group", { name: "Service category" })).toBeNull();
+  expect(screen.queryByLabelText("Protocol month")).toBeNull();
+  expect(screen.queryByText(/Search by service/)).toBeNull();
 });
 
 function ask(value) {
   fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
-  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
 }
 
 it("looks up a product without a service and matches site, pest and equipment on one quoted page", async () => {
