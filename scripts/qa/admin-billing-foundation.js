@@ -32,7 +32,7 @@ function fixtures(state) {
     ['GET /api/admin/notifications/unread-count', () => ({ count: 0 })],
     ['GET /api/admin/communications/unread-count', () => ({ count: 0, conversations: 0 })],
     ['POST /api/admin/usage/track', () => ({ ok: true })],
-    ['GET /api/admin/billing-recovery/leaks', () => ({ summary: { leak_dollars: state.emptyRecovery ? 0 : 240, review_dollars: 120, leak_visits: state.emptyRecovery ? 0 : 2, leak_customers: state.emptyRecovery ? 0 : 2, review_visits: 1 }, leaks: state.emptyRecovery ? [] : [visit, { ...visit, scheduled_service_id: 'status-only-example', customer: 'Jordan Example', leak_kind: 'completed_no_service_record', billable: false }], needs_review: [{ ...visit, scheduled_service_id: 'review-example', customer: 'Casey Example', monthly_rate: 40, billing_mode: 'per_application' }] })],
+    ['GET /api/admin/billing-recovery/leaks', () => ({ summary: { leak_dollars: state.emptyRecovery ? 0 : 240, review_dollars: 120, leak_visits: state.emptyRecovery ? 0 : 2, leak_customers: state.emptyRecovery ? 0 : 2, review_visits: 1 }, leaks: state.emptyRecovery ? [] : [visit, { ...visit, scheduled_service_id: 'status-only-example', customer: 'Jordan Example', leak_kind: 'completed_no_service_record', billable: false }], needs_review: [{ ...visit, scheduled_service_id: 'review-example', customer: 'Casey Example', monthly_rate: 40, billing_mode: 'per_application', review_reasons: ['per_application'] }] })],
     ['GET /api/tech/dictation/availability', () => ({ available: false })],
     ['GET /api/admin/billing-recovery/unsent-drafts', () => ({ drafts: [], summary: { count: 0, total: 0 } })],
     ['GET /api/admin/billing-recovery/aging', () => ({ total_outstanding: 240, total_overdue: 240, invoice_count: 1, aging: { current: 0, days_30: 240, days_60: 0, days_90_plus: 0 }, top_balances: [{ invoice_id: 'invoice-example', customer: 'Avery Example', status: 'overdue', due_date: '2026-09-01', amount: 240 }] })],
@@ -160,7 +160,16 @@ async function recoveryWorkflow(page, server, state, report, name) {
   await waitForFonts(page);
   assert.equal(await page.getByRole('link', { name: 'Open completion' }).getAttribute('href'), '/admin/dispatch?tab=schedule&date=2026-09-08&completeService=status-only-example');
   assert.equal(await page.getByRole('link', { name: 'Casey Example' }).getAttribute('href'), '/admin/customers?customerId=customer-example');
+  assert.equal(await page.getByText('Per application', { exact: true }).count(), 1);
   await screenshot(page, report, `${name}-recovery`);
+  await page.getByRole('button', { name: 'Create draft', exact: true }).first().click();
+  const openDraft = page.getByRole('link', { name: 'Open draft', exact: true });
+  await openDraft.waitFor();
+  assert.equal(await openDraft.getAttribute('href'), '/admin/invoices?invoice=invoice-example');
+  await geometry(page, state, 'Draft created notice');
+  await screenshot(page, report, `${name}-draft-created`);
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await openDraft.waitFor({ state: 'detached' });
   const markFree = page.getByRole('button', { name: 'Mark free', exact: true }).first();
   await markFree.click();
   const dialog = page.getByRole('dialog', { name: 'Mark visit as intentionally free' });

@@ -80,6 +80,28 @@ const matchesPatterns = (serviceType, patterns) => {
 };
 const isReviewServiceType = (serviceType) => matchesPatterns(serviceType, REVIEW_PATTERNS);
 
+// Why a listed visit needs a human eye before billing. No reason = a safe
+// one-click leak, so this one list decides the queue a visit lands in and the
+// words the page shows for it. `prepay` is unpaidPrepayBillByVisit's answer.
+function reviewReasons(r, prepay) {
+  const { ANNUAL_PREPAY_PREPAID_METHOD } = require('../services/annual-prepay-renewals');
+  const id = String(r.scheduled_service_id);
+  const reasons = [];
+  if (prepay.byVisit.has(id)) reasons.push('prepay_bill');
+  else if (prepay.unchecked.has(id)) reasons.push('prepay_unchecked');
+  // Bill ignores a stale annual stamp and refuses every other part payment
+  // (billing-recovery-bill.js priceRefusalOrAmount).
+  if (parseFloat(r.prepaid_amount || 0) > 0) {
+    reasons.push(r.prepaid_method === ANNUAL_PREPAY_PREPAID_METHOD ? 'ended_prepay' : 'partial_prepay');
+  }
+  // Autopay-active by design, and the monthly cron skips it, so its
+  // monthly_rate is no second reason.
+  if (r.billing_mode === 'per_application') reasons.push('per_application');
+  else if (parseFloat(r.monthly_rate || 0) > 0) reasons.push('monthly');
+  if (isReviewServiceType(r.service_type)) reasons.push('service_type');
+  return reasons;
+}
+
 // Packet invoices keep ownership after reversal; only ordinary void invoices
 // may re-enter this legacy single-service mint queue.
 // Aliases: `sr` = service_records, `ss` = scheduled_services.
@@ -210,12 +232,14 @@ function uninvoicedLeakQuery(days, { perAppAware = false, selfPayAware = false }
 // never-activated term counts on the window first activation would give a
 // payment today, capped the day before a later term (`activationWindow`), so
 // a visit past the sold count or past that window names no bill. A lookup that
-// fails names nothing for those visits (logged): they keep their plain
-// wording. Read-only. Returns a Map of visit id -> invoice number.
+// fails (logged) puts its visits in `unchecked`, never among the safe leaks:
+// Bill does not look for this bill either. Read-only. Returns `byVisit` (visit
+// id -> invoice number) and `unchecked` (visit ids).
 async function unpaidPrepayBillByVisit(rows) {
   const byVisit = new Map();
+  const unchecked = new Set();
   const customerIds = [...new Set(rows.map((r) => r.customer_id).filter(Boolean).map(String))];
-  if (!customerIds.length) return byVisit;
+  if (!customerIds.length) return { byVisit, unchecked };
   let terms;
   try {
     const query = db('annual_prepay_terms as t')
@@ -231,7 +255,8 @@ async function unpaidPrepayBillByVisit(rows) {
       ));
   } catch (err) {
     logger.warn(`[billing-recovery] unpaid prepay bills could not be read: ${err.message}`);
-    return byVisit;
+    rows.forEach((r) => unchecked.add(String(r.scheduled_service_id)));
+    return { byVisit, unchecked };
   }
   const { termBoughtVisit } = require('../services/annual-prepay-renewals');
   const today = etDateString();
@@ -245,10 +270,11 @@ async function unpaidPrepayBillByVisit(rows) {
         if (await termBoughtVisit(term, visit, db, projection)) byVisit.set(id, term.prepay_invoice_number);
       } catch (err) {
         logger.warn(`[billing-recovery] coverage of visit ${id} by prepay term ${term.id} could not be read: ${err.message}`);
+        unchecked.add(id);
       }
     }
   }
-  return byVisit;
+  return { byVisit, unchecked };
 }
 
 async function hasPafHeldColumn(database = db, { throwOnError = false } = {}) {
@@ -382,7 +408,7 @@ async function listUninvoicedLeaks(days) {
     prepayActiveRows.map((r) => siblingCoverageStatus(r, db, { trustRowStamp: true })),
   );
   const activeRows = prepayActiveRows.filter((_, i) => siblingStatuses[i] !== 'covered');
-  const prepayBillByVisit = await unpaidPrepayBillByVisit(activeRows);
+  const prepay = await unpaidPrepayBillByVisit(activeRows);
 
   const shape = (r) => ({
     scheduled_service_id: r.scheduled_service_id,
@@ -409,21 +435,13 @@ async function listUninvoicedLeaks(days) {
     billed_elsewhere_invoice_status: r.stale_disposition === 'billed_elsewhere' ? (r.stale_disposition_invoice_status || null) : null,
     // The unpaid annual prepay bill that covers this visit: record the visit
     // on it (Billed elsewhere), never Bill it.
-    prepay_invoice_number: prepayBillByVisit.get(String(r.scheduled_service_id)) || null,
+    prepay_invoice_number: prepay.byVisit.get(String(r.scheduled_service_id)) || null,
+    review_reasons: reviewReasons(r, prepay),
   });
 
-  // Recurring (monthly_rate>0), partially-prepaid, ambiguous-type
-  // (inspection/rodent — could be paid or free), per-application
-  // (autopay-active by design — a human confirms completion billing really
-  // did miss it before re-billing), or unpaid-prepay-covered visits need a
-  // human eye before billing — they aren't safe one-click leaks.
-  const isReview = (r) => parseFloat(r.monthly_rate || 0) > 0
-    || parseFloat(r.prepaid_amount || 0) > 0
-    || r.billing_mode === 'per_application'
-    || isReviewServiceType(r.service_type)
-    || prepayBillByVisit.has(String(r.scheduled_service_id));
-  const leaks = activeRows.filter((r) => !isReview(r)).map(shape);
-  const needsReview = activeRows.filter(isReview).map(shape);
+  const visits = activeRows.map(shape);
+  const leaks = visits.filter((v) => !v.review_reasons.length);
+  const needsReview = visits.filter((v) => v.review_reasons.length);
   const sum = (arr) => Math.round(arr.reduce((s, r) => s + r.price, 0) * 100) / 100;
 
   return {

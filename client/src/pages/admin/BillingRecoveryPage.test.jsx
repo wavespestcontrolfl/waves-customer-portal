@@ -4,7 +4,7 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import BillingRecoveryPage, { formatMoney, daysSince, formatDateOnly, formatETDate, FREE_REASONS, completionDeepLink } from "./BillingRecoveryPage";
+import BillingRecoveryPage, { formatMoney, daysSince, formatDateOnly, formatETDate, FREE_REASONS, completionDeepLink, daysLate } from "./BillingRecoveryPage";
 
 const visit = { scheduled_service_id: "visit-1", customer: "Queue Customer", service_type: "Pest control", completed_at: "2026-10-20T14:00:00Z", price: 129, billable: true };
 const payloads = {
@@ -35,17 +35,18 @@ function renderPage(path = "/admin/billing-recovery") {
   return render(<MemoryRouter initialEntries={[path]}><BillingRecoveryPage /></MemoryRouter>);
 }
 
-function mockReads({ failLeaksOnce = false, failDrafts = false, draftsPayload = payloads.drafts } = {}) {
+function mockReads({ failLeaksOnce = false, failDrafts = false, draftsPayload = payloads.drafts, review, bill = { ok: true } } = {}) {
   let leakCalls = 0;
   const fetchMock = vi.fn(async (input, options = {}) => {
     const url = String(input);
     if (url.includes("/leaks?")) {
       leakCalls += 1;
       if (failLeaksOnce && leakCalls === 1) return response({ error: "Failed to load uninvoiced visits" }, false);
-      return response(payloads.leaks);
+      return response(review ? { ...payloads.leaks, needs_review: review } : payloads.leaks);
     }
     if (url.endsWith("/aging")) return response(payloads.aging);
     if (url.endsWith("/at-risk-mrr")) return response(payloads.risk);
+    if (url.endsWith("/bill")) return response(bill, !bill.error);
     if (options.method === "POST") return response({ ok: true });
     if (url.includes("/unsent-drafts?")) {
       if (failDrafts) return response({ error: "Failed to load unsent draft invoices" }, false);
@@ -110,6 +111,96 @@ describe("completionDeepLink (status-only completions)", () => {
     expect(completionDeepLink({ scheduled_service_id: "ss-9", scheduled_date: "garbage" }))
       .toBe("/admin/dispatch?tab=schedule&completeService=ss-9");
     expect(completionDeepLink({})).toBeNull();
+  });
+});
+
+describe("daysLate", () => {
+  it("counts whole ET days past a date-only due date, and never a bill that is not due yet", () => {
+    expect(daysLate("2026-12-01", "2026-12-19")).toBe(18);
+    expect(daysLate("2026-12-01T00:00:00.000Z", "2026-12-19")).toBe(18);
+    expect(daysLate("2026-12-19", "2026-12-19")).toBe(0);
+    expect(daysLate("2026-12-31", "2026-12-19")).toBe(0);
+    expect(daysLate("2027-03-13", "2027-03-15")).toBe(2); // across the clock change
+    expect(daysLate(null, "2026-12-19")).toBe(0);
+  });
+});
+
+describe("BillingRecoveryPage create draft step", () => {
+  const posts = (fetchMock) => fetchMock.mock.calls.filter(([, options]) => options?.method === "POST");
+  const reviewVisit = (extra) => ({ ...visit, scheduled_service_id: "visit-2", customer_id: "customer-2", customer: "Review Customer", ...extra });
+  const tapReview = async () => {
+    const table = await screen.findByRole("table", { name: "Needs review visits" });
+    fireEvent.click(within(table).getByRole("button", { name: "Create draft" }));
+  };
+
+  it.each([
+    ["prepay_bill", { prepay_invoice_number: "WPC-TEST-0700" }, "Prepay bill WPC-TEST-0700 already covers this visit. A draft would bill it a second time."],
+    ["prepay_unchecked", {}, "a prepay bill may already cover this visit"],
+    ["ended_prepay", { prepaid: 129 }, "Confirm the customer has not already paid for it."],
+    ["per_application", { billing_mode: "per_application", monthly_rate: 55 }, "Confirm completion billing really did miss this visit."],
+    ["monthly", { monthly_rate: 55 }, "Has a monthly rate ($55.00)."],
+    ["service_type", { service_type: "WDO Inspection" }, "Confirm this one should be billed."],
+  ])("states the real reason (%s) and drafts only after a yes", async (reason, extra, words) => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const fetchMock = mockReads({ review: [reviewVisit({ review_reasons: [reason], ...extra })] });
+    renderPage();
+    await tapReview();
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining(words));
+    if (reason !== "monthly") expect(confirm).not.toHaveBeenCalledWith(expect.stringContaining("Has a monthly rate"));
+    expect(posts(fetchMock)).toHaveLength(0);
+    confirm.mockReturnValue(true);
+    await tapReview();
+    await waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
+    expect(posts(fetchMock)[0]).toEqual(["/api/admin/billing-recovery/visit-2/bill", expect.objectContaining({ body: "{}" })]);
+    expect(await screen.findByText("Draft invoice created. Review and send it from Invoices.")).toBeInTheDocument();
+  });
+
+  it("offers a part-paid visit only what the server accepts: an invoice by hand, or the bill that covers it", async () => {
+    mockReads({ review: [reviewVisit({ review_reasons: ["partial_prepay"], prepaid: 50 })] });
+    renderPage();
+    const row = within(await screen.findByRole("table", { name: "Needs review visits" }));
+    expect(row.queryByRole("button", { name: "Create draft" })).not.toBeInTheDocument();
+    expect(row.queryByRole("button", { name: "Mark free" })).not.toBeInTheDocument();
+    expect(row.getByRole("link", { name: "Open invoices" })).toHaveAttribute("href", "/admin/invoices?customerId=customer-2");
+    expect(row.getByText(/\$50\.00 is already paid/)).toBeInTheDocument();
+    expect(row.getByRole("button", { name: "Billed elsewhere" })).toBeEnabled();
+  });
+
+  it("shows a refused draft in the row that was tapped", async () => {
+    mockReads({ bill: { error: "Visit is already invoiced." } });
+    renderPage();
+    const table = within(await screen.findByRole("table", { name: "Uninvoiced visits" }));
+    fireEvent.click(table.getByRole("button", { name: "Create draft" }));
+    expect(await table.findByRole("alert")).toHaveTextContent("Visit is already invoiced.");
+    expect(within(screen.getByRole("table", { name: "Needs review visits" })).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("opens the draft it just made from the success message", async () => {
+    mockReads({ bill: { ok: true, invoice: { id: "invoice-new" } } });
+    renderPage();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
+    expect(await screen.findByRole("link", { name: "Open draft" })).toHaveAttribute("href", "/admin/invoices?invoice=invoice-new");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("link", { name: "Open draft" })).not.toBeInTheDocument();
+  });
+});
+
+describe("BillingRecoveryPage invoice aging section", () => {
+  it("shows how late a bill still stored as sent is, and opens that bill", async () => {
+    const fetchMock = mockReads();
+    const answer = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url, options) => (String(url).endsWith("/aging")
+      ? response({ ...payloads.aging, top_balances: [
+        { invoice_id: "invoice-late", customer: "Late Customer", status: "sent", due_date: "2026-01-05", amount: 80 },
+        { invoice_id: "invoice-next", customer: "Next Customer", status: "viewed", due_date: "2199-01-05", amount: 40 },
+      ] })
+      : answer(url, options)));
+    renderPage();
+    const late = await screen.findByRole("link", { name: "Late Customer" });
+    expect(late).toHaveAttribute("href", "/admin/invoices?invoice=invoice-late");
+    expect(late.parentElement).toHaveTextContent(/\d+ days late/);
+    expect(late.parentElement).toHaveTextContent("Sent");
+    expect(screen.getByRole("link", { name: "Next Customer" }).parentElement).not.toHaveTextContent("late");
   });
 });
 

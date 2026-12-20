@@ -479,6 +479,7 @@ describe('admin billing-recovery routes', () => {
     ];
     db.mockImplementation((arg) => {
       if (typeof arg === 'object' && arg.ss) return makeQB({ rows });
+      if (arg === 'annual_prepay_terms as t') return makeQB({ rows: [] });
       throw new Error(`unexpected table ${JSON.stringify(arg)}`);
     });
     await withServer(async (baseUrl) => {
@@ -490,7 +491,45 @@ describe('admin billing-recovery routes', () => {
       expect(body.summary.review_visits).toBe(3); // monthly-rate + partial-prepay + inspection(ambiguous)
       expect(body.leaks[0].customer).toBe('Tyler Levin');
       expect(body.needs_review.map((r) => r.customer)).toEqual(expect.arrayContaining(['Jane Doe', 'Sam Park', 'Wendy Ono']));
+      expect(Object.fromEntries(body.needs_review.map((r) => [r.customer, r.review_reasons])))
+        .toEqual({ 'Jane Doe': ['monthly'], 'Sam Park': ['partial_prepay'], 'Wendy Ono': ['service_type'] });
+      expect(body.leaks[0].review_reasons).toEqual([]);
     });
+  });
+
+  test('GET /leaks gives every reason a visit needs review, so the page never shows a wrong one', async () => {
+    const row = (id, extra) => ({
+      scheduled_service_id: id, service_record_id: `sr-${id}`, service_type: 'Quarterly Pest Control Service',
+      estimated_price: '129.00', prepaid_amount: '0', completed_at: '2026-06-18', customer_id: `cust-${id}`,
+      first_name: 'Pat', last_name: 'Example', monthly_rate: '0', waveguard_tier: null, ...extra,
+    });
+    const rows = [
+      // the monthly cron skips per-application customers, so their monthly_rate is no reason of its own
+      row('per-app', { billing_mode: 'per_application', monthly_rate: '49.00' }),
+      row('rodent', { billing_mode: 'per_application', prepaid_amount: '40.00', service_type: 'Rodent Trap Service' }),
+      // Bill ignores a stale annual stamp, so this visit is not "part paid": it can still be billed here
+      row('ended', { prepaid_amount: '40.00', prepaid_method: 'annual_prepay_invoice' }),
+    ];
+    const covers = jest.spyOn(require('../services/annual-prepay-renewals'), 'annualPrepayCoversVisit').mockResolvedValue(false);
+    db.mockImplementation((arg) => {
+      if (typeof arg === 'object' && arg.ss) return makeQB({ rows });
+      if (arg === 'annual_prepay_terms as t') return makeQB({ rows: [] });
+      throw new Error(`unexpected table ${JSON.stringify(arg)}`);
+    });
+    db.schema = { hasColumn: jest.fn().mockResolvedValue(true), hasTable: jest.fn().mockResolvedValue(false) };
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/billing-recovery/leaks?days=90`, { headers: { Authorization: 'Bearer admin' } });
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(body.leaks).toEqual([]);
+      expect(Object.fromEntries(body.needs_review.map((r) => [r.scheduled_service_id, r.review_reasons]))).toEqual({
+        'per-app': ['per_application'],
+        rodent: ['partial_prepay', 'per_application', 'service_type'],
+        ended: ['ended_prepay'],
+      });
+    });
+    covers.mockRestore();
+    delete db.schema;
   });
 
   test('GET /leaks surfaces per-application fee-only visits under needs_review with the fee as price', async () => {
@@ -505,6 +544,7 @@ describe('admin billing-recovery routes', () => {
     db.schema = { hasColumn: jest.fn().mockResolvedValue(true), hasTable: jest.fn().mockResolvedValue(false) };
     db.mockImplementation((arg) => {
       if (typeof arg === 'object' && arg.ss) return makeQB({ rows });
+      if (arg === 'annual_prepay_terms as t') return makeQB({ rows: [] });
       throw new Error(`unexpected table ${JSON.stringify(arg)}`);
     });
     await withServer(async (baseUrl) => {
@@ -528,6 +568,7 @@ describe('admin billing-recovery routes', () => {
     let qb;
     db.mockImplementation((arg) => {
       if (typeof arg === 'object' && arg.ss) { qb = makeQB({ rows }); return qb; }
+      if (arg === 'annual_prepay_terms as t') return makeQB({ rows: [] });
       throw new Error(`unexpected table ${JSON.stringify(arg)}`);
     });
     await withServer(async (baseUrl) => {
@@ -559,6 +600,7 @@ describe('admin billing-recovery routes', () => {
     ];
     db.mockImplementation((arg) => {
       if (typeof arg === 'object' && arg.ss) return makeQB({ rows });
+      if (arg === 'annual_prepay_terms as t') return makeQB({ rows: [] });
       throw new Error(`unexpected table ${JSON.stringify(arg)}`);
     });
     await withServer(async (baseUrl) => {
@@ -608,6 +650,7 @@ describe('admin billing-recovery routes', () => {
     ];
     db.mockImplementation((arg) => {
       if (typeof arg === 'object' && arg.ss) return makeQB({ rows });
+      if (arg === 'annual_prepay_terms as t') return makeQB({ rows: [] });
       throw new Error(`unexpected table ${JSON.stringify(arg)}`);
     });
     await withServer(async (baseUrl) => {
@@ -762,6 +805,7 @@ describe('admin billing-recovery routes', () => {
     let qb;
     db.mockImplementation((arg) => {
       if (typeof arg === 'object' && arg.ss) { qb = makeQB({ rows }); return qb; }
+      if (arg === 'annual_prepay_terms as t') return makeQB({ rows: [] });
       throw new Error(`unexpected table ${JSON.stringify(arg)}`);
     });
     await withServer(async (baseUrl) => {
@@ -827,7 +871,7 @@ describe('admin billing-recovery routes', () => {
       expect(bought).toHaveBeenCalledTimes(3);
     });
 
-    test('a lookup that fails names no bill for those visits, and the list still loads', async () => {
+    test('a lookup that fails sends those visits to review, never to the one-click leaks, and the list still loads', async () => {
       const logger = require('../services/logger');
       db.mockImplementation((arg) => {
         if (typeof arg === 'object' && arg.ss) return makeQB({ rows });
@@ -842,9 +886,10 @@ describe('admin billing-recovery routes', () => {
 
       const body = await fetchLeaks();
 
-      // one term's coverage failed: its visits keep the plain wording; the other term still names its bill
-      expect(pairs(body.leaks)).toEqual([['ss-1', null], ['ss-2', null]]);
-      expect(pairs(body.needs_review)).toEqual([['ss-3', 'WPC-TEST-0647']]);
+      // one term's coverage failed: its visits name no bill and say why; the other term still names its bill
+      expect(body.leaks).toEqual([]);
+      expect(pairs(body.needs_review)).toEqual([['ss-1', null], ['ss-2', null], ['ss-3', 'WPC-TEST-0647']]);
+      expect(body.needs_review.map((r) => r.review_reasons)).toEqual([['prepay_unchecked'], ['prepay_unchecked'], ['prepay_bill']]);
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('coverage of visit ss-1 by prepay term term-1 could not be read'));
 
       // the term read itself fails: no bill named anywhere
@@ -853,8 +898,9 @@ describe('admin billing-recovery routes', () => {
         throw new Error('annual_prepay_terms is unreadable');
       });
       const failed = await fetchLeaks();
-      expect(pairs(failed.leaks)).toEqual([['ss-1', null], ['ss-2', null], ['ss-3', null]]);
-      expect(failed.needs_review).toEqual([]);
+      expect(failed.leaks).toEqual([]);
+      expect(pairs(failed.needs_review)).toEqual([['ss-1', null], ['ss-2', null], ['ss-3', null]]);
+      expect(failed.needs_review.every((r) => r.review_reasons.includes('prepay_unchecked'))).toBe(true);
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('unpaid prepay bills could not be read'));
     });
   });
