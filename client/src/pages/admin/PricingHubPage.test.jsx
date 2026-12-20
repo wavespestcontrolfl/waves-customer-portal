@@ -12,6 +12,7 @@ vi.mock("../../lib/adminAuth", () => ({
 
 vi.mock("../../components/admin/PricingLogicPanel", () => ({
   default: () => <div>Prices workspace</div>,
+  pricesSaved: async () => true,
 }));
 // The real calculator takes its sample property from the hub.
 vi.mock("./PricingLogicPage", () => ({
@@ -96,16 +97,17 @@ describe("PricingHubPage tabs", () => {
     expectOnly(tab);
   });
 
-  it("warns above the prices when the estimate audit flagged a service, and only there", () => {
+  it("warns above the prices when the estimate audit flagged a service, and only there", async () => {
     const warning = "Review margin rules for rodent bait. The estimate audit flagged this service below the pricing floor.";
     renderHub("/admin/pricing-logic?service=rodent_bait&focus=margin");
     expect(screen.getByText(warning)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Margins" }));
+    await screen.findByText(WORKSPACES.Margins);
     expect(screen.queryByText(warning)).not.toBeInTheDocument();
   });
 
-  it("switches tabs, keeps other query context and drops the old section key", () => {
+  it("switches tabs, keeps other query context and drops the old section key", async () => {
     renderHub("/admin/pricing-logic?source=alert&section=margins");
 
     fireEvent.click(screen.getByRole("button", { name: "Prices" }));
@@ -113,18 +115,19 @@ describe("PricingHubPage tabs", () => {
     expect(screen.getByTestId("location-search")).toHaveTextContent("?source=alert&area=prices");
 
     fireEvent.click(screen.getByRole("button", { name: "Notices" }));
+    await screen.findByText(WORKSPACES.Notices);
     expectOnly("Notices");
     expect(screen.getByTestId("location-search")).toHaveTextContent("?source=alert&area=notices");
   });
 
-  it("keeps the margin sample when a price is checked on another tab and back", () => {
+  it("keeps the margin sample when a price is checked on another tab and back", async () => {
     renderHub("/admin/pricing-logic?area=margins");
     fireEvent.change(screen.getByLabelText("Lot SqFt"), { target: { value: "12500" } });
 
     fireEvent.click(screen.getByRole("button", { name: "Prices" }));
     fireEvent.click(screen.getByRole("button", { name: "Margins" }));
 
-    expect(screen.getByLabelText("Lot SqFt")).toHaveValue("12500");
+    expect(await screen.findByLabelText("Lot SqFt")).toHaveValue("12500");
   });
 });
 

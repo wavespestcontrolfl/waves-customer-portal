@@ -30,8 +30,20 @@ import {
 const canEditPricing = () => getAdminUser()?.role === "admin";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
-const af = (p, o = {}) =>
-  fetch(`${API_BASE}${p}`, {
+// True once the saves now on their way have landed, false if one failed. The tabs wait
+// for it: a failed save is never hidden, and Margins never reads a price mid-save.
+let onTheWay = Promise.resolve(true);
+export const pricesSaved = () => onTheWay;
+function track(request) {
+  const earlier = onTheWay;
+  const all = request.then(() => earlier, () => false);
+  onTheWay = all;
+  all.then(() => { if (onTheWay === all) onTheWay = Promise.resolve(true); });
+  return request;
+}
+
+const af = (p, o = {}) => {
+  const request = fetch(`${API_BASE}${p}`, {
     ...o,
     headers: {
       Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
@@ -45,6 +57,8 @@ const af = (p, o = {}) =>
     if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
     return body;
   });
+  return o.method === "PUT" ? track(request) : request;
+};
 
 const TABS = [
   { key: "global", label: "Constants" },

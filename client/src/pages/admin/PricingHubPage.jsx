@@ -8,7 +8,7 @@ import RateReviewPage, { useRateReviewAvailable } from "./RateReviewPage";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { getAdminUser } from "../../lib/adminAuth";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import PricingLogicPanel from "../../components/admin/PricingLogicPanel";
+import PricingLogicPanel, { pricesSaved } from "../../components/admin/PricingLogicPanel";
 import { ActionFeedback, UiSurface } from "../../components/ui";
 
 // One row of tabs, and each tab renders only its own content.
@@ -47,10 +47,12 @@ export default function PricingHubPage() {
   // ?area= resolves to Prices without rewriting the URL (Codex #2961 r17).
   useRenderedTabBeacon("/admin/pricing-logic", activeArea, [searchParams]);
 
-  const selectArea = (area) => {
+  const selectArea = async (area) => {
     // Re-clicking the active area renders nothing new — skip the URL
     // churn (and the usage beacon it would re-fire).
     if (area === activeArea) return;
+    // A save that fails after Prices is gone would never be seen, so stay there.
+    if (activeArea === "prices" && !(await pricesSaved())) return;
     const nextParams = new URLSearchParams(searchParams);
     nextParams.delete("section");
     nextParams.set("area", area);

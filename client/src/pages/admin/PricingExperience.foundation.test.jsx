@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PricingHubPage from "./PricingHubPage";
@@ -65,6 +65,38 @@ describe("Pricing admin new UI foundation", () => {
       const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/pricing-config/global_labor_rate" && options?.method === "PUT");
       expect(JSON.parse(call[1].body)).toEqual({ data: { value: 42, enabled: true } });
     });
+  });
+
+  // A price box saves when it loses focus, so the tap that leaves Prices also starts the save.
+  async function leavePricesWhileSaving() {
+    let land;
+    const saving = new Promise((resolve) => { land = resolve; });
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options = {}) => (options.method === "PUT" ? saving : answer(url, options)));
+    renderPricing("");
+    fireEvent.click(await screen.findByText("Loaded labor rate"));
+    fireEvent.click(screen.getAllByTitle("Click to edit")[0]);
+    fireEvent.change(screen.getByRole("spinbutton", { name: "" }), { target: { value: "42" } });
+    fireEvent.blur(screen.getByRole("spinbutton", { name: "" }));
+    fireEvent.click(screen.getByRole("button", { name: "Margins" }));
+    await act(async () => {});
+    return land;
+  }
+
+  it("Margins waits for a price that is still being saved, so it never shows the old price", async () => {
+    const land = await leavePricesWhileSaving();
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/margin-check"))).toEqual([]);
+    land(response({ success: true }));
+    expect(await screen.findByRole("table", { name: "Service margins" })).toBeInTheDocument();
+  });
+
+  it("a price save that fails keeps Prices open and says why; the next tap leaves", async () => {
+    const land = await leavePricesWhileSaving();
+    land(response({ error: "Synthetic refusal" }, 500));
+    expect(await screen.findByText(/Save failed: .*Synthetic refusal/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Prices" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "Margins" }));
+    expect(await screen.findByRole("table", { name: "Service margins" })).toBeInTheDocument();
   });
 
   it("opens Prices for an old Job timing link and no longer runs the job timing sync", async () => {
