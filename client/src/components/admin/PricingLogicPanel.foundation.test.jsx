@@ -2,6 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PricingLogicPanel from "./PricingLogicPanel";
 
@@ -31,11 +32,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const renderPanel = (search = "") => render(<MemoryRouter initialEntries={[`/admin/pricing-logic${search}`]}><PricingLogicPanel /></MemoryRouter>);
+
 describe("PricingLogicPanel foundation", () => {
   it("keeps seconds in Recent changes audit timestamps", async () => {
     const changedAt = "2026-09-12T19:08:09Z";
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       if (url === "/api/admin/pricing-config") return response({ configs: [] });
+      if (url.startsWith("/api/admin/pricing-config/changelog")) return response({ entries: [] });
       if (url === "/api/admin/pricing-config/audit-log?limit=30") {
         return response({ logs: [{
           config_key: "pest_base", changed_by: "Fixture admin", changed_at: changedAt,
@@ -44,7 +48,7 @@ describe("PricingLogicPanel foundation", () => {
       throw new Error(`Unexpected request: GET ${url}`);
     }));
 
-    render(<PricingLogicPanel />);
+    renderPanel("?service=history");
 
     const expectedTimestamp = new Date(changedAt).toLocaleString(undefined, {
       year: "numeric", month: "short", day: "numeric", hour: "2-digit",
@@ -62,10 +66,9 @@ describe("PricingLogicPanel foundation", () => {
       throw new Error(`Unexpected request: GET ${url}`);
     }));
 
-    render(<PricingLogicPanel />);
+    renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: "One-time" }));
-    fireEvent.click(await screen.findByText("One-Time Pest Pricing"));
-    expect(screen.getAllByText("Applies to quotes made before 11-26 and to apartment/condo (bedroom-priced) quotes. New house quotes use a fixed $199 / 1.8x / 10% minimum.")).toHaveLength(2);
+    expect(await screen.findAllByText("Applies to quotes made before 11-26 and to apartment/condo (bedroom-priced) quotes. New house quotes use a fixed $199 / 1.8x / 10% minimum.")).toHaveLength(2);
   });
 
   it("keeps an unsaved raw JSON draft open when its request fails", async () => {
@@ -78,9 +81,8 @@ describe("PricingLogicPanel foundation", () => {
       throw new Error(`Unexpected request: ${options.method || "GET"} ${url}`);
     }));
 
-    render(<PricingLogicPanel />);
-    fireEvent.click(await screen.findByText("Global adjustments"));
-    fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
+    renderPanel("?service=global");
+    fireEvent.click(await screen.findByRole("button", { name: "Raw JSON" }));
     const editor = screen.getByLabelText("Configuration JSON");
     fireEvent.change(editor, { target: { value: '{"value":41,"enabled":true}' } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -100,9 +102,8 @@ describe("PricingLogicPanel foundation", () => {
       throw new Error(`Unexpected request: ${options.method || "GET"} ${url}`);
     }));
 
-    render(<PricingLogicPanel />);
-    fireEvent.click(await screen.findByText("Global adjustments"));
-    const cells = screen.getAllByTitle("Click to edit");
+    renderPanel("?service=global");
+    const cells = await screen.findAllByTitle("Click to edit");
     fireEvent.click(cells[0]);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Level" } });
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });

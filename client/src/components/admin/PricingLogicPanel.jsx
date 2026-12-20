@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
 import { getAdminUser } from "../../lib/adminAuth";
 import {
   ActionFeedback,
@@ -9,14 +10,7 @@ import {
   CardBody,
   CardHeader,
   CardTitle,
-  Dialog,
-  DialogBody,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  Field,
   Input,
-  Select,
   Switch,
   Table,
   TBody,
@@ -26,6 +20,7 @@ import {
   THead,
   TR,
 } from "../ui";
+import { matchesAllCatalogTokens, tokenizeCatalogText } from "../../lib/catalog-search";
 
 const canEditPricing = () => getAdminUser()?.role === "admin";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -46,21 +41,42 @@ const af = (p, o = {}) =>
     return body;
   });
 
-const TABS = [
-  { key: "global", label: "Constants" },
-  { key: "lawn", label: "Lawn" },
+// The Prices list, in order; `global` holds the settings every service shares.
+// A category with no row here (zone, system) feeds no price, so it stays off the page.
+const SERVICES = [
   { key: "pest", label: "Pest" },
-  { key: "tree_shrub", label: "Ornamentals" },
+  { key: "lawn", label: "Lawn" },
+  { key: "tree_shrub", label: "Trees & shrubs" },
   { key: "palm", label: "Palms" },
   { key: "mosquito", label: "Mosquito" },
   { key: "termite", label: "Termite" },
   { key: "rodent", label: "Rodent" },
   { key: "one_time", label: "One-time" },
   { key: "waveguard", label: "WaveGuard" },
-  { key: "products", label: "Products" },
-  { key: "proposals", label: "Proposals" },
-  { key: "changelog", label: "Changelog" },
+  { key: "global", label: "Labor & fees" },
 ];
+const SERVICE_LABELS = Object.fromEntries(SERVICES.map(({ key, label }) => [key, label]));
+
+// The estimate audit links here with the service key of a quote line. Each key
+// opens the service that holds its settings; a key not listed (commercial work,
+// a one-off name) opens the whole list instead of somebody else's prices.
+const SERVICE_OF_QUOTE_LINE = {
+  pest_control: "pest", pest_initial_roach: "pest", lawn_care: "lawn", palm_injection: "palm",
+  termite_bait: "termite", termite_bait_installation: "termite", waveguard_membership: "waveguard",
+  rodent_bait: "rodent", rodent_bait_setup: "rodent", rodent_trapping: "rodent", rodent_sanitation: "rodent", rodent_dead_animal_removal: "rodent",
+  one_time_pest: "one_time", one_time_lawn: "one_time", one_time_mosquito: "one_time", area_addon: "one_time",
+  bora_care: "one_time", pre_slab_termidor: "one_time", pre_slab_termiticide: "one_time", trenching: "one_time",
+  exclusion: "one_time", flea: "one_time", stinging: "one_time", german_roach: "one_time", german_roach_initial: "one_time",
+};
+const serviceFromParam = (param) => SERVICE_LABELS[param] ? param : SERVICE_OF_QUOTE_LINE[param] || null;
+
+// Search reads "Pre-Slab", "pre_slab" and "preSlab" as the same words, and
+// "$1,295" as 1295. Every typed word has to match.
+const searchWords = (text) => tokenizeCatalogText(String(text).replace(/([a-z])([A-Z])/g, "$1 $2"));
+const matchesSearch = (text, query) => matchesAllCatalogTokens(searchWords(text), searchWords(query.replace(/[$,]/g, "")));
+const configText = (config) => [config.name, config.config_key, config.description, SERVICE_LABELS[config.category], JSON.stringify(config.data)].join(" ");
+const LAWN_TABLE_TEXT = "Lawn monthly price brackets table St. Augustine Bermuda Zoysia Bahia square feet applications per year standard enhanced premium";
+const DISCOUNT_RULES_TEXT = "WaveGuard service discount rules tier qualifier max discount percent exclude flat credit min tier";
 
 const formatDate = (value, includeSeconds = false) => value ? new Date(value).toLocaleString(undefined, {
   year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
@@ -80,12 +96,6 @@ const prettyJson = (value) => {
   try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; }
 };
 
-const formatUnitCost = (value, unit) => {
-  const numeric = Number(value);
-  if (value == null || !Number.isFinite(numeric) || !unit) return "—";
-  return `$${numeric.toFixed(numeric >= 10 ? 2 : 4)}/${unit}`;
-};
-
 // What a field means when the row's meaning changed under it (owner 2026-11-26, "only new estimtes"): the one-time pest floor and
 // multiple price only quotes made before 11-26 and bedroom-priced (apartment/condo) quotes; new house quotes use fixed constants in
 // the code, not these fields. The one-time lawn multiple and its treatment multipliers are the same since the one-price lawn rule
@@ -99,56 +109,37 @@ const FIELD_HELP = {
 const LAWN_TABLES_FOR_OLD_QUOTES = ["bermuda", "zoysia"];
 const fieldHelp = (configKey, field) => FIELD_HELP[`${configKey}.${field}`] || "";
 
-function StatusBadge({ status }) {
-  // Main: pending amber, approved green, rejected red. The kit has no success
-  // tone, so approved keeps the emphasis tone and pending gets its amber back.
-  const tone = status === "pending" ? "warn" : status === "approved" ? "strong" : status === "rejected" ? "alert" : "neutral";
-  return <Badge tone={tone}>{status || "Unknown"}</Badge>;
-}
-
 // Main coloured a changelog category by what it means: bug red, leak amber,
 // everything else plain ink.
 const CATEGORY_TONES = { bug: "alert", leak: "warn" };
 
-function PercentBadge({ value }) {
-  if (value == null) return null;
-  const number = Number(value);
-  // A 10%+ proposed change is a "look at this" threshold, not a failure — main
-  // painted it amber, and alert red is reserved for genuine alerts.
-  return <Badge tone={Math.abs(number) >= 10 ? "warn" : "neutral"}>{number > 0 ? "+" : ""}{number.toFixed(1)}%</Badge>;
-}
-
-function ChangelogTab() {
+function ChangelogTab({ query }) {
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState("all");
   const [expandedId, setExpandedId] = useState(null);
   const [loadError, setLoadError] = useState("");
 
   const loadEntries = useCallback(() => {
     setLoading(true);
-    const qs = filter === "all" ? "" : `?category=${encodeURIComponent(filter)}`;
+    const qs = "?limit=500";
     af(`/admin/pricing-config/changelog${qs}`)
       .then((data) => { setEntries(data.entries || []); setLoadError(""); })
       .catch((error) => { setEntries([]); setLoadError(error.message); })
       .finally(() => setLoading(false));
-  }, [filter]);
+  }, []);
   useEffect(() => { loadEntries(); }, [loadEntries]);
 
-  const filterOptions = ["all", "bug", "leak", "rule", "cost", "architecture", "documentation", "infrastructure"];
+  const found = entries.filter((entry) => matchesSearch(JSON.stringify(entry), query));
   return (
     <Card>
-      <CardHeader className="flex flex-wrap items-end justify-between gap-3">
-        <CardTitle className="text-16">Pricing changelog</CardTitle>
-        <Field label="Filter"><Select value={filter} onChange={(event) => setFilter(event.target.value)}>{filterOptions.map((option) => <option key={option} value={option}>{option === "all" ? "All categories" : option}</option>)}</Select></Field>
-      </CardHeader>
+      <CardHeader><CardTitle className="text-16">Rule changes</CardTitle></CardHeader>
       <CardBody>
-        {loading ? <ActionFeedback>Loading changelog...</ActionFeedback> : loadError ? <ActionFeedback error onRetry={loadEntries}>Could not load the changelog: {loadError}</ActionFeedback> : entries.length === 0 ? (
-          <p className="py-8 text-center text-ink-secondary">No changelog entries{filter !== "all" ? ` for category “${filter}”` : ""} yet.</p>
+        {loading ? <ActionFeedback>Loading rule changes...</ActionFeedback> : loadError ? <ActionFeedback error onRetry={loadEntries}>Could not load rule changes: {loadError}</ActionFeedback> : found.length === 0 ? (
+          <p className="py-8 text-center text-ink-secondary">{entries.length === 0 ? "No rule changes yet." : "No rule changes match."}</p>
         ) : (
-          <Table className="min-w-[820px]" aria-label="Pricing changelog">
+          <Table className="min-w-[820px]" aria-label="Rule changes">
             <THead><TR><TH>Changed at</TH><TH>Version</TH><TH>Category</TH><TH>Summary</TH><TH>Changed by</TH></TR></THead>
-            <TBody>{entries.map((entry) => {
+            <TBody>{found.map((entry) => {
               const open = expandedId === entry.id;
               return <React.Fragment key={entry.id}>
                 <TR className="cursor-pointer" onClick={() => setExpandedId(open ? null : entry.id)} aria-expanded={open}>
@@ -172,94 +163,6 @@ function ChangelogTab() {
 
 function JsonBlock({ title, value }) {
   return <div><div className="mb-1 font-medium text-zinc-900">{title}</div><pre className="max-h-48 overflow-auto rounded-md border-hairline border-zinc-200 bg-white p-3 text-ui-body text-zinc-700 u-nums">{value == null ? "—" : prettyJson(value)}</pre></div>;
-}
-
-function ProposalsTab() {
-  const [proposals, setProposals] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState("pending");
-  const [selected, setSelected] = useState(null);
-  const [reviewNotes, setReviewNotes] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState(null);
-  const [loadError, setLoadError] = useState("");
-
-  const loadProposals = useCallback(() => {
-    setLoading(true);
-    af(
-      `/admin/pricing-proposals?status=${encodeURIComponent(statusFilter)}&limit=50`,
-    )
-      .then((data) => { setProposals(data.proposals || []); setLoadError(""); })
-      .catch((error) => { setProposals([]); setLoadError(error.message); })
-      .finally(() => setLoading(false));
-  }, [statusFilter]);
-  useEffect(() => { loadProposals(); }, [loadProposals]);
-
-  const openProposal = (proposal) => { setSelected(proposal); setReviewNotes(proposal.review_notes || ""); };
-  const submitAction = async (action) => {
-    if (!selected) return;
-    setSubmitting(true);
-    try {
-      const response = await af(
-        `/admin/pricing-proposals/${selected.id}/${action}`,
-        {
-          method: "POST",
-          body: JSON.stringify({ review_notes: reviewNotes || null }),
-        },
-      );
-      if (!response?.success) throw new Error(response?.error || "Action failed");
-      setFeedback({ error: false, message: action === "approve" ? `Proposal ${selected.id} approved. Changelog id=${response.changelog_id}. Engine caches busted.` : `Proposal ${selected.id} rejected.` });
-      setSelected(null); setReviewNotes(""); loadProposals();
-    } catch (error) { setFeedback({ error: true, message: error.message || "Action failed" }); }
-    finally { setSubmitting(false); setTimeout(() => setFeedback(null), 5000); }
-  };
-
-  const statusOptions = ["pending", "approved", "rejected", "all"];
-  return (
-    <Card>
-      <CardHeader className="flex flex-wrap items-center justify-between gap-3">
-        <CardTitle className="text-16">Pricing proposals</CardTitle>
-        <div className="flex flex-wrap gap-2" aria-label="Proposal status">{statusOptions.map((status) => <Button key={status} variant={statusFilter === status ? "primary" : "secondary"} aria-pressed={statusFilter === status} onClick={() => setStatusFilter(status)}>{status[0].toUpperCase() + status.slice(1)}</Button>)}</div>
-      </CardHeader>
-      <CardBody className="space-y-4">
-        {feedback && <ActionFeedback error={feedback.error}>{feedback.message}</ActionFeedback>}
-        {loading ? <ActionFeedback>Loading proposals...</ActionFeedback> : loadError ? <ActionFeedback error onRetry={loadProposals}>Could not load proposals: {loadError}</ActionFeedback> : proposals.length === 0 ? <p className="py-8 text-center text-ink-secondary">No {statusFilter === "all" ? "" : `${statusFilter} `}proposals.</p> : (
-          <Table className="min-w-[900px]" aria-label="Pricing proposals">
-            <THead><TR><TH>Config key</TH><TH>Change</TH><TH align="center">% change</TH><TH>Source</TH><TH>Status</TH><TH>Created</TH><TH align="right">Actions</TH></TR></THead>
-            <TBody>{proposals.map((proposal) => <TR key={proposal.id} className="cursor-pointer" onClick={() => openProposal(proposal)}>
-              <TD nums className="font-medium">{proposal.config_key}</TD><TD nums><span className="text-ink-secondary">{formatValue(proposal.current_value)}</span> → <span className="font-medium">{formatValue(proposal.proposed_value)}</span></TD><TD align="center"><PercentBadge value={proposal.pct_change} /></TD><TD>{proposal.trigger_source || "—"}</TD><TD><StatusBadge status={proposal.status} /></TD><TD nums>{formatDate(proposal.created_at)}</TD><TD align="right">{proposal.status === "pending" && <Button size="sm" onClick={(event) => { event.stopPropagation(); openProposal(proposal); }}>Review</Button>}</TD>
-            </TR>)}</TBody>
-          </Table>
-        )}
-      </CardBody>
-      <Dialog open={Boolean(selected)} onClose={submitting ? undefined : () => setSelected(null)} size="md">
-        {selected && <>
-          <DialogHeader><DialogTitle>Proposal #{selected.id}</DialogTitle><StatusBadge status={selected.status} /></DialogHeader>
-          <DialogBody className="space-y-4">
-            <dl className="grid grid-cols-[130px_minmax(0,1fr)] gap-x-3 gap-y-2 text-ui-body">
-              <dt className="text-ink-secondary">Config key</dt><dd className="break-words u-nums">{selected.config_key}</dd>
-              <dt className="text-ink-secondary">Current</dt><dd className="break-words u-nums">{formatValue(selected.current_value)}</dd>
-              <dt className="text-ink-secondary">Proposed</dt><dd className="break-words font-medium u-nums">{formatValue(selected.proposed_value)}</dd>
-              <dt className="text-ink-secondary">% change</dt><dd><PercentBadge value={selected.pct_change} />{selected.pct_change == null && "—"}</dd>
-              <dt className="text-ink-secondary">Source</dt><dd>{selected.trigger_source || "—"}</dd>
-              <dt className="text-ink-secondary">Created</dt><dd className="u-nums">{formatDate(selected.created_at)}</dd>
-              {selected.reviewed_at && <><dt className="text-ink-secondary">Reviewed</dt><dd>{formatDate(selected.reviewed_at)} by tech {selected.reviewed_by}</dd></>}
-            </dl>
-            {selected.evidence && <JsonBlock title="Evidence" value={selected.evidence} />}
-            {selected.price_impact && <JsonBlock title="Price impact" value={selected.price_impact} />}
-            <Textarea aria-label="Review notes" value={reviewNotes} onChange={(event) => setReviewNotes(event.target.value)} disabled={selected.status !== "pending" || submitting} placeholder="Optional notes captured with approval/rejection (included in changelog rationale on approve)" rows={4} />
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="secondary" onClick={() => setSelected(null)} disabled={submitting}>Close</Button>
-            {selected.status === "pending" && canEditPricing() && <>
-              <Button variant="danger" loading={submitting} onClick={() => { if (window.confirm(`Reject proposal #${selected.id}? This cannot be undone.`)) submitAction("reject"); }}>Reject</Button>
-              <Button loading={submitting} onClick={() => { if (window.confirm(`Approve proposal #${selected.id}?\n\nThis will:\n• UPDATE pricing_config (${selected.config_key})\n• INSERT pricing_changelog entry\n• Bust engine caches (takes effect immediately)`)) submitAction("approve"); }}>{submitting ? "Working..." : "Approve"}</Button>
-            </>}
-          </DialogFooter>
-        </>}
-      </Dialog>
-    </Card>
-  );
 }
 
 function EditCell({ value, disabled, locked, onSave }) {
@@ -289,9 +192,11 @@ function ValueCell({ value: stored, label, locked, onSave }) {
     : <EditCell value={value} disabled={disabled} locked={locked} onSave={save} />;
 }
 
-function ConfigCard({ config, locked, onSave, draft, onDraft }) {
+function ConfigCard({ config, locked, onSave, draft, onDraft, only }) {
   const data = config.data;
-  const [expanded, setExpanded] = useState(false);
+  // The only card on the page starts open; a tap then decides.
+  const [toggled, setToggled] = useState(null);
+  const expanded = toggled ?? only;
 
   const setAtPath = (object, path, value) => {
     if (!path.length) return value;
@@ -324,7 +229,7 @@ function ConfigCard({ config, locked, onSave, draft, onDraft }) {
   const isObject = typeof data === "object" && data !== null && !Array.isArray(data);
   return <Card>
     <CardHeader className="flex flex-wrap items-center justify-between gap-3">
-      <button type="button" onClick={() => setExpanded(!expanded)} className="flex min-h-11 flex-1 items-center gap-2 text-left text-ui-body font-medium text-zinc-900 u-focus-ring" aria-expanded={expanded}>{expanded ? <ChevronDown size={17} aria-hidden /> : <ChevronRight size={17} aria-hidden />}{config.name}</button>
+      <button type="button" onClick={() => setToggled(!expanded)} className="flex min-h-11 flex-1 items-center gap-2 text-left text-ui-body font-medium text-zinc-900 u-focus-ring" aria-expanded={expanded}>{expanded ? <ChevronDown size={17} aria-hidden /> : <ChevronRight size={17} aria-hidden />}{config.name}</button>
       {expanded && canEditPricing() && <Button variant="secondary" size="sm" disabled={locked} onClick={() => onDraft(draft ? null : { text: JSON.stringify(data, null, 2), from: data })}>{draft ? "Structured" : "Raw JSON"}</Button>}
     </CardHeader>
     {expanded && <CardBody className="space-y-3">{draft ? <><Textarea aria-label="Configuration JSON" value={draft.text} disabled={locked} onChange={(event) => onDraft({ ...draft, text: event.target.value })} rows={Math.min(20, draft.text.split("\n").length + 1)} className="u-nums" /><div className="flex gap-2"><Button onClick={handleRawSave} loading={locked}>Save</Button><Button variant="secondary" disabled={locked} onClick={() => onDraft(null)}>Cancel</Button></div></> : isObject ? Object.entries(data).map(([key, value]) => renderValue(key, value)) : Array.isArray(data) ? renderArray(data) : <pre className="overflow-auto rounded-md bg-zinc-50 p-3 text-ui-body text-zinc-700 u-nums">{JSON.stringify(data, null, 2)}</pre>}</CardBody>}
@@ -387,27 +292,7 @@ function DiscountRulesTab({ read, save, locked, open }) {
   return <Card><CardHeader><CardTitle className="text-16">Service discount rules</CardTitle></CardHeader><CardBody><Table className="min-w-[900px]" aria-label="Service discount rules"><THead><TR><TH>Service</TH><TH align="center">Tier qualifier</TH><TH align="center">Max discount</TH><TH align="center">Exclude %</TH><TH align="center">Flat credit</TH><TH align="center">Min tier</TH><TH>Notes</TH></TR></THead><TBody>{rules.map((rule) => <TR key={rule.service_key}><TD className="font-medium capitalize">{rule.service_key.replace(/_/g, " ")}</TD><TD align="center"><ValueCell value={rule.tier_qualifier} label={`${rule.service_key} tier qualifier`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "tier_qualifier", value)} /></TD><TD align="center"><ValueCell value={numberOrNull(rule.max_discount_pct)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "max_discount_pct", value)} /></TD><TD align="center"><ValueCell value={rule.exclude_from_pct_discount} label={`${rule.service_key} exclude from percent discount`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "exclude_from_pct_discount", value)} /></TD><TD align="center"><ValueCell value={numberOrNull(rule.flat_credit)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "flat_credit", value)} /></TD><TD align="center" className="capitalize">{rule.flat_credit_min_tier || "—"}</TD><TD className="max-w-[240px] truncate text-ink-secondary" title={rule.notes || ""}>{rule.notes || "—"}</TD></TR>)}</TBody></Table></CardBody></Card>;
 }
 
-function ProductsTab() {
-  const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const adminViewer = canEditPricing();
-  const loadProducts = useCallback(() => {
-    setLoading(true);
-    af("/admin/inventory?limit=200")
-      .then((data) => { setProducts(data.products || []); setLoadError(""); })
-      .catch((error) => setLoadError(error.message))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(() => { loadProducts(); }, [loadProducts]);
-  if (loading) return <ActionFeedback>Loading products...</ActionFeedback>;
-  if (loadError) return <ActionFeedback error onRetry={loadProducts}>Could not load products: {loadError}</ActionFeedback>;
-  // The inventory API strips owner-only cost fields for non-admins, so there is nothing to price.
-  const pricedProducts = products.filter((product) => Number(product.bestPrice) > 0).sort((a, b) => (a.category || "").localeCompare(b.category || ""));
-  return <Card><CardHeader><CardTitle className="text-16">Product cost reference</CardTitle><p className="mt-1 text-ui-body text-ink-secondary">{adminViewer ? `${products.length} products loaded. Full catalog available under Inventory tab.` : "Product costs are visible to admins only."}</p></CardHeader>{adminViewer && <CardBody><Table className="min-w-[760px]" aria-label="Product cost reference"><THead><TR><TH>Product</TH><TH>Category</TH><TH>Active ingredient</TH><TH align="right">Best price</TH><TH align="right">Unit cost</TH></TR></THead><TBody>{pricedProducts.map((product) => <TR key={product.id}><TD className="font-medium">{product.name}</TD><TD>{product.category}</TD><TD className="max-w-[220px] truncate text-ink-secondary" title={product.activeIngredient || ""}>{product.activeIngredient || "—"}</TD><TD align="right" nums>${Number(product.bestPrice).toFixed(2)}</TD><TD align="right" nums>{formatUnitCost(product.costPerUnit, product.costUnit)}</TD></TR>)}</TBody></Table></CardBody>}</Card>;
-}
-
-function AuditLog({ open }) {
+function AuditLog({ query }) {
   const [logs, setLogs] = useState([]);
   const [loadError, setLoadError] = useState("");
   const loadLogs = useCallback(() => {
@@ -417,8 +302,38 @@ function AuditLog({ open }) {
   }, []);
   useEffect(() => { if (open) loadLogs(); }, [loadLogs, open]);
   if (loadError) return <ActionFeedback error onRetry={loadLogs}>Could not load recent changes: {loadError}</ActionFeedback>;
-  if (logs.length === 0) return null;
-  return <Card><CardHeader><CardTitle className="text-16">Recent changes</CardTitle></CardHeader><CardBody className="divide-y divide-zinc-200">{logs.map((log, index) => <div key={`${log.config_key}-${log.changed_at}-${index}`} className="py-2 text-ui-body text-ink-secondary"><span className="font-medium text-zinc-900 u-nums">{log.config_key}</span> changed by <span className="text-zinc-900">{log.changed_by || "admin"}</span> — <span className="u-nums">{formatDate(log.changed_at, true)}</span>{log.reason && <span> ({log.reason})</span>}</div>)}</CardBody></Card>;
+  const found = logs.filter((log) => matchesSearch(JSON.stringify(log), query));
+  if (found.length === 0) return null;
+  return <Card><CardHeader><CardTitle className="text-16">Recent changes</CardTitle></CardHeader><CardBody className="divide-y divide-zinc-200">{found.map((log, index) => <div key={`${log.config_key}-${log.changed_at}-${index}`} className="py-2 text-ui-body text-ink-secondary"><span className="font-medium text-zinc-900 u-nums">{log.config_key}</span> changed by <span className="text-zinc-900">{log.changed_by || "admin"}</span> — <span className="u-nums">{formatDate(log.changed_at, true)}</span>{log.reason && <span> ({log.reason})</span>}</div>)}</CardBody></Card>;
+}
+
+const SearchBox = ({ value, onChange }) => <Input type="search" aria-label="Search" value={value} onChange={(event) => onChange(event.target.value)} />;
+
+function ServiceHeading({ label, onBack }) {
+  return <div className="flex items-center gap-2"><Button variant="ghost" onClick={onBack}><ChevronLeft size={17} aria-hidden /> All prices</Button><h2 className="text-18 font-medium text-zinc-900">{label}</h2></div>;
+}
+
+// Every saved edit and every rule change, one search over both.
+function PricingHistory({ onBack }) {
+  const [query, setQuery] = useState("");
+  return <div className="space-y-5 text-ui-body text-ink-primary">
+    <ServiceHeading label="Price history" onBack={onBack} />
+    <SearchBox value={query} onChange={setQuery} />
+    <AuditLog query={query} />
+    <ChangelogTab query={query} />
+  </div>;
+}
+
+function ServiceList({ onOpen }) {
+  return <Card><CardBody className="divide-y divide-zinc-200 p-0">{[...SERVICES, { key: "history", label: "Price history" }].map(({ key, label }) => <button key={key} type="button" onClick={() => onOpen(key)} className="flex min-h-12 w-full items-center justify-between gap-3 px-4 text-left text-16 font-medium text-zinc-900 u-focus-ring hover:bg-zinc-50">{label}<ChevronRight size={17} className="text-ink-secondary" aria-hidden /></button>)}</CardBody></Card>;
+}
+
+// `alone` = no lawn table or discount table above these cards.
+function PriceCards({ configs, loading, loadError, onRetry, locked, onSave, drafts, onDraft, alone, emptyText }) {
+  if (loading) return <ActionFeedback className="min-h-20">Loading prices...</ActionFeedback>;
+  if (loadError) return <ActionFeedback error onRetry={onRetry}>Could not load prices: {loadError}</ActionFeedback>;
+  if (configs.length === 0) return alone ? <p className="py-8 text-center text-ink-secondary">{emptyText}</p> : null;
+  return <div className="space-y-3">{configs.map((config) => <ConfigCard key={config.config_key} config={config} locked={locked} onSave={onSave} draft={drafts[config.config_key]} onDraft={(draft) => onDraft(config.config_key, draft)} only={alone && configs.length === 1} />)}</div>;
 }
 
 // While prices are being read or saved every price box is locked. So a save always
@@ -458,7 +373,7 @@ function usePriceSettings({ read, save }) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const loadConfigs = useCallback(() => read(() => af("/admin/pricing-config")
-    .then((data) => { setConfigs(data.configs || []); setLoadError(""); })
+    .then((data) => { setConfigs((data.configs || []).map((config) => ({ ...config, text: configText(config) }))); setLoadError(""); })
     .catch((error) => setLoadError(error.message))
     .finally(() => setLoading(false))), [read]);
 
@@ -466,7 +381,8 @@ function usePriceSettings({ read, save }) {
   // comes with the copy it was made from (`textFrom`).
   const saveData = (config, change, textFrom) => save(config.config_key, config.name, async () => {
     const expected = textFrom === undefined ? config.data : textFrom; // text can start from an empty setting
-    const showStored = (stored) => setConfigs((all) => all.map((item) => item.config_key === config.config_key ? { ...item, data: stored } : item));
+    // The old words stay searchable, so a card found by its old price does not vanish.
+    const showStored = (stored) => setConfigs((all) => all.map((item) => item.config_key === config.config_key ? { ...item, data: stored, text: `${item.text} ${JSON.stringify(stored)}` } : item));
     try {
       const data = change();
       const saved = await af(`/admin/pricing-config/${config.config_key}`, { method: "PUT", body: JSON.stringify({ data, expected }) });
@@ -480,37 +396,48 @@ function usePriceSettings({ read, save }) {
   return { configs, loading, loadError, loadConfigs, retry: () => { setLoading(true); loadConfigs(); }, saveData };
 }
 
-// These categories bring their own page; the others list price settings.
-const OWN_PAGE = { products: ProductsTab, proposals: ProposalsTab, changelog: ChangelogTab };
-
-// Stays mounted behind the other Pricing tabs (`open` is false there), so a text edit that
-// is not saved yet is kept, and a failed save shows on every tab. Margins waits for
-// `lastRequest`, the last price read or save on its way.
+// The Prices tab: a list of services, one open service, or a search across all. It stays
+// mounted behind the other Pricing tabs (`open` is false there), so a text edit that is not
+// saved yet is kept, and a failed save shows on every tab. Margins waits for `lastRequest`,
+// the last price read or save on its way.
 export default function PricingLogicPanel({ open = true, lastRequest }) {
-  const [activeTab, setActiveTab] = useState("global");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [query, setQuery] = useState("");
   const { failures, clearFailures, locked: busy, ...saves } = useSaves(lastRequest);
   const locked = busy || !open;
   const { configs, loading, loadError, loadConfigs, retry, saveData } = usePriceSettings(saves);
   // Text edits that are not saved yet, each with the copy it was made from. They stay
-  // when another category opens.
+  // when another service opens.
   const [drafts, setDrafts] = useState({});
-  // Opening Prices or a category reads the prices again: a rule saved under WaveGuard
+
+  const linkedService = searchParams.get("service");
+  const service = serviceFromParam(linkedService);
+  // Opening Prices or a service reads the prices again: a rule saved under WaveGuard
   // can change a Rodent setting, and prices also change outside this page.
-  useEffect(() => { if (open) loadConfigs(); }, [loadConfigs, activeTab, open]);
-  const openTab = (key) => { clearFailures(); setActiveTab(key); };
-  const filteredConfigs = configs.filter((config) => config.category === activeTab);
-  const OwnPage = OWN_PAGE[activeTab];
-  const sectionLabel = TABS.find((tab) => tab.key === activeTab).label;
-  return <><SaveFailures failures={failures} /><div hidden={!open} className="space-y-5 text-ui-body text-ink-primary">
-    <div className="flex flex-wrap gap-2" aria-label="Pricing configuration category">{TABS.map((tab) => <Button key={tab.key} variant={activeTab === tab.key ? "primary" : "secondary"} aria-pressed={activeTab === tab.key} onClick={() => openTab(tab.key)}>{tab.label}</Button>)}</div>
-    {loading ? <ActionFeedback className="min-h-20">Loading pricing configuration...</ActionFeedback> : <>
-      {loadError && !OwnPage && <ActionFeedback error onRetry={retry}>Could not load pricing configuration: {loadError}</ActionFeedback>}
-      {activeTab === "lawn" && <LawnBracketsTab {...saves} locked={locked} open={open} />}
-      {activeTab === "waveguard" && <DiscountRulesTab {...saves} locked={locked} open={open} />}
-      {OwnPage && <OwnPage />}
-      {!OwnPage && filteredConfigs.length > 0 && <div className="space-y-3"><h2 className="text-18 font-medium text-zinc-900">{activeTab === "waveguard" ? "Tier configuration" : activeTab === "lawn" ? "Lawn pricing config" : `${sectionLabel} configuration`}</h2>{filteredConfigs.map((config) => <ConfigCard key={config.config_key} config={config} locked={locked} onSave={saveData} draft={drafts[config.config_key]} onDraft={(draft) => setDrafts((all) => ({ ...all, [config.config_key]: draft }))} />)}</div>}
-      {!OwnPage && !loadError && filteredConfigs.length === 0 && activeTab !== "lawn" && activeTab !== "waveguard" && <ActionFeedback>No configuration data for this category yet. Run the pricing_config migration to seed data.</ActionFeedback>}
-      {["global", "waveguard", "lawn"].includes(activeTab) && <AuditLog open={open} />}
-    </>}
-  </div></>;
+  useEffect(() => { if (open) loadConfigs(); }, [loadConfigs, service, open]);
+  const searching = query.trim() !== "";
+  const openService = (key) => {
+    // Leaving a price box saves it, also when the tap does not move the focus.
+    document.activeElement?.blur?.();
+    clearFailures();
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete("focus");
+    if (key) nextParams.set("service", key);
+    else nextParams.delete("service");
+    setSearchParams(nextParams);
+  };
+
+  const inView = (category, text) => searching ? matchesSearch(text, query) : category === service;
+  const shown = configs.filter((config) => SERVICE_LABELS[config.category] && inView(config.category, config.text));
+  const showLawnPrices = inView("lawn", LAWN_TABLE_TEXT);
+  const showDiscountRules = inView("waveguard", DISCOUNT_RULES_TEXT);
+
+  return <><SaveFailures failures={failures} />{linkedService === "history" ? open && <PricingHistory onBack={() => openService(null)} /> : <div hidden={!open} className="space-y-5 text-ui-body text-ink-primary">
+    <SearchBox value={query} onChange={setQuery} />
+    {!searching && !service && <ServiceList onOpen={openService} />}
+    {!searching && service && <ServiceHeading label={SERVICE_LABELS[service]} onBack={() => openService(null)} />}
+    {showLawnPrices && <LawnBracketsTab {...saves} locked={locked} open={open} />}
+    {showDiscountRules && <DiscountRulesTab {...saves} locked={locked} open={open} />}
+    {(searching || service) && <PriceCards configs={shown} loading={loading} loadError={loadError} onRetry={retry} locked={locked} onSave={saveData} drafts={drafts} onDraft={(key, draft) => setDrafts((all) => ({ ...all, [key]: draft }))} alone={!showLawnPrices && !showDiscountRules} emptyText={searching ? "No prices match." : "No prices saved for this service."} />}
+  </div>}</>;
 }

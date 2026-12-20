@@ -62,9 +62,9 @@ describe("Pricing admin new UI foundation", () => {
   });
 
   it("keeps nested pricing-config saves on the original config key", async () => {
-    renderPricing("");
-    fireEvent.click(await screen.findByText("Loaded labor rate"));
-    fireEvent.click(screen.getAllByTitle("Click to edit")[0]);
+    renderPricing("?service=global");
+    // The only card of a service starts open.
+    fireEvent.click(await screen.findByTitle("Click to edit"));
     fireEvent.change(screen.getByRole("spinbutton", { name: "" }), { target: { value: "42" } });
     fireEvent.blur(screen.getByRole("spinbutton", { name: "" }));
     await waitFor(() => {
@@ -76,7 +76,7 @@ describe("Pricing admin new UI foundation", () => {
   const tap = (name) => fireEvent.click(screen.getByRole("button", { name }));
   const marginRequests = () => fetch.mock.calls.filter(([url]) => String(url).endsWith("/margin-check"));
   const marginTable = () => screen.findByRole("table", { name: "Service margins" });
-  const openSetting = async () => fireEvent.click(await screen.findByText("Loaded labor rate"));
+  const settingReady = () => waitFor(() => expect(screen.getAllByTitle("Click to edit")[0]).toBeEnabled());
   function typePrice(value) {
     fireEvent.click(screen.getAllByTitle("Click to edit")[0]);
     fireEvent.change(screen.getByRole("spinbutton", { name: "" }), { target: { value } });
@@ -91,8 +91,8 @@ describe("Pricing admin new UI foundation", () => {
 
   it("Margins waits for a price that is still being saved, so it never shows the old price", async () => {
     const held = holdSaves();
-    renderPricing("");
-    await openSetting();
+    renderPricing("?service=global");
+    await settingReady();
     typePrice("42"); // still in the box: the tap on the tab saves it
     tap("Margins");
     await waitFor(() => expect(held).toHaveLength(1));
@@ -105,10 +105,10 @@ describe("Pricing admin new UI foundation", () => {
 
   it("Margins waits just the same when it opens with the browser's Back button", async () => {
     const held = holdSaves();
-    renderPricing("?area=margins");
+    renderPricing("?area=margins&service=global");
     await marginTable();
     tap("Prices");
-    await openSetting();
+    await settingReady();
     typePrice("42");
     fireEvent.blur(screen.getByRole("spinbutton", { name: "" }));
     await waitFor(() => expect(held).toHaveLength(1));
@@ -123,8 +123,8 @@ describe("Pricing admin new UI foundation", () => {
 
   it.each(["Margins", "Notices"])("a price save that fails shows on the %s tab too", async (tab) => {
     const held = holdSaves();
-    renderPricing("");
-    await openSetting();
+    renderPricing("?service=global");
+    await settingReady();
     typePrice("42");
     tap(tab);
     await waitFor(() => expect(held).toHaveLength(1));
@@ -135,8 +135,8 @@ describe("Pricing admin new UI foundation", () => {
 
   it("reads the prices again each time the tab opens, so an edit builds on what is stored now", async () => {
     const held = holdSaves();
-    renderPricing("");
-    await openSetting();
+    renderPricing("?service=global");
+    await settingReady();
     tap("Margins");
     await marginTable();
     pricingConfig = [{ ...startingConfig[0], data: { value: 39, enabled: true } }]; // approved elsewhere meanwhile
@@ -150,22 +150,22 @@ describe("Pricing admin new UI foundation", () => {
 
   it("closes a price box that the browser's Back button left open, and saves nothing", async () => {
     const held = holdSaves();
-    renderPricing("?area=margins");
+    renderPricing("?area=margins&service=global");
     await marginTable();
     tap("Prices");
-    await openSetting();
+    await settingReady();
     typePrice("42");
     fireEvent.click(screen.getByText("Browser back"));
     await marginTable();
     tap("Prices");
-    await waitFor(() => expect(screen.getAllByTitle("Click to edit")[0]).toBeEnabled());
+    await settingReady();
     expect(screen.queryByRole("spinbutton", { name: "" })).not.toBeInTheDocument();
     expect(held).toEqual([]);
   });
 
   it("an unsaved text edit is still there after a look at Margins", async () => {
-    renderPricing("");
-    fireEvent.click(await screen.findByText("Loaded labor rate"));
+    renderPricing("?service=global");
+    await settingReady();
     fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
     fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: '{ "value": 44' } });
     fireEvent.click(screen.getByRole("button", { name: "Margins" }));
@@ -176,10 +176,11 @@ describe("Pricing admin new UI foundation", () => {
     expect(screen.getByLabelText("Configuration JSON")).toHaveValue('{ "value": 44');
   });
 
-  it("opens Prices for an old Job timing link and no longer runs the job timing sync", async () => {
+  it("no longer asks the server to sync job timing or list products and proposals", async () => {
     renderPricing("?section=calibration");
+    fireEvent.click(await screen.findByRole("button", { name: "Labor & fees" }));
     expect(await screen.findByText("Loaded labor rate")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Prices" })).toHaveAttribute("aria-current", "page");
-    expect(fetch.mock.calls.filter(([url]) => String(url).includes("pest-calibration"))).toEqual([]);
+    const paths = fetch.mock.calls.map(([url]) => String(url));
+    expect(paths.filter((url) => /pest-calibration|inventory|proposals/.test(url))).toEqual([]);
   });
 });

@@ -2,6 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import PricingLogicPanel from "./PricingLogicPanel";
 
@@ -40,10 +41,7 @@ function stubFetch(routes) {
   return fetchMock;
 }
 
-const openTab = async (name) => {
-  render(<PricingLogicPanel />);
-  fireEvent.click(await screen.findByRole("button", { name }));
-};
+const renderPanel = (service) => render(<MemoryRouter initialEntries={[`/admin/pricing-logic?service=${service}`]}><PricingLogicPanel /></MemoryRouter>);
 
 afterEach(() => {
   cleanup();
@@ -61,14 +59,14 @@ describe("PricingLogicPanel load errors", () => {
         : response({ configs: [pricingConfig] }),
     });
 
-    render(<PricingLogicPanel />);
-    expect(await screen.findByText("Could not load pricing configuration: Synthetic database failure")).toBeInTheDocument();
-    expect(screen.queryByText(/Run the pricing_config migration/)).not.toBeInTheDocument();
+    renderPanel("global");
+    expect(await screen.findByText("Could not load prices: Synthetic database failure")).toBeInTheDocument();
+    expect(screen.queryByText("No prices saved for this service.")).not.toBeInTheDocument();
 
     failing = false;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Global adjustments")).toBeInTheDocument();
-    expect(screen.queryByText(/Could not load pricing configuration/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Could not load prices/)).not.toBeInTheDocument();
   });
 
   it("shows the message for a 401", async () => {
@@ -78,52 +76,16 @@ describe("PricingLogicPanel load errors", () => {
       "/api/admin/pricing-config": response({ error: "Session expired" }, 401),
     });
 
-    render(<PricingLogicPanel />);
-    expect(await screen.findByText("Could not load pricing configuration: Session expired")).toBeInTheDocument();
+    renderPanel("global");
+    expect(await screen.findByText("Could not load prices: Session expired")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
-  });
-
-  it("reads the inventory API's camelCase fields on the Products tab", async () => {
-    stubStorage("admin");
-    stubFetch({
-      "/api/admin/inventory": response({
-        products: [{
-          id: "p1", name: "Synthetic Product", category: "pest",
-          activeIngredient: "Synthetic ingredient", bestPrice: 75, costPerUnit: 0.32, costUnit: "oz",
-        }],
-        total: 1,
-      }),
-    });
-
-    await openTab("Products");
-    const row = (await screen.findByText("Synthetic Product")).closest("tr");
-    expect(row).toHaveTextContent("Synthetic ingredient");
-    expect(row).toHaveTextContent("$75.00");
-    expect(row).toHaveTextContent("$0.3200/oz");
-    expect(screen.getByText("Unit cost")).toBeInTheDocument();
-    expect(screen.getByText("1 products loaded. Full catalog available under Inventory tab.")).toBeInTheDocument();
-  });
-
-  it("tells a technician product costs are admin-only instead of an empty table", async () => {
-    stubStorage("technician");
-    stubFetch({
-      "/api/admin/inventory": response({
-        products: [{ id: "p1", name: "Synthetic Product", category: "pest", activeIngredient: "Synthetic ingredient" }],
-        total: 1,
-      }),
-    });
-
-    await openTab("Products");
-    expect(await screen.findByText("Product costs are visible to admins only.")).toBeInTheDocument();
-    expect(screen.queryByRole("table")).not.toBeInTheDocument();
-    expect(screen.queryByText("Synthetic Product")).not.toBeInTheDocument();
   });
 
   it("shows a lawn brackets failure instead of the migration text", async () => {
     stubStorage();
     stubFetch({ "/api/admin/pricing-config/lawn-brackets": response({ error: "Synthetic lawn failure" }, 500) });
 
-    await openTab("Lawn");
+    renderPanel("lawn");
     expect(await screen.findByText("Could not load lawn brackets: Synthetic lawn failure")).toBeInTheDocument();
     expect(screen.queryByText("No bracket data found. Run the pricing_config migration first.")).not.toBeInTheDocument();
   });
@@ -132,26 +94,17 @@ describe("PricingLogicPanel load errors", () => {
     stubStorage();
     stubFetch({ "/api/admin/pricing-config/discount-rules": response({ error: "Synthetic rules failure" }, 500) });
 
-    await openTab("WaveGuard");
+    renderPanel("waveguard");
     expect(await screen.findByText("Could not load discount rules: Synthetic rules failure")).toBeInTheDocument();
     expect(screen.queryByText(/No discount rules found/)).not.toBeInTheDocument();
-  });
-
-  it("shows a proposals failure instead of the empty state", async () => {
-    stubStorage();
-    stubFetch({ "/api/admin/pricing-proposals": response({ error: "Synthetic proposals failure" }, 500) });
-
-    await openTab("Proposals");
-    expect(await screen.findByText("Could not load proposals: Synthetic proposals failure")).toBeInTheDocument();
-    expect(screen.queryByText("No pending proposals.")).not.toBeInTheDocument();
   });
 
   it("shows a changelog failure instead of the empty state", async () => {
     stubStorage();
     stubFetch({ "/api/admin/pricing-config/changelog": response({ error: "Synthetic changelog failure" }, 500) });
 
-    await openTab("Changelog");
-    await waitFor(() => expect(screen.getByText("Could not load the changelog: Synthetic changelog failure")).toBeInTheDocument());
-    expect(screen.queryByText(/No changelog entries/)).not.toBeInTheDocument();
+    renderPanel("history");
+    await waitFor(() => expect(screen.getByText("Could not load rule changes: Synthetic changelog failure")).toBeInTheDocument());
+    expect(screen.queryByText(/No rule changes/)).not.toBeInTheDocument();
   });
 });
