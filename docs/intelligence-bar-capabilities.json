@@ -5336,6 +5336,30 @@
       "status": "unmapped"
     },
     {
+      "id": "1f872fca8e1d7e3d022dd7cd",
+      "module": "DispatchPageV2.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/DispatchPageV2.jsx",
+        "line": 649,
+        "handler": "useScheduleCustomer"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/customers",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "qAlT82P7OavERHESHskeqpCNSAgapdgkiZfQtUbBCes",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/DispatchPageV2.navigation.test.jsx"
+      ],
+      "exception": {
+        "review": "Selecting a customer name on the office schedule opens that customer’s existing Customer 360 profile. Technicians retain their schedule sidebar.",
+        "reason": "React Router changes the page. The link adds no API request, permission or Intelligence Bar action."
+      }
+    },
+    {
       "id": "1f962a49fe6493f7a3ddcefc",
       "module": "AutonomousContentReviewPage.jsx",
       "ui": {

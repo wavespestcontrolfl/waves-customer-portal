@@ -5,6 +5,7 @@
 // onSelect(service) is called with the chosen service object. The caller is
 // responsible for prompting for a price when pricing_type is variable/quoted.
 
+import { buttonStyles } from '../ui/Button';
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { cleanSearchInput } from '@search-query';
@@ -75,9 +76,9 @@ export default function MobileServicePickerSheet({
     : [...services].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 
   return (
-    <div className={`fixed inset-0 z-[110] bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
+    <div className={`ui-dialog visit-sheet fixed inset-0 z-[110] bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
       <div
-        className="sticky top-0 bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
+        className="sticky top-0 z-[1] bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
         style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
         <button
@@ -94,7 +95,7 @@ export default function MobileServicePickerSheet({
         <div className="w-11" />
       </div>
 
-      <div className="px-4 pt-4 pb-10 mx-auto" style={{ maxWidth: 640 }}>
+      <div className="px-4 pt-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))] mx-auto" style={{ maxWidth: 640 }}>
         <div className="relative mb-3">
           <span aria-hidden className="absolute left-4 top-1/2 -translate-y-1/2 text-ink-tertiary" style={{ fontSize: 14 }}>⌕</span>
           <input
@@ -102,27 +103,27 @@ export default function MobileServicePickerSheet({
             inputMode="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search All Services"
-            className="block w-full bg-white text-16 text-ink-primary border border-hairline border-zinc-200 rounded-sm h-12 pl-10 pr-4 focus:outline-none focus:ring-2 focus:ring-zinc-900"
+            aria-label="Search"
+            className="block w-full bg-white text-16 text-ink-primary border border-hairline border-zinc-200 rounded-[10px] h-12 pl-10 pr-4 focus:outline-none focus:ring-2 focus:ring-zinc-900"
           />
         </div>
 
         {loading ? (
-          <div className="p-10 text-center text-ink-secondary" style={{ fontSize: 13 }}>Loading…</div>
+          <div className="p-10 text-center text-ink-secondary" style={{ fontSize: 14 }}>Loading…</div>
         ) : loadError ? (
           <div className="p-8 text-center" role="alert">
             <div className="text-alert-fg" style={{ fontSize: 14, marginBottom: 12 }}>{loadError}</div>
             <button
               type="button"
               onClick={() => setReloadNonce((n) => n + 1)}
-              className="rounded-full bg-zinc-900 text-white font-medium u-focus-ring"
+              className={buttonStyles({ density: 'comfortable' })}
               style={{ padding: '10px 20px', fontSize: 14 }}
             >
               Retry
             </button>
           </div>
         ) : list.length === 0 ? (
-          <div className="p-10 text-center text-ink-secondary" style={{ fontSize: 13 }}>No services</div>
+          <div className="p-10 text-center text-ink-secondary" style={{ fontSize: 14 }}>No services</div>
         ) : (
           <div className="flex flex-col">
             {list.map((s) => {
@@ -146,7 +147,7 @@ export default function MobileServicePickerSheet({
                     <div className="font-medium text-ink-primary truncate" style={{ fontSize: 15 }}>{s.name}</div>
                     <ServicePickerSubtitle service={s} className="text-ink-secondary" style={{ marginTop: 2 }} />
                     {duration && (
-                      <div className="text-ink-tertiary truncate" style={{ fontSize: 12, marginTop: 2 }}>{duration}</div>
+                      <div className="text-ink-tertiary truncate" style={{ fontSize: 14, marginTop: 2 }}>{duration}</div>
                     )}
                   </div>
                   <div className="u-nums font-medium text-ink-primary shrink-0" style={{ fontSize: 14 }}>{price}</div>

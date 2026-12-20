@@ -5156,7 +5156,7 @@ export default function CommunicationsPageV2() {
             {templateKind === "sms" ? (
               <SmsTemplatesTabV2 />
             ) : (
-              <EmailTemplatesPanelV2 />
+              <EmailTemplatesPanelV2 mobileActionTarget={mobileActionSlot} />
             )}
           </>
         )}
