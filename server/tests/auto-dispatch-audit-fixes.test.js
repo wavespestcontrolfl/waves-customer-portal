@@ -333,12 +333,14 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
       supersedePriorAlerts: async (_conn, todayEt, opts) => { supersedeCalls.push({ todayEt, ...opts }); },
     };
 
-    // Issue run where raising today succeeds -> supersedes strictly earlier dates (keepToday: true)
-    await nightlyAuditEmail.runAutoDispatchAuditEmail({ ...common, loadData: async () => failedData, raiseAdminAlert: async () => {} });
+    // Issue run where raising today persists a row -> supersedes strictly earlier dates (keepToday: true)
+    await nightlyAuditEmail.runAutoDispatchAuditEmail({ ...common, loadData: async () => failedData, raiseAdminAlert: async () => ({ id: 'alert-today' }) });
     // Clean run -> supersedes today and earlier dates (keepToday: false)
-    await nightlyAuditEmail.runAutoDispatchAuditEmail({ ...common, loadData: async () => cleanData, raiseAdminAlert: async () => {} });
-    // Issue run where raising today throws -> must NOT supersede prior open bell
+    await nightlyAuditEmail.runAutoDispatchAuditEmail({ ...common, loadData: async () => cleanData, raiseAdminAlert: async () => ({ id: 'unused' }) });
+    // Issue run where raising today throws, resolves null, or returns suppressed -> must NOT supersede prior open bell
     await nightlyAuditEmail.runAutoDispatchAuditEmail({ ...common, loadData: async () => failedData, raiseAdminAlert: async () => { throw new Error('bell down'); } });
+    await nightlyAuditEmail.runAutoDispatchAuditEmail({ ...common, loadData: async () => failedData, raiseAdminAlert: async () => null });
+    await nightlyAuditEmail.runAutoDispatchAuditEmail({ ...common, loadData: async () => failedData, raiseAdminAlert: async () => ({ notification: { suppressed: true }, deduped: true }) });
 
     expect(supersedeCalls).toEqual([
       { todayEt: '2026-12-04', keepToday: true },

@@ -93,22 +93,50 @@ describe('admin-alert audit 2026-12-20 guards', () => {
       expect(updated).toBe(false);
     });
 
-    test('fences strictly earlier (created_at, id), excludes combined allocations, and writes doneColumns supersede', async () => {
+    test('fences strictly earlier (created_at, id), preserves ledger-identified combined allocations, and writes doneColumns supersede', async () => {
       const keptAt = new Date('2026-12-20T05:00:00Z');
       const raws = [];
       let updatePatch = null;
-      let calls = 0;
-      const conn = () => {
-        calls += 1;
-        const idx = calls;
+      let updatedIds = null;
+      const singleCand = {
+        id: '00000000-0000-4000-8000-000000000001',
+        metadata: { triggerKey: 'payment_failed', payload: { invoiceId: CUST_A, paymentIntentId: 'pi_old_single' } },
+      };
+      const ledgerCombinedCand = {
+        id: '00000000-0000-4000-8000-000000000002',
+        metadata: { triggerKey: 'payment_failed', payload: { invoiceId: CUST_A, paymentIntentId: 'pi_old_combined' } },
+      };
+      const ledgerByPi = {
+        pi_new: [{ metadata: { invoice_id: CUST_A } }],
+        pi_old_single: [{ metadata: { invoice_id: CUST_A } }],
+        pi_old_combined: [{ metadata: { invoice_id: CUST_A } }, { metadata: { invoice_id: CUST_B } }],
+      };
+      let notifCalls = 0;
+      const conn = (table) => {
+        if (table === 'payments') {
+          let pi = null;
+          const pq = {
+            where: (obj) => { pi = obj.stripe_payment_intent_id; return pq; },
+            select: async () => ledgerByPi[pi] || [],
+          };
+          return pq;
+        }
+        notifCalls += 1;
+        const idx = notifCalls;
         const q = {
           where: () => q,
+          whereIn: (_col, ids) => { updatedIds = ids; return q; },
           whereRaw: (sql, bindings) => { raws.push({ idx, sql: String(sql), bindings }); return q; },
           whereNull: () => q,
           orWhereRaw: () => q,
           orderBy: () => q,
-          first: async () => ({ id: '00000000-0000-4000-8000-000000000009', created_at: keptAt }),
-          update: async (patch) => { updatePatch = patch; return 1; },
+          first: async () => ({
+            id: '00000000-0000-4000-8000-000000000009',
+            created_at: keptAt,
+            metadata: { triggerKey: 'payment_failed', payload: { invoiceId: CUST_A, paymentIntentId: 'pi_new' } },
+          }),
+          select: async () => [singleCand, ledgerCombinedCand],
+          update: async (patch) => { updatePatch = patch; return updatedIds ? updatedIds.length : 0; },
         };
         return q;
       };
@@ -120,11 +148,12 @@ describe('admin-alert audit 2026-12-20 guards', () => {
         conn,
       });
       expect(closed).toBe(1);
+      expect(updatedIds).toEqual([singleCand.id]);
       expect(updatePatch).toMatchObject({ done_by: 'supersede' });
       expect(JSON.stringify(updatePatch.resolution)).toContain(SUPERSEDE_RESOLUTION);
-      const updateRaws = raws.filter((r) => r.idx === 2).map((r) => r.sql);
-      expect(updateRaws.some((s) => s.includes("allocationInvoiceIds') IS DISTINCT FROM 'array'"))).toBe(true);
-      expect(updateRaws.some((s) => s.includes('(created_at < ? OR (created_at = ? AND id < ?))'))).toBe(true);
+      const selectRaws = raws.filter((r) => r.idx === 2).map((r) => r.sql);
+      expect(selectRaws.some((s) => s.includes("allocationInvoiceIds') IS DISTINCT FROM 'array'"))).toBe(true);
+      expect(selectRaws.some((s) => s.includes('(created_at < ? OR (created_at = ? AND id < ?))'))).toBe(true);
     });
   });
 });

@@ -26,7 +26,7 @@
 //     attempt's own ledger row; covers alerts raised before the stamp fix).
 const db = require('../models/db');
 const logger = require('./logger');
-const { parseJson, validBilledMonth, classifySettledFailedAttempt } = require('./payment-failed-allocation');
+const { isUuid, parseJson, validBilledMonth, failedAllocationInvoiceIds, classifySettledFailedAttempt } = require('./payment-failed-allocation');
 
 const RESOLUTION = 'The invoice was paid';
 const MONTHLY_RESOLUTION = 'Monthly dues were paid';
@@ -200,14 +200,34 @@ async function sweepSettledPaymentFailedAlerts({ conn = db, page = SWEEP_PAGE } 
   }
 }
 
+function hasCombinedAllocationMeta(allocation) {
+  return Boolean(allocation && (allocation.allocationUnreadable || (allocation.allocationInvoiceIds || []).length > 0));
+}
+
+async function isSingleInvoiceAlert(conn, row, invoiceId) {
+  const attempt = attemptFromBell(row);
+  if (attempt.allocationUnreadable) return false;
+  if (Array.isArray(attempt.allocationInvoiceIds) && !attempt.allocationInvoiceIds.every((id) => isUuid(String(id)))) return false;
+  const ids = await failedAllocationInvoiceIds(conn, attempt);
+  return ids.length === 1 && ids[0] === String(invoiceId);
+}
+
+async function singleInvoiceBellIds(conn, rows, invoiceId) {
+  const closable = [];
+  for (const row of rows || []) {
+    if (await isSingleInvoiceAlert(conn, row, invoiceId)) closable.push(row.id);
+  }
+  return closable;
+}
+
 // Best-effort supersede for older open single-invoice payment_failed bells when
 // a newer failed attempt rings on the same invoice (prevents duplicate open rows
-// on back-to-back card retries while never touching combined multi-invoice bells).
+// on back-to-back card retries while never touching combined multi-invoice bells,
+// whether marked in payload.allocationInvoiceIds or identified via payments ledger).
 // Strict (created_at, id) ordering guarantees concurrent retries never leave zero open bells.
 async function supersedeOlderPaymentFailedAlertsForInvoice(opts) {
   const { bellWritten = true, invoiceId, keepDedupeKey, allocation, conn } = opts || {};
-  if (!bellWritten || !invoiceId || !keepDedupeKey) return 0;
-  if (allocation && (allocation.allocationUnreadable || (allocation.allocationInvoiceIds || []).length > 0)) return 0;
+  if (!bellWritten || !invoiceId || !keepDedupeKey || hasCombinedAllocationMeta(allocation)) return 0;
   const dbConn = conn || db;
   try {
     const { doneColumns, openToCloser } = require('./notification-service')._private;
@@ -218,9 +238,9 @@ async function supersedeOlderPaymentFailedAlertsForInvoice(opts) {
       .whereNull('done_at')
       .orderBy('created_at', 'desc')
       .orderBy('id', 'desc')
-      .first('id', 'created_at');
-    if (!kept) return 0;
-    return await openToCloser(dbConn('notifications')
+      .first('id', 'created_at', 'metadata');
+    if (!kept || !(await isSingleInvoiceAlert(dbConn, kept, invoiceId))) return 0;
+    const candidates = await openToCloser(dbConn('notifications')
       .where({ recipient_type: 'admin', category: 'payment' })
       .whereRaw("metadata->>'triggerKey' = ?", ['payment_failed'])
       .whereRaw("metadata->'payload'->>'invoiceId' = ?", [String(invoiceId)])
@@ -228,6 +248,10 @@ async function supersedeOlderPaymentFailedAlertsForInvoice(opts) {
       .whereRaw("jsonb_typeof(metadata->'payload'->'allocationInvoiceIds') IS DISTINCT FROM 'array'")
       .whereRaw("COALESCE(metadata->'payload'->>'allocationUnreadable', '') <> 'true'")
       .whereRaw('(created_at < ? OR (created_at = ? AND id < ?))', [kept.created_at, kept.created_at, kept.id]), 'supersede')
+      .select('id', 'metadata');
+    const closable = await singleInvoiceBellIds(dbConn, candidates, invoiceId);
+    if (!closable.length) return 0;
+    return await openToCloser(dbConn('notifications').whereIn('id', closable), 'supersede')
       .update(doneColumns({ by: 'supersede', resolution: SUPERSEDE_RESOLUTION, keepExisting: true, conn: dbConn }));
   } catch (err) {
     logger.warn(`[payment-failed-alert-close] supersede invoice ${invoiceId}: ${err.message}`);

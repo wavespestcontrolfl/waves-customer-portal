@@ -1058,12 +1058,17 @@ function composeNightlyAuditEmail(data) {
 
 const AUDIT_ISSUES_DEDUPE_PREFIX = 'auto-dispatch-audit-issues:';
 
+function isPersistedBell(created) {
+  const row = created && created.notification ? created.notification : created;
+  return Boolean(row && !row.suppressed && row.id);
+}
+
 async function notifyOnHighIssues(composed, todayEt, raiseAlertFn, opts) {
   let raisedToday = false;
   if (composed.highCount > 0) {
     const raise = raiseAlertFn || require('../admin-alert-compose').raiseAdminAlert;
     try {
-      await raise(
+      const created = await raise(
         'ops_digest',
         {
           area: 'Schedule',
@@ -1081,6 +1086,7 @@ async function notifyOnHighIssues(composed, todayEt, raiseAlertFn, opts) {
           dedupeKey: `${AUDIT_ISSUES_DEDUPE_PREFIX}${todayEt}`,
         },
       );
+      if (!isPersistedBell(created)) return false;
       raisedToday = true;
     } catch (err) {
       logger.warn(`[auto-dispatch-audit] admin alert failed (${err.code || 'error'})`);

@@ -306,11 +306,15 @@ postgres('payment_failed bells close when their invoice is paid', () => {
     const piOld = `pi_${randomUUID()}`;
     const piNew = `pi_${randomUUID()}`;
     const piCombined = `pi_${randomUUID()}`;
+    const piLedgerCombined = `pi_${randomUUID()}`;
     const piOther = `pi_${randomUUID()}`;
+    await failedLedgerRow(invoiceA, piLedgerCombined);
+    await failedLedgerRow(invoiceB, piLedgerCombined);
     const oldAlert = await insertAlert({ paymentIntentId: piOld, invoiceId: invoiceA });
     const combinedAlert = await insertAlert({ paymentIntentId: piCombined, invoiceId: invoiceA, allocationInvoiceIds: [invoiceA, invoiceB] });
+    const ledgerCombinedAlert = await insertAlert({ paymentIntentId: piLedgerCombined, invoiceId: invoiceA });
     const otherInvoiceAlert = await insertAlert({ paymentIntentId: piOther, invoiceId: invoiceB });
-    await db('notifications').where({ id: oldAlert }).update({ created_at: new Date('2026-12-20T05:00:00Z') });
+    await db('notifications').whereIn('id', [oldAlert, ledgerCombinedAlert]).update({ created_at: new Date('2026-12-20T05:00:00Z') });
     const newAlert = await insertAlert({ paymentIntentId: piNew, invoiceId: invoiceA });
     await db('notifications').where({ id: newAlert }).update({ created_at: new Date('2026-12-20T05:00:05Z') });
 
@@ -322,7 +326,7 @@ postgres('payment_failed bells close when their invoice is paid', () => {
     })).toBe(0);
     expect((await state(newAlert)).done_at).toBeNull();
 
-    // Newer retry closes strictly older single-invoice duplicate, leaving itself, combined, and other-invoice open
+    // Newer retry closes strictly older single-invoice duplicate, leaving itself, payload-combined, ledger-combined, and other-invoice open
     expect(await supersedeOlderPaymentFailedAlertsForInvoice({
       invoiceId: invoiceA,
       keepDedupeKey: `payment-failed:${piNew}:ch_x`,
@@ -331,6 +335,7 @@ postgres('payment_failed bells close when their invoice is paid', () => {
     expect(await state(oldAlert)).toMatchObject({ done_by: 'supersede', resolution: SUPERSEDE_RESOLUTION });
     expect((await state(newAlert)).done_at).toBeNull();
     expect((await state(combinedAlert)).done_at).toBeNull();
+    expect((await state(ledgerCombinedAlert)).done_at).toBeNull();
     expect((await state(otherInvoiceAlert)).done_at).toBeNull();
   });
 });
