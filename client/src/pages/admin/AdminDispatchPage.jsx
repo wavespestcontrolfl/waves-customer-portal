@@ -3,7 +3,7 @@
  * Dispatch workspaces, rendered as one centered pill:
  *   - "Board"        — phase 2 dispatch board (map + roster)
  *   - "Schedule"     — DispatchPageV2's schedule grid
- *   - "Protocols"    — DispatchPageV2's Protocols panel
+ *   - "Protocols"    — Service SOP library
  *   - "Job Scores"   — DispatchPageV2's RevenuePanel
  * Auto-Dispatch runs in the background; old diagnostic links still redirect.
  *
@@ -23,7 +23,6 @@
 import React, {
   Suspense,
   useState,
-  useRef,
   useEffect,
   useCallback,
 } from "react";
@@ -47,6 +46,7 @@ import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const DayScorecardPanel = lazyPanel(() => import("../../components/dispatch/DayScorecardPanel"));
 const AreaCapacityLedgerPanel = lazyPanel(() => import("../../components/dispatch/AreaCapacityLedgerPanel"));
+const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
 const DispatchPageV2 = lazyPanel(() => import("./DispatchPageV2"));
 
 const ScheduleFollowUps = lazyPanel(() => import("./DispatchPageV2").then((m) => ({ default: m.ScheduleFollowUps })));
@@ -108,8 +108,15 @@ const SHELL_HEIGHT_CLASS = {
 const innerActiveTabFor = (topTab) =>
   topTab === TABS.SCHEDULE ? "board" : topTab;
 
-function DispatchTabContent({ tab, handleOpenCloseout, setOpenCreateHandler }) {
+function DispatchTabContent({ tab, searchParams, protocolBarSlot, handleOpenCloseout, setOpenCreateHandler }) {
   if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
+  if (tab === TABS.PROTOCOLS) {
+    return (
+      <div className="p-3 sm:p-4">
+        <ProtocolGlancePanel searchParams={searchParams} barSlot={protocolBarSlot} />
+      </div>
+    );
+  }
   if (tab === TABS.CAPACITY) {
     return (
       <div className="p-4">
@@ -180,7 +187,7 @@ export default function AdminDispatchPage() {
   // owner-only), for a tabless or not-allowed ?tab=.
   const resolvedTab = validTabKeys.includes(searchParams.get(TAB_KEY))
     ? searchParams.get(TAB_KEY)
-    : (isAdmin ? TABS.BOARD : TABS.SCHEDULE);
+    : validTabKeys[0];
   // null while a scorecard deep link is unresolved = nothing rendered yet
   // (no active section, no beacon, a loading placeholder below).
   const tab = scorecardDeepLinkPending ? null : resolvedTab;
@@ -209,18 +216,14 @@ export default function AdminDispatchPage() {
   // setOpenCreateHandler on mount with its own (() =>setShowNewAppt(true))
   // and clears it on unmount.
   //
-  // `createReady` mirrors the ref into render state so the button can
+  // Keeping the handler in render state lets the button
   // disable itself until the lazy-loaded DispatchPageV2 chunk finishes
   // mounting. Without this, a direct load of /admin/dispatch?tab=schedule
   // shows an immediately-clickable button whose clicks silently no-op
   // until the chunk resolves.
-  const openCreateRef = useRef(null);
-  const [createReady, setCreateReady] = useState(false);
-  const setOpenCreateHandler = useCallback((handler) => {
-    openCreateRef.current = handler || null;
-    setCreateReady(typeof handler === "function");
-  }, []);
-  const handleAddAppointment = () => openCreateRef.current?.();
+  const [protocolBarSlot, setProtocolBarSlot] = useState(null);
+  const [openCreate, setOpenCreate] = useState(null);
+  const setOpenCreateHandler = useCallback(handler => setOpenCreate(() => handler), []);
 
   const destination = isAdmin && adminDestination(searchParams);
   if (destination) return destination;
@@ -229,9 +232,7 @@ export default function AdminDispatchPage() {
     <div
       className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
     >
-      {" "}
       <div className="shrink-0">
-        {" "}
         <AdminCommandHeader hideSectionPicker
           title="Schedule"
           icon={CalendarDays}
@@ -240,14 +241,17 @@ export default function AdminDispatchPage() {
           onSectionChange={setTab}
           ariaLabel="Schedule section"
           navGridClassName={navGridClassName}
+          beforeSections={tab === TABS.PROTOCOLS && (
+            <div ref={setProtocolBarSlot} className="ui-command-top-slot pb-2.5 md:px-4 md:pb-3" />
+          )}
           actions={[
             // Creating an appointment is office-only on the server; a
             // technician login never sees the button.
             ...(tab === TABS.SCHEDULE && isAdmin ? [{
                   label: "Add Appointment",
                   icon: CalendarPlus,
-                  onClick: handleAddAppointment,
-                  disabled: !createReady,
+                  onClick: openCreate,
+                  disabled: !openCreate,
                 }] : []),
           ]}
         />{" "}
@@ -270,6 +274,8 @@ export default function AdminDispatchPage() {
           >
             <DispatchTabContent
               tab={tab}
+              searchParams={searchParams}
+              protocolBarSlot={protocolBarSlot}
               handleOpenCloseout={handleOpenCloseout}
               setOpenCreateHandler={setOpenCreateHandler}
             />

@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Star, Trophy } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge } from '../ui/Badge';
 import { Card } from '../ui/Card';
@@ -11,7 +13,7 @@ const MINI_RADIUS = 22;
 const MINI_CIRC = 2 * Math.PI * MINI_RADIUS;
 const PACE_LABELS = { above_bar: 'Above bar', on_pace: 'On pace', building: 'Building week', off_shift: 'No shifts yet', not_configured: 'Pace not set' };
 const PROOF_STATUS = { paid: 'Paid', offset_settled: 'Offset settled', refunded: 'Refund offset' };
-const LADDER_RUNGS = [
+export const LADDER_RUNGS = [
   { key: 'starter', label: 'Starter', range: '0–4', rate: '10%' },
   { key: 'builder', label: 'Builder', range: '5–11', rate: '13%' },
   { key: 'closer', label: 'Closer', range: '12–23', rate: '16%' },
@@ -46,7 +48,7 @@ function ThreeRingsRow({ dailyRings, showSubNotes = true }) {
   const careNote = showSubNotes && dailyRings.care?.status === 'owner_missing' ? 'Office check' : null;
   return <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
     <MiniRing label="Route" ring={dailyRings.route} strokeClass="waves-ring-ocean" note={cancelNote} />
-    <MiniRing label="Quality" ring={dailyRings.quality} strokeClass="waves-ring-quality" note={qualityNote} />
+    <MiniRing label="On time" ring={dailyRings.quality} strokeClass="waves-ring-quality" note={qualityNote} />
     <MiniRing label="Reports" ring={dailyRings.care} strokeClass="waves-ring-reports" note={careNote} />
   </div>;
 }
@@ -98,7 +100,7 @@ function ladderSummaryLine(s) {
   return `${s.effectivePlans90d} effective plans (${parts.join(', ')}) · ${next}`;
 }
 
-function ladderPrepayLine(s) {
+export function ladderPrepayLine(s) {
   return [
     s.prepayAwaitingVisit2Cents > 0 ? `Annual prepay awaiting Visit #2: ${centsToDollars(s.prepayAwaitingVisit2Cents)}.` : '',
     s.pendingRefundOffsetCents > 0 ? `Refund offset carried to future origination commissions only: ${centsToDollars(s.pendingRefundOffsetCents)}.` : '',
@@ -157,34 +159,46 @@ export function FridayPayCard({ fridayPay }) {
   </Card>;
 }
 
-function winCardLadderPill(s) {
-  if (!s) return null;
-  if (!s.gateEnabled && s.hasLadderEvents === false) return 'Origination 10% · Sales ladder preview';
-  const live = fmtRate(s.effectiveRateBps);
-  const tail = s.plansToNextTier > 0 ? ` · ${s.plansToNextTier} to ${s.nextTierLabel}` : '';
-  return s.gateEnabled ? `${s.tierLabel} ${live} · ${s.effectivePlans90d} plans (90d)${tail}` : `${live} live (${s.tierLabel} preview) · ${s.effectivePlans90d} plans (90d)${tail}`;
+function TodayScoreLink({ score, href }) {
+  const header = document.getElementById('tech-today-score');
+  if (!header) return null;
+  return createPortal(
+    <Link to={href} aria-label="My scoreboard" className="flex h-11 items-center gap-1 rounded-lg px-2 text-14 font-semibold no-underline"
+      style={{ background: 'var(--waves-gold-ink)', color: 'white' }}>
+      <Trophy size={16} aria-hidden />{score ?? '—'}
+    </Link>, header);
 }
 
-// Compact 3-second Win Card for /admin/today (TechFieldHome). Strict plan-count privacy: zero dollar amounts.
-export function TechFieldWinCard({ leanV3, scoreboardHref = '/admin/timetracking?tab=scoreboard' }) {
+function FieldCounts({ board, salesLadder }) {
+  const streak = board.streak?.consecutiveGoldPrior;
+  const { reviews } = board;
+  return (
+    <div className="flex flex-wrap items-center justify-evenly gap-2 p-2 text-14 font-semibold"
+      style={{ color: 'white', background: 'var(--waves-gold-ink)' }}>
+      {streak != null && <span className="flex items-center gap-1"><Star size={14} fill="currentColor" aria-hidden />{streak}× Gold</span>}
+      {salesLadder && <span>{salesLadder.effectivePlans90d} plans</span>}
+      {reviews && <span>{reviews.count} reviews</span>}
+    </div>
+  );
+}
+
+// The field summary contains counts only. Keep it quiet while traveling or off shift.
+export function TechFieldWinCard({ leanV3, board = {}, compact, scoreboardHref = '/admin/timetracking?tab=scoreboard' }) {
   if (!leanV3?.dailyRings) return null;
-  const { dailyRings, weeklyPace, salesLadder } = leanV3;
-  const badge = clockBadgeLabel(dailyRings);
-  const paceLabel = PACE_LABELS[weeklyPace?.paceBand] || 'Building week';
-  const ladderPill = winCardLadderPill(salesLadder);
-  return <section className="tf-card" style={{ marginBottom: 12 }} aria-label="Today's win card">
-    <div className="tf-card-top" style={{ justifyContent: 'space-between' }}>
-      <span>Today&apos;s win card · {badge.label}</span>
-      <Link to={scoreboardHref} style={{ color: 'var(--tf-ink)', textDecoration: 'underline', textTransform: 'none', letterSpacing: 0, fontSize: 14 }}>Full scoreboard</Link>
-    </div>
-    <div className="tf-card-main" style={{ display: 'grid', gap: 10 }}>
-      <ThreeRingsRow dailyRings={dailyRings} showSubNotes={false} />
-      {dailyRings.pausedAtClockOut && <p className="tf-muted" style={{ margin: 0 }}>Paused at clock-out — off-duty time is yours.</p>}
-      <div className="tf-tags" style={{ margin: 0 }}>
-        {weeklyPace?.configured && <span className="tf-tag">{paceLabel}{weeklyPace.pacePct != null ? ` · ${weeklyPace.pacePct}%` : ''}{weeklyPace.fourDayBarProtected ? ' · 4-shift protected' : ''}</span>}
-        {ladderPill && <span className="tf-tag">{ladderPill}</span>}
-      </div>
-    </div>
+  const { dailyRings, salesLadder } = leanV3;
+  const paused = compact || dailyRings.drivingNow !== false || dailyRings.pausedAtClockOut || dailyRings.clockStatus !== 'clocked_in';
+  const score = board.monthly?.complete ? board.monthly.score : null;
+  return <section className="tf-card mt-3" aria-label="Today's win card">
+    {dailyRings.drivingNow === false && <TodayScoreLink score={score} href={scoreboardHref} />}
+    <Link to={scoreboardHref} aria-label="Full scoreboard" className="tf-card-top tf-card-top--next"
+      style={{ justifyContent: 'space-between', textDecoration: 'none', textTransform: 'none', letterSpacing: 0, minHeight: 44 }}>
+      <span>My scoreboard · {dailyRings.drivingNow ? 'Driving' : clockBadgeLabel(dailyRings).label}</span>
+      <strong>{score != null ? `${score}/100` : 'View'} →</strong>
+    </Link>
+    {!paused && <>
+      <div className="tf-card-main"><ThreeRingsRow dailyRings={dailyRings} showSubNotes={false} /></div>
+      <FieldCounts board={board} salesLadder={salesLadder} />
+    </>}
   </section>;
 }
 
@@ -195,7 +209,7 @@ export function LeanScoreboardTopCards({ scoreboard }) {
   return <>{showToday && <DailyRingsStrip dailyRings={leanV3.dailyRings} />}{showToday && <WeeklyPaceCard weeklyPace={leanV3.weeklyPace} />}<SalesLadderCard salesLadder={leanV3.salesLadder} /></>;
 }
 
-function TechFieldWinCardLoader({ refreshKey = 0 }) {
+function TechFieldWinCardLoader({ refreshKey = 0, compact }) {
   const [focusTick, setFocusTick] = useState(0);
   useEffect(() => {
     const bump = () => { if (document.visibilityState !== 'hidden') setFocusTick((n) => n + 1); };
@@ -205,9 +219,9 @@ function TechFieldWinCardLoader({ refreshKey = 0 }) {
     return () => { window.removeEventListener('focus', bump); window.removeEventListener('waves:time-clock-changed', bump); document.removeEventListener('visibilitychange', bump); };
   }, []);
   const board = useTechScoreboard('', `${refreshKey}:${focusTick}`);
-  return board.status === 'ready' && board.scoreboard?.leanV3?.dailyRings ? <TechFieldWinCard leanV3={board.scoreboard.leanV3} /> : null;
+  return board.status === 'ready' && board.scoreboard?.leanV3?.dailyRings ? <TechFieldWinCard leanV3={board.scoreboard.leanV3} board={board.scoreboard} compact={compact} /> : null;
 }
 
-export function TechFieldWinCardSlot({ refreshKey = 0 }) {
-  return useTechScoreboardAvailability().status === 'ready' ? <TechFieldWinCardLoader refreshKey={refreshKey} /> : null;
+export function TechFieldWinCardSlot({ refreshKey = 0, compact }) {
+  return useTechScoreboardAvailability().status === 'ready' ? <TechFieldWinCardLoader refreshKey={refreshKey} compact={compact} /> : null;
 }

@@ -6,6 +6,7 @@
 // Every rule that decides what a stop shows (the planned arrival, the promised
 // window and its red edge, the status look, the wording) is TimeGridDay's own:
 // imported, not copied.
+import VisitDetailsButton from './VisitDetailsButton';
 import { useCallback, useMemo, useState } from 'react';
 import { cn } from '../ui';
 import {
@@ -210,6 +211,7 @@ function StopLine({ service, onEdit, onViewCustomer, owesCompletion }) {
         {drive && <span className="u-nums shrink-0 opacity-70">{drive}</span>}
         <StopTail status={status} showOwed={owed && !opensCustomer} promise={promise} />
       </button>
+      <VisitDetailsButton service={service} hidden={!opensCustomer} />
       {owed && opensCustomer && (
         <span className="shrink-0 self-center px-2"><CloseoutOwedChip onClick={() => onEdit?.(service)} /></span>
       )}

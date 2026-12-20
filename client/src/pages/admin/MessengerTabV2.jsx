@@ -4,6 +4,8 @@ import { Badge, Button, Card, CardBody, Textarea } from "../../components/ui";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { uuid } from "../../utils/ibSession";
 import { formatETDateTime } from "../../lib/timezone";
+import { ChannelIntroBar } from "./SmsUnifiedChannelsBar";
+import { fetchMessengerThreads, messengerThreadFromHash, resolveMessengerThreadId } from "../../lib/unified-inbox-channels";
 
 // Communications -> Messenger tab. The Facebook page's
 // Messenger threads, read into the portal every 3 minutes. A reply goes out
@@ -16,18 +18,12 @@ const WINDOW_NOTE = "Facebook allows a reply for 24 hours after the customer's l
 const REFRESH_MS = 60 * 1000;
 const SLOW_DOWN = "You're going too fast — try again in a few seconds.";
 
+export { fetchMessengerThreads };
+
 function formatWhen(value) {
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return "";
   return formatETDateTime(d, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-}
-
-function threadFromHash() {
-  try {
-    return new URLSearchParams(window.location.hash.replace(/^#/, "")).get("thread") || "";
-  } catch {
-    return "";
-  }
 }
 
 function ThreadRow({ thread, selected, onOpen }) {
@@ -164,13 +160,13 @@ function ReplyBox({ threadId, canReply, ready, onSend }) {
 // onCount(n): how many threads wait for an answer, so the tab label follows
 // the list as replies go out. onMutate: refreshes cross-tab badges after replies/reads.
 // routeHash: the page's router hash, so a link to another thread opens it while the tab is already showing.
-export default function MessengerTabV2({ onCount, onMutate, routeHash = "" }) {
+export default function MessengerTabV2({ onCount, onMutate, routeHash, initialThreadId, onBack }) {
   // list: the loaded threads, whether older ones exist, and the server's count of threads
   // waiting for an answer (the whole inbox, not just the loaded page).
   const [list, setList] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [selectedId, setSelectedId] = useState(threadFromHash);
+  const [selectedId, setSelectedId] = useState(() => resolveMessengerThreadId(routeHash, initialThreadId));
   const [detail, setDetail] = useState(null);
   const [detailError, setDetailError] = useState("");
   const listSeq = useRef(0);
@@ -184,7 +180,7 @@ export default function MessengerTabV2({ onCount, onMutate, routeHash = "" }) {
     if (olderInFlight.current) return Promise.resolve();
     listSeq.current += 1;
     const seq = listSeq.current;
-    return adminFetch("/admin/messenger/threads")
+    return fetchMessengerThreads()
       .then((d) => {
         if (seq !== listSeq.current) return;
         setLoadError("");
@@ -284,18 +280,18 @@ export default function MessengerTabV2({ onCount, onMutate, routeHash = "" }) {
   // while the tab stays open (the bell navigates by hash). Same guards as a click.
   useEffect(() => {
     const follow = () => {
-      const id = threadFromHash();
+      const id = messengerThreadFromHash();
       if (id && id !== picked.current) openThread(id);
     };
     if (selectedId) openThread(selectedId);
     window.addEventListener("hashchange", follow);
     return () => window.removeEventListener("hashchange", follow);
   }, []);
-  // A router navigation to another thread in the same page changes the location without a hashchange.
+  // A router navigation or unified-inbox selection opens that thread directly.
   useEffect(() => {
-    const id = threadFromHash();
+    const id = resolveMessengerThreadId(routeHash, initialThreadId);
     if (id && id !== picked.current) openThread(id);
-  }, [routeHash, openThread]);
+  }, [routeHash, initialThreadId, openThread]);
 
   // While the tab is open and visible, the list and the open thread refresh every minute, and
   // once when the page comes back into view. A refresh never touches the draft or the selection.
@@ -333,9 +329,7 @@ export default function MessengerTabV2({ onCount, onMutate, routeHash = "" }) {
 
   return (
     <div className="p-4 md:p-6 space-y-4">
-      <p className="text-14 text-ink-secondary">
-        Messages sent to the Waves Pest Control Facebook page. New ones appear within a few minutes.
-      </p>
+      <ChannelIntroBar text="Messages sent to the Waves Pest Control Facebook page. New ones appear within a few minutes." onBack={onBack} />
       {loadError && (
         <div role="alert" className="flex items-center justify-between gap-2 text-14 text-alert-fg bg-alert-bg border-hairline border-alert-fg/30 rounded-md px-3 py-2">
           <span className="flex items-center gap-2"><AlertTriangle size={14} strokeWidth={1.75} aria-hidden /> {loadError}</span>
