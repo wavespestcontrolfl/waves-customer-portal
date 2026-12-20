@@ -13,7 +13,7 @@ import { captureTelemetryOption } from '../../hooks/serverDictation';
 import useVoiceFill from '../../hooks/useVoiceFill';
 import { lawnRowWatch, planLawnVoiceFill, planVoiceFill, unresolvedChecks } from '../../lib/fast-complete-voice-plan';
 import { Button, Textarea } from '../ui';
-import { RecordingStatusPill, StartingStatusPill } from './DictationButton';
+import { MicGlyph, RecordingStatusPill, StartingStatusPill } from './DictationButton';
 import NoteDictationAssist, { joinNoteText } from './NoteDictationAssist';
 import { dropMoneyChange, mergeMoneyWarnings, mergeSuggestions, replaceSuggestionWord } from '../admin/SmsDictationAssist';
 import '../../styles/tech-workflow.css';
@@ -514,16 +514,6 @@ export function NoteProductsFill({ voice, note, locked, busy }) {
   );
 }
 
-function MicIcon() {
-  return (
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="9" y="2" width="6" height="12" rx="3" />
-      <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
-      <line x1="12" y1="19" x2="12" y2="22" />
-    </svg>
-  );
-}
-
 function micLabel({ starting, listening, uploading, filling }) {
   if (filling || uploading) return 'Filling from your words…';
   if (starting && !listening) return 'Starting microphone…';
@@ -569,19 +559,19 @@ function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
           aria-pressed={listening}
           aria-busy={isStarting || filling || uploading || undefined}
         >
-          <MicIcon />
+          <MicGlyph size={24} />
           {label}
         </Button>
       )}
       {isStarting && (
         <div className="mt-2 flex items-center gap-2">
-          <StartingStatusPill onCancel={cancel} migrated />
+          <StartingStatusPill onCancel={cancel} />
           <span className="tech-visit-muted">Starting microphone… tap × or Esc to cancel</span>
         </div>
       )}
       {canCancel && (
         <div className="mt-2 flex items-center gap-2">
-          <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} migrated />
+          <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} />
           <span className="tech-visit-muted">Recording… tap button when done or × to cancel</span>
         </div>
       )}

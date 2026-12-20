@@ -990,7 +990,7 @@ export default function ProjectFindingFieldInput({
         />
         {!suppressDictation && (
           <div style={{ position: 'absolute', right: 8, bottom: 8 }}>
-            <DictationButton palette={palette} dictationContext={dictationContext} onAppend={(text) => onChange(appendDictation(value, text))} />
+            <DictationButton size={30} dictationContext={dictationContext} onAppend={(text) => onChange(appendDictation(value, text))} />
           </div>
         )}
       </div>
@@ -1026,7 +1026,7 @@ export default function ProjectFindingFieldInput({
       />
       {!isDateOrTime && !suppressDictation && (
         <div style={{ position: 'absolute', right: 7, top: '50%', transform: 'translateY(-50%)' }}>
-          <DictationButton palette={palette} dictationContext={dictationContext} onAppend={(text) => onChange(appendDictation(value, text))} />
+          <DictationButton size={30} dictationContext={dictationContext} onAppend={(text) => onChange(appendDictation(value, text))} />
         </div>
       )}
     </div>

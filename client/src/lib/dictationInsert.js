@@ -7,14 +7,14 @@ export const MIN_BOX_HEIGHT = 52;
 // Single-line text inputs must be wide and tall enough for a compact 28px mic without crowding text.
 export const MIN_INPUT_WIDTH = 180;
 export const MIN_INPUT_HEIGHT = 30;
-const ELIGIBLE_INPUT_TYPES = new Set(["", "text"]);
+const ELIGIBLE_INPUT_TYPES = new Set(["", "text", "search"]);
 const EXCLUDED_INPUT_MODES = new Set(["numeric", "decimal", "tel", "email", "url", "none"]);
 
 /**
  * True for a text box the shared mic may serve: a textarea or a single-line
- * plain text input that is not disabled, not read-only, and not inside a box
+ * plain text or search input that is not disabled, not read-only, and not inside a box
  * that has its own mic (`data-own-mic`) or opts out (`data-no-dictation`).
- * Sensitive/typed inputs (password, email, number, tel, date, search, etc.) and
+ * Sensitive/typed inputs (password, email, number, tel, date, etc.) and
  * restricted inputModes (numeric, decimal, tel, email, url, none) never
  * qualify. Size is checked where the mic is placed (`boxFits`).
  */

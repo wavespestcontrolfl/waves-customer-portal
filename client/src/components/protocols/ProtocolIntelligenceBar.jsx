@@ -280,7 +280,7 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
       <form onSubmit={ask} className="flex w-full items-center gap-2" aria-label="Protocol search">
         <SearchInput aria-label="Search protocols" value={query} density="comfortable" className="flex-1 min-h-12"
           onChange={e => type(e.target.value)} />
-        <DictationButton presentation="admin" size={48} title="Dictate search" onAppend={said => type(query ? query + " " + said : said)} />
+        <DictationButton size={48} title="Dictate search" onAppend={said => type(query ? query + " " + said : said)} />
         <Button type="submit" variant="primary" density="comfortable" className="min-h-12 shrink-0 px-4">Search</Button>
       </form>
     </Filters>
