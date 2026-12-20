@@ -77,7 +77,9 @@ export default function MobileNewCustomerSheet({
     // A pending phone-match confirmation is only valid for the phone/address
     // the admin saw it for — editing either invalidates it.
     if (PHONE_MATCH_SENSITIVE_FIELDS.has(k)) setPhoneMatch(null);
-    setForm((p) => ({ ...p, [k]: v }));
+    // A unit typed after the street was edited belongs to the new street, not to the last address looked up.
+    const newStreetUnit = (p) => k === "addressLine2" && p.unitAddress?.line1 !== p.addressLine1;
+    setForm((p) => ({ ...p, [k]: v, ...(newStreetUnit(p) && { unitAddress: null }) }));
   };
 
   // Server quick-add only requires first name and phone; last name can be filled later.
@@ -288,10 +290,10 @@ export default function MobileNewCustomerSheet({
                 setForm((p) => ({
                   ...p,
                   addressLine1: parts.line1 || parts.formatted || p.addressLine1,
-                  // Leaving the street box looks the address up again: the same
-                  // street keeps the unit already typed.
-                  addressLine2: parts.line2
-                    || (sameAutocompleteAddress({ line1: p.addressLine1, city: p.city, state: p.state, zip: p.zip }, parts) ? p.addressLine2 : ""),
+                  // Leaving the street box looks the address up again, and the box already shows the new text:
+                  // so compare with the address that the unit belongs to. The same address keeps its unit.
+                  addressLine2: parts.line2 || (!p.unitAddress || sameAutocompleteAddress(p.unitAddress, parts) ? p.addressLine2 : ""),
+                  unitAddress: parts,
                   city: parts.city || p.city,
                   state: parts.state || p.state || "FL",
                   zip: parts.zip || p.zip,

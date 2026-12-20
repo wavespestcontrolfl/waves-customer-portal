@@ -98,6 +98,25 @@ describe('MobileNewCustomerSheet', () => {
     expect(screen.getByLabelText('Address line 2')).toHaveValue('Unit 5');
   });
 
+  it('drops the old unit when another street is typed over the chosen address', () => {
+    render(<MobileNewCustomerSheet open onClose={vi.fn()} onCreated={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Select unit address' }));
+    fireEvent.change(screen.getByLabelText('Address line 1'), { target: { value: '20 Oak St' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Select street address' }));
+    expect(screen.getByLabelText('Address line 2')).toHaveValue('');
+  });
+
+  it('keeps a unit typed for the new street after the old address was replaced', () => {
+    render(<MobileNewCustomerSheet open onClose={vi.fn()} onCreated={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Select unit address' }));
+    fireEvent.change(screen.getByLabelText('Address line 1'), { target: { value: '20 Oak St' } });
+    fireEvent.change(screen.getByLabelText('Address line 2'), { target: { value: 'Unit 5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Select street address' }));
+    expect(screen.getByLabelText('Address line 2')).toHaveValue('Unit 5');
+    fireEvent.click(screen.getByRole('button', { name: 'Select street address' }));
+    expect(screen.getByLabelText('Address line 2')).toHaveValue('Unit 5');
+  });
+
   it('cannot be closed while a save is unanswered', () => {
     const onClose = vi.fn();
     vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
