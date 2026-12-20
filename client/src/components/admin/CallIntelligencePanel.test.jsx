@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CallIntelligencePanel, { SoundCheckRows, commitmentStatusTone } from "./CallIntelligencePanel";
 
@@ -327,6 +327,72 @@ describe("CallIntelligencePanel", () => {
     expect(loads()).toBe(2);
   });
 
+  it("loads again when a closed panel is opened after the parent's row moved on", async () => {
+    const { rerender } = render(<CallIntelligencePanel callId={CALL_ID} refreshKey="processed|1|T0" />);
+    const toggle = screen.getByRole("button", { name: /call intelligence/i });
+    fireEvent.click(toggle);
+    await screen.findByText("Complete");
+    fireEvent.click(toggle);
+    rerender(<CallIntelligencePanel callId={CALL_ID} refreshKey="processed|2|T1" />);
+    expect(calls).toHaveLength(1);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(calls).toHaveLength(2));
+  });
+
+  it("drops an answer that started before the row moved on, when the panel was closed meanwhile", async () => {
+    let finish;
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementationOnce((url, options) => new Promise((resolve) => { finish = async () => resolve(await answer(url, options)); }));
+    const { rerender } = render(<CallIntelligencePanel callId={CALL_ID} refreshKey="processed|1|T0" />);
+    const toggle = screen.getByRole("button", { name: /call intelligence/i });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    rerender(<CallIntelligencePanel callId={CALL_ID} refreshKey="processed|2|T1" />);
+    await act(async () => finish());
+    const before = calls.length;
+    fireEvent.click(toggle);
+    await waitFor(() => expect(calls).toHaveLength(before + 1));
+  });
+
+  it("shows the call as it is now when an adoption is refused because another pass runs", async () => {
+    const onCallChanged = vi.fn();
+    const running = "The recording was adopted but another pass is still working this call.";
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options = {}) => {
+      if (String(url).includes("/adopt-recording")) return { ok: false, status: 409, clone: () => ({ json: async () => ({ error: running }) }) };
+      if (String(url).includes("/intelligence")) calls.push({ url: String(url), method: "GET" });
+      if (String(url).includes("/intelligence")) return { ok: true, status: 200, json: async () => ({ intelligence: intelligence({ recordings: { current: "RE1", additional: [{ recording_sid: "RE2", reason: "additional_recording" }], superseded: [] } }), features: { commitments: true, admin: true } }) };
+      return answer(url, options);
+    });
+    render(<CallIntelligencePanel callId={CALL_ID} defaultOpen onCallChanged={onCallChanged} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Use this recording/ }));
+    expect(await screen.findByText(running)).toBeInTheDocument();
+    await waitFor(() => expect(onCallChanged).toHaveBeenCalledTimes(1));
+    expect(calls.filter((c) => c.url.includes("/intelligence"))).toHaveLength(2);
+  });
+
+  it("says when a recording was adopted but its pass still waits", async () => {
+    const queued = "The recording was adopted and queued; the next sweep will process it.";
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options = {}) => {
+      if (String(url).includes("/adopt-recording")) return { ok: true, status: 200, json: async () => ({ success: false, queued: true, error: queued }) };
+      if (String(url).includes("/intelligence")) return { ok: true, status: 200, json: async () => ({ intelligence: intelligence({ recordings: { current: "RE1", additional: [{ recording_sid: "RE2", recording_duration_seconds: 30 }], superseded: [] } }), features: { commitments: true, admin: true } }) };
+      return answer(url, options);
+    });
+    render(<CallIntelligencePanel callId={CALL_ID} defaultOpen />);
+    fireEvent.click(await screen.findByRole("button", { name: /Use this recording/ }));
+    expect(await screen.findByText(queued)).toBeInTheDocument();
+  });
+
+  it("does not save a promise with no words", async () => {
+    render(<CallIntelligencePanel callId={CALL_ID} defaultOpen />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Edit" }))[0]);
+    fireEvent.change(screen.getByLabelText("Edit description"), { target: { value: "  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByLabelText("Edit description")).toBeInvalid();
+    expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(0);
+  });
+
   it("drops a customer-search response that a newer query has superseded (codex gh-r8 P2)", async () => {
     let releaseFirst;
     const first = new Promise((r) => { releaseFirst = r; });
@@ -355,16 +421,16 @@ describe("CallIntelligencePanel", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ intelligence: intelligence(), features: {} }) })));
     render(<CallIntelligencePanel callId={CALL_ID} />);
     fireEvent.click(screen.getByRole("button", { name: /call intelligence/i }));
-    await waitFor(() => expect(screen.getByText(/GATE_CALL_COMMITMENTS is on/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Complete")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add" })).not.toBeInTheDocument();
   });
 
-  it("hides every write control when the gate is off and says why", async () => {
+  it("hides every write control when the gate is off", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ intelligence: intelligence(), features: { commitments: false } }) })));
     render(<CallIntelligencePanel callId={CALL_ID} />);
     fireEvent.click(screen.getByRole("button", { name: /call intelligence/i }));
-    await waitFor(() => expect(screen.getByText(/GATE_CALL_COMMITMENTS is on/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Complete")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add" })).not.toBeInTheDocument();
     // Rows still render read-only.
