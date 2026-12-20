@@ -56,7 +56,9 @@ describe('readCampaignGeoTargets', () => {
     });
     expect(oneLine(mockCustomer.query.mock.calls[0][0])).toBe(
       'SELECT campaign.id, campaign.advertising_channel_type, campaign.geo_target_type_setting.positive_geo_target_type, '
-      + 'campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_spend.cpc_bid_ceiling_micros FROM campaign WHERE campaign.id = 9000000001',
+      + 'campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_spend.cpc_bid_ceiling_micros, '
+      + 'campaign.network_settings.target_search_network, campaign.network_settings.target_content_network, '
+      + 'campaign_budget.explicitly_shared FROM campaign WHERE campaign.id = 9000000001',
     );
     expect(oneLine(mockCustomer.query.mock.calls[1][0])).toBe(
       'SELECT campaign.id, campaign_criterion.resource_name, campaign_criterion.type, campaign_criterion.location.geo_target_constant FROM campaign_criterion '
@@ -153,6 +155,7 @@ describe('readCampaignGeoTargets', () => {
       targets: [],
       biddingStrategyType: 'TARGET_SPEND',
       cpcBidCeilingDollars: 15,
+      isPortfolioBidding: true,
     });
     expect(oneLine(mockCustomer.query.mock.calls[1][0])).toBe(
       'SELECT bidding_strategy.id, bidding_strategy.target_spend.cpc_bid_ceiling_micros FROM bidding_strategy WHERE bidding_strategy.id = 777',
@@ -378,5 +381,24 @@ describe('pauseCampaign with verifyReadback', () => {
     expect(readbackErr).toMatchObject({ success: false, mutated: true, readbackFailed: true });
 
     expect(await GoogleAds.pauseCampaign('bad-id', { verifyReadback: true })).toBeNull();
+  });
+});
+
+describe('updateBudget expectedBudgetDollars live-drift check', () => {
+  beforeEach(() => {
+    mockCustomer.mutateResources = jest.fn().mockResolvedValue({});
+  });
+  afterEach(() => {
+    delete mockCustomer.mutateResources;
+  });
+
+  test('refuses to mutate when live Google budget drifted from expectedBudgetDollars (protects manual edits)', async () => {
+    mockCustomer.query.mockResolvedValueOnce([{
+      campaign: { id: 9000000001, campaign_budget: 'customers/1234567890/campaignBudgets/1' },
+      campaign_budget: { explicitly_shared: false, amount_micros: 5000000 }, // owner changed $0.30 -> $5.00
+    }]);
+    const out = await GoogleAds.updateBudget('9000000001', 10, { expectedBudgetDollars: 0.3, verifyReadback: true });
+    expect(out).toMatchObject({ success: false, noop: true, mismatch: true, dailyBudget: 5, previousDailyBudget: 5 });
+    expect(mockCustomer.mutateResources).not.toHaveBeenCalled();
   });
 });

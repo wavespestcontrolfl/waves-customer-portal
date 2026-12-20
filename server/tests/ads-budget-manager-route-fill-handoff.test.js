@@ -474,4 +474,36 @@ describe('safety guards: direction-aware rollback, expired-hold isolation, and v
       .rejects.toMatchObject({ code: 'live_pause_persist_failed', googlePaused: true });
     expect(mockGoogle.enableCampaign).not.toHaveBeenCalled();
   });
+
+  test('setMode caps base recovery at restoreCeilingDollars and refuses recovery on live_budget_mismatch', async () => {
+    mockDbRows.campaigns = [makeCampaign({ budget_mode: 'stop', daily_budget_base: 30, daily_budget_current: 0.3 })];
+    mockGoogle.updateBudget.mockResolvedValueOnce({ success: true, dailyBudget: 10, previousDailyBudget: 0.3 });
+
+    const res = await budgetManager.setMode('c-route', 'base', 'Route recovery', {
+      requireLivePush: true,
+      requireActive: true,
+      trigger: 'auto',
+      allowSameModeReconcile: true,
+      verifyReadback: true,
+      restoreCeilingDollars: 10,
+      expectedLiveBudgetDollars: 0.3,
+    });
+    expect(res).toMatchObject({ newMode: 'base', newBudget: 10, previousDailyBudget: 0.3, googleAdsUpdated: true });
+    expect(mockGoogle.updateBudget).toHaveBeenCalledWith('24535212382', 10, { verifyReadback: true, expectedBudgetDollars: 0.3 });
+
+    // Intervening owner edit ($0.30 -> $5.00) returns mismatch -> throws live_budget_mismatch with zero DB updates
+    mockDbRows.campaigns = [makeCampaign({ budget_mode: 'stop', daily_budget_base: 30, daily_budget_current: 0.3 })];
+    mockDbRows.updates = [];
+    mockGoogle.updateBudget.mockResolvedValueOnce({ success: false, noop: true, mismatch: true, dailyBudget: 5, previousDailyBudget: 5 });
+    await expect(budgetManager.setMode('c-route', 'base', 'Route recovery', {
+      requireLivePush: true,
+      requireActive: true,
+      trigger: 'auto',
+      allowSameModeReconcile: true,
+      verifyReadback: true,
+      restoreCeilingDollars: 10,
+      expectedLiveBudgetDollars: 0.3,
+    })).rejects.toMatchObject({ code: 'live_budget_mismatch', observedBudget: 5 });
+    expect(mockDbRows.updates).toHaveLength(0);
+  });
 });
