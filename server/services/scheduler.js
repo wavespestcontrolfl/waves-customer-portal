@@ -1186,6 +1186,17 @@ async function runTwoMinuteLiveAndWideNetTick() {
   }
 }
 
+async function runWeeklyTaxReport() {
+  const result = await require('./tax-advisor').generateWeeklyReport({ useAi: false });
+  if (result?.status === 'failed' || result?.stored === false) {
+    logger.error(`Tax Advisor weekly report failed: ${result.storage_error || 'storage failure'}`);
+  } else if (result?.status === 'partial') {
+    logger.warn(`Tax Advisor weekly report partial (${result.gaps?.join(', ') || 'alert sync failed'})`);
+  } else {
+    logger.info('Tax Advisor weekly report generated');
+  }
+}
+
 function initScheduledJobs() {
   const { isEnabled, logGateStatus } = require('../config/feature-gates');
   logGateStatus();
@@ -8619,17 +8630,12 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // SUNDAY 7AM — Weekly Tax Advisor report (owner spend approved 2026-12-02:
-  // ~$0.75-$1.25/mo for weekly MODELS.FLAGSHIP + Anthropic web_search run)
+  // SUNDAY 7AM — Weekly Tax Advisor report (deterministic data-only, $0, no AI)
   // =========================================================================
   cron.schedule('0 7 * * 0', async () => {
     try {
-      // runExclusive: a deploy overlap must not run the paid analysis twice.
-      await runExclusive('tax-advisor-weekly', async () => {
-        const TaxAdvisor = require('./tax-advisor');
-        await TaxAdvisor.generateWeeklyReport();
-        logger.info('Tax Advisor weekly report generated');
-      });
+      // runExclusive: a deploy overlap must not store duplicate weekly reports.
+      await runExclusive('tax-advisor-weekly', runWeeklyTaxReport);
     } catch (err) {
       logger.error(`Tax Advisor failed: ${err.message}`);
     }

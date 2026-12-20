@@ -1,0 +1,315 @@
+/**
+ * Regression tests for deterministic weekly Tax Advisor, canonical P&L YTD reads,
+ * YTD expense_date boundaries, ET date-only filing calendar handling (incl. extended_due_date),
+ * exact filing periods in prompt, AI fallback honesty, and partial/failed storage status.
+ */
+const mockAnthropicCreate = jest.fn();
+const mockPaidRevenueForWindow = jest.fn();
+const mockSalesTaxCollectedForWindow = jest.fn();
+const mockRecordOwnerAlert = jest.fn();
+
+const dbState = {
+  tablesQueried: [],
+  whereClauses: [],
+  inserts: [],
+  deadlines: [],
+  expensesRow: { total: '0', deductible: '0', count: '0' },
+  failTables: new Set(),
+  failAlertSync: false,
+};
+
+const mockDb = jest.fn((table) => {
+  dbState.tablesQueried.push(table);
+  const q = {
+    where(...args) { dbState.whereClauses.push({ table, op: 'where', args }); return q; },
+    whereRaw(...args) { dbState.whereClauses.push({ table, op: 'whereRaw', args }); return q; },
+    whereBetween(...args) { dbState.whereClauses.push({ table, op: 'whereBetween', args }); return q; },
+    andWhere(...args) { dbState.whereClauses.push({ table, op: 'andWhere', args }); return q; },
+    whereNotIn(...args) { dbState.whereClauses.push({ table, op: 'whereNotIn', args }); return q; },
+    whereIn(...args) { dbState.whereClauses.push({ table, op: 'whereIn', args }); return q; },
+    join() { return q; },
+    select() { return q; },
+    sum() { return q; },
+    count() { return q; },
+    groupBy() { return q; },
+    orderBy() { return q; },
+    orderByRaw() { return q; },
+    limit() { return q; },
+    update: jest.fn(async () => 0),
+    insert(row) {
+      if (dbState.failTables.has(table)) {
+        return { returning: async () => { throw new Error(`${table} insert failed`); } };
+      }
+      if (table === 'tax_advisor_alerts' && dbState.failAlertSync) {
+        return Promise.reject(new Error('alert insert failed'));
+      }
+      dbState.inserts.push({ table, row });
+      return { returning: async () => [{ id: 'saved-report-1' }] };
+    },
+    first() {
+      if (dbState.failTables.has(table)) return Promise.reject(new Error(`${table} failed`));
+      if (table === 'expenses') return Promise.resolve(dbState.expensesRow);
+      return Promise.resolve(null);
+    },
+    then(resolve, reject) {
+      if (dbState.failTables.has(table)) return Promise.reject(new Error(`${table} failed`)).then(resolve, reject);
+      if (table === 'tax_filing_calendar') return Promise.resolve(dbState.deadlines).then(resolve, reject);
+      if (table === 'tax_advisor_alerts' && dbState.failAlertSync) {
+        return Promise.reject(new Error('alert query failed')).then(resolve, reject);
+      }
+      return Promise.resolve([]).then(resolve, reject);
+    },
+    catch(fn) {
+      return this.then((v) => v, fn);
+    },
+  };
+  return q;
+});
+mockDb.raw = jest.fn((sql) => sql);
+mockDb.fn = { now: jest.fn(() => 'NOW()') };
+mockDb.transaction = jest.fn(async (fn) => fn(mockDb));
+
+jest.mock('../models/db', () => mockDb);
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../config/models', () => ({ FLAGSHIP: 'claude-flagship-test' }));
+jest.mock('../services/llm/anthropic-wire', () => ({
+  anthropicMaxTokens: (_m, n) => n,
+  anthropicEffortConfig: () => ({}),
+}));
+jest.mock('../services/llm-dispatch-metrics', () => ({
+  ledgerCall: (_p, _m, fn) => fn(),
+  ledgerCallRejected: jest.fn(),
+}));
+jest.mock('@anthropic-ai/sdk', () => jest.fn(() => ({
+  messages: { create: (...args) => mockAnthropicCreate(...args) },
+})));
+jest.mock('../services/pnl-report', () => ({
+  paidRevenueForWindow: (...args) => mockPaidRevenueForWindow(...args),
+  salesTaxCollectedForWindow: (...args) => mockSalesTaxCollectedForWindow(...args),
+}));
+jest.mock('../services/owner-alerts', () => ({
+  recordOwnerAlert: (...args) => mockRecordOwnerAlert(...args),
+  whyFromFreeText: (s) => s,
+}));
+
+const TaxAdvisor = require('../services/tax-advisor');
+const { taxDate, formatFilingPeriods } = TaxAdvisor;
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  dbState.tablesQueried = [];
+  dbState.whereClauses = [];
+  dbState.inserts = [];
+  dbState.deadlines = [];
+  dbState.expensesRow = { total: '0', deductible: '0', count: '0' };
+  dbState.failTables.clear();
+  dbState.failAlertSync = false;
+  mockPaidRevenueForWindow.mockResolvedValue(0);
+  mockSalesTaxCollectedForWindow.mockResolvedValue(0);
+  process.env.ANTHROPIC_API_KEY = 'test-key-present';
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+  delete process.env.ANTHROPIC_API_KEY;
+});
+
+describe('TaxAdvisor deterministic Sunday run', () => {
+  test('never calls paid AI, uses canonical P&L YTD, expense_date bounds, COALESCE(extended_due_date, due_date), and model_used null', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-04-20T11:00:00.000Z')); // 7:00 AM EDT
+    mockPaidRevenueForWindow.mockResolvedValue(10700.5);
+    mockSalesTaxCollectedForWindow.mockResolvedValue(700.5);
+    dbState.expensesRow = { total: '2500.25', deductible: '2400.00', count: '12' };
+    dbState.deadlines = [
+      {
+        filing_type: 'dr15_sales_tax',
+        title: 'FL Sales Tax Return (DR-15) — Q1 2026',
+        period_label: 'Q1 2026',
+        due_date: new Date('2026-04-20T00:00:00.000Z'), // due TODAY
+        extended_due_date: null,
+        status: 'upcoming',
+        amount_due: '700.50',
+      },
+      {
+        filing_type: 'annual_return',
+        title: 'Federal Tax Return (Schedule C) — Tax Year 2025',
+        period_label: 'Tax Year 2025',
+        due_date: '2026-04-15',
+        extended_due_date: '2026-10-15',
+        status: 'upcoming',
+        amount_due: null,
+      },
+    ];
+
+    const report = await TaxAdvisor.generateWeeklyReport({ useAi: false });
+
+    expect(mockAnthropicCreate).not.toHaveBeenCalled();
+    expect(mockRecordOwnerAlert).not.toHaveBeenCalled();
+    expect(dbState.tablesQueried).not.toContain('revenue_daily');
+    expect(mockPaidRevenueForWindow).toHaveBeenCalledWith(mockDb, '2026-01-01', '2026-04-20');
+    expect(mockSalesTaxCollectedForWindow).toHaveBeenCalledWith(mockDb, '2026-01-01', '2026-04-20');
+
+    // Expenses bounded to YTD expense_date window
+    const expBetween = dbState.whereClauses.filter((w) => w.table === 'expenses' && w.op === 'whereBetween');
+    expect(expBetween.map((w) => w.args)).toEqual([
+      ['expense_date', ['2026-01-01', '2026-04-20']],
+      ['expenses.expense_date', ['2026-01-01', '2026-04-20']],
+    ]);
+
+    // Includes filings due today and extended future filings via ET calendar date string
+    const calDueWhere = dbState.whereClauses.find((w) => w.table === 'tax_filing_calendar' && w.op === 'whereRaw');
+    expect(calDueWhere.args).toEqual(['COALESCE(extended_due_date, due_date) >= ?', ['2026-04-20']]);
+
+    expect(report.status).toBe('ok');
+    expect(report.stored).toBe(true);
+    expect(report.grade).toBe('N/A');
+    expect(report.model_used).toBeNull();
+    expect(report.financial_snapshot).toMatchObject({
+      reportSource: 'verified_records',
+      windowStart: '2026-01-01',
+      windowEnd: '2026-04-20',
+      ytdRevenue: 10000,
+      ytdTaxCollected: 700.5,
+      ytdExpenses: 2500.25,
+      ytdDeductibleExpenses: 2400,
+      expenseCount: 12,
+    });
+    expect(report.executive_summary).toContain('$10,000.00');
+    expect(report.executive_summary).toContain('$700.50');
+
+    // No one-day shift and honors extended_due_date
+    expect(report.compliance_alerts).toEqual([
+      {
+        alert: 'FL Sales Tax Return (DR-15) — Q1 2026 due Apr 20, 2026',
+        severity: 'high',
+        deadline: '2026-04-20',
+        action: 'Check the filing calendar and confirm the filing status.',
+      },
+      {
+        alert: 'Federal Tax Return (Schedule C) — Tax Year 2025 due Oct 15, 2026',
+        severity: 'medium',
+        deadline: '2026-10-15',
+        action: 'Check the filing calendar and confirm the filing status.',
+      },
+    ]);
+
+    const storedReport = dbState.inserts.find((i) => i.table === 'tax_advisor_reports');
+    expect(storedReport.row.model_used).toBeNull();
+    const storedAlerts = dbState.inserts.find((i) => i.table === 'tax_advisor_alerts');
+    expect(storedAlerts.row[0].action_by_date).toBe('2026-04-20');
+    expect(storedAlerts.row[1].action_by_date).toBe('2026-10-15');
+  });
+
+  test('keeps legitimate $0 intact while keeping failed reads as null/unavailable', async () => {
+    mockPaidRevenueForWindow.mockResolvedValue(0);
+    mockSalesTaxCollectedForWindow.mockResolvedValue(0);
+    dbState.expensesRow = { total: null, deductible: null, count: '0' };
+
+    const zeroReport = await TaxAdvisor.generateWeeklyReport({ useAi: false });
+    expect(zeroReport.status).toBe('ok');
+    expect(zeroReport.financial_snapshot.ytdRevenue).toBe(0);
+    expect(zeroReport.financial_snapshot.ytdTaxCollected).toBe(0);
+    expect(zeroReport.financial_snapshot.ytdExpenses).toBe(0);
+    expect(zeroReport.executive_summary).toContain('YTD net revenue (excl. sales tax): $0.00');
+
+    mockPaidRevenueForWindow.mockRejectedValue(new Error('db timeout'));
+    dbState.failTables.add('expenses');
+
+    const partialReport = await TaxAdvisor.generateWeeklyReport({ useAi: false });
+    expect(partialReport.status).toBe('partial');
+    expect(partialReport.stored).toBe(true);
+    expect(partialReport.gaps).toEqual(expect.arrayContaining(['revenue', 'year-to-date expenses']));
+    expect(partialReport.financial_snapshot.ytdRevenue).toBeNull();
+    expect(partialReport.financial_snapshot.ytdExpenses).toBeNull();
+    expect(partialReport.executive_summary).toContain('YTD net revenue (excl. sales tax): unavailable');
+    expect(partialReport.executive_summary).toContain('YTD expenses: unavailable');
+  });
+
+  test('reports honest failed status when report storage fails, and partial when alert sync fails', async () => {
+    dbState.failTables.add('tax_advisor_reports');
+    const failed = await TaxAdvisor.generateWeeklyReport({ useAi: false });
+    expect(failed.stored).toBe(false);
+    expect(failed.status).toBe('failed');
+    expect(failed.storage_error).toContain('tax_advisor_reports insert failed');
+
+    dbState.failTables.clear();
+    dbState.failAlertSync = true;
+    dbState.deadlines = [
+      { filing_type: 'dr15_sales_tax', title: 'DR-15 Q2', period_label: 'Q2 2026', due_date: '2026-07-20', status: 'upcoming' },
+    ];
+    const alertPartial = await TaxAdvisor.generateWeeklyReport({ useAi: false });
+    expect(alertPartial.stored).toBe(true);
+    expect(alertPartial.alerts_stored).toBe(false);
+    expect(alertPartial.status).toBe('partial');
+  });
+
+  test('manual AI prompt uses exact filing periods from real records with no blanket taxable or monthly rules', async () => {
+    dbState.deadlines = [
+      { filing_type: 'dr15_sales_tax', title: 'FL DR-15 — Q2 2026', period_label: 'Q2 2026', due_date: '2026-07-20', status: 'upcoming' },
+    ];
+    mockAnthropicCreate.mockResolvedValue({
+      content: [{
+        type: 'text',
+        text: JSON.stringify({
+          report_date: '2026-04-20',
+          period: 'Week of Apr 20, 2026',
+          grade: 'B',
+          executive_summary: 'Manual review complete.',
+          financial_snapshot: {},
+          compliance_alerts: [],
+        }),
+      }],
+    });
+
+    const report = await TaxAdvisor.generateWeeklyReport(null); // bad options input guarded safely
+    expect(mockAnthropicCreate).toHaveBeenCalledTimes(1);
+    const systemPrompt = mockAnthropicCreate.mock.calls[0][0].system;
+    expect(systemPrompt).not.toContain('All services are taxable');
+    expect(systemPrompt).not.toContain('Files monthly FL DR-15');
+    expect(systemPrompt).not.toContain('7% across all service counties');
+    expect(systemPrompt).toContain('dr15_sales_tax: Q2 2026 (due 2026-07-20)');
+    expect(report.model_used).toBe('claude-flagship-test');
+    expect(report.status).toBe('ok');
+  });
+
+  test('manual AI failure or invalid JSON fallback never masquerades as a clean AI report', async () => {
+    mockAnthropicCreate.mockResolvedValueOnce({ content: [{ type: 'text', text: '{not valid json' }] });
+    const badJson = await TaxAdvisor.generateWeeklyReport();
+    expect(badJson.grade).toBe('N/A');
+    expect(badJson.model_used).toBeNull();
+    expect(badJson.report_mode).toBe('fallback');
+    expect(badJson.ai_fallback).toBe(true);
+    expect(badJson.status).toBe('partial');
+    expect(badJson.financial_snapshot.reportSource).toBe('verified_records');
+    expect(dbState.inserts.find((i) => i.table === 'tax_advisor_reports').row.model_used).toBeNull();
+    expect(mockRecordOwnerAlert).not.toHaveBeenCalled();
+
+    dbState.inserts = [];
+    mockAnthropicCreate.mockRejectedValueOnce(new Error('provider down'));
+    const thrown = await TaxAdvisor.generateWeeklyReport();
+    expect(thrown.grade).toBe('N/A');
+    expect(thrown.model_used).toBeNull();
+    expect(thrown.report_mode).toBe('fallback');
+    expect(thrown.ai_fallback).toBe(true);
+    expect(thrown.status).toBe('partial');
+    expect(dbState.inserts.find((i) => i.table === 'tax_advisor_reports').row.model_used).toBeNull();
+    expect(mockRecordOwnerAlert).not.toHaveBeenCalled();
+  });
+});
+
+describe('taxDate & formatFilingPeriods helpers', () => {
+  test('taxDate preserves YYYY-MM-DD for Date instances and strings without timezone shift', () => {
+    expect(taxDate(new Date('2026-04-20T00:00:00.000Z'))).toBe('2026-04-20');
+    expect(taxDate('2026-04-20')).toBe('2026-04-20');
+    expect(taxDate(new Date('invalid'))).toBeNull();
+  });
+
+  test('formatFilingPeriods lists exact periods from real records and guards empty/missing input', () => {
+    expect(formatFilingPeriods([
+      { type: 'dr15_sales_tax', period: 'Q1 2026', dueDate: '2026-04-20' },
+      { type: 'annual_return', period: 'Tax Year 2025', dueDate: '2026-10-15' },
+    ])).toBe('dr15_sales_tax: Q1 2026 (due 2026-04-20); annual_return: Tax Year 2025 (due 2026-10-15)');
+    expect(formatFilingPeriods([])).toMatch(/do not assume/i);
+    expect(formatFilingPeriods(null)).toMatch(/do not assume/i);
+  });
+});

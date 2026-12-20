@@ -112,6 +112,27 @@ test('Sunday 7AM Tax Advisor cron calls generateWeeklyReport on the exported sin
     expect(spy).not.toHaveBeenCalled();
     expect(logger.info).not.toHaveBeenCalledWith('Tax Advisor weekly report generated');
     expect(logger.error).not.toHaveBeenCalled();
+
+    // Scheduled Sunday run stays deterministic ($0, useAi: false) and reports
+    // partial/failed status honestly instead of logging false success.
+    spy.mockClear();
+    logger.info.mockClear();
+    logger.warn.mockClear();
+    logger.error.mockClear();
+    spy.mockResolvedValueOnce({ status: 'partial', stored: true, gaps: ['filing deadlines'] });
+    await registration[1]();
+    expect(spy).toHaveBeenCalledWith({ useAi: false });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('filing deadlines'));
+    expect(logger.info).not.toHaveBeenCalledWith('Tax Advisor weekly report generated');
+
+    spy.mockClear();
+    logger.info.mockClear();
+    logger.error.mockClear();
+    spy.mockResolvedValueOnce({ status: 'failed', stored: false, storage_error: 'insert failed' });
+    await registration[1]();
+    expect(spy).toHaveBeenCalledWith({ useAi: false });
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('insert failed'));
+    expect(logger.info).not.toHaveBeenCalledWith('Tax Advisor weekly report generated');
   } finally {
     spy.mockRestore();
   }

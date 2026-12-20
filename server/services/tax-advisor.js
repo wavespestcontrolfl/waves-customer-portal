@@ -17,7 +17,8 @@ const db = require('../models/db');
 const logger = require('./logger');
 const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
-const { etDateString } = require('../utils/datetime-et');
+const { etParts, etDateString, etYearStart } = require('../utils/datetime-et');
+const { paidRevenueForWindow, salesTaxCollectedForWindow } = require('./pnl-report');
 const { ledgerCall, ledgerCallRejected } = require('./llm-dispatch-metrics');
 
 let Anthropic;
@@ -70,6 +71,7 @@ function taxAmount(v) {
 // other text ("before Q4") is null — the prompt allows free-text deadlines,
 // which stay in the report JSON but cannot go in a date column.
 function taxDate(v) {
+  if (v instanceof Date) return dateOnlyString(v);
   if (typeof v !== 'string') return null;
   const t = v.trim();
   let y, m, d;
@@ -174,8 +176,26 @@ function withPartialNote(report, gaps) {
   return report;
 }
 
-const { dateOnlyString } = require('../utils/date-only');
+const { dateOnlyString, addDateOnlyDays, diffDateOnlyDays, formatDateOnly } = require('../utils/date-only');
 const OPEN_TAX_ALERT_STATUSES = ['new', 'reviewed', 'acknowledged'];
+const CLOSED_FILING_STATUSES = ['filed', 'paid', 'skipped'];
+const cleanModel = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+const jsonCol = (v, fb) => JSON.stringify(v || fb);
+const finiteNum = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v) : null);
+const hasHighPriority = (r) => (r.compliance_alerts || []).some((a) => a.severity === 'high') || (r.savings_opportunities || []).some((s) => s.priority === 'high');
+const fmtMoney = (v) => (finiteNum(v) == null ? 'unavailable' : `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+const formatFilingPeriods = (deadlines) => {
+  const rows = Array.isArray(deadlines) ? deadlines.filter((d) => isPlainObject(d) && (d.type || d.period || d.title)) : [];
+  return rows.length ? rows.map((d) => `${d.type || 'filing'}: ${d.period || d.title || 'unspecified'}${dateOnlyString(d.dueDate) ? ` (due ${dateOnlyString(d.dueDate)})` : ''}`).join('; ') : 'none loaded from tax_filing_calendar (do not assume filing cadence)';
+};
+const buildDeadlineAlert = (d, todayET) => {
+  const dueYmd = dateOnlyString(d?.dueDate);
+  const days = dueYmd ? diffDateOnlyDays(todayET, dueYmd) : null;
+  return {
+    alert: dueYmd ? `${d.title} due ${formatDateOnly(dueYmd, { month: 'short', day: 'numeric', year: 'numeric' })}` : `${d.title} (due date unavailable)`,
+    severity: days != null && days <= 14 ? 'high' : 'medium', deadline: dueYmd || null, action: 'Check the filing calendar and confirm the filing status.',
+  };
+};
 
 function normalizeAlertKey(alertType, title, actionByDate = null) {
   const deadline = (actionByDate instanceof Date ? dateOnlyString(actionByDate) : taxDate(actionByDate)) || '';
@@ -260,8 +280,23 @@ async function syncReportAlerts(allAlerts, conn = db, now = new Date()) {
 
 class TaxAdvisor {
 
-  async generateWeeklyReport() {
-    logger.info('[TaxAdvisor] Running weekly tax analysis...');
+  async finalizeReport(report, analysisData, gaps, opts) {
+    const { rawResponse, modelUsed: rawModel, notifyOwner, aiFallback } = opts || {};
+    withPartialNote(report, gaps);
+    const modelUsed = cleanModel(rawModel);
+    const res = await this.storeReport(report, analysisData, rawResponse, { modelUsed });
+    Object.assign(report, {
+      report_mode: modelUsed ? 'ai' : (aiFallback ? 'fallback' : 'data_only'), model_used: modelUsed, ai_fallback: Boolean(aiFallback),
+      gaps: [...gaps], stored: res.stored, alerts_stored: res.alertsStored, storage_error: res.error || null,
+      status: !res.stored ? 'failed' : (gaps.length || !res.alertsStored || aiFallback ? 'partial' : 'ok'),
+    });
+    if (notifyOwner && res.stored && hasHighPriority(report)) await this.recordOwnerSummary(report);
+    return report;
+  }
+
+  async generateWeeklyReport(options = {}) {
+    const useAi = !(isPlainObject(options) && options.useAi === false);
+    logger.info('[TaxAdvisor] Preparing weekly tax report');
 
     const gaps = [];
     const snapshot = await this.gatherFinancialSnapshot(gaps);
@@ -284,12 +319,11 @@ class TaxAdvisor {
       reportDate: etDateString(),
     };
 
-    if (!Anthropic || !process.env.ANTHROPIC_API_KEY) {
-      const fallback = withPartialNote(this.generateFallbackReport(analysisData), gaps);
-      await this.storeReport(fallback, analysisData);
-      return fallback;
+    if (!useAi || !Anthropic || !process.env.ANTHROPIC_API_KEY) {
+      return this.finalizeReport(this.generateFallbackReport(analysisData, gaps), analysisData, gaps);
     }
 
+    const year = etParts().year;
     try {
       const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -309,10 +343,8 @@ BUSINESS CONTEXT:
 - Entity: Waves Pest Control, LLC — single-member LLC, taxed as sole proprietorship (Schedule C)
 - Owner-operator in Southwest Florida (Manatee, Sarasota, Charlotte counties)
 - Services: pest control, termite, rodent exclusion, mosquito programs (WaveGuard), lawn care, tree & shrub
-- All services are taxable under FL §212.05(1)(i)1 except standalone inspections
-- FL combined sales tax rate: 7% across all service counties (6% state + 1% county surtax)
-- Files monthly FL DR-15 sales tax returns
-- Files quarterly 1040-ES federal estimated tax payments
+- Sales taxability & rates vary by service/property and county — rely strictly on live taxRates and financial data; never assume all services are taxable or a flat 7% rate
+- Open filing periods from tax_filing_calendar (use exact records; never assume cadence): ${formatFilingPeriods(deadlines)}
 - Equipment: Ford Transit van, spray systems, dethatcher, topdresser, injection equipment
 - Primary supplier: SiteOne Landscape Supply (Branch #238 Lakewood Ranch)
 - Has a Florida Annual Resale Certificate for product purchases used in taxable services
@@ -330,11 +362,11 @@ YOUR WEEKLY TASKS:
 8. Suggest timing strategies (defer income, accelerate deductions near year-end, etc.)
 
 IMPORTANT SEARCHES TO MAKE:
-- "Florida DOR tax bulletin ${new Date().getFullYear()}" — for new FL tax regulations
-- "IRS small business tax changes ${new Date().getFullYear()}" — federal changes
-- "Section 179 deduction limit ${new Date().getFullYear()}" — current limits
+- "Florida DOR tax bulletin ${year}" — for new FL tax regulations
+- "IRS small business tax changes ${year}" — federal changes
+- "Section 179 deduction limit ${year}" — current limits
 - "Florida sales tax pest control lawn care" — any changes to service taxability
-- "self-employment tax rate ${new Date().getFullYear()}" — current SE tax rate
+- "self-employment tax rate ${year}" — current SE tax rate
 - "QBI deduction pest control" — Section 199A qualified business income deduction
 
 RULES:
@@ -343,6 +375,7 @@ RULES:
 - Prioritize by dollar impact
 - Flag anything that's time-sensitive (deadlines, elections, safe harbor thresholds)
 - If you find a regulation change, explain exactly how it affects this business
+- Treat any null financial figures as unavailable, never as $0
 
 Return valid JSON only (no markdown fences):
 {
@@ -396,7 +429,7 @@ Please search for current FL and federal tax changes, then provide your analysis
 
       // Process response — handle tool use (web search may produce multiple content blocks)
       let rawText = '';
-      if (response.content) {
+      if (Array.isArray(response?.content)) {
         // May have multiple rounds if web search is used
         rawText = response.content
           .filter(b => b.type === 'text')
@@ -414,38 +447,29 @@ Please search for current FL and federal tax changes, then provide your analysis
         parsedOk = false;
         ledgerCallRejected(response, 'invalid_json');
         logger.error(`[TaxAdvisor] Failed to parse AI response: ${parseErr.message}`);
-        report = this.generateFallbackReport(analysisData);
-        report.raw_ai_response = rawText;
       }
       // Valid JSON of the wrong shape ({}, [], no summary) used to be stored as
       // a blank report; it takes the parse-failure path instead (Codex r5 on #4884).
       if (parsedOk && !isUsableTaxReport(report)) {
+        parsedOk = false;
         ledgerCallRejected(response, 'schema_invalid');
         logger.error('[TaxAdvisor] AI response had the wrong shape — using the fallback report');
-        report = this.generateFallbackReport(analysisData);
-        report.raw_ai_response = rawText;
       } else if (parsedOk && [normalizeTaxReportHeader(report), normalizeTaxAlerts(report)].some(Boolean)) {
         ledgerCallRejected(response, 'schema_invalid');
         logger.warn('[TaxAdvisor] AI report had malformed header fields or alert entries — cleaned them');
       }
 
-      withPartialNote(report, gaps);
-      await this.storeReport(report, analysisData, rawText);
-
-      // Tell the owner when the report has critical alerts or high savings
-      const criticalAlerts = (report.compliance_alerts || []).filter(a => a.severity === 'high');
-      const highSavings = (report.savings_opportunities || []).filter(s => s.priority === 'high');
-      if (criticalAlerts.length > 0 || highSavings.length > 0) {
-        await this.recordOwnerSummary(report);
+      if (!parsedOk) {
+        const fallback = this.generateFallbackReport(analysisData, gaps, { aiFailed: true });
+        fallback.raw_ai_response = rawText;
+        return this.finalizeReport(fallback, analysisData, gaps, { rawResponse: rawText, aiFallback: true });
       }
-
-      return report;
+      report.financial_snapshot = snapshot;
+      return this.finalizeReport(report, analysisData, gaps, { rawResponse: rawText, modelUsed: MODELS.FLAGSHIP, notifyOwner: true });
 
     } catch (err) {
       logger.error(`[TaxAdvisor] AI analysis failed: ${err.message}`);
-      const fallback = withPartialNote(this.generateFallbackReport(analysisData), gaps);
-      await this.storeReport(fallback, analysisData);
-      return fallback;
+      return this.finalizeReport(this.generateFallbackReport(analysisData, gaps, { aiFailed: true }), analysisData, gaps, { aiFallback: true });
     }
   }
 
@@ -473,53 +497,55 @@ Please search for current FL and federal tax changes, then provide your analysis
 
   async gatherFinancialSnapshot(gaps = []) {
     try {
-      const year = new Date().getFullYear();
-      const startOfYear = `${year}-01-01`;
+      const now = new Date();
+      const year = String(etParts(now).year);
+      const startDate = etYearStart(now);
+      const endDate = etDateString(now);
 
-      // Revenue from revenue tables or estimates
-      const revenue = await db('revenue_daily')
-        .where('date', '>=', startOfYear)
-        .select(
-          db.raw('SUM(total_revenue) as ytd_revenue'),
-          db.raw('SUM(tax_collected) as ytd_tax_collected'),
-          db.raw('COUNT(DISTINCT date) as days_tracked'),
-        ).first().catch((err) => noteGap(gaps, 'revenue', err, null));
+      const [paidRevenue, taxCollected] = await Promise.all([
+        paidRevenueForWindow(db, startDate, endDate).catch((err) => noteGap(gaps, 'revenue', err, null)),
+        salesTaxCollectedForWindow(db, startDate, endDate).catch((err) => noteGap(gaps, 'sales tax collected', err, null)),
+      ]);
 
       // Expenses
       const expenseTotal = await db('expenses')
-        .where('tax_year', String(year))
+        .where('tax_year', year)
+        .whereBetween('expense_date', [startDate, endDate])
         .select(
           db.raw('SUM(amount) as total'),
           db.raw('SUM(tax_deductible_amount) as deductible'),
           db.raw('COUNT(*) as count'),
         ).first().catch((err) => noteGap(gaps, 'year-to-date expenses', err, null));
 
+      const paid = finiteNum(paidRevenue);
+      const tax = finiteNum(taxCollected);
       return {
-        ytdRevenue: parseFloat(revenue?.ytd_revenue || 0),
-        ytdTaxCollected: parseFloat(revenue?.ytd_tax_collected || 0),
-        daysTracked: parseInt(revenue?.days_tracked || 0),
-        ytdExpenses: parseFloat(expenseTotal?.total || 0),
-        ytdDeductibleExpenses: parseFloat(expenseTotal?.deductible || 0),
-        expenseCount: parseInt(expenseTotal?.count || 0),
+        reportSource: 'verified_records', windowStart: startDate, windowEnd: endDate,
+        ytdRevenue: paid != null && tax != null ? Math.round((paid - tax) * 100) / 100 : null,
+        ytdTaxCollected: tax != null ? Math.round(tax * 100) / 100 : null,
+        ytdExpenses: expenseTotal != null ? parseFloat(expenseTotal.total || 0) : null,
+        ytdDeductibleExpenses: expenseTotal != null ? parseFloat(expenseTotal.deductible || 0) : null,
+        expenseCount: expenseTotal != null ? parseInt(expenseTotal.count || 0, 10) : null,
       };
     } catch (err) {
-      return noteGap(gaps, 'financial snapshot', err, { ytdRevenue: 0, ytdTaxCollected: 0, ytdExpenses: 0 });
+      return noteGap(gaps, 'financial snapshot', err, { reportSource: 'verified_records', ytdRevenue: null, ytdTaxCollected: null, ytdExpenses: null, ytdDeductibleExpenses: null, expenseCount: null });
     }
   }
 
   async getUpcomingDeadlines(gaps = []) {
     try {
+      const todayET = etDateString();
       const upcoming = await db('tax_filing_calendar')
-        .where('due_date', '>=', db.fn.now())
-        .whereNotIn('status', ['filed', 'paid', 'skipped'])
-        .orderBy('due_date')
+        .whereRaw('COALESCE(extended_due_date, due_date) >= ?', [todayET])
+        .whereNotIn('status', CLOSED_FILING_STATUSES)
+        .orderByRaw('COALESCE(extended_due_date, due_date) ASC')
         .limit(10);
 
       return upcoming.map(f => ({
         type: f.filing_type,
         title: f.title,
         period: f.period_label,
-        dueDate: f.due_date,
+        dueDate: dateOnlyString(f.extended_due_date || f.due_date),
         status: f.status,
         amountDue: f.amount_due ? parseFloat(f.amount_due) : null,
       }));
@@ -546,9 +572,11 @@ Please search for current FL and federal tax changes, then provide your analysis
 
   async getExpenseSummary(gaps = []) {
     try {
-      const year = String(new Date().getFullYear());
+      const now = new Date();
+      const year = String(etParts(now).year);
       const byCategory = await db('expenses')
         .where('tax_year', year)
+        .whereBetween('expenses.expense_date', [etYearStart(now), etDateString(now)])
         .join('expense_categories', 'expenses.category_id', 'expense_categories.id')
         .select('expense_categories.name as category', 'expense_categories.irs_line')
         .sum('expenses.amount as total')
@@ -603,9 +631,8 @@ Please search for current FL and federal tax changes, then provide your analysis
   async getExemptionStatus(gaps = []) {
     try {
       const exemptions = await db('tax_exemptions').where('active', true);
-      const expiringSoon = exemptions.filter(e =>
-        e.expiry_date && new Date(e.expiry_date) < new Date(Date.now() + 90 * 86400000)
-      );
+      const horizon = addDateOnlyDays(etDateString(), 90);
+      const expiringSoon = exemptions.filter((e) => { const exp = dateOnlyString(e.expiry_date); return exp && horizon && exp < horizon; });
       return { total: exemptions.length, expiringSoon: expiringSoon.length };
     } catch (err) { return noteGap(gaps, 'tax exemptions', err, { total: 0, expiringSoon: 0 }); }
   }
@@ -634,7 +661,7 @@ Please search for current FL and federal tax changes, then provide your analysis
 
   // ── Report Storage ─────────────────────────────────────────
 
-  async storeReport(report, analysisData, rawResponse) {
+  async storeReport(report, analysisData, rawResponse, options) {
     try {
       const [saved] = await db('tax_advisor_reports').insert({
         report_date: report.report_date || etDateString(),
@@ -642,14 +669,15 @@ Please search for current FL and federal tax changes, then provide your analysis
         grade: report.grade || 'N/A',
         executive_summary: report.executive_summary || '',
         financial_snapshot: JSON.stringify(report.financial_snapshot || {}),
-        regulation_changes: JSON.stringify(report.regulation_changes || []),
-        savings_opportunities: JSON.stringify(report.savings_opportunities || []),
-        deduction_gaps: JSON.stringify(report.deduction_gaps || []),
-        compliance_alerts: JSON.stringify(report.compliance_alerts || []),
+        regulation_changes: jsonCol(report.regulation_changes, []),
+        savings_opportunities: jsonCol(report.savings_opportunities, []),
+        deduction_gaps: jsonCol(report.deduction_gaps, []),
+        compliance_alerts: jsonCol(report.compliance_alerts, []),
         action_items: JSON.stringify(report.action_items || []),
         raw_ai_response: rawResponse || JSON.stringify(report),
-        model_used: MODELS.FLAGSHIP,
+        model_used: cleanModel(options?.modelUsed),
       }).returning('*');
+      if (!saved?.id) { logger.error('[TaxAdvisor] Failed to store report: insert returned no row'); return { stored: false, reportId: null, alertsStored: false, error: 'report insert returned no row' }; }
 
       // Create alert records for action items
       // Typed columns get typed values: every report (AI or fallback) reaches
@@ -675,11 +703,17 @@ Please search for current FL and federal tax changes, then provide your analysis
         })),
       ].filter((alert) => typeof alert.title === 'string' && alert.title.trim() && alert.title.length <= 300);
 
-      const syncResult = await syncReportAlerts(allAlerts, db);
-
-      logger.info(`[TaxAdvisor] Report stored with ${syncResult.inserted} new, ${syncResult.updated} updated, ${syncResult.dismissedDuplicates} duplicate alerts dismissed`);
+      try {
+        const syncResult = await syncReportAlerts(allAlerts, db);
+        logger.info(`[TaxAdvisor] Report stored with ${syncResult.inserted} new, ${syncResult.updated} updated, ${syncResult.dismissedDuplicates} duplicate alerts dismissed`);
+        return { stored: true, reportId: saved.id, alertsStored: true, syncResult };
+      } catch (alertErr) {
+        logger.error(`[TaxAdvisor] Report saved but alert sync failed: ${alertErr.message}`);
+        return { stored: true, reportId: saved.id, alertsStored: false, error: alertErr.message };
+      }
     } catch (err) {
       logger.error(`[TaxAdvisor] Failed to store report: ${err.message}`);
+      return { stored: false, reportId: null, alertsStored: false, error: err.message };
     }
   }
 
@@ -720,22 +754,22 @@ Please search for current FL and federal tax changes, then provide your analysis
 
   // ── Fallback (no AI) ──────────────────────────────────────
 
-  generateFallbackReport(data) {
-    const upcoming = (data.deadlines || []).filter(d => d.status === 'upcoming');
+  generateFallbackReport(data, gaps, opts) {
+    const todayET = etDateString();
+    const snapshot = isPlainObject(data?.snapshot) ? data.snapshot : {};
+    const open = (Array.isArray(data?.deadlines) ? data.deadlines : []).filter((d) => isPlainObject(d) && !CLOSED_FILING_STATUSES.includes(d.status));
+    const deadlinesLine = Array.isArray(gaps) && gaps.includes('filing deadlines') ? 'Upcoming filing deadlines unavailable.' : `${open.length} upcoming filing deadline${open.length === 1 ? '' : 's'}.`;
+    const lead = opts?.aiFailed ? 'AI analysis failed. This report uses portal records.' : 'Weekly tax summary from portal records.';
     return {
-      report_date: etDateString(),
-      period: `Week of ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' })}`,
+      report_date: todayET,
+      period: taxReportPeriodDefault(),
       grade: 'N/A',
-      executive_summary: `Data-only report (AI unavailable). ${upcoming.length} upcoming filing deadlines. Revenue: $${data.snapshot?.ytdRevenue?.toLocaleString() || '0'} YTD. Tax collected: $${data.snapshot?.ytdTaxCollected?.toLocaleString() || '0'}.`,
-      financial_snapshot: data.snapshot || {},
+      executive_summary: `${lead} ${deadlinesLine} YTD net revenue (excl. sales tax): ${fmtMoney(snapshot.ytdRevenue)}. YTD sales tax collected: ${fmtMoney(snapshot.ytdTaxCollected)}. YTD expenses: ${fmtMoney(snapshot.ytdExpenses)}.`,
+      financial_snapshot: snapshot,
       regulation_changes: [],
       savings_opportunities: [],
       deduction_gaps: [],
-      compliance_alerts: upcoming.map(d => ({
-        alert: `${d.title} due ${new Date(d.dueDate).toLocaleDateString('en-US', { timeZone: 'America/New_York' })}`,
-        severity: new Date(d.dueDate) < new Date(Date.now() + 14 * 86400000) ? 'high' : 'medium',
-        deadline: d.dueDate, action: `Prepare and file ${d.type}`,
-      })),
+      compliance_alerts: open.map((d) => buildDeadlineAlert(d, todayET)),
       action_items: [],
     };
   }
@@ -748,3 +782,4 @@ module.exports.normalizeTaxReportHeader = normalizeTaxReportHeader;
 module.exports.taxDate = taxDate;
 module.exports.syncReportAlerts = syncReportAlerts;
 module.exports.normalizeAlertKey = normalizeAlertKey;
+module.exports.formatFilingPeriods = formatFilingPeriods;
