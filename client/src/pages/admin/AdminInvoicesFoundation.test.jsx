@@ -1105,6 +1105,11 @@ describe("Invoice sends and results tell the truth", () => {
     expect(screen.getByRole("checkbox", { name: "First 25" })).toBeChecked();
     // The 26th cannot be added by hand either.
     expect(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-125" })).toBeDisabled();
+    // Another 25 are not the first 25.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-001" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-125" }));
+    expect(screen.getByRole("button", { name: "Send 25" })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "First 25" })).not.toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Send 25" }));
     await answer("Send 25", { says: "Send 25 invoices via SMS + email?" });
     await screen.findByText("Sent 25 of 25 invoices");

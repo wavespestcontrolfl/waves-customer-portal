@@ -2179,13 +2179,12 @@ function InvoiceList({
   const sendableInvoices = receiptMode
     ? invoices.filter((i) => i.status === "paid" && !i.receipt_sent_at)
     : invoices.filter((i) => isBatchSendSelectableInvoice(i, invoiceSendableStatuses));
+  const firstIds = sendableInvoices.slice(0, BATCH_SEND_MAX).map((i) => i.id);
+  const pickCount = firstIds.length;
   const selectAllSendable = () => {
     if (replacementLoadingRef.current) return;
-    setSelected(
-      new Set(sendableInvoices.slice(0, BATCH_SEND_MAX).map((i) => i.id)),
-    );
+    setSelected(new Set(firstIds));
   };
-  const pickCount = Math.min(sendableInvoices.length, BATCH_SEND_MAX);
   const picking = selecting && pickCount > 0;
   const stopSelecting = () => {
     setSelecting(false);
@@ -2193,16 +2192,16 @@ function InvoiceList({
   };
   const handleBatchSend = async () => {
     if (batchSendingRef.current || replacementLoadingRef.current) return;
-    const ids = Array.from(selected);
+    const ids = picked.map((i) => i.id);
     if (ids.length === 0) return;
     const noun = receiptMode ? "receipt" : "invoice";
     if (ids.length > BATCH_SEND_MAX) {
       showToast(`Pick at most ${BATCH_SEND_MAX} ${noun}s per batch`, "error");
       return;
     }
-    // Rows on screen, so one opened from a link counts too. A paid row is picked for its receipt.
-    const resendIds = rows
-      .filter((i) => selected.has(i.id) && i.status !== "paid" && !isFirstDeliveryRow(i))
+    // A paid row is picked for its receipt.
+    const resendIds = picked
+      .filter((i) => i.status !== "paid" && !isFirstDeliveryRow(i))
       .map((i) => i.id);
     if (
       !(await confirm(
@@ -2367,6 +2366,8 @@ function InvoiceList({
     !invoices.some((inv) => String(inv.id) === String(deepLinkedInvoice.id))
       ? [deepLinkedInvoice, ...invoices]
       : invoices;
+  // Only ticked rows on screen go out. One opened from a link counts until it is closed.
+  const picked = rows.filter((inv) => selected.has(inv.id));
 
   // Group by day — date header matches "Saturday, April 18, 2026"
   const groups = [];
@@ -2414,10 +2415,10 @@ function InvoiceList({
         )}
       </div>
       {picking && (
-        <div className="sticky top-[calc(52px+env(safe-area-inset-top,0px))] z-10 mb-4 grid gap-2 rounded-md border-hairline border-zinc-200 bg-white px-4 py-3 md:top-2 md:max-w-md">
+        <div className="sticky top-[calc(52px+env(safe-area-inset-top,0px))] z-10 mb-4 grid gap-2 rounded-md border-hairline border-zinc-200 bg-white px-4 py-3 md:top-[136px] md:max-w-md">
           <Checkbox
             id="invoice-select-all"
-            checked={selected.size === pickCount}
+            checked={firstIds.every((id) => selected.has(id))}
             onChange={(event) =>
               event.target.checked ? selectAllSendable() : setSelected(new Set())
             }
@@ -2430,12 +2431,12 @@ function InvoiceList({
             </TapButton>
             <TapButton
               onClick={handleBatchSend}
-              disabled={listControlsDisabled || selected.size === 0}
+              disabled={listControlsDisabled || picked.length === 0}
               loading={batchSending}
             >
               {receiptMode
-                ? `Send ${selected.size} receipt${selected.size === 1 ? "" : "s"}`
-                : `Send ${selected.size}`}
+                ? `Send ${picked.length} receipt${picked.length === 1 ? "" : "s"}`
+                : `Send ${picked.length}`}
             </TapButton>
           </div>
         </div>
@@ -2547,7 +2548,7 @@ function InvoiceList({
                           <Checkbox
                             id={`invoice-row-select-${inv.id}`}
                             disabled={
-                              listControlsDisabled || !canSelect || (!isSelected && selected.size >= BATCH_SEND_MAX)
+                              listControlsDisabled || !canSelect || (!isSelected && picked.length >= BATCH_SEND_MAX)
                             }
                             name="invoice_row_select"
                             checked={isSelected}

@@ -157,6 +157,18 @@ describe("invoice list paging", () => {
     expect(screen.getByRole("button", { name: "Load more (1 of 125)" })).toBeInTheDocument();
   });
 
+  it("never sends a ticked invoice that left the list", async () => {
+    listResponse = () => json({ invoices: [invoice(1)], total: 125, page: 1 });
+    await openPage("/admin/invoices?invoice=invoice-deep");
+    const linked = await screen.findByRole("button", { name: /Customer deep.*INV-deep/ });
+    section("Select");
+    fireEvent.click(screen.getByLabelText("Select invoice INV-deep"));
+    expect(screen.getByRole("button", { name: "Send 1" })).toBeEnabled();
+    fireEvent.click(linked);
+    await waitFor(() => expect(screen.queryByText("#INV-deep")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Send 0" })).toBeDisabled();
+  });
+
   it("reads each section by its own name and puts a search on top of it", async () => {
     await openPage("/admin/invoices");
     expect(latest().has("status")).toBe(false);

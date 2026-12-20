@@ -108,7 +108,7 @@ function footerHintText({ orphanId, submitCents, totalCents }) {
   if (orphanId && submitCents !== totalCents) return `Selected invoices must total ${fmtCents(submitCents)} to match this Capital One deposit.`;
   if (!orphanId && submitCents <= 0) return "Enter the face amount written on the paper check to match the selected invoices.";
   if (!orphanId && totalCents > 0 && submitCents !== totalCents) return `Check amount (${fmtCents(submitCents)}) must match selected invoices (${fmtCents(totalCents)}).`;
-  return "Marks the selected invoices paid. The customer gets no message, so send the receipt after the deposit clears.";
+  return "Marks the selected invoices paid. The customer gets no message now. After the deposit clears, check for a receipt before you send one.";
 }
 function SelectedTotal({ orphanId, submitCents, totalCents }) {
   return (

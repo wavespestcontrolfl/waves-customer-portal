@@ -197,6 +197,13 @@ async function invoiceRoute(page,server,id=invoice.id) {
   await page.locator(`#invoice-detail-${id}`).waitFor();
 }
 
+// On a desk the picking bar stays in view below the page header while a long list scrolls.
+async function pickingBarClearsHeader(page) {
+  await page.locator('main.admin-main').evaluate(node=>{node.scrollTop=400;});
+  const [bar,header]=await Promise.all([page.getByRole('checkbox',{name:/^All \d+$/}).boundingBox(),page.locator('[data-workspace="Invoices"]').boundingBox()]);
+  assert.ok(bar.y>=header.y+header.height,`Picking bar at ${bar.y} hides behind the page header, which ends at ${header.y+header.height}`);
+}
+
 async function failureWorkflows(page,server,state,report,name) {
   // The builder created by initialWorkflow is still the same local draft.
   const createKey='POST /api/admin/invoices';
@@ -310,7 +317,7 @@ async function failureWorkflows(page,server,state,report,name) {
   // Select starts with nothing picked.
   await page.getByRole('button',{name:'Select',exact:true}).click();
   await page.getByRole('checkbox',{name:'Select invoice WPC-QA-001',exact:true}).check();
-  await widths(page,state,'Batch selection');await screenshot(page,report,`${name}-batch`);
+  await widths(page,state,'Batch selection');await screenshot(page,report,`${name}-batch`);if (name==='desktop') await pickingBarClearsHeader(page);
   submit=page.getByRole('button',{name:'Send 1',exact:true});key='POST /api/admin/invoices/batch/send';
   await pendingFailure(page,state,submit,key,'Send 1');
   assert.equal(await page.getByRole('checkbox',{name:'Select invoice WPC-QA-001',exact:true}).isChecked(),true);
