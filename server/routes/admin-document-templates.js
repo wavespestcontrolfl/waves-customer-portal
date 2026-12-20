@@ -7,6 +7,12 @@ const router = express.Router();
 const db = require('../models/db');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { etDateString } = require('../utils/datetime-et');
+const featureGates = require('../config/feature-gates');
+const {
+  isThirdPartyTemplateAllowed,
+  validateCustomerModeOverrides,
+  validateThirdPartyInput,
+} = require('../config/contract-third-party');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const {
   ESIGN_DISCLOSURE,
@@ -38,6 +44,7 @@ router.use(adminAuthenticate, requireAdmin);
 function sendRouteError(res, err, next) {
   if (!err?.status) return next(err);
   const body = { error: err.message };
+  if (err.code) body.code = err.code;
   if (Array.isArray(err.violations) && err.violations.length) body.violations = err.violations;
   return res.status(err.status).json(body);
 }
@@ -151,9 +158,15 @@ router.get('/', async (req, res, next) => {
     const rows = await query.orderBy('dt.name', 'asc').limit(clampLimit(req.query.limit));
     const templates = rows.map((row) => {
       const { template, activeVersion } = splitTemplateRow(row);
-      return serializeTemplate(template, activeVersion);
+      return {
+        ...serializeTemplate(template, activeVersion),
+        thirdPartyAllowed: isThirdPartyTemplateAllowed(template.template_key),
+      };
     });
-    res.json({ templates });
+    res.json({
+      templates,
+      thirdPartyEnabled: featureGates.contractThirdPartySendLive?.() === true,
+    });
   } catch (err) { next(err); }
 });
 
@@ -166,8 +179,12 @@ router.get('/:key', async (req, res, next) => {
       .orderBy('version_number', 'desc')
       .limit(50);
     res.json({
-      template: serializeTemplate(loaded.template, loaded.activeVersion),
+      template: {
+        ...serializeTemplate(loaded.template, loaded.activeVersion),
+        thirdPartyAllowed: isThirdPartyTemplateAllowed(loaded.template.template_key),
+      },
       versions: versions.map(serializeVersion),
+      thirdPartyEnabled: featureGates.contractThirdPartySendLive?.() === true,
     });
   } catch (err) { next(err); }
 });
@@ -525,6 +542,65 @@ async function lockFreshActiveCustomer(trx, customerId) {
   return freshDocCustomer;
 }
 
+function resolveContractRecipientSpec(req, loaded) {
+  const rawType = String(req.body?.recipientType || 'customer').trim().toLowerCase();
+  if (rawType === 'customer') return { recipientType: 'customer', recipientRole: null };
+  if (rawType !== 'third_party') {
+    const err = new Error('recipientType must be customer or third_party.');
+    err.status = 400;
+    err.code = 'INVALID_RECIPIENT_TYPE';
+    throw err;
+  }
+  if (featureGates.contractThirdPartySendLive?.() !== true) {
+    const err = new Error('Third-party contract sending is currently disabled.');
+    err.status = 403;
+    err.code = 'THIRD_PARTY_SEND_DISABLED';
+    throw err;
+  }
+  if (!isThirdPartyTemplateAllowed(loaded.template.template_key)) {
+    const err = new Error('This document template must be sent directly to the customer.');
+    err.status = 422;
+    err.code = 'THIRD_PARTY_TEMPLATE_NOT_ALLOWED';
+    throw err;
+  }
+  const validated = validateThirdPartyInput({
+    recipientName: req.body?.recipientName,
+    recipientEmail: req.body?.recipientEmail,
+    recipientPhone: req.body?.recipientPhone,
+    recipientRole: req.body?.recipientRole,
+    authorityConfirmed: req.body?.authorityConfirmed === true,
+    requiresSignature: loaded.template.requires_signature !== false,
+  });
+  return { ...validated, authorityConfirmed: req.body?.authorityConfirmed === true };
+}
+
+function buildLiveRecipientColumns(recipientSpec, req, freshDocCustomer, explicitRecipientEmail) {
+  if (recipientSpec.recipientType === 'third_party') {
+    return {
+      recipient_type: 'third_party',
+      recipient_role: recipientSpec.recipientRole,
+      recipient_name: recipientSpec.recipientName,
+      recipient_email: recipientSpec.recipientEmail,
+      recipient_phone: null,
+    };
+  }
+  const customerSignerName = signerName(freshDocCustomer);
+  validateCustomerModeOverrides({
+    recipientName: req.body?.recipientName,
+    recipientEmail: explicitRecipientEmail,
+    recipientPhone: req.body?.recipientPhone,
+    customer: freshDocCustomer,
+    customerSignerName,
+  });
+  return {
+    recipient_type: 'customer',
+    recipient_role: null,
+    recipient_name: customerSignerName,
+    recipient_email: freshDocCustomer.email || null,
+    recipient_phone: freshDocCustomer.phone || null,
+  };
+}
+
 router.post('/:key/contracts', async (req, res, next) => {
   try {
     const loaded = await loadTemplateByKey(req.params.key);
@@ -542,6 +618,7 @@ router.post('/:key/contracts', async (req, res, next) => {
       });
     }
 
+    const recipientSpec = resolveContractRecipientSpec(req, loaded);
     const sanitizedBody = { ...req.body, values: sanitizeManualValues(req.body?.values) };
     // The agreement may cover a property that differs from the customer's
     // primary address (rental/second property): buildCustomerDocumentContext
@@ -584,9 +661,7 @@ router.post('/:key/contracts', async (req, res, next) => {
         throw unresolvedErr;
       }
       assertConfirmedRender(loaded.template.template_key, req.body, liveRendered.body);
-      const recipientNameLive = cleanRecipientName(req.body?.recipientName) || signerName(freshDocCustomer);
-      const recipientEmailLive = explicitRecipientEmail || freshDocCustomer.email || null;
-      const recipientPhoneLive = cleanRecipientName(req.body?.recipientPhone) || freshDocCustomer.phone || null;
+      const recipientCols = buildLiveRecipientColumns(recipientSpec, req, freshDocCustomer, explicitRecipientEmail);
       // Termite program agreements carry a service-wide invariant (one
       // live request per property) enforced under a per-customer advisory
       // lock by the accept-time service, the reconciliation sweeps, and
@@ -674,9 +749,7 @@ router.post('/:key/contracts', async (req, res, next) => {
         created_by: req.technicianId || null,
         contract_type: 'document_template',
         title: liveRendered.title || loaded.activeVersion.title || loaded.template.name,
-        recipient_name: recipientNameLive,
-        recipient_email: recipientEmailLive,
-        recipient_phone: recipientPhoneLive,
+        ...recipientCols,
         service_name: liveContext.service?.name || null,
         esign_disclosure_snapshot: loaded.activeVersion.signer_disclosure || ESIGN_DISCLOSURE,
         contract_text_snapshot: liveRendered.body,
@@ -692,6 +765,9 @@ router.post('/:key/contracts', async (req, res, next) => {
         templateKey: loaded.template.template_key,
         templateVersionId: loaded.activeVersion.id,
         unresolvedVariables: liveRendered.unresolvedVariables,
+        recipientType: recipientSpec.recipientType,
+        ...(recipientSpec.recipientRole ? { recipientRole: recipientSpec.recipientRole } : {}),
+        ...(recipientSpec.recipientType === 'third_party' ? { authorityConfirmed: Boolean(recipientSpec.authorityConfirmed) } : {}),
       });
       if (delivery.linkCreated) await trx('customer_contract_events').insert({
         contract_id: row.id,

@@ -883,9 +883,48 @@ function contractDeliverySteps(contract) {
   return steps;
 }
 
+function isNonCustomerContractRow(contract) {
+  return Boolean(contract?.recipientType && contract.recipientType !== "customer");
+}
+
 function canDeliverDocumentContract(contract) {
-  return contract?.contractType === "document_template" &&
-    !["signed", "cancelled", "voided"].includes(contract.status);
+  return contract?.contractType === "document_template"
+    && !isNonCustomerContractRow(contract)
+    && !["signed", "cancelled", "voided"].includes(contract.status);
+}
+
+function canRegenerateContractLink(contract) {
+  return !isNonCustomerContractRow(contract)
+    && !["signed", "cancelled", "voided"].includes(contract.status);
+}
+
+const THIRD_PARTY_ROLE_LABELS_360 = {
+  property_manager: "Property manager",
+  landlord: "Landlord",
+  spouse: "Spouse",
+  authorized_agent: "Authorized agent",
+  other: "Other recipient",
+};
+
+function ThirdPartyContractRecipientNote({ contract }) {
+  if (contract?.recipientType === "legacy_unverified") {
+    const sentTo = contract.recipientEmail ? ` (${contract.recipientEmail})` : "";
+    return (
+      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-ui-caption text-ink-secondary">
+        <Badge tone="alert">Unverified recipient</Badge>
+        <span className="break-words">Quarantined alternate email{sentTo} · Cancel and resend in Contracts</span>
+      </div>
+    );
+  }
+  if (contract?.recipientType !== "third_party") return null;
+  const roleLabel = THIRD_PARTY_ROLE_LABELS_360[String(contract.recipientRole || "").toLowerCase()] || "Authorized representative";
+  const summary = [contract.recipientName, roleLabel, contract.recipientEmail].filter(Boolean).join(" · ");
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-ui-caption text-ink-secondary">
+      <Badge tone="neutral">Third party</Badge>
+      <span className="break-words">Sent to: {summary || "Third-party recipient"} · Manage delivery in Contracts</span>
+    </div>
+  );
 }
 
 function ContractSection({ title, description, defaultOpen = false, children }) {
@@ -1300,6 +1339,7 @@ function ElectronicAuthorizationContractV2({
                       {contract.contractType === "document_template"
                         ? contract.title || contract.documentTemplateKey || "Document"
                         : paymentMethodLabel(contract)}
+                      <ThirdPartyContractRecipientNote contract={contract} />
                     </div>
                     <div className="c360-contract-record-status">
                       {" "}
@@ -1376,9 +1416,7 @@ function ElectronicAuthorizationContractV2({
                             </Button>
                           </>
                         )}
-                        {!["signed", "cancelled", "voided"].includes(
-                          contract.status,
-                        ) && (
+                        {canRegenerateContractLink(contract) && (
                           <Button
                             size="sm"
                             variant="secondary"

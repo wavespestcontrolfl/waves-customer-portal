@@ -938,8 +938,32 @@ router.get('/:serviceId/promises', async (req, res, next) => {
 router.get('/:serviceId/agreement-status', async (req, res, next) => {
   try {
     const svc = await db('scheduled_services')
-      .where({ id: req.params.serviceId })
-      .first('id', 'customer_id', 'technician_id', 'service_type', 'service_key_snapshot', 'source_estimate_id', 'status', 'scheduled_date');
+      .leftJoin('customer_properties as cp', 'cp.id', 'scheduled_services.property_id')
+      .leftJoin('customers as c', 'c.id', 'scheduled_services.customer_id')
+      .where('scheduled_services.id', req.params.serviceId)
+      .first(
+        'scheduled_services.id',
+        'scheduled_services.customer_id',
+        'scheduled_services.technician_id',
+        'scheduled_services.service_type',
+        'scheduled_services.service_key_snapshot',
+        'scheduled_services.source_estimate_id',
+        'scheduled_services.status',
+        'scheduled_services.scheduled_date',
+        'scheduled_services.property_id',
+        'scheduled_services.service_address_line1',
+        'scheduled_services.service_address_city',
+        'scheduled_services.service_address_state',
+        'scheduled_services.service_address_zip',
+        'cp.address_line1 as property_address_line1',
+        'cp.city as property_city',
+        'cp.state as property_state',
+        'cp.zip as property_zip',
+        'c.address_line1 as customer_address_line1',
+        'c.city as customer_city',
+        'c.state as customer_state',
+        'c.zip as customer_zip',
+      );
     if (!svc) return res.status(404).json({ error: 'Service not found' });
     const ownershipError = completionOwnershipError({
       role: req.techRole,

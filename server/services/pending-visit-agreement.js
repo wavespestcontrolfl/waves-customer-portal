@@ -1,5 +1,6 @@
 const defaultDb = require('../models/db');
 const { documentRequiresSignature } = require('./contracts');
+const { frozenPropertyAddress, isNonCustomerContract, isThirdPartyContract } = require('../config/contract-third-party');
 
 const TERMINAL_STATUSES = new Set(['signed', 'cancelled', 'voided']);
 const STAFF_OPEN_STATUSES = new Set(['draft', 'sent', 'viewed', 'expired']);
@@ -131,7 +132,8 @@ async function fetchCustomerDocumentContracts(customerId, db = defaultDb) {
     .where('cc.contract_type', 'document_template')
     .select(
       'cc.id', 'cc.customer_id', 'cc.contract_type', 'cc.title', 'cc.status',
-      'cc.service_name', 'cc.recipient_email', 'cc.shared_at', 'cc.share_token_expires_at',
+      'cc.service_name', 'cc.recipient_email', 'cc.recipient_type', 'cc.signing_authority_attested',
+      'cc.shared_at', 'cc.share_token_expires_at',
       'cc.signed_at', 'cc.created_at', 'cc.updated_at', 'cc.document_template_key',
       'cc.document_variables_snapshot', 'cc.requires_signature_snapshot',
       'dt.requires_signature as document_template_requires_signature',
@@ -140,6 +142,42 @@ async function fetchCustomerDocumentContracts(customerId, db = defaultDb) {
     )
     .orderBy('cc.created_at', 'desc')
     .limit(50);
+}
+
+function normalizeAddressKey(value) {
+  return clean(value).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function joinAddressParts(line1, city, state, zip) {
+  return [clean(line1), clean(city), [clean(state), clean(zip)].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+}
+
+function visitAddressKey(visit = {}) {
+  const raw = firstNonEmpty([
+    visit.service_address,
+    visit.serviceAddress,
+    visit.property_address,
+    visit.propertyAddress,
+    visit.address,
+    joinAddressParts(visit.service_address_line1, visit.service_address_city, visit.service_address_state, visit.service_address_zip),
+    joinAddressParts(visit.property_address_line1, visit.property_city, visit.property_state, visit.property_zip),
+    joinAddressParts(visit.address_line1, visit.city, visit.state, visit.zip),
+    !visit.property_id
+      ? joinAddressParts(visit.customer_address_line1, visit.customer_city, visit.customer_state, visit.customer_zip)
+      : '',
+  ]);
+  return normalizeAddressKey(raw);
+}
+
+function isSignedAgreementSatisfied(row, visit = {}, { visitId = null, sourceEstimateId = null } = {}) {
+  if (clean(row.status).toLowerCase() !== 'signed') return false;
+  if (!isThirdPartyContract(row)) return !isNonCustomerContract(row);
+  if (row.signing_authority_attested !== true) return false;
+  if (explicitVisitLinkVerdict(row, { visitId, sourceEstimateId }) === 'match') return true;
+  const contractAddr = normalizeAddressKey(frozenPropertyAddress(row, null, ''));
+  const targetAddr = visitAddressKey(visit);
+  if (!contractAddr || !targetAddr) return false;
+  return contractAddr === targetAddr || contractAddr.startsWith(`${targetAddr} `) || targetAddr.startsWith(`${contractAddr} `);
 }
 
 async function hasLegacySignedAgreementDoc(customerId, family, db = defaultDb) {
@@ -170,9 +208,12 @@ async function loadVisitAgreementStatus(visit = {}, { db = defaultDb, completion
     now,
   }));
 
-  const signedMatches = matching.filter((row) => clean(row.status).toLowerCase() === 'signed');
+  const signedMatches = matching.filter((row) => isSignedAgreementSatisfied(row, visit, {
+    visitId: visit.id,
+    sourceEstimateId: visit.source_estimate_id || visit.sourceEstimateId,
+  }));
   const openMatches = matching
-    .filter((row) => STAFF_OPEN_STATUSES.has(clean(row.status).toLowerCase()))
+    .filter((row) => !isNonCustomerContract(row) && STAFF_OPEN_STATUSES.has(clean(row.status).toLowerCase()))
     .map((row) => serializePendingContract(row, now));
 
   if (openMatches.length > 0) {
@@ -209,8 +250,16 @@ async function resendVisitAgreementEmail(options) {
   if (!svc) return { ok: false, status: 404, error: 'Service not found' };
   const contract = await db('customer_contracts')
     .where({ id: cid, customer_id: svc.customer_id, contract_type: 'document_template' })
-    .first('id', 'status', 'recipient_email');
+    .first('id', 'status', 'recipient_email', 'recipient_type');
   if (!contract) return { ok: false, status: 404, error: 'Agreement not found for this visit' };
+  if (isNonCustomerContract(contract)) {
+    return {
+      ok: false,
+      status: 422,
+      code: 'THIRD_PARTY_RESEND_UNSUPPORTED',
+      error: 'Non-customer agreements must be managed from the Contracts page.',
+    };
+  }
   if (TERMINAL_STATUSES.has(clean(contract.status).toLowerCase())) {
     return { ok: false, status: 409, error: 'This agreement is no longer awaiting a signature.' };
   }

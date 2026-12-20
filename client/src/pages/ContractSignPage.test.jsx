@@ -328,3 +328,68 @@ describe('ContractSignPage layout and printing', () => {
     expect(printRules).toContain('.waves-contract-terms { max-height: none !important; overflow: visible !important; }');
   });
 });
+
+describe('ContractSignPage third-party signing authority attestation', () => {
+  const THIRD_PARTY_CONTRACT = {
+    ...CONTRACT_A,
+    id: 'contract-tp-1',
+    contractType: 'document_template',
+    documentTemplateKey: 'service_agreement.bora_care',
+    title: 'Bora-Care Treatment Agreement',
+    recipientType: 'third_party',
+    recipientRole: 'property_manager',
+    recipientName: 'Jordan Smith',
+    customerDisplayName: 'Synthetic Customer',
+  };
+
+  it('requires signing authority confirmation, posts agreeSigningAuthority, and shows behalf confirmation', async () => {
+    const fetchMock = vi.fn(async (url, init) => {
+      if (init?.method === 'POST') {
+        return jsonResponse({
+          contract: {
+            ...THIRD_PARTY_CONTRACT,
+            status: 'signed',
+            signedName: 'Jordan Smith',
+            signedAt: '2026-12-19T19:30:00.000Z',
+            signingAuthorityAttested: true,
+          },
+          signed: true,
+        });
+      }
+      return jsonResponse({ contract: THIRD_PARTY_CONTRACT });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container, findByText, getByRole, getByLabelText } = render(
+      <MemoryRouter initialEntries={[`/contract/${THIRD_PARTY_CONTRACT.token}`]}>
+        <Routes><Route path="/contract/:token" element={<ContractSignPage />} /></Routes>
+      </MemoryRouter>,
+    );
+
+    await findByText('Signing as Property manager on behalf of Synthetic Customer');
+    fireEvent.change(input(container, 'initials'), { target: { value: 'JS' } });
+
+    const boxes = Array.from(container.querySelectorAll('input[type="checkbox"]'));
+    expect(boxes).toHaveLength(3);
+    // Checking only the first two keeps submission disabled.
+    fireEvent.click(boxes[0]);
+    fireEvent.click(boxes[1]);
+    expect(getByRole('button', { name: /Sign Document/ })).toBeDisabled();
+
+    fireEvent.click(getByLabelText(/I confirm I am authorized to sign this document on behalf of Synthetic Customer as Property manager\./i));
+    expect(getByRole('button', { name: /Sign Document/ })).toBeEnabled();
+
+    fireEvent.click(getByRole('button', { name: /Sign Document/ }));
+    await findByText(/Document signed/);
+    await findByText(/Signed on .* as Jordan Smith \(Property manager on behalf of Synthetic Customer\)/);
+
+    const [, postInit] = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
+    expect(JSON.parse(postInit.body)).toMatchObject({
+      initials: 'JS',
+      signedName: 'Jordan Smith',
+      agreeElectronic: true,
+      agreeDocumentTerms: true,
+      agreeSigningAuthority: true,
+    });
+  });
+});

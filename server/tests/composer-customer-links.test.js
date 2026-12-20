@@ -1809,7 +1809,12 @@ describe('bearerLinkSendCheck (immediate-send seam for contract + visit card lin
       const contracts = wireUnwritten();
       expect(await bearerLinkSendCheck(MINTED_BODY, '9415550100', { trustedCustomerId: 'c1', contractId: 'k9' })).toEqual({ ok: true, contracts: [{ id: 'k9', tokenHash: hashContractToken(MINTED), delivered: false }] });
       expect(contracts.where).toHaveBeenCalledWith({ id: 'k9' });
-      expect(contracts.first).toHaveBeenCalledWith('id', 'customer_id', 'status', 'contract_type', 'document_template_id', 'document_render_summary', 'requires_signature_snapshot', 'payment_method_id');
+      expect(contracts.first).toHaveBeenCalledWith('id', 'customer_id', 'status', 'contract_type', 'document_template_id', 'document_render_summary', 'requires_signature_snapshot', 'payment_method_id', 'recipient_type');
+    });
+
+    test('a third-party contract is refused in SMS composer links even when the owner matches', async () => {
+      wireUnwritten({ id: 'k9', customer_id: 'c1', status: 'draft', contract_type: 'document_template', recipient_type: 'third_party' });
+      expect((await bearerLinkSendCheck(MINTED_BODY, '9415550100', { trustedCustomerId: 'c1', contractId: 'k9' })).error).toMatch(/third-party/i);
     });
 
     test('an expired document request re-opens (the writer\'s own rule); an expired contract of any other type does not (pre-push Codex P1)', async () => {

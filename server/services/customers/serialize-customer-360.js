@@ -87,7 +87,10 @@ function mapContractFor360(contract, documentRequiresSignature) {
     id: contract.id, customerId: contract.customer_id,
     paymentMethodId: contract.payment_method_id, createdBy: contract.created_by,
     contractType: contract.contract_type, title: contract.title, status: contract.status,
+    recipientType: contract.recipient_type || 'customer', recipientRole: contract.recipient_role || null,
     recipientName: contract.recipient_name, recipientEmail: contract.recipient_email, recipientPhone: contract.recipient_phone,
+    signingAuthorityAttested: Boolean(contract.signing_authority_attested),
+    signingAuthorityAttestedAt: contract.signing_authority_attested_at || null,
     serviceName: contract.service_name, renewalDate: contract.renewal_date, cancellationDeadline: contract.cancellation_deadline,
     autoRenewalNoticeRequired: !!contract.auto_renewal_notice_required, autoRenewalNoticeSentAt: contract.auto_renewal_notice_sent_at,
     consentTextVersion: contract.consent_text_version, consentTextSnapshot: contract.consent_text_snapshot,
@@ -215,4 +218,4 @@ function buildCustomer360Payload({ c, currentYear, sources, deps }) {
   };
 }
 
-module.exports = { buildCustomer360Payload };
+module.exports = { buildCustomer360Payload, mapContractFor360 };

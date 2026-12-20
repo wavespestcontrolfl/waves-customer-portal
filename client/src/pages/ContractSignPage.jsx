@@ -143,6 +143,82 @@ function AutopayNextStep({ autopaySetup }) {
   return null;
 }
 
+const THIRD_PARTY_ROLE_LABELS = {
+  property_manager: 'Property manager',
+  landlord: 'Landlord',
+  spouse: 'Spouse',
+  authorized_agent: 'Authorized agent',
+  other: 'Other recipient',
+};
+
+function thirdPartyRoleText(role) {
+  return THIRD_PARTY_ROLE_LABELS[String(role || '').toLowerCase()] || 'Authorized representative';
+}
+
+function contractSummaryLines(contract, isAutopay) {
+  if (isAutopay) {
+    return [
+      contract.recipientName,
+      contract.paymentMethodLabel ? `Payment method: ${contract.paymentMethodLabel}` : null,
+      contract.renewalDate ? `Renews ${fmtDate(contract.renewalDate)}` : null,
+      contract.cancellationDeadline ? `Cancel by ${fmtDate(contract.cancellationDeadline)}` : null,
+    ];
+  }
+  const roleLine = contract.recipientType === 'third_party'
+    ? `Signing as ${thirdPartyRoleText(contract.recipientRole)}${contract.customerDisplayName ? ` on behalf of ${contract.customerDisplayName}` : ''}`
+    : null;
+  return [
+    contract.recipientName,
+    roleLine,
+    contract.serviceName || 'Waves service',
+    `Requested ${fmtDate(contract.sharedAt || contract.createdAt)}`,
+  ];
+}
+
+function SignedContractConfirmation({ contract, isAutopay, autopaySetup }) {
+  const isThirdParty = !isAutopay && contract.recipientType === 'third_party';
+  const behalfNote = isThirdParty
+    ? ` (${thirdPartyRoleText(contract.recipientRole)}${contract.customerDisplayName ? ` on behalf of ${contract.customerDisplayName}` : ''})`
+    : '';
+  return (
+    <div>
+      <div style={{ fontSize: FS.sub, fontWeight: FW.bold, color: DOC.ink }}>{isAutopay ? 'Authorization' : 'Document'} signed</div>
+      <p style={{ margin: '8px 0 0', color: DOC.muted, fontSize: FS.body, lineHeight: LH.body }}>
+        Signed on {fmtDate(contract.signedAt)} as {contract.signedName || contract.recipientName}{behalfNote}. Waves has recorded your electronic signature{isAutopay ? ' and authorization' : ''}.
+      </p>
+      <AutopayNextStep autopaySetup={autopaySetup} />
+      <BackToEstimateButton contract={contract} />
+    </div>
+  );
+}
+
+function buildSignRequestBody(contract, form, signatureImage) {
+  const isAutopayContract = contract?.contractType === 'autopay_authorization';
+  return {
+    initials: form.initials.trim(),
+    signedName: form.signedName.trim(),
+    ...(signatureImage ? { signatureImage } : {}),
+    agreeElectronic: form.agreeElectronic,
+    agreeAuthorization: isAutopayContract ? form.agreeAuthorization : false,
+    agreeDocumentTerms: isAutopayContract ? false : form.agreeDocumentTerms,
+    ...(contract?.recipientType === 'third_party' ? { agreeSigningAuthority: form.agreeSigningAuthority } : {}),
+  };
+}
+
+function signRequirementHint(isAutopay, contract) {
+  const allAgreements = !isAutopay && contract?.recipientType === 'third_party';
+  return `Initials, your typed signature and ${allAgreements ? 'all' : 'both'} agreements are required.`;
+}
+
+function ThirdPartyAuthorityRow({ contract, isAutopay, checked, onChange }) {
+  if (isAutopay || contract?.recipientType !== 'third_party') return null;
+  return (
+    <AgreementRow checked={checked} onChange={onChange}>
+      I confirm I am authorized to sign this document on behalf of {contract.customerDisplayName || 'the customer'} as {thirdPartyRoleText(contract.recipientRole)}.
+    </AgreementRow>
+  );
+}
+
 export default function ContractSignPage() {
   const { token } = useParams();
   // Always reflects the active token so an in-flight sign POST can tell if the
@@ -167,6 +243,7 @@ export default function ContractSignPage() {
     agreeElectronic: false,
     agreeAuthorization: false,
     agreeDocumentTerms: false,
+    agreeSigningAuthority: false,
   });
 
   useNoIndexMeta('noindex,nofollow,noarchive');
@@ -193,6 +270,7 @@ export default function ContractSignPage() {
       agreeElectronic: false,
       agreeAuthorization: false,
       agreeDocumentTerms: false,
+      agreeSigningAuthority: false,
     });
     fetchContractByToken(token)
       .then((result) => {
@@ -220,15 +298,18 @@ export default function ContractSignPage() {
   const canSubmit = useMemo(() => {
     if (contract?.requiresSignature === false) return false;
     const isAutopayContract = contract?.contractType === 'autopay_authorization';
+    const isThirdPartyContract = !isAutopayContract && contract?.recipientType === 'third_party';
     const acceptedTerms = isAutopayContract ? form.agreeAuthorization : form.agreeDocumentTerms;
+    const acceptedAuthority = !isThirdPartyContract || form.agreeSigningAuthority;
     return (
       form.initials.trim().length > 0 &&
       form.signedName.trim().length > 1 &&
       form.agreeElectronic &&
       acceptedTerms &&
+      acceptedAuthority &&
       !submitting
     );
-  }, [contract?.contractType, form, submitting]);
+  }, [contract?.contractType, contract?.recipientType, contract?.requiresSignature, form, submitting]);
 
   const update = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
 
@@ -246,15 +327,7 @@ export default function ContractSignPage() {
       const res = await fetch(`${API_BASE}/contracts/${encodeURIComponent(token)}/sign`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          initials: form.initials.trim(),
-          signedName: form.signedName.trim(),
-          // Only when something was drawn: the typed signature is the signature of record either way.
-          ...(signatureImage ? { signatureImage } : {}),
-          agreeElectronic: form.agreeElectronic,
-          agreeAuthorization: contract?.contractType === 'autopay_authorization' ? form.agreeAuthorization : false,
-          agreeDocumentTerms: contract?.contractType === 'autopay_authorization' ? false : form.agreeDocumentTerms,
-        }),
+        body: JSON.stringify(buildSignRequestBody(contract, form, signatureImage)),
       });
       const body = await res.json().catch(() => ({}));
       if (submittedToken !== tokenRef.current) return;
@@ -347,18 +420,11 @@ export default function ContractSignPage() {
           <BrandCard padding={28}>
             {/* Stacked contact block, same as the estimate / report header
                 (owner 2026-09-03): one line each, no label grid. */}
-            {(() => {
-              const lines = isAutopay
-                ? [contract.recipientName, contract.paymentMethodLabel ? `Payment method: ${contract.paymentMethodLabel}` : null, contract.renewalDate ? `Renews ${fmtDate(contract.renewalDate)}` : null, contract.cancellationDeadline ? `Cancel by ${fmtDate(contract.cancellationDeadline)}` : null]
-                : [contract.recipientName, contract.serviceName || 'Waves service', `Requested ${fmtDate(contract.sharedAt || contract.createdAt)}`];
-              return (
-                <div style={{ display: 'grid', gap: SP.xxs }}>
-                  {lines.filter(Boolean).map((line, i) => (
-                    <div key={line} style={{ fontSize: FS.bodyLg, color: i === 0 ? DOC.ink : DOC.muted, fontWeight: i === 0 ? FW.semibold : FW.regular, lineHeight: LH.body }}>{line}</div>
-                  ))}
-                </div>
-              );
-            })()}
+            <div style={{ display: 'grid', gap: SP.xxs }}>
+              {contractSummaryLines(contract, isAutopay).filter(Boolean).map((line, i) => (
+                <div key={line} style={{ fontSize: FS.bodyLg, color: i === 0 ? DOC.ink : DOC.muted, fontWeight: i === 0 ? FW.semibold : FW.regular, lineHeight: LH.body }}>{line}</div>
+              ))}
+            </div>
 
             <div style={{ marginTop: SP.xl }}>
               <div style={DOC_EYEBROW}>{termsLabel}</div>
@@ -383,14 +449,7 @@ export default function ContractSignPage() {
 
           <BrandCard padding={24} style={{ position: 'sticky', top: 84 }}>
             {signed ? (
-              <div>
-                <div style={{ fontSize: FS.sub, fontWeight: FW.bold, color: DOC.ink }}>{isAutopay ? 'Authorization' : 'Document'} signed</div>
-                <p style={{ margin: '8px 0 0', color: DOC.muted, fontSize: FS.body, lineHeight: LH.body }}>
-                  Signed on {fmtDate(contract.signedAt)} as {contract.signedName || contract.recipientName}. Waves has recorded your electronic signature{isAutopay ? ' and authorization' : ''}.
-                </p>
-                <AutopayNextStep autopaySetup={autopaySetup} />
-                <BackToEstimateButton contract={contract} />
-              </div>
+              <SignedContractConfirmation contract={contract} isAutopay={isAutopay} autopaySetup={autopaySetup} />
             ) : !needsSignature ? (
               <div>
                 <div style={{ fontSize: FS.sub, fontWeight: FW.bold, color: DOC.ink }}>No signature required</div>
@@ -406,7 +465,9 @@ export default function ContractSignPage() {
                 <div style={{ marginBottom: SP.md }}>
                   <div>
                     <div style={{ fontSize: FS.h4, fontWeight: FW.bold, color: DOC.ink }}>Sign {documentKind}</div>
-                    <div style={{ fontSize: FS.body, color: DOC.muted, marginTop: 2 }}>Initials, your typed signature and both agreements are required.</div>
+                    <div style={{ fontSize: FS.body, color: DOC.muted, marginTop: 2 }}>
+                      {signRequirementHint(isAutopay, contract)}
+                    </div>
                   </div>
                 </div>
 
@@ -446,6 +507,12 @@ export default function ContractSignPage() {
                     ? 'I authorize Waves to keep the listed payment method on file and use it for future agreed service payments until I revoke authorization.'
                     : 'I have reviewed the document terms and agree to sign this document electronically.'}
                 </AgreementRow>
+                <ThirdPartyAuthorityRow
+                  contract={contract}
+                  isAutopay={isAutopay}
+                  checked={form.agreeSigningAuthority}
+                  onChange={(checked) => update('agreeSigningAuthority', checked)}
+                />
 
                 {error && (
                   <div role="alert" style={{ margin: '16px 0', color: '#991B1B', background: '#FEF2F2', border: '1px solid #FECACA', borderRadius: RADIUS.input, padding: SP.sm, fontSize: FS.body }}>
