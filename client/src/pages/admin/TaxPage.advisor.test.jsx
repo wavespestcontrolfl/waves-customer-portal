@@ -108,6 +108,7 @@ it('renders verified data-only snapshot keeping legitimate $0 distinct from unav
           expenseCount: 3,
         },
         complianceAlerts: [
+          { alert: 'Confirm timing', severity: 'medium', deadline: 'before Q4' },
           { alert: 'FL DR-15 due Apr 20, 2026', severity: 'high', deadline: '2026-04-20' },
         ],
         regulationChanges: [],
@@ -123,6 +124,7 @@ it('renders verified data-only snapshot keeping legitimate $0 distinct from unav
   expect(screen.getByText('$0.00')).toBeInTheDocument();
   expect(screen.getByText('Unavailable')).toBeInTheDocument();
   expect(screen.getByText('$450.00')).toBeInTheDocument();
+  expect(screen.getByText('By: before Q4')).toBeInTheDocument();
   expect(screen.getByText('By: 4/20/2026')).toBeInTheDocument();
   expect(screen.getByText('12/20/2026')).toBeInTheDocument();
 });

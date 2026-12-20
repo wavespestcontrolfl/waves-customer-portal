@@ -35,7 +35,7 @@ const mockDb = jest.fn((table) => {
     orderBy() { return q; },
     orderByRaw() { return q; },
     limit() { return q; },
-    update: jest.fn(async () => 0),
+    update: jest.fn(async (row) => { dbState.updates.push({ table, row }); return 1; }),
     insert(row) {
       if (dbState.failTables.has(table)) {
         return { returning: async () => { throw new Error(`${table} insert failed`); } };
@@ -92,6 +92,14 @@ jest.mock('../services/owner-alerts', () => ({
   whyFromFreeText: (s) => s,
 }));
 
+const originalWages = process.env.GATE_PNL_PAY_RUN_WAGES;
+const mockTotals = jest.fn();
+const mockExcludeCategory = jest.fn();
+jest.mock('../services/pay-run-books', () => ({
+  payRunTotals: (...args) => mockTotals(...args),
+  leaveOutPayRunCategory: (q) => mockExcludeCategory(q),
+}));
+
 const TaxAdvisor = require('../services/tax-advisor');
 const { taxDate, formatFilingPeriods } = TaxAdvisor;
 
@@ -100,6 +108,8 @@ beforeEach(() => {
   dbState.tablesQueried = [];
   dbState.whereClauses = [];
   dbState.inserts = [];
+  dbState.updates = [];
+  delete process.env.GATE_PNL_PAY_RUN_WAGES;
   dbState.deadlines = [];
   dbState.expensesRow = { total: '0', deductible: '0', count: '0' };
   dbState.failTables.clear();
@@ -110,6 +120,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  if (originalWages === undefined) delete process.env.GATE_PNL_PAY_RUN_WAGES;
+  else process.env.GATE_PNL_PAY_RUN_WAGES = originalWages;
   jest.useRealTimers();
   delete process.env.ANTHROPIC_API_KEY;
 });
@@ -177,7 +189,7 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     expect(report.executive_summary).toContain('$10,000.00');
     expect(report.executive_summary).toContain('$700.50');
 
-    // No one-day shift and honors extended_due_date
+    // The seeded extension is a possibility, never proof of approval.
     expect(report.compliance_alerts).toEqual([
       {
         alert: 'FL Sales Tax Return (DR-15) — Q1 2026 due Apr 20, 2026',
@@ -186,10 +198,10 @@ describe('TaxAdvisor deterministic Sunday run', () => {
         action: 'Check the filing calendar and confirm the filing status.',
       },
       {
-        alert: 'Federal Tax Return (Schedule C) — Tax Year 2025 due Oct 15, 2026',
-        severity: 'medium',
-        deadline: '2026-10-15',
-        action: 'Check the filing calendar and confirm the filing status.',
+        alert: 'Federal Tax Return (Schedule C) — Tax Year 2025 due Apr 15, 2026',
+        severity: 'high',
+        deadline: '2026-04-15',
+        action: 'Check the filing calendar and confirm the filing status. Possible extension to 2026-10-15. Confirm approval before relying on it.',
       },
     ]);
 
@@ -197,7 +209,7 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     expect(storedReport.row.model_used).toBeNull();
     const storedAlerts = dbState.inserts.find((i) => i.table === 'tax_advisor_alerts');
     expect(storedAlerts.row[0].action_by_date).toBe('2026-04-20');
-    expect(storedAlerts.row[1].action_by_date).toBe('2026-10-15');
+    expect(storedAlerts.row[1].action_by_date).toBe('2026-04-15');
   });
 
   test('keeps legitimate $0 intact while keeping failed reads as null/unavailable', async () => {
@@ -241,6 +253,29 @@ describe('TaxAdvisor deterministic Sunday run', () => {
     expect(alertPartial.stored).toBe(true);
     expect(alertPartial.alerts_stored).toBe(false);
     expect(alertPartial.status).toBe('partial');
+    expect(dbState.updates).toContainEqual({ table: 'tax_advisor_reports', row: { executive_summary: expect.stringContaining('some action items could not be saved') } });
+  });
+
+  test('matches the quarterly deduction expression and replaces bank wages with finalized totals once', async () => {
+    process.env.GATE_PNL_PAY_RUN_WAGES = 'true';
+    mockTotals.mockResolvedValue({ total: 250.29 });
+    dbState.expensesRow = { total: '110.03', deductible: '101.11', count: '4' };
+    const snap = await TaxAdvisor.gatherFinancialSnapshot();
+    expect(mockDb.raw).toHaveBeenCalledWith(expect.stringContaining('LEAST(amount, GREATEST(0, COALESCE(tax_deductible_amount, amount)))'));
+    expect(mockExcludeCategory).toHaveBeenCalledTimes(1);
+    expect(mockTotals).toHaveBeenCalledWith(mockDb, snap.windowStart, snap.windowEnd);
+    expect(snap).toMatchObject({ ytdExpenses: 360.32, ytdDeductibleExpenses: 351.4, expenseCount: 4 });
+  });
+
+  test('a missing AI key only marks a requested review as incomplete', async () => {
+    delete process.env.ANTHROPIC_API_KEY;
+    const manual = await TaxAdvisor.generateWeeklyReport();
+    expect(manual).toMatchObject({ status: 'partial', ai_fallback: true, report_mode: 'fallback' });
+    expect(manual.executive_summary).toContain('AI review unavailable');
+    expect(manual.financial_snapshot.partial).toBe(true);
+    const weekly = await TaxAdvisor.generateWeeklyReport({ useAi: false });
+    expect(weekly).toMatchObject({ status: 'ok', ai_fallback: false, report_mode: 'data_only' });
+    expect(mockAnthropicCreate).not.toHaveBeenCalled();
   });
 
   test('manual AI prompt uses exact filing periods from real records with no blanket taxable or monthly rules', async () => {

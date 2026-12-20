@@ -1189,7 +1189,7 @@ async function runTwoMinuteLiveAndWideNetTick() {
 async function runWeeklyTaxReport() {
   const result = await require('./tax-advisor').generateWeeklyReport({ useAi: false });
   if (result?.status === 'failed' || result?.stored === false) {
-    logger.error(`Tax Advisor weekly report failed: ${result.storage_error || 'storage failure'}`);
+    throw new Error('Tax Advisor report storage failed');
   } else if (result?.status === 'partial') {
     logger.warn(`Tax Advisor weekly report partial (${result.gaps?.join(', ') || 'alert sync failed'})`);
   } else {

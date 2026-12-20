@@ -2125,7 +2125,7 @@ function AdvisorSnapshotCard({ report }) {
 
 function advisorPillLabel(rp) {
   if (rp.unverified) return "Unverified";
-  if (/partial data|ai analysis failed/i.test(rp.summary)) return "Partial report";
+  if (/partial data|ai analysis failed|ai review unavailable/i.test(rp.summary)) return "Partial report";
   if (!rp.modelUsed && rp.grade === "N/A") return "Portal records";
   return rp.grade;
 }
@@ -2179,9 +2179,10 @@ export function AdvisorTab() {
     setActionError("");
     try {
       try {
-        await adminFetch("/admin/tax/advisor/run", {
+        const run = await adminFetch("/admin/tax/advisor/run", {
           method: "POST",
         });
+        if (run?.partial) setActionError("Review incomplete. Check the report summary for details.");
         const rpt = await adminFetch("/admin/tax/advisor/reports");
         setReports(rpt.reports || []);
         if (rpt.reports?.length) setSelectedReport(rpt.reports[0]);
@@ -2448,12 +2449,7 @@ export function AdvisorTab() {
               <span
                 style={{
                   fontWeight: 500,
-                  color:
-                    {
-                      A: "var(--text-primary)",
-                      B: "var(--text-primary)",
-                      C: "var(--text-secondary)",
-                    }[rp.grade] || "var(--text-secondary)",
+                  color: ["A", "B"].includes(rp.grade) ? "var(--text-primary)" : "var(--text-secondary)",
                 }}
               >
                 {advisorPillLabel(rp)}
@@ -2730,7 +2726,7 @@ export function AdvisorTab() {
                         color: "var(--text-secondary)",
                       }}
                     >
-                      By: {fmtD(a.deadline)}
+                      By: {fmtD(a.deadline) || String(a.deadline)}
                     </span>
                   )}
                 </Card>

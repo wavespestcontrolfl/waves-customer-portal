@@ -131,7 +131,8 @@ test('Sunday 7AM Tax Advisor cron calls generateWeeklyReport on the exported sin
     spy.mockResolvedValueOnce({ status: 'failed', stored: false, storage_error: 'insert failed' });
     await registration[1]();
     expect(spy).toHaveBeenCalledWith({ useAi: false });
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('insert failed'));
+    await expect(runExclusive.mock.results.at(-1).value).rejects.toThrow('report storage failed');
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('report storage failed'));
     expect(logger.info).not.toHaveBeenCalledWith('Tax Advisor weekly report generated');
   } finally {
     spy.mockRestore();

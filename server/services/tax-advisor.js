@@ -19,6 +19,8 @@ const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
 const { etParts, etDateString, etYearStart } = require('../utils/datetime-et');
 const { paidRevenueForWindow, salesTaxCollectedForWindow } = require('./pnl-report');
+const { pnlPayRunWagesLive } = require('../config/feature-gates');
+const { payRunTotals, leaveOutPayRunCategory } = require('./pay-run-books');
 const { ledgerCall, ledgerCallRejected } = require('./llm-dispatch-metrics');
 
 let Anthropic;
@@ -184,16 +186,17 @@ const jsonCol = (v, fb) => JSON.stringify(v || fb);
 const finiteNum = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v) : null);
 const hasHighPriority = (r) => (r.compliance_alerts || []).some((a) => a.severity === 'high') || (r.savings_opportunities || []).some((s) => s.priority === 'high');
 const fmtMoney = (v) => (finiteNum(v) == null ? 'unavailable' : `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+const extensionNote = (d) => d.possibleExtension ? ` Possible extension to ${d.possibleExtension}. Confirm approval before relying on it.` : '';
 const formatFilingPeriods = (deadlines) => {
   const rows = Array.isArray(deadlines) ? deadlines.filter((d) => isPlainObject(d) && (d.type || d.period || d.title)) : [];
-  return rows.length ? rows.map((d) => `${d.type || 'filing'}: ${d.period || d.title || 'unspecified'}${dateOnlyString(d.dueDate) ? ` (due ${dateOnlyString(d.dueDate)})` : ''}`).join('; ') : 'none loaded from tax_filing_calendar (do not assume filing cadence)';
+  return rows.length ? rows.map((d) => `${d.type || 'filing'}: ${d.period || d.title || 'unspecified'}${dateOnlyString(d.dueDate) ? ` (due ${dateOnlyString(d.dueDate)})` : ''}${extensionNote(d)}`).join('; ') : 'none loaded from tax_filing_calendar (do not assume filing cadence)';
 };
 const buildDeadlineAlert = (d, todayET) => {
   const dueYmd = dateOnlyString(d?.dueDate);
   const days = dueYmd ? diffDateOnlyDays(todayET, dueYmd) : null;
   return {
     alert: dueYmd ? `${d.title} due ${formatDateOnly(dueYmd, { month: 'short', day: 'numeric', year: 'numeric' })}` : `${d.title} (due date unavailable)`,
-    severity: days != null && days <= 14 ? 'high' : 'medium', deadline: dueYmd || null, action: 'Check the filing calendar and confirm the filing status.',
+    severity: days != null && days <= 14 ? 'high' : 'medium', deadline: dueYmd || null, action: `Check the filing calendar and confirm the filing status.${extensionNote(d)}`,
   };
 };
 
@@ -278,11 +281,27 @@ async function syncReportAlerts(allAlerts, conn = db, now = new Date()) {
   return applyReportAlertSync(conn, allAlerts, now);
 }
 
+// Match the quarterly estimate's nullable deductions and finalized pay runs.
+async function advisorExpenses(year, start, end) {
+  const wages = pnlPayRunWagesLive?.();
+  const query = db('expenses').where('tax_year', year).whereBetween('expense_date', [start, end]);
+  if (wages) leaveOutPayRunCategory(query);
+  const row = await query.select(
+    db.raw('SUM(amount) as total'), db.raw('COUNT(*) as count'),
+    db.raw('SUM(LEAST(amount, GREATEST(0, COALESCE(tax_deductible_amount, amount)))) as deductible'),
+  ).first();
+  if (!wages) return row;
+  const { total } = await payRunTotals(db, start, end);
+  const addWages = (n) => Math.round((Number(n || 0) + total) * 100) / 100;
+  return { ...row, total: addWages(row.total), deductible: addWages(row.deductible) };
+}
+
 class TaxAdvisor {
 
   async finalizeReport(report, analysisData, gaps, opts) {
     const { rawResponse, modelUsed: rawModel, notifyOwner, aiFallback } = opts || {};
     withPartialNote(report, gaps);
+    if (aiFallback || gaps.length) report.financial_snapshot.partial = true;
     const modelUsed = cleanModel(rawModel);
     const res = await this.storeReport(report, analysisData, rawResponse, { modelUsed });
     Object.assign(report, {
@@ -320,7 +339,7 @@ class TaxAdvisor {
     };
 
     if (!useAi || !Anthropic || !process.env.ANTHROPIC_API_KEY) {
-      return this.finalizeReport(this.generateFallbackReport(analysisData, gaps), analysisData, gaps);
+      return this.finalizeReport(this.generateFallbackReport(analysisData, gaps, { aiUnavailable: useAi }), analysisData, gaps, { aiFallback: useAi });
     }
 
     const year = etParts().year;
@@ -507,15 +526,7 @@ Please search for current FL and federal tax changes, then provide your analysis
         salesTaxCollectedForWindow(db, startDate, endDate).catch((err) => noteGap(gaps, 'sales tax collected', err, null)),
       ]);
 
-      // Expenses
-      const expenseTotal = await db('expenses')
-        .where('tax_year', year)
-        .whereBetween('expense_date', [startDate, endDate])
-        .select(
-          db.raw('SUM(amount) as total'),
-          db.raw('SUM(tax_deductible_amount) as deductible'),
-          db.raw('COUNT(*) as count'),
-        ).first().catch((err) => noteGap(gaps, 'year-to-date expenses', err, null));
+      const expenseTotal = await advisorExpenses(year, startDate, endDate).catch((err) => noteGap(gaps, 'year-to-date expenses', err, null));
 
       const paid = finiteNum(paidRevenue);
       const tax = finiteNum(taxCollected);
@@ -538,14 +549,15 @@ Please search for current FL and federal tax changes, then provide your analysis
       const upcoming = await db('tax_filing_calendar')
         .whereRaw('COALESCE(extended_due_date, due_date) >= ?', [todayET])
         .whereNotIn('status', CLOSED_FILING_STATUSES)
-        .orderByRaw('COALESCE(extended_due_date, due_date) ASC')
+        .orderByRaw('COALESCE(due_date, extended_due_date) ASC')
         .limit(10);
 
       return upcoming.map(f => ({
         type: f.filing_type,
         title: f.title,
         period: f.period_label,
-        dueDate: dateOnlyString(f.extended_due_date || f.due_date),
+        dueDate: dateOnlyString(f.due_date || f.extended_due_date),
+        possibleExtension: f.due_date && dateOnlyString(f.extended_due_date),
         status: f.status,
         amountDue: f.amount_due ? parseFloat(f.amount_due) : null,
       }));
@@ -709,6 +721,9 @@ Please search for current FL and federal tax changes, then provide your analysis
         return { stored: true, reportId: saved.id, alertsStored: true, syncResult };
       } catch (alertErr) {
         logger.error(`[TaxAdvisor] Report saved but alert sync failed: ${alertErr.message}`);
+        report.executive_summary += ' Partial data: some action items could not be saved. Check the filing calendar.';
+        await db('tax_advisor_reports').where({ id: saved.id }).update({ executive_summary: report.executive_summary })
+          .catch((err) => logger.error(`[TaxAdvisor] Could not save alert warning: ${err.message}`));
         return { stored: true, reportId: saved.id, alertsStored: false, error: alertErr.message };
       }
     } catch (err) {
@@ -759,7 +774,7 @@ Please search for current FL and federal tax changes, then provide your analysis
     const snapshot = isPlainObject(data?.snapshot) ? data.snapshot : {};
     const open = (Array.isArray(data?.deadlines) ? data.deadlines : []).filter((d) => isPlainObject(d) && !CLOSED_FILING_STATUSES.includes(d.status));
     const deadlinesLine = Array.isArray(gaps) && gaps.includes('filing deadlines') ? 'Upcoming filing deadlines unavailable.' : `${open.length} upcoming filing deadline${open.length === 1 ? '' : 's'}.`;
-    const lead = opts?.aiFailed ? 'AI analysis failed. This report uses portal records.' : 'Weekly tax summary from portal records.';
+    const lead = opts?.aiUnavailable ? 'AI review unavailable. This report uses portal records.' : opts?.aiFailed ? 'AI analysis failed. This report uses portal records.' : 'Weekly tax summary from portal records.';
     return {
       report_date: todayET,
       period: taxReportPeriodDefault(),
