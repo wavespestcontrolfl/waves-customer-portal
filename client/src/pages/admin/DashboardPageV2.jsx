@@ -153,8 +153,7 @@ export default function DashboardPageV2() {
         <TodaySection alerts={alerts?.alerts ?? null} alertsStale={!!errors.alerts}
           alertFailures={alerts?.failures} alertsLoading={pending.alerts && !alerts} today={today} staleVisits={staleVisits}
           buyerView={buyerView} recurringPlansBridge={recurringPlansBridge} capAlloc={capAlloc} opsMetrics={opsMetrics}
-          opsScoreboard={opsScoreboard} weeklyBi={weeklyBi}
-          errors={errors} pending={pending} onRetry={retryFeed} {...kpiStripProps} />
+          opsScoreboard={opsScoreboard} weeklyBi={weeklyBi} errors={errors} pending={pending} onRetry={retryFeed} {...kpiStripProps} />
       )}
 
       {/* AI chart builder — describe a metric, the AI builds + pins it. Gated off
