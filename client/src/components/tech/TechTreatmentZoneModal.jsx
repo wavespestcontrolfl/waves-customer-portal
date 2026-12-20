@@ -935,7 +935,6 @@ export default function TechTreatmentZoneModal({
       </div>
   );
   if (inline) return card;
-  // Portaled: on the Customers page a fixed overlay inside the scroll area paints under the phone's top and tab bars.
   return createPortal(
     <div
       className={[adminPortalClass, fieldPortalClass, 'tech-tz-modal-root'].filter(Boolean).join(' ')}
@@ -951,7 +950,5 @@ export default function TechTreatmentZoneModal({
       }}
     >
       {card}
-    </div>,
-    document.body,
-  );
+    </div>, document.body);
 }

@@ -267,7 +267,7 @@ describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
     adminFetchMock.mockResolvedValueOnce(IMAGERY_RESPONSE).mockImplementationOnce(() => new Promise((r) => { resolveUpload = r; }));
     const initialStudio = { address: '101 Beach Rd', runs: [], pins: [{ id: 'p-srv', n: 1, x: 0.2, y: 0.2, category: 'standard_point', confirmed: true, label: 'Server pin' }] };
     const onApply = vi.fn();
-    const { container, rerender } = render(
+    const { rerender } = render(
       <ExclusionStudioModal open estimateId="est-r3" address="101 Beach Rd" lat={27.38} lng={-82.45} initialStudio={initialStudio} onApply={onApply} onClose={() => {}} />,
     );
     await waitFor(() => expect(screen.getAllByTestId('studio-pin-marker')).toHaveLength(1));
