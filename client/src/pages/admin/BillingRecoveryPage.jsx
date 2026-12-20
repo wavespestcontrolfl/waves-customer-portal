@@ -364,10 +364,11 @@ function UnsentDraftsSection({ read }) {
 
 // Stored invoice status in words. It stays "sent" or "viewed" after the due date
 // passes, so a late bill also shows how late it is.
-const BALANCE_STATUS_LABELS = { sent: "Sent", viewed: "Viewed", processing: "Payment processing" };
+const BALANCE_STATUS_LABELS = { sent: "Sent", viewed: "Viewed", overdue: "Overdue", processing: "Payment processing" };
 
 function BalanceRow({ balance }) {
   const late = balance.status === "processing" ? 0 : daysLate(balance.due_date); // a payment on its way is not late
+  const overdue = balance.status === "overdue"; // a card dispute sets this before the due date passes
   return (
     <div className="money-row">
       <div className="money-row-main">
@@ -380,7 +381,7 @@ function BalanceRow({ balance }) {
             {balance.customer}
           </a>
           {late > 0 && <Badge tone="alert">{late} {late === 1 ? "day" : "days"} late</Badge>}
-          {balance.status !== "overdue" && <Badge tone="neutral">{BALANCE_STATUS_LABELS[balance.status] || balance.status}</Badge>}
+          {!(late > 0 && overdue) && <Badge tone={overdue ? "alert" : "neutral"}>{BALANCE_STATUS_LABELS[balance.status] || balance.status}</Badge>}
         </div>
         <div className="money-subline u-nums">Due {formatDateOnly(balance.due_date)}</div>
       </div>

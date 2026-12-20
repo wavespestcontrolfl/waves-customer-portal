@@ -232,6 +232,8 @@ describe("BillingRecoveryPage invoice aging section", () => {
         { invoice_id: "invoice-late", customer: "Late Customer", status: "sent", due_date: "2026-01-05", amount: 80 },
         { invoice_id: "invoice-next", customer: "Next Customer", status: "viewed", due_date: "2199-01-05", amount: 40 },
         { invoice_id: "invoice-paying", customer: "Paying Customer", status: "processing", due_date: "2026-01-05", amount: 60 },
+        { invoice_id: "invoice-disputed", customer: "Disputed Customer", status: "overdue", due_date: "2199-01-05", amount: 70 },
+        { invoice_id: "invoice-undated", customer: "Undated Customer", status: "overdue", due_date: null, amount: 30 },
       ] })
       : answer(url, options)));
     renderPage();
@@ -243,6 +245,9 @@ describe("BillingRecoveryPage invoice aging section", () => {
     const paying = screen.getByRole("link", { name: "Paying Customer" }).parentElement;
     expect(paying).toHaveTextContent("Payment processing");
     expect(paying).not.toHaveTextContent("late");
+    for (const name of ["Disputed Customer", "Undated Customer"]) {
+      expect(screen.getByRole("link", { name }).parentElement).toHaveTextContent("Overdue");
+    }
   });
 });
 
