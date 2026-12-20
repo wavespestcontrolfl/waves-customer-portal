@@ -57,7 +57,7 @@ function renderFileTypeIcon(fileType) {
   return <IconComp size={22} strokeWidth={1.75} color={D.docIconFg} aria-hidden="true" />;
 }
 
-function useRevealOnRequest(ready, revealCount, ref) {
+function useScrollToUpload(ready, revealCount, ref) {
   useEffect(() => {
     if (ready && revealCount > 0) {
       ref.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
@@ -125,7 +125,7 @@ export function DocumentsTab({
   const [showUpload, setShowUpload] = useState(initialShowUpload);
   const [revealCount, setRevealCount] = useState(initialShowUpload ? 1 : 0);
   const uploadFormRef = useRef(null);
-  useRevealOnRequest(!loading && showUpload, revealCount, uploadFormRef);
+  useScrollToUpload(!loading && showUpload, revealCount, uploadFormRef);
   const [uploadForm, setUploadForm] = useState({
     title: "",
     category: "general",
